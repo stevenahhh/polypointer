@@ -52,5 +52,6 @@ import Testing
         let calls = LiveAccessibilityCalls()
         #expect(throws: AXCallFailure.self) { try calls.attributes(of: element) }
         #expect(throws: AXCallFailure.self) { try calls.children(of: element, limit: 1) }
+        #expect(throws: AXCallFailure.self) { _ = try calls.observeChanges(pid: nobody) {} }
     }
 }

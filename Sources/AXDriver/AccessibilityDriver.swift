@@ -2,6 +2,7 @@ import CoreGraphics
 import Foundation
 import SeatCore
 import struct SeatCore.WindowRef // QuickDraw declares a type of the same name.
+import Synchronization
 import SystemKit
 
 /// An element of a leased window as an agent may see it.
@@ -78,6 +79,9 @@ public final class AccessibilityDriver: Sendable {
     static let changedDelays: [Duration] = [.milliseconds(100), .milliseconds(200), .milliseconds(400), .milliseconds(800), .milliseconds(1600)]
     static let readTimeout = Duration.seconds(5)
     static let treeTimeout = Duration.seconds(1)
+    /// A window that changes all the time is read at most this often by `waitFor`.
+    static let waitPace = Duration.milliseconds(100)
+    static let unansweredDelays: [Duration] = [.milliseconds(500), .seconds(1), .seconds(3)]
     private static let longestText = 2000
 
     let calls: any AccessibilityCalls
@@ -124,6 +128,33 @@ public final class AccessibilityDriver: Sendable {
             )
         }
         return WindowContent(elements: elements, isComplete: tree.end == .complete && !isClipped)
+    }
+
+    /// Returns once `condition` holds, by the rules of `Condition`. It looks again when the app reports
+    /// a change; a change that the app does not report goes unseen. It has no timeout of its own and
+    /// ends when its task is cancelled.
+    public func waitFor(_ condition: Condition, in window: WindowRef) async throws(AXPerceptionError) -> Observation {
+        let changes = Changes()
+        var unanswered = 0
+        while true {
+            do throws(AXPerceptionError) {
+                let judgement = try await perceive(window) { [self] root in
+                    let subscribed = Result { try changes.subscribe { try calls.observeChanges(pid: window.pid, $0) } }
+                    let judgement = try judge(condition, in: window, root: root)
+                    if judgement != .holds { try subscribed.get() }
+                    return judgement
+                }
+                unanswered = 0
+                if judgement == .holds { return Observation("the condition holds") }
+                guard await changes.next() else { throw .notReadable }
+                try? await clock.sleep(until: clock.now + Self.waitPace)
+            } catch {
+                guard error == .notReadable, unanswered < Self.unansweredDelays.count,
+                      (try? await clock.sleep(until: clock.now + Self.unansweredDelays[unanswered])) != nil
+                else { throw error }
+                unanswered += 1
+            }
+        }
     }
 
     /// What `ref` names now. The classifier asks before each prompt and again after it.
@@ -180,6 +211,17 @@ public final class AccessibilityDriver: Sendable {
             if error == .invalidElement { throw Problem.stale }
             throw error
         }
+    }
+
+    /// Throws `Problem.stale` when the element named by `within` cannot be found. Its label may have
+    /// changed, because the condition can be about that label.
+    func judge(_ condition: Condition, in window: WindowRef, root: AXElement) throws -> Judgement {
+        guard let within = condition.within else { return condition.judge(try readTree(root)) }
+        guard let target = references.find(within, in: window) else { throw Problem.stale }
+        try checkPath(target, root: root)
+        let tree = try unlessGone { () throws(AXCallFailure) in try readTree(target.element) }
+        guard tree.nodes[0].content.role == target.content.role else { throw Problem.stale }
+        return condition.judge(tree)
     }
 
     // MARK: - Turns
@@ -245,5 +287,27 @@ enum Problem: Error, Hashable {
         case .stale: .staleElement
         case .changing, .noAnswer, .cancelled: .notReadable
         }
+    }
+}
+
+/// Wakes one waiting task when an app reports changes. Any number of them before it waits count as one.
+final class Changes: Sendable {
+    private let stream: AsyncStream<Void>
+    private let changed: AsyncStream<Void>.Continuation
+    private let subscription = Mutex<(any Sendable)?>(nil)
+
+    init() { (stream, changed) = AsyncStream.makeStream(of: Void.self, bufferingPolicy: .bufferingNewest(1)) }
+
+    /// Subscribes unless that was done before.
+    func subscribe(_ observe: (@escaping @Sendable () -> Void) throws -> any Sendable) rethrows {
+        guard subscription.withLock({ $0 == nil }) else { return }
+        let observation = try observe { [changed] in changed.yield() }
+        subscription.withLock { $0 = observation }
+    }
+
+    /// False when the task is cancelled.
+    func next() async -> Bool {
+        var iterator = stream.makeAsyncIterator()
+        return await iterator.next() != nil
     }
 }

@@ -52,6 +52,8 @@ protocol AccessibilityCalls: Sendable {
     /// At most `limit` children; `isAll` is false when there are more.
     func children(of element: AXElement, limit: Int) throws(AXCallFailure) -> (elements: [AXElement], isAll: Bool)
     func element(_ link: AXLink, of element: AXElement) throws(AXCallFailure) -> AXElement?
+    /// Reports changes of content anywhere in the app until the result is released.
+    func observeChanges(pid: Int32, _ onChange: @escaping @Sendable () -> Void) throws(AXCallFailure) -> any Sendable
 }
 
 struct LiveAccessibilityCalls: AccessibilityCalls {
@@ -130,6 +132,12 @@ struct LiveAccessibilityCalls: AccessibilityCalls {
         return Self.element(try copy(name, of: element))
     }
 
+    func observeChanges(pid: Int32, _ onChange: @escaping @Sendable () -> Void) throws(AXCallFailure) -> any Sendable {
+        try ChangeObservation(pid: pid, application: application(pid).raw, handler: onChange)
+    }
+
+    private func application(_ pid: Int32) -> AXElement { AXElement(AXUIElementCreateApplication(pid)) }
+
     /// The timeout belongs to one reference, not to every reference of the same element.
     private func ready(_ element: AXElement) -> AXUIElement {
         AXUIElementSetMessagingTimeout(element.raw, Self.messagingTimeout)
@@ -188,5 +196,57 @@ struct LiveAccessibilityCalls: AccessibilityCalls {
         var error = AXError.success
         guard let value = axValue(value), AXValueGetValue(value, .axError, &error) else { return nil }
         return AXCallFailure(error)
+    }
+}
+
+/// Receives notifications on the main run loop, where the handler only wakes a waiting task. It is
+/// silent while nothing changes.
+private final class ChangeObservation: @unchecked Sendable {
+    private final class Handler: Sendable {
+        let run: @Sendable () -> Void
+
+        init(_ run: @escaping @Sendable () -> Void) { self.run = run }
+    }
+
+    private struct Subscription: @unchecked Sendable {
+        let observer: AXObserver
+        let handler: Handler
+    }
+
+    private static let notifications = [
+        kAXValueChangedNotification, kAXTitleChangedNotification, kAXCreatedNotification, kAXUIElementDestroyedNotification,
+        kAXLayoutChangedNotification, kAXRowCountChangedNotification, kAXSelectedChildrenChangedNotification,
+        kAXSelectedRowsChangedNotification, kAXSheetCreatedNotification, kAXWindowCreatedNotification,
+    ]
+
+    private let subscription: Subscription
+
+    init(pid: Int32, application: AXUIElement, handler: @escaping @Sendable () -> Void) throws(AXCallFailure) {
+        var created: AXObserver?
+        let error = AXObserverCreate(pid, { _, _, _, context in
+            guard let context else { return }
+            Unmanaged<Handler>.fromOpaque(context).takeUnretainedValue().run()
+        }, &created)
+        guard error == .success, let created else { throw AXCallFailure(error == .success ? .failure : error) }
+        subscription = Subscription(observer: created, handler: Handler(handler))
+        CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(created), .commonModes)
+        AXUIElementSetMessagingTimeout(application, 0.5)
+        let context = Unmanaged.passUnretained(subscription.handler).toOpaque()
+        var accepted = false
+        for name in Self.notifications {
+            let error = AXObserverAddNotification(created, application, name as CFString, context)
+            if error == .success { accepted = true }
+            if error == .cannotComplete || error == .apiDisabled { throw AXCallFailure(error) }
+        }
+        guard accepted else { throw AXCallFailure(.notificationUnsupported) }
+    }
+
+    /// The handler lives until the source is gone from the run loop that calls it.
+    deinit {
+        let last = subscription
+        CFRunLoopPerformBlock(CFRunLoopGetMain(), CFRunLoopMode.commonModes.rawValue) {
+            CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(last.observer), .commonModes)
+        }
+        CFRunLoopWakeUp(CFRunLoopGetMain())
     }
 }

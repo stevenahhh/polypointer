@@ -152,7 +152,7 @@ struct FakeElement: Sendable {
 /// One app with one leased window. Element `n` is an accessibility reference that is equal only to
 /// itself; no process is ever contacted.
 final class FakeApp: AccessibilityCalls, WindowLocating {
-    enum Call: Hashable, Sendable { case attributes, value, children, match }
+    enum Call: Hashable, Sendable { case attributes, value, children, match, observe }
 
     struct State: Sendable {
         var elements: [Int32: FakeElement] = [:]
@@ -166,6 +166,8 @@ final class FakeApp: AccessibilityCalls, WindowLocating {
         var blockers: [Call: Blocker] = [:]
         /// Thrown once by the next such call.
         var failures: [Call: AXCallFailure] = [:]
+        var refusesObservers = false
+        var handlers: [ObjectIdentifier: @Sendable () -> Void] = [:]
         var counts: [Call: Int] = [:]
         /// Reads that would reveal something about a secure text field.
         var secretReads = 0
@@ -183,6 +185,7 @@ final class FakeApp: AccessibilityCalls, WindowLocating {
     static let origin = CGPoint(x: 500, y: 30)
 
     private let state = Mutex(State())
+    let observed = Signal()
 
     init() {
         change { state in
@@ -239,6 +242,13 @@ final class FakeApp: AccessibilityCalls, WindowLocating {
         return blocker
     }
 
+    func notify() {
+        let handlers = change { Array($0.handlers.values) }
+        for handler in handlers { handler() }
+    }
+
+    var observers: Int { change { $0.handlers.count } }
+
     // MARK: AccessibilityCalls
 
     private func enter(_ call: Call) throws(AXCallFailure) {
@@ -284,9 +294,29 @@ final class FakeApp: AccessibilityCalls, WindowLocating {
     func element(_ link: AXLink, of element: AXElement) throws(AXCallFailure) -> AXElement? {
         try find(element).links[link].map(Self.element)
     }
+    func observeChanges(pid: Int32, _ onChange: @escaping @Sendable () -> Void) throws(AXCallFailure) -> any Sendable {
+        try enter(.observe)
+        if change({ $0.refusesObservers }) { throw AXCallFailure(.notificationUnsupported) }
+        let observation = FakeObservation(app: self)
+        change { $0.handlers[ObjectIdentifier(observation)] = onChange }
+        observed.fire()
+        return observation
+    }
+
     func match(_ window: WindowRef) throws -> WindowMatch<AXWindow> {
         try enter(.match)
         return change { $0.matches.isEmpty ? $0.match : $0.matches.removeFirst() }
+    }
+}
+
+private final class FakeObservation: Sendable {
+    private let app: FakeApp
+
+    init(app: FakeApp) { self.app = app }
+
+    deinit {
+        let id = ObjectIdentifier(self)
+        app.change { _ = $0.handlers.removeValue(forKey: id) }
     }
 }
 

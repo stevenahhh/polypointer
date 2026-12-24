@@ -9,10 +9,13 @@ final class Recorder {
     let tag: UInt64
     private var sequence = 0
     private(set) var untaggedKeyEvents = 0
+    private let write: (Data) -> Void
 
-    init(channel: Channel?, tag: UInt64) {
+    /// `write` gets the lines when there is no channel.
+    init(channel: Channel?, tag: UInt64, write: @escaping (Data) -> Void = { FileHandle.standardOutput.write($0) }) {
         self.channel = channel
         self.tag = tag
+        self.write = write
     }
 
     func emit(_ kind: String, _ fields: [String: Any] = [:]) {
@@ -26,7 +29,7 @@ final class Recorder {
         if let channel {
             channel.send(data)
         } else {
-            FileHandle.standardOutput.write(data + Data([0x0A]))
+            write(data + Data([0x0A]))
         }
     }
 

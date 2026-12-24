@@ -35,7 +35,11 @@ public final class StopSignal: Sendable {
     }
 
     /// False when `raise` has taken it already.
-    fileprivate func remove(_ id: UInt64) -> Bool { state.withLock { $0.waiting.removeValue(forKey: id) != nil } }
+    fileprivate func remove(_ id: UInt64) -> Bool {
+        // Let go of only after the lock: it can hold the last reference to another watch, which then comes here.
+        let tell = state.withLock { $0.waiting.removeValue(forKey: id) }
+        return tell != nil
+    }
 }
 
 /// Keep it as long as you want to be told. A call that runs already may still finish after `end`.

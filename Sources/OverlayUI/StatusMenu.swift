@@ -64,8 +64,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
 
     func show(_ model: MenuModel) {
         guard model != shown else { return }
-        // An open menu takes the keys, and the global shortcut does not arrive then. AppKit finds this one
-        // there. Should both arrive, the second stop does no harm.
+        // Only to show it. A press reaches the registrar and never this item, also while the menu is open.
         stopItem.keyEquivalent = model.stopShortcut?.menuKey ?? ""
         stopItem.keyEquivalentModifierMask = model.stopShortcut?.menuModifiers ?? []
         resumeItem.isEnabled = model.canResume

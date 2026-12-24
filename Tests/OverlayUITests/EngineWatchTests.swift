@@ -5,7 +5,7 @@ import Testing
 @testable import OverlayUI
 
 /// Holds callers while it is closed.
-private final class Gate: Sendable {
+final class Gate: Sendable {
     private let state = Mutex<(isOpen: Bool, waiters: [CheckedContinuation<Void, Never>])>((true, []))
 
     func close() { state.withLock { $0.isOpen = false } }
@@ -31,7 +31,7 @@ private final class Gate: Sendable {
 }
 
 /// Posts one event, waits at `action`, then succeeds or fails. Its release waits at `release`.
-private final class GatedBackend: InputBackend {
+final class GatedBackend: InputBackend {
     let kind = BackendKind.cdp
     let started = Counter()
     let releaseEntered = Counter()
@@ -60,7 +60,7 @@ private struct SafeRisk: RiskClassifier {
 }
 
 /// The real engine.
-private struct Rig: Sendable {
+struct Rig: Sendable {
     let clock = FakeClock()
     let backend = GatedBackend()
     let host: SeatHost

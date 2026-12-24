@@ -7,7 +7,7 @@ import Testing
 
 /// The whole overlay with fake drawing, frames, shortcut and permissions.
 @MainActor
-private final class OverlayHarness {
+final class OverlayHarness {
     let directory = FakeDirectory()
     let cursors = DeckHarness()
     let prompt = PromptHarness()

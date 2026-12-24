@@ -347,12 +347,14 @@ is never a child of ProbeDriver, because it would get the grants.
   no trial has passed with them closed; skills, prompts, memory, extensions, Claude Code's settings, plugins and agents by
   switches; names and tools of the person's MCP servers and connectors by `--strict-mcp-config` and the connector switch, where
   the connectors were never tried with a real login. Still sent, and the
-  owner agreed to it: the email address of the account, for which the tried Claude Code has no switch; the user name, where a path
-  of the home is told; the shell, the model of the Mac, the processor, the version of macOS, the date, the time zone and the
-  installation identifier. **Sent as well, and he was not asked:** the graphics processor, the number of cores and the
-  architecture, in omo's own instructions; the temporary folder of the user, in which the agent starts; and, by reading only, an
-  identifier of the account. A trial fails on each of these. Outputs and logs of the script hold the names of such facts and never
-  their values. And what the test itself is about: the task, the titles and elements of the ProbeTarget windows.
+  owner agreed to it in two answers on 2026-12-25: the address and the identifier of his account, for which the tried Claude Code
+  has no switch; the user name, where a path of the home is told; the shell, the model of the Mac, the processor, the graphics
+  processor, the number of cores, the architecture, the version of macOS, the date, the time zone and the installation
+  identifier. Anything else fails a trial. The agent starts in a new folder below `/private/var/tmp`, whose path names nobody, and
+  the telemetry and error reports of Claude Code are switched off. **Beside the requests to the model**, both programs ask the
+  service about the account with his login, for example how much of the plan is used; no trial shows those calls. Outputs and logs
+  of the script hold the names of such facts and never their values. And what the test itself is about: the task, the titles and
+  elements of the ProbeTarget windows.
 - **How it ends:** the script gives the host 15 s, then it kills ProbeDriver and every ProbeTarget of the run, and the run has failed.
 - **What it does not prove:** the prompts of the installed app with their texts and limits, a connection that is held or not
   answered, quitting, its own grants, and anything about the hand of a person.

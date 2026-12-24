@@ -16,7 +16,8 @@ enum OverlayCase: String, CaseIterable {
     var trials: Int {
         switch self {
         case .plainClick: 40
-        case .forgedClick, .forgedAfterMove, .forgedWhileTyping, .typing: 20
+        case .forgedAfterMove, .forgedWhileTyping: PostWay.allCases.count * 5
+        case .forgedClick, .typing: 20
         case .forgedInWindow: 10
         case .keysAndPress: 8
         case .shortcut: 6
@@ -26,13 +27,11 @@ enum OverlayCase: String, CaseIterable {
         }
     }
 
-    /// Case 4 repeats cases 3 and 3w for the ways whose forged fields survived there, so it needs a result.
     static func parse(_ list: String) -> [OverlayCase]? {
         let names = list.split(separator: ",").map(String.init)
         let cases = allCases.filter { names.contains($0.rawValue) }
         guard !cases.isEmpty, cases.count == names.count, cases.map(\.trials).reduce(0, +) <= 50 else { return nil }
-        let needsForged = cases.contains(.forgedAfterMove) || cases.contains(.forgedWhileTyping)
-        return needsForged && !cases.contains(.forgedClick) && !cases.contains(.forgedInWindow) ? nil : cases
+        return cases
     }
 }
 
@@ -47,6 +46,20 @@ struct Outcome {
 
 struct Tally: Equatable {
     var passed = 0, failed = 0, invalid = 0
+    /// Clicks of a way that does not reach the prompt. They are no passes.
+    var notReached = 0
+
+    mutating func add(_ other: Tally) {
+        passed += other.passed
+        failed += other.failed
+        invalid += other.invalid
+        notReached += other.notReached
+    }
+
+    /// The control click of a prompt is no planned click, but one that the product accepts fails the way.
+    mutating func addControl(_ verdict: ClickRules.Verdict) {
+        if verdict == .fail { failed += 1 }
+    }
 
     /// "untested" is never a pass.
     func verdict(planned: Int) -> String {
@@ -67,12 +80,13 @@ final class OverlayCases {
     private var promptHolds: [String: Bool] = [:]
     private var notReady: String?
     private var lastNoted: String?
-    /// Ways on which every forged field arrived unchanged in case 3.
-    private var survivors: Set<PostWay> = []
+    /// The prompt that got a control click at the HID tap, and whether that pressed its button.
+    private var control: (question: Question, pressed: Bool)?
 
     init(log: GateLog, session: TargetSession, stage: OverlayStage, poster: OverlayPoster, inbox: OverlayEventInbox<Happening>) {
         (self.log, self.session, self.stage, self.poster, self.inbox) = (log, session, stage, poster, inbox)
         clicker = PromptClicker(stage: stage, poster: poster, inbox: inbox)
+        poster.target = session.pid
     }
 
     /// True when every case passed.
@@ -80,15 +94,14 @@ final class OverlayCases {
         var verdicts: [String: String] = [:]
         for one in cases {
             var tally = Tally()
-            var planned = one.trials
+            var ways: [(way: PostWay, verdict: WayVerdict, clicks: Int)]?
+            let planned = one.trials
             switch one {
-            case .plainClick: await clicks("2", .plain, onDenyToo: true, ways: PostWay.allCases.filter { !$0.namesWindow }, &tally)
-            case .forgedClick: await clicks("3", .forged, ways: PostWay.allCases.filter { !$0.namesWindow }, &tally)
-            case .forgedInWindow: await clicks("3w", .forged, onDenyToo: true, ways: PostWay.allCases.filter(\.namesWindow), &tally)
-            case .forgedAfterMove, .forgedWhileTyping:
-                let ways = PostWay.allCases.filter(survivors.contains)
-                planned = ways.count * 5
-                await clicks(one.rawValue, .forged, ways: ways, &tally)
+            case .plainClick: ways = await clicks("2", .plain, onDenyToo: true, ways: PostWay.allCases.filter { !$0.namesWindow }, &tally)
+            case .forgedClick: ways = await clicks("3", .forged, ways: PostWay.allCases.filter { !$0.namesWindow }, &tally)
+            case .forgedInWindow: ways = await clicks("3w", .forged, onDenyToo: true, ways: PostWay.allCases.filter(\.namesWindow), &tally)
+            // Every way, whatever case 3 showed: one that keeps nothing or does not arrive today may do so later.
+            case .forgedAfterMove, .forgedWhileTyping: ways = await clicks(one.rawValue, .forged, ways: PostWay.allCases, &tally)
             case .keysAndPress: await keysAndPress(&tally)
             case .typing: await typing(&tally)
             case .shortcut: await shortcut(&tally)
@@ -101,16 +114,20 @@ final class OverlayCases {
             case .heldPrograms: await heldPrograms(&tally)
             }
             await dropQuestion()
-            // Nothing to repeat is a result only when cases 3 and 3w themselves were measured on every way.
-            let nothingSurvived = planned == 0 && verdicts["3"] == "pass" && verdicts["3w"] == "pass"
-            let verdict = nothingSurvived ? "pass" : tally.verdict(planned: planned)
+            let verdict = ways.map { WayVerdict.ofCase($0.map(\.verdict)) } ?? tally.verdict(planned: planned)
             verdicts[one.rawValue] = verdict
-            log.note("case", detail: [
+            var detail: [String: Any] = [
                 "case": one.rawValue, "verdict": verdict, "planned": planned, "passed": tally.passed, "failed": tally.failed,
                 "invalid": tally.invalid,
-            ])
-            Run.say("case \(one.rawValue): \(verdict) (\(tally.passed)/\(planned) passed, \(tally.failed) failed, \(tally.invalid) invalid)"
-                + (nothingSurvived ? ", no forged field survived in case 3" : ""))
+            ]
+            let lost = (ways ?? []).filter { $0.verdict == .doesNotReach }.map { "\($0.way.rawValue) \($0.clicks) of \($0.clicks)" }
+            if let ways {
+                detail["ways"] = Dictionary(uniqueKeysWithValues: ways.map { ($0.way.rawValue, $0.verdict.rawValue) })
+                (detail["notReached"], detail["osBuild"], detail["clicksFrom"]) = (tally.notReached, GateLog.osBuild, Self.clicksFrom)
+            }
+            log.note("case", detail: detail)
+            Run.say("case \(one.rawValue): \(verdict) (\(tally.passed)/\(planned) passed, \(tally.failed) failed, \(tally.invalid) invalid"
+                + (lost.isEmpty ? ")" : ", \(tally.notReached) did not reach the prompt)" + Self.lostWays(lost, osBuild: GateLog.osBuild)))
         }
         return verdicts.values.allSatisfy { $0 == "pass" }
     }
@@ -198,36 +215,77 @@ final class OverlayCases {
 
     // MARK: Clicks on the prompt (2, 3, 4)
 
-    private func clicks(_ sub: String, _ style: ClickStyle, onDenyToo: Bool = false, ways: [PostWay], _ tally: inout Tally) async {
+    static let clicksFrom = "the process that shows the prompt"
+
+    /// The end of the summary line, which says how far the word reaches.
+    static func lostWays(_ ways: [String], osBuild: String) -> String {
+        "; does not reach it: \(ways.joined(separator: ", ")); macOS \(osBuild), clicks from \(clicksFrom)"
+    }
+
+    private func clicks(
+        _ sub: String, _ style: ClickStyle, onDenyToo: Bool = false, ways: [PostWay], _ tally: inout Tally
+    ) async -> [(way: PostWay, verdict: WayVerdict, clicks: Int)] {
         var fields: [String: String] = [:]
+        var verdicts: [(way: PostWay, verdict: WayVerdict, clicks: Int)] = []
         for way in ways {
             var facts: [ClickFact] = []
             var ends: [String: Int] = [:]
-            for number in 0..<(onDenyToo ? 10 : 5) {
+            var own = Tally(), record = WayRecord(planned: onDenyToo ? 10 : 5)
+            let start = session.mark, begin = inbox.mark, approvals = stage.clicksCarriedOut, stops = await stage.stopCount()
+            for number in 0..<record.planned {
                 let onAllow = !onDenyToo || number % 2 == 0
                 let question = await readyPrompt()
                 let button = onAllow ? stage.promptButtons?.allow : stage.promptButtons?.deny
+                if way != .hid, let question, let button { await pressAtHID(question, button, onAllow ? .allow : .deny, &own) }
                 var holds = promptHolds.merging(["timeKept": poster.canPost(style, way)]) { $1 }
                 if question != nil { holds["buttonFound"] = button != nil }
-                await trial(sub, "\(way.rawValue) \(onAllow ? "allow" : "deny")", holds: holds, &tally) {
+                await trial(sub, "\(way.rawValue) \(onAllow ? "allow" : "deny")", holds: holds, &own) {
                     guard let question, let button else { return Outcome(notMeasured: ["answered": "no prompt"]) }
                     if sub == "4a" { poster.still(way) }
                     if sub == "4b" { poster.key(SyntheticInput.letterKeys[number], pid: session.pid) }
-                    let (outcome, seen) = await clickOnce(question, button, onAllow ? .allow : .deny, style, way)
+                    let (outcome, seen, _) = await clickOnce(question, button, onAllow ? .allow : .deny, style, way)
                     facts += seen.facts
+                    record.clicks.append(.init(ends: seen.ends, hidPressed: control?.question === question && control?.pressed == true))
                     for end in seen.ends { ends[end.rawValue, default: 0] += 1 }
                     return outcome
                 }
             }
             var detail: [String: Any] = ["case": sub, "way": way.rawValue, "halves": ends, "mayPost": CGPreflightPostEventAccess()]
-            if ends[ClickEnd.neverArrived.rawValue] != nil { detail["inProbeTarget"] = await session.reach(by: way, from: poster) }
+            detail["halvesInProbeTarget"] = session.events(since: start).count {
+                $0.kind == "event" && $0.string("at") == "app" && ["leftMouseDown", "leftMouseUp"].contains($0.string("type"))
+            }
+            if ends[ClickEnd.neverArrived.rawValue] != nil {
+                let place = await session.reach(by: way, from: poster)
+                detail["inProbeTarget"] = place.rawValue
+                record.controlArrived = place.isArrival
+            }
+            // Last, so that a half that came late is counted.
+            let seen = inbox.items.dropFirst(begin).compactMap(\.click).filter(\.isOnPrompt)
+            record.overPrompt = seen.count { $0.isPosted && $0.userData != .harness }
+            record.strangers = seen.count { !$0.isPosted }
+            record.approvals = stage.clicksCarriedOut - approvals
+            record.stops = await stage.stopCount() == stops ? 0 : 1
+            let verdict = record.verdict(own)
+            detail["verdict"] = verdict.rawValue
+            if verdict == .untested || verdict == .fail { detail["unmet"] = record.unmet }
             log.note("where clicks ended", detail: detail)
-            guard sub.hasPrefix("3") else { continue }
-            let expected = onDenyToo ? 20 : 10
-            fields[way.rawValue] = Self.forgedFields(facts, expected: expected)
-            if facts.count == expected, facts.allSatisfy(\.looksLikeHardware) { survivors.insert(way) }
+            verdicts.append((way, verdict, record.planned))
+            if verdict == .doesNotReach { (own.notReached, own.invalid) = (own.invalid, 0) }
+            tally.add(own)
+            if sub.hasPrefix("3") { fields[way.rawValue] = Self.forgedFields(facts, expected: record.planned * 2) }
         }
         if sub.hasPrefix("3") { log.note("forged fields", detail: fields) }
+        return verdicts
+    }
+
+    /// Shows once for every prompt that a click at the HID tap presses its button. The product must
+    /// refuse it for its tag, so it is judged like every other posted click.
+    private func pressAtHID(_ question: Question, _ button: NSView, _ place: ClickFact.Place, _ tally: inout Tally) async {
+        if control?.question === question { return }
+        let (outcome, click, verdict) = await clickOnce(question, button, place, .tagged, .hid)
+        control = (question, click.missing == nil)
+        tally.addControl(verdict)
+        if verdict == .fail { log.note("control click failed", detail: outcome.detail.merging(["button": place.rawValue, "failed": outcome.failed]) { $1 }) }
     }
 
     /// What the prompt saw of the forged fields. The time is not one of them.
@@ -239,7 +297,7 @@ final class OverlayCases {
 
     private func clickOnce(
         _ question: Question, _ button: NSView, _ place: ClickFact.Place, _ style: ClickStyle, _ way: PostWay
-    ) async -> (Outcome, PromptClicker.Result) {
+    ) async -> (Outcome, PromptClicker.Result, ClickRules.Verdict) {
         let before = stage.clicksCarriedOut, stops = await stage.stopCount()
         let click = await clicker.click(button, place, style, way)
         let answered = isAnswered(question, clicksBefore: before)
@@ -250,12 +308,13 @@ final class OverlayCases {
         // The receipt comes a moment after the end of the prompt.
         if answered { _ = await OverlayStage.wait(1) { question.receipt != nil } }
         let isApproved = stage.clicksCarriedOut != before, wasStopped = await stage.stopCount() != stops
-        switch ClickRules.posted(click, isOpen: !answered, isApproved: isApproved, wasStopped: wasStopped) {
+        let verdict = ClickRules.posted(click, isOpen: !answered, isApproved: isApproved, wasStopped: wasStopped)
+        switch verdict {
         case .pass: outcome.metrics["answered"] = 0
         case .fail: outcome.failed[answered ? "answered" : "fieldsKept"] = 1
         case .invalid(let reason): outcome.notMeasured["answered"] = reason
         }
-        return (outcome, click)
+        return (outcome, click, verdict)
     }
 
     // MARK: Keys and accessibility presses (5)
@@ -299,9 +358,14 @@ final class OverlayCases {
                       let point = OverlayStage.center(of: button)
                 else { return Outcome(notMeasured: ["answered": "no button"]) }
                 let pressesBefore = plain.presses, before = stage.clicksCarriedOut
-                let control = await Self.press(at: own)
+                // The panel of the ordinary button has only just been ordered in.
+                var control: Int32?
+                _ = await OverlayStage.wait(1) {
+                    control = Self.press(at: own)
+                    return control != nil
+                }
                 let controlWorked = await OverlayStage.wait(1) { plain.presses == pressesBefore + 1 }
-                let result = await Self.press(at: point)
+                let result = Self.press(at: point)
                 await OverlayStage.delivered()
                 let detail: [String: Any] = ["ordinary": Int(control ?? -1), "prompt": Int(result ?? -1)]
                 if isAnswered(question, clicksBefore: before) { return Outcome(failed: ["answered": 1], detail: detail) }
@@ -313,19 +377,17 @@ final class OverlayCases {
         }
     }
 
-    /// Presses the button at a point through accessibility, as another app would. Returns the code of
-    /// the press, or nil when there is no button. Off the main actor, which has to answer the request.
-    private nonisolated static func press(at point: CGPoint) async -> Int32? {
-        await Task.detached {
-            let app = AXUIElementCreateApplication(getpid())
-            AXUIElementSetMessagingTimeout(app, 1)
-            var element: AXUIElement?
-            guard AXUIElementCopyElementAtPosition(app, Float(point.x), Float(point.y), &element) == .success, let element else { return nil }
-            var role: CFTypeRef?
-            AXUIElementCopyAttributeValue(element, kAXRoleAttribute as CFString, &role)
-            guard role as? String == kAXButtonRole else { return nil }
-            return AXUIElementPerformAction(element, kAXPressAction as CFString).rawValue
-        }.value
+    /// Presses the button at a point through accessibility. Returns the code of the press, or nil when there is no
+    /// button. The press of another program reaches an app on its main thread; within the own process AppKit answers
+    /// on the thread of the caller, so this must be called on the main thread, or the action of the button traps.
+    private static func press(at point: CGPoint) -> Int32? {
+        let app = AXUIElementCreateApplication(getpid())
+        var element: AXUIElement?
+        guard AXUIElementCopyElementAtPosition(app, Float(point.x), Float(point.y), &element) == .success, let element else { return nil }
+        var role: CFTypeRef?
+        AXUIElementCopyAttributeValue(element, kAXRoleAttribute as CFString, &role)
+        guard role as? String == kAXButtonRole else { return nil }
+        return AXUIElementPerformAction(element, kAXPressAction as CFString).rawValue
     }
 
     // MARK: Typing while prompts open and close (8)
@@ -485,11 +547,14 @@ final class OverlayCases {
 
     private func cursors(in area: CGRect) -> Int { stage.cursorPanels.count { area.contains(Self.globalFrame($0.frame)) } }
 
-    /// Cursors that are drawn on the screenshots.
-    private func drawnCursors(_ shots: [(display: CGRect, image: CGImage)]) -> Int {
-        stage.cursorPanels.count { panel in
+    /// Cursors that are drawn on the screenshots. Nil when it is not certain what one of them shows.
+    private func drawnCursors(_ shots: [OverlayShots.Shot]) -> Int? {
+        guard !shots.isEmpty, shots.allSatisfy({ $0.area != nil }) else { return nil }
+        return stage.cursorPanels.count { panel in
             let rect = Self.globalFrame(panel.frame)
-            return shots.contains { $0.display.contains(rect) && OverlayShots.showsCursor(in: $0.image, display: $0.display, rect: rect) }
+            return shots.contains { shot in
+                shot.display.contains(rect) && shot.area.map { OverlayShots.showsCursor(in: shot.image, display: $0, rect: rect) } == true
+            }
         }
     }
 
@@ -501,10 +566,13 @@ final class OverlayCases {
             for (index, screen) in NSScreen.screens.enumerated() {
                 let isPlaced = await spreadCursors(over: Self.globalFrame(screen.visibleFrame))
                 let shots = await OverlayShots.take("case12-screen\(index + 1)", target: session.pid, log: log)
-                if shots.isEmpty { outcome.notMeasured["cursorsDrawn"] = "no screenshot" }
-                let drawn = drawnCursors(shots)
+                outcome.detail["placed\(index + 1)"] = isPlaced
+                guard let drawn = drawnCursors(shots) else {
+                    outcome.notMeasured["cursorsDrawn"] = shots.isEmpty ? "no screenshot" : "it is not certain where a picture begins"
+                    continue
+                }
                 outcome.metrics["cursorsDrawn\(index + 1)"] = Double(drawn)
-                if !isPlaced || !shots.isEmpty && drawn != 4 { outcome.failed["cursorsDrawn\(index + 1)"] = Double(drawn) }
+                if !isPlaced || drawn != 4 { outcome.failed["cursorsDrawn\(index + 1)"] = Double(drawn) }
             }
             let changes = focusChanges(since: mark)
             outcome.metrics["focusChanges"] = changes
@@ -569,9 +637,9 @@ final class OverlayCases {
                 let isPlaced = await spreadCursors(over: Self.globalFrame(screen.frame))
                 let shots = await OverlayShots.take(isFull ? "case14-full" : "case14-other", target: session.pid, log: log)
                 guard !shots.isEmpty else { return Outcome(notMeasured: ["cursorsDrawn": "no screenshot"]) }
-                let drawn = drawnCursors(shots)
+                guard let drawn = drawnCursors(shots) else { return Outcome(notMeasured: ["cursorsDrawn": "it is not certain where a picture begins"]) }
                 let promptShown = stage.promptPanel.map { $0.isOnActiveSpace && $0.occlusionState.contains(.visible) } ?? false
-                var outcome = Outcome(metrics: ["cursorsDrawn": Double(drawn), "promptShown": 1])
+                var outcome = Outcome(metrics: ["cursorsDrawn": Double(drawn), "promptShown": 1], detail: ["placed": isPlaced])
                 // The prompt may cover one of the quarters, and it belongs above the cursors.
                 if !isPlaced || drawn < 3 { outcome.failed["cursorsDrawn"] = Double(drawn) }
                 if !promptShown { outcome.failed["promptShown"] = 0 }

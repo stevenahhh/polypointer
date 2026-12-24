@@ -49,6 +49,19 @@ enum Desk {
     static func windows(firstApp: String? = "com.example.editor") -> [WindowInfo] { [info(first, "A", 1, firstApp)] + others }
 }
 
+final class StuckLook: Sendable {
+    let isAsked = Shared(false)
+    private let gate = DispatchSemaphore(value: 0)
+
+    func pass() {
+        isAsked.set(true)
+        gate.wait()
+        gate.signal()
+    }
+
+    func free() { gate.signal() }
+}
+
 @MainActor
 private final class FakeSessionObserver {
     let handler: @MainActor (StopCause) -> Void
@@ -80,13 +93,15 @@ final class TestApp {
     private(set) var quits = 0
     let sessionStop = Shared<StopCause?>(nil)
     let timeAsleep = Shared(Duration.zero)
+    /// Holds the engine up while it looks at the session.
+    let stuckLook = Shared<StuckLook?>(nil)
     let waits = FakeWaits()
     /// Hears nothing once the app drops it, like the one of the system.
     private weak var sessionObserver: FakeSessionObserver?
     private let first: TestApp?
 
     init(
-        drivers: Drivers = Drivers(), refusal: HostRefusal? = nil, capabilities: CapabilityReport = CapabilityReport(json: nil, osBuild: "X"),
+        drivers: Drivers = Drivers(), connect: ((SystemServices, any EngineClock) -> Drivers)? = nil, refusal: HostRefusal? = nil, capabilities: CapabilityReport = CapabilityReport(json: nil, osBuild: "X"),
         environment: [String: String] = [:], delegated: Bool = false, beside first: TestApp? = nil,
         onProcessEnd: @escaping @Sendable () -> Void = {}
     ) throws {
@@ -109,7 +124,7 @@ final class TestApp {
         edges.capabilities = capabilities
         edges.environment = environment
         edges.permissions = Permissions(check: { [granted] in granted.value.contains($0) }, prompt: { _ in false })
-        edges.drivers = drivers
+        edges.drivers = connect?(services, clock) ?? drivers
         edges.text = AppText(languages: ["en"])
         edges.makeOverlay = { [clock, surface, registrar, access, uptime] control, directory, _, _, items in
             let ticker = FakeTicker(), names = SeatNames(directory: directory, text: Localizer(preferences: ["en"]))
@@ -139,7 +154,11 @@ final class TestApp {
                 sessionObserver = observer
                 return observer
             },
-            stopCause: { [sessionStop] in sessionStop.value }, timeAsleep: { [timeAsleep] in timeAsleep.value }
+            stopCause: { [sessionStop, stuckLook] in
+                stuckLook.value?.pass()
+                return sessionStop.value
+            },
+            timeAsleep: { [timeAsleep] in timeAsleep.value }
         )
         edges.waitForEnd = { [waits] in waits.wait(for: $0, $1) }
         edges.endProcess = { [processEnded] in
@@ -160,7 +179,9 @@ final class TestApp {
 
     deinit { try? FileManager.default.removeItem(atPath: directory) }
 
+    var services: SystemServices { edges.services }
     var host: SeatHost { composition.host }
+    var catalog: WindowCatalog { edges.services.catalog }
     var overlay: SeatOverlay { composition.overlay }
     var socket: String { (first?.directory ?? directory) + "/run/s" }
     var menuTitles: [String] { composition.menu.items().map(\.title) }

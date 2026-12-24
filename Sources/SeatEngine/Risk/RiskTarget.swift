@@ -60,6 +60,7 @@ public struct RiskTarget: Hashable, Sendable {
     public let takesInsertedText: Bool
     /// The name for assistive software. It can differ from what is shown.
     public let label: String?
+    /// Empty when the element shows no text. Nil when that is not known, and then its name makes nothing harmless.
     public let visibleText: String?
     public let surroundings: Surroundings
     public let inItem: InItem
@@ -69,16 +70,16 @@ public struct RiskTarget: Hashable, Sendable {
     public let submitsForm: Bool
     public let form: Form?
     /// The other controls that a press on this one sets off as well, such as the link of the card a button
-    /// stands in. Empty for almost every target. A driver gives them all, each with its name, and without
-    /// others of their own; when it cannot see them all, the target is not known. Their surroundings are not
-    /// used.
-    public let alsoActs: [RiskTarget]
+    /// stands in. Empty when the driver looked and there are none, as for almost every target; nil when it
+    /// cannot tell, and then every action that presses something is refused. It gives them all, each with its name and with none of
+    /// its own. Their surroundings are shown and compared with those of the target.
+    public let alsoActs: [RiskTarget]?
 
     public init(
         identity: String, role: String, roleOrigin: RoleOrigin, clickHandlers: ClickHandlers, takesInsertedText: Bool,
         label: String?, visibleText: String?, surroundings: Surroundings, inItem: InItem,
         inDialogOrBar: InDialogOrBar, isSecure: Bool,
-        isDefaultButton: Bool, submitsForm: Bool, form: Form?, alsoActs: [RiskTarget] = []
+        isDefaultButton: Bool, submitsForm: Bool, form: Form?, alsoActs: [RiskTarget]? = nil
     ) {
         self.identity = identity
         self.role = role

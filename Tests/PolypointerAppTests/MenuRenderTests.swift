@@ -85,7 +85,7 @@ struct MenuRenderTests {
         let granted = state.granted
         let app = AppMenu(
             features: state.features, permissions: Permissions(check: { granted.contains($0) }, prompt: { _ in false }),
-            canAct: state.canAct, text: AppText(languages: [language]), quit: {}
+            canAct: state.canAct, browser: AgentBrowser(open: {}, close: {}), text: AppText(languages: [language]), quit: {}
         )
         app.connections = state.connections
         let names = SeatNames(directory: Windows(), text: Localizer(preferences: [language]))

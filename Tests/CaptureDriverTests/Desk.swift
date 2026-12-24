@@ -215,10 +215,16 @@ func markerCenter(in png: Data) -> (x: Double, y: Double)? {
     }
     guard drawn else { return nil }
     var (sumX, sumY, weight) = (0.0, 0.0, 0.0)
-    for (index, value) in pixels.enumerated() where value > 0 {
-        sumX += Double(value) * (Double(index % width) + 0.5)
-        sumY += Double(value) * (Double(index / width) + 0.5)
-        weight += Double(value)
+    let black = [UInt8](repeating: 0, count: width)
+    // Nearly all rows are black, and a debug build needs seconds for millions of pixels one by one. So these rows
+    // are skipped as a whole.
+    for y in 0..<height where pixels.withUnsafeBytes({ memcmp($0.baseAddress! + y * width, black, width) }) != 0 {
+        for x in 0..<width where pixels[y * width + x] > 0 {
+            let value = Double(pixels[y * width + x])
+            sumX += value * (Double(x) + 0.5)
+            sumY += value * (Double(y) + 0.5)
+            weight += value
+        }
     }
     return weight > 0 ? (sumX / weight, sumY / weight) : nil
 }

@@ -96,7 +96,7 @@ import Testing
         #expect(RiskTarget(TargetFacts(identity: "x", role: "button", form: .none)).form == nil)
         let card = RiskTarget(TargetFacts(identity: "x", role: "button", alsoActs: [TargetFacts(identity: "y", role: "link")]))
         #expect(card.alsoActs == [RiskTarget(TargetFacts(identity: "y", role: "link"))])
-        #expect(target.alsoActs.isEmpty)
+        #expect(target.alsoActs == nil)
     }
 
     /// As the instructions for agents say: here observing again and repeating the action helps.
@@ -136,7 +136,8 @@ import Testing
         await app.stop()
     }
 
-    @Test(arguments: [(.indistinct, "indistinct_element"), (.obstructed, "other_control"), (.unknown, "stale_element")] as [(TargetAnswer, String)])
+    @Test(arguments: [(.indistinct, "indistinct_element"), (.obstructed, "other_control"), (.tooLarge, "window_too_large"),
+                      (.ambiguousWindow, "ambiguous_window"), (.tabNotSelected, "tab_not_selected"), (.tabBar, "tab_bar"), (.unknown, "stale_element")] as [(TargetAnswer, String)])
     func anElementThatCannotBePressedIsRefusedWithItsOwnAnswer(_ answer: TargetAnswer, _ reason: String) async throws {
         let backend = FakeBackend()
         let app = try TestApp(drivers: Drivers(backends: [backend], readers: [HarmlessReader(answer: answer)]))
@@ -167,10 +168,20 @@ import Testing
 
     private static func saveButton(defaultButton: String? = nil) -> TargetFacts {
         var facts = TargetFacts(
-            identity: "x", role: "AXButton", label: "Save", inItem: false, inDialogOrBar: true, isDefaultButton: false
+            identity: "x", role: "AXButton", label: "Save", visibleText: "", inItem: false, inDialogOrBar: true, isDefaultButton: false
         )
         facts.setForm(isInWebContent: false, asksPassword: false, defaultButtonLabel: defaultButton)
         return facts
+    }
+
+    /// Accessibility presses the target itself; only in web content can the press go on to something else.
+    @Test(arguments: [false, true, nil])
+    func pressThroughAccessibilityReachesOnlyItsTargetOutsideOfWebContent(isInWebContent: Bool?) async throws {
+        var facts = Self.saveButton()
+        facts.setForm(isInWebContent: isInWebContent, asksPassword: false, defaultButtonLabel: nil)
+        #expect(facts.alsoActs?.isEmpty == (isInWebContent == false ? true : nil))
+        let click = Intent.click(.element(ElementRef(token: "x")))
+        #expect(try await Self.rate(click, facts).refusal == (isInWebContent == false ? nil : .otherControl))
     }
 
     private static func rate(_ intent: Intent, _ facts: TargetFacts) async throws -> RiskAssessment {
@@ -193,6 +204,29 @@ import Testing
         #expect(try await Self.rate(.click(.element(ElementRef(token: "x"))), facts).level == .safe)
         let press = try await Self.rate(.pressKey(KeyPress(key: "return")), facts)
         #expect(press.level > .safe && press.label?.hasSuffix("Send") == true)
+    }
+
+    /// As the instructions for agents say: here closing what is in the way helps.
+    @Test func onceNothingCoversTheTargetTheRepeatedClickIsPerformed() async throws {
+        struct CoveredReader: WindowReader {
+            let isCovered: Shared<Bool>
+            func reads(_ window: WindowRef) -> Bool { true }
+            func elements(of window: WindowRef) async throws(PerceptionError) -> [ObservedElement] { [] }
+            func waitFor(_ condition: Condition, in window: WindowRef) async throws(PerceptionError) -> Observation { Observation("holds") }
+            func facts(about target: Target?, in window: WindowRef) async -> TargetAnswer {
+                isCovered.value ? .obstructed : await HarmlessReader().facts(about: target, in: window)
+            }
+        }
+        let backend = FakeBackend(), isCovered = Shared(true)
+        let app = try TestApp(drivers: Drivers(backends: [backend], readers: [CoveredReader(isCovered: isCovered)]))
+        try await app.start()
+        let agent = try await app.agent(leasing: Desk.first)
+        try await eventually("the focus is known") { await app.isFocusKnown() }
+        #expect(try await agent.click().reason == "other_control")
+        #expect(backend.performed.isEmpty)
+        isCovered.set(false)
+        #expect(try await agent.click().outcome == "done")
+        await app.stop()
     }
 
     /// Reading a window through accessibility takes thousands of calls into its app.

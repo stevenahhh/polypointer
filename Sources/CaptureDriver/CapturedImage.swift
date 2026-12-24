@@ -7,6 +7,9 @@ import SeatCore
 ///
 /// A window with more than `maxSide` pixels on a side is not cropped. It arrives whole at a lower
 /// `scale`, so details are coarser but points convert the same way.
+///
+/// Points can be off when the window changed its size and back while the picture was taken; see
+/// `WindowCapture.capture`.
 public struct CapturedImage: Sendable {
     /// Also bounds the memory: at most `maxSide * maxSide` pixels of 4 bytes before compression.
     public static let maxSide = 2560

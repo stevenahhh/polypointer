@@ -154,13 +154,18 @@ final class FakeFocus: HumanFocusSource {
 /// Stands in for the engine: counts authorized events and refuses from a chosen one on.
 final class FakeValidity: PermitValidity {
     private struct State {
+        var epoch: UInt64 = 1
         var events = 0
         var refusal: (from: Int, error: ActionError)?
         var onAuthorize: [Int: @Sendable () -> Void] = [:]
     }
 
     private let state = Mutex(State())
-    let currentEpoch: UInt64 = 1
+    let stopSignal = StopSignal()
+    var currentEpoch: UInt64 { state.withLock { $0.epoch } }
+
+    /// A stop, quit, sleep or lock, while the engine is stuck and releases nothing.
+    func stop() { state.withLock { $0.epoch += 1 } }
 
     var events: Int { state.withLock { $0.events } }
 
@@ -190,22 +195,27 @@ struct FakeElement: Sendable {
 /// One app with one leased window. Element `n` is an accessibility reference that is equal only to
 /// itself; no process is ever contacted.
 final class FakeApp: AccessibilityCalls, WindowLocating {
-    enum Call: Hashable, Sendable { case attributes, value, children, press, set, focusedWindow, windows, match, observe, canPress, canSet }
+    enum Call: Hashable, Sendable { case attributes, value, children, press, set, focusedWindow, mainWindow, windows, match, observe, canPress, canSet }
 
     struct State: Sendable {
         var elements: [Int32: FakeElement] = [:]
-        var focused: Int32?
+        /// The key and the main window, as the app names them also while it is not in front.
+        var focused: Int32? = FakeApp.root
+        var main: Int32? = FakeApp.root
         var windows = [FakeApp.root, FakeApp.humanWindow]
         var focusedElement: Int32?
         /// The element at every point, and the last point asked for.
         var hit: Int32?
         var askedPoint: CGPoint?
-        var isFrontmost = true
+        var isFrontmost = false
         var isTrusted = true
         var hasQuit = false
         /// Answers of `match` before the usual one.
         var matches: [WindowMatch<AXWindow>] = []
         var match: WindowMatch<AXWindow> = .one(FakeApp.window(FakeApp.root))
+        /// Whether the leased window exists, and whether it is a tab that is not selected.
+        var isListed = true
+        var isUnselectedTab = false
         var onPress: @Sendable (Int32, inout State) -> Void = { _, _ in }
         /// Replaces what a set does.
         var onSet: (@Sendable (Int32, AXSettable, AXContent, inout State) -> Void)?
@@ -219,7 +229,7 @@ final class FakeApp: AccessibilityCalls, WindowLocating {
         var refusesObservers = false
         var handlers: [ObjectIdentifier: @Sendable () -> Void] = [:]
         var counts: [Call: Int] = [:]
-        /// Values and children that were asked for with one question.
+        /// Attributes and children that were asked for with one question.
         var together = 0
         var pressed: [Int32] = []
         var sets: [Int32] = []
@@ -229,6 +239,15 @@ final class FakeApp: AccessibilityCalls, WindowLocating {
         private var ticks = 0
 
         mutating func change(_ id: Int32, _ body: (inout FakeElement) -> Void) { body(&elements[id]!) }
+
+        /// The person goes to a window of this app.
+        mutating func personEnters(_ window: Int32 = FakeApp.root) { (isFrontmost, focused, main) = (true, window, window) }
+
+        /// The person selects another tab of the leased window, which is a window of its own.
+        mutating func switchTab() {
+            windows = windows.map { $0 == FakeApp.root ? 70 : $0 }
+            (match, isUnselectedTab) = (.notFound, true)
+        }
 
         /// Gives the element a value it never had before.
         mutating func tick(_ id: Int32) {
@@ -256,7 +275,6 @@ final class FakeApp: AccessibilityCalls, WindowLocating {
             state.elements[Self.root] = FakeElement(
                 attributes: AXAttributes(role: "AXWindow", label: "B", frame: CGRect(origin: Self.origin, size: CGSize(width: 400, height: 300))))
             state.elements[Self.humanWindow] = FakeElement(attributes: AXAttributes(role: "AXWindow", label: "A"))
-            state.focused = Self.humanWindow
         }
     }
 
@@ -367,11 +385,11 @@ final class FakeApp: AccessibilityCalls, WindowLocating {
         return (children.prefix(limit).map(Self.element), children.count <= limit)
     }
 
-    func inside(of element: AXElement, limit: Int) throws(AXCallFailure) -> AXInside {
+    func attributesAndChildren(of element: AXElement, limit: Int) throws(AXCallFailure) -> (attributes: AXAttributes, children: AXChildren?) {
+        let attributes = try attributes(of: element)
+        guard !attributes.isSecure else { return (attributes, nil) }
         change { $0.together += 1 }
-        return AXInside(
-            value: Result { () throws(AXCallFailure) in try value(of: element) },
-            children: Result { () throws(AXCallFailure) in try children(of: element, limit: limit) })
+        return (attributes, Result { () throws(AXCallFailure) in try children(of: element, limit: limit) })
     }
 
     private func guarded(_ element: AXElement) throws(AXCallFailure) -> FakeElement {
@@ -397,6 +415,10 @@ final class FakeApp: AccessibilityCalls, WindowLocating {
     func focusedWindow(pid: Int32) throws(AXCallFailure) -> AXElement? {
         try enter(.focusedWindow)
         return change { $0.focused }.map(Self.element)
+    }
+    func mainWindow(pid: Int32) throws(AXCallFailure) -> AXElement? {
+        try enter(.mainWindow)
+        return change { $0.main }.map(Self.element)
     }
     func windows(pid: Int32) throws(AXCallFailure) -> [AXElement] {
         try enter(.windows)
@@ -436,6 +458,7 @@ final class FakeApp: AccessibilityCalls, WindowLocating {
             if let onSet = state.onSet {
                 onSet(id, attribute, content, &state)
             } else {
+                if attribute == .main { state.main = id }
                 state.change(id) { $0.apply(attribute, content) }
             }
             return state.actionError
@@ -456,6 +479,9 @@ final class FakeApp: AccessibilityCalls, WindowLocating {
         try enter(.match)
         return change { $0.matches.isEmpty ? $0.match : $0.matches.removeFirst() }
     }
+
+    func isListed(_ window: WindowRef) -> Bool { change { $0.isListed } }
+    func isUnselectedTab(_ window: WindowRef) async -> Bool { change { $0.isUnselectedTab } }
 }
 
 private final class FakeObservation: Sendable {
@@ -474,6 +500,7 @@ extension FakeElement {
         switch attribute {
         case .value: value = content
         case .selected: attributes.isSelected = true
+        case .main: break
         case .selectedText:
             let text = (value?.string ?? "") as NSString
             let range = selection ?? NSRange(location: text.length, length: 0)
@@ -483,7 +510,7 @@ extension FakeElement {
     }
 }
 
-/// The driver over a fake app. The human types in another window of the same app.
+/// The driver over a fake app. The human is in another app, and the leased window is the main one of its own.
 struct Harness: Sendable {
     static let seat = SeatID(slot: 0, serial: 1)
     static let otherSeat = SeatID(slot: 1, serial: 2)
@@ -491,7 +518,7 @@ struct Harness: Sendable {
 
     let app: FakeApp
     let clock = FakeClock()
-    let focus = FakeFocus(.window(WindowRef(pid: FakeApp.pid, windowID: 1)))
+    let focus = FakeFocus(.window(WindowRef(pid: 999, windowID: 1)))
     let validity = FakeValidity()
     let lanes: ProcessLanes
     let driver: AccessibilityDriver
@@ -502,10 +529,20 @@ struct Harness: Sendable {
     }
 
     /// For calls that reach `app` through something in between.
-    init(app: FakeApp, calls: any AccessibilityCalls, windows: any WindowLocating, limits: WindowTree.Limits = WindowTree.Limits()) {
+    init(
+        app: FakeApp, calls: any AccessibilityCalls, windows: any WindowLocating, limits: WindowTree.Limits = WindowTree.Limits(),
+        makesWindowMain: Bool = false
+    ) {
         self.app = app
         lanes = ProcessLanes(clock: clock)
-        driver = AccessibilityDriver(calls: calls, windows: windows, focus: focus, lanes: lanes, clock: clock, limits: limits)
+        driver = AccessibilityDriver(calls: calls, windows: windows, focus: focus, lanes: lanes, clock: clock, limits: limits,
+            makesWindowMain: makesWindowMain)
+    }
+
+    /// The human types in another window of the leased app.
+    func putPersonIntoTheSameApp() {
+        focus.move(to: .window(WindowRef(pid: FakeApp.pid, windowID: 1)))
+        app.change { $0.personEnters(FakeApp.humanWindow) }
     }
 
     func observe() async throws -> WindowContent {

@@ -99,34 +99,51 @@ final class TreeOutline {
     let tree: WindowTree
     private let nodes: [Node]
     private let children: [[Int]]
+    private let isControl: [Bool]
+    private let isField: [Bool]
+    /// Rows, cells and what is directly in a list.
+    private let isRow: [Bool]
+    /// Of each element alone, without what changes by itself.
+    private let ownTexts: [[Fingerprint.Text]]
     /// Of each element with everything inside it.
     private var texts: [[Fingerprint.Text]]
     /// The texts that were left out.
     private var passing: [[Fingerprint.Text]]
     private var controls: [Set<Look>]
     private var isWhole: [Bool]
+    // What was worked out for one target and serves the others too. All of it depends on the tree alone.
     private var parts: [Int: [Part]] = [:]
     private var looks: [Int: [Look: [Int]]] = [:]
+    private var ownLooks: [Look?]
+    private var alikes: [[Int]?]
+    private var isBesideAlike: [Int: Bool] = [:]
 
     init(_ tree: WindowTree) {
         self.tree = tree
         nodes = tree.nodes
         children = tree.childIndices
+        isControl = nodes.map { Self.controlRoles.contains($0.content.role) }
+        isField = nodes.map { AccessibilityDriver.textRoles.contains($0.content.role) }
+        isRow = nodes.map { [nodes] node in
+            ["AXRow", "AXCell"].contains(node.content.role) || node.parent.map { Self.listRoles.contains(nodes[$0].content.role) } ?? false
+        }
         let all = nodes.map { Self.allTexts(of: $0.content) }
-        texts = all.map { $0.filter { $0.kind != .passing } }
+        ownTexts = all.map { $0.filter { $0.kind != .passing } }
+        texts = ownTexts
         passing = all.map { $0.filter { $0.kind == .passing } }
         controls = Array(repeating: [], count: nodes.count)
+        ownLooks = Array(repeating: nil, count: nodes.count)
+        alikes = Array(repeating: nil, count: nodes.count)
         isWhole = nodes.map(\.isWhole)
         // Children always come after their parent.
         for index in nodes.indices.reversed() {
-            let content = nodes[index].content
-            if !AccessibilityDriver.textRoles.contains(content.role) {
+            if !isField[index] {
                 texts[index] += children[index].flatMap { texts[$0] }
                 passing[index] += children[index].flatMap { passing[$0] }
             }
             controls[index] = children[index].reduce(into: []) { $0.formUnion(controls[$1]) }
             isWhole[index] = isWhole[index] && children[index].allSatisfy { isWhole[$0] }
-            if isControl(index) { controls[index].insert(look(index)) }
+            if isControl[index] { controls[index].insert(look(index)) }
         }
     }
 
@@ -158,9 +175,10 @@ final class TreeOutline {
     func fingerprint(of target: Int) -> Fingerprint {
         let scope = scope(of: target)
         let parts = parts(of: scope)
-        let isShared = scope.start != nil && scope.start == scope.whole && !isField(target)
+        let isShared = scope.start != nil && scope.start == scope.whole && !isField[target]
         let found = isShared ? texts[scope.path[scope.whole!]] : parts.flatMap { texts(of: $0, target: target) }
-        return Fingerprint(texts: found, twins: twins(of: scope), certainty: certainty(of: scope, parts, found))
+        let twins = twins(of: scope)
+        return Fingerprint(texts: found, twins: twins, certainty: certainty(of: scope, parts, found, twins))
     }
 
     /// All that the fingerprint of the target comes from, except the target itself.
@@ -169,7 +187,7 @@ final class TreeOutline {
         func reading(_ part: Part) -> Reading {
             Reading(
                 element: nodes[part.index].element, texts: texts(of: part, target: target), isInPane: part.isInPane,
-                children: isField(part.index) ? nil : children[part.index].map { nodes[$0].element })
+                children: isField[part.index] ? nil : children[part.index].map { nodes[$0].element })
         }
         let twins = twins(of: scope).flatMap { twins in
             let parent = scope.path[twins.level - 1]
@@ -179,7 +197,7 @@ final class TreeOutline {
         let parts = parts(of: scope).filter { $0.index != target }
         let counted = Set(parts.filter { !$0.isInPane }.map(\.index) + [target])
         let told = (withTold ? telling(target) ?? [] : []).filter { !counted.contains($0) }.map { index in
-            Reading(element: nodes[index].element, texts: Self.texts(of: nodes[index].content), isInPane: false, children: nil)
+            Reading(element: nodes[index].element, texts: ownTexts[index], isInPane: false, children: nil)
         }
         return twins + told + parts.map(reading)
     }
@@ -189,7 +207,7 @@ final class TreeOutline {
     /// The texts that tell a person which item the target belongs to. With `withTold`, `evidence` has all of them.
     func surroundings(of target: Int) -> Surroundings {
         guard let found = telling(target) else { return .unknown }
-        var texts = found.map { Self.texts(of: nodes[$0].content).filter { $0.kind != .control }.map(\.text) }
+        var texts = found.map { ownTexts[$0].filter { $0.kind != .control }.map(\.text) }
         // The last element can be the first of the item, whose text must not be cut off.
         if texts.joined().count > Surroundings.maxTexts, let last = texts.popLast()?.last {
             texts = [Array(texts.joined().prefix(Surroundings.maxTexts - 1)), [last]] + texts
@@ -204,7 +222,7 @@ final class TreeOutline {
     private func telling(_ target: Int) -> [Int]? {
         let scope = scope(of: target), path = scope.path
         let counted = Set(parts(of: scope).map(\.index))
-        let own = isControl(target) || nodes[target].content.label != nil ? [] : subtree(of: target).dropFirst().filter(tells)
+        let own = isControl[target] || nodes[target].content.label != nil ? [] : subtree(of: target).dropFirst().filter(tells)
         var around: [Int] = []
         for level in path.indices.dropLast().reversed() {
             let siblings = children[path[level]], place = siblings.firstIndex(of: path[level + 1])!
@@ -227,7 +245,7 @@ final class TreeOutline {
     }
 
     private func tells(_ index: Int) -> Bool {
-        Self.texts(of: nodes[index].content).contains { $0.kind != .control && !$0.text.allSatisfy(\.isWhitespace) }
+        ownTexts[index].contains { $0.kind != .control && !$0.text.allSatisfy(\.isWhitespace) }
     }
 
     // MARK: - Effects
@@ -247,16 +265,16 @@ final class TreeOutline {
     // MARK: - What counts
 
     private func scope(of target: Int) -> Scope {
-        let path = Array(sequence(first: target) { [nodes] in nodes[$0].parent }).reversed() as [Int]
+        var path = [target]
+        while let parent = nodes[path[path.count - 1]].parent { path.append(parent) }
+        path.reverse()
         let last = path.count - 1
         // Buttons with their texts beside them: which text belongs to which button is not said.
-        let beside = last > 0 ? children[path[last - 1]].compactMap(repeatable) : []
-        let isBesideAlike = Set(beside).count < beside.count
-        var start = isBesideAlike ? last - 1 : nil
+        var start = last > 0 && hasAlike(path[last - 1]) ? last - 1 : nil
         var whole = start
-        for level in path.indices.dropFirst() where !(level == last && isControl(target)) {
+        for level in path.indices.dropFirst() where !(level == last && isControl[target]) {
             let index = path[level]
-            let isListed = isRow(index) || isBesideLike(target, path[level...])
+            let isListed = isRow[index] || isBesideLike(target, path[level...])
             guard isItem(index) || Self.listRoles.contains(nodes[index].content.role) && isListed else { continue }
             start = min(start ?? level, level)
             guard isListed || alike(index).contains(where: { !isWhole[$0] || !fields(in: $0).isDisjoint(with: fields(in: index)) }) else { continue }
@@ -267,20 +285,43 @@ final class TreeOutline {
     }
 
     /// Whether the target is, or belongs to, an item of a list. Nil when that cannot be told: not all around
-    /// it was read, or something around it has a sibling of its role. Only the parts of a split view are known to be panes.
-    func isInItem(_ target: Int) -> Bool? {
+    /// it was read, or something around it has a sibling of its role and is not known to be a pane. Known are
+    /// the parts of a split view and, outside of web content, where no page can claim a role, what is beside
+    /// a splitter or in a toolbar.
+    func isInItem(_ target: Int, isOutsideOfWeb: Bool) -> Bool? {
         let scope = scope(of: target), path = scope.path
         if scope.whole != nil { return true }
+        let toolbar = isOutsideOfWeb ? path.firstIndex { nodes[$0].content.role == "AXToolbar" } : nil
         let isKnown = path.dropLast().allSatisfy { nodes[$0].isWhole } && path.indices.dropFirst().allSatisfy { level in
             let index = path[level]
-            if level == path.count - 1, isControl(target) { return true }
-            let isPart = nodes[path[level - 1]].content.role == "AXSplitGroup" && !isBesideLike(target, path[level...])
-            return isPart || !isRow(index) && alike(index).isEmpty
+            if level == path.count - 1, isControl[target] { return true }
+            guard !isRow[index], !isBesideLike(target, path[level...]) else { return false }
+            let parent = path[level - 1]
+            // Among all that is in the parent, not only what has the same role.
+            let isBesideSplitter = isOutsideOfWeb && children[parent].contains { nodes[$0].content.role == "AXSplitter" }
+            return alike(index).isEmpty || nodes[parent].content.role == "AXSplitGroup" || isBesideSplitter
+                || toolbar.map { $0 < level } ?? false
         }
         return isKnown ? false : nil
     }
 
-    private func alike(_ index: Int) -> [Int] { siblings(of: index).filter { nodes[$0].content.role == nodes[index].content.role } }
+    /// The siblings of the same role.
+    private func alike(_ index: Int) -> [Int] {
+        if let known = alikes[index] { return known }
+        let role = nodes[index].content.role
+        let found = nodes[index].parent.map { children[$0].filter { $0 != index && nodes[$0].content.role == role } } ?? []
+        alikes[index] = found
+        return found
+    }
+
+    /// Whether two of the elements directly in this one show a list by themselves.
+    private func hasAlike(_ parent: Int) -> Bool {
+        if let known = isBesideAlike[parent] { return known }
+        let beside = children[parent].compactMap(repeatable)
+        let found = Set(beside).count < beside.count
+        isBesideAlike[parent] = found
+        return found
+    }
 
     /// `path` leads to the target from an element. A sibling of that element holds something like the target.
     private func isBesideLike(_ target: Int, _ path: ArraySlice<Int>) -> Bool {
@@ -289,24 +330,19 @@ final class TreeOutline {
 
     /// Two of these side by side show a list: the same control again, or links.
     private func repeatable(_ index: Int) -> Look? {
-        isControl(index) ? look(index) : nodes[index].content.role == "AXLink" ? Look(role: "AXLink", texts: []) : nil
-    }
-
-    private func isRow(_ index: Int) -> Bool {
-        ["AXRow", "AXCell"].contains(nodes[index].content.role)
-            || nodes[index].parent.map { Self.listRoles.contains(nodes[$0].content.role) } ?? false
+        isControl[index] ? look(index) : nodes[index].content.role == "AXLink" ? Look(role: "AXLink", texts: []) : nil
     }
 
     private func isItem(_ index: Int) -> Bool {
         let role = nodes[index].content.role
         guard !Self.containerRoles.contains(role) else { return false }
-        return isRow(index) || !alike(index).isEmpty
+        return isRow[index] || !alike(index).isEmpty
     }
 
     /// `path` leads to the target from the level of `index`. A control is known by its name wherever it
     /// is, anything else by the same place in the same kind of element.
     private func holdsLike(_ target: Int, _ index: Int, _ path: ArraySlice<Int>) -> Bool {
-        if isControl(target) { return controls[index].contains(look(target)) }
+        if isControl[target] { return controls[index].contains(look(target)) }
         guard let first = path.first, nodes[index].content.role == nodes[first].content.role else { return false }
         return path.count == 1 || children[index].contains { holdsLike(target, $0, path.dropFirst()) }
     }
@@ -314,7 +350,7 @@ final class TreeOutline {
     private func parts(of scope: Scope) -> [Part] {
         let target = scope.path.last!
         guard let start = scope.start else {
-            return (isControl(target) && !isField(target) ? subtree(of: target) : [target]).map { Part(index: $0, isInPane: false) }
+            return (isControl[target] && !isField[target] ? subtree(of: target) : [target]).map { Part(index: $0, isInPane: false) }
         }
         var found: [Part] = []
         for level in start..<scope.path.count {
@@ -328,7 +364,7 @@ final class TreeOutline {
             let next = level + 1 < scope.path.count ? scope.path[level + 1] : nil
             for child in children[index] where child != next {
                 // Lists and other items beside the way to the target.
-                if let next, Self.listRoles.contains(nodes[child].content.role) || isRow(child) && isRow(next)
+                if let next, Self.listRoles.contains(nodes[child].content.role) || isRow[child] && isRow[next]
                     || holdsLike(target, child, scope.path[(level + 1)...]) { continue }
                 found += subtree(of: child).map { Part(index: $0, isInPane: true) }
             }
@@ -338,7 +374,7 @@ final class TreeOutline {
 
     /// The value of a field that is the target does not count, because typing changes it.
     private func texts(of part: Part, target: Int) -> [Fingerprint.Text] {
-        Self.texts(of: nodes[part.index].content, isInPane: part.isInPane || part.index == target)
+        part.isInPane || part.index == target ? ownTexts[part.index].filter { $0.kind != .field } : ownTexts[part.index]
     }
 
     private func twins(of scope: Scope) -> [Fingerprint.Twins] {
@@ -353,40 +389,45 @@ final class TreeOutline {
     }
 
     private func look(_ index: Int) -> Look {
-        Look(role: nodes[index].content.role, texts: isControl(index)
+        if let known = ownLooks[index] { return known }
+        let look = Look(role: nodes[index].content.role, texts: isControl[index]
             ? [Fingerprint.Text(kind: .control, text: name(index))] : texts[index].filter { $0.kind != .control })
+        ownLooks[index] = look
+        return look
     }
 
-    private func certainty(of scope: Scope, _ parts: [Part], _ found: [Fingerprint.Text]) -> Fingerprint.Certainty {
+    private func certainty(
+        of scope: Scope, _ parts: [Part], _ found: [Fingerprint.Text], _ twins: [Fingerprint.Twins]
+    ) -> Fingerprint.Certainty {
         let target = scope.path.last!
         let isUnread = parts.contains { part in
             let node = nodes[part.index]
-            let isValueLeftOut = isField(part.index) && (part.isInPane || part.index == target)
+            let isValueLeftOut = isField[part.index] && (part.isInPane || part.index == target)
             return node.content.unread.contains(.label) || node.content.unread.contains(.value) && !isValueLeftOut
                 || !node.isWhole && !(part.isInPane && part.isOnPath)
         }
         guard tree.end != .time, !isUnread else { return .unread }
         // Observing again would not read a secure field either.
         if parts.contains(where: { !$0.isInPane && $0.index != target && nodes[$0.index].content.isSecure }) { return .indistinct }
-        if isToldOnlyByPassingTexts(scope) { return .indistinct }
+        if isToldOnlyByPassingTexts(scope, twins) { return .indistinct }
         func hasNamesake(in places: some Sequence<Int>) -> Bool { places.contains { $0 != target && isAlike($0, target) } }
-        if isControl(target), name(target).isEmpty,
+        if isControl[target], name(target).isEmpty,
            scope.whole == nil ? hasNamesake(in: nodes.indices) : hasNamesake(in: parts.lazy.map(\.index)) { return .indistinct }
         if scope.whole == nil || found.contains(where: { $0.kind != .control }) { return .known }
         // Rarely gets here, which matters because this looks at the whole window.
-        let own = isControl(target) ? texts[target].filter { $0.kind == .control }.count : 0
+        let own = isControl[target] ? texts[target].filter { $0.kind == .control }.count : 0
         return found.count <= own && !hasNamesake(in: nodes.indices) ? .known : .indistinct
     }
 
     /// An item that shows nothing else that could name it, or that differs from its twins in nothing else.
-    private func isToldOnlyByPassingTexts(_ scope: Scope) -> Bool {
+    private func isToldOnlyByPassingTexts(_ scope: Scope, _ twins: [Fingerprint.Twins]) -> Bool {
         guard let whole = scope.whole else { return false }
         let isUnnamed = (whole..<scope.path.count).contains { level in
             let index = scope.path[level]
             guard !passing[index].isEmpty, texts[index].allSatisfy({ $0.kind == .control || PassingText.isDateOrNumber($0.text) }) else { return false }
             return level == whole || isEntry(scope.path[level...])
         }
-        return isUnnamed || twins(of: scope).contains { twins in
+        return isUnnamed || twins.contains { twins in
             let siblings = children[scope.path[twins.level - 1]]
             return twins.places.contains { passing[siblings[$0]] != passing[siblings[twins.place]] }
         }
@@ -404,21 +445,15 @@ final class TreeOutline {
 
     func index(of element: AXElement) -> Int? { nodes.firstIndex { $0.element == element } }
 
-    private func isControl(_ index: Int) -> Bool { Self.controlRoles.contains(nodes[index].content.role) }
-
-    private func isField(_ index: Int) -> Bool { AccessibilityDriver.textRoles.contains(nodes[index].content.role) }
-
     private func name(_ index: Int) -> String {
-        nodes[index].content.label ?? (isField(index) ? "" : texts[index].map(\.text).joined(separator: " "))
+        nodes[index].content.label ?? (isField[index] ? "" : texts[index].map(\.text).joined(separator: " "))
     }
 
     private func isAlike(_ index: Int, _ other: Int) -> Bool {
-        isControl(index) && look(index) == look(other)
+        isControl[index] && look(index) == look(other)
     }
 
     private func fields(in index: Int) -> Set<Look> { controls[index].filter { AccessibilityDriver.textRoles.contains($0.role) } }
-
-    private func siblings(of index: Int) -> [Int] { nodes[index].parent.map { children[$0].filter { $0 != index } } ?? [] }
 
     /// In reading order.
     private func subtree(of index: Int) -> [Int] {

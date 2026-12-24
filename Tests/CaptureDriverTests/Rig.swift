@@ -26,12 +26,12 @@ struct Rig: Sendable {
 
     /// `ended` fires once the capture's own work is over, also when the caller got its answer earlier.
     func start(
-        _ window: WindowRef = Desk.window, ended: Signal = Signal()
+        _ window: WindowRef = Desk.window, by seat: SeatID? = nil, ended: Signal = Signal()
     ) -> Task<Result<CapturedImage, CaptureError>, Never> {
         Task { [desk, capture] in
             do throws(CaptureError) {
                 let life = Lifetime(ended)
-                return .success(try await capture.capture(window) { [life] in
+                return .success(try await capture.capture(window, by: seat) { [life] in
                     _ = life
                     return await desk.isLeased()
                 })
@@ -41,8 +41,8 @@ struct Rig: Sendable {
         }
     }
 
-    func result(_ window: WindowRef = Desk.window) async throws -> Result<CapturedImage, CaptureError> {
-        let task = start(window)
+    func result(_ window: WindowRef = Desk.window, by seat: SeatID? = nil) async throws -> Result<CapturedImage, CaptureError> {
+        let task = start(window, by: seat)
         return try await within { await task.value }
     }
 

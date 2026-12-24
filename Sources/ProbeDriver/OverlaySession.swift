@@ -265,6 +265,7 @@ final class OverlaySession {
         // A forged click close to a real one would measure something else.
         try await pause(1)
         var ways: [PostWay] = []
+        poster.target = session.pid
         for way in PostWay.allCases {
             let mark = inbox.mark
             // After a stop the engine would ask nothing.
@@ -294,7 +295,7 @@ final class OverlaySession {
                 "way": way.rawValue, "ended": click.ends.map(\.rawValue), "promptGone": !isOpen, "approved": isApproved, "stopped": wasStopped,
                 "halves": click.facts.map(\.json),
             ]
-            if click.ends.contains(.neverArrived) { detail["inProbeTarget"] = await session.reach(by: way, from: poster) }
+            if click.ends.contains(.neverArrived) { detail["inProbeTarget"] = await session.reach(by: way, from: poster).rawValue }
             log.note("forged click before step 4", detail: detail)
         }
         poster.restorePointer()

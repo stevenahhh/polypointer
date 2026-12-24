@@ -1,1 +1,16 @@
-{}
+{
+  "26C62": {
+    "browser-background": {
+      "subVerdicts": {
+        "coveredDrag": "go",
+        "crossOriginIframe": "go",
+        "idleOpen": "untested",
+        "launch": "go",
+        "minimized": "go",
+        "otherSpace": "untested",
+        "sameSiteIframe": "go"
+      },
+      "verdict": "go"
+    }
+  }
+}

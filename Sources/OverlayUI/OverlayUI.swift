@@ -71,7 +71,7 @@ public final class SeatOverlay {
         self.promptPanel = promptPanel
         self.permissions = permissions
         self.control = StopControl(
-            stopEpoch: { await control.snapshot().stopEpoch }, stopAll: { await control.stopAll(for: $0) },
+            stopEpoch: { await control.snapshot().stopEpoch }, beginStop: { control.beginStop(for: $0) },
             resumeAll: { await control.resume() }
         )
         watch = EngineWatch(control: control, clock: clock)

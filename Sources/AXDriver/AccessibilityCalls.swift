@@ -44,17 +44,6 @@ struct AXAttributes: Hashable, Sendable {
     var unread: Set<AXPart> = []
 }
 
-extension AXAttributes {
-    /// Containers that hold only other elements. A group and a cell can show a text of their own.
-    private static let rolesWithoutValue: Set<String> = [
-        "AXWindow", "AXSheet", "AXDrawer", "AXPopover", "AXToolbar", "AXScrollArea", "AXSplitGroup", "AXTabGroup",
-        "AXList", "AXTable", "AXOutline", "AXBrowser", "AXRow", "AXColumn", "AXMenu", "AXMenuBar",
-    ]
-
-    /// A button has a value only when it is a special one, such as a switch, which its subrole says.
-    var canHaveValue: Bool { !Self.rolesWithoutValue.contains(role) && !(role == "AXButton" && subrole == nil) }
-}
-
 typealias AXChildren = Result<(elements: [AXElement], isAll: Bool), AXCallFailure>
 
 enum AXSettable: Hashable, Sendable { case value, selectedText, selected, main }

@@ -359,6 +359,23 @@ import Testing
 
     // MARK: - Single rules
 
+    /// An app can give a value to any element, also to one that usually has none.
+    @Test(arguments: ["AXButton", "AXRow", "AXToolbar", "AXList"]) func aValueInTheItemCountsWhateverHasIt(role: String) async throws {
+        app.add(9, "AXTable")
+        for id in [Int32(10), 30] {
+            app.add(id, "AXRow", to: 9)
+            app.add(id + 1, "AXStaticText", value: .text("Row \(id)"), to: id)
+            app.addButton(id + 2, "Delete", to: id)
+            app.add(id + 3, role == "AXRow" ? "AXGroup" : role, label: "Part", to: id)
+        }
+        let changed: Int32 = role == "AXRow" ? 10 : 13
+        app.change { state in state.change(changed) { $0.value = .text("open") } }
+        let ref = try await deleteButtons()[0]
+        app.change { state in state.change(changed) { $0.value = .text("closed") } }
+        #expect(try await press(ref) == .notDispatched(.staleElement))
+        #expect(app.pressed.isEmpty)
+    }
+
     /// Only one contact can be deleted, and its name is in a field. The same field in the other one shows a list.
     @Test func anItemBesideOneWithTheSameFieldCountsWithTheValuesOfItsFields() async throws {
         for (id, name) in [(Int32(10), "Alice"), (20, "Carol")] {

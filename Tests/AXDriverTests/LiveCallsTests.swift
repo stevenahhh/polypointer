@@ -68,12 +68,6 @@ import Testing
         #expect(LiveAccessibilityCalls.children(from: [child, child, child] as NSArray, limit: 2) == nil)
     }
 
-    @Test(arguments: [("AXRow", nil, false), ("AXScrollArea", nil, false), ("AXButton", nil, false), ("AXButton", "AXToggle", true),
-                      ("AXGroup", nil, true), ("AXCell", nil, true), ("AXStaticText", nil, true), ("AXSomethingNew", nil, true)] as [(String, String?, Bool)])
-    func onlyWhatHoldsNothingButOtherElementsHasNoValue(role: String, subrole: String?, expected: Bool) {
-        #expect(AXAttributes(role: role, subrole: subrole).canHaveValue == expected)
-    }
-
     @Test func aProcessThatDoesNotExistIsAnErrorForEveryCall() {
         // Above the largest process identifier of macOS.
         let nobody: Int32 = 9_999_999

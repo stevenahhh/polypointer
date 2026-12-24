@@ -179,7 +179,7 @@ extension AccessibilityCalls {
     }
 
     private func content(of element: AXElement, _ attributes: AXAttributes) throws(AXCallFailure) -> NodeContent {
-        guard !attributes.isSecure, attributes.canHaveValue else { return NodeContent(attributes, value: nil) }
+        guard !attributes.isSecure else { return NodeContent(attributes, value: nil) }
         return try NodeContent(attributes, Result { () throws(AXCallFailure) in try value(of: element) })
     }
 

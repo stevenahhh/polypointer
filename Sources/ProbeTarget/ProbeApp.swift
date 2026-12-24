@@ -19,6 +19,8 @@ final class ProbeApp: NSObject, NSApplicationDelegate {
     var armed: [any DispatchSourceTimer] = []
     /// Windows that `arm` closed. They are gone for good, as the closed window of an ordinary app is.
     private(set) var closed: Set<String> = []
+    /// The frames of B and C while they are tabs of one window, otherwise empty.
+    var framesBeforeTabs: [String: NSRect] = [:]
     private var stallOnKeyChangeMs = 0
     private var acceptsFirstMouse = false
     private var eventMonitor: Any?

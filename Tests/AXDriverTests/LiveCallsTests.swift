@@ -80,4 +80,26 @@ import Testing
         #expect(throws: AXCallFailure.self) { try calls.isFrontmost(pid: nobody) }
         #expect(throws: AXCallFailure.self) { _ = try calls.observeChanges(pid: nobody) {} }
     }
+
+    /// AppKit would answer on this thread. Every function of `AccessibilityCalls` that asks an app is here.
+    @Test func theOwnProcessIsNeverAsked() {
+        let own = getpid(), element = AXElement(AXUIElementCreateApplication(own)), calls = LiveAccessibilityCalls()
+        #expect(throws: AXCallFailure.ownProcess) { try calls.attributes(of: element) }
+        #expect(throws: AXCallFailure.ownProcess) { try calls.value(of: element) }
+        #expect(throws: AXCallFailure.ownProcess) { try calls.selection(of: element) }
+        #expect(throws: AXCallFailure.ownProcess) { try calls.children(of: element, limit: 1) }
+        #expect(throws: AXCallFailure.ownProcess) { try calls.attributesAndChildren(of: element, limit: 1) }
+        #expect(throws: AXCallFailure.ownProcess) { try calls.canPress(element) }
+        #expect(throws: AXCallFailure.ownProcess) { try calls.canSet(.selected, of: element) }
+        #expect(throws: AXCallFailure.ownProcess) { try calls.element(.parent, of: element) }
+        #expect(throws: AXCallFailure.ownProcess) { try calls.windows(pid: own) }
+        #expect(throws: AXCallFailure.ownProcess) { try calls.focusedWindow(pid: own) }
+        #expect(throws: AXCallFailure.ownProcess) { try calls.mainWindow(pid: own) }
+        #expect(throws: AXCallFailure.ownProcess) { try calls.focusedElement(pid: own) }
+        #expect(throws: AXCallFailure.ownProcess) { try calls.element(at: .zero, pid: own) }
+        #expect(throws: AXCallFailure.ownProcess) { try calls.isFrontmost(pid: own) }
+        #expect(throws: AXCallFailure.ownProcess) { try calls.press(element) }
+        #expect(throws: AXCallFailure.ownProcess) { try calls.set(.selected, to: .number(1), of: element) }
+        #expect(throws: AXCallFailure.ownProcess) { _ = try calls.observeChanges(pid: own) {} }
+    }
 }

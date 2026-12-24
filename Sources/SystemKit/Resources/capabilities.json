@@ -11,6 +11,16 @@
         "sameSiteIframe": "go"
       },
       "verdict": "go"
+    },
+    "other-app-first-mouse-click": {
+      "subVerdicts": {
+        "click": "go",
+        "command": "untested",
+        "commandMainB": "untested",
+        "scroll": "go",
+        "variants": "untested"
+      },
+      "verdict": "go"
     }
   }
 }

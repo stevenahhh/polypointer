@@ -46,7 +46,9 @@ final class TabFacts {
 
     private func step(_ name: String, _ command: [String: Any]) async -> Bool {
         let reply = await session.request(command)
-        log.note(name, detail: ["reply": reply?.fields ?? ["error": "no answer"]])
+        // "t" would show when this Mac was started, and the others say nothing about tabs.
+        let facts = reply?.fields.filter { !["t", "seq", "id", "ev"].contains($0.key) }
+        log.note(name, detail: ["reply": facts ?? ["error": "no answer"]])
         await snapshots(name)
         return reply?.bool("ok") == true
     }

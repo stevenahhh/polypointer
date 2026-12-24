@@ -72,6 +72,7 @@ final class CaptureCases {
     private var isMeasurement = false
     private var previousEnd = 0
     private var placed: Scene?
+    private var capturing: Task<Shot, Never>?
     /// Where B goes on the main display.
     private var base = CGRect.zero
 
@@ -261,13 +262,18 @@ final class CaptureCases {
     private func changing(_ change: String) async throws {
         let allowed: [String: Set<CaptureError>] = [
             // A window that closes gets smaller first and may leave the screen before the list.
-            "close": [.leaseLost, .geometryUncertain, .notOnScreen], "resize": [.geometryUncertain], "resizeBack": [.geometryUncertain], "move": [], "moveDisplay": [],
+            "close": [.leaseLost, .geometryUncertain, .notOnScreen, .cancelled], "resize": [.geometryUncertain], "resizeBack": [.geometryUncertain], "move": [], "moveDisplay": [],
         ]
         guard let errorsAllowed = allowed[change] else { throw Failure(description: "--change is needed") }
         var scene = try await place(base)
         if change == "moveDisplay" {
             guard try await displays().count > 1 else { return untested.append("a second display") }
         }
+        // As in the app, a capture ends with the lease of a window that closes. The picture call may never be answered.
+        let closes = Task {
+            for await closed in catalog.closedWindows where closed == placed?.window { capturing?.cancel() }
+        }
+        defer { closes.cancel() }
         try await focus("A")
         // The first picture of a process takes longer than the others, so its times do not count.
         try await requirePicture(scene)
@@ -287,7 +293,7 @@ final class CaptureCases {
                 if change == "resizeBack" { command["backAfterMs"] = back }
                 let mark = self.session.mark
                 async let armed = self.session.request(command)
-                let shot = await self.shoot(scene)
+                let shot = await self.shootWhileLeased(scene)
                 guard await armed?.bool("ok") == true else { return self.harnessFailure(trial, "arm was refused") }
                 let isLast: (ProbeEvent) -> Bool = {
                     $0.kind == "changed" && (change != "resizeBack" || $0.bool("back") == true)
@@ -297,7 +303,8 @@ final class CaptureCases {
                 }
                 let changes = self.session.events(since: mark).filter { $0.kind == "changed" }
                 var isHit = false, isExplained = false, isAfterClose = false
-                if let start = shot.seen.pictureStart, let end = shot.seen.pictureEnd,
+                if let start = shot.seen.pictureStart,
+                   let end = CaptureRules.endOfCall(change, answered: shot.seen.pictureEnd, givenUp: shot.endedNs),
                    let from = changes.first?.int("beforeNs"), let to = last.int("afterNs") {
                     isHit = CaptureRules.isInside(UInt64(from), UInt64(to), start, end)
                     isAfterClose = CaptureRules.isImageAfterClose(change, over: UInt64(to), pictureEnd: end)
@@ -326,6 +333,9 @@ final class CaptureCases {
                 if shot.image != nil, isAfterClose {
                     trial.fail(["imageAfterClose": 1])
                     outcome.pass = false
+                }
+                if shot.seen.pictureStart != nil, shot.seen.pictureEnd == nil {
+                    outcome.tally[shot.seen.pictureCallReturned ? "call returned, no answer" : "call did not return"] = 1
                 }
                 if isHit {
                     outcome.tally["hits"] = 1
@@ -764,6 +774,13 @@ final class CaptureCases {
     }
 
     // MARK: Capture and target
+
+    private func shootWhileLeased(_ scene: Scene) async -> Shot {
+        let task = Task { await shoot(scene) }
+        capturing = task
+        defer { capturing = nil }
+        return await task.value
+    }
 
     private func shoot(_ scene: Scene) async -> Shot {
         let start = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW)

@@ -699,7 +699,7 @@ final class OverlayCases {
         return menuClosed ? Outcome(failed: ["stopped": 0]) : Outcome(notMeasured: ["stopped": "the menu did not take the click"])
     }
 
-    /// Replaces the overlay, because a shortcut is registered only once, at its start.
+    /// Replaces the overlay, because a shortcut that works is kept until a better one is free.
     private func shortcutTaken(_ tally: inout Tally) async {
         await dropQuestion()
         stage.end()

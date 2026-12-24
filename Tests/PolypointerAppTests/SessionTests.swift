@@ -95,6 +95,17 @@ import Testing
         #expect(SessionEdge.stopCause(session: session, consoleLocked: lock.value) == cause)
     }
 
+    @Test func theStopShortcutIsCheckedWhenThePersonIsBack() async throws {
+        let app = try TestApp()
+        try await app.start()
+        #expect(app.registrar.checks == 0)
+        app.reportThatThePersonIsBack()
+        #expect(app.registrar.checks == 1 && app.registrar.isRegistered)
+        await app.stop()
+        app.reportThatThePersonIsBack()
+        #expect(!app.registrar.isRegistered)
+    }
+
     /// What the I/O registry could say.
     enum Lock: Sendable {
         case yes, no, absent, number, text
@@ -112,12 +123,15 @@ import Testing
     /// These notifications stay inside this process. That of a locked screen would reach every app, so
     /// only a real lock can show that it arrives.
     @Test func theSystemsNotificationsArriveWithTheirCause() {
-        let seen = Shared<[StopCause]>([])
-        let observer = SessionEdge.live.observe { seen.set(seen.value + [$0]) }
+        let seen = Shared<[StopCause]>([]), returns = Shared(0)
+        let observer = SessionEdge.live.observe({ seen.set(seen.value + [$0]) }, { returns.set(returns.value + 1) })
         let center = NSWorkspace.shared.notificationCenter
         center.post(name: NSWorkspace.willSleepNotification, object: nil)
         center.post(name: NSWorkspace.sessionDidResignActiveNotification, object: nil)
-        #expect(seen.value == [.macSlept, .otherUser])
+        #expect(seen.value == [.macSlept, .otherUser] && returns.value == 0)
+        center.post(name: NSWorkspace.didWakeNotification, object: nil)
+        center.post(name: NSWorkspace.sessionDidBecomeActiveNotification, object: nil)
+        #expect(seen.value.count == 2 && returns.value == 2)
         withExtendedLifetime(observer) {}
         #expect(SessionEdge.live.timeAsleep() >= .zero)
     }

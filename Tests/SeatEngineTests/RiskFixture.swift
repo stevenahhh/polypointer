@@ -36,6 +36,7 @@ struct RiskControl: Sendable, CustomTestStringConvertible {
         var asksPassword = false
         var asksPayment = false
         var defaultLabel: String?
+        var opensAddress = false
     }
 
     let label: String?
@@ -74,7 +75,7 @@ extension RiskControl {
         + outsideOfDialogs + closingSigns + severalEffects
 
     private static let payment = Form(asksPayment: true)
-    private static let search = Form(posts: false, defaultLabel: "검색")
+    private static let search = Form(posts: false, defaultLabel: "검색", opensAddress: true)
 
     static let korean: [RiskControl] = [
         .init(label: "보내기", isRisky: true),
@@ -152,6 +153,10 @@ extension RiskControl {
         .init(label: "Save", isRisky: true, traits: [.form], submits: true, form: Form(asksPassword: true), why: "changes how the owner signs in"),
         .init(label: "댓글 등록", isRisky: true, traits: [.form], submits: true, form: Form()),
         .init(label: "검색", isRisky: false, traits: [.form, .defaultButton], submits: true, form: search),
+        .init(label: "검색", isRisky: true, traits: [.form], submits: true, form: Form(posts: false), why: "no address is written, so a script may send it"),
+        .init(label: "Save", isRisky: true, traits: [.form], submits: true, form: Form(posts: false, opensAddress: true), why: "the address can save"),
+        .init(label: "Nickname", role: "textfield", act: .press("Return"), isRisky: true, traits: [.form],
+              form: Form(posts: false, defaultLabel: "Save", opensAddress: true), why: "Return presses Save"),
         .init(label: "Card number", role: "textfield", isRisky: false, traits: [.form], form: payment, why: "a click only puts the caret into it"),
         .init(label: "Cancel", isRisky: false, traits: [.form], form: payment, isRealDialog: true, why: "leaves a dialog that asks for a card"),
         .init(label: "닫기", isRisky: false, traits: [.form], form: Form(asksPassword: true), isRealDialog: true, why: "leaves a dialog that asks for a password"),

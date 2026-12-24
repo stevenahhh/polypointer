@@ -308,7 +308,17 @@ final class OverlayStage {
     var menu: NSMenu? { ownItem.menu }
 
     /// Stands between the status item and the first separator: status, stop, resume.
-    var stopTitle: String { menu.map { $0.items.count > 1 ? $0.items[1].title : "" } ?? "" }
+    /// With the shortcut, which the menu draws at the end of the line.
+    var stopTitle: String { stopItem.map(Self.line) ?? "" }
+
+    private var stopItem: NSMenuItem? { menu.flatMap { $0.items.count > 1 ? $0.items[1] : nil } }
+
+    static func line(of item: NSMenuItem) -> String {
+        let flags = item.keyEquivalentModifierMask
+        let modifiers = [(NSEvent.ModifierFlags.control, "\u{2303}"), (.option, "\u{2325}"), (.shift, "\u{21E7}"), (.command, "\u{2318}")]
+        guard let key = ["\u{1B}": "\u{238B}", "\u{8}": "\u{232B}"][item.keyEquivalent] else { return item.title }
+        return item.title + "  " + modifiers.filter { flags.contains($0.0) }.map(\.1).joined() + key
+    }
 
     var warnings: Int { menu?.items.count { $0.image != nil && !$0.isEnabled } ?? 0 }
 
@@ -348,11 +358,12 @@ final class OverlayStage {
             }
             level = level.flatMap { read(kAXChildrenAttribute, of: $0) as? [AXUIElement] ?? [] }
         }
-        guard let frame = MenuItemPlace.only(stopTitle, in: items) else { return nil }
+        // Accessibility gives the title without the shortcut.
+        guard let title = stopItem?.title, let frame = MenuItemPlace.only(title, in: items) else { return nil }
         // The same question from the other side: what is at that point?
         var found: AXUIElement?
         guard AXUIElementCopyElementAtPosition(app, Float(frame.midX), Float(frame.midY), &found) == .success, let found,
-              read(kAXTitleAttribute, of: found) as? String == stopTitle
+              read(kAXTitleAttribute, of: found) as? String == title
         else { return nil }
         return frame
     }

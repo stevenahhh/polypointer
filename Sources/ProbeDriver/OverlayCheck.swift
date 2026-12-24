@@ -64,6 +64,10 @@ enum OverlayCheck {
             && MenuItemPlace.only("", in: [MenuItemPlace(title: "", frame: stop)]) == nil)
         let taken = OverlayCases.menuClick(stopped: false, menuClosed: true), ignored = OverlayCases.menuClick(stopped: false, menuClosed: false)
         check("10c: a click that the menu took must stop", taken.failed == ["stopped": 0] && ignored.failed.isEmpty && !ignored.notMeasured.isEmpty)
+        let item = NSMenuItem(title: "Stop", action: nil, keyEquivalent: "\u{1B}")
+        item.keyEquivalentModifierMask = [.control, .option, .command]
+        check("the shortcut is read from the key of the item, whose title stays without it",
+            OverlayCases.shortcut(in: OverlayStage.line(of: item)) == 0 && OverlayCases.shortcut(in: item.title) == nil)
         check("no shortcut in the menu", OverlayCases.shortcut(in: "Stop All Agents") == nil)
 
         checkSecureInput(check)

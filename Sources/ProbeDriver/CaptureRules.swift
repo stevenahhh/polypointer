@@ -41,6 +41,15 @@ enum CaptureRules {
         answered ?? (change == "close" ? givenUp : nil)
     }
 
+    /// What this process holds now, in megabytes. What the system keeps elsewhere for a picture call is not in it.
+    static func memoryMB() -> Double? {
+        var usage = rusage_info_v4()
+        let result = withUnsafeMutablePointer(to: &usage) {
+            $0.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(getpid(), RUSAGE_INFO_V4, $0) }
+        }
+        return result == 0 ? (Double(usage.ri_phys_footprint) / 1e5).rounded() / 10 : nil
+    }
+
     /// S7: no image may come once the window has closed, whether that was before the picture call or in it.
     static func isImageAfterClose(_ change: String, over: UInt64, pictureEnd: UInt64) -> Bool {
         change == "close" && over <= pictureEnd
@@ -62,7 +71,7 @@ enum CaptureRules {
     static func isExplainedByRemoval(_ error: CaptureError?) -> Bool {
         switch error {
         case .geometryUncertain, .notOnScreen, .unavailable: true
-        case nil, .permissionMissing, .leaseLost, .borderEmpty, .busy, .overloaded, .deadline, .cancelled: false
+        case nil, .permissionMissing, .leaseLost, .borderEmpty, .busy, .overloaded, .usedUp, .deadline, .cancelled: false
         }
     }
 
@@ -176,6 +185,7 @@ enum CaptureRules {
             ("another change in the picture call", !["resize", "move", "moveDisplay", "close"].contains {
                 isExplained(6, 7...8, $0)
             }),
+            ("the memory of the process", memoryMB().map { $0 > 1 && $0 < 10_000 } ?? false),
             ("a close in a call without an answer", endOfCall("close", answered: nil, givenUp: 9) == 9
                 && endOfCall("close", answered: 7, givenUp: 9) == 7 && endOfCall("resize", answered: nil, givenUp: 9) == nil),
             ("an image after a close before or in the call", [3, 7].allSatisfy { isImageAfterClose("close", over: $0, pictureEnd: 9) }),

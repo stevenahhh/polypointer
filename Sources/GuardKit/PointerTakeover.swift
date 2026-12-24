@@ -115,11 +115,12 @@ public final class PointerTakeover: Sendable {
 
         switch ending.cause {
         case .released: throw .stopped
-        case .person, .unseen, .unguarded, .moved:
+        case .person, .unseen, .unguarded, .moved, .overdue:
             let (reason, why): (NotDispatchedReason, String) = switch ending.cause {
             case .person: (.humanPresent, "the person used the mouse or the keyboard")
             case .moved: (.surroundingsChanged, "another window came under the pointer")
             case .unguarded: (.unsupported, "nobody would have let go after a crash")
+            case .overdue: (.unsupported, "a button was down for too long")
             default: (.humanPresent, "input of the person could not be seen")
             }
             guard ending.posted > 0 else { throw .notDispatched(reason) }
@@ -160,7 +161,7 @@ public final class PointerTakeover: Sendable {
 
 /// One running takeover. Every event goes through `post`, `press` or `letGo`.
 public final class PointerGesture: Sendable {
-    enum Cause: Sendable { case finished, person, unseen, unguarded, moved, released }
+    enum Cause: Sendable { case finished, person, unseen, unguarded, moved, overdue, released }
 
     struct Ending: Sendable {
         let cause: Cause
@@ -182,6 +183,8 @@ public final class PointerGesture: Sendable {
         var held: [Held] = []
         /// What the watchdog still takes for held, also while a release hangs.
         var known: Set<HoldID> = []
+        /// End the gesture when a button is down for too long.
+        var timers: [HoldID: Task<Void, Never>] = [:]
         var posted = 0
         /// Nothing is posted once this is set, and the first cause stays.
         var cause: Cause?
@@ -192,6 +195,9 @@ public final class PointerGesture: Sendable {
 
     /// Longer than the action may take, because the app lets go by itself first.
     private static let grace = Duration.seconds(1)
+    /// How long a button is down at most. A click takes a few milliseconds, and the longer it is, the likelier the
+    /// hand of the person moves meanwhile. Apps take half a second for a long press, which is not offered.
+    private static let pressLimit = Duration.milliseconds(200)
     /// After any ending, how long the watchdog leaves the release to this app, which hangs if it takes that long.
     static let hurry = Duration.milliseconds(250)
 
@@ -230,13 +236,24 @@ public final class PointerGesture: Sendable {
     public func press(_ input: HeldInput, _ permit: borrowing ActionPermit, _ event: CGEvent) async throws(ActionError) {
         guard case .press(let pressed) = event.kind, pressed.isSame(as: input) else { throw .notDispatched(.unsupported) }
         let left = permit.deadline.sinceOrigin - clock.now.sinceOrigin
-        guard let id = await holds.willHold(input, in: .session, for: max(.zero, left) + Self.grace) else {
-            throw .notDispatched(.unsupported)
-        }
+        let isButton = if case .button = input { true } else { false }
+        let limit = isButton ? Self.pressLimit + Self.hurry : max(.zero, left) + Self.grace
+        guard let id = await holds.willHold(input, in: .session, for: limit) else { throw .notDispatched(.unsupported) }
+        // Before the event, because that can hang too.
+        if isButton { startTimer(id) }
         do throws(ActionError) { try deliver(permit, holding: (input, id), event) } catch {
-            holds.didRelease(id)
+            released([id])
             throw error
         }
+    }
+
+    private func startTimer(_ id: HoldID) {
+        let end = clock.now + Self.pressLimit
+        let timer = Task { [clock, weak self] in
+            guard (try? await clock.sleep(until: end)) != nil else { return }
+            self?.cut(.overdue)
+        }
+        state.withLock { $0.timers[id] = timer }
     }
 
     /// Lets go of it. This needs no permission, and does nothing if it was let go already.
@@ -303,7 +320,11 @@ public final class PointerGesture: Sendable {
     }
 
     private func released(_ ids: [HoldID]) {
-        state.withLock { $0.known.subtract(ids) }
+        let timers = state.withLock { state in
+            state.known.subtract(ids)
+            return ids.compactMap { state.timers.removeValue(forKey: $0) }
+        }
+        for timer in timers { timer.cancel() }
         for id in ids { holds.didRelease(id) }
     }
 

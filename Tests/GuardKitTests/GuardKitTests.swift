@@ -67,7 +67,7 @@ import Testing
         let holds = FakeHolds(record)
         #expect(await run(takeover(holds: holds), drag()) == .success(.restored))
         #expect(record.all == untilTheDrag + ["late", "up button 0", "released 1", "cursor 100,200"])
-        #expect(holds.limits == [.seconds(11)], "a little longer than the action may take")
+        #expect(holds.limits == [.milliseconds(450)], "a little longer than a click may take, not the action")
         #expect(!focus.isRunning && !monitor.isWatching)
     }
 
@@ -474,6 +474,34 @@ import Testing
         #expect(record.all == ["will hold button 0", "down button 0", "up button 0", "released 1"], "ours is let go")
         #expect(hands.cursor == CGPoint(x: 300, y: 300))
         #expect(result == .success(.violated([.systemCursor])))
+    }
+
+    @Test func aButtonIsNotHeldForLong() async {
+        let (hands, pressed, goOn) = (FakeHands(record), Signal(), Signal())
+        async let result = run(takeover(hands: hands), { gesture, permit throws(ActionError) in
+            try await gesture.press(.left, permit, .leftDown)
+            pressed.fire()
+            await goOn.wait()
+        })
+        await pressed.wait()
+        clock.advance(by: .milliseconds(199))
+        #expect(record.all == ["will hold button 0", "down button 0"])
+        clock.advance(by: .milliseconds(1))
+        await hands.returned.wait()
+        #expect(record.all.starts(with: ["will hold button 0", "down button 0", "up button 0", "cursor 100,200"]))
+        goOn.fire()
+        guard case .failure(.dispatchedUnverified) = await result else { return #expect(Bool(false), "a long press is no click") }
+    }
+
+    @Test func aModifierIsHeldAsLongAsTheAction() async {
+        let holds = FakeHolds(record)
+        let result = await run(takeover(holds: holds), { [clock] gesture, permit throws(ActionError) in
+            try await gesture.press(.shift, permit, .key(56, isDown: true))
+            clock.advance(by: .seconds(1))
+            try gesture.post(permit, .move)
+        })
+        #expect(result == .success(.restored))
+        #expect(holds.limits == [.seconds(11)])
     }
 
     @Test func thereIsOneGestureAtATime() async {

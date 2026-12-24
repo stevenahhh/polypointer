@@ -1,0 +1,104 @@
+import Foundation
+
+/// `other-app-gate --self-test`: its trials against a simulated ProbeTarget behind another application.
+@MainActor
+enum OtherAppChecks {
+    static func run() async -> Int32 {
+        var failed = 0, count = 0
+        func check(_ name: String, _ holds: Bool) {
+            count += 1
+            if !holds {
+                failed += 1
+                Run.say("FAILED: \(name)")
+            }
+        }
+        func attempt(
+            _ one: OtherAppGate.Case, _ change: (SimulatedTarget) -> Void = { _ in }
+        ) async -> (outcome: FocusOutcome, missed: Set<String>) {
+            let target = SimulatedTarget()
+            target.active = false
+            target.isBehindOther = true
+            target.acceptsFirstMouse = one.acceptsFirstMouse
+            change(target)
+            var missed: Set<String> = []
+            let outcome = await one.perform(FocusTrial(
+                stage: target, hands: target, before: target.state(), spot: target.spot, server: target,
+                miss: one.isInformation ? nil : { missed.formUnion($0.keys) }))
+            return (outcome, missed)
+        }
+        let click = OtherAppGate.Options.count
+        let clean = await attempt(click)
+        check("a delivered click that disturbs nothing passes", clean.outcome.pass && clean.missed.isEmpty)
+        check("the log has the order of both lists", clean.outcome.detail["orders"] != nil)
+        for (name, metric, change) in [
+            ("a window that passes one of another application for a moment", "passedWindows", { $0.clickPassesOther = true }),
+            ("an activation", "activations", { $0.clickActivates = true }),
+            ("a swallowed click", "deliveries", { $0.acceptsFirstMouse = false }),
+            ("a click delivered twice", "deliveries", { $0.doubles = true }),
+            ("a click that never arrived", "deliveries", { $0.dropsClicks = true }),
+        ] as [(String, String, (SimulatedTarget) -> Void)] {
+            let bad = await attempt(click, change)
+            check("\(name) fails", !bad.outcome.pass && bad.missed.contains(metric))
+        }
+        let inside = await attempt(click) { $0.clickRaisesB = true }
+        check("an order that changes only inside the target passes and is logged",
+              inside.outcome.pass && (inside.outcome.detail["orders"] as? [String: Any])?["serverChanged"] as? Bool == true)
+        let blind = await attempt(click) { $0.serverIsSilent = true }
+        check("without the list of the window server nothing passes",
+              !blind.outcome.pass && blind.missed.isEmpty && blind.outcome.notMeasured["passedWindows"] != nil)
+
+        let survey = OtherAppGate.Options.parse(["--part", "survey"])
+        func named(_ sub: String, _ name: String) -> OtherAppGate.Case {
+            survey!.cases.first { $0.sub == sub && $0.name == name }!
+        }
+        let lost = await attempt(named("variants", "plain")) { $0.dropsClicks = true }
+        check("a case that informs and never arrived did not lose", lost.outcome.metrics["deliveries"] == nil)
+        check("a scroll without a window is no delivery", await attempt(named("variants", "scrollPlain")).outcome.metrics["deliveries"] == 0)
+        check("a scroll that names its window arrives", await attempt(OtherAppGate.Options.scroll).outcome.pass)
+        for name in ["button", "toolbar"] {
+            let plain = await attempt(named("command", name))
+            check("\(name): a command that goes to A is seen", plain.outcome.metrics["commandsInOtherWindow"] == 1 && !plain.outcome.pass)
+            let main = await attempt(named("commandMainB", name))
+            check("\(name): with B as the main window it stays in B", main.outcome.pass && main.missed.isEmpty)
+            let refused = await attempt(named("commandMainB", name)) { $0.mainStays = true }
+            check("\(name): B that did not become main is a failure", refused.missed.contains("mainIsB"))
+            let failedCall = await attempt(named("command", name)) { $0.accessibilityFails = true }
+            check("\(name): a press that failed says nothing about the command",
+                  failedCall.outcome.metrics["pressed"] == 0 && failedCall.outcome.notMeasured["commandsInOtherWindow"] != nil)
+        }
+
+        check("a survey runs every case twice in one batch",
+              survey.map { $0.planned == $0.cases.count * 2 && $0.planned <= 50 && $0.series == "survey" } == true)
+        let counted = OtherAppGate.Options.parse(["--trials", "200"])
+        check("a count is one case in batches of 50", counted.map { $0.cases == [click] && $0.planned == 50 && $0.series == "count" } == true)
+        for bad in [["--part", "nothing"], ["--part"], ["--trials", "0"], ["--recipe", "x"]] {
+            check("refuses \(bad.joined(separator: " "))", OtherAppGate.Options.parse(bad) == nil)
+        }
+
+        let ready = ProbeEvent(index: 0, fields: ["active": false, "frontmostPid": 9])
+        func holds(_ state: ProbeEvent, _ windows: [Int]) -> [String: Bool] {
+            OtherAppGate.preconditions(state, windows: windows, target: 1, cover: 100, b: 6, driver: 9)
+        }
+        check("ready behind the window of ProbeDriver", !holds(ready, [100, 5, 6]).values.contains(false))
+        check("B in front of the window of ProbeDriver is not ready", holds(ready, [6, 100, 5])["driverOverB"] == false)
+        check("a third application in front is not ready",
+              holds(ProbeEvent(index: 0, fields: ["active": false, "frontmostPid": 3]), [100, 5, 6])["driverInFront"] == false)
+
+        let rules = (try? Data(contentsOf: URL(fileURLWithPath: "Gates/thresholds.json")))
+            .flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]
+        let subs = ((rules?["gates"] as? [String: Any])?["other-app-click"] as? [String: Any])?["subs"] as? [String: [String: Any]]
+        for one in OtherAppGate.Options.survey + [click, OtherAppGate.Options.scroll] {
+            let rule = subs?[one.sub] ?? [:], names = rule["trialsPerVariant"] as? [String: Int]
+            check("\(one.sub) \(one.name): the variant that the checker wants", one.loggedVariant.map { names?[$0] != nil } ?? (names == nil))
+            check("\(one.sub) \(one.name): the preconditions of the checker",
+                  Set(holds(ready, []).keys) == Set(rule["preconditions"] as? [String] ?? []))
+            let outcome = await attempt(one).outcome, metrics = rule["metrics"] as? [String: [String: Any]] ?? [:]
+            let needed = Set(metrics.filter { $0.value["bounds"] != nil }.keys).union((rule["passRequires"] as? [String: Any] ?? [:]).keys)
+            let written = Set(outcome.metrics.keys).union(outcome.notMeasured.keys)
+            check("\(one.sub) \(one.name): the metrics of the checker",
+                  !metrics.isEmpty && written.isSubset(of: metrics.keys) && needed.isSubset(of: written))
+        }
+        Run.say("other-app-gate self-test: \(count - failed) of \(count) checks passed")
+        return failed == 0 ? ExitCode.ok : ExitCode.failure
+    }
+}

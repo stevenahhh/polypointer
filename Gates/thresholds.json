@@ -195,6 +195,104 @@
         }
       }
     },
+    "other-app-click": {
+      "optionalFailuresDecide": false,
+      "settings": {
+        "series": "count"
+      },
+      "subs": {
+        "click": {
+          "required": true,
+          "minValidTrials": 200,
+          "belowMinTrials": "untested",
+          "minPassRate": 1.0,
+          "maxInvalidShare": 0.05,
+          "maxTrialSeconds": 10,
+          "preconditions": ["targetInactive", "driverInFront", "driverOverB"],
+          "interference": [],
+          "metrics": {
+            "deliveries": {"range": [0, null], "integer": true, "bounds": {"min": {"min": 1}, "max": {"max": 1}}},
+            "activations": {"range": [0, null], "integer": true, "bounds": {"sum": {"max": 0}}},
+            "passedWindows": {"range": [0, null], "integer": true, "bounds": {"sum": {"max": 0}}}
+          }
+        },
+        "scroll": {
+          "required": false,
+          "minValidTrials": 100,
+          "belowMinTrials": "untested",
+          "minPassRate": 1.0,
+          "maxInvalidShare": 0.05,
+          "maxTrialSeconds": 10,
+          "preconditions": ["targetInactive", "driverInFront", "driverOverB"],
+          "interference": [],
+          "metrics": {
+            "deliveries": {"range": [0, null], "integer": true, "bounds": {"min": {"min": 1}, "max": {"max": 1}}},
+            "activations": {"range": [0, null], "integer": true, "bounds": {"sum": {"max": 0}}},
+            "passedWindows": {"range": [0, null], "integer": true, "bounds": {"sum": {"max": 0}}}
+          }
+        },
+        "commandMainB": {
+          "required": false,
+          "minValidTrials": 100,
+          "belowMinTrials": "untested",
+          "minPassRate": 1.0,
+          "maxInvalidShare": 0.05,
+          "maxTrialSeconds": 10,
+          "preconditions": ["targetInactive", "driverInFront", "driverOverB"],
+          "interference": [],
+          "trialsPerVariant": {"button": 50, "toolbar": 50},
+          "metrics": {
+            "pressed": {"range": [0, 1], "integer": true, "bounds": {"min": {"min": 1}}},
+            "mainIsB": {"range": [0, 1], "integer": true, "bounds": {"min": {"min": 1}}},
+            "commandsInPressedWindow": {"range": [0, null], "integer": true, "bounds": {"min": {"min": 1}, "max": {"max": 1}}},
+            "commandsInOtherWindow": {"range": [0, null], "integer": true, "bounds": {"sum": {"max": 0}}},
+            "activations": {"range": [0, null], "integer": true, "bounds": {"sum": {"max": 0}}},
+            "passedWindows": {"range": [0, null], "integer": true, "bounds": {"sum": {"max": 0}}}
+          }
+        },
+        "command": {
+          "required": false,
+          "minValidTrials": 1,
+          "belowMinTrials": "untested",
+          "minPassRate": 0.0,
+          "maxInvalidShare": 0.05,
+          "maxTrialSeconds": 10,
+          "preconditions": ["targetInactive", "driverInFront", "driverOverB"],
+          "interference": [],
+          "trialsPerVariant": {"button": 1, "toolbar": 1},
+          "passRequires": {
+            "commandsInPressedWindow": {"min": 1, "max": 1}, "commandsInOtherWindow": {"max": 0}, "activations": {"max": 0},
+            "passedWindows": {"max": 0}
+          },
+          "metrics": {
+            "pressed": {"range": [0, 1], "integer": true},
+            "commandsInPressedWindow": {"range": [0, null], "integer": true},
+            "commandsInOtherWindow": {"range": [0, null], "integer": true},
+            "activations": {"range": [0, null], "integer": true},
+            "passedWindows": {"range": [0, null], "integer": true}
+          }
+        },
+        "variants": {
+          "required": false,
+          "minValidTrials": 1,
+          "belowMinTrials": "untested",
+          "minPassRate": 0.0,
+          "maxInvalidShare": 0.05,
+          "maxTrialSeconds": 10,
+          "preconditions": ["targetInactive", "driverInFront", "driverOverB"],
+          "interference": [],
+          "trialsPerVariant": {
+            "plain": 1, "firstMouse": 1, "command": 1, "commandFirstMouse": 1, "scrollPlain": 1, "scrollNamed": 1
+          },
+          "passRequires": {"deliveries": {"min": 1, "max": 1}, "activations": {"max": 0}, "passedWindows": {"max": 0}},
+          "metrics": {
+            "deliveries": {"range": [0, null], "integer": true},
+            "activations": {"range": [0, null], "integer": true},
+            "passedWindows": {"range": [0, null], "integer": true}
+          }
+        }
+      }
+    },
     "key-hold": {
       "optionalFailuresDecide": true,
       "replaysKeys": true,

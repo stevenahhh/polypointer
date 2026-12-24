@@ -146,6 +146,11 @@ log.finish()                                      // the run did what it set out
   - A stray key press, a sleep or a screen lock during the trial blocks `go` for this build, because
     the log cannot tell it from a leaking device. Run `scripts/build-app` again, which gives a new
     build, and repeat the trial. The earlier run stays listed and needs a written reason.
+- other-app-click (todo 3, for todo 15): clicks into ProbeTarget while ProbeDriver itself is in front, with a window
+  over the target. `passedWindows` counts the windows of the target that came in front of a window of another
+  application at any reading of the window server during the trial. Nobody opens, closes or moves windows meanwhile:
+  a window of another application that goes back by itself looks the same. A `go` holds only for views that accept
+  the first click. Survey logs have the setting `series: survey` and never count.
 - key-hold: write one trial per Korean sentence, in the negative control too. One long trial would
   exceed `maxTrialSeconds`, and in this gate that decides the verdict.
 - key-hold and key-hold-private (todo 4): a replayed key that lost its tag looks exactly like the

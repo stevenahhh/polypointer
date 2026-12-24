@@ -149,6 +149,17 @@ def seize(metrics=None, cut=None, end="summary", **extra):
     return lambda number=1, **options: build("mouse-seize", groups, number=number, cut=cut, end=end, **options)
 
 
+BEHIND = {"targetInactive": True, "driverInFront": True, "driverOverB": True}
+CLICKED = {"deliveries": 1, "activations": 0, "passedWindows": 0}
+COMMANDED = {"pressed": 1, "mainIsB": 1, "commandsInPressedWindow": 1, "commandsInOtherWindow": 0, "activations": 0,
+             "passedWindows": 0}
+
+
+def other_app(count=200, extra=(), series="count", **options):
+    return build("other-app-click", [("click", count, CLICKED, {}), *extra], preconditions=BEHIND, settings={"series": series},
+                 **options)
+
+
 def every_sub(checker):
     """(gate, sub, rule, options for `build`) for every sub-verdict in the thresholds beside the checker."""
     with open(os.path.join(os.path.dirname(os.path.dirname(checker)), "Gates", "thresholds.json")) as f:
@@ -1222,6 +1233,25 @@ def all_cases(checker):
     go("a losing variant and its counterpart, whichever comes first", "same-app-focus", focus(variants=False, extra=[
         ("variants", 20, RECIPE, {"variant": "baseline"}),
         ("variants", 20, MISSED, {"variant": "noWindow", "pass": False})]), "go")
+    go("200 clicks into another application", "other-app-click", other_app(), "go")
+    go("199 clicks into another application", "other-app-click", other_app(199), "untested")
+    for name, change in (("a window that passed another application", {"passedWindows": 1}), ("an activation", {"activations": 1}),
+                         ("a swallowed click", {"deliveries": 0}), ("a click delivered twice", {"deliveries": 2})):
+        go(f"clicks into another application, {name}", "other-app-click", other_app(extra=[
+            ("click", 1, {**CLICKED, **change}, {"pass": False})]), "no-go", click="no-go")
+    one("a click into another application without the order of the window server", "other-app-click", other_app(extra=[
+        ("click", 1, {"deliveries": 1, "activations": 0}, {})]), 1, "passedWindows")
+    go("clicks into another application, once without a reading of the window server", "other-app-click", other_app(extra=[
+        ("click", 1, {"deliveries": 1, "activations": 0}, {"notMeasured": {"passedWindows": "not read"}, "pass": False})]),
+       "no-go", click="no-go")
+    one("a survey of other applications never counts", "other-app-click", other_app(series="survey"), 1, "settings.series")
+    both_controls = [("commandMainB", 50, COMMANDED, {"variant": name}) for name in ("button", "toolbar")]
+    go("commands stay in the main window", "other-app-click", other_app(extra=both_controls), "go", commandMainB="go")
+    go("only buttons were tried", "other-app-click", other_app(extra=[
+        ("commandMainB", 100, COMMANDED, {"variant": "button"})]), "go", commandMainB="untested")
+    go("a command that went elsewhere does not decide the clicks", "other-app-click", other_app(extra=[*both_controls, (
+        "commandMainB", 1, {**COMMANDED, "commandsInPressedWindow": 0, "commandsInOtherWindow": 1},
+        {"variant": "toolbar", "pass": False})]), "go", commandMainB="no-go")
     failed_call = "the accessibility call failed"
     go("a variant that could not be tried does not support the cause", "same-app-focus", focus(variants=False, extra=[
         ("variants", 20, RECIPE, {"variant": "firstMouse"}),

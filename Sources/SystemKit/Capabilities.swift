@@ -16,6 +16,7 @@ public enum Gate: String, Hashable, Sendable, CaseIterable {
     case keyHoldPrivate = "key-hold-private"
     case browserBackground = "browser-background"
     case mouseSeize = "mouse-seize"
+    case otherAppClick = "other-app-click"
 }
 
 public struct GateResult: Hashable, Sendable {

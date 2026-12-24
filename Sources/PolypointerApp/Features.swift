@@ -51,7 +51,7 @@ extension Gate {
     var isPrivate: Bool {
         switch self {
         case .sameAppFocusPrivate, .keyHoldPrivate: true
-        case .sameAppFocus, .keyHold, .browserBackground, .mouseSeize: false
+        case .sameAppFocus, .keyHold, .browserBackground, .mouseSeize, .otherAppClick: false
         }
     }
 }

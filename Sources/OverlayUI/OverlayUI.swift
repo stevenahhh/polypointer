@@ -18,6 +18,7 @@ public final class SeatOverlay {
     private let names: SeatNames
     private let deck: CursorDeck
     private let ticker: any FrameTicker
+    private let engine: any SeatControl
     private let control: StopControl
     private let hotKey: StopHotKey
     private let promptPanel: PromptPanel?
@@ -70,6 +71,7 @@ public final class SeatOverlay {
         self.prompts = prompts
         self.promptPanel = promptPanel
         self.permissions = permissions
+        engine = control
         self.control = StopControl(
             stopEpoch: { await control.snapshot().stopEpoch }, beginStop: { control.beginStop(for: $0) },
             resumeAll: { await control.resume() }
@@ -87,8 +89,7 @@ public final class SeatOverlay {
         )
         prompts.onChange = { [weak self] in
             self?.watch.refreshSoon()
-            self?.placeCursors()
-            self?.updateMenu()
+            self?.redraw()
         }
         updateMenu()
     }
@@ -137,18 +138,24 @@ public final class SeatOverlay {
         watch.start { [weak self] in self?.show($0) }
     }
 
+    /// Cursors, menu and prompts are drawn together, so they show a stop at the same moment.
     func show(_ state: SeatBoard) {
         guard !isShutDown else { return }
-        let before = board
+        let before = board, epoch = state.snapshot?.stopEpoch ?? 0
         board = state
-        if control.noteStops(epoch: state.snapshot?.stopEpoch ?? 0) { prompts.cancelAll() }
-        if let now = state.snapshot, let old = before.snapshot, now.isStopped != old.isStopped {
-            announce(names.text(now.isStopped ? MenuModel.announcement(of: now.stopCause) : .resumeAnnounced))
+        board.unseenStop = engine.unseenStop(since: epoch)
+        let isNoted = control.noteStops(epoch: epoch)
+        if isNoted || (before.unseenStop == nil && board.unseenStop != nil) { prompts.cancelAll() }
+        if let now = board.isStopped, let old = before.isStopped, now != old {
+            announce(names.text(now ? MenuModel.announcement(of: board.stopCause) : .resumeAnnounced))
         }
         for seat in before.seats where board[seat.id] == nil { deck.close(seat.id) }
         placeCursors()
         updateMenu()
     }
+
+    /// Draws what is known, with a stop that the engine has not told of yet.
+    private func redraw() { show(board) }
 
     func displaysChanged() {
         deck.displaysChanged { [board, names] id in board[id].flatMap(names.spot) }
@@ -164,11 +171,13 @@ public final class SeatOverlay {
     }
 
     /// Stops every seat. All of the app's own ways to stop must come through here, because only
-    /// then is the order of stops and resumes certain. Open prompts are denied at once.
+    /// then is the order of stops and resumes certain. Open prompts are denied at once, and the stop is
+    /// drawn when this returns, however long the engine takes to tell of it.
     @discardableResult
     public func stopAll(for cause: StopCause = .humanStop) -> Task<Void, Never> {
         let stop = control.stop(for: cause)
         prompts.cancelAll(for: stop)
+        redraw()
         return refreshed(after: stop)
     }
 
@@ -201,7 +210,7 @@ public final class SeatOverlay {
         let stack = names.directory.windowsInView(), waiting = prompts.waitingSeats
         for seat in board.seats {
             let state: CursorStyle.State = switch seat.activity {
-            case _ where board.snapshot?.isStopped == true: .stopped
+            case _ where board.isStopped == true: .stopped
             case _ where waiting.contains(seat.id): .waiting
             case .acting: .acting
             default: .idle

@@ -43,7 +43,7 @@ struct SeatTraces: Equatable, Sendable {
     }
 }
 
-/// What the overlay shows: the state is the engine's snapshot and nothing else.
+/// What the overlay shows: the state is the engine's snapshot, and a stop that is in force before a snapshot shows it.
 struct SeatBoard: Equatable, Sendable {
     enum Activity: Equatable, Sendable {
         case idle
@@ -73,6 +73,13 @@ struct SeatBoard: Equatable, Sendable {
     let snapshot: EngineSnapshot?
     /// By slot.
     let seats: [Seat]
+    /// Why agents were stopped after the snapshot was made.
+    var unseenStop: StopCause?
+
+    /// Nil while nothing is known.
+    var isStopped: Bool? { unseenStop == nil ? snapshot?.isStopped : true }
+    /// The snapshot has the first cause since the last resume, so it comes first.
+    var stopCause: StopCause? { snapshot?.isStopped == true ? snapshot?.stopCause : unseenStop }
 
     init(snapshot: EngineSnapshot? = nil, traces: SeatTraces = SeatTraces()) {
         self.snapshot = snapshot

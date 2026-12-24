@@ -67,6 +67,32 @@ struct StopTests {
         try await within { await later.value }
     }
 
+    /// The engine can be stuck, so none of this waits for its news.
+    @Test func aStopShowsAtOnceAtTheCursorsInTheMenuAndOnThePrompt() async throws {
+        var cursors: [CursorStyle.State?] { [0, 1].map { harness.cursors.surface(slot: $0)?.style.state } }
+        for slot in [0, 1] {
+            harness.apply(.opened(Fixture.seat(slot)))
+            harness.apply(.leased(Fixture.seat(slot), Fixture.window))
+        }
+        harness.apply(Fixture.acting(Fixture.seat(0), nil))
+        let question = try await harness.prompt.ask(.action(Fixture.request(label: "Send", slot: 1)))
+        #expect(cursors == [.acting, .waiting])
+        let before = harness.control.truth
+        overlay.stopAll()
+        // Nothing heard yet, then a look that began before the stop, then one from after it.
+        for look in [nil, before, harness.control.truth] {
+            if let look { overlay.show(SeatBoard(snapshot: look)) }
+            #expect(cursors == [.stopped, .stopped])
+            #expect(harness.titles.first?.hasPrefix("Stopped.") == true)
+            #expect(!harness.prompt.surface.isVisible)
+            #expect(harness.spoken == ["Agents stopped."])
+        }
+        #expect(try await within { await question.value } == .unanswered)
+        harness.apply(.resumed)
+        #expect(cursors == [.acting, .idle])
+        #expect(harness.titles.first == "Agents can act")
+    }
+
     @Test func stopFromTheMenuStopsAndClosesPrompts() async throws {
         let task = try await harness.prompt.ask()
         harness.press(1)

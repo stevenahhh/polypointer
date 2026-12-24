@@ -56,13 +56,14 @@ struct MenuModel: Equatable {
             )
         }
         hasMoreHeld = heldBack.count > Self.maxHeldRows
-        let state: (Message, Symbol) = switch board.snapshot?.isStopped {
+        let state: (Message, Symbol) = switch board.isStopped {
         case nil: (.statusUnknown, .unknown)
-        case true?: (Self.reason(board.snapshot?.stopCause), .stopped)
+        case true?: (Self.reason(board.stopCause), .stopped)
         case false?: (.statusRunning, .running)
         }
         status = text(state.0)
         symbol = stuck.isEmpty ? state.1 : .stuck
+        // An engine that has not told of the stop yet could not resume either.
         canResume = board.snapshot?.isStopped == true
         switch hotKey {
         case .off:

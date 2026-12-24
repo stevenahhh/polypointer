@@ -47,24 +47,31 @@ struct WindowTabsTests {
         #expect(try await within { await catalog.otherTabs(of: Fixture.a) } == [])
     }
 
-    /// Without the tab bar both would be ambiguous.
-    @Test func tabsWithOneTitleAreToldApartBySelection() async throws {
+    @Test func tabsWithOneTitleStayAmbiguous() async throws {
         harness.showTabs(titleOfB: "A")
-        #expect(try catalog.match(Fixture.a) == .one(Fixture.shownA))
-        #expect(try catalog.match(Fixture.b) == .notFound)
+        #expect(try catalog.match(Fixture.a) == .ambiguous)
+        #expect(try catalog.match(Fixture.b) == .ambiguous)
         #expect(try await isUnselected(Fixture.b))
-        harness.accessibility.setTabs([], of: Fixture.shownA)
+    }
+
+    /// The person selected B. The app shows it already, but the window server still lists A on screen, so
+    /// a match of A would send the action meant for A into B.
+    @Test func aLateWindowServerDoesNotPairATabWithTheElementOfAnother() throws {
+        harness.showTabs(titleOfB: "A")
+        let front = Fixture.shown(2, Fixture.frameA, "A")
+        harness.accessibility.setWindows([front], pid: Fixture.editor)
+        harness.accessibility.setTabs([Harness.tab("A", false), Harness.tab("A", true)], of: front)
         #expect(try catalog.match(Fixture.a) == .ambiguous)
     }
 
-    @Test func aTabBarThatChangesDuringTheMatchSettlesNothing() throws {
-        harness.showTabs(titleOfB: "A")
+    @Test func aTabBarThatChangesDuringTheQuestionSettlesNothing() async throws {
+        harness.showTabs()
         let reads = Atomic(0)
         harness.accessibility.afterEachCall { [accessibility = harness.accessibility] in
             let isSecond = reads.add(1, ordering: .relaxed).newValue == 2
             if isSecond { accessibility.setTabs([], of: Fixture.shownA) }
         }
-        #expect(try catalog.match(Fixture.a) == .changed)
+        #expect(try await !isUnselected(Fixture.b))
     }
 
     /// The person selects B, and the app gives up the element of A. Otherwise A closed,

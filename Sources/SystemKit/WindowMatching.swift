@@ -80,15 +80,8 @@ enum WindowMatching {
 extension WindowCatalog {
     func find(_ window: WindowRef) throws -> (match: WindowMatch<AXWindow>, shown: [AXWindow]) {
         let before = try accessibility.windows(pid: window.pid)
-        var listed = try windows()
-        var found = WindowMatching.accessibilityWindow(for: window, among: before, in: listed)
-        var tabs: (group: TabGroup, frame: CGRect, listed: [WindowInfo])?
-        if case .ambiguous = found, let frame = listed.first(where: { $0.window == window })?.frame,
-           let group = try tabGroup(at: frame, pid: window.pid, among: before, in: listed) {
-            tabs = (group, frame, listed)
-            listed.removeAll { group.unselected.contains($0.window) }
-            found = WindowMatching.accessibilityWindow(for: window, among: before, in: listed)
-        }
+        let listed = try windows()
+        let found = WindowMatching.accessibilityWindow(for: window, among: before, in: listed)
         if case .one(let shown) = found, !Self.isOnScreen(window, in: listed),
            !accessibility.isPutAway(shown, pid: window.pid) {
             return (.changed, before)
@@ -97,15 +90,8 @@ extension WindowCatalog {
         guard found == WindowMatching.accessibilityWindow(for: window, among: after, in: listed) else {
             return (.changed, after)
         }
-        if let tabs, try tabGroup(at: tabs.frame, pid: window.pid, among: after, in: tabs.listed) != tabs.group {
-            return (.changed, after)
-        }
         if case .one = found { return (found, after) }
         return (before == after ? found : .changed, after)
-    }
-
-    private func tabGroup(at frame: CGRect, pid: Int32, among shown: [AXWindow], in listed: [WindowInfo]) throws -> TabGroup? {
-        TabRules.group(at: frame, pid: pid, shown: try tabBars(at: frame, among: shown), in: listed)
     }
 
     private static func isOnScreen(_ window: WindowRef, in listed: [WindowInfo]) -> Bool {

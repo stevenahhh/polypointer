@@ -75,6 +75,110 @@ import Testing
         await app.stop()
     }
 
+    /// The person's answer to the first agent holds for the others.
+    private func another(in app: TestApp) async throws -> Agent {
+        let agent = try Agent(path: app.socket)
+        try #require(try await agent.initialize() == nil)
+        return agent
+    }
+
+    private func another(leasing window: WindowRef, in app: TestApp) async throws -> Agent {
+        let agent = try await another(in: app)
+        let answer = try await agent.call("window_lease", ["window_id": Int(window.windowID)])
+        try #require(answer["leased_window_id"] as? Int == Int(window.windowID))
+        return agent
+    }
+
+    /// The app hid the window and shows it again.
+    @Test func aWindowThatItsAppKeptIsRefusedUntilTheOldReleaseReturns() async throws {
+        let isHeld = Shared(false), free = Shared(false)
+        let backend = FakeBackend(onRelease: {
+            isHeld.set(true)
+            while !free.value { await Task.yield() }
+        })
+        defer { free.set(true) }
+        let app = try TestApp(drivers: Drivers(backends: [backend], readers: [HarmlessReader()]))
+        try await app.start()
+        let first = try await app.agent(leasing: Desk.first)
+        first.leave()
+        try await eventually("the release runs") { isHeld.value }
+        await app.host.engine.windowClosed(Desk.first)
+        let second = try await another(in: app), arguments = ["window_id": Int(Desk.first.windowID)]
+        #expect(try await second.call("window_lease", arguments)["error"] as? String == "input_not_released")
+        free.set(true)
+        try await eventually("the release returned") { await app.host.snapshot().leaving.isEmpty }
+        #expect(try await second.call("window_lease", arguments)["leased_window_id"] as? Int == Int(Desk.first.windowID))
+        await app.stop()
+    }
+
+    /// The agent acted only in the first window.
+    @Test func anAgentCanGoBackToAWindowThatItOnlyLeased() async throws {
+        let free = Shared(false)
+        let backend = HoldingBackend(onRelease: { while !free.value { await Task.yield() } })
+        defer { free.set(true) }
+        let app = try TestApp(drivers: Drivers(backends: [backend], readers: [HarmlessReader()]))
+        try await app.start()
+        let agent = try await app.agent(leasing: Desk.first)
+        func lease(_ window: WindowRef) async throws -> String? {
+            try await agent.call("window_lease", ["window_id": Int(window.windowID)])["error"] as? String
+        }
+        try await eventually("the focus is known") { await app.isFocusKnown() }
+        async let receipt = agent.click()
+        try await eventually("input is held") { backend.posted == 1 }
+        await app.host.engine.windowClosed(Desk.first)
+        try await eventually("the action ended without its release") {
+            app.clock.expire(upTo: EngineLimits().releaseTimeout)
+            return await app.host.snapshot().seats.allSatisfy { $0.runningAction == nil }
+        }
+        #expect(try await receipt.reason == "window_gone")
+        for window in [Desk.second, Desk.person, Desk.second] { #expect(try await lease(window) == nil) }
+        #expect(try await lease(Desk.first) == "input_not_released")
+        free.set(true)
+        await app.stop()
+    }
+
+    /// The window is gone, and a new one has its number, so the second agent gets it while the first release runs.
+    @Test func theDriversHearOfAWindowThatWasLeasedAgainAfterItsLastRelease() async throws {
+        let vacated = Shared<[WindowRef]>([]), begun = Shared(0), returns = Shared(0)
+        let backend = FakeBackend(onRelease: {
+            let number = begun.value + 1
+            begun.set(number)
+            while number <= 2, returns.value < number { await Task.yield() }
+        })
+        defer { returns.set(2) }
+        var drivers = Drivers(backends: [backend], readers: [HarmlessReader()])
+        drivers.windowVacated = { vacated.set(vacated.value + [$0]) }
+        let app = try TestApp(drivers: drivers)
+        try await app.start()
+        let first = try await app.agent(leasing: Desk.first)
+        first.leave()
+        try await eventually("the first release runs") { begun.value == 1 }
+        let second = try await another(in: app)
+        app.server.set(Desk.others)
+        _ = try await second.call("windows_list")
+        app.server.set(Desk.windows())
+        await app.host.engine.windowClosed(Desk.first)
+        let answer = try await second.call("window_lease", ["window_id": Int(Desk.first.windowID)])
+        #expect(answer["leased_window_id"] as? Int == Int(Desk.first.windowID))
+        second.leave()
+        try await eventually("the second release runs") { begun.value == 2 }
+
+        let events = app.host.engine.cursorEvents(), isTold = Shared(false)
+        let listener = Task {
+            for await update in events { if case .vacated = update.event { isTold.set(true) } }
+        }
+        defer { listener.cancel() }
+        returns.set(1)
+        try await eventually("the first release was told") { isTold.value }
+        let third = try await another(leasing: Desk.second, in: app)
+        third.leave()
+        try await eventually("later events were read") { vacated.value.contains(Desk.second) }
+        #expect(vacated.value == [Desk.second])
+        returns.set(2)
+        try await eventually("the driver was told") { vacated.value == [Desk.second, Desk.first] }
+        await app.stop()
+    }
+
     /// The stream drops its oldest events when nobody reads for a while. A window whose release still runs is
     /// not reported early because of that.
     @Test func lostEventsDoNotReportAWindowEarly() async throws {
@@ -92,15 +196,7 @@ import Testing
         }
         let app = try TestApp(drivers: drivers)
         try await app.start()
-        /// The person's answer to the first agent holds for the others.
-        func another(leasing window: WindowRef) async throws -> Agent {
-            let agent = try Agent(path: app.socket)
-            try #require(try await agent.initialize() == nil)
-            let answer = try await agent.call("window_lease", ["window_id": Int(window.windowID)])
-            try #require(answer["leased_window_id"] as? Int == Int(window.windowID))
-            return agent
-        }
-        let first = try await app.agent(leasing: Desk.first), second = try await another(leasing: Desk.second)
+        let first = try await app.agent(leasing: Desk.first), second = try await another(leasing: Desk.second, in: app)
         first.leave()
         try await eventually("the reader of the events is held up") { vacated.value == [Desk.first] }
         holds.set(true)
@@ -112,7 +208,7 @@ import Testing
             await app.host.resume()
         }
         for _ in 0..<2 { goOn.signal() }
-        let third = try await another(leasing: Desk.first)
+        let third = try await another(leasing: Desk.first, in: app)
         third.leave()
         try await eventually("later events were read") { vacated.value.filter { $0 == Desk.first }.count == 2 }
         #expect(!vacated.value.contains(Desk.second))

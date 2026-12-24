@@ -117,7 +117,7 @@ public final class SeatOverlay {
         menu.remove()
     }
 
-    /// Looks at the engine again. Call it after a window closed: the end of its stuck input has no event.
+    /// Looks at the engine again. Call it after a window closed: the menu names none that is gone.
     public func refresh() { watch.refresh() }
 
     /// Registers the shortcut again, the wanted one if it is free by now. Call it when the person comes back, for

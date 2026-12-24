@@ -12,8 +12,10 @@ enum Fixture {
     /// What `FakeBackend.verified` leads to.
     static let verifiedClick = ActionReceipt.Outcome.done(Observation("element state changed"))
 
-    static func candidate(_ window: WindowRef, _ bundle: String? = "com.example.editor") -> LeaseCandidate {
-        LeaseCandidate(window: window, bundleIdentifier: bundle)
+    static func candidate(
+        _ window: WindowRef, _ bundle: String? = "com.example.editor", identity: UInt64? = nil
+    ) -> LeaseCandidate {
+        LeaseCandidate(window: window, bundleIdentifier: bundle, identity: identity)
     }
 }
 
@@ -45,13 +47,15 @@ struct Harness: Sendable {
 
     func open() async throws -> SeatID { try await within { try await engine.openSeat() } }
 
-    func lease(_ window: WindowRef, _ bundle: String? = "com.example.editor", for seat: SeatID) async throws {
-        try await within { try await engine.lease(Fixture.candidate(window, bundle), for: seat) }
+    func lease(
+        _ window: WindowRef, _ bundle: String? = "com.example.editor", identity: UInt64? = nil, for seat: SeatID
+    ) async throws {
+        try await within { try await engine.lease(Fixture.candidate(window, bundle, identity: identity), for: seat) }
     }
 
-    func seat(leasing window: WindowRef = Fixture.agentWindow) async throws -> SeatID {
+    func seat(leasing window: WindowRef = Fixture.agentWindow, identity: UInt64? = nil) async throws -> SeatID {
         let seat = try await open()
-        try await lease(window, for: seat)
+        try await lease(window, identity: identity, for: seat)
         return seat
     }
 
@@ -70,6 +74,11 @@ struct Harness: Sendable {
     func resume() async throws { try await within { await host.resume() } }
 
     func windowClosed(_ window: WindowRef) async throws { try await within { await engine.windowClosed(window) } }
+
+    /// Returns when a release that ran on after its limit has returned.
+    func vacated(_ events: AsyncStream<CursorUpdate>) async throws -> CursorEvent? {
+        try await within { await events.first { if case .vacated = $0.event { true } else { false } }?.event }
+    }
 
     func leased(_ seat: SeatID) async throws -> WindowRef? { try await within { await engine.leasedWindow(for: seat) } }
 }

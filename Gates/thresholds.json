@@ -47,7 +47,9 @@
           ["baseline", "noWindow"],
           ["noWindow", "globalPoint"],
           ["globalPoint", "globalPointFirstMouse"],
-          ["globalPoint", "globalPointKeyAXMain"]
+          ["globalPoint", "globalPointKeyAXMain"],
+          ["baseline", "command"],
+          ["command", "commandFirstMouse"]
         ]
       },
       "settings": {

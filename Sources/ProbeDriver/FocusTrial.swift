@@ -22,12 +22,14 @@ struct FocusShape: Equatable {
     var movedFirst = false
     /// The point is not covered by A.
     var exposed = false
+    /// The Command key held in the event. The application sees it, so this is there for the diagnosis.
+    var command = false
 
     /// One single click that works on any view. A primer clicks twice where the first click is accepted, and
     /// a click state of 2 is a double click for the app. A click without its window is there for the diagnosis.
     /// The other two are properties of the target.
     var canBeRecipe: Bool {
-        acquire != .primer && clickState == 1 && address == .window && !acceptsFirstMouse && !exposed
+        acquire != .primer && clickState == 1 && address == .window && !acceptsFirstMouse && !exposed && !command
     }
 
     /// In the order in which a survey runs them.
@@ -48,11 +50,14 @@ struct FocusShape: Equatable {
         ("globalPoint", FocusShape(address: .globalPoint)),
         ("globalPointFirstMouse", FocusShape(acceptsFirstMouse: true, address: .globalPoint)),
         ("globalPointKeyAXMain", FocusShape(acquire: .axMain, address: .globalPoint)),
+        ("command", FocusShape(command: true)),
+        ("commandFirstMouse", FocusShape(acceptsFirstMouse: true, command: true)),
     ]
 
     /// The variant that differs from this one in one factor; the baseline where nothing is given.
     static let comparedWith = [
         "globalPoint": "noWindow", "globalPointFirstMouse": "globalPoint", "globalPointKeyAXMain": "globalPoint",
+        "commandFirstMouse": "command",
     ]
 }
 
@@ -154,7 +159,7 @@ protocol FocusHands: AnyObject {
     /// The clock of the `t` field in the events of ProbeTarget: seconds since the Mac started.
     var now: Double { get }
     func click(_ shape: FocusShape, at spot: FocusSpot) async -> Bool
-    func scroll(at spot: FocusSpot) -> Bool
+    func scroll(at spot: FocusSpot, namesWindow: Bool) -> Bool
     /// The title of the main window as accessibility tells it, also while the app is not active.
     func mainWindow() async -> String?
     func hover(at spot: FocusSpot) -> Bool
@@ -405,10 +410,10 @@ struct FocusTrial {
     }
 
     /// Scroll or hover over B, which must arrive once and leave the key window alone.
-    func pointer(_ type: String) async -> FocusOutcome {
+    func pointer(_ type: String, namesWindow: Bool = true) async -> FocusOutcome {
         let start = stage.mark, began = hands.now
         server?.start()
-        let posted = type == "scrollWheel" ? hands.scroll(at: spot) : hands.hover(at: spot)
+        let posted = type == "scrollWheel" ? hands.scroll(at: spot, namesWindow: namesWindow) : hands.hover(at: spot)
         _ = await stage.waitFor(from: start, timeout: Self.signal) { Self.isAtCanvas(type, $0) }
         let after = await stage.request(["cmd": "state"], timeout: 3)
         let orders = await orders(since: start, began: began)

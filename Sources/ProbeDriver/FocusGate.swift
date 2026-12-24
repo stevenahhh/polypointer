@@ -17,12 +17,12 @@ import Foundation
 enum FocusGate {
     enum Case: Equatable {
         case click(sub: String, FocusVariant)
-        case pointer(sub: String, variant: String, type: String, exposed: Bool)
+        case pointer(sub: String, variant: String, type: String, exposed: Bool, namesWindow: Bool)
         case command
 
         var sub: String {
             switch self {
-            case .click(let sub, _), .pointer(let sub, _, _, _): sub
+            case .click(let sub, _), .pointer(let sub, _, _, _, _): sub
             case .command: "untargetedCommand"
             }
         }
@@ -30,7 +30,7 @@ enum FocusGate {
         var variant: String? {
             switch self {
             case .click(_, let variant): variant.name
-            case .pointer(_, let name, _, _): name
+            case .pointer(_, let name, _, _, _): name
             case .command: nil
             }
         }
@@ -38,7 +38,7 @@ enum FocusGate {
         var shape: FocusShape {
             switch self {
             case .click(_, let variant): variant.shape
-            case .pointer(_, _, _, let exposed): FocusShape(exposed: exposed)
+            case .pointer(_, _, _, let exposed, _): FocusShape(exposed: exposed)
             case .command: FocusShape()
             }
         }
@@ -50,7 +50,7 @@ enum FocusGate {
         func perform(_ trial: FocusTrial) async -> FocusOutcome {
             var outcome = switch self {
             case .click(_, let variant): await trial.click(variant)
-            case .pointer(_, _, let type, _): await trial.pointer(type)
+            case .pointer(_, _, let type, _, let namesWindow): await trial.pointer(type, namesWindow: namesWindow)
             case .command: await trial.command()
             }
             if let variant { outcome.detail["variant"] = variant }
@@ -126,18 +126,21 @@ enum FocusGate {
             let restores = FocusRestore.allCases.map {
                 Case.click(sub: "variants", FocusVariant(name: "restore-\($0.rawValue)", shape: shape, restore: $0))
             }
-            func pointer(_ sub: String, _ type: String) -> [Case] {
-                [("covered", false), ("exposed", true)].map { .pointer(sub: sub, variant: $0.0, type: type, exposed: $0.1) }
+            func pointer(_ sub: String, _ type: String, _ prefix: String = "", namesWindow: Bool = true) -> [Case] {
+                [("covered", false), ("exposed", true)].map {
+                    .pointer(sub: sub, variant: prefix + $0.0, type: type, exposed: $0.1, namesWindow: namesWindow)
+                }
             }
-            let scroll = pointer("scroll", "scrollWheel"), hover = pointer("hover", "mouseMoved")
+            let named = pointer("scroll", "scrollWheel", "named-"), hover = pointer("hover", "mouseMoved")
+            let scroll = pointer("scroll", "scrollWheel", namesWindow: false) + named
             switch part {
             case "survey":
-                // What the surveys of 2026-12-25 left open: the order by the window server.
+                // What the surveys of 2026-12-25 left open: the order by the window server, Command, a named scroll.
                 let open = [
-                    "baseline", "firstMouse", "keyPrimer", "keyAXMain", "globalPoint", "globalPointKeyAXMain",
+                    "baseline", "firstMouse", "keyPrimer", "keyAXMain", "command", "commandFirstMouse", "globalPoint", "globalPointKeyAXMain",
                 ]
                 return open.compactMap { name in causes.first { $0.variant == name } }
-                    + restores.filter { $0.variant == "restore-axRaise" } + scroll + [.command]
+                    + restores.filter { $0.variant == "restore-axRaise" } + named + [.command]
             case "cause": return causes
             case "restore": return restores
             case "recipe":

@@ -59,16 +59,31 @@ final class LiveFocusHands: FocusHands {
         return true
     }
 
-    /// CoreGraphics keeps no window number in a scroll event, so AppKit goes by the point alone.
-    func scroll(at spot: FocusSpot) -> Bool {
-        guard let event = CGEvent(
-            scrollWheelEvent2Source: CGEventSource(stateID: .privateState), units: .line, wheelCount: 1, wheel1: -3,
-            wheel2: 0, wheel3: 0)
-        else { return false }
-        event.location = spot.global
-        Self.mark(event, spot, tag)
+    func scroll(at spot: FocusSpot, namesWindow: Bool) -> Bool {
+        guard let event = Self.scroll(spot, namesWindow: namesWindow, tag: tag) else { return false }
         event.postToPid(pid)
         return true
+    }
+
+    /// CGEvent has no public field for the window of a scroll and NSEvent makes no scroll. A mouse event of
+    /// NSEvent that names the window keeps it when it is turned into a scroll. The fields for the window under
+    /// the pointer stay out: in a scroll event they mean something else and move its point.
+    static func scroll(_ spot: FocusSpot, namesWindow: Bool, tag: UInt64) -> CGEvent? {
+        let lines = -3.0, event: CGEvent?
+        if namesWindow {
+            event = Self.event(.mouseMoved, FocusShape(), spot, tag: tag, marksWindow: false)
+            event?.type = .scrollWheel
+            event?.setDoubleValueField(.scrollWheelEventDeltaAxis1, value: lines)
+            event?.setDoubleValueField(.scrollWheelEventFixedPtDeltaAxis1, value: lines)
+            event?.setDoubleValueField(.scrollWheelEventPointDeltaAxis1, value: lines * 10)
+        } else {
+            event = CGEvent(
+                scrollWheelEvent2Source: CGEventSource(stateID: .privateState), units: .line, wheelCount: 1, wheel1: Int32(lines),
+                wheel2: 0, wheel3: 0)
+            event?.location = spot.global
+            event?.setIntegerValueField(.eventSourceUserData, value: Int64(bitPattern: tag))
+        }
+        return event
     }
 
     func hover(at spot: FocusSpot) -> Bool {
@@ -123,7 +138,7 @@ final class LiveFocusHands: FocusHands {
         Self.event(type, shape, spot, tag: tag)
     }
 
-    static func event(_ type: CGEventType, _ shape: FocusShape, _ spot: FocusSpot, tag: UInt64) -> CGEvent? {
+    static func event(_ type: CGEventType, _ shape: FocusShape, _ spot: FocusSpot, tag: UInt64, marksWindow: Bool = true) -> CGEvent? {
         let clicks = type == .mouseMoved ? 0 : shape.clickState
         let state: CGEventSourceStateID = switch shape.source {
         case .privateState: .privateState
@@ -156,14 +171,14 @@ final class LiveFocusHands: FocusHands {
             event?.setIntegerValueField(.mouseEventClickState, value: Int64(clicks))
         }
         // The session source brings the modifier keys the person holds, which would be a second factor.
-        event?.flags = []
+        event?.flags = shape.command ? .maskCommand : []
         if shape.timestamped { event?.timestamp = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) }
-        if let event { mark(event, spot, tag) }
+        event?.setIntegerValueField(.eventSourceUserData, value: Int64(bitPattern: tag))
+        if let event, marksWindow { mark(event, spot) }
         return event
     }
 
-    private static func mark(_ event: CGEvent, _ spot: FocusSpot, _ tag: UInt64) {
-        event.setIntegerValueField(.eventSourceUserData, value: Int64(bitPattern: tag))
+    private static func mark(_ event: CGEvent, _ spot: FocusSpot) {
         event.setIntegerValueField(.mouseEventWindowUnderMousePointer, value: Int64(spot.window))
         event.setIntegerValueField(.mouseEventWindowUnderMousePointerThatCanHandleThisEvent, value: Int64(spot.window))
     }

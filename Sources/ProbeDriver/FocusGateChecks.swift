@@ -46,7 +46,7 @@ enum FocusGateChecks {
         }
 
         for (name, shape) in FocusShape.causes.dropFirst() {
-            let own = ["clickState2", "noWindow", "globalPoint", "timestamped", "hidSource", "sessionSource"].contains(name)
+            let own = ["clickState2", "noWindow", "globalPoint", "timestamped", "hidSource", "sessionSource", "command"].contains(name)
             for type in [CGEventType.leftMouseDown, .leftMouseUp] {
                 let differing = zip(traits(type, counterpart(name)), traits(type, shape)).filter { $0 != $1 }.count
                 check("the event of \(name) differs in \(own ? "one trait" : "none")", differing == (own ? 1 : 0))
@@ -65,6 +65,17 @@ enum FocusGateChecks {
               aimed.flatMap { NSEvent(cgEvent: $0) }?.windowNumber == aim.window && aimed?.location == aim.fromTop)
         let nowhere = await click("globalPointKeyAXMain", mustPass: false)
         check("a click without a window is lost even while B is key", nowhere.0.detail["fate"] as? String == "arrivedWithoutWindow")
+
+        for (names, window, point) in [(true, aim.window, aim.fromTop), (false, 0, aim.global)] {
+            let scroll = LiveFocusHands.scroll(aim, namesWindow: names, tag: 4242)
+            let read = scroll.flatMap { NSEvent(cgEvent: $0) }
+            check("a scroll, names its window \(names)", read?.type == .scrollWheel && read?.windowNumber == window
+                && scroll?.location == point && read?.scrollingDeltaY == -3 && scroll?.getIntegerValueField(.eventSourceUserData) == 4242)
+        }
+        let unnamed = SimulatedTarget()
+        let nowhereScroll = await FocusTrial(
+            stage: unnamed, hands: unnamed, before: unnamed.state(), spot: unnamed.spot, server: unnamed, miss: nil).pointer("scrollWheel", namesWindow: false)
+        check("a scroll without a window is no delivery", nowhereScroll.metrics["deliveries"] == 0)
 
         checkServerOrder(check)
         let seen = await click { $0.clickRaisesB = true }
@@ -190,6 +201,7 @@ enum FocusGateChecks {
         check("the default recipe is allowed", FocusGate.Options.parse([])?.cases.isEmpty == false)
         for bad in [["--recipe", "firstMouse+axMain"], ["--recipe", "keyPrimer+axMain"], ["--recipe", "clickState2+axMain"],
                     ["--recipe", "noWindow+axMain"], ["--recipe", "globalPoint+axMain"], ["--recipe", "globalPointKeyAXMain+axMain"],
+                    ["--recipe", "command+axMain"],
                     ["--recipe", "keyAXMain"], ["--trials", "0"], ["--stall-ms", "200"],
                     ["--part", "cause", "--variants", "nothing"], ["--part", "cause", "--passing", "nothing"], ["--part"]]
         {
@@ -316,7 +328,7 @@ enum FocusGateChecks {
     private static func factors(_ a: FocusShape, _ b: FocusShape) -> Int {
         [a.acquire != b.acquire, a.acceptsFirstMouse != b.acceptsFirstMouse, a.clickState != b.clickState,
          a.address != b.address, a.timestamped != b.timestamped, a.source != b.source, a.holdMs != b.holdMs, a.movedFirst != b.movedFirst,
-         a.exposed != b.exposed].filter { $0 }.count
+         a.exposed != b.exposed, a.command != b.command].filter { $0 }.count
     }
 }
 
@@ -423,7 +435,11 @@ final class SimulatedTarget: FocusStage, FocusHands, ServerWatch {
         return true
     }
 
-    func scroll(at spot: FocusSpot) -> Bool { point("scrollWheel") }
+    func scroll(at spot: FocusSpot, namesWindow: Bool) -> Bool {
+        if namesWindow { return point("scrollWheel") }
+        mouse("scrollWheel", "none", "app")
+        return true
+    }
     func hover(at spot: FocusSpot) -> Bool { point("mouseMoved") }
 
     func ax(_ step: FocusAX) async -> Int32 {

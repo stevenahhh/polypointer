@@ -87,13 +87,13 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         addHeldRows(model)
         if let notice = model.notice { menu.addItem(note(notice)) }
         for row in model.stuck {
-            menu.addItem(.separator())
+            addSeparator()
             menu.addItem(rowItem(row))
         }
-        menu.addItem(.separator())
+        addSeparator()
         for row in model.seats { menu.addItem(rowItem(row)) }
         if let noSeats = model.noSeats { menu.addItem(note(noSeats)) }
-        menu.addItem(.separator())
+        addSeparator()
         let permissions = NSMenuItem()
         configure(permissions, title: text(.menuPermissions), action: #selector(permissionsPressed))
         menu.addItem(permissions)
@@ -104,7 +104,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     private func addHeldRows(_ model: MenuModel) {
         let rows = openRows ?? model.held
         guard !rows.isEmpty else { return }
-        menu.addItem(.separator())
+        addSeparator()
         menu.addItem(note(text(.menuHeld)))
         for row in rows {
             let now = model.held.first { $0.app == row.app }
@@ -121,7 +121,12 @@ final class StatusMenu: NSObject, NSMenuDelegate {
             menu.addItem(note(text(.menuHeldChosen, String(minutes))))
         }
         if model.hasMoreHeld { menu.addItem(note(text(.menuHeldMore))) }
-        menu.addItem(.separator())
+        addSeparator()
+    }
+
+    /// Parts can be missing, so two neighbors may both ask for one.
+    private func addSeparator() {
+        if menu.items.last?.isSeparatorItem == false { menu.addItem(.separator()) }
     }
 
     func menuWillOpen(_ menu: NSMenu) { openRows = shown?.held }

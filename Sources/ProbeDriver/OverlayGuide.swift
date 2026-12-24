@@ -85,17 +85,19 @@ struct GuidePage: Sendable {
         """, buttons: [.skip, .goOn], clicks: 2...2)
     static let voice = GuidePage(
         title: "11단계: VoiceOver 켜기", text: """
+        화면 오른쪽 위에 승인 창이 열려 있습니다. 클릭하지 말고 그대로 두세요.
+
         Command와 F5를 함께 눌러 VoiceOver를 켜세요. 노트북 키보드에서는 Fn도 함께 누르세요. 환영 창이 열리면 Return 키를 누르세요. \
         VoiceOver가 켜진 채로 창이 닫힙니다.
 
-        VoiceOver가 말하기 시작하면 "계속"을 누르세요. "다시"가 보이면 VoiceOver가 아직 켜지지 않은 것입니다. 켜지지 않으면 \
-        "건너뛰기"를 누르세요.
+        VoiceOver가 켜진 뒤 승인 창의 제목과 응답하는 방법을 읽어 주면 "모두 들렸음"을, 읽어 주지 않으면 "안 들린 것이 있음"을 누르세요. \
+        "다시"가 보이면 VoiceOver가 아직 켜지지 않은 것입니다. 켜지지 않으면 "건너뛰기"를 누르세요.
 
         중간에 그만두실 때도 VoiceOver를 원래대로 돌려놓으세요.
-        """, buttons: [.skip, .goOn], clicks: 1...1)
+        """, buttons: [.skip, .heard, .notHeard], clicks: 1...1)
     static let listen = GuidePage(
         title: "11단계: 들어 보기", text: """
-        곧 화면 오른쪽 위에 승인 창이 열립니다. 열릴 때 제목을 읽어 주는지 들어 보세요.
+        곧 화면 오른쪽 위에 승인 창이 열립니다. 열릴 때 제목과 응답하는 방법을 읽어 주는지 들어 보세요.
 
         승인 창의 제목 위에 포인터를 올리세요. 클릭하지 말고 Control, Option, Shift, F5를 함께 누르세요. 노트북 키보드에서는 Fn도 함께 \
         누르세요. 그다음 Control과 Option을 누른 채로 오른쪽 화살표 키를 누를 때마다 다음 항목으로 넘어갑니다. 모든 항목과 두 버튼의 \

@@ -76,7 +76,12 @@ final class OverlaySession {
                 let session = try await launchTarget()
                 try await step("15", .display) { try await unplug() }
                 try await step("20", .motion) { try await reduceMotion() }
-                try await step("17", .voice) { try await voiceOver(session) }
+                try await step("17 turned on", .voice) { try await turnVoiceOverOn() }
+                if NSWorkspace.shared.isVoiceOverEnabled {
+                    try await step("17", .listen) { try await voiceOver(session) }
+                } else {
+                    reasons["17"] = "VoiceOver was off"
+                }
             }
             guide.show(.end(touched: part == .clicks ? [] : [GuidePage.motionReminder, GuidePage.voiceReminder]))
             _ = try await next(from: inbox.mark, timeout: 120) { if case .button(.close) = $0 { true } else { false } }
@@ -495,24 +500,23 @@ final class OverlaySession {
         return screen.frame.contains(prompt.frame) && CursorPlacement.isComplete(cursor.frame, on: screen.frame)
     }
 
-    /// Waits until the owner goes on and the setting is what the page asked for.
-    private func goOn(orElse reason: String, when isSet: () -> Bool) async throws {
+    /// Waits until the owner goes on and the setting is what the page asked for. Returns the button.
+    @discardableResult
+    private func goOn(orElse reason: String, when isSet: () -> Bool) async throws -> GuideButton {
         for number in 1...Self.tries {
             let mark = inbox.mark
-            _ = try await next(from: mark) {
-                switch $0 {
-                case .button(.goOn), .button(.skip): true
-                default: false
-                }
+            let pressed = try await next(from: mark) { if case .button = $0 { true } else { false } }
+            guard let pressed, case .button(let button) = inbox.items[pressed], button != .skip else { throw NoEffect(reason: reason) }
+            if isSet() {
+                guide.askAgain(false)
+                return button
             }
-            if wasSkipped(since: mark) { throw NoEffect(reason: reason) }
-            if isSet() { break }
             guard number < Self.tries else { throw NoEffect(reason: reason) }
             guide.askAgain(false)
             try await pause(0.3)
             guide.askAgain(true)
         }
-        guide.askAgain(false)
+        throw NoEffect(reason: reason)
     }
 
     /// Case 20: with less motion the cursor jumps without a display link, and afterwards it glides again.
@@ -564,15 +568,29 @@ final class OverlaySession {
         return await OverlayStage.wait(2) { await self.focus(of: session)?.key == "A" }
     }
 
+    /// Case 17, first half: a prompt that was open before VoiceOver is announced when it turns on.
+    private func turnVoiceOverOn() async throws -> Step {
+        let wasOff = !NSWorkspace.shared.isVoiceOverEnabled
+        let question = try await ask()
+        let button: GuideButton
+        do {
+            button = try await goOn(orElse: "VoiceOver was not turned on") { NSWorkspace.shared.isVoiceOverEnabled }
+        } catch {
+            _ = await stage.withdraw(question)
+            throw error
+        }
+        let promptStayed = stage.promptPanel != nil
+        _ = await stage.withdraw(question)
+        return Self.step(ClickRules.turnedOn(heard: button == .heard, wasOff: wasOff, promptStayed: promptStayed), ["heard": button == .heard])
+    }
+
     /// Case 17: the owner heard everything, and the text cursor of ProbeTarget is where it was.
     private func voiceOver(_ session: TargetSession) async throws -> Step {
-        try await goOn(orElse: "VoiceOver was not turned on") { NSWorkspace.shared.isVoiceOverEnabled }
         // The step before sent the owner to System Settings, and the welcome window of VoiceOver takes the front.
         guard await bringForward(session) else {
             return Step(result: .untested, detail: ["reason": "ProbeTarget did not come to the front"])
         }
         let before = await focus(of: session)
-        guide.show(.listen)
         // VoiceOver names the window that came to the front first. The prompt is announced once, when it opens.
         try await pause(3)
         let mark = inbox.mark
@@ -592,10 +610,14 @@ final class OverlaySession {
         let verdict = ClickRules.voice(
             heard: kind == .heard, voiceOverWasOn: isOn, menuOpened: menuOpened, promptStayed: promptStayed, focus: (before, after))
         let detail: [String: Any] = ["heard": kind == .heard, "focus": [before, after].map { $0.map { "\($0.key) \($0.responder)" } ?? "no answer" }]
+        return Self.step(verdict, detail)
+    }
+
+    private static func step(_ verdict: ClickRules.Verdict, _ detail: [String: Any]) -> Step {
         switch verdict {
-        case .pass: return Step(result: .pass, detail: detail)
-        case .fail: return Step(result: .fail, detail: detail)
-        case .invalid(let reason): return Step(result: .untested, detail: detail.merging(["reason": reason]) { $1 })
+        case .pass: Step(result: .pass, detail: detail)
+        case .fail: Step(result: .fail, detail: detail)
+        case .invalid(let reason): Step(result: .untested, detail: detail.merging(["reason": reason]) { $1 })
         }
     }
 }
@@ -651,6 +673,12 @@ enum ClickRules {
         else { return .invalid("the second click did not hit the button") }
         guard clicks[2].timestamp - clicks[0].timestamp <= 0.5 else { return .invalid("the second click came too late") }
         return isOpen ? .pass : .fail
+    }
+
+    static func turnedOn(heard: Bool, wasOff: Bool, promptStayed: Bool) -> Verdict {
+        guard wasOff else { return .invalid("VoiceOver was on already") }
+        guard promptStayed else { return .invalid("the prompt was gone") }
+        return heard ? .pass : .fail
     }
 
     struct Focus: Equatable {

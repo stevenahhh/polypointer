@@ -105,6 +105,11 @@ enum OverlayCheck {
             return ClickRules.voice(heard: heard, voiceOverWasOn: on, menuOpened: menu, promptStayed: prompt, focus: (focus[0], focus[1]))
         }
         check("17: all heard and the focus is where it was", voice() == .pass && voice(false) == .fail && voice(true, "A textView", "A button") == .fail)
+        check("17: a prompt from before VoiceOver counts only if it stayed and VoiceOver was off",
+            ClickRules.turnedOn(heard: true, wasOff: true, promptStayed: true) == .pass
+                && ClickRules.turnedOn(heard: false, wasOff: true, promptStayed: true) == .fail
+                && isInvalid(ClickRules.turnedOn(heard: true, wasOff: false, promptStayed: true))
+                && isInvalid(ClickRules.turnedOn(heard: true, wasOff: true, promptStayed: false)))
         check("17: window A must be key before and after (J1)", isInvalid(voice(true, "none textView", "none textView"))
             && isInvalid(voice(true, "A textView", "none textView")) && isInvalid(voice(true, "B textView", "B textView")))
         check("17: a missing answer of ProbeTarget is no pass (H2)", isInvalid(voice(true, nil, nil)) && isInvalid(voice(true, "A textView", nil)) && isInvalid(voice(true, nil, "A textView")))

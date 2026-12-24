@@ -17,8 +17,8 @@ struct IdentityTests {
                 _ = await harness.driver.signals(for: target, in: Fixture.window)
                 harness.browser.onRead { name, _ in
                     switch name {
-                    case "aim": .result(["token": "other", "judged": "other", "x": 1, "y": 1, "frame": "none", "draggable": true, "secure": false])
-                    case "signals": .result(["token": "other", "role": "button"])
+                    case "aim": .result(FakeBrowser.aim("other"))
+                    case "focused": .result(["token": "other"])
                     default: nil
                     }
                 }

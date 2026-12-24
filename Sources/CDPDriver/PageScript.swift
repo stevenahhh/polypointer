@@ -320,7 +320,7 @@ enum PageScript {
         return el;
       };
       const isBody = (el) => el === get(document, 'body');
-      const hitAt = (x, y) => {
+      const nodeAt = (x, y) => {
         let el = call(document, 'elementFromPoint', x, y);
         for (let root = el && get(el, 'shadowRoot'); root; root = get(el, 'shadowRoot')) {
           const inner = call(root, 'elementFromPoint', x, y);
@@ -329,10 +329,38 @@ enum PageScript {
         }
         return el;
       };
-      // What a click at `el` acts on: the closest element that means something, or `el` itself.
-      const actionable = (el) => {
-        for (let node = el; node; node = parentOf(node)) if (isElement(node) && roleOf(node)) return node;
-        return el;
+      // Whether a click on anything inside the element does what the element does.
+      const actsItself = (el) => {
+        const tag = tagOf(el);
+        if (tag === 'input') return get(el, 'type') !== 'hidden' && !TEXT_INPUTS.has(get(el, 'type'));
+        return tag === 'button' || tag === 'summary' || (['a', 'area'].includes(tag) && has(el, 'href'));
+      };
+      // What a press on `node` sets off: the closest element that acts by itself, where a label stands
+      // for its control, or else the closest one with a role. Null when nothing there means anything.
+      const controlAt = (node) => {
+        let closest = null;
+        for (let at = node; at; at = parentOf(at)) {
+          if (!isElement(at)) continue;
+          if (actsItself(at)) return at;
+          const labelled = tagOf(at) === 'label' ? get(at, 'control') : null;
+          const isField = closest !== null && ['input', 'textarea', 'select'].includes(tagOf(closest));
+          if (labelled && !isField) return labelled;
+          if (!closest && !labelled && roleOf(at)) closest = at;
+        }
+        return closest;
+      };
+      // The one place that decides what a point hits. Every check before a press asks it.
+      const strike = (x, y) => {
+        const node = nodeAt(x, y);
+        if (!node) return null;
+        const frame = !isFrame(node) ? 'none' : frameDocument(node) ? 'sameSite' : 'crossOrigin';
+        return { node, control: frame === 'none' ? controlAt(node) : node, frame };
+      };
+      // Whether what is hit there is `el` and nothing else. Turning the wheel sets nothing off, and a
+      // drop also counts for the very element under the pointer.
+      const belongsTo = (el, hit, use) => {
+        if (use === 'wheel') return contains(el, hit.node);
+        return hit.control === el || (hit.control === null && contains(el, hit.node)) || (use === 'drop' && hit.node === el);
       };
       const isEditable = (el) => !get(el, 'disabled') && !get(el, 'readOnly') && (get(el, 'isContentEditable')
         || tagOf(el) === 'textarea' || (tagOf(el) === 'input' && TEXT_INPUTS.has(get(el, 'type'))));
@@ -340,17 +368,6 @@ enum PageScript {
         let host = el;
         while (get(host, 'isContentEditable') && !isEditingHost(host)) host = get(host, 'parentElement');
         return host;
-      };
-
-      // `spec` is { token }, { x, y } in viewport coordinates, or null for the focused element.
-      const locate = (spec, exact = false) => {
-        if (spec === null) {
-          const active = deepActive();
-          return active && !isBody(active) ? itemOf(hostOf(active)) : null;
-        }
-        if (spec.token !== undefined) return resolve(spec.token);
-        const hit = hitAt(spec.x, spec.y);
-        return hit && itemOf(exact ? hit : actionable(hit));
       };
 
       // MARK: Where to act
@@ -368,26 +385,46 @@ enum PageScript {
         }
         return spots;
       };
-      const reaches = (hit, el) => hit && (contains(el, hit) || list(get(el, 'labels')).some((label) => contains(label, hit)));
-
-      const aim = (spec, exact) => {
-        const item = locate(spec, exact);
-        if (!item) return { problem: 'stale' };
-        let spot = spec.token === undefined ? [spec.x, spec.y] : null;
-        if (!spot) {
-          const spots = spotsOf(item.el);
-          if (!spots.length) return { problem: 'offscreen', token: tokenFor(item) };
-          spot = spots.find(([x, y]) => reaches(hitAt(x, y), item.el));
-          if (!spot) return { problem: 'covered' };
-        }
-        const hit = hitAt(...spot);
-        let draggable = false;
-        for (let node = hit; node && !draggable; node = parentOf(node)) draggable = get(node, 'draggable') === true;
-        const frame = !isFrame(hit) ? 'none' : frameDocument(hit) ? 'sameSite' : 'crossOrigin';
-        // What `signals` answers for the same target, so that an approval can be compared.
-        const judged = spec.token === undefined ? itemOf(actionable(hit)) : item;
+      // The browser is asked about the same point in whole pixels of the document.
+      const settle = (x, y) => [Math.round(x + scrollX) - scrollX, Math.round(y + scrollY) - scrollY];
+      const recordOf = (item) => {
+        const { x, y, width, height } = call(item.el, 'getBoundingClientRect');
         return {
-          token: tokenFor(item), judged: tokenFor(judged), x: spot[0], y: spot[1], frame, draggable, secure: item.secure,
+          token: tokenFor(item), role: item.role, label: clip(item.label, MAX_LABEL), value: clip(item.value, MAX_VALUE),
+          secure: item.secure, x, y, width, height,
+        };
+      };
+      const other = (hit) => ({ problem: 'other', other: hit && recordOf(itemOf(hit.control ?? hit.node)) });
+
+      let aimed = null;
+      // The elements between what the pointer is over and the target.
+      const innerNodes = (el) => {
+        const path = [];
+        for (let node = aimed; node && node !== el; node = parentOf(node)) path.push(node);
+        return contains(el, aimed) ? path : [];
+      };
+      // `spec` has a token, or x and y in viewport coordinates, or both: the target and where to meet it.
+      // `use` is press, drop or wheel. `judged` is what `signals` describes for the same target.
+      const aim = ({ token, x, y }, use) => {
+        const named = token === undefined ? null : resolve(token);
+        if (token !== undefined && !named) return { problem: 'stale' };
+        let spots = x === undefined ? spotsOf(named.el) : [[x, y]];
+        if (!spots.length) return { problem: 'offscreen' };
+        spots = spots.map(([left, top]) => settle(left, top));
+        const spot = spots.find((at) => {
+          const hit = strike(...at);
+          return hit && (!named || belongsTo(named.el, hit, use));
+        });
+        if (!spot) return other(strike(...spots[0]));
+        const hit = strike(...spot), judged = named || itemOf(hit.control ?? hit.node);
+        const item = named || (use === 'drop' ? itemOf(hit.node) : judged);
+        aimed = hit.node;
+        let draggable = false;
+        for (let node = hit.node; node && !draggable; node = parentOf(node)) draggable = get(node, 'draggable') === true;
+        return {
+          token: tokenFor(item), judged: tokenFor(judged), x: spot[0], y: spot[1],
+          column: Math.round(spot[0] + scrollX), row: Math.round(spot[1] + scrollY), frame: hit.frame, draggable,
+          secure: item.secure, inner: use === 'press' && !actsItself(judged.el) ? innerNodes(judged.el).length : 0,
         };
       };
 
@@ -483,28 +520,38 @@ enum PageScript {
       // Called right before the event that matters. What changed since `arm` changes by itself, or
       // by the pointer moving there, so it can prove nothing later.
       // A `token` must still be what it was, and be what the pointer reaches at `x`, `y`.
-      const confirm = (token, x, y) => {
-        const item = token === null ? null : resolve(token);
-        if (!armed || (token !== null && !item)) return { problem: 'stale' };
-        if (item && !reaches(hitAt(x, y), item.el)) return { problem: 'covered' };
+      const confirm = (token, x, y, use) => {
+        const answer = {};
+        if (token !== null) {
+          const item = resolve(token), hit = strike(x, y);
+          if (!item) return { problem: 'stale' };
+          if (!hit || !belongsTo(item.el, hit, use)) return other(hit);
+          answer.frame = hit.frame;
+          answer.moved = hit.node !== aimed;
+        }
+        if (!armed) return answer;
         const now = baseline(armed.el, armed.condition);
         if (now.condition === 'gone') return { problem: 'stale' };
         armed.elementMoves = now.element !== armed.before.element || now.content !== armed.before.content;
         armed.pageMoves = now.page !== armed.before.page;
         armed.before = now;
         armed.hit = null;
-        return {};
+        return answer;
+      };
+      const received = (el, node, kind) => {
+        if (kind === 'keydown') return true;
+        return belongsTo(el, { node, control: controlAt(node) }, kind === 'drop' ? 'drop' : 'press');
       };
       const proof = () => {
         const { el, kind, condition, before, hit, elementMoves, pageMoves } = armed;
-        const arrived = hit !== null && (kind === 'keydown' || kind === 'drop' ? true : reaches(hit, el));
+        const arrived = hit !== null && received(el, hit, kind);
         const now = condition && judge(condition);
         const report = (by) => ({ by, arrived, elsewhere: hit !== null && !arrived, condition: now, before: before.condition });
         if (now === 'gone') return report('gone');
         if (now === 'holds' && before.condition === 'fails') return report('expect');
         if (!arrived) return report(null);
         if (kind === 'drop') {
-          const reached = contains(el, hit) && !elementMoves && get(el, 'isConnected') && digest(el) !== before.content;
+          const reached = !elementMoves && get(el, 'isConnected') && digest(el) !== before.content;
           return report(reached ? 'dropTarget' : null);
         }
         if (el && !elementMoves && stateOf(el) !== before.element) return report('element');
@@ -555,8 +602,9 @@ enum PageScript {
       let places = [];
       const placeOf = (el) => [el, get(el, 'scrollLeft'), get(el, 'scrollTop')];
       const armScroll = (x, y) => {
+        armed = null;
         places = [];
-        for (let node = hitAt(x, y); node; node = parentOf(node)) if (isElement(node)) places.push(placeOf(node));
+        for (let node = nodeAt(x, y); node; node = parentOf(node)) if (isElement(node)) places.push(placeOf(node));
         const page = get(document, 'scrollingElement');
         if (page && !places.some(([node]) => node === page)) places.push(placeOf(page));
       };
@@ -598,15 +646,12 @@ enum PageScript {
             const rect = call(item.el, 'getBoundingClientRect');
             if (rect.width < 1 || rect.height < 1) continue;
             if (elements.length === MAX_ELEMENTS) { isCut = true; break; }
-            elements.push({
-              token: tokenFor(item), role: item.role, label: clip(item.label, MAX_LABEL), value: clip(item.value, MAX_VALUE),
-              secure: item.secure, x: rect.x, y: rect.y, width: rect.width, height: rect.height,
-            });
+            elements.push(recordOf(item));
           }
           return { elements, truncated: isCut };
         },
-        signals(spec) {
-          const item = locate(spec);
+        signals(token) {
+          const item = resolve(token);
           if (!item) return { problem: 'stale' };
           const el = item.el, form = formOf(el);
           return {
@@ -622,10 +667,20 @@ enum PageScript {
         told: (count) => { untold.splice(0, count); },
         remember: (el) => { everSecure.add(el); },
         element: (token) => elementOf(token),
+        aimedNode: () => aimed,
+        innerNode: (token, index) => innerNodes(elementOf(token))[index],
+        innerRecord: (token, index) => recordOf(itemOf(innerNodes(elementOf(token))[index])),
+        activeNode: () => deepActive(),
+        focused() {
+          const active = deepActive();
+          return { token: active && !isBody(active) ? tokenFor(itemOf(hostOf(active))) : null };
+        },
         pathLength: (token) => pathOf(token).length,
         pathNode: (token, index) => pathOf(token)[index],
-        focusProblem: (allowsNamedKeysOnly) => {
+        focusProblem: (token, allowsNamedKeysOnly) => {
           const active = deepActive();
+          if (token !== null && resolve(token)?.el !== (active && hostOf(active))) return { problem: 'moved' };
+          if (token === null && active && !isBody(active)) return { problem: 'moved' };
           if (active && isFrame(active)) return { problem: 'frame' };
           return active && !allowsNamedKeysOnly && isSecure(active) ? { problem: 'secure' } : {};
         },

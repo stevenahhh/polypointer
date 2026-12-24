@@ -46,9 +46,9 @@ struct StopTests {
             { $0.on { $0.name == "dragOver" ? .error(-32000, "Internal error") : nil } },
             { browser in
                 let checks = Mutex(0)
-                // The drop target vanishes: the second check is the one before the drop.
+                // The drop target vanishes: the third check is the one before the drop.
                 browser.onRead { name, _ in
-                    name == "confirm" && checks.withLock({ $0 += 1; return $0 }) == 2 ? .result(["problem": "stale"]) : nil
+                    name == "confirm" && checks.withLock({ $0 += 1; return $0 }) == 3 ? .result(["problem": "stale"]) : nil
                 }
             },
         ]

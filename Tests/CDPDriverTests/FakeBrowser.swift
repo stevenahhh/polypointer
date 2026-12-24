@@ -197,6 +197,7 @@ final class FakeBrowser: CDPSocketOpening {
                 emit(["method": "Input.dragIntercepted", "params": ["data": data], "sessionId": .string(session)], session)
             }
             return .result([:])
+        case "DOM.getNodeForLocation": return .result(["backendNodeId": 7])
         case "DOM.describeNode": return .result(["node": ["backendNodeId": 7]])
         case "DOM.resolveNode": return .result(["object": ["objectId": "secret-7"]])
         case "DOMDebugger.getEventListeners":
@@ -239,9 +240,15 @@ final class FakeBrowser: CDPSocketOpening {
             guard case .result(let value) = scripted else { return scripted }
             return .result(["result": ["value": value]])
         }
-        if ["element", "untoldNode"].contains(name) { return .result(["result": ["type": "object", "objectId": "element-1"]]) }
+        if ["element", "untoldNode", "aimedNode", "activeNode", "innerNode"].contains(name) { return .result(["result": ["type": "object", "objectId": "element-1"]]) }
         if name == "pathNode" { return .result(["result": ["type": "object", "objectId": .string("node-\(given.array?[1].int ?? 9)")]]) }
         return .result(["result": ["value": Self.readerAnswer(name, given, nonce)]])
+    }
+
+    /// What the reader answers when it aims at `token`.
+    static func aim(_ token: String, frame: String = "none", inner: Int = 0) -> JSONValue {
+        ["token": .string(token), "judged": .string(token), "x": 1, "y": 1, "column": 1, "row": 1, "frame": .string(frame),
+         "draggable": true, "secure": false, "inner": .number(Double(inner))]
     }
 
     /// A page with one element, "card", on which every action works.
@@ -259,8 +266,10 @@ final class FakeBrowser: CDPSocketOpening {
                     "isDefault": false, "submits": false, "form": .null]
         case "aim":
             let spec = arguments.array?.first
-            return ["token": token, "judged": token, "x": spec?["x"] ?? 60, "y": spec?["y"] ?? 35, "frame": "none",
-                    "draggable": true, "secure": false]
+            return ["token": token, "judged": token, "x": spec?["x"] ?? 60, "y": spec?["y"] ?? 35, "column": 60, "row": 35, "frame": "none",
+                    "draggable": true, "secure": false, "inner": 0]
+        case "confirm": return ["frame": "none", "moved": false]
+        case "focused": return ["token": token]
         case "proof", "untilProof":
             return ["by": "element", "arrived": true, "elsewhere": false, "condition": .null, "before": .null]
         case "textArrived", "untilText", "scrolled", "untilScrolled": return true

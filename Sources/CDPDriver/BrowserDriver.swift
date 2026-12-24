@@ -254,25 +254,16 @@ public final class BrowserDriver: Sendable {
         ]
     }
 
-    /// Describes the target of an action, or the focused element when `target` is nil. Nil when it
-    /// cannot be identified. The next action on this target is refused unless it still is the same.
+    /// Describes what an action on the target sets off, or the focused element when `target` is nil. Nil
+    /// when that is not the target itself, which `obstacle` tells, or cannot be known. The next action on this target is refused unless it still is the same.
     public func signals(for target: Target?, in window: WindowRef) async -> ElementSignals? {
         let deadline = host.clock.now + Self.readTimeout
         state.withLock { _ = $0.judged[window]?.removeValue(forKey: target) }
         guard let page = try? await page(of: window, rebinding: false, until: deadline),
               let document = try? await page.document(until: deadline)
         else { return nil }
-        let spec: JSONValue
-        switch target {
-        case nil: spec = .null
-        case .element(let ref): spec = ["token": .string(ref.token)]
-        case .point(let point):
-            guard let layout = try? await PageLayout.read(page, document, frame: frame(of: window), until: deadline),
-                  let place = layout.pagePoint(point)
-            else { return nil }
-            spec = ["x": .number(place.x), "y": .number(place.y)]
-        }
-        guard let seen = try? await page.read("signals", [spec], in: document, until: deadline),
+        guard let token = try? await judgedToken(of: target, on: page, document, in: window, until: deadline),
+              let seen = try? await page.read("signals", [.string(token)], in: document, until: deadline),
               let identity = seen["token"]?.string, let role = seen["role"]?.string
         else { return nil }
         let clickHandlers = await page.clickHandlers(of: identity, in: document, until: deadline)
@@ -291,6 +282,48 @@ public final class BrowserDriver: Sendable {
                 }
             }
         )
+    }
+
+    /// The element that a press on the target would reach instead of it, so that an agent can ask for that
+    /// one. Nil when the press reaches the target, or when it is not known what it would reach.
+    public func obstacle(to target: Target, in window: WindowRef) async -> PageElement? {
+        let deadline = host.clock.now + Self.readTimeout
+        guard let page = try? await page(of: window, rebinding: false, until: deadline),
+              let document = try? await page.document(until: deadline),
+              let spec = try? await spec(of: target, on: page, document, in: window, until: deadline), !spec.isEmpty,
+              case .other(let other)? = try? await page.point(at: spec, for: .press, host.verdicts, in: document, until: deadline)
+        else { return nil }
+        return Self.element(other, try? await PageLayout.read(page, document, frame: frame(of: window), until: deadline))
+    }
+
+    /// Where to look for a target: empty for a reference of another document, nil for a point outside of
+    /// the page.
+    func spec(
+        of target: Target, on page: PageSession, _ document: PageDocument, in window: WindowRef, until deadline: Moment
+    ) async throws(CDPFailure) -> [String: JSONValue]? {
+        switch target {
+        case .element(let ref):
+            return ref.token.hasPrefix(document.nonce + "-") ? ["token": .string(ref.token)] : [:]
+        case .point(let point):
+            let layout = try await PageLayout.read(page, document, frame: frame(of: window), until: deadline)
+            return layout?.pagePoint(point).map { ["x": .number($0.x), "y": .number($0.y)] }
+        }
+    }
+
+    private func judgedToken(
+        of target: Target?, on page: PageSession, _ document: PageDocument, in window: WindowRef, until deadline: Moment
+    ) async throws(CDPFailure) -> String? {
+        guard let target else {
+            let focus = try await page.focus(in: document, until: deadline)
+            return focus.isKnown ? focus.token : nil
+        }
+        guard let spec = try await spec(of: target, on: page, document, in: window, until: deadline), !spec.isEmpty else { return nil }
+        switch try await page.point(at: spec, for: .press, host.verdicts, in: document, until: deadline) {
+        case .met(let aim): return aim.judged
+        // It is scrolled into view first, and then the press must reach exactly this element.
+        case .offscreen: return spec["token"]?.string
+        case .other, .unknown, .frame: return nil
+        }
     }
 
     /// The experimental commands of the page, as far as they were probed.

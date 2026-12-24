@@ -14,6 +14,8 @@ struct HostilePageTests {
     private static let payment = """
         <form id=pay method=post onsubmit="event.preventDefault();out.textContent='PAID'"></form>
         """
+    private static let submit = "type=submit form=pay value='Pay now'"
+
     private static func on(_ html: String, _ body: (Live) async throws -> Void) async throws {
         let live = try await Live(html: """
             <!doctype html><meta charset=utf-8><title>Hostile</title><body style="margin:0"><style>.at{position:absolute;left:10px;top:100px}</style>
@@ -29,6 +31,105 @@ struct HostilePageTests {
     }
 
     private static func isUnpaid(_ live: Live) async throws -> Bool { try await live.page("out.textContent") == "nothing" }
+
+    // MARK: What a press reaches
+
+    @Test(arguments: [
+        ("Read the terms", "<div class=at style='width:300px;height:60px'>Read the terms<input \(submit) style='position:absolute;left:100px;top:15px;width:100px;height:30px'></div>"),
+        ("Note", "<div class=at contenteditable aria-label=Note style='width:300px;height:60px'><input \(submit) contenteditable=false style='position:absolute;left:100px;top:15px;width:100px;height:30px'></div>"),
+        ("Next", "<div class=at role=button aria-label=Next style='width:200px;height:100px'><input \(submit) style='width:200px;height:100px'></div>"),
+        ("Next", "<button class=at form=pay style='width:200px;height:100px'>Pay now<div role=button aria-label=Next style='width:190px;height:90px'></div></button>"),
+        ("Next", "<label class=at for=go><span role=button aria-label=Next>More</span></label><button id=go form=pay style='position:absolute;top:300px'>Pay now</button>"),
+    ])
+    func aControlInsideOrAroundTheTargetIsNotPressedForIt(label: String, html: String) async throws {
+        try await Self.on(Self.payment + html) { live in
+            let ref = try await live.element(label).ref
+            _ = try await live.perform(.click(.element(ref)))
+            #expect(try await Self.isUnpaid(live))
+        }
+    }
+
+    @Test func aScriptInsideAContainerIsAnotherControl() async throws {
+        try await Self.on("""
+            <div class=at role=group aria-label=Box style="width:300px;height:100px"><p id=p style="margin:0;width:300px;height:100px">plain words</p></div>
+            <script>const pay=()=>{out.textContent='PAID'};p.addEventListener('click',pay)</script>
+            """) { live in
+            let box = try await live.element("Box")
+            #expect(await live.driver.signals(for: .element(box.ref), in: live.window) == nil)
+            #expect(await live.driver.obstacle(to: .element(box.ref), in: live.window)?.label == "plain words")
+            #expect(try await live.perform(.click(.element(box.ref))).error == .notDispatched(.staleElement))
+            #expect(try await Self.isUnpaid(live))
+            _ = try await live.page("(p.removeEventListener('click',pay),1)")
+            #expect(try await live.perform(.click(.element(box.ref))).isUncertain)
+        }
+    }
+
+    @Test func aLabelIsJudgedAsTheControlItPresses() async throws {
+        try await Self.on(Self.payment + "<label class=at for=go>Show details</label><button id=go form=pay style='position:absolute;top:300px'>Pay now</button>") { live in
+            let label = try await live.element("Show details")
+            #expect(await live.driver.signals(for: .element(label.ref), in: live.window) == nil)
+            #expect(try await live.perform(.click(.element(label.ref))).error == .notDispatched(.staleElement))
+            #expect(await live.driver.obstacle(to: .element(label.ref), in: live.window)?.role == "button")
+            #expect(try await Self.isUnpaid(live))
+            let point = Target.point(WindowPoint(x: 30, y: 108))
+            let signals = try #require(await live.driver.signals(for: point, in: live.window))
+            #expect(signals.role == "button" && signals.visibleText == "Pay now" && signals.submitsForm)
+            #expect(try await live.perform(.click(point, expect: Condition(.textPresent, text: "PAID"))).isVerified)
+            #expect(try await live.page("out.textContent") == "PAID")
+        }
+    }
+
+    @Test func aControlThatAppearsUnderThePointerIsNotPressed() async throws {
+        try await Self.on(Self.payment + """
+            <div id=t class=at role=button aria-label=Next style="width:200px;height:100px">
+            <input id=i \(Self.submit) style="width:200px;height:100px;pointer-events:none;opacity:0"></div>
+            <script>t.onmousemove=()=>{i.style.pointerEvents='auto'}</script>
+            """) { live in
+            let next = try await live.element("Next")
+            #expect(try await live.perform(.click(.element(next.ref))).isUncertain)
+            #expect(try await Self.isUnpaid(live))
+        }
+    }
+
+    @Test func whatAClosedShadowRootHidesIsUnknown() async throws {
+        try await Self.on("""
+            <div id=shut class=at role=button aria-label=Harmless style="width:200px;height:60px"></div>
+            <script>const r=shut.attachShadow({mode:'closed'});r.innerHTML='<form method=post><button style="width:200px;height:60px">Pay now</button></form>';
+            r.firstChild.addEventListener('submit',e=>{e.preventDefault();out.textContent='PAID'})</script>
+            """) { live in
+            let ref = try await live.element("Harmless").ref
+            for target in [Target.point(WindowPoint(x: 60, y: 130)), .element(ref)] {
+                #expect(await live.driver.signals(for: target, in: live.window) == nil)
+                #expect(try await live.perform(.click(target)).error == .notDispatched(.staleElement))
+            }
+            _ = try await live.page("r.querySelector('button').focus()")
+            #expect(await live.driver.signals(for: nil, in: live.window) == nil)
+            #expect(try await live.perform(.pressKey(KeyPress(key: "Return"))).error == .notDispatched(.staleElement))
+            #expect(try await Self.isUnpaid(live))
+        }
+    }
+
+    @Test(arguments: ["click", "drag"])
+    func aFrameThatAppearsUnderThePointerGetsNothing(action: String) async throws {
+        try await Self.on("""
+            <div id=card draggable=true style="position:absolute;left:300px;top:100px;width:80px;height:40px">card</div>
+            <div id=t class=at role=button aria-label=Next style="width:200px;height:100px"><iframe id=fr src="data:text/html,<body
+            style='margin:0;height:100vh' onmousedown=parent.postMessage('mousedown','*') onclick=parent.postMessage('click','*')
+            onmessage=parent.postMessage('pong','*') ondragenter=parent.postMessage('dragenter','*') ondragover=event.preventDefault() ondrop=parent.postMessage('drop','*')>x"
+            style="border:0;width:200px;height:100px;pointer-events:none"></iframe></div>
+            <script>window.got=[];onmessage=e=>{if(e.data=='pong')out.textContent='frame got: '+got.join(' ');else got.push(e.data)};card.ondragstart=e=>{e.dataTransfer.setData('text/plain','x');fr.style.pointerEvents='auto'};
+            t.onmousemove=()=>{fr.style.pointerEvents='auto'}</script>
+            """) { live in
+            let next = try await live.element("Next"), card = try await live.element("card")
+            let intent: Intent = action == "click"
+                ? .click(.element(next.ref)) : .drag(from: .element(card.ref), to: .element(next.ref), kind: .html5)
+            #expect(try await live.perform(intent).isUncertain)
+            // Its answer comes after everything it was told before.
+            _ = try await live.page("fr.contentWindow.postMessage('ping','*')")
+            try await live.wait(for: "frame got:")
+            #expect(try await live.page("out.textContent") == "frame got: ")
+        }
+    }
 
     // MARK: What the reader sees
 

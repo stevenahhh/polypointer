@@ -108,12 +108,19 @@ struct PageAction: Sendable {
         _ press: KeyPress, _ expect: Condition?, _ document: PageDocument, _ permit: borrowing ActionPermit
     ) async throws(ActionError) -> Proof {
         guard let stroke = KeyTable.stroke(for: press) else { throw .notDispatched(.unsupported) }
-        _ = try await focused(document, permit)
+        let token = try await focused(document, permit)
         try await arm(nil, "keydown", expect, document, permit)
-        try await confirm(nil, document, permit)
-        // Asked last: the page can move the focus into a password field at any time.
-        let focus = try await read("focusProblem", [.bool(!stroke.entersText)], document, permit)
-        guard focus["problem"] == nil else { throw refused(.unsupported) }
+        try await checkBinding(document, permit)
+        _ = try await read("confirm", [.null], document, permit)
+        // Asked last: the page can move the focus to a button or into a password field at any time.
+        let focus = try await read(
+            "focusProblem", [token.map { .string($0) } ?? .null, .bool(!stroke.entersText)], document, permit
+        )
+        switch focus["problem"]?.string {
+        case nil: break
+        case "moved": throw refused(.staleElement)
+        default: throw refused(.unsupported)
+        }
         try await event("Input.dispatchKeyEvent", stroke.down, holding: .key(stroke.up), permit)
         try await event("Input.dispatchKeyEvent", stroke.up, holding: .nothing, permit)
         return try await proof(of: "key", expect, document, permit)
@@ -123,10 +130,10 @@ struct PageAction: Sendable {
         _ target: Target, _ dx: Double, _ dy: Double, _ document: PageDocument, _ permit: borrowing ActionPermit
     ) async throws(ActionError) -> Proof {
         guard dx.isFinite, dy.isFinite, dx != 0 || dy != 0 else { throw .notDispatched(.unsupported) }
-        let aim = try await reachable(target, document, permit)
+        let aim = try await reachable(target, for: .wheel, document, permit)
         guard let layout = try await layout(document, permit) else { throw refused(.unsupported) }
-        try await checkBinding(document, permit)
         _ = try await read("armScroll", [.number(aim.x), .number(aim.y)], document, permit)
+        try await confirm(aim, for: .wheel, document, permit)
         try await event("Input.dispatchMouseEvent", [
             "type": "mouseWheel", "x": .number(aim.x), "y": .number(aim.y),
             "deltaX": .number(dx / layout.zoom), "deltaY": .number(dy / layout.zoom),
@@ -144,10 +151,10 @@ struct PageAction: Sendable {
         guard driver.host.verdicts.coveredDrag == .go, page.features.isSuperset(of: [.interceptDrags, .dispatchDrags]) else {
             throw .notDispatched(.unsupported)
         }
-        _ = try await reachable(to, document, permit, exact: true)
+        _ = try await reachable(to, for: .drop, document, permit)
         let start = try await reachable(from, document, permit)
         // Bringing one end into view can move the other one out of it.
-        let end = try await aim(at: to, document, permit, exact: true)
+        let end = try await aim(at: to, for: .drop, document, permit)
         guard let end, start.isDraggable else { throw refused(.unsupported) }
 
         try await arm(end.token, "drop", expect, document, permit)
@@ -169,9 +176,10 @@ struct PageAction: Sendable {
         guard let data = await page.connection.first(of: drags, in: page.session, until: limit(permit)).flatMap(Self.withoutFiles) else {
             throw .dispatchedUnverified(Observation("the button was pressed and moved, but the page started no drag"))
         }
+        try await confirm(end, for: .drop, document, permit)
         try await dragEvent("dragEnter", end, data, permit)
         try await dragEvent("dragOver", end, data, permit)
-        try await confirm(end, document, permit)
+        try await confirm(end, for: .drop, document, permit)
         try await dragEvent("drop", end, data, permit)
         try await mouse("mouseReleased", end.x, end.y, holding: .interception, permit)
         return try await proof(of: "drop", expect, document, permit)

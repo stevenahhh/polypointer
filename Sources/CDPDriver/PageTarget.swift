@@ -2,74 +2,67 @@ import SeatCore
 
 /// Where an action goes: it finds the target and checks it again right before the event that matters.
 extension PageAction {
-    /// Where and at what the pointer aims.
-    struct Aim {
-        let token: String
-        let x: Double
-        let y: Double
-        let isDraggable: Bool
-        let isSecure: Bool
-    }
-
-    /// Finds the target and a point where the pointer reaches it, after scrolling it into view if
-    /// that is needed.
+    /// Finds the target and a point where the pointer reaches it and nothing else, after scrolling it
+    /// into view if that is needed.
     func reachable(
-        _ target: Target, _ document: PageDocument, _ permit: borrowing ActionPermit, exact: Bool = false
+        _ target: Target, for use: PointerUse = .press, _ document: PageDocument, _ permit: borrowing ActionPermit
     ) async throws(ActionError) -> Aim {
-        if let aim = try await aim(at: target, document, permit, exact: exact) { return aim }
+        if let aim = try await aim(at: target, for: use, document, permit) { return aim }
         guard case .element(let ref) = target, let handle = try await handle(of: ref.token, document, permit) else {
             throw refused(.staleElement)
         }
         try await checkBinding(document, permit)
         try await event("DOM.scrollIntoViewIfNeeded", ["objectId": .string(handle)], holding: .nothing, permit)
-        guard let aim = try await aim(at: target, document, permit, exact: exact) else { throw refused(.unsupported) }
+        guard let aim = try await aim(at: target, for: use, document, permit) else { throw refused(.unsupported) }
         return aim
     }
 
-    /// Nil when the target is outside of the visible part of the page. `exact` takes the element at a
-    /// point itself instead of the button or link around it.
+    /// Nil when the target is outside of the visible part of the page.
     func aim(
-        at target: Target, _ document: PageDocument, _ permit: borrowing ActionPermit, exact: Bool
+        at target: Target, for use: PointerUse, _ document: PageDocument, _ permit: borrowing ActionPermit
     ) async throws(ActionError) -> Aim? {
-        let spec: JSONValue
-        switch target {
-        case .element(let ref):
-            guard ref.token.hasPrefix(document.nonce + "-") else { throw refused(.staleElement) }
-            spec = ["token": .string(ref.token)]
-        case .point(let point):
-            guard let place = try await layout(document, permit)?.pagePoint(point) else { throw refused(.unsupported) }
-            spec = ["x": .number(place.x), "y": .number(place.y)]
+        let pointing: Pointing
+        do {
+            guard let spec = try await driver.spec(of: target, on: page, document, in: window, until: limit(permit)) else {
+                throw refused(.unsupported)
+            }
+            guard !spec.isEmpty else { throw refused(.staleElement) }
+            pointing = try await page.point(at: spec, for: use, driver.host.verdicts, in: document, until: limit(permit))
+        } catch let error as ActionError {
+            throw error
+        } catch {
+            throw failure(error as? CDPFailure ?? .failed)
         }
-        let found = try await read("aim", [spec, .bool(exact)], document, permit)
-        switch found["problem"]?.string {
-        case nil: break
-        case "offscreen": return nil
-        case "covered": throw refused(.unsupported)
-        default: throw refused(.staleElement)
-        }
-        guard let token = found["token"]?.string, let x = found["x"]?.number, let y = found["y"]?.number,
-              let frame = found["frame"]?.string
-        else { throw refused(.unsupported) }
-        if let known = judged[target], known != found["judged"]?.string { throw refused(.staleElement) }
-        guard allows(frame: frame) else { throw refused(.unsupported) }
-        return Aim(
-            token: token, x: x, y: y, isDraggable: found["draggable"]?.bool ?? false, isSecure: found["secure"]?.bool ?? true
-        )
+        if case .offscreen = pointing { return nil }
+        let aim = try met(pointing)
+        if let known = judged[target], known != aim.judged { throw refused(.staleElement) }
+        return aim
     }
 
-    func allows(frame: String) -> Bool {
-        switch frame {
-        case "none": true
-        case "sameSite": driver.host.verdicts.sameSiteFrame == .go
-        default: driver.host.verdicts.crossOriginFrame == .go
+    private func met(_ pointing: Pointing) throws(ActionError) -> Aim {
+        switch pointing {
+        case .met(let aim): return aim
+        case .frame, .offscreen: throw refused(.unsupported)
+        case .unknown: throw refused(.staleElement)
+        case .other(let other):
+            guard gesture.hasPosted, let token = other["token"]?.string else { throw refused(.staleElement) }
+            throw .dispatchedUnverified(Observation(
+                "the pointer moved there, but a press would now reach another element, \(token), so nothing was pressed"
+            ))
         }
     }
 
     /// The focused element, which must be the one a classifier judged, if any did.
     func focused(_ document: PageDocument, _ permit: borrowing ActionPermit) async throws(ActionError) -> String? {
-        let token = try await read("signals", [.null], document, permit)["token"]?.string
-        if let known = judged[Target?.none], known != token { throw refused(.staleElement) }
-        return token
+        let focus: (token: String?, isKnown: Bool)
+        do {
+            focus = try await page.focus(in: document, until: limit(permit))
+        } catch {
+            throw failure(error)
+        }
+        guard focus.isKnown else { throw refused(.staleElement) }
+        if let known = judged[Target?.none], known != focus.token { throw refused(.staleElement) }
+        return focus.token
     }
 
     func layout(_ document: PageDocument, _ permit: borrowing ActionPermit) async throws(ActionError) -> PageLayout? {
@@ -90,12 +83,19 @@ extension PageAction {
         }
     }
 
-    /// The last look before the event that matters: the same window, the same page, the same
-    /// document, and at that point still the same element. Only the event itself comes after it.
-    func confirm(_ aim: Aim?, _ document: PageDocument, _ permit: borrowing ActionPermit) async throws(ActionError) {
+    /// The last look before the event that matters: the same window, the same page, the same document,
+    /// and at that point still the same element and nothing else. Only the event itself comes after it.
+    func confirm(
+        _ aim: Aim, for use: PointerUse = .press, _ document: PageDocument, _ permit: borrowing ActionPermit
+    ) async throws(ActionError) {
         try await checkBinding(document, permit)
-        let spec: [JSONValue] = aim.map { [.string($0.token), .number($0.x), .number($0.y)] } ?? [.null, .null, .null]
-        guard try await read("confirm", spec, document, permit)["problem"] == nil else { throw refused(.staleElement) }
+        let pointing: Pointing
+        do {
+            pointing = try await page.confirm(aim, for: use, driver.host.verdicts, in: document, until: limit(permit))
+        } catch {
+            throw failure(error)
+        }
+        _ = try met(pointing)
     }
 
     func checkBinding(_ document: PageDocument, _ permit: borrowing ActionPermit) async throws(ActionError) {

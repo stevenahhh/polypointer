@@ -91,7 +91,7 @@ struct PageScriptTests {
             var seen: [JSONValue] = []
             for page in [hostile, plain] {
                 let token = try await page.token(label)
-                seen.append(try await page.read("const s = r.signals({token: '\(token)'}); delete s.token; return [s, r.pathLength('\(token)'), r.aim({token: '\(token)'}, false).x]"))
+                seen.append(try await page.read("const s = r.signals('\(token)'); delete s.token; return [s, r.pathLength('\(token)'), r.aim({token: '\(token)'}, 'press').x]"))
             }
             #expect(seen[0] == seen[1], "\(label)")
         }
@@ -107,7 +107,7 @@ struct PageScriptTests {
         let page = try await ScriptPage("<form>\(field)<button aria-describedby=x>Go</button></form>")
         let all = try await page.read("""
             const all = [r.observe()];
-            for (const e of all[0].elements) all.push(r.signals({token: e.token}), r.aim({token: e.token}, true));
+            for (const e of all[0].elements) all.push(r.signals(e.token), r.aim({token: e.token}, 'drop'));
             all.push(r.prepareText(null, 'x'));
             return all
             """)
@@ -188,20 +188,20 @@ struct PageScriptTests {
         let page = try await ScriptPage("<button id=a>저장</button><button aria-label=Quiet id=q>Pay</button>")
         let save = try await page.token("저장"), quiet = try await page.token("Quiet")
         #expect(try await page.token("저장") == save)
-        let same = try await page.read("return r.signals({token: '\(save)'})")
+        let same = try await page.read("return r.signals('\(save)')")
         #expect(same["token"]?.string == save && same["label"] == "저장")
-        #expect(try await page.read("return r.signals({token: '\(quiet)'})")["text"] == "Pay", "what is shown differs from the name")
+        #expect(try await page.read("return r.signals('\(quiet)')")["text"] == "Pay", "what is shown differs from the name")
 
         try await page.page("a.textContent = '삭제'; q.textContent = 'Delete'")
         for token in [save, quiet] {
-            #expect(try await page.read("return r.signals({token: '\(token)'})")["problem"] == "stale")
-            #expect(try await page.read("return r.aim({token: '\(token)'}, false)")["problem"] == "stale")
+            #expect(try await page.read("return r.signals('\(token)')")["problem"] == "stale")
+            #expect(try await page.read("return r.aim({token: '\(token)'}, 'press')")["problem"] == "stale")
         }
         #expect(try await page.token("삭제") != save)
         // A new element that looks the same is another one.
         let deleted = try await page.token("삭제")
         try await page.page("a.outerHTML = a.outerHTML")
-        #expect(try await page.read("return r.signals({token: '\(deleted)'})")["problem"] == "stale")
+        #expect(try await page.read("return r.signals('\(deleted)')")["problem"] == "stale")
     }
 
     @Test func aRoleThePageClaimsIsNotNative() async throws {
@@ -214,7 +214,7 @@ struct PageScriptTests {
             ("a", "textfield", "native"), ("b", "combobox", "native"), ("c", "textfield", "native"), ("d", "textfield", "native"),
             ("e", "textfield", "page"), ("f", "combobox", "page"), ("g", "group", "unknown"), ("h", "text", "unknown"),
         ] {
-            let seen = try await page.read("return r.signals({token: '\(try await page.token(label))'})")
+            let seen = try await page.read("return r.signals('\(try await page.token(label))')")
             #expect(seen["role"]?.string == role && seen["origin"]?.string == origin, "\(label)")
         }
     }
@@ -225,7 +225,7 @@ struct PageScriptTests {
             <button type=button>Help</button><button>결제</button><button>Later</button></form><button>Alone</button>
             """)
         func signals(_ label: String) async throws -> JSONValue {
-            try await page.read("return r.signals({token: '\(try await page.token(label))'})")
+            try await page.read("return r.signals('\(try await page.token(label))')")
         }
         let pay = try await signals("결제")
         #expect(pay["isDefault"] == true && pay["submits"] == true)
@@ -246,33 +246,61 @@ struct PageScriptTests {
     ])
     func theAttributesOfTheButtonDecideHowAFormIsSent(html: String, method: String) async throws {
         let page = try await ScriptPage(html)
-        let form = try await page.read("return r.signals({token: '\(try await page.token("Go"))'}).form")
+        let form = try await page.read("return r.signals('\(try await page.token("Go"))').form")
         #expect(form["method"]?.string == method)
     }
 
     @Test func thePointerAimsOnlyAtWhatItReaches() async throws {
         let page = try await ScriptPage("""
             <button style="position:absolute;left:10px;top:10px;width:100px;height:40px">Under</button>
-            <div id=cover style="position:absolute;left:0;top:0;width:200px;height:200px"></div>
+            <div id=cover style="position:absolute;left:0;top:0;width:200px;height:200px">Cover</div>
             <button style="position:absolute;top:3000px">Below</button>
             """)
         let under = try await page.token("Under"), below = try await page.token("Below")
-        #expect(try await page.read("return r.aim({token: '\(under)'}, false)")["problem"] == "covered")
-        #expect(try await page.read("return r.aim({token: '\(below)'}, false)")["problem"] == "offscreen")
+        let covered = try await page.read("return r.aim({token: '\(under)'}, 'press')")
+        #expect(covered["problem"] == "other" && covered["other"]?["label"] == "Cover")
+        #expect(try await page.read("return r.aim({token: '\(below)'}, 'press')")["problem"] == "offscreen")
         try await page.page("cover.remove()")
-        let aim = try await page.read("return r.aim({token: '\(under)'}, false)")
-        #expect(aim["x"] == 60 && aim["y"] == 30 && aim["frame"] == "none" && aim["draggable"] == false)
+        let aim = try await page.read("return r.aim({token: '\(under)'}, 'press')")
+        #expect(aim["x"] == 60 && aim["y"] == 30 && aim["frame"] == "none" && aim["draggable"] == false && aim["inner"] == 0)
         // The last check looks at the same point again.
-        try await page.read("return r.arm('\(under)', 'click', null)")
-        #expect(try await page.read("return r.confirm('\(under)', 60, 30)") == [:])
-        #expect(try await page.read("return r.confirm('\(under)', 400, 300)")["problem"] == "covered")
+        #expect(try await page.read("return r.confirm('\(under)', 60, 30, 'press')") == ["frame": "none", "moved": false])
+        #expect(try await page.read("return r.confirm('\(under)', 400, 300, 'press')")["problem"] == "other")
+        try await page.page("scrollTo(0, 100)")
+        #expect(try await page.read("return r.aim({x: 5, y: 7}, 'press')")["row"] == 107)
+    }
+
+    /// Each target fills the same place; the pointer is in its middle.
+    @Test(arguments: [
+        ("<button aria-label=T>x<b>y</b></button>", "T"),
+        ("<div role=group aria-label=T>x<button aria-label=B class=in>y</button></div>", "B"),
+        ("<div role=dialog aria-label=T>x<a href=# aria-label=B class=in>y</a></div>", "B"),
+        ("<div role=button aria-label=T>x<input type=image aria-label=B class=in></div>", "B"),
+        ("<a href=# aria-label=B><div role=button aria-label=T class=in>x</div></a>", "B"),
+        ("<a href=# aria-label=B><input aria-label=T class=in></a>", "B"),
+        ("<label aria-label=T>x<input type=checkbox aria-label=B style='position:absolute;left:300px'></label>", "B"),
+        ("<label>x<input aria-label=T class=in></label>", "T"),
+        ("<div role=group aria-label=T><p class=in>plain</p></div>", "T"),
+        ("<details><summary aria-label=T>x<i class=in>y</i></summary></details>", "T"),
+    ])
+    func onePlaceDecidesWhatAPressSetsOff(html: String, winner: String) async throws {
+        let page = try await ScriptPage("""
+            <style>body>*{position:absolute;left:0;top:0;width:200px;height:100px;display:block}.in,summary{position:absolute;left:0;top:0;width:200px;height:100px;margin:0}</style>\(html)
+            """)
+        let hit = try await page.read("const a = r.aim({x: 100, y: 50}, 'press'); return r.signals(a.judged)")
+        #expect(hit["label"]?.string == winner)
+        if html.contains("aria-label=T"), !html.hasPrefix("<label aria") {
+            let named = try await page.read("return r.aim({token: '\(try await page.token("T"))'}, 'press')")
+            #expect((named["problem"] == nil) == (winner == "T"))
+            if winner != "T" { #expect(named["other"]?["label"]?.string == winner) }
+        }
     }
 
     @Test func eventsOfThePageItselfProveNothing() async throws {
         let page = try await ScriptPage("<button id=b onclick=\"b.textContent='Done'\">Go</button>")
         let go = try await page.token("Go")
         try await page.read("return r.arm('\(go)', 'click', {present: true, text: 'Later', within: null})")
-        try await page.read("return r.confirm('\(go)', 5, 5)")
+        try await page.read("return r.confirm('\(go)', 5, 5, 'press')")
         try await page.page("b.click()")
         let report = try await page.read("return r.proof()")
         #expect(report["by"] == .null && report["arrived"] == false)
@@ -284,7 +312,7 @@ struct PageScriptTests {
         for (text, by) in [("old", JSONValue.null), ("new", "expect")] {
             try await page.page("out.textContent = 'old'")
             try await page.read("return r.arm('\(go)', 'click', {present: true, text: '\(text)', within: null})")
-            try await page.read("return r.confirm('\(go)', 5, 5)")
+            try await page.read("return r.confirm('\(go)', 5, 5, 'press')")
             try await page.page("out.textContent = 'old new'")
             #expect(try await page.read("return r.proof()")["by"] == by)
         }

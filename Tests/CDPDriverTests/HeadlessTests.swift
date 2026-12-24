@@ -57,7 +57,12 @@ struct HeadlessTests {
             window = WindowRef(pid: pid, windowID: 1)
             let frame = CGRect(x: 0, y: 0, width: 800, height: 600)
             driver = BrowserDriver(host: host, windows: FakeWindows([BrowserWindow(id: 1, frame: frame, title: nil)]))
-            try await wait(for: "ready")
+            do {
+                try await wait(for: "ready")
+            } catch {
+                try await finish()
+                throw error
+            }
         }
 
         func wait(for text: String) async throws {

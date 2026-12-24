@@ -10,6 +10,9 @@ public enum CursorEvent: Hashable, Sendable {
     /// Input in this window was not confirmed released when the window left its seat; it cannot be
     /// leased again until it closes.
     case inputStuck(WindowRef, unreleased: Set<BackendKind>)
+    /// The window left this seat, and the release of the seat's input in it is over, whether or not every
+    /// backend confirmed it. Told once for each lease.
+    case vacated(SeatID, WindowRef)
 }
 
 /// One event and its place among all events of the engine, counted from 1 without gaps. A slow

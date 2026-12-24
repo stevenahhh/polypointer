@@ -162,6 +162,7 @@ public actor SeatEngine: CursorStream {
             seats[id]?.approvalWithOldTexts = nil
             hub.emit(.leased(id, nil))
         }
+        if let action = seats[id]?.action { action.lostWindow = true } else { hub.emit(.vacated(id, window)) }
     }
 
     /// Does not wait for the engine. No permit authorizes an event any more, so nothing is posted after the
@@ -241,6 +242,7 @@ public actor SeatEngine: CursorStream {
                 action.validity.seal(.deadline)
                 if seats[id]?.action === action { seats[id]?.action = nil }
                 action.ended.settle(())
+                if action.lostWindow { hub.emit(.vacated(id, window)) }
             }
         } else {
             result = receipt(id, intent, .refused(.leaseLost))

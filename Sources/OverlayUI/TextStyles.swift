@@ -1,6 +1,7 @@
 import AppKit
 
-/// Fonts after the text styles of the system. AppKit cannot give one view larger text, so tests set `scale`.
+/// Fonts after the text styles of the system. AppKit cannot give one view larger text, so tests set `scale`,
+/// and a prompt that is too tall for its display is drawn with a smaller one.
 struct TextStyles: Equatable {
     var scale: CGFloat = 1
 

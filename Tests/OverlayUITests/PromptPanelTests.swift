@@ -7,9 +7,9 @@ import Testing
 struct PromptPanelTests {
     private let app = PromptSubject.newApp(Fixture.app(.team(identifier: "com.example.tool", team: "ABCDE12345"), path: "/tmp/tool"))
 
-    private func panel() -> PromptPanel {
+    private func panel(on display: Display = Fixture.display) -> PromptPanel {
         PromptPanel(
-            names: SeatNames(directory: FakeDirectory(), text: Localizer(preferences: ["en"])), displays: { [Fixture.display] },
+            names: SeatNames(directory: FakeDirectory(), text: Localizer(preferences: ["en"])), displays: { [display] },
             activeDisplay: { nil }, present: { _ in }, announce: { _ in }, voiceOver: VoiceOverWatch(isOn: false)
         )
     }
@@ -62,5 +62,15 @@ struct PromptPanelTests {
         view.toggleDetails()
         #expect(panel.panel.frame.width == width)
         #expect(try places() == before)
+    }
+
+    @Test func aDisplayWithoutRoomGetsASmallerPrompt() throws {
+        let low = Display(id: 4, frame: CGRect(x: 0, y: 0, width: 800, height: 360), visibleFrame: CGRect(x: 0, y: 30, width: 800, height: 320))
+        let panel = panel(on: low)
+        for subject in [PromptSubject.action(Fixture.request), app] {
+            panel.show(subject, id: 1)
+            let frame = Displays.flip(panel.panel.frame, primaryHeight: low.frame.height)
+            #expect(low.promptArea.insetBy(dx: -1, dy: -1).contains(frame), "\(frame)")
+        }
     }
 }

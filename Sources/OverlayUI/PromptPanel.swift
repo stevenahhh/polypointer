@@ -84,16 +84,31 @@ final class PromptPanel: NSObject, PromptSurface, NSWindowDelegate {
 
     func show(_ subject: PromptSubject, id: UInt64) {
         state = PromptState()
-        let view = PromptView(
-            PromptContent(subject, names: names),
-            onDown: { [weak self] in self?.center?.mouseDown($0, prompt: id, input: $1) },
-            onUp: { [weak self] in self?.center?.mouseUp($0, prompt: id, input: $1) }
-        )
+        let view = view(of: subject, id: id)
         view.onResize = { [weak self] in self?.follow() }
         panel.contentView = view
         reposition()
         present(panel)
         announce(view.content.announcement)
+    }
+
+    /// As large as the text styles say, unless the display is too small for that.
+    private func view(of subject: PromptSubject, id: UInt64) -> PromptView {
+        func view(_ styles: TextStyles) -> PromptView {
+            PromptView(
+                PromptContent(subject, names: names, styles: styles),
+                onDown: { [weak self] in self?.center?.mouseDown($0, prompt: id, input: $1) },
+                onUp: { [weak self] in self?.center?.mouseUp($0, prompt: id, input: $1) }
+            )
+        }
+        var styles = TextStyles(), fitting = view(styles)
+        guard let room = display?.promptArea.height else { return fitting }
+        // Margins and buttons do not shrink with the text, so one step is not enough.
+        while fitting.frame.height > room, styles.scale > 0.5 {
+            styles.scale *= min(room / fitting.frame.height, 0.95)
+            fitting = view(styles)
+        }
+        return fitting
     }
 
     func update(_ state: PromptState) {
@@ -124,12 +139,14 @@ final class PromptPanel: NSObject, PromptSurface, NSWindowDelegate {
         panel.contentView = nil
     }
 
+    /// Where the person works.
+    private var display: Display? {
+        let displays = displays(), active = activeDisplay()
+        return displays.first { $0.id == active } ?? displays.first
+    }
+
     func reposition() {
-        guard let view = panel.contentView else { return }
-        let displays = displays()
-        let active = activeDisplay()
-        guard let primary = displays.first else { return }
-        let display = displays.first { $0.id == active } ?? primary
+        guard let view = panel.contentView, let display, let primary = displays().first else { return }
         panel.move(to: PromptContent.frame(size: view.fittingSize, on: display), primaryHeight: primary.frame.height)
     }
 }

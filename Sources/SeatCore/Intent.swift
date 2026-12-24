@@ -1,11 +1,3 @@
-/// A condition the backend checks after delivery to prove the effect, for `click`,
-/// `pressKey` and `drag`. The backend that performs the intent evaluates it.
-public struct Expectation: Hashable, Sendable {
-    public let condition: String
-
-    public init(condition: String) { self.condition = condition }
-}
-
 public enum KeyModifier: Hashable, Sendable, CaseIterable {
     case command, option, control, shift
 }
@@ -28,12 +20,12 @@ public enum DragKind: Hashable, Sendable {
 /// What an agent asks a seat to do in its leased window. There is no window field:
 /// every intent acts on the seat's lease, so an intent cannot widen it.
 public enum Intent: Hashable, Sendable {
-    case click(Target, expect: Expectation? = nil)
+    case click(Target, expect: Condition? = nil)
     case hover(Target)
     case typeText(String, into: Target? = nil)
-    case pressKey(KeyPress, expect: Expectation? = nil)
+    case pressKey(KeyPress, expect: Condition? = nil)
     case scroll(Target, dx: Double, dy: Double)
-    case drag(from: Target, to: Target, kind: DragKind, expect: Expectation? = nil)
+    case drag(from: Target, to: Target, kind: DragKind, expect: Condition? = nil)
 
     public var kind: IntentKind {
         switch self {

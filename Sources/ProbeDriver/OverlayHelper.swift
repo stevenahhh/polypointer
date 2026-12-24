@@ -15,17 +15,20 @@ final class OverlayHelper {
 
     /// Nil when it does not start or says nothing within 5 s.
     static func start(_ argument: String, log: GateLog) async -> OverlayHelper? {
-        guard let process = try? ChildProcess.make(.own, ["overlay", argument]) else { return nil }
         let output = Pipe(), input = Pipe()
-        (process.standardOutput, process.standardInput) = (output, input)
         let said = OverlayEventInbox<String>()
         output.fileHandleForReading.readabilityHandler = { handle in
             let line = String(decoding: handle.availableData, as: UTF8.self)
             handle.readabilityHandler = nil
             DispatchQueue.main.async { MainActor.assumeIsolated { said.add(line) } }
         }
-        guard (try? process.run()) != nil else { return nil }
-        log.process(process.processIdentifier, role: .app)
+        let child = try? OwnChild.start(
+            ["overlay", argument], input: input.fileHandleForReading.fileDescriptor,
+            output: output.fileHandleForWriting.fileDescriptor)
+        try? input.fileHandleForReading.close()
+        try? output.fileHandleForWriting.close()
+        guard let child else { return nil }
+        log.process(child.pid, role: .app)
         guard let index = await said.next(from: 0, timeout: 5, where: { !$0.isEmpty }) else {
             try? input.fileHandleForWriting.close()
             return nil

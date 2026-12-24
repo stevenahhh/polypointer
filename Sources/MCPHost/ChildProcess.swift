@@ -3,10 +3,8 @@ import Foundation
 import Security
 
 /// What a program that holds grants may start itself. A child process gets the grants too, so whoever
-/// chooses the program, or changes how it runs, would get them.
+/// chooses the program, or changes how it runs, would get them. `OwnChild` starts this program again.
 public enum ChildProgram: Sendable {
-    /// This program again.
-    case own
     case shell
     case open
     /// A path that the caller chose.
@@ -14,7 +12,6 @@ public enum ChildProgram: Sendable {
 
     fileprivate var executable: URL? {
         switch self {
-        case .own: Bundle.main.executableURL
         case .shell: URL(filePath: "/bin/sh")
         case .open: URL(filePath: "/usr/bin/open")
         case .unchecked(let path, _): path.hasPrefix("/") ? URL(filePath: path) : nil
@@ -35,7 +32,7 @@ public struct SelfCheck: Sendable {
     }
 }
 
-/// The one place where child processes are made.
+/// The one place where child processes of another program are made.
 public enum ChildProcess {
     public struct NoExecutable: Error {}
 
@@ -81,9 +78,7 @@ public enum AppSignature {
 
     /// An app that this program's team signed. Nil when this program has no team signature.
     public static func ownTeam(identifier: String) -> LaunchIdentity? {
-        var own: SecCode?
-        guard SecCodeCopySelf([], &own) == errSecSuccess, let own,
-              let team = SignedRelayVerifier.signingInformation(of: own)?[kSecCodeInfoTeamIdentifier as String] as? String
+        guard let team = SignedRelayVerifier.ownInformation()?[kSecCodeInfoTeamIdentifier as String] as? String
         else { return nil }
         return .team(identifier: identifier, team: team)
     }

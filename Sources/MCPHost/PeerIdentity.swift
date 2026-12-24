@@ -224,6 +224,18 @@ public struct SignedRelayVerifier: PeerVerifying {
         )
     }
 
+    /// What the signature of this program says. It is read from the file, which can be exchanged while the
+    /// program runs, so it counts only when the running code still is what the file holds.
+    static func ownInformation() -> [String: Any]? {
+        var own: SecCode?
+        guard SecCodeCopySelf([], &own) == errSecSuccess, let own, SecCodeCheckValidity(own, [], nil) == errSecSuccess,
+            let information = signingInformation(of: own), let hash = information[kSecCodeInfoUnique as String] as? Data,
+            let requirement = LaunchIdentity.program(hash: hash.map { String(format: "%02x", $0) }.joined()).requirement,
+            satisfies(own, requirement)
+        else { return nil }
+        return information
+    }
+
     static func signingInformation(of code: SecCode) -> [String: Any]? {
         var file: SecStaticCode?
         var information: CFDictionary?

@@ -127,8 +127,9 @@ log.finish()                                      // the run did what it set out
     the same build over an inherited socket. The record of the passive run can be forged, and then names
     another mouse as the one that stays; the pages say that any key ends the seizure. A run marked as attended
     ignores keys, so nothing is seized in one. `seize-gate --self-check` tries all this with invented devices.
-  - Child processes get the grants of ProbeDriver. So `ChildProcess` makes them all: this program, `/bin/sh`
-    or `/usr/bin/open`, with a fixed environment. A self-check that starts something exits 75 in the installed
+  - Child processes get the grants of ProbeDriver. So they all get a fixed environment. `ChildProcess`
+    makes `/bin/sh` and `/usr/bin/open`; `OwnChild` starts this program again, suspended until its running
+    code is shown to be the same. A self-check that starts something exits 75 in the installed
     app and wherever a grant is held, also in a terminal that has one.
   - A mouse with media or sleep keys, such as a receiver, is refused, because a seizure takes the keys too.
   - A touch of the other mouse, or of any mouse while none is seized, ends the run with `otherPointer`. Run it

@@ -758,7 +758,7 @@ final class SeizeHolder {
     enum Event: Equatable, Sendable { case seized, refused(String), notOpened(String), moved(Int), removed, gaveUp(String), ended }
 
     private(set) var exited = false
-    private let process: Process
+    private var child: OwnChild?
     /// The parent's end of the socket. The kernel closes it when this process dies.
     private var link: Int32 = -1
     private let output = Pipe()
@@ -771,22 +771,22 @@ final class SeizeHolder {
     init?(_ order: HoldOrder, log: GateLog?) {
         var ends: [Int32] = [-1, -1]
         guard order.isSimulated || SeizeGate.guide.isOnScreen && !Run.attended,
-              let child = try? ChildProcess.make(.own, ["seize-gate", "--hold"]), let data = try? JSONEncoder().encode(order), socketpair(AF_UNIX, SOCK_STREAM, 0, &ends) == 0
+              let data = try? JSONEncoder().encode(order), socketpair(AF_UNIX, SOCK_STREAM, 0, &ends) == 0
         else { return nil }
-        process = child
         for end in ends { _ = fcntl(end, F_SETFD, FD_CLOEXEC) }
         link = ends[0]
         defer { close(ends[1]) }
-        process.standardInput = FileHandle(fileDescriptor: ends[1], closeOnDealloc: false)
-        process.standardOutput = output
-        process.terminationHandler = { [weak self] _ in
-            DispatchQueue.main.async { MainActor.assumeIsolated { self?.finish() } }
-        }
         let source = DispatchSource.makeReadSource(fileDescriptor: output.fileHandleForReading.fileDescriptor, queue: .main)
         source.setEventHandler { [weak self] in MainActor.assumeIsolated { _ = self?.read() } }
         source.resume()
         self.source = source
-        do { try process.run() } catch {
+        child = try? OwnChild.start(
+            ["seize-gate", "--hold"], input: ends[1], output: output.fileHandleForWriting.fileDescriptor
+        ) { [weak self] in
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.finish() } }
+        }
+        try? output.fileHandleForWriting.close()
+        guard let child else {
             source.cancel()
             close(link)
             return nil
@@ -796,7 +796,7 @@ final class SeizeHolder {
             _ = OwnParent.give(data, over: own)
             close(own)
         }
-        log?.process(process.processIdentifier, role: .app)
+        log?.process(child.pid, role: .app)
         Run.atExit { self.kill() }
     }
 
@@ -806,7 +806,7 @@ final class SeizeHolder {
     func letGo() { shutdown(link, SHUT_RDWR) }
 
     func kill() {
-        if !exited { Darwin.kill(process.processIdentifier, SIGKILL) }
+        if !exited { child?.kill() }
     }
 
     /// Gives the device back, if need be by force.

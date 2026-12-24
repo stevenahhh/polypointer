@@ -27,7 +27,7 @@ struct ChildProcessTests {
 
     @Test func everyProgramHasAnAbsolutePath() throws {
         let check = try SelfCheck(holdsGrant: false, executable: URL(filePath: "/tmp/ProbeDriver"))
-        for program in [ChildProgram.own, .shell, .open, .unchecked("/bin/echo", check)] {
+        for program in [ChildProgram.shell, .open, .unchecked("/bin/echo", check)] {
             #expect(try ChildProcess.make(program, []).executableURL?.path.hasPrefix("/") == true)
         }
         #expect(throws: ChildProcess.NoExecutable.self) { _ = try ChildProcess.make(.unchecked("echo", check), []) }

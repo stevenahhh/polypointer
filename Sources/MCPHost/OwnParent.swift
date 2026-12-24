@@ -60,10 +60,9 @@ public enum OwnParent {
             }, token: PeerToken.init(process:))
     }
 
+    /// Compares the running code of both, never a file.
     static func isOwnProgram(_ token: PeerToken) -> Bool {
-        var own: SecCode?
-        guard SecCodeCopySelf([], &own) == errSecSuccess, let own,
-              let hash = SignedRelayVerifier.signingInformation(of: own)?[kSecCodeInfoUnique as String] as? Data,
+        guard let hash = SignedRelayVerifier.ownInformation()?[kSecCodeInfoUnique as String] as? Data,
               let requirement = LaunchIdentity.program(hash: hex(hash)).requirement,
               let code = SignedRelayVerifier.process(token)
         else { return false }

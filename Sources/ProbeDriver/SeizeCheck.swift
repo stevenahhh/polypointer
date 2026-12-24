@@ -89,12 +89,17 @@ enum SeizeCheck {
     /// What `--hold` answers when it is started without the socket: by this process, or by a shell.
     private static func said(directly: Bool) async -> String? {
         let hold = ["seize-gate", "--hold"], output = Pipe(), input = Pipe()
-        guard let executable = Bundle.main.executableURL,
-              let process = try? directly ? ChildProcess.make(.own, hold)
-                : ChildProcess.make(.shell, ["-c", "\"$0\" seize-gate --hold; true", executable.path])
-        else { return nil }
-        (process.standardInput, process.standardOutput) = (input, output)
-        guard (try? process.run()) != nil else { return nil }
+        let ends = (input.fileHandleForReading, output.fileHandleForWriting)
+        if directly {
+            guard (try? OwnChild.start(hold, input: ends.0.fileDescriptor, output: ends.1.fileDescriptor)) != nil else { return nil }
+        } else {
+            guard let executable = Bundle.main.executableURL,
+                  let shell = try? ChildProcess.make(.shell, ["-c", "\"$0\" seize-gate --hold; true", executable.path])
+            else { return nil }
+            (shell.standardInput, shell.standardOutput) = ends
+            guard (try? shell.run()) != nil else { return nil }
+        }
+        try? ends.1.close()
         let data = await Task.detached { output.fileHandleForReading.readDataToEndOfFile() }.value
         let fields = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
         return fields?["ev"] as? String == "notOpened" ? fields?["why"] as? String : nil

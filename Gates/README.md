@@ -109,16 +109,17 @@ log.finish()                                      // the run did what it set out
   the gate file shows a failed trial (`unfinished:pointerMoved`) and `no-go` without further code.
   - A person moves the second mouse, but the run is not attended: a seized mouse no longer reaches the
     sentinel, and the sentinel ending the run is what shows a cursor that moved.
-  - First the passive run, with the person at the Mac: `scripts/gui-run --attended ProbeDriver seize-gate
-    --listen`. It seizes nothing and plays the three sounds. The person moves the second mouse for 8
-    seconds, then the mouse that stays for 8 seconds, and confirms the two names. Being attached proves
-    nothing: a receiver may have no mouse, and the lid may be closed. So only this run, at most 30 minutes
-    old, shows that a mouse stays, and `deviceCount` counts only mice that moved in it.
-  - Then `sleep 65; POLY_SEIZE_DEVICE=<second> POLY_KEEP_DEVICE=<staying> scripts/gui-run ProbeDriver
-    seize-gate`. Hands off until the first sound (high), then move only the second mouse in wide circles
-    until the second sound (deep), then touch no mouse until the third (long). With `--unplug` at the
-    end, the first sound says to unplug the second mouse and the second to plug it in again. After that
-    run the passive run is needed again.
+  - The program shows the person every step in Korean, in a window on each display that takes no click
+    (`SeizeGuide.swift`), and plays three sounds. `seize-gate --guide-images DIR` draws all pages.
+  - First the passive run: `scripts/gui-run --attended ProbeDriver seize-gate --listen`. It seizes nothing.
+    The person moves the mouse with the cable, then the other one, 8 seconds each. The other order is
+    refused. Being attached proves nothing: a receiver may have no mouse, and the lid may be closed. So only
+    this run, at most 30 minutes old, shows that a mouse stays, and `deviceCount` counts only mice that moved
+    in it. The line `mice` names both; ask the person whether this was the order.
+  - Then `scripts/gui-run --attended ProbeDriver seize-gate --rest && POLY_SEIZE_DEVICE=<seize>
+    POLY_KEEP_DEVICE=<keep> scripts/gui-run ProbeDriver seize-gate`. The first command explains the step and
+    ends after a minute without input.
+  - Then both again with `--unplug` at the end of each. After that the passive run is needed again.
   - A mouse with media or sleep keys, such as a receiver, is refused, because a seizure takes the keys too.
   - A touch of the other mouse, or of any mouse while none is seized, ends the run with `otherPointer`. Run it
     again; the build is not lost. A key or a click still blocks it.

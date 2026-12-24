@@ -9,6 +9,11 @@ import HIDPointers
 ///   seize-gate --listen [--seconds N]
 ///                              the passive run; needs gui-run --attended. It seizes nothing. The person
 ///                              moves the mouse to seize, then the one that stays, N seconds each
+///   seize-gate --rest [--unplug]
+///                              needs gui-run --attended. Tells the person what comes next, and ends when
+///                              the Mac has been idle long enough for the gate to start
+///   seize-gate --guide-images DIR
+///                              writes what the person reads as images; shows no window
 ///   seize-gate --simulate-devices keyboard,only-mouse
 ///                              what the gate would do with invented devices; touches no real one
 /// The gate seizes in a child process, `--hold`, which can be killed as a crashed app would be. The child
@@ -31,6 +36,12 @@ enum SeizeGate {
     /// The person moves the mouse for at least this long and this far: two inches of a usual mouse.
     private static let leastTime = 3.0
     private static let enoughMovement = 2000
+    /// One second more than gui-run asks for.
+    private static let restTime = 61.0
+    private static let restLimit = 600.0
+    /// Time to read a page that waits for nothing.
+    private static let readingTime = 10.0
+    @MainActor private static let guide = SeizeGuide()
 
     @MainActor
     static func run(_ arguments: [String]) async -> Int32 {
@@ -38,6 +49,10 @@ enum SeizeGate {
             arguments.firstIndex(of: flag).flatMap { $0 + 1 < arguments.count ? arguments[$0 + 1] : nil }
         }
         if arguments.contains("--simulate-devices") { return simulate(value("--simulate-devices") ?? "") }
+        if arguments.contains("--guide-images") {
+            guard let directory = value("--guide-images") else { return ExitCode.usage }
+            return SeizeGuide.draw(in: directory) ? ExitCode.ok : ExitCode.failure
+        }
         if arguments.contains("--hold") {
             guard let name = value("--hold").flatMap({ DeviceName($0) }), let keep = value("--keep").flatMap({ DeviceName($0) })
             else { return ExitCode.usage }
@@ -55,7 +70,28 @@ enum SeizeGate {
             }
             return await listen(seconds)
         }
-        return await measure(unplug: arguments.contains("--unplug"))
+        let unplug = arguments.contains("--unplug")
+        return arguments.contains("--rest") ? await rest(unplug: unplug) : await measure(unplug: unplug)
+    }
+
+    // MARK: - Before the gate
+
+    @MainActor
+    private static func rest(unplug: Bool) async -> Int32 {
+        guard Run.attended else {
+            Run.say("--rest needs the person: scripts/gui-run --attended ProbeDriver seize-gate --rest")
+            return ExitCode.usage
+        }
+        guard await HumanSentinel.guardRun(tag: UInt64.random(in: 1...UInt64.max)) != nil else { return ExitCode.notRun }
+        guide.show(unplug ? .restBeforeUnplug : .restBeforeSeize)
+        let limit = Deadline(restLimit)
+        while limit.left > 0 {
+            let now = IdleReading.now(), idle = min(now.hid, now.coreGraphics)
+            if idle >= restTime { return ExitCode.ok }
+            try? await Task.sleep(for: .seconds(restTime - idle + 0.1))
+        }
+        Run.say("the Mac was in use for ten minutes")
+        return ExitCode.notRun
     }
 
     // MARK: - Passive
@@ -69,20 +105,27 @@ enum SeizeGate {
         guard await HumanSentinel.guardRun(tag: UInt64.random(in: 1...UInt64.max)) != nil else { return ExitCode.notRun }
         unlink(proofPath)
         explainSounds(unplug: false)
-        for sound in [Sound.move, .stop, .done] {
-            NSSound(named: sound.rawValue)?.play()
-            try? await Task.sleep(for: .seconds(1.5))
+        guide.show(.intro)
+        try? await Task.sleep(for: .seconds(readingTime))
+        for (sound, page) in [(Sound.move, SeizePage.highSound), (.stop, .deepSound), (.done, .longSound)] {
+            cue(sound, "sample: \(sound.rawValue)", page)
+            try? await Task.sleep(for: .seconds(3))
         }
-        guard let first = await movingMouse("the SECOND mouse, the one to be seized", seconds),
-              let second = await movingMouse("the mouse you KEEP using", seconds)
-        else { return ExitCode.failure }
+        func again() async -> Int32 {
+            guide.show(.listenAgain)
+            try? await Task.sleep(for: .seconds(readingTime))
+            return ExitCode.failure
+        }
+        guard let first = await movingMouse("the SECOND mouse, the one to be seized", .moveCable, seconds),
+              let second = await movingMouse("the mouse you KEEP using", .moveOther, seconds)
+        else { return await again() }
         let seize = first.name, keep = second.name, moved = first.interfaces.union(second.interfaces)
         let all = HIDInterface.attached()
         do throws(SeizeRefusal) {
             _ = try SeizePolicy.interfaces(of: seize, staying: keep, moved: moved, among: all)
         } catch {
-            cue(.stop, "\(seize) must not be seized while \(keep) stays: \(error.rawValue)")
-            return ExitCode.failure
+            Run.say("\(seize) must not be seized while \(keep) stays: \(error.rawValue)")
+            return await again()
         }
         guard let proof = try? JSONEncoder().encode(MovementProof(interfaces: moved)),
               FileManager.default.createFile(atPath: proofPath, contents: proof, attributes: [.posixPermissions: 0o600])
@@ -91,15 +134,15 @@ enum SeizeGate {
             return ExitCode.failure
         }
         Run.write(["type": "mice", "seize": "\(seize)", "keep": "\(keep)"], to: STDOUT_FILENO)
-        cue(.done, "if both are right, confirm them within 30 minutes: \(variable)=\(seize) \(keepVariable)=\(keep)")
-        try? await Task.sleep(for: .seconds(1))
+        cue(.done, "if both are right, confirm them within 30 minutes: \(variable)=\(seize) \(keepVariable)=\(keep)", .listened)
+        try? await Task.sleep(for: .seconds(readingTime))
         return ExitCode.ok
     }
 
     /// The one mouse that moves in this time. It listens to movement only.
     @MainActor
     private static func movingMouse(
-        _ which: String, _ seconds: Double
+        _ which: String, _ page: SeizePage, _ seconds: Double
     ) async -> (name: DeviceName, interfaces: Set<UInt64>)? {
         var movement: [HIDInterface: Int] = [:]
         let reader: PointerReader
@@ -112,10 +155,10 @@ enum SeizeGate {
             return nil
         }
         defer { reader.close() }
-        cue(.move, "nothing is seized. Move ONLY \(which), for \(Int(seconds)) seconds")
+        cue(.move, "nothing is seized. Move ONLY \(which), for \(Int(seconds)) seconds", page)
         try? await Task.sleep(for: .seconds(seconds))
-        cue(.stop, "stop")
-        try? await Task.sleep(for: .seconds(2))
+        cue(.stop, "stop", .pause)
+        try? await Task.sleep(for: .seconds(3))
         let clear = movement.filter { $0.value >= clearMovement }
         guard Set(clear.keys.map(\.name)).count == 1, let name = clear.keys.first?.name else {
             Run.say(clear.isEmpty ? "no mouse moved; try again" : "more than one mouse moved; try again with one")
@@ -296,6 +339,7 @@ enum SeizeGate {
             return ExitCode.failure
         }
         explainSounds(unplug: unplug)
+        guide.show(.handsOff)
         let passed: Bool
         if unplug {
             passed = await unplugTrial(pair, log)
@@ -305,8 +349,8 @@ enum SeizeGate {
             passed = exits && seizes
         }
         log.finish()
-        cue(.done, passed ? "done: passed" : "done: not passed")
-        try? await Task.sleep(for: .seconds(1))  // the sound ends with this process
+        cue(.done, passed ? "done: passed" : "done: not passed", unplug ? .allDone : .seizeDone)
+        try? await Task.sleep(for: .seconds(4))  // the sound and the page end with this process
         return passed ? ExitCode.ok : ExitCode.failure
     }
 
@@ -390,7 +434,7 @@ enum SeizeGate {
             await letGo()
             return await end(false, second)
         }
-        cue(.move, "\(pair.seize) is seized. Move ONLY the second mouse, in wide circles, until the second sound")
+        cue(.move, "\(pair.seize) is seized. Move ONLY the second mouse, in wide circles, until the second sound", .circle)
         var moved = 0, told = false, stopped: SeizeHolder.Event?
         var least = Deadline(leastTime)
         let limit = Deadline(personTime)
@@ -411,7 +455,7 @@ enum SeizeGate {
                 break hold
             }
             told = true
-            cue(.stop, "stop. Take the hand off every mouse until the third sound")
+            cue(.stop, "stop. Take the hand off every mouse until the third sound", .letGo)
         }
         // Nothing can be said about a seizure that was given up on purpose.
         if let stopped, stopped != .ended {
@@ -461,7 +505,7 @@ enum SeizeGate {
             await holder?.dismiss()
             return await end(false)
         }
-        cue(.move, "\(pair.seize) is seized. Unplug it now, without moving a mouse")
+        cue(.move, "\(pair.seize) is seized. Unplug it now, without moving a mouse", .unplug)
         metrics["unplugged"] = await becomes(attached: false) ? 1 : 0
         guard metrics["unplugged"] == 1 else {
             await holder.end()
@@ -473,7 +517,7 @@ enum SeizeGate {
             trial.fail(["childEnded": 0])
             await holder.dismiss()
         }
-        cue(.stop, "unplugged. Plug it in again, and then touch no mouse until the third sound")
+        cue(.stop, "unplugged. Turn it over, plug it in again, and touch no mouse until the third sound", .plugIn)
         metrics["replugged"] = await becomes(attached: true) ? 1 : 0
         guard metrics["replugged"] == 1 else { return await end(false) }
         let released = await isReleased(pair, log)
@@ -530,16 +574,17 @@ enum SeizeGate {
     /// macOS sounds that are easy to tell apart: high, deep, and long.
     private enum Sound: String { case move = "Ping", stop = "Basso", done = "Glass" }
 
-    /// The person looks at the mouse and not at the terminal.
+    /// The person looks at the mouse and the page, and not at the terminal.
     @MainActor
-    private static func cue(_ sound: Sound, _ text: String) {
+    private static func cue(_ sound: Sound, _ text: String, _ page: SeizePage) {
         Run.say(text)
+        guide.show(page)
         if NSSound(named: sound.rawValue)?.play() != true { NSSound.beep() }
     }
 
     private static func explainSounds(unplug: Bool) {
         Run.say("first sound, high (Ping): " + (unplug ? "unplug the second mouse" : "move only the second mouse"))
-        Run.say("second sound, deep (Basso): " + (unplug ? "plug it in again" : "stop, and take the hand off every mouse"))
+        Run.say("second sound, deep (Basso): " + (unplug ? "turn it over and plug it in again" : "stop, and take the hand off every mouse"))
         Run.say("third sound, long (Glass): done. Without it, the run was cut off and is repeated")
     }
 }

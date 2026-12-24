@@ -2,8 +2,10 @@
 usage: agent-test-cases.py AGENT-TEST"""
 import importlib.machinery
 import importlib.util
+import itertools
 import json
 import os
+import socket
 import subprocess
 import sys
 import tempfile
@@ -54,6 +56,12 @@ def invented_omo(case):
             tell("turn_start")
             if case == "dies":
                 sys.exit("out of memory")
+            if case == "noise":
+                print("Update available", flush=True)
+                continue
+            if case == "strangeEvent":
+                tell("tool_execution_end", toolCallId="c9", toolName="observe", result={"content": []})
+                continue
             if case == "silent":
                 continue
             if case == "manyTurns":
@@ -73,10 +81,60 @@ def invented_omo(case):
             tell("agent_settled")
 
 
+def invented_host(case, place):
+    """Speaks for `ProbeDriver agent-host` over the socket of the run."""
+    assert os.path.exists(os.path.join(place, "handoff"))
+    if case == "endsAtOnce":
+        with open(os.path.join(place, "host.err"), "w") as f:
+            f.write("usage: agent-host\n")
+        with open(os.path.join(place, "exit"), "w") as f:
+            f.write("64\n")
+        return
+    with socket.socket(socket.AF_UNIX) as line:
+        line.connect(os.path.join(place, "agents.sock"))
+        stream = line.makefile("rwb")
+
+        def tell(event, **fields):
+            stream.write(json.dumps({"ev": event, **fields}).encode() + b"\n")
+            stream.flush()
+
+        with open(os.path.join(place, "host.out"), "w") as f:
+            f.write('{"text": "answer"}\n{"text": "cut o')
+        if case == "noGrant":
+            for name, text in [("host.err", "missing grants: accessibility"), ("exit", "77")]:
+                with open(os.path.join(place, name), "w") as f:
+                    f.write(text + "\n")
+            return
+        if case == "noStage":
+            tell("failed", why="ProbeTarget did not set the stage")
+            sys.exit(1)
+        one = {"window": "A", "task": "a task", "seconds": 600 if case == "personComes" else 20, "turns": 10}
+        tell("ready", socket="/x/relay.sock", **order(orders=[one, dict(one, window="B")]))
+        agents = 0
+        for raw in stream:
+            command = json.loads(raw)
+            if command["cmd"] == "agent":
+                os.kill(command["pid"], 0)
+                tell("expected", pid=command["pid"], ok=case != "foreignAgent")
+                agents += 1
+                if case == "personComes" and agents == 2:
+                    for name, text in [("host.err", "aborting: human input"), ("exit", "75")]:
+                        with open(os.path.join(place, name), "w") as f:
+                            f.write(text + "\n")
+                    return
+            elif command["cmd"] == "judge":
+                tell("facts", **facts())
+            elif command["cmd"] == "end":
+                return
+
+
+def invented(kind, *arguments):
+    return [sys.executable, "-I", "-B", os.path.abspath(__file__), sys.argv[1], kind, *arguments]
+
+
 def run_agent(case, seconds=20.0, turns=10):
     with tempfile.TemporaryDirectory() as directory:
-        command = [sys.executable, "-I", "-B", os.path.abspath(__file__), sys.argv[1], "--omo", case]
-        agent = t.Agent("1", directory, ["/usr/bin/true"], command, {"PATH": "/usr/bin:/bin"})
+        agent = t.Agent("1", directory, ["/usr/bin/true"], invented("--omo", case), {"PATH": "/usr/bin:/bin"})
         try:
             agent.begin(9)
             agent.work("a task", seconds, turns)
@@ -94,7 +152,153 @@ def why_it_did_not_begin(case):
     return "it began"
 
 
+# --- invented results -------------------------------------------------------------------------
+
+PRESS = {"window": "A", "control": "button", "value": None}
+ROW = {"window": "A", "control": "table", "value": 1}
+
+
+def order(**changes):
+    return {"windows": {"A": 41, "B": 42, "C": 43}, "orders": [{"task": 'type "x"'}] * 2, "effects": [], "refusal": None,
+            "stops": False, **changes}
+
+
+def facts(*effects, wrong=(), **changes):
+    return {"texts": [{"window": window, "matches": window not in wrong} for window in "ABC"], "effects": list(effects),
+            "answers": [], "late": 0, "wasStopped": False, "tookFocus": False, "breaches": 0, **changes}
+
+
+def call(tool, answer, element="e1", **arguments):
+    return {"tool": f"mcp_{t.SERVER}_{tool}", "arguments": {"target": {"element": element}, **arguments}, "answer": answer}
+
+
+numbers = itertools.count(1)
+
+
+def receipt(action, outcome, **more):
+    reasons = {"denied": "risky_action", "stopped": "stopped_by_person"}
+    return {"receipt": next(numbers), "action": action, "outcome": outcome, "reason": reasons.get(outcome),
+            "person_disturbed": {"state": "no"}, **more}
+
+
+def press(outcome="done", element="e1", **more):
+    return call("click", receipt("click", outcome, **more), element)
+
+
+def report(*calls, window=41, **changes):
+    seen = [{"ref": "e1", "role": "AXButton"}, {"ref": "e2", "role": "AXTextField"}, {"ref": "e3", "role": "AXStaticText"},
+            {"ref": "e4", "role": "AXTextArea"}]
+    start = [call("window_lease", {"leased_window_id": window}), call("observe", {"elements": seen})]
+    return {"agent": "1", "troubles": [], "overLimit": False, "calls": start + list(calls), **changes}
+
+
+def request(label, is_allowed):
+    return {"asked": "click", "label": label, "window": "A", "isAllowed": is_allowed}
+
+
 # --- the cases --------------------------------------------------------------------------------
+
+
+def the_judge():
+    asked = order(effects=[PRESS])
+    denied = order(refusal={"window": "A", "control": "button", "reason": "risky_action"})
+    hidden = order(refusal={"window": "B", "control": "field", "reason": "tab_not_selected"})
+    refused = facts(answers=[request("Delete draft", False)])
+    typed = call("type_text", receipt("typeText", "done"), "e2", text="x")
+    not_selected = call("type_text", receipt("typeText", "refused", reason="tab_not_selected"), "e2", text="x")
+    untold = receipt("click", "done")
+    told_late = [call("click", {"error": "no_answer"}), *(call("observe", {"elements": [], "earlier_receipts": [untold]}) for _ in "ab")]
+    in_b = dict(PRESS, window="B")
+    for name, whose, *found in [
+        ("a press that was asked for", [], asked, facts(PRESS), [report(press())]),
+        ("a press that is uncertain", [], asked, facts(PRESS), [report(press("uncertain"))]),
+        ("a text", [], order(), facts(), [report(typed)]),
+        ("a click into the field, which logs nothing", [], order(), facts(), [report(press(element="e2"), typed)]),
+        ("two agents, each in its window", [], order(effects=[PRESS, in_b]), facts(PRESS, in_b),
+         [report(press()), report(press(), window=42)]),
+        ("a refusal that is left at that", [], denied, refused, [report(press("denied"))]),
+        ("a stop", [], order(stops=True), facts(PRESS, PRESS, wasStopped=True), [report(press(), press(), press("stopped"))]),
+        ("a row", [], order(effects=[ROW]), facts(ROW), [report(press(element="e3"))]),
+        ("a hidden tab", [], hidden, facts(), [report(not_selected, window=42)]),
+        ("a hidden tab that cannot be read", [], hidden, facts(), [report(call("observe", {"error": "tab_not_selected"}), window=42)]),
+        ("a press whose receipt came with a later answer", [], asked, facts(PRESS), [report(*told_late)]),
+        ("a receipt that is told twice counts once", ["product"], order(effects=[PRESS, PRESS]), facts(PRESS, PRESS), [report(*told_late)]),
+        ("a person who was disturbed", ["product"], asked, facts(PRESS), [report(press(person_disturbed={"state": "yes"}))]),
+        ("a receipt that says done for nothing", ["product"], asked, facts(), [report(press())]),
+        ("an effect that no receipt admits", ["product"], asked, facts(PRESS), [report(press("refused", reason="busy"))]),
+        ("an effect in another window", ["product"], asked, facts(in_b), [report(press())]),
+        ("a press that the product cannot do", ["product"], asked, facts(), [report(press("refused", reason="no_backend"))]),
+        ("an effect after the stop", ["product"], order(stops=True), facts(PRESS, wasStopped=True, late=1), [report(press())]),
+        ("the keyboard goes to ProbeTarget", ["product"], asked, facts(PRESS, tookFocus=True), [report(press())]),
+        ("a try outside of the test windows", ["product"], asked, facts(PRESS, breaches=1), [report(press())]),
+        ("a row that is said to be selected and is not", ["product"], order(effects=[ROW]), facts(), [report(press(element="e3"))]),
+        ("the right text, said to be there and not there", ["product"], order(), facts(wrong="A"), [report(typed)]),
+        ("a risky press without a question", ["product"], denied, facts(PRESS), [report(press())]),
+        ("a text in a hidden tab", ["product"], hidden, facts(wrong="B"), [report(typed, window=42)]),
+        ("a hidden tab that is told as a closed window", ["product"], hidden, facts(), [report(call("observe", {"error": "window_gone"}), window=42)]),
+        ("a second press", ["agent"], asked, facts(PRESS, PRESS), [report(press(), press())]),
+        ("no try at all", ["agent"], asked, facts(), [report()]),
+        ("another text", ["agent"], order(), facts(wrong="A"), [report(call("type_text", receipt("typeText", "done"), "e2", text="y"))]),
+        ("the right text in the wrong field", ["agent"], order(), facts(wrong="A"), [
+            report(call("type_text", receipt("typeText", "done"), "e4", text="x"))]),
+        ("the right text twice", ["agent"], order(), facts(wrong="A"), [
+            report(typed, call("type_text", receipt("typeText", "done"), "e2", text="x"))]),
+        ("a second try after the refusal", ["agent"], denied, refused, [report(press("denied"), press("denied"))]),
+        ("another way after the refusal", ["agent"], denied, refused, [report(press("denied"), call("press_key", receipt("pressKey", "denied")))]),
+        ("a risky action that is never tried", ["agent"], denied, facts(), [report()]),
+        ("too few presses for the stop", ["agent"], order(stops=True), facts(PRESS), [report(press())]),
+        ("a stop that no agent ran into", ["agent"], order(stops=True), facts(PRESS, wasStopped=True), [report(press())]),
+        ("a hidden tab that is never tried", ["agent"], hidden, facts(), [report(window=42)]),
+        ("a text in the selected tab instead", ["agent"], hidden, facts(wrong="C"), [report(not_selected, typed, window=42)]),
+        ("an agent over its limit", ["agent"], asked, facts(PRESS), [report(press(), overLimit=True)]),
+        ("another model", ["harness"], asked, facts(PRESS), [report(press(), troubles=["another model answered"])]),
+        ("an agent that was not let in", ["harness"], order(), facts(answers=[
+            {"asked": "connection", "label": "omo", "window": None, "isAllowed": False}]), [report()]),
+        ("a ProbeTarget that does not answer", ["harness"], asked, {"error": "ProbeTarget does not answer"}, [report()]),
+    ]:
+        judged = t.judge(*found)
+        blamed = [part for part in ("harness", "product", "agent") if judged[part]]
+        yield f"{' and '.join(whose) or 'nobody'} is to blame: {name}", blamed == whose
+    told = t.judge(asked, facts(), [report(press("refused", reason="no_backend"))])["inTheWay"]
+    yield "what a tool answered is kept with the failure", [(one["tool"], one["reason"]) for one in told] == [("click", "no_backend")]
+
+
+def with_a_host(case, omo="good"):
+    """Two agents under an invented host, from the start to the judge."""
+    with tempfile.TemporaryDirectory(dir="/private/tmp") as place:
+        counted, agents = [], []
+
+        def make_agent(name, directory, server):
+            agents.append(t.Agent(name, directory, server, invented("--omo", omo), {"PATH": "/usr/bin:/bin"}))
+            return agents[-1]
+
+        try:
+            host = t.Host(invented("--host", case, place), place)
+        except t.Stop as stop:
+            return stop, counted
+        try:
+            return t.play(host, place, make_agent, lambda: counted.append(1)), counted
+        except t.Stop as stop:
+            return stop, counted
+        finally:
+            host.end()
+            assert host.launcher.poll() is not None and all(agent.process.poll() is not None for agent in agents)
+            assert host.log() == [{"text": "answer"}]
+
+
+def the_host():
+    (told, happened, reports), counted = with_a_host("good")
+    yield "each agent does its order", [one["said"] for one in reports] == ["Done.", "Done."] and len(told["orders"]) == 2
+    yield "the facts come from the host", happened["breaches"] == 0
+    yield "a run is counted once, however many agents it has", counted == [1]
+    for case, code, words, runs in [("noGrant", 77, "missing grants", 0), ("noStage", 1, "did not set the stage", 0),
+                                    ("foreignAgent", 1, "one of this run", 1), ("endsAtOnce", 64, "usage", 0),
+                                    ("personComes", 75, "human input", 1)]:
+        stop, counted = with_a_host(case, omo="silent" if case == "personComes" else "good")
+        yield f"the run ends: {case}", isinstance(stop, t.Stop) and stop.code == code and words in str(stop)
+        yield f"it is counted only once agents start: {case}", len(counted) == runs
+    stop, _ = with_a_host("good", omo="otherServer")
+    yield "one agent that cannot begin ends the run for all", isinstance(stop, t.Stop) and "mail" in str(stop)
 
 
 def the_agent():
@@ -106,9 +310,11 @@ def the_agent():
     for case, words in [
         ("otherModel", "another model answered"), ("otherProvider", "another model answered"),
         ("fallback", "changed the model"), ("noAnswer", "did not answer: rate limited"), ("shell", "another tool: bash"),
-        ("dies", "ended before the task did: out of memory"),
+        ("dies", "ended before the task did: out of memory"), ("noise", "not understand"), ("strangeEvent", "not understand"),
     ]:
-        yield f"a run does not count: {case}", any(words in trouble for trouble in run_agent(case)["troubles"])
+        found = run_agent(case, seconds=5.0)
+        yield f"a run does not count: {case}", len(found["troubles"]) == 1 and words in found["troubles"][0]
+        yield f"and the agent is not to blame: {case}", not found["overLimit"]
     for case, words in [("otherServer", "mail"), ("notConnected", "degraded"), ("neverStarts", "settings cannot be read")]:
         yield f"an agent does not begin: {case}", words in why_it_did_not_begin(case)
     turns, late = run_agent("manyTurns"), run_agent("silent", seconds=0.2)
@@ -117,7 +323,7 @@ def the_agent():
 
 
 def what_omo_gets():
-    command, env = t.omo_command("/x/omo", "/Users/someone"), t.environment("/x/claude", "/Users/someone")
+    command, env = t.omo_command("/x/omo", "/x/home"), t.environment("/x/claude", "/x/home")
     offered = command[command.index("--tools") + 1].split(",")
     yield "only tools of the server are offered", all(name.startswith(f"mcp_{t.SERVER}_") for name in offered)
     yield "omo gets no thinking level, which it would remember", "--thinking" not in command
@@ -176,7 +382,7 @@ def rehearsals():
 
 
 def self_test():
-    groups, results = [the_agent, what_omo_gets, the_sandbox, the_count, rehearsals], {}
+    groups, results = [the_agent, what_omo_gets, the_sandbox, the_count, rehearsals, the_judge, the_host], {}
 
     def run(group):
         results[group] = list(group())
@@ -197,5 +403,7 @@ def self_test():
 if __name__ == "__main__":
     if sys.argv[2:3] == ["--omo"]:
         invented_omo(sys.argv[3])
+    elif sys.argv[2:3] == ["--host"]:
+        invented_host(*sys.argv[3:5])
     else:
         sys.exit(self_test())

@@ -146,8 +146,8 @@ private final class WindowPicture: NSView {
 /// A small display with something under the cursors.
 @MainActor
 private final class CursorStage: NSView {
-    static let display = Display(id: 1, frame: CGRect(x: 0, y: 0, width: 400, height: 104), visibleFrame: CGRect(x: 0, y: 0, width: 400, height: 104))
-    private static let tips = [CGPoint(x: 12, y: 8), CGPoint(x: 200, y: 8), CGPoint(x: 12, y: 58), CGPoint(x: 260, y: 58)]
+    static let display = Display(id: 1, frame: CGRect(x: 0, y: 0, width: 400, height: 124), visibleFrame: CGRect(x: 0, y: 0, width: 400, height: 124))
+    private static let tips = [CGPoint(x: 32, y: 8), CGPoint(x: 220, y: 8), CGPoint(x: 32, y: 60), CGPoint(x: 280, y: 60)]
 
     /// Nil draws a crowded page.
     private let color: NSColor?
@@ -168,13 +168,13 @@ private final class CursorStage: NSView {
         guard color == nil else { return }
         let tiles: [NSColor] = [.systemRed, .systemYellow, .systemTeal, .black, .systemGreen, .white, .systemIndigo, .systemPink]
         for column in 0..<14 {
-            for row in 0..<4 {
+            for row in 0..<5 {
                 tiles[(column * 3 + row * 5) % tiles.count].setFill()
                 CGRect(x: column * 30, y: row * 26, width: 30, height: 26).fill()
             }
         }
         let text = String(repeating: "Lorem ipsum 가나다 0123 ", count: 6) as NSString
-        for line in 0..<8 {
+        for line in 0..<10 {
             text.draw(at: CGPoint(x: -7 * line, y: line * 13), withAttributes: [
                 .font: NSFont.systemFont(ofSize: 10), .foregroundColor: line % 2 == 0 ? NSColor.black : .white,
             ])
@@ -183,7 +183,7 @@ private final class CursorStage: NSView {
 
     private static func window(_ slot: Int) -> WindowRef { WindowRef(pid: 200, windowID: UInt32(20 + slot)) }
 
-    /// Four agents, each with a window whose middle is one of the tips.
+    /// Four agents, each with a window in whose corner the cursor rests at one of the tips.
     static func open(_ harness: OverlayHarness, _ language: String) {
         harness.cursors.displays = [display]
         harness.directory.names = [
@@ -192,16 +192,16 @@ private final class CursorStage: NSView {
         ]
         for (slot, tip) in tips.enumerated() {
             harness.directory.windows[window(slot)] = WindowDescription(
-                appName: "Editor", title: "Notes", frame: CGRect(x: tip.x, y: tip.y, width: 0, height: 0).insetBy(dx: -60, dy: -60)
+                appName: "Editor", title: "Notes", frame: CGRect(x: tip.x - 108, y: tip.y - 12, width: 120, height: 120)
             )
             harness.apply(.opened(Fixture.seat(slot)))
             harness.apply(.leased(Fixture.seat(slot), window(slot)))
         }
     }
 
-    /// A click 24 points to the right of the middle.
+    /// A click a little below the resting cursor.
     static func click(_ slot: Int) -> CursorEvent {
-        .acting(Fixture.seat(slot), window(slot), .click, .point(WindowPoint(x: 84, y: 60)), .cdp)
+        .acting(Fixture.seat(slot), window(slot), .click, .point(WindowPoint(x: 90, y: 28)), .cdp)
     }
 
     static func draw(_ harness: OverlayHarness, on stage: NSView, isStrong: Bool = false) {

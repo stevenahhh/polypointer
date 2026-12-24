@@ -30,6 +30,7 @@ public protocol SeatDirectory: AnyObject {
 @MainActor
 struct SeatNames {
     static let maxSeatNameLength = 24
+    private static let restInset: CGFloat = 12
 
     let directory: any SeatDirectory
     let text: Localizer
@@ -75,8 +76,8 @@ struct SeatNames {
         return text(.windowPlace, UntrustedText.isolated(app), UntrustedText.isolated(title))
     }
 
-    /// Where a seat's cursor belongs: its target, else the middle of its window. Agents supply
-    /// points, so a point outside the window is moved onto its edge.
+    /// Where a seat's cursor belongs: its target, else the top trailing corner of its window, out of the
+    /// way. Agents supply points, so a point outside the window is moved onto its edge.
     func spot(of seat: SeatBoard.Seat) -> CGPoint? {
         guard let window = seat.lease, let frame = directory.describe(window)?.frame else { return nil }
         let point: WindowPoint? = switch seat.target {
@@ -84,7 +85,9 @@ struct SeatNames {
         case .element(let element): directory.location(of: element, in: window)
         case nil: nil
         }
-        guard let point, point.x.isFinite, point.y.isFinite else { return CGPoint(x: frame.midX, y: frame.midY) }
+        guard let point, point.x.isFinite, point.y.isFinite else {
+            return CGPoint(x: max(frame.maxX - Self.restInset, frame.minX), y: min(frame.minY + Self.restInset, frame.maxY))
+        }
         return CGPoint(
             x: frame.minX + min(max(point.x, 0), frame.width), y: frame.minY + min(max(point.y, 0), frame.height)
         )

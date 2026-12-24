@@ -154,8 +154,16 @@ final class OverlayPanel: NSPanel {
 }
 
 final class CursorPanel: CursorSurface {
+    /// How long an agent does nothing before its cursor steps back.
+    static let restDelay: TimeInterval = 5
+
     let panel = OverlayPanel(level: .statusBar, clickThrough: true)
-    var style: CursorStyle { didSet { view?.style = style } }
+    var style: CursorStyle {
+        didSet {
+            view?.style = style
+            rest()
+        }
+    }
     private let label: String
     private var view: CursorView?
     /// Counts the changes of place, so an overtaken fade moves nothing any more.
@@ -192,8 +200,10 @@ final class CursorPanel: CursorSurface {
             view.placement = placement
         } else {
             let view = CursorView(style: style, placement: placement, label: label, isStrong: Self.isStrong)
+            view.wantsLayer = true
             panel.contentView = view
             self.view = view
+            rest()
         }
         guard let primaryHeight = NSScreen.screens.first?.frame.height else { return }
         panel.move(to: placement.bounds.offsetBy(dx: tip.x, dy: tip.y), primaryHeight: primaryHeight)
@@ -207,6 +217,19 @@ final class CursorPanel: CursorSurface {
         } completionHandler: {
             MainActor.assumeIsolated(then)
         }
+    }
+
+    /// The window server dims the cursor by itself when the time has come, so nothing runs here until then.
+    private func rest() {
+        view?.layer?.removeAnimation(forKey: "rest")
+        guard let layer = view?.layer, style.state == .idle || style.state == .stopped else { return }
+        let dimming = CABasicAnimation(keyPath: "opacity")
+        dimming.toValue = 0.5
+        dimming.beginTime = layer.convertTime(CACurrentMediaTime(), from: nil) + Self.restDelay
+        dimming.duration = 0.3
+        dimming.fillMode = .forwards
+        dimming.isRemovedOnCompletion = false
+        layer.add(dimming, forKey: "rest")
     }
 
     func hide() {

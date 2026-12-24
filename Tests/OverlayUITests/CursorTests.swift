@@ -198,12 +198,14 @@ struct CursorSpotTests {
         #expect(spot(.element(ElementRef(token: "button"))) == CGPoint(x: 105, y: 106))
     }
 
-    @Test func unknownAndInvalidTargetsUseTheMiddleOfTheWindow() {
-        let middle = CGPoint(x: 300, y: 250)
-        #expect(spot(nil) == middle)
-        #expect(spot(.element(ElementRef(token: "gone"))) == middle)
-        #expect(spot(.point(WindowPoint(x: .nan, y: 1))) == middle)
-        #expect(spot(.point(WindowPoint(x: 1, y: .infinity))) == middle)
+    @Test func unknownAndInvalidTargetsUseTheCornerOfTheWindow() {
+        let corner = CGPoint(x: 488, y: 112)
+        #expect(spot(nil) == corner)
+        #expect(spot(.element(ElementRef(token: "gone"))) == corner)
+        #expect(spot(.point(WindowPoint(x: .nan, y: 1))) == corner)
+        #expect(spot(.point(WindowPoint(x: 1, y: .infinity))) == corner)
+        directory.windows[Fixture.window] = WindowDescription(appName: nil, title: nil, frame: CGRect(x: 5, y: 5, width: 4, height: 4))
+        #expect(spot(nil) == CGPoint(x: 5, y: 9))
     }
 
     @Test func aPointOutsideTheWindowStaysOnItsEdge() {

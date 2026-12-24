@@ -60,7 +60,7 @@ struct OverlayTests {
             appName: "Editor", title: "Notes", frame: CGRect(x: 0, y: 0, width: 200, height: 100)
         )
         overlay.displaysChanged()
-        #expect(harness.cursors.surface(slot: 0)?.tip == CGPoint(x: 100, y: 50))
+        #expect(harness.cursors.surface(slot: 0)?.tip == CGPoint(x: 188, y: 12))
     }
 
     @Test func aCursorShowsWhatItsAgentDoes() async throws {

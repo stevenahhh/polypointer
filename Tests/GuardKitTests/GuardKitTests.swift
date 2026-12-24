@@ -123,7 +123,7 @@ import Testing
             person.now { $0.held = [.left] }
             monitor.send(.input)
         })
-        #expect(record.all == untilTheDrag + ["cursor 100,200", "released 1"])
+        #expect(record.all == untilTheDrag + ["released 1"], "and the pointer stays, or her next movement drags")
     }
 
     @Test func itDoesNotStartWhileThePersonIsBusyOrThatIsNotKnown() async {
@@ -323,13 +323,13 @@ import Testing
     }
 
     @Test func aStopLeavesThePersonTheirButton() async {
-        let hands = FakeHands(record)
-        _ = await run(takeover(hands: hands), drag { [person, validity] _, _ in
+        let holds = FakeHolds(record)
+        _ = await run(takeover(holds: holds), drag { [person, validity] _, _ in
             person.now { $0.held = [.left] }
             validity.stop()
-            await hands.returned.wait()
+            await holds.released.wait()
         })
-        #expect(record.all == untilTheDrag + ["cursor 100,200", "released 1"])
+        #expect(record.all == untilTheDrag + ["released 1"])
     }
 
     @Test func releaseAllLetsGoOfAGestureThatHangs() async {
@@ -461,6 +461,19 @@ import Testing
             _ = try await takeover.run(validity.permit(.takeOverPointer, textsMustBeUnchanged: true)) { _, _ in }
         }
         #expect(record.all == [] && !focus.isRunning)
+    }
+
+    @Test func thePointerStaysWhileThePersonHoldsAnyButton() async {
+        let hands = FakeHands(record)
+        let result = await run(takeover(hands: hands), { [person] gesture, permit throws(ActionError) in
+            try await gesture.press(.left, permit, .mouse(.leftMouseDown, at: CGPoint(x: 7, y: 8)))
+            hands.personMoves(to: CGPoint(x: 300, y: 300))
+            person.now { $0.held = [.button(1)] }
+            gesture.letGo(.left)
+        })
+        #expect(record.all == ["will hold button 0", "down button 0", "up button 0", "released 1"], "ours is let go")
+        #expect(hands.cursor == CGPoint(x: 300, y: 300))
+        #expect(result == .success(.violated([.systemCursor])))
     }
 
     @Test func thereIsOneGestureAtATime() async {

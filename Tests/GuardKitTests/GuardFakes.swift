@@ -180,7 +180,11 @@ final class FakeHolds: HoldReporting {
         }
     }
 
-    func didRelease(_ hold: HoldID) { record.add("released \(hold.number)") }
+    let released = Signal()
+    func didRelease(_ hold: HoldID) {
+        record.add("released \(hold.number)")
+        released.fire()
+    }
 
     private let hurried = Mutex<[Duration]>([])
     /// How soon the watchdog was told to let go by itself.

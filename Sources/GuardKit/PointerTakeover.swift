@@ -258,9 +258,14 @@ public final class PointerGesture: Sendable {
     /// Where it was pressed, because the hand of the person can have moved the pointer since.
     private func letGo(_ held: Held) {
         guard !person.holds(held.input) else { return }
-        if let place = held.place, let cursor = hands.cursor, !Self.isSame(place, cursor) { _ = hands.returnCursor(to: place) }
+        if let place = held.place, let cursor = hands.cursor, !Self.isSame(place, cursor), !personHoldsAButton {
+            _ = hands.returnCursor(to: place)
+        }
         hands.letGo(held.input)
     }
+
+    /// With a button of the person down, a jump of the pointer would become a drag with their next movement.
+    private var personHoldsAButton: Bool { (0..<UInt32(32)).contains { person.holds(.button($0)) } }
 
     /// Less than any app takes for the beginning of a drag.
     private static func isSame(_ one: CGPoint, _ other: CGPoint) -> Bool { abs(one.x - other.x) <= 1 && abs(one.y - other.y) <= 1 }
@@ -336,7 +341,7 @@ public final class PointerGesture: Sendable {
             return (state.held, state.posted, state.cause ?? .released)
         }
         for hold in held.reversed() { letGo(hold) }
-        let cursorReturned = posted == 0 || hands.returnCursor(to: start)
+        let cursorReturned = posted == 0 || !personHoldsAButton && hands.returnCursor(to: start)
         released(held.map(\.id))
         state.withLock {
             $0.ending = Ending(cause: cause, posted: posted, focusStayed: focusStayed, cursorReturned: cursorReturned, isComplete: true)

@@ -32,7 +32,7 @@ extension ProbeApp {
             problems += wrongAnswers(name, arguments, reply, settled)
         }
         // Joining could show a window, so only the refusals are checked here.
-        for arguments in [["op": "select", "win": "B"], ["op": "separate"], ["op": "other"]] where perform("tabs", arguments)["error"] == nil {
+        for arguments in [["op": "select", "win": "B"], ["op": "open"], ["op": "closeNew"], ["op": "separate"], ["op": "other"]] where perform("tabs", arguments)["error"] == nil {
             problems.append("tabs \(arguments): not refused although nothing is joined")
         }
         if NSWindow.allowsAutomaticWindowTabbing { problems.append("a command turned automatic tabs on") }

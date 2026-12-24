@@ -31,6 +31,7 @@ final class TabFacts {
             }
             isDone = await move() && isDone
             isDone = await step("B selected after the move", ["cmd": "tabs", "op": "select", "win": "B"]) && isDone
+            isDone = await openTab() && isDone
         }
         let separate = ["cmd": "tabs", "op": "separate"]
         // The tab bar goes a little later than the tabs, and the frames can be restored only then.
@@ -42,6 +43,28 @@ final class TabFacts {
         let frames = await session.request(["cmd": "state"])?.fields["frames"] as? [String: [String: Double]]
         guard let c = frames?["C"], let x = c["x"], let y = c["y"], let w = c["w"], let h = c["h"] else { return false }
         return await step("C moved while selected", ["cmd": "frame", "win": "C", "x": x - 40, "y": y + 40, "w": w, "h": h])
+    }
+
+    /// A new tab with the title of the selected one. It looks from before the tab opens, and logs every look that
+    /// differs from the one before. Accessibility is asked first: what it shows and the window server then does
+    /// not list is late there. "ms" counts from the first look.
+    private func openTab() async -> Bool {
+        let reply = await session.request(["cmd": "tabs", "op": "open", "afterMs": 100])
+        guard reply?.bool("ok") == true else { return false }
+        let start = ContinuousClock.now
+        var last: Data?, looks = 0
+        while start.duration(to: .now) < .milliseconds(1500) {
+            let ms = (start.duration(to: .now) / .milliseconds(1)).rounded()
+            var sides: [String: Any] = ["accessibility": shown()]
+            sides["windowServer"] = listed()
+            looks += 1
+            let seen = try? JSONSerialization.data(withJSONObject: sides, options: .sortedKeys)
+            if seen != last { log.note("new tab with the title of B", detail: sides.merging(["ms": ms]) { $1 }) }
+            last = seen
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        log.note("new tab with the title of B", detail: ["looks": looks])
+        return await step("new tab closed", ["cmd": "tabs", "op": "closeNew"])
     }
 
     private func step(_ name: String, _ command: [String: Any]) async -> Bool {

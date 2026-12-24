@@ -283,7 +283,8 @@ class Log:
     acted, or None when the log cannot tell because it never began. own: the causes that the thing under
     test may produce itself."""
 
-    def __init__(self, path, digest, meta, trials, notes, end, unfinished, own=()):
+    def __init__(self, path, digest, meta, trials, notes, end, unfinished, own=(), displays=()):
+        self.displays = " -> ".join(displays) or "not recorded"
         self.path, self.digest, self.meta, self.trials, self.notes = path, digest, meta, trials, notes
         self.stop, self.unfinished, self.began = end["t"], unfinished, meta is not NEVER_BEGAN
         self.settings = json.dumps(meta["settings"], sort_keys=True)
@@ -499,7 +500,7 @@ def read_log(root, gate, number, spec):
     check_keys(meta, META_KEYS, set(), where)
     check_meta(meta, where, gate, number, spec)
 
-    trials, harness, roles, last_index, notes = [], set(), set(), {}, 0
+    trials, harness, roles, last_index, notes, displays = [], set(), set(), {}, 0, []
     last_t, running, rule, end, unfinished, clock = meta["startedAt"], None, None, None, None, None
     own = ("humanInput",) if spec.get("replaysKeys") else ()
     for where, record in records[1:]:
@@ -578,6 +579,8 @@ def read_log(root, gate, number, spec):
             if set(record) - NOTE_KEYS or not is_text(record.get("text")):
                 raise GateError(f"{where}: a note has only text and detail")
             notes += 1
+            if record["text"] == "displays":
+                displays.append(describe_displays(record.get("detail")))
         elif kind == "summary":
             check_keys(record, SUMMARY_KEYS, {"detail"}, where)
             passes = sum(trial["pass"] for trial, _ in trials)
@@ -602,7 +605,29 @@ def read_log(root, gate, number, spec):
         trials.append((trial, trial_state(trial, rule, True)))
         unfinished = {"sub": trial["sub"], "index": trial["index"], "seconds": round(trial["seconds"], 3),
                       "judged": trials[-1][1]}
-    return Log(path, digest, meta, trials, notes, {**end, "t": last_t}, unfinished, own)
+    return Log(path, digest, meta, trials, notes, {**end, "t": last_t}, unfinished, own, displays)
+
+
+def describe_displays(detail):
+    """For a person to read. It decides nothing, so a detail that is not understood is no error."""
+    try:
+        return "; ".join(f"{d['width']:g} x {d['height']:g} points, scale {d['scale']:g}, "
+                         + (f"{d['hz']:g} Hz" if d["hz"] else "rate unknown") + (", main" if d["main"] else "")
+                         for d in detail["displays"]) or "none"
+    except (KeyError, TypeError, ValueError):
+        return "unreadable"
+
+
+def print_displays(path, logs, gate):
+    """Over which display set-ups the logs of a gate file were made."""
+    set_ups = {}
+    for log in logs:
+        set_ups.setdefault(log.displays, []).append(log)
+    for text, made in set_ups.items():
+        numbers = ", ".join(LOG_NAME.fullmatch(os.path.basename(log.path))[2] for log in made)
+        counted = sum(gate["logs"][log.path]["counted"] for log in made)
+        print(f"check-gates: {shown(path)}: displays: {text}: {len(made)} log{'s' * (len(made) > 1)} ({numbers}), "
+              f"{counted} counted")
 
 
 def inventory(root, gates):
@@ -922,7 +947,9 @@ def whys_in(gate):
 def check(root, path, gates):
     name = gate_name(root, path, gates)
     gate = load_gate(path, name)
-    computed = evaluate(root, name, gates, load_logs(root, name, gates, whys_in(gate)), gate["settings"], whys_in(gate))
+    logs = load_logs(root, name, gates, whys_in(gate))
+    computed = evaluate(root, name, gates, logs, gate["settings"], whys_in(gate))
+    print_displays(path, logs, computed)
     problems = [problem for key in computed for problem in differences(gate[key], computed[key], key)]
     return problems + to_do(gates[name], {**computed, "cause": gate["cause"]})
 
@@ -963,6 +990,7 @@ def update(root, path, chosen, explanations, gates):
         f.write("\n")
     os.replace(path + ".new", path)
     print(f"check-gates: wrote {shown(path)}: {gate['verdict']} ({gate['passes']}/{gate['trials']})")
+    print_displays(path, logs, gate)
     for problem in to_do(spec, gate):
         print(f"check-gates: {shown(path)}: to do: {problem}")
 

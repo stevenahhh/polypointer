@@ -24,6 +24,13 @@ SETTINGS = {"same-app-focus": {"recipe": "r", "stallMs": 0},
                                    "page": "drop-target"}}
 OUTSIDER = {"kind": "otherProcessActivation", "pid": 77, "startedAt": 5.0, "ancestors": [1]}
 
+
+
+def displays(hz, text="displays"):
+    return {"type": "note", "text": text, "detail": {"displays": [
+        {"width": 1800, "height": 1169, "scale": 2, "hz": hz, "main": True}]}}
+
+
 CONTROL = {"latencyMs": 3.5, "delivered": 1, "keyChanges": 0, "untaggedKeyEvents": 0, "tapSawGeneratedEvent": 1}
 RECIPE = {"deliveries": 1, "restoredToA": 1, "orderChanged": 0, "noKeyMs": 40.0, "wrongWindowClicks": 0,
           "selectionChanged": 0, "firstResponderChanged": 0}
@@ -750,6 +757,13 @@ def all_cases(checker):
         refused(f"a {kind} line that lacks a field", f"a {kind} line has", change=lambda lines, position=position: lines[
             position].pop({0: "planned", 2: "role", -3: "index", -2: "pass", -1: "passes"}[position]) and None)
     refused("an abort line with an extra field", "a abort line has", change=line(-1, extra=1), end="signal")
+    one("the displays of each log are printed", "selftest", before_last(displays(120))(control()), 0,
+        "displays: 1800 x 1169 points, scale 2, 120 Hz, main: 1 log (1), 1 counted")
+    one("a log without its displays", "selftest", control(), 0, "displays: not recorded: 1 log (1), 1 counted")
+    for detail in ({}, {"displays": 5}, {"displays": [{"width": "x"}]}):
+        one(f"unreadable displays change no verdict: {json.dumps(detail)}", "selftest", before_last(
+            {"type": "note", "text": "displays", "detail": detail})(control()), 0, "displays: unreadable",
+            verdict("selftest", "go"))
     one("notes are counted", "selftest", before_last({"type": "note", "text": "x", "detail": {}})(control()), 0, None,
         lambda r: r.gate("selftest")["logs"]["Gates/logs/selftest-1.jsonl"]["notes"] == 1)
     for change in ({"osBuild": " "}, {"build": 5}, {"settings": []}, {"startedAt": "x"}, {"planned": 0}, {"planned": "20"}):

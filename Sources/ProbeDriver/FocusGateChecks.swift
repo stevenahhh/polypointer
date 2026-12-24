@@ -241,6 +241,11 @@ enum FocusGateChecks {
             check("\(name): the metrics of the checker", !metrics.isEmpty && written.isSubset(of: metrics.keys) && needed.isSubset(of: written))
         }
 
+        let screen = Display(id: 7, bounds: CGRect(x: 0, y: 0, width: 1800, height: 1169), scale: 2, hz: 120, isMain: true)
+        let logged = Display.detail([screen])["displays"] as? [[String: Any]]
+        check("a log shows size, scale, rate and which display is main, and nothing else",
+              logged.map { $0.map { Set($0.keys) } } == [["width", "height", "scale", "hz", "main"]])
+
         Run.say("focus-gate self-test: \(count - failed) of \(count) checks passed")
         return failed == 0 ? ExitCode.ok : ExitCode.failure
     }

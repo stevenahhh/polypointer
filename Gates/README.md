@@ -148,7 +148,8 @@ seconds this Mac was awake and asleep since the log began. Durations are differe
 neither a sleep nor a changed wall clock alters them.
 
 Logs are committed to a public repository. They show when a run took place, how long the Mac was
-awake and asleep during it, and whether its screen was locked. They do not show when the Mac was
+awake and asleep during it, whether its screen was locked, and the number, size, scale and refresh rate
+of its displays, never their names or serial numbers. They do not show when the Mac was
 started or how long it slept before the run. Keep anything else about the owner out of `detail`.
 
 | Line | Fields |
@@ -159,7 +160,7 @@ started or how long it slept before the run. Keep anything else about the owner 
 | `end` | `sub`, `index`, clock, `pass`, `metrics`, `interference`; optional `notMeasured`, `detail`, and `locked: true` (auto) when the screen is locked |
 | `fail` | `sub`, `index`, clock, `metrics` (those that missed a bound); optional `notMeasured`, `detail` and `locked` (auto). The running trial has failed. Behind an abort line also `atEnd: true` (auto) when `end` wrote it, and then `late` (auto): the bounds that `trial.fail` reported only after the abort. |
 | `skip` | like `start`, with `interference` and optional `locked` (auto): a precondition failed, so the trial did not act |
-| `note` | `text`, optional `detail`. The checker only counts notes, so a failure never goes there alone. |
+| `note` | `text`, optional `detail`. The checker only counts notes, so a failure never goes there alone. `displays` (auto) names the displays at the start of the run: size in points, scale, refresh rate (0: unknown), which one is main. `check-gates` prints for each gate file over which of these set-ups its logs were made; no verdict depends on it. |
 | `summary`, last line | clock, `trials`, `passes` (auto); optional `detail` |
 | `abort`, last line | clock, `cause`. Written automatically instead of a summary, by ProbeDriver or, when it was killed, by `gui-run`. Only a `fail` line of the trial it cut off may follow, for a failure that is not shown to be later than the abort. |
 

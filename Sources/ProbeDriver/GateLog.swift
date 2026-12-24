@@ -73,10 +73,14 @@ final class GateLog: @unchecked Sendable {
     private var closed = false
     private var finished = false
     private let file: Int32?
+    private let readDisplays: () -> [Display]
+    private var displays: [Display]
 
     /// `planned` is the number of valid trials this run sets out to record: trials that acted without
     /// interference. Nil when the log file cannot be created; then nothing may be measured.
-    init?(gate: String, settings: [String: Any], planned: Int) {
+    init?(gate: String, settings: [String: Any], planned: Int, displays read: @escaping () -> [Display] = Display.current) {
+        readDisplays = read
+        displays = read()
         var number = 1
         if let directory = ProcessInfo.processInfo.environment["POLY_LOG_DIR"] {
             guard let created = Self.createFile(gate: gate, in: directory) else {
@@ -96,6 +100,7 @@ final class GateLog: @unchecked Sendable {
         if Run.attended { meta["attended"] = true }
         write(meta)
         process(getpid(), role: .driver)
+        note("displays", detail: Display.detail(displays))
         Self.active.withLock { $0 = self }
     }
 

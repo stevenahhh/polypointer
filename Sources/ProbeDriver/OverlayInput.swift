@@ -260,6 +260,23 @@ final class OverlayPoster {
         return CGRect(dictionaryRepresentation: bounds)
     }
 
+    /// Moves the pointer while a posted press is held. The window of the press must be on top there.
+    func drag(by delta: CGSize) -> Bool {
+        guard var half = held, let tap = half.way.tap else { return false }
+        half.point = CGPoint(x: half.point.x + delta.width, y: half.point.y + delta.height)
+        guard Self.windowOnTop(at: half.point) == half.window, let event = Self.dragEvent(to: half.point, tag: tag) else { return false }
+        event.post(tap: tap)
+        held = half
+        return true
+    }
+
+    static func dragEvent(to point: CGPoint, tag: Int64) -> CGEvent? {
+        let event = CGEvent(
+            mouseEventSource: CGEventSource(stateID: .privateState), mouseType: .leftMouseDragged, mouseCursorPosition: point, mouseButton: .left)
+        event?.setIntegerValueField(.eventSourceUserData, value: tag)
+        return event
+    }
+
     /// After clicks between those of the owner, whose pointer stays where it is.
     func finish(ownerReleased: Bool) {
         if !ownerReleased { releaseHeld() }

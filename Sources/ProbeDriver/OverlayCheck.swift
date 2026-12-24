@@ -50,6 +50,13 @@ enum OverlayCheck {
             let outcome = OverlayCases.menuMiss(arrivedElsewhere: false, cameLate: $0)
             return outcome.failed.isEmpty && !outcome.notMeasured.isEmpty
         })
+        check("10a: three trials of every new situation, and the own menu last", StopSituation.allCases.last == .ownMenu
+            && [StopSituation.otherMenu, .twice, .draggedPrompt].allSatisfy { $0.trials == 3 } && OverlayCase.shortcut.trials == 24)
+        check("10a: both presses must be heard, about 50 ms apart", OverlayCases.twoPresses(heard: 2, gap: 52) == nil
+            && OverlayCases.twoPresses(heard: 1, gap: 52) != nil && OverlayCases.twoPresses(heard: 2, gap: 200) != nil)
+        let drag = OverlayPoster.dragEvent(to: CGPoint(x: 12, y: 34), tag: 5)
+        check("10a: a drag carries the tag", drag?.type == .leftMouseDragged && drag?.location == CGPoint(x: 12, y: 34)
+            && drag?.getIntegerValueField(.eventSourceUserData) == 5)
         check("no shortcut in the menu", OverlayCases.shortcut(in: "Stop All Agents") == nil)
 
         checkRules(check)

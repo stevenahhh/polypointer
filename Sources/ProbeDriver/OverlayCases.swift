@@ -20,7 +20,7 @@ enum OverlayCase: String, CaseIterable {
         case .forgedClick, .typing: 20
         case .forgedInWindow: 10
         case .keysAndPress: 8
-        case .shortcut: 6
+        case .shortcut: 2 * StopSituation.allCases.map(\.trials).reduce(0, +)
         case .clickAtCursor: 4
         case .fullScreen, .displayLink, .lateRelease: 2
         case .shortcutTaken, .fourSeats, .heldPrograms: 1
@@ -33,6 +33,22 @@ enum OverlayCase: String, CaseIterable {
         guard !cases.isEmpty, cases.count == names.count, cases.map(\.trials).reduce(0, +) <= 50 else { return nil }
         return cases
     }
+}
+
+/// Where the stop shortcut is pressed in case 10a. The own menu comes last, so that it is known by then whether the
+/// shortcut arrives by a way at all.
+enum StopSituation: String, CaseIterable {
+    case otherApp = "other app", prompt, otherMenu = "menu of another app", twice = "two presses", draggedPrompt = "prompt dragged"
+    case ownMenu = "menu"
+
+    var trials: Int {
+        switch self {
+        case .otherApp, .prompt, .ownMenu: 1
+        case .otherMenu, .twice, .draggedPrompt: 3
+        }
+    }
+
+    var needsPrompt: Bool { self == .prompt || self == .draggedPrompt }
 }
 
 /// What a trial showed. A bound that was missed makes it a failure. Something that could not be
@@ -440,47 +456,102 @@ final class OverlayCases {
 
     private func shortcut(_ tally: inout Tally) async {
         for way in [PostWay.hid, .session] {
-            // The own menu comes last, so that it is known by then whether the shortcut arrives by this way at all.
             var arrivedElsewhere = false
-            for situation in ["other app", "prompt", "menu"] {
-                await stage.host.resume()
-                var isReady = true
-                if situation == "prompt" { isReady = await readyPrompt() != nil }
-                if situation == "menu" {
-                    await dropQuestion()
-                    isReady = await stage.openMenu()
-                }
-                let index = Self.shortcut(in: stage.stopTitle)
-                let holds = ["situation": isReady, "shortcutRegistered": index != nil, "targetFrontmost": targetIsFront]
-                await trial("10a", "\(way.rawValue) \(situation)", holds: holds, &tally) {
-                    guard let index, let tap = way.tap else { return Outcome(notMeasured: ["stopped": "no shortcut"]) }
-                    let before = await stage.stopCount()
-                    let began = ProcessInfo.processInfo.systemUptime
-                    guard pressShortcut(index, tap) else { return Outcome(notMeasured: ["stopped": "ProbeTarget was not in front"]) }
-                    guard await OverlayStage.wait(1, until: { await self.stage.stopCount() > before }) else {
-                        guard situation == "menu" else { return Outcome(notMeasured: ["stopped": Self.lostShortcut(cameLate: nil)]) }
-                        let stayedOpen = stage.menuIsOpen
-                        _ = await stage.closeMenu()
-                        let cameLate = await OverlayStage.wait(1) { await self.stage.stopCount() > before }
-                        var outcome = Self.menuMiss(arrivedElsewhere: arrivedElsewhere, cameLate: cameLate)
-                        outcome.detail = ["menuStayedOpen": stayedOpen, "stoppedAfterMenu": cameLate, "reason": Self.lostShortcut(cameLate: cameLate)]
-                        return outcome
-                    }
-                    arrivedElsewhere = true
-                    let latency = (ProcessInfo.processInfo.systemUptime - began) * 1000
-                    let promptGone = await OverlayStage.wait(1) { self.stage.promptPanel == nil }
-                    // Time for anything that would resume by itself.
-                    try? await Task.sleep(for: .milliseconds(300))
-                    let isStopped = await stage.host.snapshot().isStopped
-                    var outcome = Outcome(metrics: ["stopped": 1, "promptLeft": 0, "stopMs": latency])
-                    if !promptGone { outcome.failed["promptLeft"] = 1 }
-                    if !isStopped { outcome.failed["stopped"] = 0 }
-                    return outcome
-                }
-                if stage.menuIsOpen { _ = await stage.closeMenu() }
+            for situation in StopSituation.allCases {
+                for _ in 0..<situation.trials { await pressShortcut(in: situation, by: way, &arrivedElsewhere, &tally) }
             }
         }
         await stage.host.resume()
+    }
+
+    private func pressShortcut(in situation: StopSituation, by way: PostWay, _ arrivedElsewhere: inout Bool, _ tally: inout Tally) async {
+        await stage.host.resume()
+        let isReady = await prepare(situation)
+        let index = Self.shortcut(in: stage.stopTitle)
+        let holds = ["situation": isReady, "shortcutRegistered": index != nil, "targetFrontmost": targetIsFront]
+        await trial("10a", "\(way.rawValue) \(situation.rawValue)", holds: holds, &tally) {
+            guard let index, let tap = way.tap else { return Outcome(notMeasured: ["stopped": "no shortcut"]) }
+            let before = await stage.stopCount()
+            if situation == .draggedPrompt, await !dragPrompt() { return Outcome(notMeasured: ["stopped": "the prompt did not move with the pointer"]) }
+            let began = ProcessInfo.processInfo.systemUptime
+            guard pressShortcut(index, tap) else { return Outcome(notMeasured: ["stopped": "ProbeTarget was not in front"]) }
+            var gap: Double?
+            if situation == .twice {
+                try? await Task.sleep(for: .milliseconds(50))
+                gap = (ProcessInfo.processInfo.systemUptime - began) * 1000
+                guard pressShortcut(index, tap) else { return Outcome(notMeasured: ["stopped": "ProbeTarget was not in front"]) }
+            }
+            guard await OverlayStage.wait(1, until: { await self.stage.stopCount() > before }) else {
+                guard situation == .ownMenu else { return Outcome(notMeasured: ["stopped": Self.lostShortcut(cameLate: nil)]) }
+                let stayedOpen = stage.menuIsOpen
+                _ = await stage.closeMenu()
+                let cameLate = await OverlayStage.wait(1) { await self.stage.stopCount() > before }
+                var outcome = Self.menuMiss(arrivedElsewhere: arrivedElsewhere, cameLate: cameLate)
+                outcome.detail = ["menuStayedOpen": stayedOpen, "stoppedAfterMenu": cameLate, "reason": Self.lostShortcut(cameLate: cameLate)]
+                return outcome
+            }
+            arrivedElsewhere = true
+            let latency = (ProcessInfo.processInfo.systemUptime - began) * 1000
+            let promptGone = await OverlayStage.wait(1) { self.stage.promptPanel == nil }
+            // Time for anything that would resume by itself, and for a second press.
+            try? await Task.sleep(for: .milliseconds(300))
+            let isStopped = await stage.host.snapshot().isStopped
+            var outcome = Outcome(metrics: ["stopped": 1, "promptLeft": 0, "stopMs": latency])
+            if !promptGone { outcome.failed["promptLeft"] = 1 }
+            if !isStopped { outcome.failed["stopped"] = 0 }
+            if let gap {
+                let heard = await stage.stopCount() - before
+                (outcome.metrics["pressesHeard"], outcome.metrics["gapMs"]) = (Double(heard), gap)
+                outcome.notMeasured["pressesHeard"] = Self.twoPresses(heard: heard, gap: gap)
+            }
+            return outcome
+        }
+        await leave(situation)
+    }
+
+    private func prepare(_ situation: StopSituation) async -> Bool {
+        if situation.needsPrompt { return await readyPrompt() != nil }
+        await dropQuestion()
+        switch situation {
+        case .ownMenu: return await stage.openMenu()
+        case .otherMenu:
+            let mark = session.mark
+            guard await session.request(["cmd": "attach", "win": "A", "what": "menu"])?.bool("ok") == true else { return false }
+            return await session.waitFor(from: mark, timeout: 1) { $0.kind == "attached" && $0.string("what") == "menu" } != nil
+        case .otherApp, .prompt, .draggedPrompt, .twice: return true
+        }
+    }
+
+    private func leave(_ situation: StopSituation) async {
+        switch situation {
+        case .ownMenu: if stage.menuIsOpen { _ = await stage.closeMenu() }
+        case .otherMenu: _ = await session.request(["cmd": "detach"])
+        case .draggedPrompt:
+            poster.finish(ownerReleased: false)
+            poster.restorePointer()
+        case .otherApp, .prompt, .twice: break
+        }
+    }
+
+    /// Holds the prompt at a corner, where no button is, and moves the pointer. The button of the mouse stays down.
+    private func dragPrompt() async -> Bool {
+        guard let panel = stage.promptPanel, let content = panel.contentView else { return false }
+        let start = panel.frame, corner = CGPoint(x: 8, y: start.height - 8)
+        if content.hitTest(content.superview?.convert(corner, from: nil) ?? corner) is NSButton { return false }
+        let point = OverlayPoster.flip(CGPoint(x: start.minX + corner.x, y: start.minY + corner.y))
+        guard poster.half(isDown: true, at: point, on: panel.windowNumber, .tagged, .hid) else { return false }
+        for _ in 0..<6 {
+            guard poster.drag(by: CGSize(width: -4, height: 4)) || poster.drag(by: CGSize(width: 4, height: 4)) else { return false }
+            await OverlayStage.delivered()
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        return await OverlayStage.wait(0.3) { panel.frame.origin != start.origin }
+    }
+
+    /// Why two presses do not count as heard, or nil.
+    static func twoPresses(heard: UInt64, gap: Double) -> String? {
+        if !(40...90).contains(gap) { return "the presses were not about 50 ms apart" }
+        return heard == 2 ? nil : "\(heard) of 2 presses were heard"
     }
 
     /// A stop that is not heard while the own menu is open. The menu shows the shortcut at that moment, so it is a

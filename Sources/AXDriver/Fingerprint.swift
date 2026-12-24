@@ -1,3 +1,4 @@
+import SeatCore
 import SystemKit
 
 /// What tells the person which item an element belongs to. A list may show another item in the same
@@ -154,7 +155,7 @@ final class TreeOutline {
     }
 
     /// All that the fingerprint of the target comes from, except the target itself.
-    func evidence(of target: Int) -> [Reading] {
+    func evidence(of target: Int, withTold: Bool) -> [Reading] {
         let scope = scope(of: target)
         func reading(_ part: Part, isOpen: Bool) -> Reading {
             Reading(
@@ -167,7 +168,48 @@ final class TreeOutline {
             return [reading(Part(index: parent, isInPane: true), isOpen: false)]
                 + others.map { reading(Part(index: $0, isInPane: false), isOpen: false) }
         }
-        return twins + parts(of: scope).filter { $0.index != target }.map { reading($0, isOpen: $0.isInPane && $0.isOnPath) }
+        let parts = parts(of: scope).filter { $0.index != target }
+        let counted = Set(parts.filter { !$0.isInPane }.map(\.index) + [target])
+        let told = (withTold ? telling(target) ?? [] : []).filter { !counted.contains($0) }.map { index in
+            Reading(element: nodes[index].element, texts: Self.texts(of: nodes[index].content), isInPane: false, children: nil)
+        }
+        return twins + told + parts.map { reading($0, isOpen: $0.isInPane && $0.isOnPath) }
+    }
+
+    // MARK: - What the person is told
+
+    /// The texts that tell a person which item the target belongs to. With `withTold`, `evidence` has all of them.
+    func surroundings(of target: Int) -> Surroundings {
+        telling(target).map { found in
+            Surroundings(found.flatMap { Self.texts(of: nodes[$0].content) }.filter { $0.kind != .control }.map(\.text))
+        } ?? .unknown
+    }
+
+    /// The nearest elements with a text: in the items of the target, and without an item in the closest
+    /// element around it that shows one. Of a window or a list only what is directly beside the target
+    /// counts then. Nil when something so near was not read.
+    private func telling(_ target: Int) -> [Int]? {
+        let scope = scope(of: target), path = scope.path
+        let counted = Set(parts(of: scope).map(\.index))
+        var found = isControl(target) ? [] : subtree(of: target).filter(tells)
+        for level in path.indices.dropLast().reversed() where found.count < Surroundings.maxTexts {
+            let siblings = children[path[level]], place = siblings.firstIndex(of: path[level + 1])!
+            let isCounted = scope.start.map { level >= $0 } ?? false
+            let isContainer = Self.containerRoles.contains(nodes[path[level]].content.role)
+            guard isCounted || found.isEmpty && (!isContainer || level == path.count - 2) else { break }
+            let near = siblings.indices.filter { $0 != place }.sorted { (abs($0 - place), $0) < (abs($1 - place), $1) }
+                .flatMap { subtree(of: siblings[$0]) } + (isContainer ? [] : [path[level]])
+            let candidates = near.filter { isCounted ? counted.contains($0) : !isContainer || children[$0].isEmpty }
+            guard tree.end != .time, candidates.allSatisfy({ index in
+                (nodes[index].isWhole || index == path[level]) && nodes[index].content.unread.isDisjoint(with: [.label, .value])
+            }) else { return nil }
+            found += candidates.filter(tells)
+        }
+        return Array(found.prefix(Surroundings.maxTexts))
+    }
+
+    private func tells(_ index: Int) -> Bool {
+        Self.texts(of: nodes[index].content).contains { $0.kind != .control && !$0.text.allSatisfy(\.isWhitespace) }
     }
 
     // MARK: - Effects

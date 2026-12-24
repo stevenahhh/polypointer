@@ -209,4 +209,70 @@ import Testing
         #expect(app.change { $0.setAttributes } == [caret == nil ? .value : .selectedText])
         #expect(app.pressed.isEmpty)
     }
+
+    // MARK: - Surroundings
+
+    private func surroundings(of label: String = "Delete") async throws -> [String]? {
+        try await harness.signals(harness.ref(label)).surroundings.texts
+    }
+
+    @Test func theTextsOfTheItemAreToldNearestFirst() async throws {
+        for (id, title) in [(Int32(10), "Order 1"), (30, "Order 2")] {
+            app.add(id, "AXRow")
+            app.add(id + 1, "AXStaticText", value: .text(title), to: id)
+            app.add(id + 2, "AXList", to: id)
+            app.add(id + 3, "AXGroup", to: id + 2)
+            app.add(id + 4, "AXTextField", value: .text("Apple \(id)"), to: id + 3)
+            app.addButton(id + 5, "Edit", to: id + 3)
+            app.addButton(id + 6, "Delete \(id)", to: id + 3)
+        }
+        #expect(try await surroundings(of: "Delete 10") == ["Apple 10", "Order 1"])
+        #expect(try await surroundings(of: "Delete 30") == ["Apple 30", "Order 2"])
+    }
+
+    /// No item: a pane that shows one name, and a window with the name beside the button.
+    @Test(arguments: [true, false], ["AXStaticText", "AXTextField"])
+    func withoutAnItemTheClosestTextIsTold(isInPane: Bool, role: String) async throws {
+        let parent = isInPane ? Int32(9) : FakeApp.root
+        if isInPane { app.add(9, "AXGroup") }
+        app.add(10, role, value: .text("Alice"), to: parent)
+        app.addButton(11, "Delete", to: parent)
+        #expect(try await surroundings() == ["Alice"])
+    }
+
+    @Test func aTextFarFromTheTargetIsNotTold() async throws {
+        app.add(9, "AXToolbar")
+        app.addButton(10, "Delete", to: 9)
+        app.add(11, "AXGroup")
+        app.add(12, "AXStaticText", value: .text("Inbox"), to: 11)
+        #expect(try await harness.signals(harness.ref("Delete")).surroundings == .none)
+    }
+
+    @Test func aSecureFieldTellsNothingAndWhatWasNotReadIsUnknown() async throws {
+        app.add(9, "AXGroup")
+        app.addSecureField(10, "secret", to: 9)
+        app.addButton(11, "Delete", to: 9)
+        #expect(try await harness.signals(harness.ref("Delete")).surroundings == .none)
+        #expect(app.change { $0.secretReads } == 0)
+        app.add(12, "AXStaticText", value: .text("Alice"), to: 9) { $0.attributes.unread = [.value] }
+        #expect(try await harness.signals(harness.ref("Delete")).surroundings == .unknown)
+    }
+
+    /// The pane shows another name after the person was asked, before the action or during its last look.
+    @Test(arguments: [true, false])
+    func anActionIsNotAboutAnotherNameThanTheOneThatWasTold(isLate: Bool) async throws {
+        app.add(9, "AXGroup")
+        app.add(10, "AXTextField", value: .text("Alice"), to: 9)
+        app.addButton(11, "Delete", to: 9)
+        let ref = try await harness.ref("Delete")
+        #expect(try await harness.signals(ref).surroundings.texts == ["Alice"])
+        let change: @Sendable () -> Void = { [app] in app.change { state in state.change(10) { $0.value = .text("Bob") } } }
+        if isLate { harness.validity.during(1, change) } else { change() }
+        #expect(try await harness.perform(.click(.element(ref))).error == .notDispatched(.staleElement))
+        #expect(app.pressed.isEmpty)
+        // Asked again, the person sees the other name.
+        #expect(try await harness.signals(ref).surroundings.texts == ["Bob"])
+        #expect(try await harness.perform(.click(.element(ref))).error == nil)
+        #expect(app.pressed == [11])
+    }
 }

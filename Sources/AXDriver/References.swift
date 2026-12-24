@@ -9,6 +9,8 @@ struct Referenced: Sendable {
     let path: [AXElement]
     let content: NodeContent
     let fingerprint: Fingerprint
+    /// What the classifier was last told about the item, and so what an approval is for.
+    let told: Surroundings?
 
     var window: AXElement { path[0] }
     var element: AXElement { path[path.count - 1] }
@@ -29,6 +31,7 @@ final class References: Sendable {
     private struct State {
         var windows: [(window: WindowRef, observed: Observed)] = []
         var issued: UInt64 = 0
+        var told: [String: Surroundings] = [:]
     }
 
     private let state = Mutex(State())
@@ -71,16 +74,23 @@ final class References: Sendable {
             state.windows.removeAll { $0.window == window }
             state.windows.append((window, Observed(tree: tree, tokens: tokens, indices: indices)))
             if state.windows.count > Self.keptWindows { state.windows.removeFirst() }
+            state.told = state.told.filter { told in state.windows.contains { $0.observed.indices[told.key] != nil } }
             return zip(tokens, fingerprints).map { Issued(ref: ElementRef(token: $0), isDistinct: $1.certainty != .indistinct) }
         }
     }
 
     func find(_ reference: ElementRef, in window: WindowRef) -> Referenced? {
-        let observed = state.withLock { $0.windows.first { $0.window == window }?.observed }
+        let (observed, told) = state.withLock { state in
+            (state.windows.first { $0.window == window }?.observed, state.told[reference.token])
+        }
         guard let observed, let index = observed.indices[reference.token] else { return nil }
         return Referenced(
             path: observed.tree.path(to: index), content: observed.tree.nodes[index].content,
-            fingerprint: TreeOutline(observed.tree).fingerprint(of: index))
+            fingerprint: TreeOutline(observed.tree).fingerprint(of: index), told: told)
+    }
+
+    func tell(_ surroundings: Surroundings, about reference: ElementRef) {
+        state.withLock { $0.told[reference.token] = surroundings }
     }
 
     /// Nil when the latest observation did not show the element.

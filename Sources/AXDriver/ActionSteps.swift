@@ -46,7 +46,7 @@ extension AccessibilityDriver {
         switch operation {
         case .click:
             let tree = try readTree(target.window)
-            let evidence = try checkFingerprint(target, in: tree)
+            let evidence = try checkItem(target, in: tree)
             let content = try calls.describe(target.element).content
             guard !MenuReference.opensMenu(content) else { throw Problem.unsupported }
             let (act, element) = try clickAct(target, content)
@@ -68,7 +68,7 @@ extension AccessibilityDriver {
             }
 
         case .insert(let text):
-            let evidence = try checkFingerprint(target, in: readTree(target.window))
+            let evidence = try checkItem(target, in: readTree(target.window))
             let content = try calls.describe(target.element).content
             let insertion = try insertion(of: text, into: target.element, content: content)
             let act = insertion.atCaret ? Act.set(.selectedText, .text(text)) : .set(.value, .text(insertion.expected))

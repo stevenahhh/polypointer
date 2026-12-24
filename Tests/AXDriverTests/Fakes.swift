@@ -203,6 +203,7 @@ final class FakeApp: AccessibilityCalls, WindowLocating {
         var focused: Int32? = FakeApp.root
         var main: Int32? = FakeApp.root
         var windows = [FakeApp.root, FakeApp.humanWindow]
+        var modal: Set<Int32> = []
         var focusedElement: Int32?
         /// The element at every point, and the last point asked for.
         var hit: Int32?
@@ -431,6 +432,8 @@ final class FakeApp: AccessibilityCalls, WindowLocating {
             return state.hit
         }.map(Self.element)
     }
+    func isModal(_ window: AXElement) throws(AXCallFailure) -> Bool { change { $0.modal.contains(Self.id(window)) } }
+
     func isFrontmost(pid: Int32) throws(AXCallFailure) -> Bool {
         guard !change({ $0.hasQuit }) else { throw .invalidElement }
         return change { $0.isFrontmost }
@@ -558,11 +561,11 @@ struct Harness: Sendable {
 
     struct Missing: Error { let name: String, count: Int }
 
-    func start(_ intent: Intent, plan: HumanGuard.Plan = .verifyOnly) -> Task<Result<Delivery, ActionError>, Never> {
+    func start(_ intent: Intent, plan: HumanGuard.Plan = .verifyOnly, mustBeUnchanged: Bool = false) -> Task<Result<Delivery, ActionError>, Never> {
         Task.detached { [self] in
             let permit = ActionPermit(
                 seat: Self.seat, window: FakeApp.leased, guardPlan: plan, epoch: 1, deadline: clock.now + Self.timeout,
-                textsMustBeUnchanged: false, validity: validity)
+                textsMustBeUnchanged: mustBeUnchanged, validity: validity)
             do throws(ActionError) {
                 return .success(try await driver.perform(intent, permit: permit))
             } catch {
@@ -571,8 +574,10 @@ struct Harness: Sendable {
         }
     }
 
-    func perform(_ intent: Intent, plan: HumanGuard.Plan = .verifyOnly) async throws -> Result<Delivery, ActionError> {
-        try await end(start(intent, plan: plan))
+    func perform(
+        _ intent: Intent, plan: HumanGuard.Plan = .verifyOnly, mustBeUnchanged: Bool = false
+    ) async throws -> Result<Delivery, ActionError> {
+        try await end(start(intent, plan: plan, mustBeUnchanged: mustBeUnchanged))
     }
 
     func end(_ task: Task<Result<Delivery, ActionError>, Never>) async throws -> Result<Delivery, ActionError> {

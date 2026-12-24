@@ -182,7 +182,8 @@ final class TreeOutline {
     }
 
     /// All that the fingerprint of the target comes from, except the target itself.
-    func evidence(of target: Int, withTold: Bool) -> [Reading] {
+    /// With `section`, also all that `section(of:isOutsideOfWeb:)` comes from.
+    func evidence(of target: Int, withTold: Bool, section isOutsideOfWeb: Bool? = nil) -> [Reading] {
         let scope = scope(of: target)
         func reading(_ part: Part) -> Reading {
             Reading(
@@ -194,12 +195,46 @@ final class TreeOutline {
             let others = twins.places.filter { $0 != twins.place }.flatMap { subtree(of: children[parent][$0]) }
             return [reading(Part(index: parent, isInPane: true))] + others.map { reading(Part(index: $0, isInPane: false)) }
         }
-        let parts = parts(of: scope).filter { $0.index != target }
-        let counted = Set(parts.filter { !$0.isInPane }.map(\.index) + [target])
+        // The parts of an item are read anyway.
+        let section = scope.whole == nil ? isOutsideOfWeb.map { sectionParts(of: scope, isOutsideOfWeb: $0) } ?? [] : []
+        let inSection = Set(section.map(\.index))
+        let parts = parts(of: scope).filter { $0.index != target && !inSection.contains($0.index) }
+        let counted = inSection.union(parts.filter { !$0.isInPane }.map(\.index) + [target])
         let told = (withTold ? telling(target) ?? [] : []).filter { !counted.contains($0) }.map { index in
             Reading(element: nodes[index].element, texts: ownTexts[index], isInPane: false, children: nil)
         }
-        return twins + told + parts.map(reading)
+        return twins + told + (section.filter { $0.index != target } + parts).map(reading)
+    }
+
+    // MARK: - What must stay the same after an approval
+
+    /// All texts and field values that the action can be about, without those of buttons, those that change by
+    /// themselves and the value of the target: of the item, or without one of the sheet, the popover or the part of a
+    /// split view around the target, of the web page, or else of the whole window, lists included. A page can claim
+    /// any role, so nothing smaller than the page counts there. Nil when not all of it was read. The value of
+    /// a secure field is never read, so nobody notices when it changes.
+    func section(of target: Int, isOutsideOfWeb: Bool) -> [String]? {
+        let parts = sectionParts(of: scope(of: target), isOutsideOfWeb: isOutsideOfWeb)
+        guard tree.end != .time, !parts.contains(where: { isUnread($0, target: target) }) else { return nil }
+        return parts.flatMap { texts(of: $0, target: target) }.filter { $0.kind != .control }.map(\.text)
+    }
+
+    private func sectionParts(of scope: Scope, isOutsideOfWeb: Bool) -> [Part] {
+        guard scope.whole == nil else { return parts(of: scope) }
+        let path = scope.path.dropLast()
+        func role(_ index: Int) -> String { nodes[index].content.role }
+        let around = isOutsideOfWeb ? path.last { index in
+            ["AXSheet", "AXPopover", "AXDrawer"].contains(role(index)) || nodes[index].parent.map { parent in
+                role(parent) == "AXSplitGroup" || children[parent].contains { role($0) == "AXSplitter" }
+            } ?? false
+        } : path.first { role($0) == "AXWebArea" }
+        var found: [Part] = [], open = [around ?? 0]
+        while let index = open.popLast() {
+            guard index == scope.path.last || !isControl[index] || isField[index] else { continue }
+            found.append(Part(index: index, isInPane: false))
+            if !isField[index] { open += children[index].reversed() }
+        }
+        return found
     }
 
     // MARK: - What the person is told
@@ -372,6 +407,13 @@ final class TreeOutline {
         return found
     }
 
+    private func isUnread(_ part: Part, target: Int) -> Bool {
+        let node = nodes[part.index]
+        let isValueLeftOut = isField[part.index] && (part.isInPane || part.index == target)
+        return node.content.unread.contains(.label) || node.content.unread.contains(.value) && !isValueLeftOut
+            || !node.isWhole && !(part.isInPane && part.isOnPath)
+    }
+
     /// The value of a field that is the target does not count, because typing changes it.
     private func texts(of part: Part, target: Int) -> [Fingerprint.Text] {
         part.isInPane || part.index == target ? ownTexts[part.index].filter { $0.kind != .field } : ownTexts[part.index]
@@ -400,13 +442,7 @@ final class TreeOutline {
         of scope: Scope, _ parts: [Part], _ found: [Fingerprint.Text], _ twins: [Fingerprint.Twins]
     ) -> Fingerprint.Certainty {
         let target = scope.path.last!
-        let isUnread = parts.contains { part in
-            let node = nodes[part.index]
-            let isValueLeftOut = isField[part.index] && (part.isInPane || part.index == target)
-            return node.content.unread.contains(.label) || node.content.unread.contains(.value) && !isValueLeftOut
-                || !node.isWhole && !(part.isInPane && part.isOnPath)
-        }
-        guard tree.end != .time, !isUnread else { return .unread }
+        guard tree.end != .time, !parts.contains(where: { isUnread($0, target: target) }) else { return .unread }
         // Observing again would not read a secure field either.
         if parts.contains(where: { !$0.isInPane && $0.index != target && nodes[$0.index].content.isSecure }) { return .indistinct }
         if isToldOnlyByPassingTexts(scope, twins) { return .indistinct }

@@ -218,7 +218,7 @@ import Testing
         struct CoveredReader: WindowReader {
             let isCovered: Shared<Bool>
             func reads(_ window: WindowRef) -> Bool { true }
-            func elements(of window: WindowRef) async throws(PerceptionError) -> [ObservedElement] { [] }
+            func elements(of window: WindowRef) async throws(PerceptionError) -> (all: [ObservedElement], blockedBy: WindowBlocker?) { ([], nil) }
             func waitFor(_ condition: Condition, in window: WindowRef) async throws(PerceptionError) -> Observation { Observation("holds") }
             func facts(about target: Target?, in window: WindowRef) async -> TargetAnswer {
                 isCovered.value ? .obstructed : await HarmlessReader().facts(about: target, in: window)

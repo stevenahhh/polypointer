@@ -11,14 +11,16 @@ struct AccessibilityReader: WindowReader {
 
     func reads(_ window: WindowRef) -> Bool { true }
 
-    func elements(of window: WindowRef) async throws(PerceptionError) -> [ObservedElement] {
+    func elements(of window: WindowRef) async throws(PerceptionError) -> (all: [ObservedElement], blockedBy: WindowBlocker?) {
         do throws(AXPerceptionError) {
-            return try await driver.observe(window).elements.map { element in
+            let content = try await driver.observe(window)
+            let elements = content.elements.map { element in
                 ObservedElement(
                     ref: element.ref, role: element.role, label: element.label, value: element.value,
                     frame: element.frame.map(WindowFrame.init)
                 )
             }
+            return (elements, content.blockedBy)
         } catch {
             throw PerceptionError(error)
         }

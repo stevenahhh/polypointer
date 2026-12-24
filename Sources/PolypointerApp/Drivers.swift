@@ -30,7 +30,8 @@ struct Drivers: Sendable {
 /// What the app needs from a driver besides acting.
 protocol WindowReader: Sendable {
     func reads(_ window: WindowRef) -> Bool
-    func elements(of window: WindowRef) async throws(PerceptionError) -> [ObservedElement]
+    /// With what keeps the window from being used, as far as that is known.
+    func elements(of window: WindowRef) async throws(PerceptionError) -> (all: [ObservedElement], blockedBy: WindowBlocker?)
     func waitFor(_ condition: Condition, in window: WindowRef) async throws(PerceptionError) -> Observation
     /// The focused element when `target` is nil.
     func facts(about target: Target?, in window: WindowRef) async -> TargetAnswer

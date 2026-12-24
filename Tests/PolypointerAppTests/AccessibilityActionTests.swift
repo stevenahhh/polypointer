@@ -60,7 +60,7 @@ import Testing
             Issue.record("another prompt was shown")
             return
         }
-        #expect(request.label == "Delete" && request.surroundings == Surroundings(["Photos"]))
+        #expect(request.label == "Delete" && request.surroundings.texts == ["Photos"])
         if changes { window.change(61) { $0.value = .text("Taxes") } }
         _ = try await app.answer(.approve)
         let receipt = try await answer

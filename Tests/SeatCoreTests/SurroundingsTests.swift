@@ -68,6 +68,15 @@ import Testing
         #expect(!Surroundings.changesByItself(text))
     }
 
+    @Test func aTextThatIsNotShownCountsToo() {
+        let shown = Surroundings(["Draft"])
+        #expect(shown.including(["Alice"]).texts == ["Draft"])
+        #expect(shown.including(["Alice"]) == shown.including(["Alice"]))
+        #expect(shown.including(["Alice"]) != shown.including(["Bob"]))
+        #expect(Surroundings.none.including(["Alice"]) != Surroundings.none.including(["Bob"]))
+        #expect(Surroundings.unknown.including(["Alice"]) == .unknown)
+    }
+
     @Test func textsAreNotInDescriptions() {
         let surroundings = Surroundings(["Alice"])
         var dumped = ""

@@ -253,6 +253,18 @@ private extension RiskControl {
         #expect(backend.performCount == 1)
     }
 
+    /// Drivers give both names of a default button like this when they differ.
+    @Test(arguments: [("Search", RiskLevel.safe), ("Delete account / Search", .risky)])
+    func returnIsRatedByWhatTheDefaultButtonShows(label: String, level: RiskLevel) async {
+        let field = RiskTarget(
+            identity: "e1", role: "textfield", roleOrigin: .native, clickHandlers: .none, takesInsertedText: false, label: "Name",
+            visibleText: "", surroundings: .none, inItem: .no, inDialogOrBar: .yes, isSecure: false, isDefaultButton: false, submitsForm: false,
+            form: .init(posts: false, asksPassword: false, asksPayment: false, defaultButtonLabel: label, opensAddress: true), alsoActs: []
+        )
+        let classifier = ElementRiskClassifier(resolver: FakeElements([nil: field]))
+        #expect(await classifier.classify(.pressKey(KeyPress(key: "return")), context: context).level == level)
+    }
+
     /// The driver did not reach every text in the button, so one of them can say something else than its name.
     @Test(arguments: [("Search", "", RiskLevel.safe), ("Search", nil, .risky), ("Cancel", "", .safe), ("Cancel", nil, .risky)] as [(String, String?, RiskLevel)])
     func aTextThatWasNotReadMakesNoNameHarmless(label: String, shown: String?, level: RiskLevel) async {

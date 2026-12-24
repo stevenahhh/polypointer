@@ -16,7 +16,7 @@ import Testing
     }
 
     private static func ref(_ label: String, _ reader: AccessibilityReader) async throws -> Target {
-        .element(try #require(try await reader.elements(of: Desk.first).first { $0.label == label }).ref)
+        .element(try #require(try await reader.elements(of: Desk.first).all.first { $0.label == label }).ref)
     }
 
     private static func facts(_ label: String, in app: FakeAccessibleApp) async throws -> TargetFacts {
@@ -66,6 +66,14 @@ import Testing
         #expect(try await Self.level(click, "Save", in: app) > .safe)
     }
 
+    @Test func aSheetOverTheWindowIsNamed() async throws {
+        let app = Self.app()
+        app.add(90, .init(role: "AXSheet"))
+        let (reader, desk) = try Self.reader(app)
+        defer { withExtendedLifetime(desk) {} }
+        #expect(try await reader.elements(of: Desk.first).blockedBy == .sheet)
+    }
+
     @Test func everythingTheDriverSaysArrives() async throws {
         let plain = try await Self.facts("Search", in: Self.app())
         #expect(plain.role == "AXButton" && plain.label == "Search" && !plain.identity.isEmpty)
@@ -80,7 +88,7 @@ import Testing
         app.change(20) { $0.role = "AXRow" }
         app.add(22, .init(role: "AXStaticText", value: .text("Invoice")), to: 20)
         let row = try await Self.facts("Save", in: app)
-        #expect(row.inItem == true && row.surroundings == Surroundings(["Invoice"]))
+        #expect(row.inItem == true && row.surroundings.texts == ["Invoice"])
         #expect(try await Self.facts("Search", in: app).isDefaultButton == true)
         #expect(RiskTarget(row).form?.defaultButtonLabel == "Search")
     }
@@ -140,7 +148,7 @@ import Testing
             app.addButton(row + 1, "Delete", to: row)
         }
         let (reader, desk) = try Self.reader(app)
-        let refs = try await reader.elements(of: Desk.first).filter { $0.label == "Delete" }.map(\.ref)
+        let refs = try await reader.elements(of: Desk.first).all.filter { $0.label == "Delete" }.map(\.ref)
         #expect(refs.count == 2)
         for ref in refs {
             guard case .indistinct = await reader.facts(about: .element(ref), in: Desk.first) else {

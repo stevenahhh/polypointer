@@ -229,6 +229,7 @@ actor SeatSession {
         } else {
             fields["elements_missing"] = .string(ToolProblem.noElements.code)
         }
+        if let blocker = seen.blockedBy { fields["blocked_by"] = .string(blocker.rawValue) }
         if let image = seen.image { fields["image_pixels_per_point"] = .double(image.scale) }
         return Outcome(fields: fields, image: seen.image)
     }

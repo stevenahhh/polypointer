@@ -72,31 +72,22 @@ struct ReadingTests {
         await #expect(throws: PageReadError.notReadable) { try await harness.observe() }
     }
 
-    @Test func clickHandlersAreFoundOrUnknown() async throws {
+    @Test func whatTheReaderDoesNotSayIsUnknown() async throws {
         let harness = try await Harness()
         func signals() async throws -> ElementSignals {
             let ref = try #require(try await harness.observe().elements.first?.ref)
             let found = try await within { [driver = harness.driver] in await driver.signals(for: .element(ref), in: Fixture.window) }
             return try #require(found)
         }
-        #expect(try await signals().clickHandlers == .none)
-        #expect(try await signals().roleOrigin == .native)
-        let click: JSONValue = ["listeners": [["type": "click"]]]
-        let cases: [(JSONValue, FakeBrowser.Reaction, ElementSignals.ClickHandlers)] = [
-            ("node-0", .result(click), .onElement), ("node-0", .result(["listeners": [["type": "focus"]]]), .onElement),
-            ("node-0", .result(["listeners": [["type": "keydown"]]]), .none), ("node-1", .result(click), .onAncestor), ("window", .result(click), .onAncestor),
-            ("node-1", .result([:]), .unknown),
-            ("node-0", .error(-32601, "'DOMDebugger.getEventListeners' wasn't found"), .unknown),
-        ]
-        for (node, reaction, expected) in cases {
-            harness.browser.on { $0.method == "DOMDebugger.getEventListeners" && $0.params["objectId"] == node ? reaction : nil }
-            #expect(try await signals().clickHandlers == expected, "\(node)")
-        }
+        let plain = try await signals()
+        #expect(plain.roleOrigin == .native && plain.unproven == nil && plain.visibleText == "card")
         harness.browser.onRead { name, _ in name == "signals" ? .result(["token": "t", "role": "textfield"]) : nil }
         let unread = try await signals()
-        #expect(unread.roleOrigin == .unknown && unread.visibleText == nil)
-        harness.browser.onRead { name, _ in name == "signals" ? .result(["token": "t", "role": "button", "text": ""]) : nil }
-        #expect(try await signals().visibleText == "")
+        #expect(unread.roleOrigin == .unknown && unread.visibleText == nil && unread.unproven == .otherParts)
+        #expect(unread.inDialogOrBar == .unknown && unread.inItem == .unknown)
+        harness.browser.onRead { name, _ in name == "signals" ? .result(["token": "t", "role": "button", "text": "", "unproven": "notReadable"]) : nil }
+        let icon = try await signals()
+        #expect(icon.visibleText == "" && icon.unproven == .notReadable)
     }
 
     @Test func aNewReaderLearnsWhichFieldsWerePasswords() async throws {

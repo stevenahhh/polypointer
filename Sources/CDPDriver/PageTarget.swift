@@ -35,7 +35,9 @@ extension PageAction {
         }
         if case .offscreen = pointing { return nil }
         let aim = try met(pointing)
-        if let known = judged[target], known.identity != aim.judged { throw refused(.staleElement) }
+        if let known = judged[target], known.identity != aim.judged || (use == .press && known.hasClosedRoot != aim.hasClosedRoot) {
+            throw refused(.staleElement)
+        }
         return aim
     }
 
@@ -46,24 +48,24 @@ extension PageAction {
         case .unknown: throw refused(.staleElement)
         case .other(let others):
             guard gesture.hasPosted else { throw refused(.staleElement) }
-            let tokens = others.compactMap { $0["token"]?.string }.joined(separator: " and ")
+            let token = others.first?["token"]?.string ?? "unknown"
             throw .dispatchedUnverified(Observation(
-                "the pointer moved there, but a press would now reach something else, \(tokens), so nothing was pressed"
+                "the pointer moved there, but a press would now reach something else, \(token), so nothing was pressed"
             ))
         }
     }
 
     /// The focused element, which must be the one a classifier judged, if any did.
     func focused(_ document: PageDocument, _ permit: borrowing ActionPermit) async throws(ActionError) -> String? {
-        let focus: (token: String?, isKnown: Bool)
         do {
-            focus = try await page.focus(in: document, until: limit(permit))
+            let focus = try await page.focus(in: document, until: limit(permit))
+            guard let known = judged[Target?.none], known.identity != focus.token || known.hasClosedRoot != focus.hasClosedRoot else {
+                return focus.token
+            }
         } catch {
             throw failure(error)
         }
-        guard focus.isKnown else { throw refused(.staleElement) }
-        if let known = judged[Target?.none], known.identity != focus.token { throw refused(.staleElement) }
-        return focus.token
+        throw refused(.staleElement)
     }
 
     func layout(_ document: PageDocument, _ permit: borrowing ActionPermit) async throws(ActionError) -> PageLayout? {
@@ -93,7 +95,9 @@ extension PageAction {
         try await checkBinding(document, permit)
         let pointing: Pointing
         do {
-            pointing = try await page.confirm(aim, for: use, driver.host.verdicts, in: document, until: limit(permit))
+            pointing = try await page.confirm(
+                aim, for: use, judged: known(aim.judged)?.identity, driver.host.verdicts, in: document, until: limit(permit)
+            )
         } catch {
             throw failure(error)
         }
@@ -106,14 +110,15 @@ extension PageAction {
     func checkSurroundings(
         of token: String?, isTyping: Bool, _ document: PageDocument, _ permit: borrowing ActionPermit
     ) async throws(ActionError) {
-        guard let token, judged.values.contains(where: { $0.identity == token }) else { return }
+        guard let token, known(token) != nil else { return }
         try compare(Around(try await read("around", [.string(token)], document, permit)), of: token, isTyping: isTyping)
     }
 
+    func known(_ token: String?) -> BrowserDriver.Judged? { judged.values.first { $0.identity == token } }
+
     /// An approval was given for a target among these texts and for nothing else.
-    private func compare(_ around: Around?, of token: String, isTyping: Bool) throws(ActionError) {
-        guard let known = judged.values.first(where: { $0.identity == token }), around?.stillFits(known.around, isTyping: isTyping) != true
-        else { return }
+    func compare(_ around: Around?, of token: String?, isTyping: Bool) throws(ActionError) {
+        guard let known = known(token), around?.stillFits(known.around, isTyping: isTyping) != true else { return }
         // Nothing in the core says this before the first event; a missing element looks the same there.
         throw gesture.hasPosted ? .dispatchedUnverified(BrowserDriver.surroundingsChanged) : .notDispatched(.staleElement)
     }

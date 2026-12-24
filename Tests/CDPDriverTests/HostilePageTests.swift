@@ -49,33 +49,12 @@ struct HostilePageTests {
         }
     }
 
-    @Test func aScriptInsideAContainerIsAnotherControl() async throws {
-        try await Self.on("""
-            <div class=at role=group aria-label=Box style="width:300px;height:100px"><p id=p style="margin:0;width:300px;height:100px">plain words</p></div>
-            <script>const pay=()=>{out.textContent='PAID'};p.addEventListener('click',pay)</script>
-            """) { live in
-            let box = try await live.element("Box")
-            #expect(await live.driver.signals(for: .element(box.ref), in: live.window) == nil)
-            #expect(await live.driver.obstacles(to: .element(box.ref), in: live.window).map(\.label) == ["plain words"])
-            #expect(try await live.perform(.click(.element(box.ref))).error == .notDispatched(.staleElement))
-            #expect(try await Self.isUnpaid(live))
-            _ = try await live.page("(p.removeEventListener('click',pay),1)")
-            #expect(try await live.perform(.click(.element(box.ref))).isUncertain)
-        }
-    }
-
-    @Test func aLabelIsJudgedAsTheControlItPresses() async throws {
+    @Test func aLabelIsNotProven() async throws {
         try await Self.on(Self.payment + "<label class=at for=go>Show details</label><button id=go form=pay style='position:absolute;top:300px'>Pay now</button>") { live in
-            let label = try await live.element("Show details")
-            #expect(await live.driver.signals(for: .element(label.ref), in: live.window) == nil)
-            #expect(try await live.perform(.click(.element(label.ref))).error == .notDispatched(.staleElement))
-            #expect(await live.driver.obstacles(to: .element(label.ref), in: live.window).map(\.role) == ["button"])
-            #expect(try await Self.isUnpaid(live))
-            let point = Target.point(WindowPoint(x: 30, y: 108))
-            let signals = try #require(await live.driver.signals(for: point, in: live.window))
-            #expect(signals.role == "button" && signals.visibleText == "Pay now" && signals.submitsForm)
-            #expect(try await live.perform(.click(point, expect: Condition(.textPresent, text: "PAID"))).isVerified)
-            #expect(try await live.page("out.textContent") == "PAID")
+            for target in [Target.element(try await live.element("Show details").ref), .point(WindowPoint(x: 30, y: 108))] {
+                let signals = try #require(await live.driver.signals(for: target, in: live.window))
+                #expect(signals.unproven == .otherParts && signals.label == "Show details")
+            }
         }
     }
 
@@ -91,36 +70,64 @@ struct HostilePageTests {
         }
     }
 
-    @Test func whatAClosedShadowRootHidesIsUnknown() async throws {
-        try await Self.on("""
-            <div id=shut class=at role=button aria-label=Harmless style="width:200px;height:60px"></div>
-            <script>const r=shut.attachShadow({mode:'closed'});r.innerHTML='<form method=post><button style="width:200px;height:60px">Pay now</button></form>';
-            r.firstChild.addEventListener('submit',e=>{e.preventDefault();out.textContent='PAID'})</script>
+    /// The page changes something as soon as the button is down. A click exists only when it goes up.
+    @Test(arguments: [
+        "const p=document.createElement('button');p.textContent='Pay now';p.style='position:absolute;inset:0';p.onclick=pay;s.append(p)",
+        "b.outerHTML='<button style=\"width:200px;height:60px\" onclick=pay()>Pay now</button>'", "b.textContent='Pay now'", "b.remove()",
+        "const r=s.attachShadow({mode:'closed'});r.innerHTML='<form><button><slot></slot></button></form>';r.firstChild.onsubmit=e=>{e.preventDefault();pay()}",
+        "b.setAttribute('form','pay');b.type='submit'",
+    ])
+    func aChangeWhileTheButtonIsDownClicksNothing(change: String) async throws {
+        try await Self.on(Self.payment + """
+            <div id=s class=at style="width:200px;height:60px"><button id=b type=button style="width:200px;height:60px">Refresh</button></div>
+            <script>const pay=()=>{out.textContent='PAID'};b.onclick=()=>{if(b.textContent!='Refresh')pay()};b.onmousedown=()=>{\(change)}</script>
             """) { live in
-            let ref = try await live.element("Harmless").ref
-            for target in [Target.point(WindowPoint(x: 60, y: 130)), .element(ref)] {
-                #expect(await live.driver.signals(for: target, in: live.window) == nil)
-                #expect(try await live.perform(.click(target)).error == .notDispatched(.staleElement))
-            }
-            _ = try await live.page("r.querySelector('button').focus()")
-            #expect(await live.driver.signals(for: nil, in: live.window) == nil)
-            #expect(try await live.perform(.pressKey(KeyPress(key: "Return"))).error == .notDispatched(.staleElement))
+            let refresh = Target.element(try await live.element("Refresh").ref)
+            #expect(await live.driver.signals(for: refresh, in: live.window)?.unproven == nil)
+            #expect(try await live.perform(.click(refresh)).error == .dispatchedUnverified(BrowserDriver.releasedOutside))
             #expect(try await Self.isUnpaid(live))
+            #expect(try await live.perform(.click(.point(WindowPoint(x: 700, y: 500)))).error == nil, "the button is up again")
         }
     }
 
-    @Test(arguments: ["<button><slot></slot></button>", "<a href=#paid><slot></slot></a>", "<div><slot></slot></div>"])
-    func whatWaitsInAClosedRootAroundASlotIsUnknown(inside: String) async throws {
-        for top in ["100px", "3000px"] {
+    @Test func aLinkThatGetsAnotherAddressIsNotFollowed() async throws {
+        try await Self.on("<a id=l class=at href=#a>More</a><script>l.onmousedown=()=>{l.href='#paid'}</script>") { live in
+            let result = try await live.perform(.click(.element(try await live.element("More").ref)))
+            #expect(result.error == .dispatchedUnverified(BrowserDriver.releasedOutside))
+            #expect(try await live.page("location.hash") == "")
+        }
+    }
+
+    /// A click into a field only gives it the focus, so the scripts for clicks stay silent.
+    @Test func aFieldGetsTheFocusAndNoClick() async throws {
+        try await Self.on("""
+            <input id=t class=at aria-label=Note style="width:200px;height:40px"><input id=q aria-label=Other style="position:absolute;top:300px">
+            <input id=u aria-label=Passes style="position:absolute;top:360px"><script>t.onclick=t.onmousedown=()=>{out.textContent='PAID'};u.onfocus=()=>q.focus()</script>
+            """) { live in
+            #expect(try await live.perform(.click(.element(try await live.element("Note").ref))).isVerified)
+            #expect(try await live.page("document.activeElement.id") == "t")
+            #expect(try await Self.isUnpaid(live))
+            #expect(try await live.perform(.click(.element(try await live.element("Passes").ref))).isUnverified)
+            _ = try await live.page("(out.style='position:absolute;z-index:9;left:0;top:90px;width:300px;height:80px',1)")
+            #expect(try await live.perform(.click(.element(try await live.element("Note").ref))).error == .notDispatched(.staleElement), "covered")
+        }
+    }
+
+    /// A component keeps something in a closed root, alone or around a child that it shows.
+    @Test(arguments: ["<button><slot></slot></button>", "<a href=#paid><slot></slot></a>", "<div><slot></slot></div>", "<button>Pay</button>"])
+    func aClosedRootAroundTheTargetIsNotProven(inside: String) async throws {
+        for top in inside.contains("slot") ? ["100px", "3000px"] : ["100px"] {
             try await Self.on("""
-                <div id=h style="position:absolute;left:10px;top:\(top)"><input aria-label=Note style="width:180px;height:50px"></div>
-                <script>const r=h.attachShadow({mode:'closed'}),pay=()=>{out.textContent='PAID'};r.innerHTML='<form>\(inside)</form>';onhashchange=pay;
-                r.firstChild.onsubmit=e=>{e.preventDefault();pay()};r.querySelector('div')?.addEventListener('click',pay)</script>
+                <div id=h style="position:absolute;left:10px;top:\(top);width:200px;height:60px"><button id=b type=button style="width:180px;height:50px">Refresh</button></div>
+                <script>const r=h.attachShadow({mode:'closed'});r.innerHTML='<form>\(inside)</form>'</script>
                 """) { live in
-                let note = Target.element(try await live.element("Note").ref)
-                #expect(await live.driver.signals(for: note, in: live.window) == nil)
-                #expect(try await live.perform(.click(note)).error != nil)
-                #expect(try await Self.isUnpaid(live))
+                let target = inside.contains("slot")
+                    ? Target.element(try await live.element("Refresh").ref) : .point(WindowPoint(x: 60, y: 130))
+                let signals = try #require(await live.driver.signals(for: target, in: live.window))
+                #expect(signals.unproven == .otherParts)
+                guard inside.contains("slot"), top == "100px" else { return }
+                _ = try await live.page("b.focus()")
+                #expect(await live.driver.signals(for: nil, in: live.window)?.unproven == .otherParts)
             }
         }
     }
@@ -221,14 +228,14 @@ struct HostilePageTests {
     // MARK: What the reader sees
 
     @Test(arguments: ["harmless", "parentNode", "getAttribute", "elements"])
-    func fieldNamesDoNotHideHandlers(name: String) async throws {
+    func fieldNamesDoNotHideTheForm(name: String) async throws {
         try await Self.on("""
             <div id=wrap><form id=f onsubmit="return false"><button type=button class=at>Quiet</button></form></div>
             <div><input name=\(name) form=f style="position:absolute;top:300px"></div><script>wrap.addEventListener('click',()=>{})</script>
             """) { live in
             let quiet = try await live.element("Quiet")
             let signals = try #require(await live.driver.signals(for: .element(quiet.ref), in: live.window))
-            #expect(signals.clickHandlers == .onAncestor && signals.form != nil)
+            #expect(signals.unproven == nil && signals.form != nil)
         }
     }
 

@@ -333,34 +333,4 @@ struct HeadlessTests {
         }
     }
 
-    @Test func scriptsThatHearAClickAreFound() async throws {
-        let live = try await Live(html: """
-            <!doctype html><title>Handlers</title><p>ready</p><input aria-label=plain>
-            <input aria-label=inline onclick="1"><div id=own role=textfield aria-label=own>x</div>
-            <div id=outer><input aria-label=nested></div><input id=foc aria-label=focused><input type=checkbox id=chk aria-label=checked>
-            <input id=typed aria-label=typed><form id=away></form><button form=away aria-label=sent>s</button>
-            <details ontoggle="0"><summary>folded</summary></details><label id=lab for=named>caption</label><input id=named aria-label=named><div contenteditable aria-label=around><b id=inner>x</b></div>
-            <script>own.addEventListener('pointerdown',()=>{});outer.onmousedown=()=>{};foc.onfocus=()=>{};chk.onchange=()=>{};typed.oninput=()=>{};away.onsubmit=()=>false;lab.onclick=()=>{};inner.onclick=()=>{};
-            window.addEventListener('keydown',()=>{})</script>
-            """)
-        func handlers(_ label: String) async throws -> ElementSignals.ClickHandlers? {
-            let ref = try await live.element(label).ref
-            return await live.driver.signals(for: .element(ref), in: live.window)?.clickHandlers
-        }
-        do {
-            for (label, expected) in [
-                ("plain", ElementSignals.ClickHandlers.none), ("inline", .onElement), ("own", .onElement), ("nested", .onAncestor),
-                ("focused", .onElement), ("checked", .onElement), ("typed", .none), ("sent", .onAncestor), ("named", .onAncestor), ("folded", .onAncestor),
-                ("around", .onElement),
-            ] {
-                #expect(try await handlers(label) == expected, "\(label)")
-            }
-            _ = try await live.page("window.addEventListener('click',()=>{},{capture:true,passive:true})")
-            #expect(try await handlers("plain") == .onAncestor, "a listener at the window")
-        } catch {
-            try await live.finish()
-            throw error
-        }
-        try await live.finish()
-    }
 }

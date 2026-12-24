@@ -52,12 +52,48 @@ struct PageAction: Sendable {
         _ target: Target, _ expect: Condition?, _ document: PageDocument, _ permit: borrowing ActionPermit
     ) async throws(ActionError) -> Proof {
         let aim = try await reachable(target, document, permit)
+        if try await read("isField", [.string(aim.token)], document, permit).bool == true {
+            return try await focus(aim, expect, document, permit)
+        }
         try await arm(aim.token, "click", expect, document, permit)
         try await mouse("mouseMoved", aim.x, aim.y, holding: .nothing, permit)
         let last = try await confirm(aim, document, permit)
         try await mouse("mousePressed", aim.x, aim.y, holding: .button, permit)
+        guard try await holds(aim, document, permit) else {
+            try await event("Input.dispatchMouseEvent", HeldInput.releaseOutside, holding: .nothing, permit)
+            throw .dispatchedUnverified(BrowserDriver.releasedOutside)
+        }
         try await mouse("mouseReleased", aim.x, aim.y, holding: .nothing, permit)
         return try await proof(of: "click", expect, before: last.condition, document, permit)
+    }
+
+    /// The look between press and release. A closed shadow root can come around the target until then, and only
+    /// the browser can tell.
+    private func holds(_ aim: Aim, _ document: PageDocument, _ permit: borrowing ActionPermit) async throws(ActionError) -> Bool {
+        guard try await read("holds", [.string(aim.token), .number(aim.x), .number(aim.y)], document, permit).bool == true else { return false }
+        do {
+            let hosts = try await page.read("hosts", [.string(aim.judged)], in: document, until: limit(permit))
+            return try await page.hasClosedRoot(hosts, in: document, until: limit(permit)) == aim.hasClosedRoot
+        } catch {
+            throw failure(error)
+        }
+    }
+
+    /// A click into a field would only place the caret, so the field gets the focus and no script for clicks runs.
+    /// The field before it is left, as with a click, and may save itself then.
+    private func focus(
+        _ aim: Aim, _ expect: Condition?, _ document: PageDocument, _ permit: borrowing ActionPermit
+    ) async throws(ActionError) -> Proof {
+        guard let handle = try await handle(of: aim.token, document, permit) else { throw refused(.staleElement) }
+        try await arm(aim.token, "focusin", expect, document, permit)
+        let last = try await confirm(aim, document, permit)
+        try await event("DOM.focus", ["objectId": .string(handle)], holding: .nothing, permit)
+        // A field can hand the focus on to another one.
+        guard try await read("hasFocus", [.string(aim.token)], document, permit).bool == true else {
+            return .unverified(Observation("the field got the focus but did not keep it"))
+        }
+        guard expect == nil else { return try await proof(of: "focus", expect, before: last.condition, document, permit) }
+        return .verified(Observation("the field has the focus; no click was sent"))
     }
 
     private func hover(
@@ -112,18 +148,16 @@ struct PageAction: Sendable {
         let token = try await focused(document, permit)
         try await arm(nil, "keydown", expect, document, permit)
         try await checkBinding(document, permit)
-        let last = try await read("confirm", [.null], document, permit)
-        try await checkSurroundings(of: token, isTyping: false, document, permit)
-        guard try await focused(document, permit) == token else { throw refused(.staleElement) }
-        // Asked last: the page can move the focus to a button or into a password field at any time.
-        let focus = try await read(
-            "focusProblem", [token.map { .string($0) } ?? .null, .bool(!stroke.entersText)], document, permit
-        )
-        switch focus["problem"]?.string {
-        case nil: break
-        case "moved": throw refused(.staleElement)
+        // The last look: the page can move the focus to a button or into a password field at any time.
+        let last = try await read("confirmFocus", [
+            token.map { .string($0) } ?? .null, .bool(!stroke.entersText), known(token).map { .string($0.identity) } ?? .null,
+        ], document, permit)
+        switch last["problem"]?.string {
+        case nil where last["same"]?.bool == true: break
+        case nil, "stale": throw refused(.staleElement)
         default: throw refused(.unsupported)
         }
+        try compare(Around(last), of: token, isTyping: false)
         try await event("Input.dispatchKeyEvent", stroke.down, holding: .key(stroke.up), permit)
         try await event("Input.dispatchKeyEvent", stroke.up, holding: .nothing, permit)
         return try await proof(of: "key", expect, before: last["condition"]?.string, document, permit)

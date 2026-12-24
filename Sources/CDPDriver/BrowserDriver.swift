@@ -47,12 +47,17 @@ public struct ElementSignals: Hashable, Sendable {
         case unknown
     }
 
-    /// Scripts of the page that a click sets off, by what it does: it presses, focuses, and changes or
-    /// sends what is made for that. The labels and the form of the element count as around it. Many pages
-    /// listen at the root for everything, which counts as an ancestor. Scripts that only follow the
-    /// pointer are not reported.
-    public enum ClickHandlers: String, Hashable, Sendable {
-        case none, onElement, onAncestor, unknown
+    /// Why it is not proven which control a press reaches and what a person sees on it. It never tells what the
+    /// control then does.
+    public enum Unproven: String, Hashable, Sendable {
+        /// Another control, a label or a part that cannot be seen into takes part, or it is no plain button or link.
+        case otherParts
+        /// A person sees no text on it, or another one than the driver read.
+        case notReadable
+        /// It does more than open an address.
+        case otherAddress
+        /// A key goes to an element that is no control itself.
+        case otherFocus
     }
 
     /// Whether the element belongs to an item of a list, such as a row or a card.
@@ -74,7 +79,7 @@ public struct ElementSignals: Hashable, Sendable {
     public let identity: String
     public let role: String
     public let roleOrigin: RoleOrigin
-    public let clickHandlers: ClickHandlers
+    public let unproven: Unproven?
     /// The name for assistive software. It can differ from what is shown.
     public let label: String?
     /// The text a person sees in the element: empty when it shows none, such as a button with only an icon, and
@@ -108,6 +113,7 @@ public final class BrowserDriver: Sendable {
 
     struct Judged: Hashable, Sendable {
         let identity: String
+        let hasClosedRoot: Bool
         let around: Around
     }
 
@@ -287,25 +293,29 @@ public final class BrowserDriver: Sendable {
     }
 
     /// Describes what an action on the target sets off, or the focused element when `target` is nil. Nil
-    /// when a press would set off another control or more than one, which `obstacles` tells, or when that
-    /// cannot be known. The next action on this target is refused unless it still is the same.
+    /// when the pointer would reach another element, which `obstacles` tells. When it is not proven what a press
+    /// does, `unproven` says why. The next action on this target is refused unless all of this is still the same.
     public func signals(for target: Target?, in window: WindowRef) async -> ElementSignals? {
         let deadline = host.clock.now + Self.readTimeout
         state.withLock { _ = $0.judged[window]?.removeValue(forKey: target) }
         guard let page = try? await page(of: window, rebinding: false, until: deadline),
               let document = try? await page.document(until: deadline)
         else { return nil }
-        guard let token = try? await judgedToken(of: target, on: page, document, in: window, until: deadline),
-              let seen = try? await page.read("signals", [.string(token)], in: document, until: deadline),
+        guard let found = try? await judgedToken(of: target, on: page, document, in: window, until: deadline),
+              let seen = try? await page.read("signals", [.string(found.token), .bool(target == nil)], in: document, until: deadline),
               let identity = seen["token"]?.string, let role = seen["role"]?.string
         else { return nil }
-        let clickHandlers = await page.clickHandlers(of: identity, in: document, until: deadline)
-        let around = Around(seen["around"])
-        state.withLock { $0.judged[window, default: [:]][target] = Judged(identity: identity, around: around) }
+        let around = Around(seen)
+        let judged = Judged(identity: identity, hasClosedRoot: found.hasClosedRoot, around: around)
+        state.withLock { $0.judged[window, default: [:]][target] = judged }
         return ElementSignals(
             identity: identity, role: role, roleOrigin: seen["origin"]?.string.flatMap(ElementSignals.RoleOrigin.init) ?? .unknown,
-            clickHandlers: clickHandlers, label: seen["label"]?.string, visibleText: seen["text"]?.string,
-            surroundings: around.surroundings, inItem: around.inItem, inDialogOrBar: around.inDialogOrBar, isSecure: seen["secure"]?.bool ?? true, isDefaultButton: seen["isDefault"]?.bool ?? false,
+            unproven: seen["unproven"] == .null && !found.hasClosedRoot
+                ? nil : seen["unproven"]?.string.flatMap(ElementSignals.Unproven.init) ?? .otherParts,
+            label: seen["label"]?.string, visibleText: seen["text"]?.string,
+            surroundings: around.surroundings, inItem: around.inItem,
+            inDialogOrBar: seen["inDialogOrBar"]?.string.flatMap(ElementSignals.InDialogOrBar.init) ?? .unknown,
+            isSecure: seen["secure"]?.bool ?? true, isDefaultButton: seen["isDefault"]?.bool ?? false,
             submitsForm: seen["submits"]?.bool ?? false,
             form: seen["form"].flatMap { form in
                 form["method"]?.string.map { method in
@@ -318,8 +328,7 @@ public final class BrowserDriver: Sendable {
         )
     }
 
-    /// The controls that a press on the target would set off when it is not the target alone, such as a link
-    /// around a button. Empty when it is the target alone, or when it is not known.
+    /// The element that covers the target. Empty when none does, or when it is not known.
     public func obstacles(to target: Target, in window: WindowRef) async -> [PageElement] {
         let deadline = host.clock.now + Self.readTimeout
         guard let page = try? await page(of: window, rebinding: false, until: deadline),
@@ -347,19 +356,19 @@ public final class BrowserDriver: Sendable {
 
     private func judgedToken(
         of target: Target?, on page: PageSession, _ document: PageDocument, in window: WindowRef, until deadline: Moment
-    ) async throws(CDPFailure) -> String? {
+    ) async throws(CDPFailure) -> (token: String, hasClosedRoot: Bool)? {
         guard let target else {
             let focus = try await page.focus(in: document, until: deadline)
-            return focus.isKnown ? focus.token : nil
+            return focus.token.map { ($0, focus.hasClosedRoot) }
         }
         guard let spec = try await spec(of: target, on: page, document, in: window, until: deadline), !spec.isEmpty else { return nil }
         switch try await page.point(at: spec, for: .press, host.verdicts, in: document, until: deadline) {
-        case .met(let aim): return aim.judged
+        case .met(let aim): return (aim.judged, aim.hasClosedRoot)
         // It is scrolled into view first, and then the press must reach exactly this element.
         case .offscreen:
-            guard let token = spec["token"]?.string, try await page.hidesNothing(around: token, in: document, until: deadline)
-            else { return nil }
-            return token
+            guard let token = spec["token"]?.string else { return nil }
+            let hosts = try await page.read("hosts", [.string(token)], in: document, until: deadline)
+            return (token, try await page.hasClosedRoot(hosts, in: document, until: deadline))
         case .other, .unknown, .frame: return nil
         }
     }

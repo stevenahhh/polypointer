@@ -86,7 +86,7 @@ struct ActionTests {
                 let harness = try await Harness()
                 harness.browser.onRead { name, _ in
                     switch name {
-                    case "confirm": .result(["frame": "none", "moved": false, "condition": .string(before)])
+                    case "confirm": .result(["frame": "none", "same": true, "condition": .string(before)])
                     case "proof": .result(["by": .null, "arrived": true, "elsewhere": false, "condition": "fails"])
                     case "untilProof": .error(-32000, "Inspected target navigated or closed")
                     case "untilHolds": .result(.string(after))
@@ -140,39 +140,30 @@ struct ActionTests {
         #expect(harness.browser.input == ["mouseMoved"])
     }
 
-    /// The browser sees what the reader cannot: closed shadow roots, and frames.
-    @Test func aPointTheBrowserSeesDifferentlyIsRefused() async throws {
-        for answer in [FakeBrowser.Reaction.result(["backendNodeId": 8]), .error(-32000, "No node found at given location")] {
-            let harness = try await Harness()
-            harness.browser.on { $0.method == "DOM.getNodeForLocation" ? answer : nil }
-            for intent in [Intent.click(Fixture.point), .hover(Fixture.point), drag] {
-                #expect(try await harness.perform(intent).error == .notDispatched(.staleElement))
-            }
-            #expect(await harness.driver.signals(for: Fixture.point, in: Fixture.window) == nil)
-            #expect(harness.browser.input.isEmpty)
-        }
-    }
-
     /// Something can wait in a closed shadow root around the target, and only the browser knows of the root.
-    @Test(arguments: [0, 1])
-    func aClosedRootOnTheWayMakesTheTargetUnknown(seenAfter: Int) async throws {
+    @Test func aClosedRootLeavesAPressUnproven() async throws {
         for (target, intent) in [(Fixture.point, Intent.click(Fixture.point)), (nil, .pressKey(KeyPress(key: "Return")))] {
-            let harness = try await Harness(), asked = Mutex(0)
+            let harness = try await Harness(), isClosed = Mutex(false)
             harness.browser.on { command in
-                guard command.method == "DOM.describeNode", command.params["objectId"] == "host",
-                      asked.withLock({ $0 += 1; return $0 }) > seenAfter
-                else { return nil }
+                guard command.method == "DOM.describeNode", command.params["objectId"] == "host", isClosed.withLock({ $0 }) else { return nil }
                 return .result(["node": ["backendNodeId": 7, "shadowRoots": [["shadowRootType": "closed"]]]])
             }
-            let result = try await harness.perform(intent)
-            #expect(target != nil && seenAfter == 1 ? result.isUncertain : result.error == .notDispatched(.staleElement), "\(result.text)")
-            #expect(harness.browser.input == (target != nil && seenAfter == 1 ? ["mouseMoved"] : []))
-            #expect(await harness.driver.signals(for: target, in: Fixture.window) == nil)
+            func signals() async throws -> ElementSignals? {
+                try await within { [driver = harness.driver] in await driver.signals(for: target, in: Fixture.window) }
+            }
+            #expect(try #require(try await signals()).unproven == nil)
+            isClosed.withLock { $0 = true }
+            let changed = try await harness.perform(intent)
+            #expect(changed.error == .notDispatched(.staleElement), "a person was not told")
+            #expect(try await signals()?.unproven == .otherParts)
+            let asked = try await harness.perform(intent)
+            #expect(asked.isVerified)
         }
     }
 
     @Test func whatThePointerRevealsIsNotPressed() async throws {
-        for (name, arguments) in [("other", ["problem": "other", "others": [["token": "t-9"]]]), ("frame", ["frame": "crossOrigin", "moved": true])]
+        for (name, arguments) in [("other", ["problem": "other", "others": [["token": "t-9"]]]), ("frame", ["frame": "crossOrigin", "same": true]),
+                                  ("changed", ["frame": "none", "same": false])]
             as [(String, JSONValue)] {
             let harness = try await Harness()
             harness.browser.onRead { read, _ in read == "confirm" ? .result(arguments) : nil }
@@ -180,33 +171,6 @@ struct ActionTests {
             #expect(result.isUncertain && result.text.contains("t-9") == (name == "other"))
             #expect(harness.browser.input == ["mouseMoved"])
         }
-    }
-
-    @Test func aTargetThatWasDrawnAnewIsAskedAboutAgain() async throws {
-        let harness = try await Harness()
-        let looks = Mutex(0)
-        harness.browser.onRead { name, _ in
-            guard name == "confirm" else { return nil }
-            return .result(["frame": "none", "moved": .bool(looks.withLock { $0 += 1; return $0 } < 3)])
-        }
-        #expect(try await harness.perform(.click(Fixture.point)).isVerified)
-        looks.withLock { $0 = -9 }
-        #expect(try await harness.perform(.click(Fixture.point)).isUncertain, "it never rests")
-    }
-
-    @Test func aScriptInsideTheTargetMakesAnotherControl() async throws {
-        let harness = try await Harness()
-        harness.browser.onRead { name, _ in
-            switch name {
-            case "aim": .result(FakeBrowser.aim("box", inner: 1))
-            case "innerRecord": .result(["token": "inner", "role": "text", "secure": false, "x": 0, "y": 0, "width": 9, "height": 9])
-            default: nil
-            }
-        }
-        #expect(try await harness.perform(.click(Fixture.point)).isVerified)
-        harness.browser.on { $0.method == "DOMDebugger.getEventListeners" ? .result(["listeners": [["type": "click"]]]) : nil }
-        #expect(try await harness.perform(.click(Fixture.point)).error == .notDispatched(.staleElement))
-        #expect(await harness.driver.obstacles(to: Fixture.point, in: Fixture.window).map(\.ref) == [ElementRef(token: "inner")])
     }
 
     @Test func anOffscreenElementIsScrolledIntoViewWithAuthority() async throws {
@@ -226,7 +190,7 @@ struct ActionTests {
         let harness = try await Harness()
         harness.browser.onRead { name, _ in
             switch name {
-            case "prepareText", "focusProblem": .result(["problem": "secure"])
+            case "prepareText", "confirmFocus": .result(["problem": "secure"])
             default: nil
             }
         }

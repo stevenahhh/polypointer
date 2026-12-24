@@ -25,6 +25,12 @@ extension BrowserDriver: InputBackend {
         "the texts around the target changed since it was judged, so the action was not completed"
     )
 
+    /// What a receipt says when the target changed while the button was down.
+    public static let releasedOutside = Observation(
+        "the target changed while the button was down, so the button was let go outside of the page and nothing was clicked; "
+            + "a script of the page that acts on the press itself may have run"
+    )
+
     public func perform(_ intent: Intent, permit: borrowing ActionPermit) async throws(ActionError) -> Delivery {
         let window = permit.window
         let judged = takeJudged(in: window)

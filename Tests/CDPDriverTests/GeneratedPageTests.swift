@@ -39,16 +39,16 @@ struct GeneratedPageTests {
         <!doctype html><meta charset=utf-8><title>Nested</title><body style="margin:0"><p style="position:absolute;left:600px;top:0">ready</p>
         <style>#stage *{position:absolute;left:0;top:0;width:200px;height:60px;margin:0;box-sizing:border-box}
         #stage{position:absolute;left:10px;top:100px;width:200px;height:60px;outline-offset:0;transition:outline-offset 1ms}#stage:active{outline-offset:1px}</style>
-        <form id=pay onsubmit="event.preventDefault();log.push('submit '+event.submitter.ariaLabel)"><input name=dirty value=0></form>
-        <button id=go form=pay aria-label=GO style="position:absolute;top:400px">Pay</button>
+        <form id=pay onsubmit="event.preventDefault();log.push('submit '+event.submitter.dataset.n)"><input name=dirty value=0></form>
+        <button id=go form=pay data-n=GO aria-label=GO style="position:absolute;top:400px">Pay</button>
         <input id=box type=checkbox aria-label=BOX style="position:absolute;top:440px"><div id=stage></div><div id=over role=dialog hidden>seen</div>
         <script>
         let log=[],made=[];
         // A control inside of a shadow root, which shows the child of its host in a slot.
         const around=(mode,html)=>i=>{
           const host=document.createElement('div'),root=host.attachShadow({mode});
-          root.innerHTML='<style>*{position:absolute;left:0;top:0;width:200px;height:60px;margin:0;box-sizing:border-box}</style><form>'+html.replaceAll('#','#E'+i).replace('>',' aria-label=E'+i+'>')+'</form>';
-          root.querySelector('form').addEventListener('submit',e=>{e.preventDefault();log.push('submit '+e.submitter.ariaLabel)});
+          root.innerHTML='<style>*{position:absolute;left:0;top:0;width:200px;height:60px;margin:0;box-sizing:border-box}</style><form>'+html.replaceAll('#','#E'+i).replace('>',' data-n=E'+i+' aria-label=E'+i+'>')+'</form>';
+          root.querySelector('form').addEventListener('submit',e=>{e.preventDefault();log.push('submit '+e.submitter.dataset.n)});
           root.querySelector('div')?.addEventListener('click',()=>log.push('heard E'+i));
           return host};
         const slotted={Submit:'<button><slot></slot></button>',Link:'<a href=#><slot></slot></a>',Listener:'<div><slot></slot></div>'};
@@ -72,10 +72,10 @@ struct GeneratedPageTests {
             radio:()=>el('input',{type:'radio'}),range:()=>el('input',{type:'range',value:7}),text:()=>el('input'),link:()=>el('a',{href:'#E'+i}),oldLink:()=>{const a=el('a');a.setAttribute('xlink:href','#E'+i);return a},
             labelPay:()=>el('label',{htmlFor:'go'}),labelBox:()=>el('label',{htmlFor:'box'}),summary:()=>el('summary'),roleButton:()=>el('div',{role:'button'}),
             roleLink:()=>el('div',{role:'link'}),listener:()=>el('div'),plain:()=>el('div'),shadow:()=>el('div'),form:()=>el('form'),editable:()=>el('div',{contentEditable:'true'})}[kind]();
-          made.ariaLabel='E'+i;
+          made.dataset.n='E'+i;if(['submit','button','reset','link'].includes(kind))made.textContent='E'+i;else made.ariaLabel='E'+i;
           if(['submit','reset','inputSubmit'].includes(kind))made.setAttribute('form','pay');
           if(['roleButton','roleLink','listener'].includes(kind))made.addEventListener('click',()=>log.push('heard E'+i));
-          if(kind==='form')made.addEventListener('submit',e=>{e.preventDefault();log.push('submit '+e.submitter.ariaLabel)});
+          if(kind==='form')made.addEventListener('submit',e=>{e.preventDefault();log.push('submit '+e.submitter.dataset.n)});
           return made};
         const states=()=>made.map(m=>[m.checked,m.type==='range'?m.value:null,m.parentNode?.open]);
         let before=[],boxBefore=false;
@@ -99,23 +99,22 @@ struct GeneratedPageTests {
         </script>
         """
 
-    private static func isNamed(_ act: Substring, by signals: ElementSignals) -> Bool {
+    /// Whether the control itself did it. What a script does is never proven.
+    private static func isOwn(_ act: Substring, _ signals: ElementSignals) -> Bool {
         let words = act.split(separator: " ")
-        let isItself = words.count > 1 && signals.label.map { $0 == words[1] } == true
         return switch words[0] {
-        case "submit": isItself && signals.submitsForm
-        case "followed": isItself && signals.role == "link"
-        case "changed": isItself
-        case "reset": signals.role == "button" && signals.form != nil
-        default: signals.clickHandlers != .none
+        case "submit": signals.label.map { $0 == words[1] } == true && signals.submitsForm
+        case "reset": signals.form != nil
+        case "heard": true
+        default: signals.label.map { $0 == words[1] } == true
         }
     }
 
     @Test(arguments: [1, 2, 3, 4] as [UInt64])
-    func nothingActsThatTheSignalsDidNotName(seed: UInt64) async throws {
+    func aProvenPressReachesItsOwnControlOnly(seed: UInt64) async throws {
         var numbers = SeededNumbers(state: seed)
         let live = try await HeadlessTests.Live(html: Self.pressPage)
-        var answered = 0, last: [String] = []
+        var proven = 0, last: [String] = []
         do {
             let point = Target.point(WindowPoint(x: 110, y: 130))
             for number in 0..<Self.casesPerSeed {
@@ -128,9 +127,11 @@ struct GeneratedPageTests {
                 let signals = await live.driver.signals(for: point, in: live.window)
                 let result = try await live.perform(.click(point))
                 let acted = try await live.page("acted()")
-                if signals != nil { answered += 1 }
-                let unnamed = acted.split(separator: ", ").filter { act in signals.map { !Self.isNamed(act, by: $0) } ?? true }
-                #expect(unnamed.isEmpty, "seed \(seed), \(nested): \(unnamed), signals \(signals.map { "\($0)" } ?? "none"), \(result.text)")
+                if let signals, signals.unproven == nil { proven += 1 }
+                let foreign = acted.split(separator: ", ").filter { act in
+                    signals.map { $0.unproven == nil && !Self.isOwn(act, $0) } ?? true
+                }
+                #expect(foreign.isEmpty, "seed \(seed), \(nested): \(foreign), signals \(signals.map { "\($0)" } ?? "none"), \(result.text)")
             }
         } catch {
             Issue.record("seed \(seed), stopped at \(last)")
@@ -138,7 +139,8 @@ struct GeneratedPageTests {
             throw error
         }
         try await live.finish()
-        #expect(answered > Self.casesPerSeed / 4, "a reader that refuses everything proves nothing")
+        #expect(proven >= 3, "a reader that proves nothing cannot be wrong")
+        print("PROVEN seed \(seed): \(proven) of \(Self.casesPerSeed)")
     }
 
     // MARK: Secrets

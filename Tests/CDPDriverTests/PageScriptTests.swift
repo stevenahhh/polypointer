@@ -101,7 +101,7 @@ struct PageScriptTests {
             var seen: [JSONValue] = []
             for page in [hostile, plain] {
                 let token = try await page.token(label)
-                seen.append(try await page.read("const s = r.signals('\(token)'); delete s.token; return [s, r.path('\(token)').count, r.aim({token: '\(token)'}, 'press').x]"))
+                seen.append(try await page.read("const s = r.signals('\(token)'); delete s.token; return [s, r.aim({token: '\(token)'}, 'press').x]"))
             }
             #expect(seen[0] == seen[1], "\(label)")
         }
@@ -281,7 +281,7 @@ struct PageScriptTests {
     ] as [(String, String, [String]?)])
     func theTextsAroundTheTargetAreFound(html: String, inItem: String, texts: [String]?) async throws {
         let page = try await ScriptPage(html)
-        let around = try await page.read("return r.signals('\(try await page.token("T"))').around")
+        let around = try await page.read("return r.signals('\(try await page.token("T"))')")
         #expect(around["inItem"]?.string == inItem)
         #expect(around["texts"]?.array?.compactMap(\.string) == texts, "\(around)")
     }
@@ -292,7 +292,7 @@ struct PageScriptTests {
             <div id=other><div><h3>Three</h3><button>T2</button></div></div>
             """)
         func around(_ label: String) async throws -> JSONValue? {
-            try await page.read("return r.signals('\(try await page.token(label))').around")
+            try await page.read("return r.signals('\(try await page.token(label))')")
         }
         #expect(try await around("T")?["texts"] == ["One"])
         try await page.page("list.firstChild.remove()")
@@ -313,7 +313,7 @@ struct PageScriptTests {
     ])
     func onlyARealDialogCounts(html: String, answer: String) async throws {
         let page = try await ScriptPage(html)
-        #expect(try await page.read("return r.signals('\(try await page.token("T"))').around")["inDialogOrBar"]?.string == answer)
+        #expect(try await page.read("return r.signals('\(try await page.token("T"))')")["inDialogOrBar"]?.string == answer)
     }
 
     /// An empty text says that the button shows none. Null says that something in it could not be read.
@@ -375,45 +375,64 @@ struct PageScriptTests {
         #expect(try await page.read("return r.aim({token: '\(below)'}, 'press')")["problem"] == "offscreen")
         try await page.page("cover.remove()")
         let aim = try await page.read("return r.aim({token: '\(under)'}, 'press')")
-        #expect(aim["x"] == 60 && aim["y"] == 30 && aim["frame"] == "none" && aim["draggable"] == false && aim["inner"] == 0)
+        #expect(aim["problem"] == nil && aim["frame"] == "none" && aim["draggable"] == false)
         // The last check looks at the same point again.
-        #expect(try await page.read("return r.confirm('\(under)', 60, 30, 'press')") == ["frame": "none", "moved": false])
+        #expect(try await page.read("return r.confirm('\(under)', 60, 30, 'press')") == ["frame": "none", "same": true])
         #expect(try await page.read("return r.confirm('\(under)', 400, 300, 'press')")["problem"] == "other")
-        try await page.page("scrollTo(0, 100)")
-        #expect(try await page.read("return r.aim({x: 5, y: 7}, 'press')")["row"] == 107)
     }
 
-    /// Each target fills the same place; the pointer is in its middle.
+    /// Each control fills the same place; the pointer is in its middle. T is the one that is reached.
     @Test(arguments: [
-        ("<button aria-label=T>x<b>y</b></button>", "T"),
-        ("<div role=group aria-label=T>x<button aria-label=B class=in>y</button></div>", "B"),
-        ("<div role=dialog aria-label=T>x<a href=# aria-label=B class=in>y</a></div>", "B"),
-        ("<div role=button aria-label=T>x<input type=image aria-label=B class=in></div>", "B"),
-        ("<a href=# aria-label=B><div role=button aria-label=T class=in>x</div></a>", "B"),
-        ("<a href=# aria-label=B><input aria-label=T class=in></a>", "T and B"),
-        ("<a href=# aria-label=B><button aria-label=T class=in>x</button></a>", "T and B"),
-        ("<label aria-label=T>x<input type=checkbox aria-label=B style='position:absolute;left:300px'></label>", "B"),
-        ("<label>x<input aria-label=T class=in></label>", "T"),
-        ("<label>I accept <a href=# aria-label=T class=in>the terms</a><input type=checkbox aria-label=B></label>", "T"),
-        ("<label>x<a xlink:href=#x aria-label=A class=in>y</a><input type=checkbox aria-label=B></label>", "B"),
-        ("<label>x<math class=in><button aria-label=A style='font-size:90px'>MMMM</button></math><input type=checkbox aria-label=B></label>", "B"),
-        ("<label>I accept <a href=#>the terms</a><input type=checkbox aria-label=T></label>", "T"),
-        ("<div role=group aria-label=T><p class=in>plain</p></div>", "T"),
-        ("<details><summary aria-label=T>x<i class=in>y</i></summary></details>", "T"),
-    ])
-    func onePlaceDecidesWhatAPressSetsOff(html: String, winner: String) async throws {
+        ("<button>T</button>", nil), ("<button><b>T</b></button>", nil), ("<div role=dialog tabindex=-1><button class=in>T</button></div>", nil),
+        ("<a href=https://a.test/x>T</a>", nil), ("<a href=https://a.test/x target=_blank>T</a>", nil), ("<input aria-label=T>", nil),
+        // A picture beside the words, an empty pseudo element and upper case by style change nothing.
+        ("<button style='text-transform:uppercase'><svg width=20 height=20><circle r=9 /></svg>T</button>", nil),
+        ("<style>.e::after{content:'';position:absolute;inset:0}</style><button class=e>T</button>", nil),
+        ("<label>x<input aria-label=T class=in></label>", nil),
+        // Something else takes part, or it is no button and no link.
+        ("<a href=https://a.test/x><button class=in>T</button></a>", "otherParts"), ("<button><a href=https://a.test/x class=in>T</a></button>", "otherParts"),
+        ("<div role=button>T</div>", "otherParts"), ("<div contenteditable><button contenteditable=false class=in>T</button></div>", "otherParts"),
+        ("<label>T<input type=checkbox style='position:absolute;left:300px'></label>", "otherParts"), ("<p>T</p>", "otherParts"),
+        ("<button id=k>T</button><label for=k style='left:300px'>x</label>", "otherParts"), ("<details><summary>T</summary></details>", "otherParts"),
+        ("<label><a xlink:href=#x class=in>T</a><input type=checkbox style='position:absolute;left:300px'></label>", "otherParts"),
+        ("<button popovertarget=k>T</button><div id=k popover style='left:300px'></div>", "otherParts"), ("<input type=button value=T>", "otherParts"),
+        ("<svg><a href=https://a.test/x><text y=50 font-size=50>T</text></a></svg>", "otherParts"), ("<button><span role=img>T</span></button>", "otherParts"),
+        ("<button>T<input style='pointer-events:none;width:9px'></button>", "otherParts"), ("<button>T<span tabindex=0></span></button>", "otherParts"),
+        // It does more than open an address.
+        ("<a href=https://a.test/x ping=/y>T</a>", "otherAddress"), ("<a href=https://a.test/x target=menu>T</a>", "otherAddress"),
+        ("<base target=menu><a href=https://a.test/x>T</a>", "otherAddress"), ("<a href=https://a.test/x download>T</a>", "otherAddress"),
+        ("<a href=mailto:a>T</a>", "otherAddress"), ("<a href=javascript:0>T</a>", "otherAddress"),
+        // A person sees no words, or others than those that were read.
+        ("<button aria-label=T></button>", "notReadable"), ("<button aria-label=T>Pay</button>", "notReadable"),
+        ("<button aria-label=T><svg width=20 height=20><circle r=9 /></svg></button>", "notReadable"), ("<button aria-label=T><img alt=Pay></button>", "notReadable"),
+        ("<button style='color:rgba(0,0,0,0)'>T</button>", "notReadable"), ("<button><span style='opacity:0'>T</span></button>", "notReadable"),
+        ("<button><span style='font-size:0'>T</span></button>", "notReadable"), ("<button style='text-indent:-999px;overflow:hidden'>T</button>", "notReadable"),
+        ("<style>.e::before{content:'Pay'}</style><button class=e>T</button>", "notReadable"),
+        ("<style>.e::before{content:attr(id)}</style><button><i id=Pay class=e></i>T</button>", "notReadable"),
+        ("<button><span style=\"display:list-item;list-style:'Pay' inside\">T</span></button>", "notReadable"),
+    ] as [(String, String?)])
+    func onlyAPlainControlThatStandsAloneIsProven(html: String, unproven: String?) async throws {
         let page = try await ScriptPage("""
-            <style>body>*{position:absolute;left:0;top:0;width:200px;height:100px;display:block}.in,summary{position:absolute;left:0;top:0;width:200px;height:100px;margin:0}</style>\(html)
+            <style>body>*{position:absolute;left:0;top:0;width:200px;height:100px;display:block;margin:0}.in,summary{display:block;width:200px;height:100px}</style>\(html)
             """)
-        let hit = try await page.read("""
-            const a = r.aim({x: 100, y: 50}, 'press'); return a.others ? a.others.map(o => o.label).join(' and ') : r.signals(a.judged).label
-            """)
-        #expect(hit.string == winner)
-        if html.contains("aria-label=T"), !html.hasPrefix("<label aria") {
-            let named = try await page.read("return r.aim({token: '\(try await page.token("T"))'}, 'press')")
-            #expect((named["problem"] == nil) == (winner == "T"))
-            if winner != "T" { #expect(named["others"]?.array?.compactMap { $0["label"]?.string }.joined(separator: " and ") == winner) }
-        }
+        let seen = try await page.read("const a = r.aim({x: 100, y: 50}, 'press'); return a.problem ? a : r.signals(a.judged)")
+        #expect(seen["unproven"] == unproven.map { .string($0) } ?? .null, "\(seen)")
+        if unproven == nil { #expect(seen["label"] == "T") }
+    }
+
+    /// Every fact that a rating used is compared once more, also where the pointer reaches the same control.
+    @Test(arguments: [
+        "b.textContent = 'Pay'", "b.setAttribute('formaction', '/pay')", "f.method = 'post'", "b.type = 'button'", "d.close(); d.setAttribute('role', 'dialog')",
+        "b.setAttribute('aria-label', 'Pay')", "b.append(document.createElement('input'))", "const l = document.createElement('li'); d.append(l); l.append(b)",
+    ])
+    func aFactThatChangedStopsThePress(change: String) async throws {
+        let page = try await ScriptPage("<dialog id=d open><form id=f><button id=b>Save</button></form></dialog>")
+        let aim = try await page.read("const a = r.aim({token: '\(try await page.token("Save"))'}, 'press'); r.signals(a.judged); return a")
+        let look = "return r.confirm('\(aim["token"]?.string ?? "")', \(aim["x"]?.number ?? 0), \(aim["y"]?.number ?? 0), 'press', '\(aim["judged"]?.string ?? "")')"
+        #expect(try await page.read(look)["same"] == true)
+        try await page.page(change)
+        let now = try await page.read(look)
+        #expect(now["same"] == false || now["problem"] != nil, "\(now)")
     }
 
     @Test func eventsOfThePageItselfProveNothing() async throws {

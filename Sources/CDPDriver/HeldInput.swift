@@ -149,10 +149,13 @@ final class HeldInput: Sendable {
         ), frame: frame)
     }
 
+    /// Lets go of the button where no element of the page is, so that nothing is clicked but the root of the page.
+    static let releaseOutside = JSONValue.object(
+        away.merging(["type": "mouseReleased", "button": "left", "buttons": 0, "clickCount": 1]) { $1 }
+    )
+
     private static func commands(for hold: Hold) -> [Command] {
-        let letGo = Command(method: "Input.dispatchMouseEvent", params: .object(
-            away.merging(["type": "mouseReleased", "button": "left", "buttons": 0, "clickCount": 1]) { $1 }
-        ))
+        let letGo = Command(method: "Input.dispatchMouseEvent", params: releaseOutside)
         let allowDrags = Command(method: "Input.setInterceptDrags", params: ["enabled": false])
         switch hold {
         case .nothing: return []

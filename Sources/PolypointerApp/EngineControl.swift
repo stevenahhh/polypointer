@@ -25,7 +25,7 @@ final class EngineControl: SeatControl {
 
     func cursorEvents() -> AsyncStream<CursorUpdate> { host.cursorEvents() }
     func snapshot() async -> EngineSnapshot { await host.snapshot() }
-    func stopAll() async { await host.stopAll() }
+    func stopAll(for cause: StopCause) async { await host.stopAll(for: cause) }
 
     /// Once the app ends, nothing brings the engine back.
     func resume() async {

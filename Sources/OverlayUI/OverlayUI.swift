@@ -69,7 +69,7 @@ public final class SeatOverlay {
         self.promptPanel = promptPanel
         self.permissions = permissions
         self.control = StopControl(
-            stopEpoch: { await control.snapshot().stopEpoch }, stopAll: { await control.stopAll() },
+            stopEpoch: { await control.snapshot().stopEpoch }, stopAll: { await control.stopAll(for: $0) },
             resumeAll: { await control.resume() }
         )
         watch = EngineWatch(control: control, clock: clock)
@@ -144,8 +144,8 @@ public final class SeatOverlay {
     /// Stops every seat. All of the app's own ways to stop must come through here, because only
     /// then is the order of stops and resumes certain. Open prompts are denied at once.
     @discardableResult
-    public func stopAll() -> Task<Void, Never> {
-        let stop = control.stop()
+    public func stopAll(for cause: StopCause = .humanStop) -> Task<Void, Never> {
+        let stop = control.stop(for: cause)
         prompts.cancelAll(for: stop)
         return refreshed(after: stop)
     }

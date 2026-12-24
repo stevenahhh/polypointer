@@ -1,5 +1,6 @@
 import AppKit
 import HIDPointers
+import MCPHost
 
 /// Can one mouse be taken from the system, so that it no longer moves the system cursor?
 ///   seize-gate                 the gate; the mouse to seize is named in POLY_SEIZE_DEVICE=<vendor>:<product>
@@ -14,10 +15,12 @@ import HIDPointers
 ///                              the Mac has been idle long enough for the gate to start
 ///   seize-gate --guide-images DIR
 ///                              writes what the person reads as images; shows no window
+///   seize-gate --self-check    what another program could try; opens no device, shows no window
 ///   seize-gate --simulate-devices keyboard,only-mouse
 ///                              what the gate would do with invented devices; touches no real one
 /// The gate seizes in a child process, `--hold`, which can be killed as a crashed app would be. The child
-/// checks both mice again itself, and gives the seized one back when its parent or the other mouse is gone,
+/// obeys only a parent that runs this build and made its socket (`OwnParent`), and takes its order from there
+/// and not from arguments. It checks both mice again itself, and gives the seized one back when its parent or the other mouse is gone,
 /// when the lid moves, or after `holdLimit`. An alarm ends it shortly after that even if it hangs, and macOS
 /// then closes the device.
 enum SeizeGate {
@@ -56,10 +59,18 @@ enum SeizeGate {
             return SeizeGuide.draw(in: directory) ? ExitCode.ok : ExitCode.failure
         }
         if arguments.contains("--hold") {
-            guard let name = value("--hold").flatMap({ DeviceName($0) }), let keep = value("--keep").flatMap({ DeviceName($0) })
-            else { return ExitCode.usage }
-            return await hold(Pair(seize: name, keep: keep), once: arguments.contains("--once"))
+            signal(SIGALRM, SIG_DFL)
+            alarm(UInt32(holdLimit + 10))
+            do throws(OwnParent.Refusal) {
+                let (data, parent) = try OwnParent.order(over: STDIN_FILENO)
+                guard let order = try? JSONDecoder().decode(HoldOrder.self, from: data) else { return ExitCode.usage }
+                return await hold(order, for: parent)
+            } catch {
+                Run.write(["ev": "notOpened", "why": error.rawValue], to: STDOUT_FILENO)
+                return ExitCode.failure
+            }
         }
+        if arguments.contains("--self-check") { return await SeizeCheck.run() }
         let missing = Grant.missing
         guard missing.isEmpty else {
             Run.say("missing grants: \(missing.map(\.rawValue).joined(separator: ", ")); run preflight")
@@ -246,14 +257,28 @@ enum SeizeGate {
     private enum HoldEnd { case parentGone, removed, gaveUp(String) }
 
     @MainActor
-    private static func hold(_ pair: Pair, once: Bool) async -> Int32 {
-        signal(SIGALRM, SIG_DFL)
-        alarm(UInt32(once ? 2 * answerTime : holdLimit + 10))
-        let moved = movedMice(within: 1.5 * proofLimit), lid = Lid.isClosed
+    private static func hold(_ order: HoldOrder, for parent: PeerToken) async -> Int32 {
+        if order.once { alarm(UInt32(2 * answerTime)) }
         let ends = Inbox<HoldEnd>()
+        let input = DispatchSource.makeReadSource(fileDescriptor: STDIN_FILENO, queue: .main)
+        input.setEventHandler { MainActor.assumeIsolated { ends.send(.parentGone) } }
+        input.resume()
+        defer { input.cancel() }
+        let death = DispatchSource.makeProcessSource(identifier: getppid(), eventMask: .exit, queue: .main)
+        death.setEventHandler { MainActor.assumeIsolated { ends.send(.parentGone) } }
+        death.resume()
+        defer { death.cancel() }
+        if order.isSimulated {
+            Run.write(["ev": "seized"], to: STDOUT_FILENO)
+            _ = await ends.next(within: answerTime)
+            return ExitCode.ok
+        }
+        guard let seize = DeviceName(order.seize), let keep = DeviceName(order.keep) else { return ExitCode.usage }
+        let moved = Set(order.moved), lid = Lid.isClosed
         func trouble() -> String? {
+            if !OwnParent.isStill(parent) { return "the parent is gone" }
             if Lid.isClosed != lid { return "the lid was opened or closed" }
-            let staying = try? SeizePolicy.stayingInterfaces(of: pair.keep, moved: moved, among: HIDInterface.attached())
+            let staying = try? SeizePolicy.stayingInterfaces(of: keep, moved: moved, among: HIDInterface.attached())
             return staying == nil ? "the mouse that stays is gone" : nil
         }
         let changes = DeviceChanges { if let why = trouble() { ends.send(.gaveUp(why)) } }
@@ -266,8 +291,8 @@ enum SeizeGate {
         let reader: PointerReader
         do {
             reader = try PointerReader(
-                SeizePolicy.interfaces(of: pair.seize, staying: pair.keep, moved: moved, among: HIDInterface.attached()),
-                seize: true, whileAllowed: { true }
+                SeizePolicy.interfaces(of: seize, staying: keep, moved: moved, among: HIDInterface.attached()),
+                seize: true, whileAllowed: { trouble() == nil }
             ) { event in
                 switch event {
                 case .moved(_, let distance):
@@ -291,16 +316,12 @@ enum SeizeGate {
             return ExitCode.failure
         }
         Run.write(["ev": "seized"], to: STDOUT_FILENO)
-        guard !once else {
+        guard !order.once else {
             reader.close()
             return ExitCode.ok
         }
-        let input = DispatchSource.makeReadSource(fileDescriptor: STDIN_FILENO, queue: .main)
-        input.setEventHandler { MainActor.assumeIsolated { ends.send(.parentGone) } }
-        input.resume()
         let end = await ends.next(within: holdLimit)
         reader.close()
-        input.cancel()
         report()
         switch end {
         case .parentGone: break
@@ -332,7 +353,7 @@ enum SeizeGate {
             do throws(SeizeRefusal) {
                 _ = try SeizePolicy.interfaces(of: seize, staying: keep, moved: moved, among: all)
                 staying = try SeizePolicy.stayingInterfaces(of: keep, moved: moved, among: all)
-                pair = Pair(seize: seize, keep: keep)
+                pair = Pair(seize: seize, keep: keep, moved: moved)
                 if count < 2 { refused = "\(seize) was not seen to move; repeat the passive run" }
             } catch { refused = "\(seize) must not be seized: \(error.rawValue)" }
         } else {
@@ -401,7 +422,7 @@ enum SeizeGate {
             trial.end(pass: false, metrics: metrics, notMeasured: Dictionary(uniqueKeysWithValues: missing.map { ($0, why) }))
             Run.say(why)
         }
-        let holder = SeizeHolder(pair, log: log)
+        let holder = SeizeHolder(pair.order(), log: log)
         guard let holder, await holder.next(within: answerTime) == .seized else {
             await holder?.dismiss()
             await end(["seized": 0], "the device was not seized")
@@ -452,7 +473,7 @@ enum SeizeGate {
             if cursor == 0 { trial.fail(["systemCursorMovement": distance]) }
             cursor = distance
         }
-        let holder = SeizeHolder(pair, log: log)
+        let holder = SeizeHolder(pair.order(), log: log)
         let answer = await holder?.next(within: answerTime)
         guard let holder, answer == .seized else {
             if case .refused = answer { trial.fail([:]) }  // macOS itself does not allow it
@@ -535,7 +556,7 @@ enum SeizeGate {
             trial.end(pass: pass, metrics: metrics, notMeasured: missing)
             return pass
         }
-        let holder = SeizeHolder(pair, log: log)
+        let holder = SeizeHolder(pair.order(), log: log)
         metrics["seized"] = await holder?.next(within: answerTime) == .seized ? 1 : 0
         guard let holder, metrics["seized"] == 1 else {
             await holder?.dismiss()
@@ -567,7 +588,7 @@ enum SeizeGate {
     /// Another process tries to take the device now, and gives it back at once. No answer in time is unknown.
     @MainActor
     private static func probe(_ pair: Pair, _ log: GateLog) async -> Probe {
-        guard let child = SeizeHolder(pair, once: true, log: log) else { return .unknown("the child did not start") }
+        guard let child = SeizeHolder(pair.order(once: true), log: log) else { return .unknown("the child did not start") }
         let answer = await child.next(within: answerTime)
         if await !child.hasExited(within: answerTime) { await child.dismiss() }
         return switch answer {
@@ -663,6 +684,24 @@ private struct Pair {
     let seize: DeviceName
     /// The mouse that the person keeps.
     let keep: DeviceName
+    /// What the passive run recorded. It is read once, so that the child cannot get another answer.
+    let moved: Set<UInt64>
+
+    func order(once: Bool = false) -> HoldOrder {
+        HoldOrder(seize: "\(seize)", keep: "\(keep)", moved: moved.sorted(), once: once)
+    }
+}
+
+/// What the child is told over its socket.
+struct HoldOrder: Codable {
+    let seize: String
+    let keep: String
+    let moved: [UInt64]
+    let once: Bool
+    var isSimulated = false
+
+    /// Opens nothing; for the self-check.
+    static let simulated = HoldOrder(seize: "", keep: "", moved: [], once: false, isSimulated: true)
 }
 
 private struct Deadline {
@@ -706,27 +745,35 @@ private final class Inbox<Event: Sendable> {
 
 /// The child process that holds the device; see `SeizeGate.hold`.
 @MainActor
-private final class SeizeHolder {
+final class SeizeHolder {
     /// `refused` is the answer of macOS; `notOpened` means that it was not asked.
     /// `gaveUp`: the child gave the device back on its own.
     enum Event: Equatable, Sendable { case seized, refused(String), notOpened(String), moved(Int), removed, gaveUp(String), ended }
 
     private(set) var exited = false
     private let process = Process()
-    private let input = Pipe()
+    /// The parent's end of the socket. The kernel closes it when this process dies.
+    private var link: Int32 = -1
     private let output = Pipe()
     private let events = Inbox<Event>()
     private let exits = Inbox<Void>()
     private var pending = Data()
     private var source: (any DispatchSourceRead)?
 
-    init?(_ pair: Pair, once: Bool = false, log: GateLog) {
-        guard let executable = Bundle.main.executableURL else { return nil }
+    /// Nil also when the person cannot see the page.
+    init?(_ order: HoldOrder, log: GateLog?) {
+        var ends: [Int32] = [-1, -1]
+        guard order.isSimulated || SeizeGate.guide.isOnScreen, let executable = Bundle.main.executableURL,
+              let data = try? JSONEncoder().encode(order), socketpair(AF_UNIX, SOCK_STREAM, 0, &ends) == 0
+        else { return nil }
+        for end in ends { _ = fcntl(end, F_SETFD, FD_CLOEXEC) }
+        link = ends[0]
+        defer { close(ends[1]) }
         process.executableURL = executable
-        process.arguments = ["seize-gate", "--hold", "\(pair.seize)", "--keep", "\(pair.keep)"] + (once ? ["--once"] : [])
+        process.arguments = ["seize-gate", "--hold"]
         // The run files belong to this process alone.
         process.environment = ProcessInfo.processInfo.environment.filter { !$0.key.hasPrefix("POLY_") }
-        process.standardInput = input
+        process.standardInput = FileHandle(fileDescriptor: ends[1], closeOnDealloc: false)
         process.standardOutput = output
         process.terminationHandler = { [weak self] _ in
             DispatchQueue.main.async { MainActor.assumeIsolated { self?.finish() } }
@@ -737,16 +784,22 @@ private final class SeizeHolder {
         self.source = source
         do { try process.run() } catch {
             source.cancel()
+            close(link)
             return nil
         }
-        log.process(process.processIdentifier, role: .app)
+        let own = dup(link)
+        DispatchQueue.global(qos: .userInitiated).async {
+            _ = OwnParent.give(data, over: own)
+            close(own)
+        }
+        log?.process(process.processIdentifier, role: .app)
         Run.atExit { self.kill() }
     }
 
     func next(within seconds: Double) async -> Event? { await events.next(within: seconds) }
 
     /// Asks the child to give the device back and exit.
-    func letGo() { try? input.fileHandleForWriting.close() }
+    func letGo() { shutdown(link, SHUT_RDWR) }
 
     func kill() {
         if !exited { Darwin.kill(process.processIdentifier, SIGKILL) }
@@ -799,6 +852,8 @@ private final class SeizeHolder {
     private func finish() {
         while read() {}
         exited = true
+        close(link)
+        link = -1
         events.send(.ended)
         exits.send(())
     }

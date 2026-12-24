@@ -149,7 +149,7 @@ public struct SignedRelayVerifier: PeerVerifying {
         return pid_t(info.pbi_ppid)
     }
 
-    private static func process(_ token: PeerToken) -> SecCode? {
+    static func process(_ token: PeerToken) -> SecCode? {
         var code: SecCode?
         let attributes = [kSecGuestAttributeAudit: token.data] as CFDictionary
         guard SecCodeCopyGuestWithAttributes(nil, attributes, [], &code) == errSecSuccess else { return nil }
@@ -157,7 +157,7 @@ public struct SignedRelayVerifier: PeerVerifying {
     }
 
     /// Whether the running code has a valid signature that meets `requirement`.
-    private static func satisfies(_ code: SecCode, _ requirement: String) -> Bool {
+    static func satisfies(_ code: SecCode, _ requirement: String) -> Bool {
         var compiled: SecRequirement?
         guard SecRequirementCreateWithString(requirement as CFString, [], &compiled) == errSecSuccess, let compiled else {
             return false
@@ -188,7 +188,7 @@ public struct SignedRelayVerifier: PeerVerifying {
         )
     }
 
-    private static func signingInformation(of code: SecCode) -> [String: Any]? {
+    static func signingInformation(of code: SecCode) -> [String: Any]? {
         var file: SecStaticCode?
         var information: CFDictionary?
         guard SecCodeCopyStaticCode(code, [], &file) == errSecSuccess, let file,

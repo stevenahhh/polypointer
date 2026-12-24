@@ -93,6 +93,23 @@ private func control(
         #expect(await rate(click, field).level > .safe)
     }
 
+    @Test(arguments: ["a\n", "\r", "a\tb"])
+    func typedTextThatPressesSomethingSaysThatItIsNotProven(text: String) async throws {
+        let form = RiskTarget.Form(posts: true, asksPassword: false, asksPayment: false, defaultButtonLabel: "Go")
+        let proven = control("Name", role: "textfield", form: form)
+        let unproven = control("Name", role: "textfield", form: form, alsoActs: nil, unproven: .otherFocus)
+        #expect(await rate(.typeText(text, into: place), unproven).isNotProven)
+        #expect(await rate(.typeText(text, into: place), proven).isNotProven == false)
+
+        let backend = FakeBackend(.cdp)
+        let shown = Shown(proven)
+        let person = Person(approvals: 1) { shown.change(to: unproven) }
+        let h = try Harness([backend], classifier: ElementRiskClassifier(resolver: shown), gate: person)
+        #expect(try await h.perform(.typeText(text, into: place), try await h.seat()).outcome == .denied(.risk(.risky)))
+        #expect(person.requests.map(\.isNotProven) == [false, true])
+        #expect(backend.performCount == 0)
+    }
+
     @Test func personIsToldAndCanApproveAControlWithoutAName() async throws {
         let backend = FakeBackend(.cdp)
         let person = Person()

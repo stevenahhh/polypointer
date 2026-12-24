@@ -48,7 +48,7 @@ public struct ElementRiskClassifier: RiskClassifier {
             return RiskAssessment(
                 level: presses ? .risky : found?.typingLevel(by: backend) ?? .risky,
                 label: Self.join([presses ? "↩" : nil, found?.shownName], " · "), identity: found?.approvedIdentity,
-                surroundings: found?.surroundings ?? .unknown
+                surroundings: found?.surroundings ?? .unknown, isNotProven: presses && found?.unproven != nil
             )
         case .pressKey(let press, _):
             let found = await resolve(nil)

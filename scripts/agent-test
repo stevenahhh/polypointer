@@ -25,7 +25,8 @@ The agent can solve its task only through the one MCP server it is given:
     another model is named does not count.
 
 Both programs change often, and one that no longer knows a switch ignores it in silence. So only the versions in TRIED ask
-the model.
+the model. omo is replaced in place by its own update, and the link of Claude Code moves. So the path, version and hash of both
+are looked at again right before each start and after the run, and a run in which one of them changed does not count.
 
 This script never reads the login and never passes it on; omo finds it by itself. The settings, sessions and memory
 that the person has in ~/.omo stay as they are: a sandbox lets omo write there only what its login needs, its logs,
@@ -47,6 +48,7 @@ lacks a grant.
 """
 import argparse
 import collections
+import hashlib
 import http.server
 import json
 import os
@@ -212,18 +214,54 @@ def require_tried(versions):
                                "try-isolation, and add them to TRIED when it passes")
 
 
-def programs():
+def programs(find=installed):
     """Claude Code by its real path, because the link moves to a new version while a run lasts."""
-    return installed("omo"), os.path.realpath(installed("claude"))
+    return find("omo"), os.path.realpath(find("claude"))
 
 
-def isolated_omo(home=pwd.getpwuid(os.getuid()).pw_dir):
-    """The installed omo as every agent that asks the model gets it: its command, its environment and the versions."""
-    omo, claude = programs()
-    command, env = omo_command(omo, home), environment(claude, home)
-    versions = versions_of(command, env)
-    require_tried(versions)
-    return command, env, dict(zip(("omo", "claude"), versions))
+def hash_of(path):
+    found = hashlib.sha256()
+    with open(path, "rb") as f:
+        for part in iter(lambda: f.read(1 << 20), b""):
+            found.update(part)
+    return found.hexdigest()
+
+
+class Installed:
+    """omo and Claude Code as they were when a run began. `find` says where they are now."""
+
+    def __init__(self, command, env, find=programs):
+        self.command, self.env, self.find = command, env, find
+        self.known = self._look()
+        self.versions = (self.known["omo"]["version"], self.known["claude"]["version"])
+
+    def _look(self):
+        # The hash comes first: a program that is replaced in between is found by the next look.
+        found = {name: {"path": os.path.realpath(path), "sha256": hash_of(path)} for name, path in zip(("omo", "claude"), self.find())}
+        for name, version in zip(found, versions_of(self.command, self.env)):
+            found[name]["version"] = version
+        return found
+
+    def changes(self):
+        try:
+            now = self._look()
+        except (OSError, Stop) as failure:
+            return [f"this run does not count: omo or Claude Code cannot be looked at any more: {failure}"]
+        return [f"this run does not count: the {part} of {name} changed from {was} to {now[name][part]}"
+                for name, parts in self.known.items() for part, was in parts.items() if now[name][part] != was]
+
+    def require_same(self):
+        changes = self.changes()
+        if changes:
+            raise Stop(EX_NOT_RUN, "; ".join(changes))
+
+
+def isolated_omo(home=pwd.getpwuid(os.getuid()).pw_dir, find=programs):
+    """The installed omo as every agent that asks the model gets it."""
+    omo, claude = find()
+    found = Installed(omo_command(omo, home), environment(claude, home), find)
+    require_tried(found.versions)
+    return found
 
 
 class Agent:
@@ -231,9 +269,9 @@ class Agent:
     and the model then has no tools. It holds before its first step until `begin`, so that others can learn its
     process identifier first; that stays the same when the shell becomes omo."""
 
-    def __init__(self, name, directory, server, command, env):
-        require_isolation(command, env)
-        self.name, self.changed = name, threading.Condition()
+    def __init__(self, name, directory, server, omo):
+        require_isolation(omo.command, omo.env)
+        self.name, self.omo, self.changed = name, omo, threading.Condition()
         self.turns, self.calls, self.troubles, self.answers = 0, [], [], {}
         self.surfaces = self.settled = self.ended = self.over = False
         self.level, self.said, self.usage, self.seconds = None, "", {}, 0.0
@@ -250,13 +288,14 @@ class Agent:
         self.errors = os.path.join(directory, f"agent-{name}.err")
         with open(self.errors, "wb") as errors:
             self.process = subprocess.Popen(
-                ["/bin/sh", "-c", 'read -r _ && exec "$@"', "sh", *command], cwd=place, env=env,
+                ["/bin/sh", "-c", 'read -r _ && exec "$@"', "sh", *omo.command], cwd=place, env=omo.env,
                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=errors)
         self.reader = threading.Thread(target=self._read, daemon=True)
         self.reader.start()
 
     def begin(self, tools):
         """Starts omo and waits until the server is the only one and offers as many tools as it should."""
+        self.omo.require_same()
         self._write(b"begin\n")
         self._wait(lambda: self.surfaces, READY_LIMIT, "omo did not start in time")
         self._send({"id": "surfaces", "type": "get_loaded_surfaces"})
@@ -805,15 +844,15 @@ def run(options):
             raise Stop(EX_UNAVAILABLE, f"{os.path.basename(path)} is not installed; run scripts/build-app")
     if subprocess.run(["/usr/bin/pgrep", "-qx", "Polypointer"]).returncode == 0:
         raise Stop(EX_NOT_RUN, "Polypointer runs; its agents would act at the same time, and both answer to one stop shortcut")
-    command, env, versions = isolated_omo()
+    omo = isolated_omo()
     build = f"{code_hash(DRIVER)} {code_hash(RELAY)}"
     log = Log(options.log)
 
     def make_agent(name, place, server):
-        return Agent(name, place, server, command, env)
+        return Agent(name, place, server, omo)
 
     def count():
-        log.write("start", task=options.scenario, **versions, build=build, run=count_run(options.scenario, build))
+        log.write("start", task=options.scenario, **omo.known, build=build, run=count_run(options.scenario, build))
 
     # ProbeDriver accepts only a directory named like those of gui-run, private to this user.
     with tempfile.TemporaryDirectory(prefix="pp-run-", dir=TEMPORARY) as place:
@@ -830,6 +869,7 @@ def run(options):
     for kind, fields in [("order", order), ("facts", facts), *(("agent", report) for report in reports)]:
         log.write(kind, **{name: value for name, value in fields.items() if name != "ev"})
     found = judge(order, facts, reports)
+    found["harness"] += omo.changes()
     if host.hung:
         found["product"].append("ProbeDriver did not end in time, so its main thread hung")
     failed = [whose for whose in ("harness", "product", "agent") if found[whose]]
@@ -866,12 +906,12 @@ def judge_rehearsal(lines):
 
 
 def rehearse(options):
-    command, env, versions = isolated_omo()
+    omo = isolated_omo()
     log = Log(options.log)
-    log.write("start", task="rehearsal", **versions, run=count_run("rehearsal", versions["omo"]))
+    log.write("start", task="rehearsal", **omo.known, run=count_run("rehearsal", omo.versions[0]))
     with tempfile.TemporaryDirectory(prefix="pp-agent-", dir=TEMPORARY) as directory:
         calls = os.path.join(directory, "calls.jsonl")
-        agent = Agent("1", directory, stand_in_server(calls), command, env)
+        agent = Agent("1", directory, stand_in_server(calls), omo)
         try:
             agent.begin(len(REHEARSAL_TOOLS))
             agent.work(REHEARSAL_TASK, seconds=180, turns=15)
@@ -880,7 +920,7 @@ def rehearse(options):
         with open(calls) as f:
             problems = judge_rehearsal([json.loads(line) for line in f])
     log.write("agent", **agent.report())
-    problems += agent.troubles + (["the agent was over a limit"] if agent.over else [])
+    problems += agent.troubles + omo.changes() + (["the agent was over a limit"] if agent.over else [])
     log.write("result", passed=not problems, problems=problems)
     for problem in problems:
         say(problem)
@@ -1008,27 +1048,27 @@ def judge_trial(requests, kept, home, report):
     return list(dict.fromkeys(problems))
 
 
-def trial(omo, claude):
+def trial(find=programs):
     """The versions of both programs and what their isolation lets through."""
     # The sandbox knows only real paths, and the usual temporary directory lies behind a link.
     with tempfile.TemporaryDirectory(prefix="pp-trial-", dir="/private/tmp") as directory, StandInModel() as model:
         home, port = f"{directory}/home", model.server_address[1]
-        kept = set_traps(home, port)
+        kept, (omo, claude) = set_traps(home, port), find()
         command, env = omo_command(omo, home), {**environment(claude, home), TOKEN: NO_TOKEN, "TMPDIR": directory}
         command[2] = closed_sandbox(home, port)
-        versions = versions_of(command, env)
-        agent = Agent("1", directory, stand_in_server(f"{directory}/calls.jsonl"), command, env)
+        started = Installed(command, env, find)
+        agent = Agent("1", directory, stand_in_server(f"{directory}/calls.jsonl"), started)
         try:
             agent.begin(len(REHEARSAL_TOOLS))
             agent.work("Say one word.", seconds=60, turns=3)
         finally:
             agent.end()
             model.shutdown()
-        return versions, judge_trial(model.requests, kept, home, agent.report())
+        return started.versions, judge_trial(model.requests, kept, home, agent.report()) + started.changes()
 
 
 def try_isolation(options):
-    versions, problems = trial(*programs())
+    versions, problems = trial()
     for problem in problems:
         say(problem)
     say(f"omo {versions[0]} with Claude Code {versions[1]}: " + (

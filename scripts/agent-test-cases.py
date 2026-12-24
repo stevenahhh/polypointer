@@ -7,6 +7,7 @@ import itertools
 import json
 import os
 import shlex
+import shutil
 import signal
 import socket
 import subprocess
@@ -184,8 +185,28 @@ def a_home(path):
 
 def isolated(case, home):
     """The invented omo, installed at an invented person and started like the real one. It leaves a file ".ran" there."""
-    omo, claude = install(case, home)
-    return t.omo_command(omo, home), t.environment(claude, home)
+    programs = install(case, home)
+    return t.Installed(t.omo_command(programs[0], home), t.environment(programs[1], home), lambda: programs)
+
+
+class Unchecked:
+    """What starts an agent, without a look at the programs."""
+
+    def __init__(self, command, env):
+        self.command, self.env = command, env
+
+    def require_same(self):
+        pass
+
+
+def replace(home, name="omo", text="# other bytes\n"):
+    """Like the update of omo: another file takes the place of the program."""
+    with open(f"{home}/{name}") as f:
+        changed = f.read() + text
+    with open(f"{home}/.new", "w") as f:
+        f.write(changed)
+    os.chmod(f"{home}/.new", 0o700)
+    os.replace(f"{home}/.new", f"{home}/{name}")
 
 
 def install(case, place, versions=("5.1.187", "2.1.357")):
@@ -204,7 +225,7 @@ def install(case, place, versions=("5.1.187", "2.1.357")):
 def run_agent(case, seconds=20.0, turns=10):
     # The sandbox knows only real paths, and the usual temporary directory lies behind a link.
     with tempfile.TemporaryDirectory(dir="/private/tmp") as directory:
-        agent = t.Agent("1", directory, ["/usr/bin/true"], *isolated(case, a_home(f"{directory}/home")))
+        agent = t.Agent("1", directory, ["/usr/bin/true"], isolated(case, a_home(f"{directory}/home")))
         try:
             agent.begin(9)
             agent.work("a task", seconds, turns)
@@ -499,10 +520,10 @@ def with_a_host(case, omo="good"):
     """Two agents under an invented host, from the start to the judge."""
     with tempfile.TemporaryDirectory(dir="/private/tmp") as place:
         counted, agents = [], []
-        command, env = isolated(omo, a_home(f"{place}/home"))
+        started = isolated(omo, a_home(f"{place}/home"))
 
         def make_agent(name, directory, server):
-            agents.append(t.Agent(name, directory, server, command, env))
+            agents.append(t.Agent(name, directory, server, started))
             return agents[-1]
 
         try:
@@ -599,13 +620,14 @@ def the_isolation():
     with tempfile.TemporaryDirectory(dir="/private/tmp") as directory:
         home, link = a_home(f"{directory}/home"), f"{directory}/link"
         os.symlink(home, link)
-        command, env = isolated("good", home)
-        yield "both versions are read", t.versions_of(command, env) == ("5.1.187", "2.1.357")
+        omo = isolated("good", home)
+        command, env = omo.command, omo.env
+        yield "both versions are read", omo.versions == ("5.1.187", "2.1.357")
         yield "omo is not started for that", not os.path.exists(f"{home}/.ran")
 
         def is_refused(command, env):
             for start in (lambda: t.versions_of(command, env),
-                          lambda: t.Agent("1", tempfile.mkdtemp(dir=directory), ["/usr/bin/true"], command, env).end()):
+                          lambda: t.Agent("1", tempfile.mkdtemp(dir=directory), ["/usr/bin/true"], Unchecked(command, env)).end()):
                 try:
                     start()
                     return False
@@ -642,19 +664,71 @@ def the_versions():
             told = str(stop) if stop.code == t.EX_NOT_RUN else ""
         yield f"no model is asked with {name}, and the versions are named", all(version in told for version in versions)
     with tempfile.TemporaryDirectory(dir="/private/tmp") as directory:
-        t.programs = lambda: install("good", a_home(directory), ("99.0.0", claude))
+        new = install("good", a_home(directory), ("99.0.0", claude))
         try:
-            t.isolated_omo(directory)
+            t.isolated_omo(directory, lambda: new)
             yield "whoever asks the model asks for the versions first", False
         except t.Stop as stop:
             yield "whoever asks the model asks for the versions first", "99.0.0" in str(stop) and not os.path.exists(f"{directory}/.ran")
+
+
+def the_replaced_programs():
+    def why_it_did_not_start(change):
+        """Whether the agent took no step, and why. `change` comes after the look at the start of the run."""
+        with tempfile.TemporaryDirectory(dir="/private/tmp") as directory:
+            home = a_home(f"{directory}/home")
+            omo = isolated("good", home)
+            agent = t.Agent("1", directory, ["/usr/bin/true"], omo)
+            change(home, omo)
+            try:
+                agent.begin(9)
+                return None
+            except t.Stop as stop:
+                return str(stop) if stop.code == t.EX_NOT_RUN and not os.path.exists(f"{home}/.ran") else None
+            finally:
+                agent.end()
+
+    def move(home, omo):
+        os.mkdir(f"{home}/later")
+        elsewhere = [f"{home}/{name}" for name in ("omo", "later/claude")]
+        shutil.copy(f"{home}/claude", elsewhere[1])
+        omo.find = lambda: elsewhere
+
+    def newer(home, omo):
+        with open(f"{home}/omo") as f:
+            text = f.read().replace("5.1.187", "99.0.0")
+        with open(f"{home}/omo", "w") as f:
+            f.write(text)
+
+    for name, change, words in [
+        ("omo with other bytes and the same version", lambda home, _: replace(home), ["the sha256 of omo"]),
+        ("Claude Code with other bytes", lambda home, _: replace(home, "claude"), ["the sha256 of claude"]),
+        ("a newer omo", newer, ["the version of omo changed from 5.1.187 to 99.0.0"]),
+        ("a link of Claude Code that moved", move, ["the path of claude"]),
+        ("an omo that is gone", lambda home, _: os.remove(f"{home}/omo"), ["cannot be looked at"]),
+    ]:
+        told = why_it_did_not_start(change) or ""
+        yield f"no agent starts with {name}", "does not count" in told and all(word in told for word in words)
+    yield "without a change the agent starts", why_it_did_not_start(lambda *_: None) is None
+    with tempfile.TemporaryDirectory(dir="/private/tmp") as directory:
+        omo = isolated("good", a_home(f"{directory}/home"))
+        agent = t.Agent("1", directory, ["/usr/bin/true"], omo)
+        before = omo.changes()
+        agent.begin(9)
+        replace(f"{directory}/home")
+        agent.work("a task", 20, 10)
+        agent.end()
+        after = omo.changes()
+        yield "a run in which omo was updated says that it does not count", before == [] and len(after) == 1 and "does not count" in after[0]
+        yield "the log holds path, version and hash of both", all(set(one) == {"path", "version", "sha256"} for one in omo.known.values())
 
 
 def the_trial():
     for case, words in [("trial", None), ("trialTool", "other tools: ['Bash'"), ("trialLacksTool", "not offered"),
                         ("trialInstructions", "~/.claude/CLAUDE.md"), ("trialServer", "was started"), ("trialSilent", "nothing is shown")]:
         with tempfile.TemporaryDirectory(dir="/private/tmp") as directory:
-            versions, problems = t.trial(*install(case, directory, ("9.8.7", "6.5.4")))
+            invented_programs = install(case, directory, ("9.8.7", "6.5.4"))
+            versions, problems = t.trial(lambda: invented_programs)
         yield f"the trial names the versions that it tried: {case}", versions == ("9.8.7", "6.5.4")
         yield f"the trial tells: {case}", problems == [] if words is None else len(problems) == 1 and words in problems[0]
     with tempfile.TemporaryDirectory(dir="/private/tmp") as home:
@@ -726,7 +800,7 @@ def rehearsals():
 
 
 def self_test():
-    groups, results = [the_agent, what_omo_gets, the_isolation, the_versions, the_sandbox, the_trial, the_count, rehearsals, the_judge, the_worst_runs, the_host, the_hung_host], {}
+    groups, results = [the_agent, what_omo_gets, the_isolation, the_versions, the_replaced_programs, the_sandbox, the_trial, the_count, rehearsals, the_judge, the_worst_runs, the_host, the_hung_host], {}
 
     def run(group):
         results[group] = list(group())

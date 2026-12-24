@@ -11,9 +11,13 @@ import Synchronization
 ///
 /// Windows are told apart by frame and title. When a window of the app in front moves, or changes
 /// its size or title, the answer is checked again, and a known window becomes unknown unless that
-/// one check confirms it. An app reports a move only after the window server made it. If it still
-/// reports the old frame before and after the listing, and does not show the window that now has
-/// that frame, the answer can be wrong until the notification of the move was handled.
+/// one check confirms it. The key window is on screen, so no other window is ever the answer.
+///
+/// What stays open: an app reports a move only after the window server made it. If it still reports
+/// the old frame before and after the listing, and another of its windows is on screen at that frame
+/// but missing from what the app shows, that window is reported although it is the wrong one. This
+/// lasts until the check after the notification of the move has finished, and the check waits for
+/// the lane of the app. If the app sends no such notification, it lasts until the next change.
 public final class HumanFocusMonitor: HumanFocusSource {
     private struct State {
         var live = HumanFocus.unknown(frontApp: nil)
@@ -27,7 +31,7 @@ public final class HumanFocusMonitor: HumanFocusSource {
         var closeObservations: [any AXObservation] = []
         var resolving: Task<Void, Never>?
         var isReading = false
-        /// A window changed since the current read began, so its answer does not count.
+        /// A window changed since the app was asked, so the answer alone does not settle anything.
         var changedDuringRead = false
 
         var reported: HumanFocus {
@@ -118,7 +122,8 @@ public final class HumanFocusMonitor: HumanFocusSource {
     }
 
     /// A read in progress is marked instead of restarted: a drag sends notifications faster than an
-    /// app answers, and restarting for each would postpone every answer to the end of the drag.
+    /// app answers, and restarting for each would postpone every answer to the end of the drag. The
+    /// mark cannot hide a change of the focus, because `focusChanged` always restarts.
     private func layoutChanged(in pid: Int32) {
         update { state in
             guard state.live.frontApp == pid else { return nil }
@@ -173,7 +178,7 @@ public final class HumanFocusMonitor: HumanFocusSource {
             if attempt > 0, (try? await clock.sleep(until: clock.now + delays[attempt])) == nil { return }
             guard beginRead(generation) else { return }
             // Any failure leaves the state unknown, which is what the engine must see.
-            let answer = try? await readFocus(pid)
+            let answer = try? await readFocus(pid, generation)
             switch endRead(answer, pid, generation) {
             case .settled, .outdated: return
             case .changed: attempt = 0
@@ -191,15 +196,23 @@ public final class HumanFocusMonitor: HumanFocusSource {
         }
     }
 
+    /// Forgets changes from the wait for the lane, where an action of an agent may just have caused
+    /// them: an app sends a notification after the change, so the answers that follow include it.
+    private func askingApp(_ generation: UInt64) {
+        state.withLock { state in
+            if state.generation == generation { state.changedDuringRead = false }
+        }
+    }
+
     private func endRead(_ answer: Answer?, _ pid: Int32, _ generation: UInt64) -> ReadEnd {
         var end = ReadEnd.outdated
         update { state in
             guard state.generation == generation else { return nil }
             state.isReading = false
-            if let focus = answer?.focus, !state.changedDuringRead {
+            if let focus = answer?.focus, !state.changedDuringRead || focus == state.live {
                 state.live = focus
                 state.closeObservations = []
-                end = .settled
+                end = state.changedDuringRead ? .changed : .settled
             } else {
                 state.live = .unknown(frontApp: pid)
                 state.closeObservations = answer?.closeObservations ?? []
@@ -211,7 +224,7 @@ public final class HumanFocusMonitor: HumanFocusSource {
     }
 
     /// Subscribes before it reads, so a change during the read is not missed.
-    private func readFocus(_ pid: Int32) async throws -> Answer {
+    private func readFocus(_ pid: Int32, _ generation: UInt64) async throws -> Answer {
         let accessibility = self.accessibility
         let catalog = self.catalog
         let clock = self.clock
@@ -229,7 +242,8 @@ public final class HumanFocusMonitor: HumanFocusSource {
                     if state.live.frontApp == pid { state.observations = observations }
                 }
             }
-            return try await turn.call(until: clock.now + Self.callTimeout) {
+            return try await turn.call(until: clock.now + Self.callTimeout) { [self] in
+                askingApp(generation)
                 let (focus, shown) = try catalog.focus(of: pid)
                 guard focus == nil else { return Answer(focus: focus, closeObservations: []) }
                 // The close of a look-alike can settle it. One that is gone already cannot be

@@ -47,7 +47,7 @@ public enum WindowCatalogError: Error, Hashable, Sendable {
 }
 
 public enum WindowWatch: Hashable, Sendable {
-    /// `closedWindows` reports the close when it happens.
+    /// `closedWindows` reports the close when it happens, or `lostWatches` that it no longer will.
     case watching
     case closed
     /// The window cannot be told apart from another one of its process.
@@ -67,7 +67,12 @@ public final class WindowCatalog: Sendable {
         var info: WindowInfo
         /// Distinguishes two windows that used the same `WindowRef` one after the other.
         let incarnation: UInt64
-        var watch: (any AXObservation)?
+        var watch: Watch?
+    }
+
+    private struct Watch: Sendable {
+        let element: AXElement
+        let observation: any AXObservation
     }
 
     private struct State {
@@ -82,6 +87,11 @@ public final class WindowCatalog: Sendable {
     /// Every closed window once, for `SeatEngine.windowClosed`. It supports one consumer.
     public let closedWindows: AsyncStream<WindowRef>
     private let closed: AsyncStream<WindowRef>.Continuation
+    /// Windows whose watch turned out to follow another window and could not be corrected. They are
+    /// still open; from here on their close is reported as after `WindowWatch.unavailable`. It
+    /// supports one consumer.
+    public let lostWatches: AsyncStream<WindowRef>
+    private let lost: AsyncStream<WindowRef>.Continuation
     private let server: any WindowServer
     private let accessibility: any AccessibilitySystem
     private let lanes: ProcessLanes
@@ -94,6 +104,7 @@ public final class WindowCatalog: Sendable {
         self.lanes = lanes
         self.clock = clock
         (closedWindows, closed) = AsyncStream.makeStream(of: WindowRef.self, bufferingPolicy: .unbounded)
+        (lostWatches, lost) = AsyncStream.makeStream(of: WindowRef.self, bufferingPolicy: .unbounded)
     }
 
     /// The windows now, on every Space and including minimized ones.
@@ -121,15 +132,29 @@ public final class WindowCatalog: Sendable {
 
     /// Finds the accessibility window that shows `window`. It blocks on calls into the process, so
     /// run it inside a turn on the lane of that process. Throws when the app or the window server
-    /// gives no answer. A match counts only if the app says the same before and after the listing.
+    /// gives no answer. A match counts only if the app says the same before and after the listing,
+    /// and a window that is not on screen matches only one that is minimized or whose app is hidden.
+    ///
+    /// What stays open: the app still reports the old frame of a window that moved away, and does not
+    /// show `window`, which is on screen at that frame. Then the element belongs to the other window.
+    /// So read the frame of the element again after acting, and treat a difference as uncertain.
     public func match(_ window: WindowRef) throws -> WindowMatch<AXWindow> {
         let before = try accessibility.windows(pid: window.pid)
         let listed = try windows()
-        let after = try accessibility.windows(pid: window.pid)
         let found = WindowMatching.accessibilityWindow(for: window, among: before, in: listed)
+        if case .one(let shown) = found, !Self.isOnScreen(window, in: listed),
+           !accessibility.isPutAway(shown, pid: window.pid) {
+            return .changed
+        }
+        let after = try accessibility.windows(pid: window.pid)
         guard found == WindowMatching.accessibilityWindow(for: window, among: after, in: listed) else { return .changed }
-        if case .one = found { return found }
-        return before == after ? found : .changed
+        guard case .one(let shown) = found else { return before == after ? found : .changed }
+        correctWatch(of: window, shownBy: shown)
+        return found
+    }
+
+    private static func isOnScreen(_ window: WindowRef, in listed: [WindowInfo]) -> Bool {
+        listed.contains { $0.window == window && $0.isOnScreen }
     }
 
     /// Where the human is while `pid` is in front, by the same rule as `match` and blocking like it.
@@ -154,7 +179,7 @@ public final class WindowCatalog: Sendable {
             return hasWindow ? nil : .noKeyWindow(frontApp: pid)
         }
         let match = WindowMatching.window(for: focused, among: shown.all, pid: pid, in: listed)
-        guard case .one(let window) = match else { return nil }
+        guard case .one(let window) = match, isOnScreen(window, in: listed) else { return nil }
         return .window(window)
     }
 
@@ -173,8 +198,8 @@ public final class WindowCatalog: Sendable {
         return state.withLock { state in
             guard state.entries[window]?.incarnation == incarnation else { return .closed }
             switch found {
-            case .one(let observation):
-                state.entries[window]?.watch = observation
+            case .one(let watch):
+                state.entries[window]?.watch = watch
                 return .watching
             case .ambiguous: return .ambiguous
             case .notFound, .changed: return .unavailable
@@ -184,15 +209,11 @@ public final class WindowCatalog: Sendable {
 
     private func subscribe(
         to window: WindowRef, incarnation: UInt64, until deadline: Moment
-    ) async -> WindowMatch<any AXObservation> {
+    ) async -> WindowMatch<Watch> {
         do {
             return try await lanes.withTurn(for: window.pid, until: deadline) { turn in
                 try await turn.call(until: deadline) { [self] in
-                    try match(window).map { shown in
-                        try accessibility.observeClose(of: shown, pid: window.pid) { [weak self] in
-                            self?.windowDestroyed(window, incarnation: incarnation)
-                        }
-                    }
+                    try match(window).map { try follow($0, as: window, incarnation: incarnation) }
                 }
             }
         } catch {
@@ -207,9 +228,64 @@ public final class WindowCatalog: Sendable {
         }
     }
 
-    private func windowDestroyed(_ window: WindowRef, incarnation: UInt64) {
+    private func follow(_ shown: AXWindow, as window: WindowRef, incarnation: UInt64) throws -> Watch {
+        let element = shown.element
+        return Watch(element: element, observation: try accessibility.observeClose(of: shown, pid: window.pid) { [weak self] in
+            self?.elementDestroyed(element, watchedAs: window, incarnation: incarnation)
+        })
+    }
+
+    /// A later match can show that the watch follows another window.
+    private func correctWatch(of window: WindowRef, shownBy shown: AXWindow) {
+        let wrong = state.withLock { state -> UInt64? in
+            guard let entry = state.entries[window], let watch = entry.watch, watch.element != shown.element else { return nil }
+            return entry.incarnation
+        }
+        guard let incarnation = wrong else { return }
+        let watch = try? follow(shown, as: window, incarnation: incarnation)
         state.withLock { state in
-            if state.entries[window]?.incarnation == incarnation { close(window, in: &state) }
+            guard state.entries[window]?.incarnation == incarnation else { return }
+            state.entries[window]?.watch = watch
+            if watch == nil { lost.yield(window) }
+        }
+    }
+
+    /// A window that is still on screen did not close: the window server is late, or the watch
+    /// followed another window.
+    private func elementDestroyed(_ element: AXElement, watchedAs window: WindowRef, incarnation: UInt64) {
+        guard !isSettled(window, incarnation: incarnation, afterCloseOf: element) else { return }
+        Task.detached { [weak self, clock] in
+            for delay in Self.watchRetryDelays {
+                guard (try? await clock.sleep(until: clock.now + delay)) != nil, let self else { return }
+                if isSettled(window, incarnation: incarnation, afterCloseOf: element) { return }
+            }
+            await self?.watchAgain(window, incarnation: incarnation)
+        }
+    }
+
+    /// Reports the window closed, unless it is still on screen: then the answer is false. Without a
+    /// listing the notification is believed. A watch that follows another element by now is right.
+    private func isSettled(_ window: WindowRef, incarnation: UInt64, afterCloseOf element: AXElement) -> Bool {
+        let listed = try? windows()
+        return state.withLock { state in
+            guard let entry = state.entries[window], entry.incarnation == incarnation else { return true }
+            if let watch = entry.watch, watch.element != element { return true }
+            if listed != nil, entry.info.isOnScreen { return false }
+            close(window, in: &state)
+            return true
+        }
+    }
+
+    private func watchAgain(_ window: WindowRef, incarnation: UInt64) async {
+        let isOpen = state.withLock { state in
+            guard state.entries[window]?.incarnation == incarnation else { return false }
+            state.entries[window]?.watch = nil
+            return true
+        }
+        guard isOpen else { return }
+        switch try? await watch(window) {
+        case .watching, .closed: break
+        case .ambiguous, .unavailable, nil: lost.yield(window)
         }
     }
 

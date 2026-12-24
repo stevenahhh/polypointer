@@ -90,9 +90,110 @@ struct WindowCatalogTests {
 
     @Test func watchedWindowIsReportedWhenItCloses() async throws {
         #expect(try await harness.watch(Fixture.a) == .watching)
+        // Some apps keep a closed window for later; the server then lists it off screen.
+        harness.server.set([Fixture.info(Fixture.a, Fixture.frameA, "A", onScreen: false), Fixture.infoB, Fixture.infoPage])
         harness.accessibility.notifyClose(Fixture.shownA)
         #expect(harness.accessibility.liveCloseObservations == 0)
-        #expect(try await harness.closes().first == Fixture.a)
+        #expect(try await harness.next(of: catalog.closedWindows) == Fixture.a)
+    }
+
+    @Test func closeIsReportedWhenTheServerListsTheWindowALittleLonger() async throws {
+        #expect(try await harness.watch(Fixture.a) == .watching)
+        harness.accessibility.notifyClose(Fixture.shownA)
+        try await harness.clock.waitForSleeper(in: .milliseconds(100))
+        harness.server.set([Fixture.infoB, Fixture.infoPage])
+        harness.clock.advance(by: .milliseconds(100))
+        #expect(try await harness.next(of: catalog.closedWindows) == Fixture.a)
+    }
+
+    @Test func closeIsBelievedWhenTheServerGivesNoList() async throws {
+        #expect(try await harness.watch(Fixture.a) == .watching)
+        harness.server.set(nil)
+        harness.accessibility.notifyClose(Fixture.shownA)
+        #expect(try await harness.next(of: catalog.closedWindows) == Fixture.a)
+    }
+
+    /// The one case that matching leaves open: `watch(b)` follows the element of A.
+    private func watchBThroughA() async throws {
+        harness.stack(title: nil)
+        harness.accessibility.setWindows([Fixture.shown(1, Fixture.frameA, nil)], pid: Fixture.editor)
+        harness.serverMovesA(title: nil)
+        #expect(try await harness.watch(Fixture.b) == .watching)
+    }
+
+    /// A closes, and the server lists only B, still on screen.
+    private func closeA() async throws {
+        harness.server.set([Fixture.info(Fixture.b, Fixture.frameA, nil)])
+        harness.accessibility.notifyClose(Fixture.shown(1, Fixture.frameA, nil))
+        for delay in WindowCatalog.watchRetryDelays {
+            try await harness.clock.waitForSleeper(in: delay)
+            harness.clock.advance(by: delay)
+        }
+    }
+
+    @Test func closeOfAnotherWindowMovesTheWatchToTheRightOne() async throws {
+        let shownB = Fixture.shown(2, Fixture.frameA, nil)
+        try await watchBThroughA()
+        harness.accessibility.setWindows([shownB], pid: Fixture.editor)
+        let observed = harness.accessibility.nextCloseObservation(of: shownB)
+        try await closeA()
+        try await within { await observed.wait() }
+        harness.server.set([])
+        harness.accessibility.notifyClose(shownB)
+        #expect(try await harness.closes() == [Fixture.a, Fixture.b])
+    }
+
+    @Test func watchThatCannotBeCorrectedIsReportedLost() async throws {
+        try await watchBThroughA()
+        harness.accessibility.setWindows([], pid: Fixture.editor)
+        try await closeA()
+        #expect(try await harness.next(of: catalog.lostWatches) == Fixture.b)
+        #expect(try await harness.next(of: catalog.closedWindows) == Fixture.a)
+        #expect(harness.accessibility.liveCloseObservations == 0)
+    }
+
+    @Test func laterMatchCorrectsAWrongWatch() async throws {
+        let shownB = Fixture.shown(2, Fixture.frameA, nil)
+        try await watchBThroughA()
+        harness.appReportsMoveOfA(title: nil)
+        let observed = harness.accessibility.nextCloseObservation(of: shownB)
+        #expect(try catalog.match(Fixture.b) == .one(shownB))
+        try await within { await observed.wait() }
+        #expect(harness.accessibility.liveCloseObservations == 1)
+        harness.accessibility.notifyClose(Fixture.shown(1, Fixture.frameA, nil))
+        harness.server.set([Fixture.info(Fixture.b, Fixture.frameA, nil)])
+        try catalog.windows()
+        harness.server.set([])
+        harness.accessibility.notifyClose(shownB)
+        #expect(try await harness.closes() == [Fixture.a, Fixture.b])
+    }
+
+    /// The close of A arrives first, then a match corrects the watch, then B leaves the screen.
+    @Test func watchCorrectedDuringTheRecheckIsNotReportedClosed() async throws {
+        let shownB = Fixture.shown(2, Fixture.frameA, nil)
+        try await watchBThroughA()
+        harness.server.set([Fixture.info(Fixture.b, Fixture.frameA, nil)])
+        harness.accessibility.setWindows([shownB], pid: Fixture.editor)
+        harness.accessibility.notifyClose(Fixture.shown(1, Fixture.frameA, nil))
+        try await harness.clock.waitForSleeper(in: .milliseconds(100))
+        #expect(try catalog.match(Fixture.b) == .one(shownB))
+        harness.server.set([Fixture.info(Fixture.b, Fixture.frameA, nil, onScreen: false)])
+        let listed = harness.server.nextListing()
+        harness.clock.advance(by: .milliseconds(100))
+        try await within { await listed.wait() }
+        #expect(try catalog.windows().map(\.window) == [Fixture.b])
+        #expect(harness.accessibility.liveCloseObservations == 1)
+        #expect(try await harness.closes() == [Fixture.a, Fixture.b], "b only now, by the listing")
+    }
+
+    /// B is on another Space, and the app still reports the old frame of A.
+    @Test func windowThatIsNotOnScreenMatchesOnlyOneThatIsPutAway() throws {
+        harness.stack(title: nil)
+        harness.accessibility.setWindows([Fixture.shown(1, Fixture.frameA, nil)], pid: Fixture.editor)
+        harness.serverMovesA(title: nil, bOnScreen: false)
+        #expect(try catalog.match(Fixture.b) == .changed)
+        harness.accessibility.putAway()
+        #expect(try catalog.match(Fixture.b) == .one(Fixture.shown(1, Fixture.frameA, nil)))
     }
 
     @Test func windowThatClosesBetweenListingAndMatchingIsClosed() async throws {
@@ -109,7 +210,10 @@ struct WindowCatalogTests {
     }
 
     @Test func windowThatClosesWhileTheWatchStartsIsClosed() async throws {
-        // The server still lists the window, so only the notification tells.
+        // The server still lists the window, off screen, so only the notification tells.
+        harness.server.afterListing(2) { [server = harness.server] in
+            server.set([Fixture.info(Fixture.a, Fixture.frameA, "A", onScreen: false), Fixture.infoB, Fixture.infoPage])
+        }
         harness.accessibility.closeOnObserve()
         #expect(try await harness.watch(Fixture.a) == .closed)
         #expect(harness.accessibility.liveCloseObservations == 0)

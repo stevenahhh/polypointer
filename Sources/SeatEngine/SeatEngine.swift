@@ -341,9 +341,12 @@ public actor SeatEngine: CursorStream {
                 }
             }
 
-            // Success after a refused event is not believed: the action did not run to its end.
-            if case .value(.success) = raced, let refusal = validity.refusal {
-                raced = .value(.failure(action.interrupted == nil ? refusal : .stopped))
+            if case .value(let result) = raced {
+                let believed = Self.believed(result, refusal: validity.refusal)
+                if let cause = action.interrupted ?? validity.focusLoss, Self.wasCut(believed) {
+                    return stopped(cause, kind, unreleased: await endAndRelease(kind, seat: seat, window: window, action: action))
+                }
+                raced = .value(believed)
             }
             switch raced {
             case .value(.success(let delivery)):
@@ -365,8 +368,9 @@ public actor SeatEngine: CursorStream {
                 let unreleased = await endAndRelease(kind, seat: seat, window: window, action: action)
                 return finish(.uncertain(Observation("permit deadline passed during dispatch")), kind, unreleased: unreleased)
             case .value(.failure(.stopped)):
-                let cause = action.interrupted ?? validity.focusLoss ?? .humanStop
-                return stopped(cause, kind, unreleased: await endAndRelease(kind, seat: seat, window: window, action: action))
+                // A stop of the human would have interrupted the action, so there was none.
+                let unreleased = await endAndRelease(kind, seat: seat, window: window, action: action)
+                return finish(.uncertain(Observation("backend stopped by itself")), kind, unreleased: unreleased)
             case .deadline:
                 let unreleased = await endAndRelease(kind, seat: seat, window: window, action: action)
                 return finish(.uncertain(Observation("backend did not return before the deadline")), kind, unreleased: unreleased)
@@ -376,6 +380,24 @@ public actor SeatEngine: CursorStream {
                 // The interruption already sealed the permit; release what the backend may hold.
                 return stopped(cause, kind, unreleased: await releaseAfterAction(kind, seat: seat, window: window))
             }
+        }
+    }
+
+    /// What a backend's answer is worth when its permit refused an event. Success is not believed,
+    /// because the action did not run to its end, and `stopped` gives way to the real refusal.
+    static func believed(_ result: Result<Delivery, ActionError>, refusal: ActionError?) -> Result<Delivery, ActionError> {
+        switch result {
+        case .success, .failure(.stopped): refusal.map { .failure($0) } ?? result
+        case .failure: result
+        }
+    }
+
+    /// Whether the permit ended the action. An interruption seals the permit, and a backend that is
+    /// refused by the seal cannot tell a close from a passed deadline.
+    static func wasCut(_ result: Result<Delivery, ActionError>) -> Bool {
+        switch result {
+        case .failure(.stopped), .failure(.deadline): true
+        case .success, .failure(.notDispatched), .failure(.dispatchedUnverified): false
         }
     }
 

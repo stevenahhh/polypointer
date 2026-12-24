@@ -9,7 +9,7 @@ final class PromptView: NSView {
     private let column = NSStackView()
     private let waiting = NSTextField(labelWithString: "")
     private let hint: NSTextField
-    private let more = DetailsButton()
+    private var more: Disclosure?
     private var buttons: [ClickOnlyButton] = []
     /// Left of the column, so no button moves when it opens.
     private var details: NSView?
@@ -211,12 +211,9 @@ final class PromptView: NSView {
 /// What few people need to read before they answer.
 extension PromptView {
     private func addMore() {
-        more.title = content.more
-        more.font = small
-        more.target = self
-        more.action = #selector(toggleDetails)
-        more.setAccessibilityHelp(content.details.joined(separator: " "))
-        more.point(left: true)
+        let help = content.details.joined(separator: " ")
+        let more = Disclosure(content.more, help: help, font: small, target: self, action: #selector(toggleDetails))
+        self.more = more
         add(more, below: 8)
     }
 
@@ -243,30 +240,10 @@ extension PromptView {
             details = stack
             width.constant += extra + Self.margin
         }
-        more.point(left: details == nil)
+        more?.isOpen = details != nil
         setFrameSize(fittingSize)
         needsDisplay = true
         onResize?()
-    }
-}
-
-/// The details answer nothing, so any press opens them, also one by VoiceOver.
-private final class DetailsButton: NSButton {
-    override init(frame: NSRect) {
-        super.init(frame: frame)
-        isBordered = false
-        contentTintColor = .secondaryLabelColor
-        imagePosition = .imageLeading
-        refusesFirstResponder = true
-    }
-
-    @available(*, unavailable) required init?(coder: NSCoder) { fatalError("not used") }
-
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-
-    /// To the side on which the details open, or back.
-    func point(left: Bool) {
-        image = NSImage(systemSymbolName: left ? "chevron.left" : "chevron.right", accessibilityDescription: nil)
     }
 }
 

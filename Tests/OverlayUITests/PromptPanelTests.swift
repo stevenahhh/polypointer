@@ -100,6 +100,19 @@ struct PromptPanelTests {
         #expect(panel.panel.frame.minX == Fixture.display.visibleFrame.minX && panel.panel.frame.maxY == top)
     }
 
+    @Test func theDisclosureShowsWhetherTheDetailsAreOpen() throws {
+        let panel = panel()
+        panel.show(app, id: 1)
+        let view = try #require(panel.panel.contentView), width = panel.panel.frame.width
+        let triangle = try #require(all(view).compactMap { $0 as? NSButton }.first { $0.bezelStyle == .disclosure })
+        let words = try #require(all(view).compactMap { $0 as? NSButton }.first { $0.title == "More about allowing" })
+        #expect(triangle.state == .off)
+        for (button, isOpen) in [(triangle, true), (words, false), (words, true), (triangle, false)] {
+            button.performClick(nil)
+            #expect(triangle.state == (isOpen ? .on : .off) && (panel.panel.frame.width > width) == isOpen)
+        }
+    }
+
     @Test func symbolsGrowWithTheText() {
         let heights = [CGFloat(1), 1.3].map { scale in
             let content = PromptContent(.action(Fixture.request), names: names, styles: TextStyles(scale: scale))

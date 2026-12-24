@@ -5,6 +5,8 @@ struct Aim: Hashable, Sendable {
     let token: String
     /// What a press here sets off. A classifier is told about this and nothing else.
     let judged: String
+    /// The other controls that the same press sets off.
+    let also: [String]
     let x: Double
     let y: Double
     /// The same point in whole pixels of the document, and the browser's number of the node there. Nil
@@ -18,15 +20,15 @@ struct Aim: Hashable, Sendable {
     let frame: String?
     let isDraggable: Bool
     let isSecure: Bool
-    /// How the expected condition stood at the last look, and what was around the judged element.
+    /// How the expected condition stood at the last look, and what was around the judged element and the others.
     var condition: String?
-    var around: Around?
+    var around: [Around] = []
 }
 
 enum Pointing: Sendable {
     case met(Aim)
     case offscreen
-    /// A press there would set off another element, or more than one: these.
+    /// A press there would set off these, and the target is not among them or not all of them can be named.
     case other([JSONValue])
     /// The target changed, or something is there that the reader cannot see, as in a closed shadow root.
     case unknown
@@ -36,6 +38,8 @@ enum Pointing: Sendable {
 
 enum PointerUse: String, Sendable {
     case press, drop, wheel
+    /// Looks for a field to type into. Nothing else may act there.
+    case type
 }
 
 extension BrowserVerdicts {
@@ -59,7 +63,7 @@ extension PageSession {
     ) async throws(CDPFailure) -> Pointing {
         let found = try await read("aim", [.object(spec), .string(use.rawValue)], in: document, until: deadline)
         if let problem = found["problem"] { return Self.pointing(problem, found) }
-        guard let token = found["token"]?.string, let judged = found["judged"]?.string, let frame = found["frame"]?.string,
+        guard let token = found["token"]?.string, let judged = found["judged"]?.string, let also = Self.tokens(found["also"]), let frame = found["frame"]?.string,
               let x = found["x"]?.number, let y = found["y"]?.number, let column = found["column"]?.int, let row = found["row"]?.int
         else { return .unknown }
         guard verdicts.allows(frame: frame) else { return .frame }
@@ -79,7 +83,7 @@ extension PageSession {
             if let other = try await listeningNode(before: judged, count: inner, in: document, until: deadline) { return other }
         }
         return .met(Aim(
-            token: token, judged: judged, x: x, y: y, column: column, row: row, node: node, hosts: hosts, frame: frameID,
+            token: token, judged: judged, also: also, x: x, y: y, column: column, row: row, node: node, hosts: hosts, frame: frameID,
             isDraggable: found["draggable"]?.bool ?? false, isSecure: found["secure"]?.bool ?? true
         ))
     }
@@ -105,9 +109,10 @@ extension PageSession {
             var node: Int?
             if let seen { node = try await nodeNumber(seen, until: deadline) }
             guard try await hideNothing(roots, until: deadline) else { return .unknown }
+            guard Self.tokens(now["also"]) == aim.also else { return .unknown }
             if now["moved"]?.bool == false, node == aim.node {
                 aim.condition = now["condition"]?.string
-                aim.around = Around(now["around"])
+                aim.around = [Around(now["around"])] + (now["alsoAround"]?.array ?? []).map { Around($0) }
                 return .met(aim)
             }
             let again = try await point(
@@ -115,9 +120,16 @@ extension PageSession {
                 until: deadline
             )
             guard case .met(let next) = again else { return again }
+            guard next.judged == aim.judged, next.also == aim.also else { return .unknown }
             aim = next
         }
         return .unknown
+    }
+
+    static func tokens(_ list: JSONValue?) -> [String]? {
+        guard let list = list?.array else { return nil }
+        let tokens = list.compactMap(\.string)
+        return tokens.count == list.count ? tokens : nil
     }
 
     private static func pointing(_ problem: JSONValue, _ answer: JSONValue) -> Pointing {

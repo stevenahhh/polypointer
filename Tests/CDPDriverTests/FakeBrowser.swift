@@ -252,9 +252,9 @@ final class FakeBrowser: CDPSocketOpening {
     }
 
     /// What the reader answers when it aims at `token`.
-    static func aim(_ token: String, frame: String = "none", inner: Int = 0) -> JSONValue {
+    static func aim(_ token: String, frame: String = "none", inner: Int = 0, also: [JSONValue] = []) -> JSONValue {
         ["token": .string(token), "judged": .string(token), "x": 1, "y": 1, "column": 1, "row": 1, "frame": .string(frame),
-         "draggable": true, "secure": false, "hosts": 1, "inner": .number(Double(inner))]
+         "draggable": true, "secure": false, "hosts": 1, "also": .array(also), "inner": .number(Double(inner))]
     }
 
     /// A page with one element, "card", on which every action works.
@@ -273,8 +273,8 @@ final class FakeBrowser: CDPSocketOpening {
         case "aim":
             let spec = arguments.array?.first
             return ["token": token, "judged": token, "x": spec?["x"] ?? 60, "y": spec?["y"] ?? 35, "column": 60, "row": 35, "frame": "none",
-                    "draggable": true, "secure": false, "hosts": 1, "inner": 0]
-        case "confirm": return ["frame": "none", "moved": false, "around": around]
+                    "draggable": true, "secure": false, "hosts": 1, "also": [], "inner": 0]
+        case "confirm": return ["frame": "none", "moved": false, "also": [], "around": around]
         case "around": return around
         case "focused": return ["token": token, "isClear": true, "hosts": 1]
         case "proof", "untilProof":
@@ -283,6 +283,7 @@ final class FakeBrowser: CDPSocketOpening {
         case "untilHolds": return "holds"
         case "path": return ["count": 2, "own": 1, "deep": 1, "events": ["click", "focus"]]
         case "untold", "hosts": return 0
+        case "others": return []
         default: return [:]
         }
     }

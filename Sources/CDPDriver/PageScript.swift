@@ -407,7 +407,7 @@ enum PageScript {
         && (HOSTS.has(tagOf(at)) || tagOf(at).includes('-')));
       const actingAt = (node) => reachOf(node).filter((at) => isElement(at) && actsItself(at));
       // The one place that decides what a press on a node sets off. `acting` are all controls on its way that do
-      // something by themselves. Which of several the browser picks is not predicted: then nothing is pressed.
+      // something by themselves. Which of several the browser picks is not predicted: all of them count.
       const hitOf = (node) => {
         const frame = !isFrame(node) ? 'none' : frameDocument(node) ? 'sameSite' : 'crossOrigin';
         if (frame !== 'none') return { node, acting: [], control: node, frame };
@@ -421,13 +421,21 @@ enum PageScript {
         return node ? hitOf(node) : null;
       };
       // Turning the wheel and dropping set no control off.
-      const isClear = (hit, use) => use !== 'press' || hit.acting.length < 2;
-      // Whether what is hit there is `el` and nothing else. A drop also counts for the very element under the
-      // pointer.
+      const sets = (use) => use === 'press' || use === 'type';
+      // Whether what is hit there is `el`, alone or, for a press, as one of several. A drop also counts for the very
+      // element under the pointer.
       const belongsTo = (el, hit, use) => {
         if (use === 'wheel') return contains(el, hit.node);
-        return isClear(hit, use)
-          && (hit.control === el || (hit.control === null && contains(el, hit.node)) || (use === 'drop' && hit.node === el));
+        if (sets(use) && hit.acting.length > 1) return use === 'press' && hit.acting.includes(el);
+        return hit.control === el || (hit.control === null && contains(el, hit.node)) || (use === 'drop' && hit.node === el);
+      };
+      // The other controls that a press on `el` sets off, or null when a person could not be told of all of them:
+      // each needs a name, and a question has room for three.
+      const othersOf = (acting, el) => {
+        if (acting.length < 2) return [];
+        const items = acting.map(itemOf), isNamed = (item) => squash(item.label || '') || visibleText(item.el);
+        if (!acting.includes(el) || acting.length > 3 || !items.every(isNamed)) return null;
+        return items.filter((item) => item.el !== el);
       };
       const isEditable = (el) => !get(el, 'disabled') && !get(el, 'readOnly') && (get(el, 'isContentEditable')
         || tagOf(el) === 'textarea' || (tagOf(el) === 'input' && TEXT_INPUTS.has(get(el, 'type'))));
@@ -481,22 +489,26 @@ enum PageScript {
         let spots = x === undefined ? spotsOf(named.el) : [[x, y]];
         if (!spots.length) return { problem: 'offscreen' };
         spots = spots.map(([left, top]) => settle(left, top));
-        const spot = spots.find((at) => {
+        const fits = (at) => {
           const hit = strike(...at);
-          return hit && isClear(hit, use) && (!named || belongsTo(named.el, hit, use));
-        });
+          return hit && (named ? belongsTo(named.el, hit, use) : use !== 'type' || hit.acting.length < 2);
+        };
+        // Beside the button in a card the link acts alone.
+        const spot = spots.find((at) => fits(at) && strike(...at).acting.length < 2) || spots.find(fits);
         if (!spot) return other(strike(...spots[0]));
         const hit = strike(...spot), judged = named || itemOf(hit.control ?? hit.node);
         const item = named || (use === 'drop' ? itemOf(hit.node) : judged);
+        const others = use === 'press' ? othersOf(hit.acting, judged.el) : [];
+        if (!others) return other(hit);
         aimed = hit.node;
-        hosts = aimedHosts = use === 'press' ? hostsFrom(aimed) : [];
+        hosts = aimedHosts = sets(use) ? hostsFrom(aimed) : [];
         // What is inside a frame is not seen here. There, the browser tells whether a drag begins.
         let draggable = hit.frame !== 'none';
         for (let node = hit.node; node && !draggable; node = parentOf(node)) draggable = get(node, 'draggable') === true;
         return {
-          token: tokenFor(item), judged: tokenFor(judged), x: spot[0], y: spot[1],
+          token: tokenFor(item), judged: tokenFor(judged), also: others.map(tokenFor), x: spot[0], y: spot[1],
           column: Math.round(spot[0] + scrollX), row: Math.round(spot[1] + scrollY), frame: hit.frame, draggable,
-          secure: item.secure, hosts: hosts.length, inner: use === 'press' && !actsItself(judged.el) ? innerNodes(judged.el).length : 0,
+          secure: item.secure, hosts: hosts.length, inner: sets(use) && !actsItself(judged.el) ? innerNodes(judged.el).length : 0,
         };
       };
 
@@ -751,7 +763,11 @@ enum PageScript {
           if (!item) return { problem: 'stale' };
           if (!hit || !belongsTo(item.el, hit, use)) return other(hit);
           answer.frame = hit.frame;
-          const now = use === 'press' ? hostsFrom(hit.node) : [];
+          const others = use === 'press' && about ? othersOf(hit.acting, about) : [];
+          if (!others) return other(hit);
+          answer.also = others.map(tokenFor);
+          answer.alsoAround = others.map((other) => aroundOf(other.el));
+          const now = sets(use) ? hostsFrom(hit.node) : [];
           answer.moved = hit.node !== aimed || now.length !== aimedHosts.length || now.some((at, index) => at !== aimedHosts[index]);
         }
         if (!armed) return answer;
@@ -903,6 +919,11 @@ enum PageScript {
         aimedNode: () => aimed,
         innerNode: (token, index) => innerNodes(elementOf(token))[index],
         innerRecord: (token, index) => recordOf(itemOf(innerNodes(elementOf(token))[index])),
+        // The others for an element that the pointer cannot reach yet.
+        others(token) {
+          const el = elementOf(token), acting = el ? actingAt(el) : [], others = othersOf(acting, el);
+          return others && (!acting.length || acting.includes(el)) ? others.map(tokenFor) : null;
+        },
         hosts(token) {
           const el = elementOf(token);
           hosts = el ? hostsFrom(el) : [];

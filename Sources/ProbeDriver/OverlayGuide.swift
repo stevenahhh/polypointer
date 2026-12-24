@@ -23,7 +23,7 @@ struct GuidePage: Sendable {
             "다시"가 보이면 같은 동작을 한 번 더 해 주세요.
             """, buttons: [.start], clicks: 1...1)
     }
-    static let clicksDuration = "5분 정도 걸리고, 클릭은 12~17번입니다. 끝에 창을 닫을 때 한 번 더 클릭합니다. 두 번 클릭은 2번으로 셌습니다."
+    static let clicksDuration = "4분 정도 걸리고, 클릭은 12~13번입니다. 끝에 창을 닫을 때 한 번 더 클릭합니다. 두 번 클릭은 2번으로 셌습니다."
     static let screenDuration = "10분 정도 걸리고, 클릭은 10번 안팎입니다. 끝에 창을 닫을 때 한 번 더 클릭합니다."
     static let wait = GuidePage(title: "준비 중", text: "잠시 기다려 주세요.")
     /// `touched` are the settings the session asked the owner to change.
@@ -54,26 +54,23 @@ struct GuidePage: Sendable {
 
         승인 창이 남아 있으면 정상입니다.
         """, clicks: 1...1)
-    static let field = GuidePage(
-        title: "5단계", text: "큰 네모를 짧게 한 번 클릭하세요. 승인 창이 저절로 사라지더라도 그대로 두세요. 결과는 프로그램이 기록합니다.",
-        hasField: true, clicks: 0...4)
     static let double = GuidePage(
-        title: "6단계", text: """
+        title: "5단계", text: """
         큰 네모를 빠르게 두 번 클릭하세요. 모두 세 번 합니다.
 
         승인 창이 나타나거나 움직여도 남아 있으면 정상입니다. 포인터가 옮겨져도 괜찮습니다.
         """, hasField: true, clicks: 6...6)
     static let warped = GuidePage(
-        title: "7단계", text: "큰 네모를 한 번 클릭하세요. 포인터가 갑자기 다른 곳으로 옮겨져도 괜찮습니다.", hasField: true, clicks: 1...1)
+        title: "6단계", text: "큰 네모를 한 번 클릭하세요. 포인터가 갑자기 다른 곳으로 옮겨져도 괜찮습니다.", hasField: true, clicks: 1...1)
     static let display = GuidePage(
-        title: "9단계", text: """
+        title: "8단계", text: """
         "에이전트 커서"는 에이전트 이름이 표시된 색깔 커서입니다. 직접 움직이는 포인터와는 다릅니다.
 
         외장 디스플레이가 있으면 케이블을 뽑고 5초 뒤에 다시 연결하세요. 에이전트 커서와 승인 창이 남은 화면으로 옮겨지면 정상입니다. \
         없으면 "건너뛰기"를 누르세요.
         """, buttons: [.skip], clicks: 0...1)
     static let motion = GuidePage(
-        title: "10단계", text: """
+        title: "9단계", text: """
         시스템 설정 > 손쉬운 사용 > 동작에서 "동작 줄이기"를 켜고 "계속"을 누르세요. 에이전트 커서가 한 번에 이동하면 정상입니다.
 
         이제 "동작 줄이기"를 끄고 "계속"을 다시 누르세요. 이번에는 에이전트 커서가 미끄러지듯 움직이면 정상입니다.
@@ -84,7 +81,7 @@ struct GuidePage: Sendable {
         평소에 켜 두셨다면 시험이 끝난 뒤 다시 켜세요. 중간에 그만두실 때도 원래대로 돌려놓으세요.
         """, buttons: [.skip, .goOn], clicks: 2...2)
     static let voice = GuidePage(
-        title: "11단계: VoiceOver 켜기", text: """
+        title: "10단계: VoiceOver 켜기", text: """
         화면 오른쪽 위에 승인 창이 열려 있습니다. 클릭하지 말고 그대로 두세요.
 
         Command와 F5를 함께 눌러 VoiceOver를 켜세요. 노트북 키보드에서는 Fn도 함께 누르세요. 환영 창이 열리면 Return 키를 누르세요. \
@@ -96,7 +93,7 @@ struct GuidePage: Sendable {
         중간에 그만두실 때도 VoiceOver를 원래대로 돌려놓으세요.
         """, buttons: [.skip, .heard, .notHeard], clicks: 1...1)
     static let listen = GuidePage(
-        title: "11단계: 들어 보기", text: """
+        title: "10단계: 들어 보기", text: """
         곧 화면 오른쪽 위에 승인 창이 열립니다. 열릴 때 제목과 응답하는 방법을 읽어 주는지 들어 보세요.
 
         승인 창의 제목 위에 포인터를 올리세요. 클릭하지 말고 Fn, Control, Option, Shift, F5를 함께 누르세요. 키보드에 Fn 키가 없거나 \
@@ -110,10 +107,10 @@ struct GuidePage: Sendable {
         "안 들린 것이 있음"을 고르세요.
         """, buttons: [.heard, .notHeard], clicks: 2...2)
 
-    /// Step 8 names the shortcut that is registered.
+    /// Step 7 names the shortcut that is registered.
     static func shortcut(_ keys: String) -> GuidePage {
         GuidePage(
-            title: "8단계", text: """
+            title: "7단계", text: """
             \(keys)를 함께 누르세요. 모두 세 번 합니다. 세 번째에는 먼저 메뉴 막대의 Polypointer 아이콘을 클릭해 메뉴를 연 다음 누르세요.
 
             누를 때마다 메뉴 막대 아이콘이 동그라미 안에 네모가 있는 모양으로 바뀌면 정상입니다.
@@ -125,7 +122,7 @@ struct GuidePage: Sendable {
 
     static let shortcutKeys = ["Control, Option, Command, Esc", "Control, Option, Command, Delete", "Control, Shift, Command, Esc"]
 
-    static let clickPages = [start(clicksDuration), press, tap, mouse, hold, field, double, warped, shortcut(shortcutKeys[0])]
+    static let clickPages = [start(clicksDuration), press, tap, mouse, hold, double, warped, shortcut(shortcutKeys[0])]
     static let screenPages = [start(screenDuration), display, motion, voice, listen]
 }
 

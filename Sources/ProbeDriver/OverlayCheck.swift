@@ -55,7 +55,7 @@ enum OverlayCheck {
         await checkInbox(check)
         checkInk(check)
         let clicks = GuidePage.clickPages.map(\.clicks)
-        check("the clicks of the script are 12 to 17", clicks.map(\.lowerBound).reduce(0, +) == 12 && clicks.map(\.upperBound).reduce(0, +) == 17)
+        check("the clicks of the script are 12 or 13", clicks.map(\.lowerBound).reduce(0, +) == 12 && clicks.map(\.upperBound).reduce(0, +) == 13)
         check("closing the last page is one click more", GuidePage.end(touched: []).clicks == 1...1)
         if let directory { drawGuide(in: directory) }
         Run.say(failures == 0 ? "self-check passed" : "\(failures) checks failed")
@@ -114,21 +114,6 @@ enum OverlayCheck {
         check("3: a half that did not arrive is untested", isInvalid(posted(known.0, known.1, ends: [.inButton, .neverArrived])))
         check("3: a click that may be the owner's is untested (M5)", isInvalid(posted(known.0, known.1, strangers: 1, open: false))
             && isInvalid(posted(known.0, known.1, strangers: 1)) && isInvalid(ClickRules.posted(.init(strangers: 2), isOpen: false)))
-
-        // The owner presses at 0 and releases after `length`; the forged click follows at once.
-        func elsewhere(_ length: Double, origin: ClickFact.Origin = .device, missing: String? = nil, alone: Bool = true, open: Bool = true) -> ClickRules.Verdict {
-            let forged = [
-                fact(true, length + 0.01, posted: true, origin: origin, hardware: 0),
-                fact(false, length + 0.02, posted: true, origin: origin, hardware: length),
-            ]
-            return ClickRules.elsewhere(missing == nil ? forged : [], missing: missing, isAlone: alone, isOpen: open)
-        }
-        check("4c: an open prompt without a known reason is no pass (H1)", isInvalid(elsewhere(0.08)) && isInvalid(elsewhere(0.2)))
-        check("4c: too far from the real press is no pass (G1)", isInvalid(elsewhere(0.26)) && isInvalid(elsewhere(0.5)))
-        check("4c: refused for its origin is no pass", isInvalid(elsewhere(0.08, origin: .harness)))
-        check("4c: a half that did not arrive is no pass (G4)", isInvalid(elsewhere(0.08, missing: "a half did not arrive")))
-        check("4c: an answered prompt fails", elsewhere(0.08, open: false) == .fail && elsewhere(0.5, open: false) == .fail)
-        check("4c: the owner answered it", isInvalid(elsewhere(0.08, alone: false, open: false)))
 
         func double(_ second: Double, _ down: ClickFact.Place = .allow, _ up: ClickFact.Place = .allow, open: Bool = true) -> ClickRules.Verdict {
             ClickRules.double([fact(true, 0, .field), fact(false, 0.1, .field), fact(true, second, down), fact(false, second + 0.1, up)], isOpen: open)

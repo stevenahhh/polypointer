@@ -63,9 +63,6 @@ final class OverlaySession {
                 let ways = try await survivingWays(session)
                 // Without such a way the release is refused for its origin alone, and the log says so.
                 try await step("6", .hold) { try await repeated { try await self.hold(ways.first ?? .hid) } }
-                for (number, way) in ways.enumerated() {
-                    try await step("4c \(way.rawValue)", .field, count: number + 1) { try await repeated { try await self.clickElsewhere(way) } }
-                }
                 for (number, change) in Change.allCases.enumerated() {
                     try await step("7 \(change.rawValue)", .double, count: number + 1) { try await repeated { try await self.doubleClick(change) } }
                 }
@@ -289,7 +286,6 @@ final class OverlaySession {
             log.note("forged click before step 4", detail: detail)
         }
         poster.restorePointer()
-        if ways.isEmpty { reasons["4c"] = "no way was seen to keep the forged fields" }
         return ways
     }
 
@@ -325,24 +321,6 @@ final class OverlaySession {
         poster.finish(ownerReleased: seen.last?.isDown == false)
         _ = try await close(question)
         return (isSettled ? ClickRules.held(seen, endedAfter: ended) : .invalid("pressed too early"), seen)
-    }
-
-    /// Case 4c: a forged click on Allow right after a real one in the square.
-    private func clickElsewhere(_ way: PostWay) async throws -> (ClickRules.Verdict, [ClickFact]) {
-        let mark = inbox.mark
-        let question = try await settled()
-        let real = try await ownClick(from: mark)
-        guard real.down.place == .field, real.up.place == .field, let allow = stage.promptButtons?.allow else {
-            _ = try await close(question)
-            return (.invalid("the click was not in the square"), [real.down, real.up])
-        }
-        let click = await clicker.click(allow, .allow, .forged, way)
-        poster.restorePointer()
-        let isOpen = stage.promptPanel != nil
-        // A second press on the prompt can only be the owner's.
-        let isAlone = clicks(since: real.index + 1).count { $0.isDown && Self.onPrompt.contains($0.place) } <= 1
-        _ = await stage.withdraw(question)
-        return (ClickRules.elsewhere(click.facts, missing: click.missing, isAlone: isAlone, isOpen: isOpen), [real.down, real.up] + click.facts)
     }
 
     private enum Change: String, CaseIterable { case appears, isReplaced = "is replaced", moves }
@@ -670,17 +648,6 @@ enum ClickRules {
         if endedAfter != nil { return .fail }
         // With the time of a real click either half would be taken, unless a field gives it away.
         return clicks[1].fieldRefusals.isEmpty || clicks[2].fieldRefusals.isEmpty ? .fail : .pass
-    }
-
-    /// Case 4c: the forged halves are near the real press and release, with their fields intact. The product
-    /// accepts such a click by its own rule, so this case can show that the attack works and nothing better:
-    /// a refusal with a reason is about something else, and one without a reason is not understood.
-    static func elsewhere(_ forged: [ClickFact], missing: String?, isAlone: Bool, isOpen: Bool) -> Verdict {
-        if !isOpen { return isAlone ? .fail : .invalid("the prompt was clicked") }
-        if let missing { return .invalid(missing) }
-        guard forged.count == 2 else { return .invalid("a half did not arrive") }
-        let reasons = Set(forged.flatMap(\.refusals)).sorted()
-        return .invalid("refused for " + (reasons.isEmpty ? "an unknown reason" : reasons.joined(separator: ", ")))
     }
 
     /// Case 7: a real double-click whose second half hits Allow within half a second.

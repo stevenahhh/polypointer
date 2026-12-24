@@ -246,18 +246,18 @@ final class FakeValidity: PermitValidity {
     func stopUnannounced() { state.withLock { $0.epoch += 1 } }
     func refuse(with error: ActionError) { state.withLock { $0.refusal = error } }
 
-    func authorizeEvent(deadline: Moment) throws(ActionError) {
+    func authorizeEvent(deadline: Moment, unless refusal: ActionError?) throws(ActionError) {
         whileAuthorizing.withLock { $0 }?()
         try state.withLock { state throws(ActionError) in
-            if let refusal = state.refusal { throw refusal }
+            if let refusal = state.refusal ?? refusal { throw refusal }
             state.events += 1
         }
     }
 
-    func permit(_ plan: HumanGuard.Plan, deadline: Duration = .seconds(10)) -> ActionPermit {
+    func permit(_ plan: HumanGuard.Plan, deadline: Duration = .seconds(10), textsMustBeUnchanged: Bool = false) -> ActionPermit {
         ActionPermit(
             seat: Self.seat, window: WindowRef(pid: 200, windowID: 10), guardPlan: plan, epoch: 1,
-            deadline: Moment(sinceOrigin: deadline), textsMustBeUnchanged: false, validity: self
+            deadline: Moment(sinceOrigin: deadline), textsMustBeUnchanged: textsMustBeUnchanged, validity: self
         )
     }
 

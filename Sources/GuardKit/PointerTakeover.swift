@@ -218,20 +218,22 @@ public final class PointerGesture: Sendable {
     }
 
     /// For an event that holds nothing down, such as a movement. One that presses or lets go is refused, and so is
-    /// one that would drag.
-    public func post(_ permit: borrowing ActionPermit, _ event: CGEvent) throws(ActionError) {
+    /// one that would drag. `texts` is the answer of the backend, here and in `press`.
+    public func post(_ permit: borrowing ActionPermit, texts: TextsLook, _ event: CGEvent) throws(ActionError) {
         guard event.kind == .other else { throw .notDispatched(.unsupported) }
-        try deliver(permit, holding: nil, event)
+        try deliver(permit, texts, holding: nil, event)
     }
 
     /// Presses a button or key, after the watchdog knows of it.
-    public func press(_ input: HeldInput, _ permit: borrowing ActionPermit, _ event: CGEvent) async throws(ActionError) {
+    public func press(
+        _ input: HeldInput, _ permit: borrowing ActionPermit, texts: TextsLook, _ event: CGEvent
+    ) async throws(ActionError) {
         guard case .press(let pressed) = event.kind, pressed.isSame(as: input) else { throw .notDispatched(.unsupported) }
         let left = permit.deadline.sinceOrigin - clock.now.sinceOrigin
         guard let id = await holds.willHold(input, in: .session, for: max(.zero, left) + Self.grace) else {
             throw .notDispatched(.unsupported)
         }
-        do throws(ActionError) { try deliver(permit, holding: (input, id), event) } catch {
+        do throws(ActionError) { try deliver(permit, texts, holding: (input, id), event) } catch {
             holds.didRelease(id)
             throw error
         }
@@ -342,7 +344,7 @@ public final class PointerGesture: Sendable {
     }
 
     private func deliver(
-        _ permit: borrowing ActionPermit, holding: (input: HeldInput, id: HoldID)?, _ event: CGEvent
+        _ permit: borrowing ActionPermit, _ texts: TextsLook, holding: (input: HeldInput, id: HoldID)?, _ event: CGEvent
     ) throws(ActionError) {
         guard event.isFromPrivateSource else { throw .notDispatched(.unsupported) }
         if event.movesPointer, let place = state.withLock({ $0.held.last { $0.place != nil }?.place }) {
@@ -356,7 +358,7 @@ public final class PointerGesture: Sendable {
         if !isOnItsWay, !target.isOnTop(window, at: event.location) { cut(.moved) }
         guard !isOver else { throw .stopped }
         // Without any lock, because the engine asks the backend from inside this call.
-        try permit.authorize()
+        try permit.authorize(texts: texts)
         guard turn.wait(timeout: .now() + releaseLimit) == .success else { throw .stopped }
         defer { turn.signal() }
         let stop = permit.stopCheck

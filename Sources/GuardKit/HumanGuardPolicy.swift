@@ -44,11 +44,12 @@ public struct VerifyOnlyGuard: Sendable {
     /// The permit knows that the leased window is not the one that the person uses, and refuses when that is
     /// not known. This adds their hands: a button, key or modifier that they hold can change what an event
     /// does, so nothing is posted while they hold one or while that is not known. An event that presses
-    /// needs the `hold` with which the watchdog answered.
-    public func authorize(_ permit: borrowing ActionPermit, hold: HoldID? = nil) throws(ActionError) -> EventTicket {
+    /// needs the `hold` with which the watchdog answered. `texts` is the answer of the backend, since nothing here
+    /// reads the texts around a target.
+    public func authorize(_ permit: borrowing ActionPermit, texts: TextsLook, hold: HoldID? = nil) throws(ActionError) -> EventTicket {
         guard permit.guardPlan == .verifyOnly else { throw .notDispatched(.unsupported) }
         guard person.isPressing == false else { throw .notDispatched(.humanPresent) }
-        try permit.authorize()
+        try permit.authorize(texts: texts)
         return EventTicket(window: permit.window, isHeld: hold != nil, stop: permit.stopCheck, end: clock.now + EventTicket.life)
     }
 

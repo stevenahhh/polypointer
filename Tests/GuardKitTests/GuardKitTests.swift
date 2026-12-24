@@ -45,11 +45,11 @@ import Testing
     /// Moves, presses, moves, does `middle`, moves and lets go.
     private func drag(_ middle: @escaping Body = { _, _ in }) -> Body {
         { gesture, permit throws(ActionError) in
-            try gesture.post(permit, .move)
-            try await gesture.press(.left, permit, .leftDown)
-            try gesture.post(permit, .drag)
+            try gesture.post(permit, texts: .compared, .move)
+            try await gesture.press(.left, permit, texts: .compared, .leftDown)
+            try gesture.post(permit, texts: .compared, .drag)
             try await middle(gesture, permit)
-            try gesture.post(permit, .late)
+            try gesture.post(permit, texts: .compared, .late)
             gesture.letGo(.left)
         }
     }
@@ -91,9 +91,25 @@ import Testing
         #expect(!focus.isRunning && !monitor.isWatching)
     }
 
+    /// The backend answers for the texts around the target, and the gesture only passes that on.
+    @Test(arguments: [TextsLook.compared, .notCompared]) func aGestureHandsTheAnswerAboutTheTextsToThePermit(texts: TextsLook) async throws {
+        let refusal = texts == .compared ? nil : ActionError.notDispatched(.textsNotCompared)
+        _ = try await takeover().run(validity.permit(.takeOverPointer, textsMustBeUnchanged: true)) { gesture, permit throws(ActionError) in
+            do throws(ActionError) {
+                try gesture.post(permit, texts: texts, .move)
+                #expect(refusal == nil)
+            } catch { #expect(error == refusal) }
+            do throws(ActionError) {
+                try await gesture.press(.left, permit, texts: texts, .leftDown)
+                #expect(refusal == nil)
+            } catch { #expect(error == refusal) }
+        }
+        #expect(validity.events == (refusal == nil ? 2 : 0))
+    }
+
     @Test func aGestureThatClaimsSuccessAfterInputOfThePersonIsNotBelieved() async {
         let result = await run(takeover(), { [monitor] gesture, permit throws(ActionError) in
-            try gesture.post(permit, .move)
+            try gesture.post(permit, texts: .compared, .move)
             monitor.send(.input)
         })
         guard case .failure(.dispatchedUnverified) = result else { return #expect(Bool(false), "\(result)") }
@@ -108,9 +124,9 @@ import Testing
                 releaseLimit: .seconds(5), isReleaseAfterDeathShown: true
             )
             let result = await run(takeover, { [monitor, person] gesture, permit throws(ActionError) in
-                try await gesture.press(.left, permit, .leftDown)
+                try await gesture.press(.left, permit, texts: .compared, .leftDown)
                 loss((monitor, person))
-                try gesture.post(permit, .late)
+                try gesture.post(permit, texts: .compared, .late)
             })
             #expect(record.all == ["will hold button 0", "down button 0"] + undone)
             guard case .failure(.dispatchedUnverified) = result else { return #expect(Bool(false), "\(result)") }
@@ -176,7 +192,7 @@ import Testing
         let holds = FakeHolds(record)
         holds.whileWaiting.withLock { [monitor] in $0 = { monitor.send(.input) } }
         let result = await run(takeover(holds: holds), { gesture, permit throws(ActionError) in
-            try await gesture.press(.left, permit, .leftDown)
+            try await gesture.press(.left, permit, texts: .compared, .leftDown)
         })
         #expect(result == .failure(.notDispatched(.humanPresent)))
         #expect(record.all == ["will hold button 0", "released 1"])
@@ -201,7 +217,7 @@ import Testing
 
         let (record, late) = (Record(), FakeHolds(Record()))
         let atTheEnd = await run(takeover(holds: late, hands: FakeHands(record)), { gesture, permit throws(ActionError) in
-            try gesture.post(permit, .move)
+            try gesture.post(permit, texts: .compared, .move)
             late.lose(isTold: false)
         })
         guard case .failure(.dispatchedUnverified) = atTheEnd else { return #expect(Bool(false), "never restored: \(atTheEnd)") }
@@ -222,15 +238,15 @@ import Testing
         let result = await run(takeover(), drag { [target] _, _ in target.cover() })
         #expect(record.all == untilTheDrag + undone)
         guard case .failure(.dispatchedUnverified) = result else { return #expect(Bool(false), "\(result)") }
-        let covered = await run(takeover(), { gesture, permit throws(ActionError) in try await gesture.press(.left, permit, .leftDown) })
+        let covered = await run(takeover(), { gesture, permit throws(ActionError) in try await gesture.press(.left, permit, texts: .compared, .leftDown) })
         #expect(covered == .failure(.notDispatched(.surroundingsChanged)))
-        let onItsWay = await run(takeover(), { gesture, permit throws(ActionError) in try gesture.post(permit, .move) })
+        let onItsWay = await run(takeover(), { gesture, permit throws(ActionError) in try gesture.post(permit, texts: .compared, .move) })
         #expect(onItsWay == .success(.restored), "a movement with nothing held may cross other windows")
     }
 
     @Test func whatIsDroppedInAnotherWindowIsNoSuccess() async {
         let result = await run(takeover(), { [target] gesture, permit throws(ActionError) in
-            try await gesture.press(.left, permit, .leftDown)
+            try await gesture.press(.left, permit, texts: .compared, .leftDown)
             target.cover()
             gesture.letGo(.left)
         })
@@ -240,11 +256,11 @@ import Testing
 
     @Test func noEventOfAnotherKindGetsThrough() async {
         for event in [{ .leftDown }, { .leftUp }, { .mouse(.mouseMoved, from: .hidSystemState) }] as [@Sendable () -> CGEvent] {
-            let result = await run(takeover(), { gesture, permit throws(ActionError) in try gesture.post(permit, event()) })
+            let result = await run(takeover(), { gesture, permit throws(ActionError) in try gesture.post(permit, texts: .compared, event()) })
             #expect(result == .failure(.notDispatched(.unsupported)))
         }
         for event in [{ .move }, { .key(7, isDown: true) }] as [@Sendable () -> CGEvent] {
-            let result = await run(takeover(), { gesture, permit throws(ActionError) in try await gesture.press(.left, permit, event()) })
+            let result = await run(takeover(), { gesture, permit throws(ActionError) in try await gesture.press(.left, permit, texts: .compared, event()) })
             #expect(result == .failure(.notDispatched(.unsupported)))
         }
         #expect(record.all == [])
@@ -254,7 +270,7 @@ import Testing
     @Test func inputDuringTheLastQuestionToTheEngineMeansNothingIsPressed() async {
         validity.whileAuthorizing.withLock { [monitor] in $0 = { monitor.send(.input) } }
         let result = await run(takeover(), { gesture, permit throws(ActionError) in
-            try await gesture.press(.left, permit, .leftDown)
+            try await gesture.press(.left, permit, texts: .compared, .leftDown)
         })
         #expect(result == .failure(.notDispatched(.humanPresent)))
         #expect(record.all == ["will hold button 0", "released 1"])
@@ -270,9 +286,9 @@ import Testing
             let result: Result<Void, ActionError>
             do throws(ActionError) {
                 _ = try await takeover.run(validity.permit(.takeOverPointer)) { gesture, permit throws(ActionError) in
-                    try await gesture.press(.left, permit, .leftDown)
+                    try await gesture.press(.left, permit, texts: .compared, .leftDown)
                     if refusal == .stopped { validity.stop() } else { validity.refuse(with: .deadline) }
-                    try gesture.post(permit, .late)
+                    try gesture.post(permit, texts: .compared, .late)
                 }
                 result = .success(())
             } catch { result = .failure(error) }
@@ -317,7 +333,7 @@ import Testing
         validity.whileAuthorizing.withLock { [validity] in
             $0 = { isAnnounced ? validity.stop() : validity.stopUnannounced() }
         }
-        let result = await run(takeover(), { gesture, permit throws(ActionError) in try await gesture.press(.left, permit, .leftDown) })
+        let result = await run(takeover(), { gesture, permit throws(ActionError) in try await gesture.press(.left, permit, texts: .compared, .leftDown) })
         #expect(result == .failure(.stopped))
         #expect(record.all == ["will hold button 0", "released 1"])
     }
@@ -418,15 +434,15 @@ import Testing
             let record = Record()
             let hands = FakeHands(record)
             let result = await run(takeover(holds: FakeHolds(record), hands: hands), { gesture, permit throws(ActionError) in
-                try await gesture.press(.left, permit, .leftDown)
-                try gesture.post(permit, event())
+                try await gesture.press(.left, permit, texts: .compared, .leftDown)
+                try gesture.post(permit, texts: .compared, event())
             })
             #expect(record.all == ["will hold button 0", "down button 0"] + undone)
             guard case .failure(.dispatchedUnverified) = result else { return #expect(Bool(false), "\(result)") }
         }
         let withAModifier = await run(takeover(), { gesture, permit throws(ActionError) in
-            try await gesture.press(.shift, permit, .key(56, isDown: true))
-            try gesture.post(permit, .move(at: CGPoint(x: 40, y: 0)))
+            try await gesture.press(.shift, permit, texts: .compared, .key(56, isDown: true))
+            try gesture.post(permit, texts: .compared, .move(at: CGPoint(x: 40, y: 0)))
         })
         #expect(withAModifier == .success(.restored), "a held key drags nothing")
     }
@@ -435,7 +451,7 @@ import Testing
     @Test func aButtonIsLetGoWhereItWasPressed() async {
         let hands = FakeHands(record)
         _ = await run(takeover(hands: hands), { [monitor] gesture, permit throws(ActionError) in
-            try await gesture.press(.left, permit, .mouse(.leftMouseDown, at: CGPoint(x: 7, y: 8)))
+            try await gesture.press(.left, permit, texts: .compared, .mouse(.leftMouseDown, at: CGPoint(x: 7, y: 8)))
             hands.personMoves(to: CGPoint(x: 300, y: 300))
             monitor.send(.input)
             await hands.returned.wait()
@@ -446,9 +462,9 @@ import Testing
 
     @Test func aMovementWithSomethingHeldNeedsTheApprovedWindow() async {
         let result = await run(takeover(), { [target] gesture, permit throws(ActionError) in
-            try await gesture.press(.shift, permit, .key(56, isDown: true))
+            try await gesture.press(.shift, permit, texts: .compared, .key(56, isDown: true))
             target.cover()
-            try gesture.post(permit, .move)
+            try gesture.post(permit, texts: .compared, .move)
         })
         #expect(record.all == ["will hold key 56", "down key 56", "up key 56", "cursor 100,200", "released 1"])
         guard case .failure(.dispatchedUnverified) = result else { return #expect(Bool(false), "\(result)") }
@@ -479,8 +495,8 @@ import Testing
             )
             async let result = run(takeover, { [monitor] gesture, permit throws(ActionError) in
                 Task.detached { monitor.send(.input) }
-                try await gesture.press(.left, permit, .leftDown)
-                try gesture.post(permit, .move)
+                try await gesture.press(.left, permit, texts: .compared, .leftDown)
+                try gesture.post(permit, texts: .compared, .move)
             })
             _ = await result
             let all = record.all

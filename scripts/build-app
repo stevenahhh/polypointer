@@ -68,8 +68,7 @@ write_info_plist() { # path executable identifier is_accessory
   <key>CFBundleVersion</key><string>1</string>
   <key>LSMinimumSystemVersion</key><string>$MIN_MACOS</string>
   <key>LSUIElement</key>$accessory
-  $localizations
-  $icon
+  $localizations$icon
 </dict>
 </plist>
 PLIST

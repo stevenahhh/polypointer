@@ -98,6 +98,7 @@ final class PromptPanel: NSObject, PromptSurface, NSWindowDelegate {
         func view(_ styles: TextStyles) -> PromptView {
             PromptView(
                 PromptContent(subject, names: names, styles: styles),
+                isStrong: NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast,
                 onDown: { [weak self] in self?.center?.mouseDown($0, prompt: id, input: $1) },
                 onUp: { [weak self] in self?.center?.mouseUp($0, prompt: id, input: $1) }
             )

@@ -27,12 +27,15 @@ enum UntrustedText {
     /// Like `clean`, but what does not fit is cut out of the middle, so a path keeps the name of
     /// the program at its end. The result also fits `width` when drawn with `font` on one line.
     static func cleanPath(_ raw: String?, width: CGFloat, font: NSFont) -> String? {
+        cleanPath(raw) { ($0 as NSString).size(withAttributes: [.font: font]).width <= width }
+    }
+
+    private static func cleanPath(_ raw: String?, fits: (String) -> Bool) -> String? {
         guard let whole = clean(raw), let raw else { return nil }
-        func fits(_ text: String) -> Bool { (text as NSString).size(withAttributes: [.font: font]).width <= width }
         if !whole.hasSuffix(ellipsis), fits(whole) { return whole }
         let end = visible(raw.unicodeScalars.suffix(maxInputScalars)).text
         var tail = String(limited(String(end.reversed()), to: maxLength * 2 / 3).text.reversed())
-        guard !tail.isEmpty else { return fit(whole, width: width, font: font) }
+        guard !tail.isEmpty else { return cut(whole, fits) }
         var head = limited(whole, to: maxLength / 3 - 1).text
         // Both ends shrink in proportion: the start says where the program is, the end what it is.
         while !fits(head + ellipsis + tail), !tail.isEmpty {
@@ -91,34 +94,44 @@ enum UntrustedText {
 
     /// Cuts cleaned text to a drawn width.
     static func fit(_ text: String, width: CGFloat, font: NSFont = .menuFont(ofSize: 0)) -> String {
-        func isTooWide(_ text: String) -> Bool { (text as NSString).size(withAttributes: [.font: font]).width > width }
-        guard isTooWide(text) else { return text }
+        cut(text) { ($0 as NSString).size(withAttributes: [.font: font]).width <= width }
+    }
+
+    private static func cut(_ text: String, _ fits: (String) -> Bool) -> String {
+        guard !fits(text) else { return text }
         var kept = text
-        while !kept.isEmpty, isTooWide(kept + ellipsis) { kept.removeLast() }
+        while !kept.isEmpty, !fits(kept + ellipsis) { kept.removeLast() }
         return kept + ellipsis
     }
 
     /// Puts cleaned text in quotation marks and cuts it so that all of it, with both marks, takes no more than
-    /// `lines` lines of a label of this width. Marks of the text itself become apostrophes, so it does not
-    /// seem to end its quote.
+    /// `lines` lines of a label of this width.
     static func quoted(_ text: String, width: CGFloat, lines: Int = 1, font: NSFont) -> (text: String, isCut: Bool) {
+        let kept = cut(text) { isDrawn(quote($0), width: width, lines: lines, font: font) }
+        return (quote(kept), kept.hasSuffix(ellipsis))
+    }
+
+    /// The same for `raw` text whose end matters, which is cut out of the middle.
+    static func quotedPath(_ raw: String?, width: CGFloat, lines: Int, font: NSFont) -> String {
+        quote(cleanPath(raw) { isDrawn(quote($0), width: width, lines: lines, font: font) } ?? "")
+    }
+
+    /// Marks of the text itself become apostrophes, so it does not seem to end its quote.
+    static func quote(_ text: String) -> String {
         var inner = String.UnicodeScalarView()
         for scalar in text.unicodeScalars {
             let isMark = scalar.properties.isQuotationMark
             if !isMark || inner.last != "'" { inner.append(isMark ? "'" : scalar) }
         }
-        func quote(_ text: String) -> String { "\u{201C}\(isolated(text))\u{201D}" }
-        func fits(_ text: String) -> Bool {
-            let drawn = NSAttributedString(string: quote(text), attributes: NSTextField.boundedAttributes(font: font))
-            // A label keeps 2 points free on both sides.
-            guard lines > 1 else { return drawn.size().width <= width - 4 }
-            let size = CGSize(width: width - 4, height: .greatestFiniteMagnitude)
-            return drawn.boundingRect(with: size, options: .usesLineFragmentOrigin).height <= CGFloat(lines) * NSTextField.lineHeight(font) + 1
-        }
-        var kept = String(inner)
-        if fits(kept) { return (quote(kept), kept.hasSuffix(ellipsis)) }
-        while !kept.isEmpty, !fits(kept + ellipsis) { kept.removeLast() }
-        return (quote(kept + ellipsis), true)
+        return "\u{201C}\(isolated(String(inner)))\u{201D}"
+    }
+
+    private static func isDrawn(_ text: String, width: CGFloat, lines: Int, font: NSFont) -> Bool {
+        let drawn = NSAttributedString(string: text, attributes: NSTextField.boundedAttributes(font: font))
+        // A label keeps 2 points free on both sides.
+        guard lines > 1 else { return drawn.size().width <= width - 4 }
+        let size = CGSize(width: width - 4, height: .greatestFiniteMagnitude)
+        return drawn.boundingRect(with: size, options: .usesLineFragmentOrigin).height <= CGFloat(lines) * NSTextField.lineHeight(font) + 1
     }
 
     /// Keeps the direction of `text` from affecting the sentence it is placed in.

@@ -1,119 +1,155 @@
 import AppKit
-import SeatCore
 
-/// A text of an app as a prompt shows it: in quotation marks, so nobody takes it for a word of the prompt.
+/// A text that comes from an app, cleaned, in quotation marks and cut to its place. The marks only help, since
+/// an app can write one that looks the same: `AppBoxView` is the only view that shows such a text.
 struct AppText: Equatable {
     let shown: String
     /// For VoiceOver. Read out alone, the text could sound like the prompt.
     let spoken: String
     /// All of it, when `shown` is cut.
     let whole: String?
-    /// False when there is nothing to read and the prompt says so.
-    let isQuote: Bool
 
+    /// Nil when there is nothing to read.
     @MainActor
-    init(_ raw: String?, missing: Message, width: CGFloat, lines: Int = 1, font: NSFont, text: Localizer) {
-        guard let clean = UntrustedText.clean(raw) else {
-            (shown, spoken, whole, isQuote) = (text(missing), text(missing), nil, false)
-            return
-        }
-        let quote = UntrustedText.quoted(clean, width: width, lines: lines, font: font)
-        shown = quote.text
-        spoken = text(.nearbySpoken, clean)
-        whole = quote.isCut ? text(.nearbySpoken, UntrustedText.clean(raw, maxLength: Surroundings.maxLength) ?? clean) : nil
-        isQuote = true
+    init?(_ raw: String?, style: AppBox.Style, width: CGFloat, styles: TextStyles, text: Localizer) {
+        guard let clean = UntrustedText.clean(raw, maxLength: Self.wholeLength) else { return nil }
+        let font = style.font(styles)
+        shown = style.keepsEnd
+            ? UntrustedText.quotedPath(raw, width: width, lines: style.lines, font: font)
+            : UntrustedText.quoted(UntrustedText.clean(raw) ?? clean, width: width, lines: style.lines, font: font).text
+        spoken = text(.nearbySpoken, UntrustedText.clean(raw) ?? clean)
+        whole = shown == UntrustedText.quote(clean) ? nil : text(.nearbySpoken, clean)
     }
 
-    /// The app and its window on one line.
-    @MainActor
-    init(_ window: WindowDescription?, width: CGFloat, font: NSFont, text: Localizer) {
-        guard let window else {
-            (shown, spoken, whole, isQuote) = (text(.windowUnknown), text(.windowUnknown), nil, false)
-            return
-        }
-        func drawn(_ text: String) -> CGFloat { (text as NSString).size(withAttributes: [.font: font]).width }
-        let app = AppText(window.appName, missing: .appUnknown, width: width * 0.3, font: font, text: text)
-        let appPart = app.isQuote ? text(.placeApp, app.shown) : app.shown
-        let room = width - drawn(appPart + ", " + text(.placeWindow, ""))
-        let title = AppText(window.title, missing: .windowUntitled, width: room, font: font, text: text)
-        shown = "\(appPart), \(title.isQuote ? text(.placeWindow, title.shown) : title.shown)"
-        func names(_ length: Int) -> [String] { [window.appName, window.title].compactMap { UntrustedText.clean($0, maxLength: length) } }
-        let known = names(UntrustedText.maxLength)
-        spoken = known.isEmpty ? shown : text(.nearbySpoken, known.joined(separator: ", "))
-        let isCut = app.whole != nil || title.whole != nil
-        whole = isCut ? text(.nearbySpoken, names(Surroundings.maxLength).joined(separator: ", ")) : nil
-        isQuote = app.isQuote || title.isQuote
-    }
-
-    @MainActor
-    func label(font: NSFont, width: CGFloat, maxLines: Int = 1) -> NSTextField {
-        let color = isQuote ? NSColor.labelColor : .secondaryLabelColor
-        let label = NSTextField.bounded(shown, font: font, color: color, width: width, maxLines: maxLines)
-        // The accessibility tree has the cell and not the field.
-        label.cell?.setAccessibilityValue(spoken)
-        label.toolTip = whole
-        return label
-    }
+    private static let wholeLength = 200
 }
 
-/// What the app shows around the target of an action, such as the name in the row of a Delete
-/// button. The app can write anything there, also in the name of the prompt.
-struct AppTexts: Equatable {
-    /// Says that the texts come from the app or, without lines, why there are none.
-    let label: String
-    /// Nearest first.
-    let lines: [AppText]
+/// All that an app says in one prompt, each text in a place that we label. It can write anything there, also
+/// in the name of the prompt.
+struct AppBox: Equatable {
+    enum Style {
+        /// What the action is aimed at; the largest text of the box.
+        case target
+        /// One of several controls that one press sets off.
+        case control
+        case plain
+        /// What tells two of them apart is often at the end.
+        case identifier, path
 
-    @MainActor
-    init(_ request: ConfirmationRequest, styles: TextStyles, width: CGFloat, text: Localizer) {
-        let texts = request.surroundings.texts
-        let isDrag = request.intent == .pointerDrag || request.intent == .html5Drag
-        label = switch texts?.isEmpty {
-        case nil: text(.nearbyUnknown)
-        case true?: text(.nearbyNone)
-        case false?: text(isDrag ? .nearbyDragLabel : request.names.isEmpty ? .nearbyLabel : .nearbySeveralLabel)
-        }
-        lines = (texts ?? []).map {
-            // Narrower than a line, so the closing quotation mark is always visible.
-            AppText($0, missing: .nearbyUnreadable, width: width - 44 * styles.unit, font: styles.font(.body), text: text)
+        /// Always taken, however short the text is, so a text cannot move what is below it.
+        var lines: Int { self == .path ? 2 : 1 }
+        var keepsEnd: Bool { self == .identifier || self == .path }
+
+        @MainActor
+        func font(_ styles: TextStyles) -> NSFont {
+            switch self {
+            case .target: styles.font(.title2, .semibold)
+            case .control: styles.font(.title3, .semibold)
+            case .plain, .identifier, .path: styles.font(.body)
+            }
         }
     }
+
+    /// What the app gave for one label.
+    struct Field {
+        let label: Message
+        var style = Style.plain
+        let raws: [String?]
+    }
+
+    struct Row: Equatable {
+        let label: String
+        let style: Style
+        let texts: [AppText]
+    }
+
+    static let padding = CGSize(width: 10, height: 8)
+    static let columnSpacing: CGFloat = 10
+
+    let rows: [Row]
+    let labelWidth: CGFloat
+    let valueWidth: CGFloat
+    /// The labels for which a text was missing or could not be read. The prompt says so in words of its own.
+    let gaps: Set<Message>
+
+    @MainActor
+    init(_ fields: [Field], width: CGFloat, styles: TextStyles, text: Localizer) {
+        let fields = fields.filter { !$0.raws.isEmpty }, font = Self.labelFont(styles)
+        // A label keeps 2 points free on both sides.
+        let labelWidth = fields.map { ceil((text($0.label) as NSString).size(withAttributes: [.font: font]).width) + 4 }.max() ?? 0
+        let valueWidth = width - (2 * Self.padding.width + Self.columnSpacing) * styles.unit - labelWidth
+        var gaps: Set<Message> = []
+        rows = fields.compactMap { field in
+            let texts = field.raws.compactMap { AppText($0, style: field.style, width: valueWidth, styles: styles, text: text) }
+            if texts.count < field.raws.count { gaps.insert(field.label) }
+            return texts.isEmpty ? nil : Row(label: text(field.label), style: field.style, texts: texts)
+        }
+        (self.labelWidth, self.valueWidth, self.gaps) = (labelWidth, valueWidth, gaps)
+    }
+
+    @MainActor static func labelFont(_ styles: TextStyles) -> NSFont { styles.font(.subheadline) }
 }
 
-/// Sets the texts of the app apart: nothing else in the prompt stands on such a ground. Each is one
-/// line of fixed height and nothing is drawn past the edge, so no text leaves its place or moves the
-/// buttons.
-final class QuoteGround: NSView {
-    private let bar: CGFloat
+/// The one ground in a prompt on which texts of an app stand. Its border is a line and not only a color. Every
+/// text has a place of fixed size and nothing is drawn past the border, so no text reaches a label or leaves the
+/// box, and none changes its size.
+final class AppBoxView: NSView {
+    private let isStrong: Bool
 
-    init(_ lines: [AppText], width: CGFloat, styles: TextStyles) {
-        bar = 3 * styles.unit
+    /// `isStrong` for Increase Contrast.
+    init(_ box: AppBox, styles: TextStyles, isStrong: Bool) {
+        self.isStrong = isStrong
         super.init(frame: .zero)
         clipsToBounds = true
-        let padding = CGSize(width: 10 * styles.unit, height: 5 * styles.unit)
-        let stack = NSStackView(views: lines.map { $0.label(font: styles.font(.body), width: width - 2 * padding.width) })
-        stack.orientation = .vertical
-        stack.alignment = .leading
-        stack.spacing = 0
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(stack)
+        var cells: [[NSView]] = [], starts: [Int] = []
+        for row in box.rows {
+            starts.append(cells.count)
+            let label = NSTextField(labelWithString: row.label)
+            label.font = AppBox.labelFont(styles)
+            label.textColor = .secondaryLabelColor
+            for (index, text) in row.texts.enumerated() {
+                let field = Self.field(text, row.style, width: box.valueWidth, styles: styles)
+                cells.append([index == 0 ? label : NSGridCell.emptyContentView, field])
+            }
+        }
+        let grid = NSGridView(views: cells), unit = styles.unit
+        grid.rowSpacing = 0
+        grid.columnSpacing = AppBox.columnSpacing * unit
+        grid.rowAlignment = .firstBaseline
+        grid.column(at: 0).width = box.labelWidth
+        grid.column(at: 1).width = box.valueWidth
+        for start in starts.dropFirst() { grid.row(at: start).topPadding = 5 * unit }
+        grid.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(grid)
+        let padding = AppBox.padding
         NSLayoutConstraint.activate([
-            widthAnchor.constraint(equalToConstant: width),
-            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: padding.width),
-            stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -padding.width),
-            stack.topAnchor.constraint(equalTo: topAnchor, constant: padding.height),
-            stack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -padding.height),
+            grid.leadingAnchor.constraint(equalTo: leadingAnchor, constant: padding.width * unit),
+            grid.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -padding.width * unit),
+            grid.topAnchor.constraint(equalTo: topAnchor, constant: padding.height * unit),
+            grid.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -padding.height * unit),
         ])
     }
 
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError("not used") }
 
+    private static func field(_ text: AppText, _ style: AppBox.Style, width: CGFloat, styles: TextStyles) -> NSTextField {
+        let font = style.font(styles)
+        let field = NSTextField.bounded(text.shown, font: font, color: .labelColor, width: width, maxLines: style.lines)
+        field.widthAnchor.constraint(equalToConstant: width).isActive = true
+        field.heightAnchor.constraint(equalToConstant: CGFloat(style.lines) * NSTextField.lineHeight(font) + 2).isActive = true
+        // The accessibility tree has the cell and not the field.
+        field.cell?.setAccessibilityValue(text.spoken)
+        field.toolTip = text.whole
+        return field
+    }
+
     override func draw(_ dirtyRect: NSRect) {
-        NSBezierPath(roundedRect: bounds, xRadius: 6, yRadius: 6).addClip()
+        let line: CGFloat = isStrong ? 2 : 1
+        let shape = NSBezierPath(roundedRect: bounds.insetBy(dx: line / 2, dy: line / 2), xRadius: 6, yRadius: 6)
         NSColor.quaternarySystemFill.setFill()
-        bounds.fill()
-        // The ground alone is faint, above all in the dark.
-        NSColor.tertiaryLabelColor.setFill()
-        CGRect(x: 0, y: 0, width: bar, height: bounds.height).fill()
+        shape.fill()
+        (isStrong ? NSColor.labelColor : .boxBorderColor).setStroke()
+        shape.lineWidth = line
+        shape.stroke()
     }
 }

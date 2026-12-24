@@ -71,8 +71,10 @@ struct SeatNames {
     func signer(_ signer: ProgramSigner) -> String {
         switch signer {
         case .apple: text(.signerApple)
-        case .team(_, let team):
-            text(.signerTeam, UntrustedText.isolated(UntrustedText.clean(team, maxLength: 20) ?? text(.appUnknown)))
+        // Apple gives a team ten letters and digits. Anything else would be a text in a place for words of ours.
+        case .team(_, let team) where (1...10).contains(team.count) && team.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber) }:
+            text(.signerTeam, UntrustedText.isolated(team))
+        case .team: text(.signerUnproven)
         case .unproven: text(.signerUnproven)
         }
     }

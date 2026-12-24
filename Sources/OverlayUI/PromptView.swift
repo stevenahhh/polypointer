@@ -6,6 +6,7 @@ final class PromptView: NSView {
     private static let detailsWidth: CGFloat = 240
 
     let content: PromptContent
+    private let isStrong: Bool
     private let column = NSStackView()
     private let waiting = NSTextField(labelWithString: "")
     private let hint: NSTextField
@@ -20,11 +21,13 @@ final class PromptView: NSView {
     private var small: NSFont { styles.font(.subheadline) }
     private var innerWidth: CGFloat { PromptContent.innerWidth * styles.unit }
 
+    /// `isStrong` for Increase Contrast.
     init(
-        _ content: PromptContent, onDown: @escaping @MainActor (PromptChoice, InputFacts) -> Void,
+        _ content: PromptContent, isStrong: Bool = false, onDown: @escaping @MainActor (PromptChoice, InputFacts) -> Void,
         onUp: @escaping @MainActor (PromptChoice?, InputFacts) -> Void
     ) {
         self.content = content
+        self.isStrong = isStrong
         hint = .wrapping(
             content.hint, font: content.styles.font(.subheadline), color: .secondaryLabelColor,
             width: PromptContent.innerWidth * content.styles.unit
@@ -126,50 +129,25 @@ final class PromptView: NSView {
         return line
     }
 
+    /// Nothing that an app says stands anywhere but in the box.
     private func addFacts() {
-        let isOne = content.targets.count == 1
-        for (index, target) in content.targets.enumerated() {
-            if index == 1 { add(content.also, styles.font(.callout), below: 4) }
-            let font = target.isQuote ? PromptContent.targetFont(styles, isOne: isOne) : styles.font(.body)
-            add(target.label(font: font, width: innerWidth, maxLines: isOne ? 2 : 1), below: index == 0 ? 14 : 4)
-        }
-        if let nearby = content.nearby {
-            add(nearby.label, small, .secondaryLabelColor, below: 8)
-            if !nearby.lines.isEmpty { add(QuoteGround(nearby.lines, width: innerWidth, styles: styles), below: 4) }
-        }
-        if let place = content.place { add(place.label(font: styles.font(.callout), width: innerWidth), below: 8) }
-        if !content.rows.isEmpty { add(grid(content.rows), below: 14) }
+        if let signer = content.signer { add(line(signer), below: 14) }
+        if let box = content.box, !box.rows.isEmpty { add(AppBoxView(box, styles: styles, isStrong: isStrong), below: 12) }
+        if !content.gaps.isEmpty { add(content.gaps.joined(separator: " "), small, .secondaryLabelColor, below: 6) }
+        if let note = content.note { add(note, small, .secondaryLabelColor, below: 6) }
         if let lead = content.lead { add(lead, styles.font(.body, .semibold), below: 14) }
         for line in content.lines { add(line, styles.font(.callout), below: 4) }
-        if let note = content.note { add(note, small, .secondaryLabelColor, below: 4) }
         if !content.details.isEmpty { addMore() }
     }
 
-    private func grid(_ rows: [PromptContent.Row]) -> NSView {
-        let names = rows.map { row in
-            let name = NSTextField(labelWithString: row.label)
-            name.font = styles.font(.body)
-            name.textColor = .secondaryLabelColor
-            return name
-        }
-        // A wrapping label has no width of its own, so the grid needs both column widths.
-        let spacing = 12 * styles.unit, nameWidth = ceil(names.map(\.intrinsicContentSize.width).max() ?? 0)
-        let valueWidth = innerWidth - spacing - nameWidth
-        let values = rows.map { row in
-            let value = NSTextField.bounded(
-                row.value, font: row.isClaim ? styles.font(.body) : PromptContent.valueFont(styles),
-                color: row.isClaim ? .secondaryLabelColor : .labelColor, width: valueWidth, maxLines: row.maxLines
-            )
-            value.setAccessibilityLabel("\(row.label): \(row.value)")
-            return value
-        }
-        let grid = NSGridView(views: zip(names, values).map { [$0, $1] })
-        grid.rowSpacing = 6 * styles.unit
-        grid.columnSpacing = spacing
-        grid.rowAlignment = .firstBaseline
-        grid.column(at: 0).width = nameWidth
-        grid.column(at: 1).width = valueWidth
-        return grid
+    private func line(_ signer: PromptContent.Signer) -> NSView {
+        let label = NSTextField(labelWithString: signer.label), value = NSTextField(labelWithString: signer.value)
+        (label.font, label.textColor) = (styles.font(.body), .secondaryLabelColor)
+        (value.font, value.textColor) = (styles.font(.body, .medium), .labelColor)
+        let line = NSStackView(views: [label, value])
+        line.alignment = .firstBaseline
+        line.spacing = 10 * styles.unit
+        return line
     }
 
     private func addAnswer(

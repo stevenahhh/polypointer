@@ -1,16 +1,12 @@
 import AppKit
 import SeatCore
 
-/// The texts of one prompt. Only `targets`, `nearby`, `place` and `rows` hold texts of others, each marked as such.
+/// The texts of one prompt. Only `box` holds texts of others.
 struct PromptContent: Equatable {
-    /// One fact about an app that wants to connect.
-    struct Row: Equatable {
+    /// Who signed an app that wants to connect, as the system has checked it.
+    struct Signer: Equatable {
         let label: String
         let value: String
-        /// The value never takes more lines than this, whatever it contains.
-        var maxLines = 1
-        /// Something the app says about itself, drawn weaker than what was verified.
-        var isClaim = false
     }
 
     struct Reason: Equatable {
@@ -21,12 +17,6 @@ struct PromptContent: Equatable {
 
     /// At the usual text size, like every width here.
     static let innerWidth: CGFloat = 360
-    /// Less than two lines of the value column. Wrapped at words, two neighboring lines are always
-    /// fuller than one line, so a path of this width never needs more than three.
-    static let pathWidth: CGFloat = 460
-
-    @MainActor static func targetFont(_ styles: TextStyles, isOne: Bool) -> NSFont { styles.font(isOne ? .title2 : .title3, .semibold) }
-    @MainActor static func valueFont(_ styles: TextStyles) -> NSFont { styles.font(.body, .medium) }
 
     private let text: Localizer
     let styles: TextStyles
@@ -36,12 +26,10 @@ struct PromptContent: Equatable {
     private(set) var slot: Int?
     /// Right below the title. Why the prompt appears again comes first.
     private(set) var reasons: [Reason] = []
-    /// What the action is aimed at and, below `also`, whatever else the same press sets off.
-    private(set) var targets: [AppText] = []
-    let also: String
-    private(set) var nearby: AppTexts?
-    private(set) var place: AppText?
-    private(set) var rows: [Row] = []
+    private(set) var signer: Signer?
+    private(set) var box: AppBox?
+    /// What the box does not say, because the app gives nothing for it or nobody can read it.
+    private(set) var gaps: [String] = []
     /// The one thing the answer depends on.
     private(set) var lead: String?
     /// What the person has to know before answering.
@@ -68,7 +56,6 @@ struct PromptContent: Equatable {
         voiceOverHelp = text(.promptVoiceOver)
         buttonHelp = text(.promptButtonHelp)
         more = text(.promptNewAppMore)
-        also = text(.targetAlso)
         switch subject {
         case .action(let request):
             title = text(request.intent.title, names.subject(request.seat))
@@ -80,27 +67,25 @@ struct PromptContent: Equatable {
             }
             // The agent may have gone to the same button of another item, so this speaks only of the earlier approval.
             reasons = (request.textsChangedAfterApproval ? [Reason(text: text(.promptTextsChanged))] : []) + [reason]
-            if request.names.isEmpty {
-                let font = Self.targetFont(styles, isOne: true)
-                targets = [AppText(request.label, missing: .targetUnnamed, width: width, lines: 2, font: font, text: text)]
-            } else {
-                // Each has a line of its own, so none is hidden behind the cut of another.
-                let font = Self.targetFont(styles, isOne: false)
-                targets = request.names.map { AppText($0, missing: .nearbyUnreadable, width: width, font: font, text: text) }
+            let window = names.directory.describe(request.window)
+            let box = AppBox(Self.fields(request, window), width: width, styles: styles, text: text)
+            if !box.gaps.isDisjoint(with: [.fieldTarget, .fieldAlso]) {
+                reasons.append(Reason(text: text(request.names.isEmpty ? .targetUnnamed : .targetOneUnnamed)))
             }
-            let nearby = AppTexts(request, styles: styles, width: width, text: text)
-            let place = AppText(names.directory.describe(request.window), width: width, font: styles.font(.callout), text: text)
-            (self.nearby, self.place) = (nearby, place)
-            note = targets.contains(where: \.isQuote) || place.isQuote || !nearby.lines.isEmpty ? text(.promptQuoteNote) : nil
+            self.box = box
+            gaps = Self.gaps(request, window, box.gaps).map { text($0) }
             (deny, approve) = (text(.promptDeny), text(.promptAllowOnce))
         case .newApp(let app):
             title = text(.promptNewAppTitle)
-            rows = Self.rows(app, names: names, styles: styles)
+            signer = Signer(label: text(.fieldSigner), value: names.signer(app.signer))
+            let box = AppBox(Self.fields(app), width: width, styles: styles, text: text)
+            self.box = box
+            if box.gaps.contains(.fieldClaimedName) { gaps = [text(.gapClaimedName)] }
             lead = text(.promptNewAppSetUp)
             lines = [text(.promptNewAppBehind), text(.promptNewAppReach), text(.promptNewAppLasts)]
             details = [
                 text(.promptNewAppNote), text(app.signer == .unproven ? .promptNewAppNewBuild : .promptNewAppUpdates),
-                text(.promptNewAppCovers), text(.promptNamesNote),
+                text(.promptNewAppCovers),
             ]
             (deny, approve) = (text(.promptDeny), text(.promptAllowApp))
         case .resume:
@@ -108,6 +93,7 @@ struct PromptContent: Equatable {
             note = text(.promptResumeNote)
             (deny, approve) = (text(.promptCancel), text(.promptResume))
         }
+        if box?.rows.isEmpty == false { note = text(.promptBoxNote) }
         announcement = "\(title) \(text(.promptNeedsClick))"
     }
 
@@ -115,26 +101,42 @@ struct PromptContent: Equatable {
         count == 1 ? text(.promptWaitingOne) : text(.promptWaitingMore, String(count))
     }
 
-    @MainActor
-    private static func rows(_ app: ConnectingApp, names: SeatNames, styles: TextStyles) -> [Row] {
-        let text = names.text
-        let (verified, claimed): (String?, String?) = switch app.signer {
-        case .apple(let identifier): (identifier, nil)
-        case .team(let identifier, _): (nil, identifier)
-        case .unproven: (nil, nil)
+    /// The target first, then what tells which one it is.
+    private static func fields(_ request: ConfirmationRequest, _ window: WindowDescription?) -> [AppBox.Field] {
+        let isDrag = request.intent == .pointerDrag || request.intent == .html5Drag, isOne = request.names.isEmpty
+        // Of several controls each has a line of its own, so none is hidden behind the cut of another.
+        let targets: [AppBox.Field] = isOne ? [.init(label: .fieldTarget, style: .target, raws: [request.label])] : [
+            .init(label: .fieldTarget, style: .control, raws: Array(request.names.prefix(1))),
+            .init(label: .fieldAlso, style: .control, raws: Array(request.names.dropFirst())),
+        ]
+        let nearby: Message = isDrag ? .fieldDragEnds : isOne ? .fieldNearby : .fieldNearbySeveral
+        return targets + [
+            .init(label: nearby, raws: request.surroundings.texts ?? []), .init(label: .fieldApp, raws: [window?.appName]),
+            .init(label: .fieldWindow, raws: [window?.title]),
+        ]
+    }
+
+    /// The path last, since it can leave a line empty.
+    private static func fields(_ app: ConnectingApp) -> [AppBox.Field] {
+        let identifier: [AppBox.Field] = switch app.signer {
+        case .apple(let identifier): [.init(label: .fieldIdentifier, style: .identifier, raws: [identifier])]
+        case .team(let identifier, _): [.init(label: .fieldClaimedIdentifier, style: .identifier, raws: [identifier])]
+        case .unproven: []
         }
-        let identifier = UntrustedText.clean(verified).map { Row(label: text(.fieldIdentifier), value: $0, maxLines: 2) }
-        let claimedIdentifier = UntrustedText.clean(claimed).map {
-            Row(label: text(.fieldClaimedIdentifier), value: $0, maxLines: 2, isClaim: true)
+        return [.init(label: .fieldClaimedName, raws: [app.claimedName])] + identifier
+            + [.init(label: .fieldLocation, style: .path, raws: app.path.map { [$0] } ?? [])]
+    }
+
+    private static func gaps(_ request: ConfirmationRequest, _ window: WindowDescription?, _ unread: Set<Message>) -> [Message] {
+        var gaps: [Message] = switch request.surroundings.texts?.isEmpty {
+        case nil: [.nearbyUnknown]
+        case true?: [.nearbyNone]
+        case false?: unread.isDisjoint(with: [.fieldNearby, .fieldNearbySeveral, .fieldDragEnds]) ? [] : [.nearbyUnreadable]
         }
-        let path = UntrustedText.cleanPath(app.path, width: pathWidth * styles.unit, font: valueFont(styles)).map {
-            Row(label: text(.fieldLocation), value: $0, maxLines: 3)
-        }
-        let name = UntrustedText.clean(app.claimedName) ?? text(.appUnknown)
-        return [
-            Row(label: text(.fieldSigner), value: names.signer(app.signer)), identifier, path,
-            Row(label: text(.fieldClaimedName), value: name, isClaim: true), claimedIdentifier,
-        ].compactMap(\.self)
+        guard window != nil else { return gaps + [.gapWindow] }
+        if unread.contains(.fieldApp) { gaps.append(.gapApp) }
+        if unread.contains(.fieldWindow) { gaps.append(.gapTitle) }
+        return gaps
     }
 
     /// Top right of the display, below the menu bar.

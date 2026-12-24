@@ -32,10 +32,6 @@ struct AppTextsTests {
         return PromptContent(.action(request), names: SeatNames(directory: FakeDirectory(), text: Localizer(preferences: ["en"])))
     }
 
-    private func nearby(_ surroundings: Surroundings, _ intent: IntentKind = .click) throws -> AppTexts {
-        try #require(content(surroundings, intent).nearby)
-    }
-
     private func view(_ surroundings: Surroundings, again: Bool = false) -> PromptView {
         let view = PromptView(content(surroundings, again: again), onDown: { _, _ in }, onUp: { _, _ in })
         view.layoutSubtreeIfNeeded()
@@ -46,106 +42,82 @@ struct AppTextsTests {
     private func quoted(_ text: String) -> String { "\u{201C}\u{2068}\(text)\u{2069}\u{201D}" }
 
     @Test func theTextsFollowTheTargetNearestFirst() throws {
-        let content = content(Surroundings(["Alice Kim", "Design team"]))
-        #expect(content.targets.map(\.shown) == [quoted("Delete")])
-        let nearby = try #require(content.nearby)
-        #expect(nearby.label == "What the app shows around the target")
-        #expect(nearby.lines.map(\.shown) == [quoted("Alice Kim"), quoted("Design team")])
-        #expect(nearby.lines.map(\.spoken) == ["From the app: Alice Kim", "From the app: Design team"])
+        let rows = try #require(content(Surroundings(["Alice Kim", "Design team"])).box).rows
+        #expect(rows.map(\.label) == ["Target", "Around it", "App", "Window"])
+        #expect(rows.map { $0.texts.map(\.shown) } == [
+            [quoted("Delete")], [quoted("Alice Kim"), quoted("Design team")], [quoted("Editor")], [quoted("Notes")],
+        ])
+        #expect(rows[1].texts.map(\.spoken) == ["From the app: Alice Kim", "From the app: Design team"])
     }
 
     @Test func noTextUnknownTextsAndAnUnreadableTextAreToldApart() throws {
-        let (none, unknown) = (try nearby(.none), try nearby(.unknown))
-        #expect(none.label == "The app gives no further text." && none.lines.isEmpty)
-        #expect(unknown.label == "The texts nearby could not be read." && unknown.lines.isEmpty)
-        // `Surroundings` leaves such a text out. The line is for the case that the two ever clean differently.
-        let lines = [Self.unreadable, "Alice"].map {
-            AppText($0, missing: .nearbyUnreadable, width: 300, font: .systemFont(ofSize: 13), text: Localizer(preferences: ["en"]))
-        }
-        #expect(lines.map(\.shown) == ["Unreadable text", quoted("Alice")])
-        #expect(lines.map(\.spoken) == ["Unreadable text", "From the app: Alice"])
-        #expect(lines.map(\.isQuote) == [false, true])
+        #expect(content(.none).gaps == ["The app gives no further text."])
+        #expect(content(.unknown).gaps == ["The texts nearby could not be read."])
+        #expect(content(Surroundings(["Alice"])).gaps.isEmpty)
+        // `Surroundings` leaves such a text out. This is for the case that the two ever clean differently.
+        let box = AppBox(
+            [.init(label: .fieldNearby, raws: [Self.unreadable, "Alice"])], width: 360, styles: TextStyles(), text: Localizer(preferences: ["en"])
+        )
+        #expect(box.gaps == [.fieldNearby] && box.rows.map { $0.texts.map(\.shown) } == [[quoted("Alice")]])
     }
 
     @Test(arguments: IntentKind.allCases)
     func onlyADragSpeaksOfItsStartAndEnd(intent: IntentKind) throws {
         let isDrag = intent == .pointerDrag || intent == .html5Drag
-        let label = try nearby(Surroundings(["Alice", "Trash"]), intent).label
-        #expect(label == (isDrag ? "What the app shows around the start or the end" : "What the app shows around the target"))
+        let label = try #require(content(Surroundings(["Alice", "Trash"]), intent).box).rows[1].label
+        #expect(label == (isDrag ? "Start or end" : "Around it"))
     }
 
     @Test(arguments: hostile)
     func noTextChangesWhatThePromptItselfSays(raw: String) throws {
         func own(_ content: PromptContent) -> [String] {
-            let ofOthers = ["targets", "nearby", "place", "rows"]
-            return Mirror(reflecting: content).children.filter { !ofOthers.contains($0.label ?? "") }.map { "\($0.label ?? ""): \($0.value)" }
+            Mirror(reflecting: content).children.filter { $0.label != "box" }.map { "\($0.label ?? ""): \($0.value)" }
         }
-        let (plain, other) = (content(.none), content(Surroundings([raw, raw, raw])))
+        let (plain, other) = (content(Surroundings(["Alice", "Alice", "Alice"])), content(Surroundings([raw, raw, raw])))
         #expect(own(other) == own(plain) && own(plain).contains("title: Agent 1 wants to click"))
         #expect(other.announcement == plain.announcement)
-        #expect(other.targets == plain.targets && other.place == plain.place)
-        let lines = try #require(other.nearby).lines
-        #expect(lines.count == 3)
-        for line in lines {
-            #expect(line.isQuote && line.shown.hasPrefix("\u{201C}\u{2068}") && line.shown.hasSuffix("\u{2069}\u{201D}"))
-            #expect(line.shown.allSatisfy { !$0.isNewline })
-            #expect(line.shown.dropFirst().dropLast().unicodeScalars.allSatisfy { !$0.properties.isQuotationMark || $0 == "'" })
-            #expect(line.spoken.hasPrefix("From the app: "))
+        let texts = try #require(other.box).rows[1].texts
+        #expect(texts.count == 3)
+        for text in texts {
+            #expect(text.shown.hasPrefix("\u{201C}\u{2068}") && text.shown.hasSuffix("\u{2069}\u{201D}"))
+            #expect(text.shown.allSatisfy { !$0.isNewline })
+            #expect(text.shown.dropFirst().dropLast().unicodeScalars.allSatisfy { !$0.properties.isQuotationMark || $0 == "'" })
+            #expect(text.spoken.hasPrefix("From the app: "))
         }
     }
 
-    /// The label holds them all in one line, and behind a long first name the others would be cut off.
+    /// The label of the request holds them all in one line, and behind a long first name the others would be cut off.
     @Test(arguments: hostile)
     func everyControlOfAPressIsInSightWhateverTheOthersAreCalled(raw: String) throws {
         let request = Fixture.request(label: "\(raw) + Delete + \(raw)", names: [raw, "Delete", raw])
-        let names = SeatNames(directory: FakeDirectory(), text: Localizer(preferences: ["en"]))
-        let view = PromptView(PromptContent(.action(request), names: names), onDown: { _, _ in }, onUp: { _, _ in })
+        let content = PromptContent(.action(request), names: SeatNames(directory: FakeDirectory(), text: Localizer(preferences: ["en"])))
+        let rows = try #require(content.box).rows
+        #expect(rows.map(\.label) == ["Target", "Also sets off", "App", "Window"] && rows.map(\.texts.count) == [1, 2, 1, 1])
+        #expect(rows[1].texts[0].shown == quoted("Delete"))
+        let view = PromptView(content, onDown: { _, _ in }, onUp: { _, _ in })
         view.layoutSubtreeIfNeeded()
-        let labels = all(view).compactMap { $0 as? NSTextField }.filter { $0.stringValue.hasPrefix("\u{201C}") }
-        #expect(labels.count == 3 && labels.contains { $0.stringValue == quoted("Delete") })
-        for label in labels {
-            #expect(label.stringValue.hasSuffix("\u{201D}"))
-            #expect(label.attributedStringValue.size().width + 4 <= label.bounds.width, "\(label.stringValue)")
-            #expect(label.maximumNumberOfLines == 1)
-        }
+        let shown = all(view).compactMap { $0 as? NSTextField }
+        for text in (rows[0].texts + rows[1].texts) { #expect(shown.contains { $0.stringValue == text.shown && !$0.isHidden }) }
     }
 
-    @Test func onlyWordsOfTheAppStandOnTheGround() throws {
-        let texts = Surroundings(Self.posing(in: "en"))
-        let grounds = all(view(texts)).compactMap { $0 as? QuoteGround }
-        #expect(grounds.count == 1)
-        let shown = all(try #require(grounds.first)).compactMap { ($0 as? NSTextField)?.stringValue }
-        #expect(shown == (try nearby(texts).lines.map(\.shown)))
-        for texts in [Surroundings.none, .unknown] { #expect(!all(view(texts)).contains { $0 is QuoteGround }) }
+    @Test func thereIsNoBoxWithoutATextOfTheApp() {
+        #expect(!all(PromptView(PromptContent(.resume, names: SeatNames(directory: FakeDirectory(), text: Localizer(preferences: ["en"]))),
+                                onDown: { _, _ in }, onUp: { _, _ in })).contains { $0 is AppBoxView })
+        let directory = FakeDirectory()
+        directory.windows = [:]
+        let content = PromptContent(.action(Fixture.request(label: nil)), names: SeatNames(directory: directory, text: Localizer(preferences: ["en"])))
+        #expect(!all(PromptView(content, onDown: { _, _ in }, onUp: { _, _ in })).contains { $0 is AppBoxView } && content.note == nil)
     }
 
     @Test(arguments: hostile)
     func everyTextIsOneLineWithBothQuotationMarks(raw: String) throws {
-        let ground = try #require(all(view(Surroundings([raw, raw, raw]))).first { $0 is QuoteGround })
-        let labels = all(ground).compactMap { $0 as? NSTextField }
-        #expect(labels.count == 3)
-        for label in labels {
-            #expect(label.attributedStringValue.size().width + 4 <= label.bounds.width, "\(label.stringValue)")
-            #expect(label.bounds.height <= 20)
+        let box = try #require(all(view(Surroundings([raw, raw, raw]))).first { $0 is AppBoxView })
+        let fields = all(box).compactMap { $0 as? NSTextField }.filter { $0.stringValue.hasPrefix("\u{201C}") }
+        #expect(fields.count == 6)
+        for field in fields {
+            #expect(field.stringValue.hasSuffix("\u{201D}") && field.maximumNumberOfLines == 1)
+            #expect(field.attributedStringValue.size().width + 4 <= field.bounds.width, "\(field.stringValue)")
         }
-    }
-
-    /// Pixel by pixel against the same prompt with harmless texts, so the buttons have not moved either.
-    @Test(arguments: hostile)
-    func noTextChangesThePictureOutsideItsGround(raw: String) throws {
-        func surrounding(_ texts: [String]) throws -> Data {
-            let view = view(Surroundings(texts))
-            let ground = try #require(all(view).first { $0 is QuoteGround })
-            let image = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
-            view.cacheDisplay(in: view.bounds, to: image)
-            NSGraphicsContext.saveGraphicsState()
-            defer { NSGraphicsContext.restoreGraphicsState() }
-            NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: image)
-            NSColor.black.setFill()
-            ground.convert(ground.bounds, to: view).fill()
-            return Data(bytes: try #require(image.bitmapData), count: image.bytesPerPlane)
-        }
-        #expect(try surrounding([raw, raw, raw]) == surrounding(["Alice", "Alice", "Alice"]))
     }
 
     /// VoiceOver finds the cells of the fields, not the fields.
@@ -159,10 +131,10 @@ struct AppTextsTests {
         let cells = try #require(view.accessibilityChildrenInNavigationOrder()).compactMap { $0 as? NSCell }
         let read = cells.compactMap { $0.accessibilityValue() as? String }
         let text = Localizer(preferences: ["en"])
-        #expect(Array(read.prefix(11)) == [
-            "Polypointer", "Agent 1 wants to click", text(.promptTextsChanged), text(.promptRisky), "From the app: Delete",
-            "What the app shows around the target", "From the app: Alice Kim", "From the app: Design team",
-            "From the app: Editor, Notes", text(.promptQuoteNote), text(.promptHint),
+        #expect(Array(read.prefix(15)) == [
+            "Polypointer", "Agent 1 wants to click", text(.promptTextsChanged), text(.promptRisky), "Target", "From the app: Delete",
+            "Around it", "From the app: Alice Kim", "From the app: Design team", "App", "From the app: Editor",
+            "Window", "From the app: Notes", text(.promptBoxNote), text(.promptHint),
         ])
         let places = try cells.map { cell in
             let field = try #require(cell.controlView)

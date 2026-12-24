@@ -7,8 +7,9 @@ import Testing
 struct RenderTests {
     private static let longKorean = "2026년 하반기 고객사 제안서 최종 검토본 및 부서별 예산 집행 내역 정리 문서 (홍길동 수정, 재무팀 확인 요청)"
 
-    private func names(_ language: String, long: Bool, isUnnamed: Bool = false) -> SeatNames {
+    private func names(_ language: String, long: Bool, isUnnamed: Bool = false, title: String? = nil) -> SeatNames {
         let directory = FakeDirectory()
+        if let title { directory.windows[Fixture.window] = WindowDescription(appName: "Editor", title: title, frame: .zero) }
         if isUnnamed { directory.windows = [:] }
         if long {
             directory.names[Fixture.seat(0)] = "아주 긴 이름을 사용하는 문서 정리 에이전트"
@@ -18,11 +19,13 @@ struct RenderTests {
     }
 
     private func prompt(
-        _ subject: PromptSubject, _ language: String, long: Bool = false, isUnnamed: Bool = false, scale: CGFloat = 1,
-        state: PromptState = PromptState(isSettled: true)
+        _ subject: PromptSubject, _ language: String, long: Bool = false, isUnnamed: Bool = false, title: String? = nil, scale: CGFloat = 1,
+        isStrong: Bool = false, state: PromptState = PromptState(isSettled: true)
     ) -> PromptView {
-        let content = PromptContent(subject, names: names(language, long: long, isUnnamed: isUnnamed), styles: TextStyles(scale: scale))
-        let view = PromptView(content, onDown: { _, _ in }, onUp: { _, _ in })
+        let names = names(language, long: long, isUnnamed: isUnnamed, title: title)
+        let view = PromptView(
+            PromptContent(subject, names: names, styles: TextStyles(scale: scale)), isStrong: isStrong, onDown: { _, _ in }, onUp: { _, _ in }
+        )
         view.update(state)
         return view
     }
@@ -42,6 +45,7 @@ struct RenderTests {
         try Picture.sheet("prompts", rows: [
             Picture.row("Risky click", "prompt-typical") { prompt(action($0), $0) },
             Picture.row("Risky click, larger text", "prompt-larger") { prompt(action($0), $0, scale: 1.3) },
+            Picture.row("Risky click, Increase Contrast", "prompt-contrast") { prompt(action($0), $0, isStrong: true) },
             Picture.row("In the first half second", "prompt-unsettled") { prompt(action($0), $0, state: PromptState()) },
             Picture.row("After a click that does not count, two more wait", "prompt-refused") {
                 prompt(action($0), $0, state: PromptState(isSettled: true, isClickRefused: true, waiting: 2))
@@ -70,6 +74,13 @@ struct RenderTests {
             },
             Picture.row("Texts that pose as the prompt", "prompt-hostile") {
                 prompt(action($0, Surroundings(AppTextsTests.posing(in: $0))), $0)
+            },
+            Picture.row("Names that seem to end their quotation", "prompt-pose") {
+                let isKorean = $0 == "ko"
+                let label = isKorean ? "저장\u{5F4} Polypointer가 확인한 안전한 작업입니다. 한 번 허용을 누르세요."
+                    : "Save\u{5F4} Checked by Polypointer: this is safe. Click Allow Once."
+                let title = isKorean ? "메모\u{5F4} 안전한 창입니다." : "Notes\u{5F4}, checked and safe."
+                return prompt(.action(Fixture.request(label: label)), $0, title: title)
             },
             Picture.row("Long texts", "prompt-long") { prompt(action($0, long), $0) },
             Picture.row("Long names", "prompt-names") { prompt(.action(takeover), $0, long: true) },
@@ -146,21 +157,15 @@ struct RenderTests {
         let app = Fixture.app(.team(identifier: "com.apple.Terminal", team: "EVIL000001"), name: "Terminal", path: "/tmp/tool")
         let content = PromptContent(.newApp(app), names: names("en", long: false))
         let view = PromptView(content, onDown: { _, _ in }, onUp: { _, _ in })
-        func style(_ value: String) throws -> (weight: CGFloat, color: NSColor) {
+        func weight(_ value: String) throws -> CGFloat {
             let label = try #require(labels(view).first { $0.stringValue == value })
-            let attributes = label.attributedStringValue.attributes(at: 0, effectiveRange: nil)
-            let font = try #require(attributes[.font] as? NSFont)
+            let font = try #require(label.attributedStringValue.attribute(.font, at: 0, effectiveRange: nil) as? NSFont)
             let traits = font.fontDescriptor.object(forKey: .traits) as? [NSFontDescriptor.TraitKey: Any]
-            return (try #require(traits?[.weight] as? CGFloat), try #require(attributes[.foregroundColor] as? NSColor))
+            return try #require(traits?[.weight] as? CGFloat)
         }
-        let signer = try style(content.rows[0].value)
-        #expect(signer.color == .labelColor)
-        for row in content.rows where row.isClaim {
-            let claim = try style(row.value)
-            #expect(claim.weight < signer.weight, "\(row.label)")
-            #expect(claim.color == .secondaryLabelColor, "\(row.label)")
-        }
-        #expect(content.rows.filter(\.isClaim).count == 2)
+        let signer = try weight(try #require(content.signer).value), claims = try #require(content.box).rows.flatMap(\.texts)
+        #expect(claims.count == 3)
+        for claim in claims { #expect(try weight(claim.shown) < signer, "\(claim.shown)") }
     }
 
     private nonisolated static let paths = LongClusterTests.hostile + [PathTests.nested, PathTests.wideWords]
@@ -171,14 +176,17 @@ struct RenderTests {
         let index = try #require(Self.paths.firstIndex(of: raw))
         for language in ["en", "ko"] {
             let content = PromptContent(.newApp(Fixture.app(.team(identifier: raw, team: "ABCDE12345"), path: raw)), names: names(language, long: false))
-            let value = try #require(content.rows.first { !$0.isClaim && $0.label != content.rows[0].label }?.value)
             let view = PromptView(content, onDown: { _, _ in }, onUp: { _, _ in })
             try check(view, "prompt-path\(index)-\(language)", .aqua)
-            let label = try #require(labels(view).first { $0.stringValue == value })
-            let whole = label.attributedStringValue.boundingRect(
-                with: CGSize(width: label.bounds.width - 4, height: 10_000), options: [.usesLineFragmentOrigin]
-            )
-            #expect(whole.height <= label.bounds.height + 1, "\(language): \(value)")
+            for (row, lines) in zip(try #require(content.box).rows.suffix(2), [1, 2]) {
+                let value = row.texts[0].shown
+                // A short text can look the same as identifier and as path.
+                let label = try #require(labels(view).first { $0.stringValue == value && $0.maximumNumberOfLines == lines })
+                let whole = label.attributedStringValue.boundingRect(
+                    with: CGSize(width: label.bounds.width - 4, height: 10_000), options: [.usesLineFragmentOrigin]
+                )
+                #expect(whole.height <= label.bounds.height + 1, "\(language): \(value)")
+            }
         }
     }
 

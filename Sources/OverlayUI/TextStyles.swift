@@ -1,5 +1,18 @@
 import AppKit
 
+extension NSColor {
+    /// For the line around the texts of an app: at least 3 to 1 on both of its sides. The separators of the system
+    /// are fainter.
+    static let boxBorderColor = ink(0.5)
+
+    /// Black on light grounds and white on dark ones.
+    private static func ink(_ alpha: CGFloat) -> NSColor {
+        NSColor(name: nil) { appearance in
+            NSColor(white: appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? 1 : 0, alpha: alpha)
+        }
+    }
+}
+
 /// Fonts after the text styles of the system. AppKit cannot give one view larger text, so tests set `scale`,
 /// and a prompt that is too tall for its display is drawn with a smaller one.
 struct TextStyles: Equatable {

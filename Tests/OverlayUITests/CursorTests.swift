@@ -173,11 +173,7 @@ struct CursorTests {
 
     @Test func nameTagsHaveReadableContrast() {
         for color in CursorView.palette + [CursorView.stoppedColor] {
-            func linear(_ value: CGFloat) -> Double {
-                value <= 0.03928 ? Double(value) / 12.92 : pow((Double(value) + 0.055) / 1.055, 2.4)
-            }
-            let luminance = 0.2126 * linear(color.redComponent) + 0.7152 * linear(color.greenComponent) + 0.0722 * linear(color.blueComponent)
-            #expect(1.05 / (luminance + 0.05) >= 7)
+            #expect(Contrast.ratio(1, Contrast.luminance(color)) >= 7)
         }
     }
 }

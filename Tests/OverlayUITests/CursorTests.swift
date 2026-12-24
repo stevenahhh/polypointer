@@ -72,12 +72,14 @@ struct CursorTests {
         #expect(!harness.ticker.isRunning)
     }
 
-    @Test func reduceMotionJumpsWithoutFrames() {
+    @Test func withReduceMotionACursorFadesToItsNewPlaceWithoutFrames() {
         harness.reduceMotion = true
         harness.place(seat, at: CGPoint(x: 100, y: 100))
+        #expect(harness.surface(slot: 0)?.fades == 0)
         harness.place(seat, at: CGPoint(x: 700, y: 100))
         #expect(harness.ticker.starts.isEmpty)
         #expect(harness.surface(slot: 0)?.tip == CGPoint(x: 700, y: 100))
+        #expect(harness.surface(slot: 0)?.fades == 1)
     }
 
     @Test func anotherStateChangesTheCursorInPlace() throws {

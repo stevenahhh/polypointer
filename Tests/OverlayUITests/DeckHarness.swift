@@ -22,6 +22,7 @@ final class FakeTicker: FrameTicker {
 @MainActor
 final class FakeCursorSurface: CursorSurface {
     var style: CursorStyle
+    private(set) var fades = 0
     private(set) var tip: CGPoint?
     private(set) var placement: CursorPlacement?
     private(set) var isClosed = false
@@ -33,7 +34,8 @@ final class FakeCursorSurface: CursorSurface {
         return placement.tag.offsetBy(dx: tip.x, dy: tip.y)
     }
 
-    func show(at tip: CGPoint, placement: CursorPlacement) {
+    func show(at tip: CGPoint, placement: CursorPlacement, fades: Bool) {
+        if fades { self.fades += 1 }
         self.tip = tip
         self.placement = placement
     }

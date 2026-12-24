@@ -4,7 +4,8 @@ import SeatCore
 @MainActor
 protocol CursorSurface: AnyObject {
     var style: CursorStyle { get set }
-    func show(at tip: CGPoint, placement: CursorPlacement)
+    /// `fades` when the person does not want to see things move.
+    func show(at tip: CGPoint, placement: CursorPlacement, fades: Bool)
     func hide()
     func close()
 }
@@ -90,6 +91,7 @@ final class CursorDeck {
         let placement = CursorPlacement.choose(
             at: place.point, tagWidth: cursor.tagWidth, on: place.display.frame, avoiding: occupiedTags(except: seat)
         )
+        let fades = reduceMotion() && cursor.tip.map { $0 != place.point } == true
         cursor.destination = place.point
         cursor.placement = placement
         if let from = cursor.tip, from != place.point, !reduceMotion() {
@@ -99,7 +101,7 @@ final class CursorDeck {
             cursor.tip = place.point
         }
         cursors[seat] = cursor
-        cursor.surface.show(at: cursor.tip ?? place.point, placement: placement)
+        cursor.surface.show(at: cursor.tip ?? place.point, placement: placement, fades: fades)
         if cursor.motion != nil, !ticker.isRunning {
             ticker.start(on: place.display.id) { [weak self] time in self?.frame(at: time) }
         }
@@ -133,7 +135,7 @@ final class CursorDeck {
             let (tip, finished) = motion.position(at: time)
             cursors[seat]?.tip = tip
             cursors[seat]?.motion = finished ? nil : motion
-            cursor.surface.show(at: tip, placement: placement)
+            cursor.surface.show(at: tip, placement: placement, fades: false)
         }
         stopIfStill()
     }

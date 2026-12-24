@@ -158,6 +158,8 @@ final class CursorPanel: CursorSurface {
     var style: CursorStyle { didSet { view?.style = style } }
     private let label: String
     private var view: CursorView?
+    /// Counts the changes of place, so an overtaken fade moves nothing any more.
+    private var move = 0
     private var contrast: (any NSObjectProtocol)?
 
     init(style: CursorStyle, label: String) {
@@ -171,7 +173,21 @@ final class CursorPanel: CursorSurface {
 
     private static var isStrong: Bool { NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast }
 
-    func show(at tip: CGPoint, placement: CursorPlacement) {
+    func show(at tip: CGPoint, placement: CursorPlacement, fades: Bool) {
+        move += 1
+        guard fades, panel.isVisible else {
+            panel.alphaValue = 1
+            return put(at: tip, placement)
+        }
+        let mine = move
+        fade(to: 0, over: 0.1) { [weak self] in
+            guard let self, move == mine else { return }
+            put(at: tip, placement)
+            fade(to: 1, over: 0.15)
+        }
+    }
+
+    private func put(at tip: CGPoint, _ placement: CursorPlacement) {
         if let view {
             view.placement = placement
         } else {
@@ -184,9 +200,22 @@ final class CursorPanel: CursorSurface {
         if !panel.isVisible { panel.orderFrontRegardless() }
     }
 
-    func hide() { panel.orderOut(nil) }
+    private func fade(to alpha: CGFloat, over duration: TimeInterval, then: @escaping @MainActor () -> Void = {}) {
+        NSAnimationContext.runAnimationGroup {
+            $0.duration = duration
+            panel.animator().alphaValue = alpha
+        } completionHandler: {
+            MainActor.assumeIsolated(then)
+        }
+    }
+
+    func hide() {
+        move += 1
+        panel.orderOut(nil)
+    }
 
     func close() {
+        move += 1
         if let contrast { NSWorkspace.shared.notificationCenter.removeObserver(contrast) }
         panel.close()
     }

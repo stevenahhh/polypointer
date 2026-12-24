@@ -517,7 +517,7 @@ final class OverlaySession {
         throw NoEffect(reason: reason)
     }
 
-    /// Case 20: with less motion the cursor jumps without a display link, and afterwards it glides again.
+    /// Case 20: with less motion the cursor changes its place without a display link, and afterwards it glides again.
     private func reduceMotion() async throws -> Step {
         let corner = OverlayPoster.flip(CGPoint(x: guide.frame.maxX + 40, y: guide.frame.maxY))
         stage.directory.frames[stage.windows[0]] = CGRect(origin: corner, size: CGSize(width: 500, height: 300))

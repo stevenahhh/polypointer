@@ -2,6 +2,7 @@ import Foundation
 
 /// Every user-facing text. The raw value is the key in both `Localizable.strings` files.
 enum Message: String, CaseIterable, Sendable {
+    case statusUnknown = "status.unknown"
     case statusRunning = "status.running"
     case statusStopped = "status.stopped"
     case menuStopAll = "menu.stopAll"

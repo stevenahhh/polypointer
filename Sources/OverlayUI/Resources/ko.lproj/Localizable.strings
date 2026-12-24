@@ -1,3 +1,4 @@
+"status.unknown" = "에이전트 상태를 확인하는 중입니다…";
 "status.running" = "에이전트가 작업할 수 있습니다";
 "status.stopped" = "정지했습니다. 재개할 때까지 에이전트는 작업하지 않습니다.";
 "menu.stopAll" = "모든 에이전트 정지";

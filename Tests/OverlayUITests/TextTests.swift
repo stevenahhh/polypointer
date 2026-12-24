@@ -32,7 +32,39 @@ struct UntrustedTextTests {
     @Test func stackedMarksAreLimited() throws {
         let text = try #require(UntrustedText.clean("a" + String(repeating: "\u{0316}", count: 500) + "b"))
         #expect(text.unicodeScalars.count <= 6)
-        #expect(text.hasSuffix("b"))
+        #expect(text.hasSuffix("b\u{2026}"))
+    }
+}
+
+struct LongClusterTests {
+    static let hostile = [
+        String(repeating: String(repeating: "\u{1100}", count: 10) + "\u{1161}\u{11A8}", count: 80),
+        String(repeating: "\u{1100}", count: 991),
+        "\u{0B95}" + String(repeating: "\u{0BBE}", count: 900),
+        String(repeating: "\u{0F67}\u{0FB5}\u{0FB3}\u{0FBA}\u{0F74}\u{0F7E}", count: 160),
+        String(repeating: "\u{FDFD}", count: 80),
+        String(repeating: "\u{1F1F0}\u{1F1F7}", count: 400),
+        String(repeating: "W", count: 500),
+    ]
+
+    @Test(arguments: hostile)
+    func scalarsAreLimitedAndTheCutIsVisible(raw: String) throws {
+        let text = try #require(UntrustedText.clean(raw))
+        #expect(text.unicodeScalars.count <= 2 * UntrustedText.maxLength + 1)
+        #expect(text.allSatisfy { $0.unicodeScalars.count <= UntrustedText.maxScalarsPerCharacter })
+        #expect(text.unicodeScalars.count == raw.unicodeScalars.count || text.hasSuffix("\u{2026}"))
+    }
+
+    @Test(arguments: hostile) @MainActor
+    func menuTextAndNameTagsHaveAMaximumWidth(raw: String) throws {
+        let directory = FakeDirectory()
+        directory.names[Fixture.seat(0)] = raw
+        directory.windows[Fixture.window] = WindowDescription(appName: raw, title: raw, frame: .zero)
+        let names = SeatNames(directory: directory, text: Localizer(preferences: ["en"]))
+        func width(_ text: String) -> CGFloat { (text as NSString).size(withAttributes: [.font: NSFont.menuFont(ofSize: 0)]).width }
+        #expect(width(names.menuSeat(Fixture.seat(0))) <= 200)
+        #expect(width(names.menuPlace(directory.describe(Fixture.window))) <= 400)
+        #expect(CursorView.tagWidth(CursorStyle(slot: 0, name: names.seat(Fixture.seat(0)))) <= 180)
     }
 }
 

@@ -47,6 +47,7 @@ final class PromptView: NSView {
     static let width: CGFloat = 400
     private static let margin: CGFloat = 20
     private static let columnSpacing: CGFloat = 12
+    private static let lineHeight: CGFloat = 18
     private static var innerWidth: CGFloat { width - 2 * margin }
 
     init(
@@ -114,7 +115,7 @@ final class PromptView: NSView {
         let nameWidth = ceil(names.map(\.intrinsicContentSize.width).max() ?? 0)
         let valueWidth = innerWidth - columnSpacing - nameWidth
         let values = rows.map { row in
-            let value = label(row.value, font: .systemFont(ofSize: 13, weight: .medium), color: .labelColor, width: valueWidth)
+            let value = untrustedLabel(row.value, maxLines: row.maxLines, width: valueWidth)
             value.setAccessibilityLabel("\(row.label): \(row.value)")
             return value
         }
@@ -127,8 +128,24 @@ final class PromptView: NSView {
         return grid
     }
 
-    /// Wraps instead of truncating: `UntrustedText` already limits the length, and a hidden end
-    /// could change the meaning.
+    /// Bounded by its layout: a fixed line height, whatever fonts the text needs, and a maximum
+    /// number of lines, so the buttons below stay on the display. What does not fit ends in an ellipsis.
+    private static func untrustedLabel(_ text: String, maxLines: Int, width: CGFloat) -> NSTextField {
+        let font = NSFont.systemFont(ofSize: 13, weight: .medium)
+        let label = label("", font: font, color: .labelColor, width: width)
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.minimumLineHeight = lineHeight
+        paragraph.maximumLineHeight = lineHeight
+        paragraph.lineBreakStrategy = .hangulWordPriority
+        label.attributedStringValue = NSAttributedString(
+            string: text, attributes: [.font: font, .foregroundColor: NSColor.labelColor, .paragraphStyle: paragraph]
+        )
+        label.maximumNumberOfLines = maxLines
+        label.cell?.truncatesLastVisibleLine = true
+        label.heightAnchor.constraint(lessThanOrEqualToConstant: CGFloat(maxLines) * lineHeight + 2).isActive = true
+        return label
+    }
+
     private static func label(_ text: String, font: NSFont, color: NSColor, width: CGFloat = innerWidth) -> NSTextField {
         let label = NSTextField(wrappingLabelWithString: text)
         label.font = font
@@ -142,14 +159,26 @@ final class PromptView: NSView {
 }
 
 /// Shows prompts above other windows without taking key focus or activating the app.
-final class PromptPanel: PromptSurface {
+final class PromptPanel: NSObject, PromptSurface, NSWindowDelegate {
     let panel = OverlayPanel(level: NSWindow.Level(NSWindow.Level.statusBar.rawValue + 1), clickThrough: false)
     private let names: SeatNames
+    private let displays: @MainActor () -> [Display]
+    private let activeDisplay: @MainActor () -> CGDirectDisplayID?
+    private let present: @MainActor (NSPanel, _ announcement: String) -> Void
     weak var center: PromptCenter?
 
-    init(names: SeatNames) {
+    init(
+        names: SeatNames, displays: @escaping @MainActor () -> [Display] = { Displays.current() },
+        activeDisplay: @escaping @MainActor () -> CGDirectDisplayID? = { NSScreen.main?.displayID },
+        present: @escaping @MainActor (NSPanel, _ announcement: String) -> Void = PromptPanel.orderFront
+    ) {
         self.names = names
+        self.displays = displays
+        self.activeDisplay = activeDisplay
+        self.present = present
+        super.init()
         panel.hasShadow = true
+        panel.delegate = self
     }
 
     func show(_ subject: PromptSubject, id: UInt64) {
@@ -160,11 +189,18 @@ final class PromptPanel: PromptSurface {
             onUp: { [weak self] in self?.center?.mouseUp($0, prompt: id, input: $1) }
         )
         reposition()
+        present(panel, "\(content.title) \(content.hardwareOnly)")
+    }
+
+    private static func orderFront(_ panel: NSPanel, announcement: String) {
         panel.orderFrontRegardless()
         NSAccessibility.post(element: NSApplication.shared, notification: .announcementRequested, userInfo: [
-            .announcement: "\(content.title) \(content.hardwareOnly)", .priority: NSAccessibilityPriorityLevel.high.rawValue,
+            .announcement: announcement, .priority: NSAccessibilityPriorityLevel.high.rawValue,
         ])
     }
+
+    func windowDidMove(_ notification: Notification) { center?.promptMoved() }
+    func windowDidResize(_ notification: Notification) { center?.promptMoved() }
 
     func hide() {
         panel.orderOut(nil)
@@ -173,9 +209,10 @@ final class PromptPanel: PromptSurface {
 
     func reposition() {
         guard let view = panel.contentView else { return }
-        let displays = Displays.current()
-        let active = NSScreen.main?.displayID
-        guard let display = displays.first(where: { $0.id == active }) ?? displays.first else { return }
-        panel.move(to: PromptContent.frame(size: view.fittingSize, on: display))
+        let displays = displays()
+        let active = activeDisplay()
+        guard let primary = displays.first else { return }
+        let display = displays.first { $0.id == active } ?? primary
+        panel.move(to: PromptContent.frame(size: view.fittingSize, on: display), primaryHeight: primary.frame.height)
     }
 }

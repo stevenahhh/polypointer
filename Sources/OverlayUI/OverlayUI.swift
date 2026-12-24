@@ -23,15 +23,17 @@ public final class SeatOverlay {
     private var menu: StatusMenu!
     private var permissionWindow: PermissionWindow?
     private var board = SeatBoard()
-    private var reader: Task<Void, Never>?
+    private let watch: EngineWatch
+    private var watching: [Task<Void, Never>] = []
+    private var isShutDown = false
     private var displayObserver: (any NSObjectProtocol)?
 
-    /// `stopAll` and `resume` are the engine host's; nothing here resumes except the human's
-    /// click on the resume prompt. `appItems` are menu items the app adds, for example "Quit".
+    /// `control` is the app's `SeatHost`, and `limits` are the limits it was created with. Nothing
+    /// here resumes except the human's click on the resume prompt. `appItems` are menu items the
+    /// app adds, for example "Quit".
     public convenience init(
-        directory: any SeatDirectory, promptTimeout: Duration = .seconds(60),
-        appItems: @escaping @MainActor () -> [NSMenuItem] = { [] },
-        stopAll: @escaping @Sendable () async -> Void, resume: @escaping @Sendable () async -> Void
+        control: any SeatControl, directory: any SeatDirectory, limits: EngineLimits = EngineLimits(),
+        promptTimeout: Duration = .seconds(60), appItems: @escaping @MainActor () -> [NSMenuItem] = { [] }
     ) {
         let names = SeatNames(directory: directory, text: Localizer())
         let panel = PromptPanel(names: names)
@@ -43,19 +45,21 @@ public final class SeatOverlay {
             makeSurface: { CursorPanel(style: $0, label: names.text(.seatCursor, $0.name)) }
         )
         self.init(
-            names: names, deck: deck, ticker: ticker, registrar: SystemHotKeyRegistrar(),
-            prompts: PromptCenter(clock: SystemEngineClock(), timeout: promptTimeout, policy: HardwareInputPolicy(), surface: panel),
+            control: control, names: names, deck: deck, ticker: ticker, registrar: SystemHotKeyRegistrar(),
+            prompts: PromptCenter(
+                clock: SystemEngineClock(), timeout: promptTimeout, engineTimeout: limits.confirmationTimeout,
+                policy: HardwareInputPolicy(), surface: panel
+            ),
             promptPanel: panel, permissions: PermissionCenter(access: SystemPermissionAccess()),
-            appItems: appItems, stopAll: stopAll, resume: resume
+            appItems: appItems
         )
         panel.center = prompts
     }
 
     init(
-        names: SeatNames, deck: CursorDeck, ticker: any FrameTicker, registrar: any HotKeyRegistrar,
+        control: any SeatControl, names: SeatNames, deck: CursorDeck, ticker: any FrameTicker, registrar: any HotKeyRegistrar,
         prompts: PromptCenter, promptPanel: PromptPanel?, permissions: PermissionCenter,
-        appItems: @escaping @MainActor () -> [NSMenuItem],
-        stopAll: @escaping @Sendable () async -> Void, resume: @escaping @Sendable () async -> Void
+        appItems: @escaping @MainActor () -> [NSMenuItem]
     ) {
         self.names = names
         self.deck = deck
@@ -63,59 +67,62 @@ public final class SeatOverlay {
         self.prompts = prompts
         self.promptPanel = promptPanel
         self.permissions = permissions
-        control = StopControl(stopAll: stopAll, resumeAll: resume)
+        self.control = StopControl(stopAll: { await control.stopAll() }, resumeAll: { await control.resume() })
+        watch = EngineWatch(control: control)
         hotKey = StopHotKey(registrar: registrar)
         menu = StatusMenu(
-            text: names.text, stop: { [weak self] in self?.stop() }, resume: { [weak self] in self?.askToResume() },
+            text: names.text, stop: { [weak self] in self?.stopAll() }, resume: { [weak self] in self?.askToResume() },
             openPermissions: { [weak self] in self?.openPermissions() }, appItems: appItems,
-            refresh: { [weak self] in self?.updateMenu() }
+            refresh: { [weak self] in
+                self?.watch.refresh()
+                self?.updateMenu()
+            }
         )
         updateMenu()
     }
 
     public var activity: OverlayActivity {
-        OverlayActivity(displayLinks: ticker.isRunning ? 1 : 0, timers: prompts.liveTimers)
+        OverlayActivity(displayLinks: ticker.isRunning ? 1 : 0, timers: prompts.timers.count)
     }
 
-    /// Shows the menu bar icon, registers the stop shortcut and follows `stream`.
-    public func start(_ stream: any CursorStream) {
+    /// Shows the menu bar icon, registers the stop shortcut and follows the engine. Call once.
+    public func start() {
         menu.install()
         displayObserver = NotificationCenter.default.addObserver(
             forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
         ) { [weak self] _ in MainActor.assumeIsolated { self?.displaysChanged() } }
-        follow(stream)
+        follow()
     }
 
-    /// Removes everything from the screen and denies open prompts.
+    /// Removes everything from the screen for good, denies open prompts and refuses later ones.
     public func shutDown() {
-        reader?.cancel()
-        reader = nil
+        isShutDown = true
+        for task in watching { task.cancel() }
+        watching = []
         if let displayObserver { NotificationCenter.default.removeObserver(displayObserver) }
         displayObserver = nil
         hotKey.disable()
-        prompts.cancelAll()
+        prompts.close()
         deck.closeAll()
         permissionWindow?.close()
         menu.remove()
     }
 
-    func follow(_ stream: any CursorStream) {
-        hotKey.enable { [weak self] in self?.stop() }
+    func follow() {
+        hotKey.enable { [weak self] in self?.stopAll() }
         updateMenu()
-        // Subscribed before this returns, so no later event is missed.
-        let events = stream.cursorEvents()
-        reader = Task { [weak self] in
-            for await event in events {
-                guard !Task.isCancelled else { return }
-                self?.apply(event)
-            }
-        }
+        watching = watch.start { [weak self] in self?.show($0) }
     }
 
-    func apply(_ event: CursorEvent) {
+    func show(_ state: SeatBoard) {
+        guard !isShutDown else { return }
         let before = board.seats
-        board.apply(event)
-        if case .stopped = event { prompts.cancelAll() }
+        let isNewStop = state.stopEpoch > board.stopEpoch || (state.isStopped == true && board.isStopped != true)
+        board = state
+        if isNewStop {
+            control.noteStop()
+            prompts.cancelAll()
+        }
         for seat in before where board[seat.id] == nil { deck.close(seat.id) }
         for seat in board.seats where !before.contains(seat) { place(seat) }
         updateMenu()
@@ -126,21 +133,32 @@ public final class SeatOverlay {
         promptPanel?.reposition()
     }
 
-    /// Open prompts are denied here as well, without waiting for the engine's answer.
+    /// Stops every seat. All of the app's own ways to stop must come through here, because only
+    /// then is the order of stops and resumes certain. Open prompts are denied at once.
     @discardableResult
-    func stop() -> Task<Void, Never> {
+    public func stopAll() -> Task<Void, Never> {
+        let stop = control.stop()
         prompts.cancelAll()
-        return control.stop()
+        return refreshed(after: stop)
     }
 
     /// A menu item can be pressed through accessibility or a synthetic click, so resuming goes
     /// through the prompt, which only a device click can approve.
     @discardableResult
     func askToResume() -> Task<Void, Never>? {
-        guard board.isStopped else { return nil }
+        guard board.isStopped == true else { return nil }
+        let mark = control.mark
         return Task {
             guard await prompts.answer(.resume) == .approved else { return }
-            await control.resume().value
+            await refreshed(after: control.resume(decidedAfter: mark)).value
+        }
+    }
+
+    /// The engine sends no event for a stop or resume that changes nothing.
+    private func refreshed(after task: Task<Void, Never>) -> Task<Void, Never> {
+        Task { [watch] in
+            await task.value
+            watch.refresh()
         }
     }
 

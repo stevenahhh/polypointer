@@ -1,6 +1,6 @@
 import SeatCore
 
-/// What the overlay knows about seats, built only from the engine's events.
+/// What the overlay knows about the engine: events say what happened, `reconcile` says what is.
 struct SeatBoard: Equatable, Sendable {
     enum Activity: Equatable, Sendable {
         case idle
@@ -26,16 +26,22 @@ struct SeatBoard: Equatable, Sendable {
         var target: Target?
     }
 
-    private(set) var isStopped = false
+    /// The engine's own answer; nil until it has given one. Events never change it.
+    private(set) var isStopped: Bool?
+    /// The newest stop an event reported.
+    private(set) var stopEpoch: UInt64 = 0
     private(set) var stuck: [WindowRef: Set<BackendKind>] = [:]
     private var bySeat: [SeatID: Seat] = [:]
+    /// Per slot, a seat named only by a receipt: it closed, or its earlier events were lost.
+    private var doubtful: [Int: SeatID] = [:]
 
     var seats: [Seat] { bySeat.values.sorted { ($0.id.slot, $0.id.serial) < ($1.id.slot, $1.id.serial) } }
 
+    /// Every seat whose lease the engine should be asked for.
+    var mentioned: [SeatID] { Array(bySeat.keys) + doubtful.values }
+
     subscript(id: SeatID) -> Seat? { bySeat[id] }
 
-    /// The event stream drops its oldest events when the reader falls behind, so an event that
-    /// proves a seat exists also adds it. A receipt does not: it can follow the seat's closing.
     mutating func apply(_ event: CursorEvent) {
         switch event {
         case .opened(let id):
@@ -52,18 +58,29 @@ struct SeatBoard: Equatable, Sendable {
             bySeat[id]?.activity = .acting(kind)
             if let target { bySeat[id]?.target = target }
         case .finished(let receipt):
+            if bySeat[receipt.seat] == nil { doubtful[receipt.seat.slot] = receipt.seat }
             bySeat[receipt.seat]?.activity = Activity(receipt.outcome)
-        case .stopped:
-            isStopped = true
+        case .stopped(let epoch):
+            stopEpoch = max(stopEpoch, epoch)
         case .resumed:
-            isStopped = false
+            break
         case .inputStuck(let window, let unreleased):
             stuck[window, default: []].formUnion(unreleased)
         }
     }
 
+    /// Takes the engine's answers, given after every event applied so far. Only an open seat has a
+    /// lease, and a window with stuck input is never leased.
+    mutating func reconcile(isStopped: Bool, leases: [SeatID: WindowRef]) {
+        self.isStopped = isStopped
+        for id in doubtful.values where leases[id] != nil { adopt(id) }
+        for (id, seat) in bySeat where seat.lease != leases[id] { bySeat[id] = Seat(id: id, lease: leases[id]) }
+        for window in leases.values { stuck[window] = nil }
+    }
+
     /// A slot holds one seat, so a newer seat in it means the older one closed.
     private mutating func adopt(_ id: SeatID) {
+        doubtful[id.slot] = nil
         guard bySeat[id] == nil else { return }
         bySeat = bySeat.filter { $0.key.slot != id.slot }
         bySeat[id] = Seat(id: id)

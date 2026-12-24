@@ -71,6 +71,10 @@ final class CursorView: NSView {
         }
         let height = (style.name as NSString).size(withAttributes: Self.attributes).height
         let line = CGRect(x: tagRect.minX, y: tagRect.midY - height / 2, width: tagRect.width, height: height)
+        // A name can contain characters taller than the tag.
+        NSGraphicsContext.saveGraphicsState()
+        defer { NSGraphicsContext.restoreGraphicsState() }
+        tag.addClip()
         (style.name as NSString).draw(in: line.insetBy(dx: Self.tagPadding - 0.5, dy: 0), withAttributes: Self.attributes)
     }
 }
@@ -96,8 +100,7 @@ final class OverlayPanel: NSPanel {
     override var canBecomeMain: Bool { false }
 
     /// Moves to `frame`, given in global top-left coordinates.
-    func move(to frame: CGRect) {
-        guard let primaryHeight = NSScreen.screens.first?.frame.height else { return }
+    func move(to frame: CGRect, primaryHeight: CGFloat) {
         setFrame(Displays.flip(frame, primaryHeight: primaryHeight), display: true)
     }
 }
@@ -122,7 +125,8 @@ final class CursorPanel: CursorSurface {
             panel.contentView = view
             self.view = view
         }
-        panel.move(to: placement.bounds.offsetBy(dx: tip.x, dy: tip.y))
+        guard let primaryHeight = NSScreen.screens.first?.frame.height else { return }
+        panel.move(to: placement.bounds.offsetBy(dx: tip.x, dy: tip.y), primaryHeight: primaryHeight)
         if !panel.isVisible { panel.orderFrontRegardless() }
     }
 

@@ -1,3 +1,4 @@
+"status.unknown" = "Checking whether agents can act…";
 "status.running" = "Agents can act";
 "status.stopped" = "Stopped. No agent acts until you resume.";
 "menu.stopAll" = "Stop All Agents";

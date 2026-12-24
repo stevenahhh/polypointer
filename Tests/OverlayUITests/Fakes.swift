@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import SeatEngine
 import Synchronization
 import Testing
 @_spi(PermitMint) import SeatCore
@@ -204,23 +205,69 @@ final class FakePromptSurface: PromptSurface {
     func hide() { isVisible = false }
 }
 
+/// The engine as the overlay sees it: its true state, and an event stream that can differ from it.
+final class FakeControl: SeatControl {
+    struct State {
+        var isStopped = false
+        var leases: [SeatID: WindowRef] = [:]
+        var calls: [String] = []
+    }
+
+    let state = Mutex(State())
+    let stopped = Counter()
+    let resumed = Counter()
+    let asked = Counter()
+    let events: AsyncStream<CursorEvent>
+    let send: AsyncStream<CursorEvent>.Continuation
+
+    init() { (events, send) = AsyncStream.makeStream() }
+
+    var calls: [String] { state.withLock { $0.calls } }
+
+    func stopAll() async {
+        state.withLock {
+            $0.calls.append("stop")
+            $0.isStopped = true
+        }
+        stopped.add()
+    }
+
+    func resume() async {
+        state.withLock {
+            $0.calls.append("resume")
+            $0.isStopped = false
+        }
+        resumed.add()
+    }
+
+    var isStopped: Bool {
+        get async {
+            asked.add()
+            return state.withLock { $0.isStopped }
+        }
+    }
+
+    func leasedWindow(for seat: SeatID) async -> WindowRef? { state.withLock { $0.leases[seat] } }
+    func cursorEvents() -> AsyncStream<CursorEvent> { events }
+}
+
 /// The system's clocks as the hardware check reads them.
 final class FakeHardware: Sendable {
-    private let state = Mutex<(uptime: TimeInterval, lastDevice: TimeInterval?)>((1000, 0))
+    private let state = Mutex<(uptime: TimeInterval, lastClick: TimeInterval?)>((1000, nil))
 
     var policy: HardwareInputPolicy {
         HardwareInputPolicy(
             uptime: { self.state.withLock { $0.uptime } },
-            idleTime: { self.state.withLock { state in state.lastDevice.map { state.uptime - $0 } } }
+            timeSince: { _ in self.state.withLock { state in state.lastClick.map { state.uptime - $0 } } }
         )
     }
 
     func pass(_ seconds: TimeInterval) { state.withLock { $0.uptime += seconds } }
 
-    /// A real click: the system's idle clock sees it too.
+    /// Either half of a real click: the hardware input state sees it too.
     func click() -> InputFacts {
         state.withLock { state in
-            state.lastDevice = state.uptime
+            state.lastClick = state.uptime
             return InputFacts(sourcePID: 0, sourceStateID: 1, userData: 0, timestamp: state.uptime)
         }
     }
@@ -243,12 +290,12 @@ final class PromptHarness {
     let center: PromptCenter
 
     init() {
-        center = PromptCenter(clock: clock, timeout: .seconds(60), policy: hardware.policy, surface: surface)
+        center = PromptCenter(clock: clock, timeout: .seconds(60), engineTimeout: .seconds(60), policy: hardware.policy, surface: surface)
     }
 
     /// Starts a request and returns once it is waiting for an answer.
     func ask(_ subject: PromptSubject = .action(Fixture.request)) async throws -> Task<PromptAnswer, Never> {
-        let before = center.liveTimers
+        let before = center.openRequests
         let started = Counter()
         let task = Task {
             started.add()
@@ -256,7 +303,7 @@ final class PromptHarness {
         }
         // The task runs on this actor up to the point where the request is queued.
         try await started.wait()
-        try #require(center.liveTimers == before + 1)
+        try #require(center.openRequests == before + 1)
         return task
     }
 
@@ -264,6 +311,11 @@ final class PromptHarness {
         let prompt = prompt ?? surface.current
         center.mouseDown(choice, prompt: prompt, input: input ?? hardware.click())
         center.mouseUp(choice, prompt: prompt, input: input ?? hardware.click())
+    }
+
+    /// Returns once every timer that was running has ended; cancelled ones end by themselves.
+    func timersEnd() async throws {
+        for timer in center.timers.values { try await within { await timer.value } }
     }
 
     /// Past the time in which clicks still count as aimed at something else.
@@ -310,6 +362,10 @@ enum Fixture {
     )
     static let secondDisplay = Display(
         id: 2, frame: CGRect(x: 1440, y: 0, width: 1920, height: 1080), visibleFrame: CGRect(x: 1440, y: 30, width: 1920, height: 1050)
+    )
+    /// The smallest scaled resolution of a current Mac laptop, less the menu bar and a large Dock.
+    static let smallestDisplay = Display(
+        id: 3, frame: CGRect(x: 0, y: 0, width: 1024, height: 640), visibleFrame: CGRect(x: 0, y: 38, width: 1024, height: 512)
     )
     static let request = request(label: "Send")
 

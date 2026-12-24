@@ -6,6 +6,8 @@ struct PromptContent: Equatable {
     struct Row: Equatable {
         let label: String
         let value: String
+        /// The value never takes more lines than this, whatever it contains.
+        var maxLines = 1
     }
 
     let title: String
@@ -27,9 +29,9 @@ struct PromptContent: Equatable {
             rows = [
                 Row(label: text(.fieldAgent), value: names.seat(request.seat)),
                 Row(label: text(.fieldAction), value: text(request.intent.message)),
-                Row(label: text(.fieldTarget), value: UntrustedText.clean(request.label) ?? text(.labelUnknown)),
-                Row(label: text(.fieldApp), value: names.app(window)),
-                Row(label: text(.fieldWindow), value: names.title(window)),
+                Row(label: text(.fieldTarget), value: UntrustedText.clean(request.label) ?? text(.labelUnknown), maxLines: 3),
+                Row(label: text(.fieldApp), value: names.app(window), maxLines: 2),
+                Row(label: text(.fieldWindow), value: names.title(window), maxLines: 2),
             ]
             let reason: Message = switch request.reason {
             case .risk(.risky): .promptRisky
@@ -42,8 +44,8 @@ struct PromptContent: Equatable {
             title = text(.promptNewAppTitle)
             let name = UntrustedText.clean(app.name) ?? text(.appUnknown)
             let details = [(Message.fieldIdentifier, app.bundleIdentifier), (.fieldLocation, app.path)]
-            rows = [Row(label: text(.fieldApp), value: name)] + details.compactMap { field, value in
-                UntrustedText.clean(value).map { Row(label: text(field), value: $0) }
+            rows = [Row(label: text(.fieldApp), value: name, maxLines: 2)] + details.compactMap { field, value in
+                UntrustedText.clean(value).map { Row(label: text(field), value: $0, maxLines: 3) }
             }
             notes = [text(.promptNewAppNote)]
             approve = text(.promptAllowApp)

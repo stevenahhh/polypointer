@@ -48,10 +48,15 @@ struct SeatNames {
         return UntrustedText.clean(window.title) ?? text(.windowUntitled)
     }
 
-    /// App and window title on one line.
-    func place(_ window: WindowDescription?) -> String {
+    /// A menu grows with its widest item, so names in it are cut.
+    func menuSeat(_ id: SeatID) -> String { UntrustedText.fit(seat(id), width: 200) }
+
+    /// App and window title on one line of a menu.
+    func menuPlace(_ window: WindowDescription?) -> String {
         guard let window else { return text(.windowUnknown) }
-        return text(.windowPlace, UntrustedText.isolated(app(window)), UntrustedText.isolated(title(window)))
+        let app = UntrustedText.fit(app(window), width: 140)
+        let title = UntrustedText.fit(title(window), width: 240)
+        return text(.windowPlace, UntrustedText.isolated(app), UntrustedText.isolated(title))
     }
 
     /// Where a seat's cursor belongs: its target, else the middle of its window. Agents supply

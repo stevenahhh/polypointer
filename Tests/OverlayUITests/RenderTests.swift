@@ -67,6 +67,25 @@ struct RenderTests {
         }
     }
 
+    @Test(arguments: LongClusterTests.hostile, ["en", "ko"])
+    func noTextPushesTheButtonsOffTheSmallestDisplay(raw: String, language: String) throws {
+        let directory = FakeDirectory()
+        directory.names[Fixture.seat(0)] = raw
+        directory.windows[Fixture.window] = WindowDescription(appName: raw, title: raw, frame: .zero)
+        let names = SeatNames(directory: directory, text: Localizer(preferences: [language]))
+        let takeover = ConfirmationRequest(
+            seat: Fixture.seat(0), window: Fixture.window, intent: .pointerDrag, reason: .pointerTakeover, label: raw
+        )
+        for subject in [PromptSubject.action(takeover), .newApp(ConnectingApp(name: raw, bundleIdentifier: raw, path: raw))] {
+            let view = PromptView(PromptContent(subject, names: names), onDown: { _, _ in }, onUp: { _, _ in })
+            let frame = PromptContent.frame(size: view.fittingSize, on: Fixture.smallestDisplay)
+            #expect(Fixture.smallestDisplay.visibleFrame.contains(frame), "\(frame)")
+            let kind = subject.kind == .action ? "action" : "app"
+            let index = try #require(LongClusterTests.hostile.firstIndex(of: raw))
+            try check(view, "prompt-hostile\(index)-\(kind)-\(language)", .aqua)
+        }
+    }
+
     @Test(arguments: ["en", "ko"], [NSAppearance.Name.aqua, .darkAqua])
     func thePermissionPageFitsItsText(language: String, appearance: NSAppearance.Name) throws {
         let access = FakePermissionAccess()

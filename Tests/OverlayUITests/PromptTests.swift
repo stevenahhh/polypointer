@@ -17,7 +17,8 @@ struct PromptTests {
         prompt.click(choice)
         #expect(try await answer(task) == expected)
         #expect(!prompt.surface.isVisible)
-        #expect(prompt.center.liveTimers == 0)
+        try await prompt.timersEnd()
+        #expect(prompt.center.timers.isEmpty)
     }
 
     @Test(arguments: [PromptChoice.approve, .deny])
@@ -27,7 +28,7 @@ struct PromptTests {
         prompt.click(choice, input: prompt.hardware.postedClick())
         prompt.click(choice, input: prompt.hardware.forgedClick())
         #expect(prompt.surface.isVisible)
-        #expect(prompt.center.liveTimers == 1)
+        #expect(prompt.center.openRequests == 1)
         prompt.clock.advance(by: .seconds(60))
         #expect(try await answer(task) == .unanswered)
     }
@@ -76,7 +77,7 @@ struct PromptTests {
         task.cancel()
         #expect(try await within { await task.value } == .denied)
         #expect(!prompt.surface.isVisible)
-        #expect(prompt.center.liveTimers == 0)
+        #expect(prompt.center.openRequests == 0)
     }
 
     @Test func aRequestCancelledBeforeItStartsIsNeverShown() async throws {
@@ -109,7 +110,7 @@ struct PromptTests {
         prompt.center.mouseUp(.approve, prompt: secondID, input: prompt.hardware.click())
         prompt.center.mouseUp(.approve, prompt: firstID, input: prompt.hardware.click())
         prompt.click(.approve, prompt: firstID)
-        #expect(prompt.center.liveTimers == 1)
+        #expect(prompt.center.openRequests == 1)
         prompt.click(.deny)
         #expect(try await answer(second) == .denied)
     }
@@ -140,6 +141,62 @@ struct PromptTests {
         #expect(prompt.surface.history.last?.subject == .action(Fixture.request))
         prompt.center.cancelAll()
         for task in tasks.dropFirst() { #expect(try await answer(task) == .unanswered) }
+    }
+
+    @Test func aClickDatedInTheFutureDoesNotShortenTheSettleTime() async throws {
+        let task = try await prompt.ask()
+        prompt.hardware.pass(0.4)
+        var early = prompt.hardware.click()
+        early.timestamp += 0.2
+        prompt.click(.approve, input: early)
+        #expect(prompt.surface.isVisible)
+        prompt.center.cancelAll()
+        #expect(try await answer(task) == .unanswered)
+    }
+
+    @Test func theTimeoutCountsFromTheMomentAPromptIsShown() async throws {
+        let app = PromptSubject.newApp(ConnectingApp(name: "Tool", bundleIdentifier: nil, path: nil))
+        let first = try await prompt.ask(app)
+        let second = try await prompt.ask(app)
+        #expect(prompt.center.timers.count == 1)
+        prompt.clock.advance(by: .seconds(60))
+        #expect(try await answer(first) == .unanswered)
+        prompt.clock.advance(by: .seconds(59))
+        prompt.settle()
+        prompt.click(.approve)
+        #expect(try await answer(second) == .approved)
+    }
+
+    @Test func aRequestTheEngineWillNotWaitForIsNeverShown() async throws {
+        let first = try await prompt.ask(.newApp(ConnectingApp(name: "Tool", bundleIdentifier: nil, path: nil)))
+        let late = try await prompt.ask()
+        prompt.clock.advance(by: .seconds(57))
+        prompt.settle()
+        prompt.click(.deny)
+        #expect(try await answer(first) == .denied)
+        #expect(try await answer(late) == .unanswered)
+        #expect(prompt.surface.history.count == 1)
+        #expect(!prompt.surface.isVisible)
+    }
+
+    @Test func aWaitingRequestEndsWhenTheEngineStopsWaiting() async throws {
+        let first = try await prompt.ask(.newApp(ConnectingApp(name: "Tool", bundleIdentifier: nil, path: nil)))
+        let waiting = try await prompt.ask()
+        prompt.clock.advance(by: .seconds(30))
+        prompt.settle()
+        prompt.click(.deny)
+        #expect(try await answer(first) == .denied)
+        #expect(prompt.surface.isVisible)
+        prompt.clock.advance(by: .seconds(30))
+        #expect(try await answer(waiting) == .unanswered)
+    }
+
+    @Test func aClosedCenterShowsNothing() async throws {
+        let open = try await prompt.ask()
+        prompt.center.close()
+        #expect(try await answer(open) == .unanswered)
+        #expect(try await within { await prompt.center.ask(Fixture.request) } == .denied)
+        #expect(prompt.surface.history.count == 1)
     }
 
     @Test func cancellingAllShowsNoOtherPromptInBetween() async throws {
@@ -220,47 +277,65 @@ struct HardwareInputTests {
 
     @Test func onlyEventsWithADeviceOriginAndDeviceActivityAreAccepted() {
         let real = hardware.click()
-        #expect(hardware.policy.accepts(real))
+        #expect(hardware.policy.accepts(real, .down))
         var changed = real
         changed.sourcePID = 4242
-        #expect(!hardware.policy.accepts(changed))
+        #expect(!hardware.policy.accepts(changed, .down))
         changed = real
         changed.sourcePID = nil
-        #expect(!hardware.policy.accepts(changed))
+        #expect(!hardware.policy.accepts(changed, .down))
         changed = real
         changed.sourceStateID = -1
-        #expect(!hardware.policy.accepts(changed))
+        #expect(!hardware.policy.accepts(changed, .down))
         changed = real
         changed.sourceStateID = 77
-        #expect(!hardware.policy.accepts(changed))
+        #expect(!hardware.policy.accepts(changed, .down))
         changed = real
         changed.userData = 1
-        #expect(!hardware.policy.accepts(changed))
+        #expect(!hardware.policy.accepts(changed, .down))
         changed = real
         changed.timestamp += 5
-        #expect(!hardware.policy.accepts(changed))
+        #expect(!hardware.policy.accepts(changed, .down))
     }
 
-    @Test func forgedFieldsFailWithoutDeviceActivity() {
+    @Test func forgedFieldsFailWhenTheHardwareStateSawNoClickThen() {
+        #expect(!hardware.policy.accepts(hardware.forgedClick(), .down))
         _ = hardware.click()
         hardware.pass(1)
-        #expect(!hardware.policy.accepts(hardware.forgedClick()))
+        #expect(!hardware.policy.accepts(hardware.forgedClick(), .down))
     }
 
-    @Test func anUnknownIdleTimeRejects() {
+    @Test func eachHalfNeedsItsOwnSignal() {
         var policy = hardware.policy
-        policy.idleTime = { nil }
-        #expect(!policy.accepts(hardware.click()))
+        let click = hardware.click()
+        policy.timeSince = { $0 == .down ? 0 : 100 }
+        #expect(policy.accepts(click, .down))
+        #expect(!policy.accepts(click, .up))
+    }
+
+    @Test(arguments: [nil, -1, .nan, .infinity] as [TimeInterval?])
+    func aMissingOrImpossibleSignalRefuses(age: TimeInterval?) {
+        var policy = hardware.policy
+        policy.timeSince = { _ in age }
+        #expect(!policy.accepts(hardware.click(), .down))
+    }
+
+    @Test func aSignalFromAnotherClickRefuses() {
+        let forged = hardware.forgedClick()
+        hardware.pass(1)
+        _ = hardware.click()
+        #expect(!hardware.policy.accepts(forged, .down))
     }
 
     @Test func aRealClickHandledLateIsStillAccepted() {
         let click = hardware.click()
         hardware.pass(3)
-        #expect(hardware.policy.accepts(click))
+        #expect(hardware.policy.accepts(click, .down))
     }
 
-    @Test func theSystemReportsAnIdleTime() throws {
-        #expect(try #require(HardwareInputPolicy.systemIdleTime()) >= 0)
+    @Test(arguments: [ClickHalf.down, .up])
+    func theSystemGivesTheSignalWithoutAnyPermission(half: ClickHalf) throws {
+        #expect(try #require(HardwareInputPolicy().timeSince(half)) >= 0)
     }
 
     /// The events are created but never posted.

@@ -1,7 +1,8 @@
 import AppKit
 
 /// The menu bar menu. The status, stop and resume items never change place, so a click aimed at
-/// one cannot land on another when an agent acts while the menu is open.
+/// one cannot land on another when an agent acts while the menu is open. Stop is always enabled:
+/// what the menu shows can be out of date, and a second stop does no harm.
 @MainActor
 final class StatusMenu: NSObject, NSMenuDelegate {
     let menu = NSMenu()
@@ -59,7 +60,6 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         // The shortcut is part of the title: a key equivalent would fire a second time while
         // the menu is open.
         stopItem.title = [text(.menuStopAll), model.stopShortcut].compactMap(\.self).joined(separator: "  ")
-        stopItem.isEnabled = model.canStop
         resumeItem.isEnabled = model.canResume
         statusItem.title = model.status
         let old = shown
@@ -96,6 +96,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     private func drawIcon(_ model: MenuModel) {
         guard let button = barItem?.button else { return }
         let name = switch model.symbol {
+        case .unknown: "questionmark.circle"
         case .running: "cursorarrow.motionlines"
         case .stopped: "stop.circle.fill"
         case .stuck: "exclamationmark.triangle.fill"

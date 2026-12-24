@@ -58,13 +58,15 @@ public enum PageReadError: Error, Hashable, Sendable {
 }
 
 /// Works in web pages of leased browser windows over the DevTools protocol. It reads for
-/// `WindowObserving` and the risk classifier.
+/// `WindowObserving` and the risk classifier, and acts for the engine.
 public final class BrowserDriver: Sendable {
     static let readTimeout = Duration.seconds(5)
 
     private struct State {
         /// The page each window showed when an agent last looked at it.
         var pages: [WindowRef: PageSession] = [:]
+        /// The identity a classifier was last told for a target, until the next action.
+        var judged: [WindowRef: [Target?: String]] = [:]
     }
 
     let host: BrowserHost
@@ -90,6 +92,7 @@ public final class BrowserDriver: Sendable {
     /// and nothing of the driver stays in it. Call it once the input of the seat was released.
     public func forget(_ window: WindowRef) {
         let page = state.withLock { state in
+            state.judged[window] = nil
             return state.pages.removeValue(forKey: window)
         }
         page?.connection.close()
@@ -234,9 +237,10 @@ public final class BrowserDriver: Sendable {
     }
 
     /// Describes the target of an action, or the focused element when `target` is nil. Nil when it
-    /// cannot be identified.
+    /// cannot be identified. The next action on this target is refused unless it still is the same.
     public func signals(for target: Target?, in window: WindowRef) async -> ElementSignals? {
         let deadline = host.clock.now + Self.readTimeout
+        state.withLock { _ = $0.judged[window]?.removeValue(forKey: target) }
         guard let page = try? await page(of: window, rebinding: false, until: deadline),
               let document = try? await page.document(until: deadline)
         else { return nil }
@@ -253,6 +257,7 @@ public final class BrowserDriver: Sendable {
         guard let seen = try? await page.read("signals", [spec], in: document, until: deadline),
               let identity = seen["token"]?.string, let role = seen["role"]?.string
         else { return nil }
+        state.withLock { $0.judged[window, default: [:]][target] = identity }
         return ElementSignals(
             identity: identity, role: role, label: seen["label"]?.string, visibleText: seen["text"]?.string,
             isSecure: seen["secure"]?.bool ?? true, isDefaultButton: seen["isDefault"]?.bool ?? false,
@@ -266,5 +271,15 @@ public final class BrowserDriver: Sendable {
                 }
             }
         )
+    }
+
+    /// The experimental commands of the page, as far as they were probed.
+    func features(of window: WindowRef) -> Set<PageSession.Feature>? {
+        state.withLock { $0.pages[window]?.features }
+    }
+
+    /// What a classifier was told about the targets of the action that starts now. It counts once.
+    func takeJudged(in window: WindowRef) -> [Target?: String] {
+        state.withLock { $0.judged.removeValue(forKey: window) } ?? [:]
     }
 }

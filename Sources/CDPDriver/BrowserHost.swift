@@ -79,6 +79,7 @@ public final class BrowserHost: Sendable {
 
     let clock: any EngineClock
     let verdicts: BrowserVerdicts
+    let held: HeldInput
     private let profile: BrowserProfile
     private let launcher: (any BrowserLaunching)?
     private let extraArguments: [String]
@@ -107,6 +108,7 @@ public final class BrowserHost: Sendable {
         self.extraArguments = extraArguments
         self.opener = opener
         self.clock = clock
+        held = HeldInput(clock: clock)
     }
 
     func link(for pid: Int32) -> BrowserLink? { state.withLock { $0.links[pid] } }
@@ -256,5 +258,6 @@ public final class BrowserHost: Sendable {
     private func end(_ link: BrowserLink) {
         link.disconnect()
         link.markExited()
+        held.browserExited(link.pid)
     }
 }

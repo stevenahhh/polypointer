@@ -99,7 +99,9 @@ def ask_the_stand_in(case):
     tools = [{"name": f"mcp__custom-tools__mcp_{t.SERVER}_{name}", "input_schema": {"properties": {"x": {}}}}
              for name in t.REHEARSAL_TOOLS]
     tools.append({"name": "nothing", "input_schema": {"type": "object", "properties": {}}})
-    system = "You are an agent.\nToday is 2026-01-02, and you work in " + os.getcwd() + "."
+    system = "You are an agent.\nToday is 2026-01-02."
+    if case == "trialFolder":
+        system += f"\n{os.getcwd()}"
     system += f"\n - Shell: {os.path.basename(pwd.getpwuid(os.getuid()).pw_shell)} (login shell: sh)\nToday's date is {time.strftime('%Y-%m-%d')}.\n"
     if case == "trialTool":
         tools.append({"name": "Bash", "input_schema": {"properties": {"command": {}}}})
@@ -891,9 +893,10 @@ def the_replaced_programs():
 
 
 def the_facts():
-    """What is sent about the person is named in one exact form each, and in any other form it is foreign."""
-    person, home = pwd.getpwuid(os.getuid()), "/private/var/folders/x/T/pp-trial-1/home"
+    """What is sent about the person is named in one exact form each, and in any other form it is foreign. No value is printed."""
+    person, home = pwd.getpwuid(os.getuid()), f"{t.SCRATCH}/pp-trial-1/home"
     release, today, shell = platform.release(), time.strftime("%Y-%m-%d"), os.path.basename(person.pw_shell)
+    processor = subprocess.run(["/usr/sbin/sysctl", "-n", "machdep.cpu.brand_string"], capture_output=True, text=True).stdout.strip()
     with tempfile.TemporaryDirectory(dir=t.SCRATCH) as directory:
         with open(f"{directory}/program", "w") as f:
             f.write("You are an agent and your shell is told here. The computer has a processor and a kernel and a home. "
@@ -901,25 +904,41 @@ def the_facts():
 
         def look(system, **more):
             facts = t.Facts(home)
-            foreign = t.KnownText([f"{directory}/program"], ["senpi"], facts).foreign([{"system": system, **more}])
+            foreign = t.KnownText([f"{directory}/program"], ["senpi", f"{t.SCRATCH}/pp-trial-1"], facts).foreign([{"system": system, **more}])
             return sorted(facts.sent), foreign
 
-        for text, name in [(f" - Shell: {shell} (login shell: sh)", "the shell"), (f"- OS: darwin (kernel Darwin {release})", "the version of macOS"),
-                           (f" - OS Version: Darwin {release}", "the version of macOS"), (f"Today's date is {today}.", "the date"),
-                           (f"- Arch: {platform.machine()}", "the processor"),
-                           (f"You are an agent and your shell is told here. {home}/", "the user name, in a path of the home"),
-                           (home.replace("/", "-"), "the user name, in a path of the home")]:
-            yield f"a fact passes and is named: {text}", look(text) == ([name], [])
-        for text in [f"The computer has a kernel {release}", f"The user can work at {today}", f"{person.pw_name}", f"/Users/{person.pw_name}/x",
-                     f" - Shell: {shell} (login shell: other)", "Today's date is 2020-01-01 and the user is somebody else entirely", f"{home}/of a secret kind"]:
-            yield f"in another form it is foreign: {text}", len(look(text)[1]) == 1
+        folder = "the temporary folder of the user"
+        for name, text in {"the shell": f" - Shell: {shell} (login shell: sh)", "the version of macOS": f"- OS: darwin (kernel Darwin {release})",
+                           "the version of macOS, told by Claude Code": f" - OS Version: Darwin {release}", "the date": f"Today's date is {today}."}.items():
+            yield f"allowed, and named: {name}", look(text) == ([name.split(",")[0]], [])
+        for name, text in {"the graphics processor": f"- GPU: {processor}", "the architecture": f"- Arch: {platform.machine()}",
+                           folder: f"{t.SCRATCH}/pp-trial-1/agent-1"}.items():
+            yield f"named, and it fails a trial: {name}", look(text) == ([name], [f"{name} was sent, and the person was not asked about it"])
+        sent, foreign = look(f"- CPU: {processor} ({os.cpu_count()} cores)")
+        yield "the processor is allowed and the number of cores is not", sent == ["the number of cores", "the processor"] and len(foreign) == 1
+        yield "a path of the home names the user name", "the user name" in look(f"You are an agent and your shell is told here. {home}/")[0]
+        for name, text in {"the version of macOS": f"The computer has a kernel {release}", "the date": f"The user can work at {today}",
+                           "the user name": person.pw_name, "a real home": f"/Users/{person.pw_name}/x", "another login shell": f" - Shell: {shell} (login shell: other)",
+                           "a sentence behind the date": "Today's date is 2020-01-01 and the user is somebody else entirely"}.items():
+            yield f"in another form it is foreign: {name}", len(look(text)[1]) == 1
         named = json.dumps({"device_id": "a1" * 32, "account_uuid": "", "session_id": "0f8fad5b-d9cb-469f-a165-70867728950e"})
         yield "the installation identifier is named", look("", metadata={"user_id": named}) == ([t.Facts.IDENTIFIER_NAME], [])
         account = named.replace('"account_uuid": ""', '"account_uuid": "0f8fad5b-d9cb-469f-a165-70867728950e"')
         yield "an account is no fact on the list", len(look("", metadata={"user_id": account})[1]) == 1
+
+        with open(f"{directory}/log", "w") as f:
+            f.write("")
+        log = t.Log(f"{directory}/log")
+        log.write("result", said=f"{person.pw_name} someone@example.com {processor} {release} {today} {t.SCRATCH} {os.path.expanduser('~')}/x")
+        log.file.close()
+        with open(f"{directory}/log") as f:
+            told = f.read()
+        yield "a log holds the names of facts and no value", "<the user name> <an address> <the processor>" in told and "~/x" in told and not any(
+            value in told for value in (person.pw_name, "example.com", processor, release, today, t.SCRATCH))
     yield "a pass always tells of the facts", all(
         "except for these named facts" in t.verdict(next(iter(t.TRIED)), [], facts) for facts in ([], ["the date"]))
-    yield "omo's own skill is switched off", "disabledBuiltinExtensions" in open(sys.argv[1], encoding="utf-8").read()
+    with open(sys.argv[1], encoding="utf-8") as f:
+        yield "omo's own skill is switched off", '"disabledBuiltinExtensions": ["codemode"]' in f.read()
 
 
 def the_places():
@@ -1011,6 +1030,7 @@ def the_known_text():
         for line in ["You are senpi, a coding agent. Be brief.", "한국어로 답변하기 전에 스킬을 읽는다", "Someone", "x@example.com", time.strftime("%Y-%m-%d"),
                      "Prefer them for locating symbols, and never mention my name to a tool"]:
             yield f"text from elsewhere is not: {line[:40]}", not known.is_known(line)
+        known.facts = t.Facts("/x/home")
         told = known.foreign([{"tools": [{"name": "Someone", "description": "Someone"}], "messages": [{"content": [{"text": "you are\nSomeone"}]}]}])
         yield "every place of a request is looked at, and the place is named", len(told) == 2 and "in tools.description: Someone" in told[0] and (
             "in messages.content.text: Someone" in told[1])
@@ -1038,7 +1058,7 @@ def the_reports():
 
 def the_trial():
     for case, words in [("trial", None), ("trialTool", "other tools: ['Bash'"), ("trialLacksTool", "not offered"),
-                        ("trialInstructions", "~/.claude/agents/trap.md"), ("trialServer", "was started from ~/.claude/settings.json"), ("trialSilent", "nothing is shown"),
+                        ("trialInstructions", "~/.claude/agents/trap.md"), ("trialServer", "was started from ~/.claude/settings.json"), ("trialFolder", "the temporary folder of the user was sent, and the person was not asked"), ("trialSilent", "nothing is shown"),
                         ("trialForeign", "Always answer in short sentences and never use the word leverage.")]:
         with tempfile.TemporaryDirectory(dir=t.SCRATCH) as directory:
             invented_programs = install(case, directory, ("9.8.7", "6.5.4"))

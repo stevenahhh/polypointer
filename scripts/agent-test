@@ -57,6 +57,7 @@ lacks a grant.
 """
 import argparse
 import collections
+import functools
 import glob
 import hashlib
 import http.server
@@ -105,8 +106,35 @@ class Stop(Exception):
         self.code = code
 
 
+@functools.lru_cache(maxsize=None)
+def facts_by_name():
+    """What this Mac tells about the person, as (name, value). No value may reach an output, a log or the repository."""
+    def told_by(*command):
+        return subprocess.run(command, capture_output=True, text=True).stdout.strip()
+
+    person = pwd.getpwuid(os.getuid())
+    # One of the programs may use the date of UTC.
+    days = {time.strftime("%Y-%m-%d"), time.strftime("%Y-%m-%d", time.gmtime())}
+    found = [("the user name", person.pw_name), ("the user name", person.pw_gecos), *(("the date", day) for day in sorted(days)),
+             ("the processor", told_by("/usr/sbin/sysctl", "-n", "machdep.cpu.brand_string")),
+             ("the model of the Mac", told_by("/usr/sbin/sysctl", "-n", "hw.model")),
+             ("the version of macOS", platform.release()), ("the version of macOS", told_by("/usr/bin/sw_vers", "-productVersion")),
+             ("the time zone", os.path.realpath("/etc/localtime").partition("zoneinfo/")[2]),
+             # macOS makes this name for each user.
+             ("the temporary folder of the user", SCRATCH.split("/")[-2])]
+    return [(name, re.compile(rf"(?<![\w.]){re.escape(value)}(?![\w]|\.\d)", re.IGNORECASE)) for name, value in found if value]
+
+
+def without_facts(text):
+    """The text with the name of a fact in the place of its value."""
+    text = re.sub(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+", "<an address>", text.replace(os.path.expanduser("~"), "~"))
+    for name, value in facts_by_name():
+        text = value.sub(f"<{name}>", text)
+    return text
+
+
 def say(message):
-    print(f"agent-test: {message}".replace(os.path.expanduser("~"), "~"), file=sys.stderr, flush=True)
+    print(f"agent-test: {without_facts(str(message))}", file=sys.stderr, flush=True)
 
 
 class Log:
@@ -116,7 +144,7 @@ class Log:
     def write(self, kind, **fields):
         line = json.dumps({"kind": kind, **fields}, sort_keys=True, ensure_ascii=False)
         with self.lock:
-            print(line.replace(os.path.expanduser("~"), "~"), file=self.file, flush=True)
+            print(without_facts(line), file=self.file, flush=True)
 
 
 def installed(name):
@@ -1372,50 +1400,57 @@ IDENTIFIER = re.compile(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}|\
 
 
 class Facts:
-    """What the tried programs tell the model about the person and the Mac, by reading them. Each has a name and exact forms; in any
+    """What the tried programs tell the model about the person and the Mac, by reading them. Each has names and exact forms; in any
     other form it is foreign text. The list is not made longer because a trial failed on something: that is for the person to decide."""
 
     IDENTIFIER_NAME = "the installation identifier"
+    # The person was asked about these and about the address of his account, and agreed. Anything else that is sent fails a trial.
+    ALLOWED = {"the shell", "the model of the Mac", "the processor", "the version of macOS", "the date", "the time zone", IDENTIFIER_NAME,
+               "the user name"}
 
     def __init__(self, home):
-        def told_by(*command):
-            return subprocess.run(command, capture_output=True, text=True).stdout.strip()
+        values = collections.defaultdict(list)
+        for name, value in facts_by_name():
+            values[name].append(value.pattern)
 
-        person, release = pwd.getpwuid(os.getuid()), platform.release()
-        processor = told_by("/usr/sbin/sysctl", "-n", "machdep.cpu.brand_string")
-        model, product = told_by("/usr/sbin/sysctl", "-n", "hw.model"), told_by("/usr/bin/sw_vers", "-productVersion")
-        zone = os.path.realpath("/etc/localtime").partition("zoneinfo/")[2]
-        # One of the programs may use the date of UTC.
-        days = sorted({time.strftime("%Y-%m-%d"), time.strftime("%Y-%m-%d", time.gmtime())})
+        def one(name):
+            return "(?:" + "|".join(values[name]) + ")"
+
         homes = [home, home.replace("/private/var/", "/var/", 1)]
-        homes += [re.sub(r"[^A-Za-z0-9]", "-", one) for one in homes]
-        shell, processor_, release_, days_ = re.escape(os.path.basename(person.pw_shell)), re.escape(processor), re.escape(release), "|".join(days)
+        homes += [re.sub(r"[^A-Za-z0-9]", "-", path) for path in homes]
+        shell = re.escape(os.path.basename(pwd.getpwuid(os.getuid()).pw_shell))
 
         def line(*forms):
             return rf"^\s*(?:- )?(?:{'|'.join(forms)})\s*$"
 
-        self.forms = [(name, re.compile(form)) for name, form in [
-            ("the shell", line(rf"Shell: {shell}(?: \(login shell: sh\))?")),
-            ("the model of the Mac", line(rf"Model: {re.escape(model)}")),
-            ("the processor", line(rf"CPU: {processor_} \({os.cpu_count()} cores\)", rf"GPU: {processor_}", rf"Arch: {platform.machine()}")),
-            ("the version of macOS", line(rf"OS: darwin \(kernel Darwin {release_}\)", rf"OS Version: Darwin {release_}", "Platform: darwin")),
-            ("the date", rf"Today's date is (?:{days_})(?: \(UTC\)| UTC)?(?![\w-])"),
-            ("the time zone", line(rf"Time ?zone: {re.escape(zone)}")),
-            ("the user name, in a path of the home", "|".join(f"{re.escape(one)}(?![A-Za-z0-9])" for one in homes)),
+        self.forms = [(names, re.compile(form, re.IGNORECASE)) for names, form in [
+            (["the shell"], line(rf"Shell: {shell}(?: \(login shell: sh\))?")),
+            (["the model of the Mac"], line(f"Model: {one('the model of the Mac')}")),
+            (["the processor", "the number of cores"], line(rf"CPU: {one('the processor')} \({os.cpu_count()} cores\)")),
+            (["the graphics processor"], line(f"GPU: {one('the processor')}")),
+            (["the architecture"], line(f"Arch: {platform.machine()}")),
+            (["the version of macOS"], line(rf"OS: darwin \(kernel Darwin {one('the version of macOS')}\)",
+                                            f"OS Version: Darwin {one('the version of macOS')}", "Platform: darwin")),
+            (["the date"], rf"Today's date is {one('the date')}(?: \(UTC\)| UTC)?(?![\w-])"),
+            (["the time zone"], line(f"Time ?zone: {one('the time zone')}")),
+            (["the user name"], "|".join(f"{re.escape(path)}(?![A-Za-z0-9])" for path in homes)),
         ]]
-        elsewhere = [processor, model, release, product, zone, person.pw_name, person.pw_gecos, *days]
-        self.elsewhere = re.compile("|".join(rf"(?<![\w.]){re.escape(one)}(?![\w]|\.\d)" for one in elsewhere if one), re.IGNORECASE)
-        self.sent = collections.defaultdict(set)
+        self.sent = collections.Counter()
 
     def take_from(self, text):
         """The text without the facts in it, or None when one of them stands there in another form."""
-        for name, form in self.forms:
-            def note(match, name=name):
-                self.sent[name].add(text.strip()[:200])
-                return "\0"
+        for name, value in facts_by_name():
+            if name == "the temporary folder of the user" and value.search(text):
+                # It stands in the path that the agent works in, which is known text otherwise.
+                self.sent[name] += 1
+        for names, form in self.forms:
+            text, count = form.subn("\0", text)
+            for name in names if count else ():
+                self.sent[name] += count
+        return None if any(value.search(text) for name, value in facts_by_name() if name != "the temporary folder of the user") else text
 
-            text = form.sub(note, text)
-        return None if self.elsewhere.search(text) else text
+    def not_asked(self):
+        return [f"{name} was sent, and the person was not asked about it" for name in sorted(set(self.sent) - self.ALLOWED)]
 
 
 class KnownText:
@@ -1482,7 +1517,7 @@ class KnownText:
 
         def look(part, number, place):
             if place == "metadata.user_id.device_id" and re.fullmatch("[0-9a-f]{64}", str(part)):
-                self.facts.sent[Facts.IDENTIFIER_NAME].add(place)
+                self.facts.sent[Facts.IDENTIFIER_NAME] += 1
             elif place == "metadata.user_id.account_uuid" and part:
                 found.append(f"request {number} names an account")
             elif isinstance(part, dict):
@@ -1508,7 +1543,7 @@ class KnownText:
 
         for number, request in enumerate(requests, 1):
             look(request, number, "")
-        return found
+        return found + self.facts.not_asked()
 
     def describe(self):
         return f"passages compared with the text of both programs: {self.compared}; values of this Mac or this run in them: " + (
@@ -1567,7 +1602,7 @@ def trial(find=programs, person=pwd.getpwuid(os.getuid()).pw_dir):
         known = KnownText([omo, claude, os.path.join(HERE, "agent-test-server.py")], values_of(directory), facts)
         problems = judge_trial(model.requests, kept, home, agent.report()) + known.foreign(model.requests) + faults + started.changes()
         seen = [*describe_trial(model.requests, model.others, before, home), known.describe(), *(
-            f"sent about the person or the Mac: {name}: {' | '.join(sorted(texts))}" for name, texts in sorted(facts.sent.items())), *lines]
+            f"sent about the person or the Mac: {name}, {count} times" for name, count in sorted(facts.sent.items())), *lines]
         if failure:
             with open(agent.errors, errors="replace") as f:
                 said = f.read().strip().split("\n")[-12:]

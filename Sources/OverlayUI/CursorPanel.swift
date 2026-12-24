@@ -43,6 +43,36 @@ final class CursorView: NSView {
         return min(ceil(width) + 2 * tagPadding, maxTagWidth)
     }
 
+    /// A plain kite whose sharp corner is the point. `point` places it, from (0, 0) to (1, 1).
+    private static func kite(_ point: (CGFloat, CGFloat) -> CGPoint) -> NSBezierPath {
+        let mark = NSBezierPath()
+        mark.move(to: point(0, 0))
+        mark.line(to: point(1, 0.55))
+        mark.line(to: point(0.62, 0.68))
+        mark.line(to: point(0.42, 1))
+        mark.close()
+        mark.lineJoinStyle = .round
+        return mark
+    }
+
+    /// The mark of a seat's cursor for a line of text, centered on its capitals.
+    static func mark(slot: Int, font: NSFont) -> NSImage {
+        let height = ceil(font.pointSize * 1.1), size = CGSize(width: ceil(height * 0.9), height: height)
+        let image = NSImage(size: size, flipped: true) { bounds in
+            let area = bounds.insetBy(dx: 1, dy: 1)
+            let mark = kite { CGPoint(x: area.minX + $0 * area.width, y: area.minY + $1 * area.height) }
+            mark.lineWidth = 2
+            NSColor.white.setStroke()
+            mark.stroke()
+            palette[slot % palette.count].setFill()
+            mark.fill()
+            return true
+        }
+        let below = (height - font.capHeight) / 2
+        image.alignmentRect = CGRect(x: 0, y: below, width: size.width, height: height - below)
+        return image
+    }
+
     override func draw(_ dirtyRect: NSRect) {
         let bounds = placement.bounds
         let color = Self.palette[style.slot % Self.palette.count]
@@ -52,14 +82,7 @@ final class CursorView: NSView {
         func point(_ px: CGFloat, _ py: CGFloat) -> CGPoint {
             CGPoint(x: px * size.width * x - bounds.minX, y: py * size.height * y - bounds.minY)
         }
-        // A plain kite whose sharp corner is the point.
-        let mark = NSBezierPath()
-        mark.move(to: point(0, 0))
-        mark.line(to: point(1, 0.55))
-        mark.line(to: point(0.62, 0.68))
-        mark.line(to: point(0.42, 1))
-        mark.close()
-        mark.lineJoinStyle = .round
+        let mark = Self.kite(point)
         let tagRect = placement.tag.offsetBy(dx: -bounds.minX, dy: -bounds.minY)
         let tag = NSBezierPath(roundedRect: tagRect, xRadius: 6, yRadius: 6)
         for shape in [mark, tag] {

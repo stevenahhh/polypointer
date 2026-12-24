@@ -56,7 +56,7 @@ struct PromptAnnouncementTests {
         panel.hide()
         panel.show(.action(Fixture.request), id: 3)
         #expect(spoken.texts.count == 3)
-        #expect(isAbout("Allow this action?", spoken.texts[0]) && isAbout("Resume all agents?", spoken.texts[1]))
+        #expect(isAbout("Agent 1 wants to click", spoken.texts[0]) && isAbout("Resume all agents?", spoken.texts[1]))
         #expect(spoken.texts[2] == spoken.texts[0])
     }
 
@@ -79,7 +79,7 @@ struct PromptAnnouncementTests {
             let buttons = parts.compactMap { $0 as? ClickOnlyButton }
             #expect(buttons.count == 2 && buttons.allSatisfy { $0.accessibilityHelp() == content.voiceOverHelp })
             let shown = parts.compactMap { ($0 as? NSTextField)?.stringValue }
-            #expect(shown.contains(content.hardwareOnly) && !shown.contains { $0.contains("F5") })
+            #expect(shown.contains(content.hint) && !shown.contains { $0.contains("F5") })
         }
     }
 

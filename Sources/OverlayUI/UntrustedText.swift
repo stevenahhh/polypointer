@@ -98,15 +98,27 @@ enum UntrustedText {
         return kept + ellipsis
     }
 
-    /// Cuts cleaned text to a drawn width and puts it in quotation marks. Marks of the text itself become
-    /// apostrophes, so it does not seem to end its quote.
-    static func quoted(_ text: String, width: CGFloat, font: NSFont) -> String {
+    /// Puts cleaned text in quotation marks and cuts it so that all of it, with both marks, takes no more than
+    /// `lines` lines of a label of this width. Marks of the text itself become apostrophes, so it does not
+    /// seem to end its quote.
+    static func quoted(_ text: String, width: CGFloat, lines: Int = 1, font: NSFont) -> String {
         var inner = String.UnicodeScalarView()
         for scalar in text.unicodeScalars {
             let isMark = scalar.properties.isQuotationMark
             if !isMark || inner.last != "'" { inner.append(isMark ? "'" : scalar) }
         }
-        return "\u{201C}\(isolated(fit(String(inner), width: width, font: font)))\u{201D}"
+        func quote(_ text: String) -> String { "\u{201C}\(isolated(text))\u{201D}" }
+        func fits(_ text: String) -> Bool {
+            let drawn = NSAttributedString(string: quote(text), attributes: NSTextField.boundedAttributes(font: font))
+            // A label keeps 2 points free on both sides.
+            guard lines > 1 else { return drawn.size().width <= width - 4 }
+            let size = CGSize(width: width - 4, height: .greatestFiniteMagnitude)
+            return drawn.boundingRect(with: size, options: .usesLineFragmentOrigin).height <= CGFloat(lines) * NSTextField.lineHeight(font) + 1
+        }
+        var kept = String(inner)
+        if fits(kept) { return quote(kept) }
+        while !kept.isEmpty, !fits(kept + ellipsis) { kept.removeLast() }
+        return quote(kept + ellipsis)
     }
 
     /// Keeps the direction of `text` from affecting the sentence it is placed in.

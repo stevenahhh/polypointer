@@ -1,119 +1,137 @@
-import CoreGraphics
+import AppKit
 import SeatCore
 
-/// The texts of one prompt. Only `rows` hold untrusted text, each value in its own field.
+/// The texts of one prompt. Only `target`, `nearby`, `place` and `rows` hold texts of others, each marked as such.
 struct PromptContent: Equatable {
+    /// One fact about an app that wants to connect.
     struct Row: Equatable {
         let label: String
         let value: String
         /// The value never takes more lines than this, whatever it contains.
         var maxLines = 1
-        /// Something the program says about itself, drawn weaker than what was verified.
+        /// Something the app says about itself, drawn weaker than what was verified.
         var isClaim = false
-        /// Drawn below the value.
-        var nearby: AppTexts?
     }
 
+    struct Reason: Equatable {
+        let text: String
+        /// Drawn with the caution symbol.
+        var isCaution = false
+    }
+
+    /// At the usual text size, like every width here.
+    static let innerWidth: CGFloat = 360
     /// Less than two lines of the value column. Wrapped at words, two neighboring lines are always
     /// fuller than one line, so a path of this width never needs more than three.
     static let pathWidth: CGFloat = 460
 
+    @MainActor static func targetFont(_ styles: TextStyles) -> NSFont { styles.font(.title2, .semibold) }
+    @MainActor static func valueFont(_ styles: TextStyles) -> NSFont { styles.font(.body, .medium) }
+
+    let styles: TextStyles
+    /// Only words of ours, because it is read aloud too.
     let title: String
-    /// Why the prompt appears again; nil when it does not.
-    let repeatReason: String?
-    let rows: [Row]
-    let notes: [String]
+    /// Whose cursor stands beside the title.
+    private(set) var slot: Int?
+    /// Right below the title. Why the prompt appears again comes first.
+    private(set) var reasons: [Reason] = []
+    private(set) var target: AppText?
+    private(set) var nearby: AppTexts?
+    private(set) var place: AppText?
+    private(set) var rows: [Row] = []
+    /// What the person has to know before answering.
+    private(set) var lines: [String] = []
+    private(set) var note: String?
+    let hint: String
     let approve: String
     let deny: String
-    let hardwareOnly: String
-    /// Only for VoiceOver, whose own press the prompt refuses: any program could send one.
+    let announcement: String
+    /// How to answer with VoiceOver, whose own press does not count: any program could send one.
     let voiceOverHelp: String
 
-    /// Read aloud, so it holds no text from apps, pages or agents. That is in the fields.
-    var announcement: String { "\(title) \(voiceOverHelp)" }
-
     @MainActor
-    init(_ subject: PromptSubject, names: SeatNames) {
-        let text = names.text
-        deny = text(.promptDeny)
-        hardwareOnly = text(.promptHardwareOnly)
+    init(_ subject: PromptSubject, names: SeatNames, styles: TextStyles = TextStyles()) {
+        let text = names.text, width = Self.innerWidth * styles.unit
+        self.styles = styles
+        hint = text(.promptHardwareOnly)
         voiceOverHelp = text(.promptVoiceOver)
-        // The agent may have gone to the same button of another item, so this speaks only of the earlier approval.
-        repeatReason = if case .action(let request) = subject, request.textsChangedAfterApproval { text(.promptTextsChanged) } else { nil }
         switch subject {
         case .action(let request):
-            let window = names.directory.describe(request.window)
-            title = text(request.reason == .pointerTakeover ? .promptTakeoverTitle : .promptActionTitle)
-            // The reason takes three lines below the title. What the approved prompt showed as well takes one
-            // line each instead; the title of the window may be new.
-            let isRepeated = request.textsChangedAfterApproval
-            rows = [
-                Row(label: text(.fieldAgent), value: names.seat(request.seat)),
-                Row(label: text(.fieldAction), value: text(request.intent.message)),
-                Row(
-                    label: text(.fieldTarget), value: UntrustedText.clean(request.label) ?? text(.labelUnknown),
-                    maxLines: isRepeated ? 1 : 3, nearby: AppTexts(request, text: text)
-                ),
-                Row(label: text(.fieldApp), value: names.app(window), maxLines: isRepeated ? 1 : 2),
-                Row(label: text(.fieldWindow), value: names.title(window), maxLines: 2),
-            ]
-            let reason: Message = switch request.reason {
-            case .risk(.risky): .promptRisky
-            case .risk(.unclassified), .risk(.safe): .promptUnclassified
-            case .pointerTakeover: .promptTakeoverNote
+            title = text(request.intent.title, names.subject(request.seat))
+            slot = request.seat.slot
+            let reason = switch request.reason {
+            case .risk(.risky): Reason(text: text(.promptRisky), isCaution: true)
+            case .risk(.unclassified), .risk(.safe): Reason(text: text(.promptUnclassified))
+            case .pointerTakeover: Reason(text: text(.promptTakeoverNote))
             }
-            notes = [text(reason), text(.promptNamesNote)]
-            approve = text(.promptAllowOnce)
+            // The agent may have gone to the same button of another item, so this speaks only of the earlier approval.
+            reasons = (request.textsChangedAfterApproval ? [Reason(text: text(.promptTextsChanged))] : []) + [reason]
+            let target = AppText(request.label, missing: .targetUnnamed, width: width, lines: 2, font: Self.targetFont(styles), text: text)
+            let nearby = AppTexts(request, styles: styles, width: width, text: text)
+            let place = AppText(names.directory.describe(request.window), width: width, font: styles.font(.callout), text: text)
+            (self.target, self.nearby, self.place) = (target, nearby, place)
+            note = target.isQuote || place.isQuote || !nearby.lines.isEmpty ? text(.promptQuoteNote) : nil
+            (deny, approve) = (text(.promptDeny), text(.promptAllowOnce))
         case .newApp(let app):
             title = text(.promptNewAppTitle)
-            let (verified, claimed): (String?, String?) = switch app.signer {
-            case .apple(let identifier): (identifier, nil)
-            case .team(let identifier, _): (nil, identifier)
-            case .unproven: (nil, nil)
-            }
-            let identifier = UntrustedText.clean(verified).map { Row(label: text(.fieldIdentifier), value: $0, maxLines: 2) }
-            let claimedIdentifier = UntrustedText.clean(claimed).map {
-                Row(label: text(.fieldClaimedIdentifier), value: $0, maxLines: 2, isClaim: true)
-            }
-            let path = UntrustedText.cleanPath(app.path, width: Self.pathWidth, font: PromptView.valueFont).map {
-                Row(label: text(.fieldLocation), value: $0, maxLines: 3)
-            }
-            let name = UntrustedText.clean(app.claimedName) ?? text(.appUnknown)
-            rows = [
-                Row(label: text(.fieldSigner), value: names.signer(app.signer)), identifier, path,
-                Row(label: text(.fieldClaimedName), value: name, isClaim: true), claimedIdentifier,
-            ].compactMap(\.self)
-            notes = [
+            rows = Self.rows(app, names: names, styles: styles)
+            lines = [
                 text(.promptNewAppSetUp), text(.promptNewAppNote), text(.promptNewAppLasts),
                 text(app.signer == .unproven ? .promptNewAppNewBuild : .promptNewAppUpdates),
                 text(.promptNewAppCovers), text(.promptNamesNote),
             ]
-            approve = text(.promptAllowApp)
+            (deny, approve) = (text(.promptDeny), text(.promptAllowApp))
         case .resume:
             title = text(.promptResumeTitle)
-            rows = []
-            notes = [text(.promptResumeNote)]
-            approve = text(.promptResume)
+            note = text(.promptResumeNote)
+            (deny, approve) = (text(.promptDeny), text(.promptResume))
         }
+        announcement = "\(title) \(voiceOverHelp)"
+    }
+
+    @MainActor
+    private static func rows(_ app: ConnectingApp, names: SeatNames, styles: TextStyles) -> [Row] {
+        let text = names.text
+        let (verified, claimed): (String?, String?) = switch app.signer {
+        case .apple(let identifier): (identifier, nil)
+        case .team(let identifier, _): (nil, identifier)
+        case .unproven: (nil, nil)
+        }
+        let identifier = UntrustedText.clean(verified).map { Row(label: text(.fieldIdentifier), value: $0, maxLines: 2) }
+        let claimedIdentifier = UntrustedText.clean(claimed).map {
+            Row(label: text(.fieldClaimedIdentifier), value: $0, maxLines: 2, isClaim: true)
+        }
+        let path = UntrustedText.cleanPath(app.path, width: pathWidth * styles.unit, font: valueFont(styles)).map {
+            Row(label: text(.fieldLocation), value: $0, maxLines: 3)
+        }
+        let name = UntrustedText.clean(app.claimedName) ?? text(.appUnknown)
+        return [
+            Row(label: text(.fieldSigner), value: names.signer(app.signer)), identifier, path,
+            Row(label: text(.fieldClaimedName), value: name, isClaim: true), claimedIdentifier,
+        ].compactMap(\.self)
     }
 
     /// Top right of the display, below the menu bar.
     static func frame(size: CGSize, on display: Display) -> CGRect {
-        let area = display.visibleFrame.insetBy(dx: 16, dy: 16)
+        let area = display.promptArea
         return CGRect(x: max(area.maxX - size.width, area.minX), y: area.minY, width: size.width, height: size.height)
     }
 }
 
+extension Display {
+    var promptArea: CGRect { visibleFrame.insetBy(dx: 16, dy: 16) }
+}
+
 extension IntentKind {
-    var message: Message {
+    var title: Message {
         switch self {
-        case .click: .actionClick
-        case .hover: .actionHover
-        case .typeText: .actionTypeText
-        case .pressKey: .actionPressKey
-        case .scroll: .actionScroll
-        case .pointerDrag: .actionPointerDrag
-        case .html5Drag: .actionHTML5Drag
+        case .click: .promptClickTitle
+        case .hover: .promptHoverTitle
+        case .typeText: .promptTypeTextTitle
+        case .pressKey: .promptPressKeyTitle
+        case .scroll: .promptScrollTitle
+        case .pointerDrag: .promptPointerDragTitle
+        case .html5Drag: .promptHTML5DragTitle
         }
     }
 }

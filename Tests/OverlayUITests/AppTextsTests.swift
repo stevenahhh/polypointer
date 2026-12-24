@@ -33,7 +33,7 @@ struct AppTextsTests {
     }
 
     private func nearby(_ surroundings: Surroundings, _ intent: IntentKind = .click) throws -> AppTexts {
-        try #require(content(surroundings, intent).rows[2].nearby)
+        try #require(content(surroundings, intent).nearby)
     }
 
     private func view(_ surroundings: Surroundings, again: Bool = false) -> PromptView {
@@ -47,9 +47,8 @@ struct AppTextsTests {
 
     @Test func theTextsFollowTheTargetNearestFirst() throws {
         let content = content(Surroundings(["Alice Kim", "Design team"]))
-        #expect(content.rows.map(\.label) == ["Agent", "Action", "Target", "App", "Window"])
-        #expect(content.rows.map { $0.nearby != nil } == [false, false, true, false, false])
-        let nearby = try #require(content.rows[2].nearby)
+        #expect(content.target?.shown == quoted("Delete"))
+        let nearby = try #require(content.nearby)
         #expect(nearby.label == "What the app shows around the target")
         #expect(nearby.lines.map(\.shown) == [quoted("Alice Kim"), quoted("Design team")])
         #expect(nearby.lines.map(\.spoken) == ["From the app: Alice Kim", "From the app: Design team"])
@@ -60,7 +59,9 @@ struct AppTextsTests {
         #expect(none.label == "The app gives no further text." && none.lines.isEmpty)
         #expect(unknown.label == "The texts around the target could not be read." && unknown.lines.isEmpty)
         // `Surroundings` leaves such a text out. The line is for the case that the two ever clean differently.
-        let lines = [Self.unreadable, "Alice"].map { AppTexts.Line($0, text: Localizer(preferences: ["en"])) }
+        let lines = [Self.unreadable, "Alice"].map {
+            AppText($0, missing: .nearbyUnreadable, width: 300, font: .systemFont(ofSize: 13), text: Localizer(preferences: ["en"]))
+        }
         #expect(lines.map(\.shown) == ["Unreadable text", quoted("Alice")])
         #expect(lines.map(\.spoken) == ["Unreadable text", "From the app: Alice"])
         #expect(lines.map(\.isQuote) == [false, true])
@@ -76,13 +77,14 @@ struct AppTextsTests {
     @Test(arguments: hostile)
     func noTextChangesWhatThePromptItselfSays(raw: String) throws {
         func own(_ content: PromptContent) -> [String] {
-            Mirror(reflecting: content).children.filter { $0.label != "rows" }.map { "\($0.label ?? ""): \($0.value)" }
+            let ofOthers = ["target", "nearby", "place", "rows"]
+            return Mirror(reflecting: content).children.filter { !ofOthers.contains($0.label ?? "") }.map { "\($0.label ?? ""): \($0.value)" }
         }
         let (plain, other) = (content(.none), content(Surroundings([raw, raw, raw])))
-        #expect(own(other) == own(plain) && own(plain).contains("title: Allow this action?"))
+        #expect(own(other) == own(plain) && own(plain).contains("title: Agent 1 wants to click"))
         #expect(other.announcement == plain.announcement)
-        #expect(other.rows.map { [$0.label, $0.value] } == plain.rows.map { [$0.label, $0.value] })
-        let lines = try #require(other.rows[2].nearby).lines
+        #expect(other.target == plain.target && other.place == plain.place)
+        let lines = try #require(other.nearby).lines
         #expect(lines.count == 3)
         for line in lines {
             #expect(line.isQuote && line.shown.hasPrefix("\u{201C}\u{2068}") && line.shown.hasSuffix("\u{2069}\u{201D}"))
@@ -140,11 +142,11 @@ struct AppTextsTests {
         view.layoutSubtreeIfNeeded()
         let cells = try #require(view.accessibilityChildrenInNavigationOrder()).compactMap { $0 as? NSCell }
         let read = cells.compactMap { $0.accessibilityValue() as? String }
-        let reason = Localizer(preferences: ["en"])(.promptTextsChanged)
-        #expect(Array(read.prefix(15)) == [
-            "Allow this action?", reason, "Agent", "Agent 1", "Action", "Click", "Target", "Delete",
+        let text = Localizer(preferences: ["en"])
+        #expect(Array(read.prefix(11)) == [
+            "Polypointer", "Agent 1 wants to click", text(.promptTextsChanged), text(.promptRisky), "From the app: Delete",
             "What the app shows around the target", "From the app: Alice Kim", "From the app: Design team",
-            "App", "Editor", "Window", "Notes",
+            "From the app: Editor, Notes", text(.promptQuoteNote), text(.promptHardwareOnly),
         ])
         let places = try cells.map { cell in
             let field = try #require(cell.controlView)

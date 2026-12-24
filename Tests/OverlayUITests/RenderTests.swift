@@ -7,8 +7,9 @@ import Testing
 struct RenderTests {
     private static let longKorean = "2026년 하반기 고객사 제안서 최종 검토본 및 부서별 예산 집행 내역 정리 문서 (홍길동 수정, 재무팀 확인 요청)"
 
-    private func names(_ language: String, long: Bool) -> SeatNames {
+    private func names(_ language: String, long: Bool, isUnnamed: Bool = false) -> SeatNames {
         let directory = FakeDirectory()
+        if isUnnamed { directory.windows = [:] }
         if long {
             directory.names[Fixture.seat(0)] = "아주 긴 이름을 사용하는 문서 정리 에이전트"
             directory.windows[Fixture.window] = WindowDescription(appName: "한글과 문서 편집기", title: Self.longKorean, frame: .zero)
@@ -16,8 +17,11 @@ struct RenderTests {
         return SeatNames(directory: directory, text: Localizer(preferences: [language]))
     }
 
-    private func prompt(_ subject: PromptSubject, _ language: String, long: Bool = false) -> NSView {
-        PromptView(PromptContent(subject, names: names(language, long: long)), onDown: { _, _ in }, onUp: { _, _ in })
+    private func prompt(
+        _ subject: PromptSubject, _ language: String, long: Bool = false, isUnnamed: Bool = false, scale: CGFloat = 1
+    ) -> PromptView {
+        let content = PromptContent(subject, names: names(language, long: long, isUnnamed: isUnnamed), styles: TextStyles(scale: scale))
+        return PromptView(content, onDown: { _, _ in }, onUp: { _, _ in })
     }
 
     private func action(
@@ -34,6 +38,7 @@ struct RenderTests {
     @Test func promptsFitTheirText() throws {
         try Picture.sheet("prompts", rows: [
             Picture.row("Risky click", "prompt-typical") { prompt(action($0), $0) },
+            Picture.row("Risky click, larger text", "prompt-larger") { prompt(action($0), $0, scale: 1.3) },
             Picture.row("Click with an unknown effect", "prompt-unclassified") { prompt(action($0, reason: .risk(.unclassified)), $0) },
             Picture.row("Asked again after changed texts", "prompt-again") { prompt(action($0, textsChanged: true), $0) },
             Picture.row("Drag with the person's pointer", "prompt-drag") {
@@ -58,6 +63,7 @@ struct RenderTests {
             },
             Picture.row("Long texts", "prompt-long") { prompt(action($0, long), $0) },
             Picture.row("Long names", "prompt-names") { prompt(.action(takeover), $0, long: true) },
+            Picture.row("Nothing has a name", "prompt-unnamed") { prompt(.action(Fixture.request(label: nil)), $0, isUnnamed: true) },
             Picture.row("A label without a space", "prompt-unbroken") {
                 prompt(.action(Fixture.request(label: String(repeating: "W", count: 500))), $0)
             },
@@ -70,6 +76,7 @@ struct RenderTests {
         let team = connection(.team(identifier: "com.example.terminal", team: "ABCDE12345"))
         try Picture.sheet("connection", rows: [
             Picture.row("Signed by a developer", "connection-team") { prompt(team, $0) },
+            Picture.row("The same with larger text", "connection-larger") { prompt(team, $0, scale: 1.3) },
             Picture.row("Signed by Apple", "connection-apple") { prompt(connection(.apple(identifier: "com.apple.Terminal")), $0) },
             Picture.row("No known developer", "connection-unproven") { prompt(connection(.unproven), $0) },
         ])
@@ -90,7 +97,7 @@ struct RenderTests {
         for (kind, subject) in [("action", takeover(again: false)), ("again", takeover(again: true)), ("app", app)] {
             let view = PromptView(PromptContent(subject, names: names), onDown: { _, _ in }, onUp: { _, _ in })
             let frame = PromptContent.frame(size: view.fittingSize, on: Fixture.smallestDisplay)
-            #expect(Fixture.smallestDisplay.visibleFrame.insetBy(dx: 16, dy: 16).contains(frame), "\(frame)")
+            #expect(Fixture.smallestDisplay.promptArea.contains(frame), "\(frame)")
             let index = try #require(LongClusterTests.hostile.firstIndex(of: raw))
             try check(view, "prompt-hostile\(index)-\(kind)-\(language)", .aqua)
         }

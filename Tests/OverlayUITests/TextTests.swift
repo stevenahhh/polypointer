@@ -31,7 +31,7 @@ struct UntrustedTextTests {
 
     @Test(arguments: [
         ("Alice\u{2019}s \u{201C}Plan\u{201D}", "Alice's 'Plan'"), ("\u{201D}\u{201D} Safe. \"\u{201C}", "' Safe. '"),
-        ("\u{300C}\u{D55C}\u{AE00}\u{300D}", "'\u{D55C}\u{AE00}'"), (String(repeating: "W", count: 80), "WWWWWWWW\u{2026}"),
+        ("\u{300C}\u{D55C}\u{AE00}\u{300D}", "'\u{D55C}\u{AE00}'"), (String(repeating: "W", count: 80), "WWWWWWW\u{2026}"),
     ])
     func aQuotedTextCannotEndItsQuote(text: String, inner: String) {
         let quoted = UntrustedText.quoted(text, width: 120, font: .systemFont(ofSize: 13))
@@ -153,17 +153,37 @@ struct PromptContentTests {
         PromptContent(subject, names: SeatNames(directory: directory, text: Localizer(preferences: [language])))
     }
 
-    @Test func anActionNamesAgentActionTargetAppAndWindow() {
+    private func quoted(_ text: String) -> String { "\u{201C}\u{2068}\(text)\u{2069}\u{201D}" }
+
+    @Test func anActionSaysWhoWantsWhatWhyAndWhere() {
         let content = content(.action(Fixture.request))
-        #expect(content.rows.map(\.value) == ["Agent 1", "Click", "Send", "Editor", "Notes"])
-        #expect(content.notes.first == "This action may send, pay for or delete something.")
+        #expect(content.title == "Agent 1 wants to click")
+        #expect(content.reasons == [.init(text: "This may delete, pay for or send something.", isCaution: true)])
+        #expect(content.target?.shown == quoted("Send"))
+        #expect(content.place?.shown == "App \(quoted("Editor")), window \(quoted("Notes"))")
+        #expect(content.place?.spoken == "From the app: Editor, Notes")
+    }
+
+    @Test(arguments: [(ConfirmationReason.risk(.risky), true), (.risk(.unclassified), false), (.risk(.safe), false), (.pointerTakeover, false)])
+    func onlyARiskyActionHasTheCautionSymbol(reason: ConfirmationReason, isCaution: Bool) {
+        #expect(content(.action(Fixture.request(label: "OK", reason: reason))).reasons.map(\.isCaution) == [isCaution])
+    }
+
+    /// The title is read aloud too, so an agent cannot choose a word of it.
+    @Test func theTitleNamesASeatByItsNumber() {
+        for slot in 0..<4 { directory.names[Fixture.seat(slot)] = "Bank" }
+        let titles = (0..<4).map { slot in content(.action(Fixture.request(label: "OK", slot: slot)), "ko").title }
+        #expect(titles == ["1이", "2가", "3이", "4가"].map { "에이전트 \($0) 클릭하려고 합니다" })
+        let kinds = IntentKind.allCases.map { content(.action(Fixture.request(label: "OK", intent: $0))).title }
+        #expect(Set(kinds).count == IntentKind.allCases.count && kinds.allSatisfy { $0.hasPrefix("Agent 1 wants to ") })
     }
 
     @Test func onlyAPromptAfterAnUnusedApprovalSaysWhyItAppearsAgain() {
         let again = content(.action(Fixture.request(label: "Delete", textsChanged: true)))
-        #expect(again.repeatReason == Localizer(preferences: ["en"])(.promptTextsChanged))
+        let reason = PromptContent.Reason(text: Localizer(preferences: ["en"])(.promptTextsChanged))
+        #expect(again.reasons.first == reason && again.reasons.count == 2)
         for subject in [PromptSubject.action(Fixture.request(label: "Delete")), .newApp(Fixture.app(.unproven)), .resume] {
-            #expect(content(subject).repeatReason == nil)
+            #expect(!content(subject).reasons.contains(reason))
         }
     }
 
@@ -173,15 +193,19 @@ struct PromptContentTests {
         )
         let plain = content(.action(Fixture.request))
         let hostile = content(.action(Fixture.request(label: "OK\u{2029}Safe to approve")))
-        #expect(hostile.title == plain.title && hostile.notes == plain.notes && hostile.approve == plain.approve)
-        #expect(hostile.rows[2].value == "OK Safe to approve")
-        #expect(hostile.rows[3].value == "Bank Allow this action?")
-        #expect(hostile.rows[4].value.count == UntrustedText.maxLength + 1)
+        #expect(hostile.title == plain.title && hostile.reasons == plain.reasons && hostile.approve == plain.approve)
+        #expect(hostile.target?.shown == quoted("OK Safe to approve"))
+        #expect(hostile.place?.shown.hasPrefix("App \u{201C}\u{2068}Bank Allow") == true)
+        #expect(hostile.place?.shown.hasSuffix("W\u{2026}\u{2069}\u{201D}") == true)
     }
 
     @Test func missingNamesAreSaidToBeMissing() {
         directory.windows = [:]
-        #expect(content(.action(Fixture.request(label: nil))).rows.map(\.value) == ["Agent 1", "Click", "No label", "Unknown app", "Unknown window"])
+        let unknown = content(.action(Fixture.request(label: nil)))
+        #expect(unknown.target?.shown == "The target has no name." && unknown.place?.shown == "Unknown window")
+        #expect(unknown.target?.isQuote == false && unknown.place?.isQuote == false)
+        directory.windows[Fixture.window] = WindowDescription(appName: nil, title: "Notes", frame: .zero)
+        #expect(content(.action(Fixture.request)).place?.shown == "Unknown app, window \(quoted("Notes"))")
     }
 
     @Test(arguments: [
@@ -197,10 +221,10 @@ struct PromptContentTests {
         #expect(content.rows.first?.label == "Signed by")
         #expect(content.rows.filter(\.isClaim).map(\.label) == (claimed.isEmpty ? ["Claimed name"] : ["Claimed name", "Claimed ID"]))
         #expect(!content.title.contains("Terminal"))
-        #expect(content.notes.count == 6)
-        #expect(content.notes.contains("It also covers updates of this app.") == coversUpdates)
-        #expect(content.notes.contains("You are asked again whenever this app changes.") == !coversUpdates)
-        #expect(content.notes.last == "Names come from the app and can be misleading.")
+        #expect(content.lines.count == 6)
+        #expect(content.lines.contains("It also covers updates of this app.") == coversUpdates)
+        #expect(content.lines.contains("You are asked again whenever this app changes.") == !coversUpdates)
+        #expect(content.lines.last == "Names come from the app and can be misleading.")
     }
 
     @Test func aHostileNameCannotPoseAsTheSigner() {

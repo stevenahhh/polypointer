@@ -39,6 +39,13 @@ struct SeatNames {
             ?? text(.seatDefaultName, String(id.slot + 1))
     }
 
+    /// The seat's number as the subject of a sentence. A name that somebody else chose never stands in a title.
+    func subject(_ id: SeatID) -> String {
+        let number = id.slot + 1, name = text(.seatDefaultName, String(number))
+        // The Korean particle follows the sound of the last digit.
+        return text.language == "ko" ? name + ([2, 4, 5, 9].contains(number % 10) ? "가" : "이") : name
+    }
+
     func app(_ window: WindowDescription?) -> String {
         UntrustedText.clean(window?.appName) ?? text(.appUnknown)
     }

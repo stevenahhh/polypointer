@@ -1,35 +1,63 @@
 import AppKit
 import SeatCore
 
+/// A text of an app as a prompt shows it: in quotation marks, so nobody takes it for a word of the prompt.
+struct AppText: Equatable {
+    let shown: String
+    /// For VoiceOver. Read out alone, the text could sound like the prompt.
+    let spoken: String
+    /// False when there is nothing to read and the prompt says so.
+    let isQuote: Bool
+
+    @MainActor
+    init(_ raw: String?, missing: Message, width: CGFloat, lines: Int = 1, font: NSFont, text: Localizer) {
+        guard let clean = UntrustedText.clean(raw) else {
+            (shown, spoken, isQuote) = (text(missing), text(missing), false)
+            return
+        }
+        shown = UntrustedText.quoted(clean, width: width, lines: lines, font: font)
+        spoken = text(.nearbySpoken, clean)
+        isQuote = true
+    }
+
+    /// The app and its window on one line.
+    @MainActor
+    init(_ window: WindowDescription?, width: CGFloat, font: NSFont, text: Localizer) {
+        guard let window else {
+            (shown, spoken, isQuote) = (text(.windowUnknown), text(.windowUnknown), false)
+            return
+        }
+        func drawn(_ text: String) -> CGFloat { (text as NSString).size(withAttributes: [.font: font]).width }
+        let app = AppText(window.appName, missing: .appUnknown, width: width * 0.3, font: font, text: text)
+        let appPart = app.isQuote ? text(.placeApp, app.shown) : app.shown
+        let room = width - drawn(appPart + ", " + text(.placeWindow, ""))
+        let title = AppText(window.title, missing: .windowUntitled, width: room, font: font, text: text)
+        shown = "\(appPart), \(title.isQuote ? text(.placeWindow, title.shown) : title.shown)"
+        let names = [window.appName, window.title].compactMap { UntrustedText.clean($0) }
+        spoken = names.isEmpty ? shown : text(.nearbySpoken, names.joined(separator: ", "))
+        isQuote = app.isQuote || title.isQuote
+    }
+
+    @MainActor
+    func label(font: NSFont, width: CGFloat, maxLines: Int = 1) -> NSTextField {
+        let color = isQuote ? NSColor.labelColor : .secondaryLabelColor
+        let label = NSTextField.bounded(shown, font: font, color: color, width: width, maxLines: maxLines)
+        // The accessibility tree has the cell and not the field.
+        label.cell?.setAccessibilityValue(spoken)
+        return label
+    }
+}
+
 /// What the app shows around the target of an action, such as the name in the row of a Delete
 /// button. The app can write anything there, also in the name of the prompt.
 struct AppTexts: Equatable {
-    struct Line: Equatable {
-        /// In quotation marks, unless the prompt says that the text cannot be read.
-        let shown: String
-        let spoken: String
-        let isQuote: Bool
-
-        @MainActor
-        init(_ raw: String, text: Localizer) {
-            let clean = UntrustedText.clean(raw)
-            isQuote = clean != nil
-            shown = clean.map { UntrustedText.quoted($0, width: AppTexts.quoteWidth, font: AppTexts.font) } ?? text(.nearbyUnreadable)
-            spoken = clean.map { text(.nearbySpoken, $0) } ?? text(.nearbyUnreadable)
-        }
-    }
-
-    @MainActor static let font = NSFont.systemFont(ofSize: 13)
-    /// Narrower than a line, so the closing quotation mark is always visible.
-    static let quoteWidth: CGFloat = 316
-
     /// Says that the texts come from the app or, without lines, why there are none.
     let label: String
     /// Nearest first.
-    let lines: [Line]
+    let lines: [AppText]
 
     @MainActor
-    init(_ request: ConfirmationRequest, text: Localizer) {
+    init(_ request: ConfirmationRequest, styles: TextStyles, width: CGFloat, text: Localizer) {
         let texts = request.surroundings.texts
         let isDrag = request.intent == .pointerDrag || request.intent == .html5Drag
         label = switch texts?.isEmpty {
@@ -37,17 +65,10 @@ struct AppTexts: Equatable {
         case true?: text(.nearbyNone)
         case false?: text(isDrag ? .nearbyDragLabel : .nearbyLabel)
         }
-        lines = (texts ?? []).map { Line($0, text: text) }
-    }
-
-    @MainActor
-    func view(width: CGFloat) -> NSView {
-        let views: [NSView] = [NSTextField.wrapping(label, font: Self.font, color: .secondaryLabelColor, width: width)]
-        let stack = NSStackView(views: lines.isEmpty ? views : views + [QuoteGround(lines, width: width)])
-        stack.orientation = .vertical
-        stack.alignment = .leading
-        stack.spacing = 4
-        return stack
+        lines = (texts ?? []).map {
+            // Narrower than a line, so the closing quotation mark is always visible.
+            AppText($0, missing: .nearbyUnreadable, width: width - 44 * styles.unit, font: styles.font(.body), text: text)
+        }
     }
 }
 
@@ -55,21 +76,14 @@ struct AppTexts: Equatable {
 /// line of fixed height and nothing is drawn past the edge, so no text leaves its place or moves the
 /// buttons.
 final class QuoteGround: NSView {
-    private static let padding = CGSize(width: 10, height: 5)
+    private let bar: CGFloat
 
-    init(_ lines: [AppTexts.Line], width: CGFloat) {
+    init(_ lines: [AppText], width: CGFloat, styles: TextStyles) {
+        bar = 3 * styles.unit
         super.init(frame: .zero)
         clipsToBounds = true
-        let stack = NSStackView(views: lines.map { line in
-            let label = NSTextField.bounded(
-                line.shown, font: AppTexts.font, color: line.isQuote ? .labelColor : .secondaryLabelColor,
-                width: width - 2 * Self.padding.width, maxLines: 1
-            )
-            // The accessibility tree has the cell and not the field. Read out alone, a text could sound like
-            // the prompt.
-            label.cell?.setAccessibilityValue(line.spoken)
-            return label
-        })
+        let padding = CGSize(width: 10 * styles.unit, height: 5 * styles.unit)
+        let stack = NSStackView(views: lines.map { $0.label(font: styles.font(.body), width: width - 2 * padding.width) })
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 0
@@ -77,10 +91,10 @@ final class QuoteGround: NSView {
         addSubview(stack)
         NSLayoutConstraint.activate([
             widthAnchor.constraint(equalToConstant: width),
-            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Self.padding.width),
-            stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Self.padding.width),
-            stack.topAnchor.constraint(equalTo: topAnchor, constant: Self.padding.height),
-            stack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -Self.padding.height),
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: padding.width),
+            stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -padding.width),
+            stack.topAnchor.constraint(equalTo: topAnchor, constant: padding.height),
+            stack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -padding.height),
         ])
     }
 
@@ -92,6 +106,6 @@ final class QuoteGround: NSView {
         bounds.fill()
         // The ground alone is faint, above all in the dark.
         NSColor.tertiaryLabelColor.setFill()
-        CGRect(x: 0, y: 0, width: 3, height: bounds.height).fill()
+        CGRect(x: 0, y: 0, width: bar, height: bounds.height).fill()
     }
 }

@@ -1,71 +1,165 @@
 import AppKit
 
+/// One column: who asks for what and why, which item, where, and how to answer.
 final class PromptView: NSView {
-    static let width: CGFloat = 400
-    static let valueFont = NSFont.systemFont(ofSize: 13, weight: .medium)
     private static let margin: CGFloat = 20
-    private static let columnSpacing: CGFloat = 12
-    private static var innerWidth: CGFloat { width - 2 * margin }
+
+    let content: PromptContent
+    private let column = NSStackView()
+
+    private var styles: TextStyles { content.styles }
+    private var small: NSFont { styles.font(.subheadline) }
+    private var innerWidth: CGFloat { PromptContent.innerWidth * styles.unit }
 
     init(
         _ content: PromptContent, onDown: @escaping @MainActor (PromptChoice, InputFacts) -> Void,
         onUp: @escaping @MainActor (PromptChoice?, InputFacts) -> Void
     ) {
+        self.content = content
         super.init(frame: .zero)
-        let title = NSTextField.wrapping(
-            content.title, font: .systemFont(ofSize: 15, weight: .semibold), color: .labelColor, width: Self.innerWidth
-        )
-        let stack = NSStackView(views: [title])
-        stack.orientation = .vertical
-        stack.alignment = .leading
-        stack.spacing = 12
-        if let reason = content.repeatReason {
-            stack.addArrangedSubview(NSTextField.wrapping(
-                reason, font: .systemFont(ofSize: 12), color: .labelColor, width: Self.innerWidth
-            ))
-            stack.setCustomSpacing(4, after: title)
-        }
-        if !content.rows.isEmpty { stack.addArrangedSubview(Self.grid(content.rows)) }
-        let notes = NSStackView(views: content.notes.map {
-            NSTextField.wrapping($0, font: .systemFont(ofSize: 12), color: .secondaryLabelColor, width: Self.innerWidth)
-        })
-        notes.orientation = .vertical
-        notes.alignment = .leading
-        notes.spacing = 5
-        stack.addArrangedSubview(notes)
-        stack.addArrangedSubview(NSTextField.wrapping(
-            content.hardwareOnly, font: .systemFont(ofSize: 12), color: .labelColor, width: Self.innerWidth
-        ))
+        column.orientation = .vertical
+        column.alignment = .leading
+        column.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(column)
+        addHeading()
+        addFacts()
+        addAnswer(onDown: onDown, onUp: onUp)
+        NSLayoutConstraint.activate([
+            widthAnchor.constraint(equalToConstant: innerWidth + 2 * Self.margin),
+            column.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Self.margin),
+            column.widthAnchor.constraint(equalToConstant: innerWidth),
+            column.topAnchor.constraint(equalTo: topAnchor, constant: Self.margin - 4),
+            column.bottomAnchor.constraint(equalTo: bottomAnchor, constant: 4 - Self.margin),
+        ])
+        setAccessibilityElement(true)
+        setAccessibilityRole(.group)
+        setAccessibilityLabel(content.title)
+        setAccessibilityHelp(content.hint)
+        setFrameSize(fittingSize)
+    }
 
-        func button(_ choice: PromptChoice, _ title: String) -> ClickOnlyButton {
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError("not used") }
+
+    private func add(_ view: NSView, below gap: CGFloat) {
+        if let last = column.arrangedSubviews.last { column.setCustomSpacing(gap * styles.unit, after: last) }
+        column.addArrangedSubview(view)
+    }
+
+    private func add(_ text: String, _ font: NSFont, _ color: NSColor = .labelColor, below gap: CGFloat) {
+        add(NSTextField.wrapping(text, font: font, color: color, width: innerWidth), below: gap)
+    }
+
+    private func addHeading() {
+        let title = styles.font(.title3, .semibold), body = styles.font(.body)
+        add(header(), below: 0)
+        add(line(content.title, title, symbol: content.slot.map { CursorView.mark(slot: $0, font: title) }), below: 10)
+        for reason in content.reasons { add(line(reason.text, body, symbol: reason.isCaution ? Self.caution(body) : nil), below: 4) }
+    }
+
+    private func header() -> NSView {
+        let name = NSTextField(labelWithString: "Polypointer")
+        name.font = small
+        name.textColor = .secondaryLabelColor
+        let icon = SymbolView(Self.appIcon(small))
+        icon.contentTintColor = .secondaryLabelColor
+        let header = NSStackView(views: [icon, name])
+        header.spacing = 5 * styles.unit
+        return header
+    }
+
+    /// Without an icon of its own the app is known by its symbol in the menu bar.
+    private static func appIcon(_ font: NSFont) -> NSImage {
+        if Bundle.main.object(forInfoDictionaryKey: "CFBundleIconFile") != nil, let icon = NSApplication.shared.applicationIconImage?.copy() as? NSImage {
+            icon.size = CGSize(width: 1.4 * font.pointSize, height: 1.4 * font.pointSize)
+            return icon
+        }
+        return symbol("cursorarrow.motionlines", font) ?? NSImage()
+    }
+
+    private static func symbol(_ name: String, _ font: NSFont) -> NSImage? {
+        NSImage(systemSymbolName: name, accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(pointSize: font.pointSize, weight: .regular))
+    }
+
+    private static func caution(_ font: NSFont) -> NSImage? {
+        symbol("exclamationmark.triangle.fill", font)?.withSymbolConfiguration(.preferringMulticolor())
+    }
+
+    /// In prompts about an agent symbols stand in a column of their own, so title and reasons begin at one edge.
+    private func line(_ text: String, _ font: NSFont, symbol: NSImage?) -> NSView {
+        guard content.slot != nil else { return NSTextField.wrapping(text, font: font, color: .labelColor, width: innerWidth) }
+        let symbolWidth = 17 * styles.unit, gap = 5 * styles.unit
+        let view = SymbolView(symbol ?? NSImage(size: CGSize(width: 1, height: 1)))
+        view.widthAnchor.constraint(equalToConstant: symbolWidth).isActive = true
+        let label = NSTextField.wrapping(text, font: font, color: .labelColor, width: innerWidth - symbolWidth - gap)
+        let line = NSStackView(views: [view, label])
+        line.alignment = .firstBaseline
+        line.spacing = gap
+        return line
+    }
+
+    private func addFacts() {
+        if let target = content.target {
+            let font = target.isQuote ? PromptContent.targetFont(styles) : styles.font(.body)
+            add(target.label(font: font, width: innerWidth, maxLines: 2), below: 14)
+        }
+        if let nearby = content.nearby {
+            add(nearby.label, small, .secondaryLabelColor, below: 8)
+            if !nearby.lines.isEmpty { add(QuoteGround(nearby.lines, width: innerWidth, styles: styles), below: 4) }
+        }
+        if let place = content.place { add(place.label(font: styles.font(.callout), width: innerWidth), below: 8) }
+        if !content.rows.isEmpty { add(grid(content.rows), below: 14) }
+        for line in content.lines { add(line, styles.font(.callout), .secondaryLabelColor, below: 5) }
+        if let note = content.note { add(note, small, .secondaryLabelColor, below: 4) }
+    }
+
+    private func grid(_ rows: [PromptContent.Row]) -> NSView {
+        let names = rows.map { row in
+            let name = NSTextField(labelWithString: row.label)
+            name.font = styles.font(.body)
+            name.textColor = .secondaryLabelColor
+            return name
+        }
+        // A wrapping label has no width of its own, so the grid needs both column widths.
+        let spacing = 12 * styles.unit, nameWidth = ceil(names.map(\.intrinsicContentSize.width).max() ?? 0)
+        let valueWidth = innerWidth - spacing - nameWidth
+        let values = rows.map { row in
+            let value = NSTextField.bounded(
+                row.value, font: row.isClaim ? styles.font(.body) : PromptContent.valueFont(styles),
+                color: row.isClaim ? .secondaryLabelColor : .labelColor, width: valueWidth, maxLines: row.maxLines
+            )
+            value.setAccessibilityLabel("\(row.label): \(row.value)")
+            return value
+        }
+        let grid = NSGridView(views: zip(names, values).map { [$0, $1] })
+        grid.rowSpacing = 6 * styles.unit
+        grid.columnSpacing = spacing
+        grid.rowAlignment = .firstBaseline
+        grid.column(at: 0).width = nameWidth
+        grid.column(at: 1).width = valueWidth
+        return grid
+    }
+
+    private func addAnswer(
+        onDown: @escaping @MainActor (PromptChoice, InputFacts) -> Void, onUp: @escaping @MainActor (PromptChoice?, InputFacts) -> Void
+    ) {
+        add(content.hint, small, .secondaryLabelColor, below: 14)
+        let buttons = [(PromptChoice.deny, content.deny), (.approve, content.approve)].map { choice, title in
             ClickOnlyButton(
                 title: title, help: content.voiceOverHelp, onDown: { onDown(choice, $0) },
                 onUp: { inside, input in onUp(inside ? choice : nil, input) }
             )
         }
-        let buttons = NSStackView(views: [button(.deny, content.deny), button(.approve, content.approve)])
-        buttons.distribution = .fillEqually
-        buttons.spacing = 10
-        stack.addArrangedSubview(buttons)
-
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(stack)
-        NSLayoutConstraint.activate([
-            widthAnchor.constraint(equalToConstant: Self.width),
-            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Self.margin),
-            stack.widthAnchor.constraint(equalToConstant: Self.innerWidth),
-            stack.topAnchor.constraint(equalTo: topAnchor, constant: Self.margin),
-            stack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -Self.margin),
-            buttons.widthAnchor.constraint(equalToConstant: Self.innerWidth),
-        ])
-        setAccessibilityElement(true)
-        setAccessibilityRole(.group)
-        setAccessibilityLabel(content.title)
-        setAccessibilityHelp(content.hardwareOnly)
-        setFrameSize(fittingSize)
+        for button in buttons {
+            button.font = styles.font(.body)
+            if #available(macOS 26, *), styles.unit > 1.15 { button.controlSize = .extraLarge }
+        }
+        let row = NSStackView(views: buttons)
+        row.distribution = .fillEqually
+        row.spacing = 10 * styles.unit
+        row.widthAnchor.constraint(equalToConstant: innerWidth).isActive = true
+        add(row, below: 10)
     }
-
-    @available(*, unavailable) required init?(coder: NSCoder) { fatalError("not used") }
 
     override func draw(_ dirtyRect: NSRect) {
         let shape = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 12, yRadius: 12)
@@ -74,41 +168,12 @@ final class PromptView: NSView {
         NSColor.separatorColor.setStroke()
         shape.stroke()
     }
+}
 
-    private static func grid(_ rows: [PromptContent.Row]) -> NSView {
-        let names = rows.map { row in
-            let name = NSTextField(labelWithString: row.label)
-            name.font = .systemFont(ofSize: 13)
-            name.textColor = .secondaryLabelColor
-            return name
-        }
-        // A wrapping label has no width of its own, so the grid needs both column widths.
-        let nameWidth = ceil(names.map(\.intrinsicContentSize.width).max() ?? 0)
-        let valueWidth = innerWidth - columnSpacing - nameWidth
-        let values = rows.map { row in
-            let value = NSTextField.bounded(
-                row.value, font: row.isClaim ? .systemFont(ofSize: valueFont.pointSize) : valueFont,
-                color: row.isClaim ? .secondaryLabelColor : .labelColor, width: valueWidth, maxLines: row.maxLines
-            )
-            value.setAccessibilityLabel("\(row.label): \(row.value)")
-            return value
-        }
-        // Added in the order in which they are seen, so that the accessibility tree has it too.
-        var cells: [[NSView]] = []
-        var wide: [Int] = []
-        for (index, row) in rows.enumerated() {
-            cells.append([names[index], values[index]])
-            guard let nearby = row.nearby else { continue }
-            wide.append(cells.count)
-            cells.append([nearby.view(width: innerWidth), NSGridCell.emptyContentView])
-        }
-        let grid = NSGridView(views: cells)
-        for index in wide { grid.row(at: index).mergeCells(in: NSRange(location: 0, length: 2)) }
-        grid.rowSpacing = 6
-        grid.columnSpacing = columnSpacing
-        grid.rowAlignment = .firstBaseline
-        grid.column(at: 0).width = nameWidth
-        grid.column(at: 1).width = valueWidth
-        return grid
+/// Says nothing that the text beside it does not say.
+private final class SymbolView: NSImageView {
+    convenience init(_ image: NSImage) {
+        self.init(image: image)
+        setAccessibilityElement(false)
     }
 }

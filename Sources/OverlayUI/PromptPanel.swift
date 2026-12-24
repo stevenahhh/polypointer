@@ -52,8 +52,6 @@ final class PromptPanel: NSObject, PromptSurface, NSWindowDelegate {
     private let present: @MainActor (NSPanel) -> Void
     private let announce: @MainActor (String) -> Void
     private let voiceOver: VoiceOverWatch
-    /// Of the prompt on screen.
-    private var announcement: String?
     weak var center: PromptCenter?
 
     init(
@@ -73,22 +71,23 @@ final class PromptPanel: NSObject, PromptSurface, NSWindowDelegate {
         panel.delegate = self
         // What was announced before VoiceOver was on, nobody heard.
         voiceOver.onTurnedOn = { [weak self] in
-            guard let self, let announcement = self.announcement else { return }
-            self.announce(announcement)
+            guard let self, let view = self.view else { return }
+            self.announce(view.content.announcement)
         }
     }
 
+    private var view: PromptView? { panel.contentView as? PromptView }
+
     func show(_ subject: PromptSubject, id: UInt64) {
-        let content = PromptContent(subject, names: names)
-        panel.contentView = PromptView(
-            content,
+        let view = PromptView(
+            PromptContent(subject, names: names),
             onDown: { [weak self] in self?.center?.mouseDown($0, prompt: id, input: $1) },
             onUp: { [weak self] in self?.center?.mouseUp($0, prompt: id, input: $1) }
         )
+        panel.contentView = view
         reposition()
         present(panel)
-        announcement = content.announcement
-        announce(content.announcement)
+        announce(view.content.announcement)
     }
 
     private static func postAnnouncement(_ announcement: String) {
@@ -101,7 +100,6 @@ final class PromptPanel: NSObject, PromptSurface, NSWindowDelegate {
     func windowDidResize(_ notification: Notification) { center?.promptMoved() }
 
     func hide() {
-        announcement = nil
         panel.orderOut(nil)
         panel.contentView = nil
     }

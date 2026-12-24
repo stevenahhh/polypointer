@@ -43,6 +43,7 @@ extension PerceptionError {
         case .leaseLost: .windowGone
         case .notOnScreen: .windowNotVisible
         case .borderEmpty: .notCapturable
+        case .usedUp: .picturesUsedUp
         case .geometryUncertain, .busy, .overloaded, .deadline, .cancelled, .unavailable: .notReadable
         }
     }

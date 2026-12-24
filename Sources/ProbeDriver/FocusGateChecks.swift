@@ -22,7 +22,7 @@ enum FocusGateChecks {
             target.acceptsFirstMouse = found.acceptsFirstMouse
             var missed: [String] = []
             let trial = FocusTrial(
-                stage: target, hands: target, before: target.state(), spot: target.spot,
+                stage: target, hands: target, before: target.state(), spot: target.spot, server: target,
                 miss: mustPass ? { missed += $0.keys } : nil)
             let outcome = await trial.click(FocusVariant(name: shape, shape: found, restore: restore))
             return (outcome, missed, target)
@@ -46,7 +46,7 @@ enum FocusGateChecks {
         }
 
         for (name, shape) in FocusShape.causes.dropFirst() {
-            let own = ["clickState2", "noWindow", "globalPoint", "timestamped", "hidSource", "sessionSource"].contains(name)
+            let own = ["clickState2", "noWindow", "globalPoint", "timestamped", "hidSource", "sessionSource", "command"].contains(name)
             for type in [CGEventType.leftMouseDown, .leftMouseUp] {
                 let differing = zip(traits(type, counterpart(name)), traits(type, shape)).filter { $0 != $1 }.count
                 check("the event of \(name) differs in \(own ? "one trait" : "none")", differing == (own ? 1 : 0))
@@ -65,6 +65,43 @@ enum FocusGateChecks {
               aimed.flatMap { NSEvent(cgEvent: $0) }?.windowNumber == aim.window && aimed?.location == aim.fromTop)
         let nowhere = await click("globalPointKeyAXMain", mustPass: false)
         check("a click without a window is lost even while B is key", nowhere.0.detail["fate"] as? String == "arrivedWithoutWindow")
+
+        for (names, window, point) in [(true, aim.window, aim.fromTop), (false, 0, aim.global)] {
+            let scroll = LiveFocusHands.scroll(aim, namesWindow: names, tag: 4242)
+            let read = scroll.flatMap { NSEvent(cgEvent: $0) }
+            check("a scroll, names its window \(names)", read?.type == .scrollWheel && read?.windowNumber == window
+                && scroll?.location == point && read?.scrollingDeltaY == -3 && scroll?.getIntegerValueField(.eventSourceUserData) == 4242)
+        }
+        let unnamed = SimulatedTarget()
+        let nowhereScroll = await FocusTrial(
+            stage: unnamed, hands: unnamed, before: unnamed.state(), spot: unnamed.spot, server: unnamed, miss: nil).pointer("scrollWheel", namesWindow: false)
+        check("a scroll without a window is no delivery", nowhereScroll.metrics["deliveries"] == 0)
+
+        checkServerOrder(check)
+        let seen = await click { $0.clickRaisesB = true }
+        let lists = seen.0.detail["orders"] as? [String: Any]
+        check("both lists show B in front for a moment, with the time",
+              seen.0.metrics["serverOrderChanged"] == 1 && (seen.0.metrics["serverBInFrontMs"] ?? 0) >= 16
+                  && lists?["against"] as? Int == 0 && (lists?["server"] as? [[String: Any]])?.compactMap { $0["order"] as? String } == ["ABC", "BAC", "ABC"])
+        let deaf = await click {
+            $0.clickRaisesB = true
+            $0.listIsBlind = true
+        }
+        check("a change that only the window server shows is a changed order, and the blind list shows itself",
+              !deaf.0.pass && deaf.0.metrics["orderChanged"] == 1 && deaf.0.detail["ownOrderChanged"] as? Bool == false
+                  && ((deaf.0.detail["orders"] as? [String: Any])?["against"] as? Int ?? 0) > 0)
+
+        let ready = SimulatedTarget().state()
+        check("a trial does not start while the window server still has B in front",
+              FocusGate.preconditions(ready, pid: 1, serverHasAInFront: true)["aFront"] == true
+                  && FocusGate.preconditions(ready, pid: 1, serverHasAInFront: false)["aFront"] == false)
+        let stale = await click {
+            $0.serverStaysBehind = true
+        }
+        check("B in front from the first reading to the last is a changed order", stale.0.metrics["orderChanged"] == 1)
+        let unread = await click { $0.serverIsSilent = true }
+        check("without the list of the window server no click passes",
+              !unread.0.pass && unread.0.metrics["orderChanged"] == nil && unread.0.notMeasured["orderChanged"] != nil)
 
         // What must never count as a success.
         let late = await click { $0.stallMs = 400 }
@@ -107,7 +144,7 @@ enum FocusGateChecks {
         ] as [(String, (SimulatedTarget) -> Void)] {
             let lost = SimulatedTarget()
             change(lost)
-            let outcome = await FocusTrial(stage: lost, hands: lost, before: lost.state(), spot: lost.spot, miss: nil)
+            let outcome = await FocusTrial(stage: lost, hands: lost, before: lost.state(), spot: lost.spot, server: lost, miss: nil)
                 .click(FocusVariant(name: "baseline", shape: plain, restore: .axMain))
             check("a lost click says that it was \(fate)", !outcome.pass && outcome.detail["fate"] as? String == fate)
             check("\(fate): the log says where the press was",
@@ -124,7 +161,7 @@ enum FocusGateChecks {
         check("a recipe whose accessibility calls fail is a failure", !broken.0.pass && broken.missed.contains("restoredToA"))
 
         func trial(_ target: SimulatedTarget) -> FocusTrial {
-            FocusTrial(stage: target, hands: target, before: target.state(), spot: target.spot, miss: nil)
+            FocusTrial(stage: target, hands: target, before: target.state(), spot: target.spot, server: target, miss: nil)
         }
         for type in ["scrollWheel", "mouseMoved"] {
             check("\(type) arrives once", await trial(SimulatedTarget()).pointer(type).pass)
@@ -145,24 +182,12 @@ enum FocusGateChecks {
         let unpressed = await trial(sent).command()
         check("a button that was not pressed says nothing about its command",
               unpressed.metrics["pressed"] == 0 && unpressed.notMeasured["commandsInPressedWindow"] != nil)
-        for activates in [true, false] {
-            let away = SimulatedTarget()
-            away.active = false
-            away.acceptsFirstMouse = true
-            away.clickActivates = activates
-            let outcome = await trial(away).inactive(FocusShape())
-            check("a click to an inactive app, activates \(activates)", outcome.pass == !activates)
-        }
-
         let survey = FocusGate.Options.parse(["--part", "survey"])
         check("a survey fits one batch and runs every case twice",
               survey.map { survey in
                   survey.planned == survey.cases.count && survey.planned <= 50 && survey.recipe == "survey"
                       && survey.cases.allSatisfy { one in survey.cases.filter { $0 == one }.count == 2 }
               } == true)
-        check("a survey ends with both repeats of the inactive trials",
-              survey?.cases.suffix(4).allSatisfy(\.needsInactiveTarget) == true
-                  && survey?.cases.dropLast(4).contains(where: \.needsInactiveTarget) == false)
         let series = FocusGate.Options.parse(["--trials", "1000"])
         check("one run is one batch", series?.planned == 50 && series?.cases.allSatisfy { $0.sub == "recipe" } == true)
         check("one recipe trial in five meets a view that accepts the first click, the first one too",
@@ -176,6 +201,7 @@ enum FocusGateChecks {
         check("the default recipe is allowed", FocusGate.Options.parse([])?.cases.isEmpty == false)
         for bad in [["--recipe", "firstMouse+axMain"], ["--recipe", "keyPrimer+axMain"], ["--recipe", "clickState2+axMain"],
                     ["--recipe", "noWindow+axMain"], ["--recipe", "globalPoint+axMain"], ["--recipe", "globalPointKeyAXMain+axMain"],
+                    ["--recipe", "command+axMain"],
                     ["--recipe", "keyAXMain"], ["--trials", "0"], ["--stall-ms", "200"],
                     ["--part", "cause", "--variants", "nothing"], ["--part", "cause", "--passing", "nothing"], ["--part"]]
         {
@@ -227,13 +253,12 @@ enum FocusGateChecks {
             check("\(name): a variant only where the checker wants one",
                   named ?? ((one.loggedVariant != nil) == (one.sub == support?["sub"] as? String)))
             let target = SimulatedTarget()
-            target.active = !one.needsInactiveTarget
             target.acceptsFirstMouse = one.shape.acceptsFirstMouse
             let state = target.state()
             check("\(name): the preconditions of the checker",
-                  Set(FocusGate.preconditions(one, state, pid: 1).keys) == Set(rule["preconditions"] as? [String] ?? []))
+                  Set(FocusGate.preconditions(state, pid: 1, serverHasAInFront: true).keys) == Set(rule["preconditions"] as? [String] ?? []))
             let outcome = await one.perform(
-                FocusTrial(stage: target, hands: target, before: state, spot: target.spot, miss: nil))
+                FocusTrial(stage: target, hands: target, before: state, spot: target.spot, server: target, miss: nil))
             let metrics = rule["metrics"] as? [String: [String: Any]] ?? [:]
             let needed = Set(metrics.filter { $0.value["bounds"] != nil }.keys)
                 .union((rule["passRequires"] as? [String: Any] ?? [:]).keys)
@@ -258,8 +283,42 @@ enum FocusGateChecks {
         check("a log shows size, scale, rate and which display is main, and nothing else",
               logged.map { $0.map { Set($0.keys) } } == [["width", "height", "scale", "hz", "main"]])
 
+        let calm = ProbeEvent(index: 0, fields: ["active": true, "frontmostPid": 1, "key": "A", "order": ["A", "B", "C"]])
+        func lastLook(_ state: ProbeEvent, _ events: [[String: Any]] = [], inFront: Bool = true) -> Bool {
+            let seen = events.enumerated().map { ProbeEvent(index: $0.offset, fields: $0.element) }
+            return !FocusGate.lastLook(state, seen[...], pid: 1, serverHasAInFront: inFront).values.contains(false)
+        }
+        let lost: [String: Any] = ["ev": "key", "win": "A", "isKey": false], back: [String: Any] = ["ev": "key", "win": "A", "isKey": true]
+        check("a quiet end after the last trial", lastLook(calm))
+        check("a focus lost after the last trial fails, also when it came back", !lastLook(calm, [lost, back]))
+        check("an app that lost the front after the last trial fails", !lastLook(calm, [["ev": "active", "isActive": false]]))
+        check("an order that changed after the last trial fails", !lastLook(calm, inFront: false))
         Run.say("focus-gate self-test: \(count - failed) of \(count) checks passed")
         return failed == 0 ? ExitCode.ok : ExitCode.failure
+    }
+
+    private static func checkServerOrder(_ check: (String, Bool) -> Void) {
+        func order(_ readings: [(Double, [Int])]) -> ServerOrder {
+            readings.reduce(into: ServerOrder()) { $0.add($1.1, from: $1.0, to: $1.0 + 0.001) }
+        }
+        let names = [5: "A", 6: "B", 7: "C"]
+        let raised = order([(1, [9, 5, 6, 7]), (1.01, [9, 5, 6, 7]), (1.02, [9, 6, 5, 7]), (1.03, [9, 6, 5, 7]), (1.04, [9, 5, 6, 7])])
+        let time = raised.msInFront(6, of: 5)
+        check("the changes of the window server", raised.story(names, since: 1).map(\.order) == ["ABC", "BAC", "ABC"])
+        check("how long B was in front, as seen and at most", abs(time.seen - 9) < 0.01 && abs(time.atMost - 31) < 0.01)
+        check("the longest gap between two readings", abs(raised.longestGapMs - 10) < 0.01 && raised.reads == 5)
+        var settled = order([(1, [9, 5, 6]), (1.01, [9, 5, 6])])
+        settled.settle()
+        settled.add([6, 9, 5], from: 1.05, to: 1.051)
+        check("a gap after the click is kept apart", abs(settled.longestGapMs - 10) < 0.01 && abs(settled.lateGapMs - 40) < 0.01)
+        check("a pass has its time", settled.passes(by: [5, 6]).count == 1 && settled.passes(by: [5, 6]).firstAt == 1.051)
+        check("an order inside the target passes nothing", raised.passed(by: [5, 6, 7]) == 0)
+        check("a window of the target that passes another application, only for a moment",
+              order([(1, [9, 5, 6]), (2, [6, 9, 5]), (3, [9, 5, 6])]).passed(by: [5, 6]) == 1)
+        check("two windows that pass count twice", order([(1, [9, 5, 6]), (2, [5, 6, 9])]).passed(by: [5, 6]) == 2)
+        check("another application that comes forward or closes is no pass",
+              order([(1, [9, 5, 6, 8]), (2, [8, 9, 5, 6]), (3, [8, 5, 6])]).passed(by: [5, 6]) == 0)
+        check("B in front from the first reading to the last", order([(1, [6, 5]), (2, [6, 5])]).msInFront(6, of: 5).seen > 990)
     }
 
     private static let aim = FocusSpot(
@@ -284,13 +343,13 @@ enum FocusGateChecks {
     private static func factors(_ a: FocusShape, _ b: FocusShape) -> Int {
         [a.acquire != b.acquire, a.acceptsFirstMouse != b.acceptsFirstMouse, a.clickState != b.clickState,
          a.address != b.address, a.timestamped != b.timestamped, a.source != b.source, a.holdMs != b.holdMs, a.movedFirst != b.movedFirst,
-         a.exposed != b.exposed].filter { $0 }.count
+         a.exposed != b.exposed, a.command != b.command].filter { $0 }.count
     }
 }
 
 /// Three windows as in ProbeTarget. A wait that finds nothing moves the clock on by its timeout.
 @MainActor
-private final class SimulatedTarget: FocusStage, FocusHands {
+final class SimulatedTarget: FocusStage, FocusHands, ServerWatch {
     let spot = FocusSpot(window: 6, global: CGPoint(x: 336, y: 285), local: CGPoint(x: 176, y: 55), fromTop: CGPoint(x: 176, y: 245))
     var acceptsFirstMouse = false
     var stallMs = 0
@@ -312,27 +371,90 @@ private final class SimulatedTarget: FocusStage, FocusHands {
     var commandStaysInB = false
     var pressTakesKey = false
     var clickActivates = false
+    var clickPassesOther = false
+    /// Seconds after the click at which ProbeTarget comes to the front, B passes the other application for a
+    /// moment, or a third application comes to the front.
+    var activatesLate: Double?
+    var passesLate: Double?
+    var losesFrontLate: Double?
+    /// The same, but it gives the front back after 50 ms.
+    var lendsFrontLate: Double?
+    /// Seconds after which a click arrives.
+    var clicksArriveAfter: Double?
+    var listIsBlind = false
+    var serverIsSilent = false
+    /// The window server shows B in front all the time.
+    var serverStaysBehind = false
+    var mainStays = false
+    /// Another application is in front, with a window over B.
+    var isBehindOther = false
     var active = true
     private(set) var key = "A"
-    private(set) var order = ["A", "B", "C"]
+    private(set) var order = ["A", "B", "C"] { didSet { readServer() } }
+    private var main = "A"
+    private var served = ServerOrder()
+    private var isWatched = false
+    private static let numbers = ["A": 5, "B": 6, "C": 7]
     private var selection = [2, 3]
     private var responder = "textView"
     private var log: [ProbeEvent] = []
     private var delayed: [() -> Void] = []
+    private var due: [(at: Double, happens: () -> Void)] = []
+    private var isThirdInFront = false
     private(set) var now = 1000.0
+
+    private var listed: [String] { listIsBlind ? ["A", "B", "C"] : order }
+
+    func start() {
+        served = ServerOrder()
+        isWatched = true
+        readServer()
+    }
+
+    func stop(settle: Double) async -> ServerOrder {
+        readServer()
+        isWatched = false
+        return serverIsSilent ? ServerOrder() : served
+    }
+
+    func look(settle: Double) async -> ServerOrder {
+        pass(settle)
+        readServer()
+        defer { served.settle() }
+        return serverIsSilent ? ServerOrder() : served
+    }
+
+    private func readServer(passing: Bool = false) {
+        guard isWatched else { return }
+        let mine = (serverStaysBehind ? ["B", "A", "C"] : order).compactMap { Self.numbers[$0] }, other = isBehindOther ? [100] : []
+        served.add(passing ? [6] + other + mine.filter { $0 != 6 } : other + mine, from: now, to: now)
+    }
+
+    func mainWindow() async -> String? { main }
 
     var mark: Int { log.count }
     func events(since mark: Int) -> ArraySlice<ProbeEvent> { log[min(mark, log.count)...] }
 
     func waitFor(from: Int, timeout: Double, _ predicate: @escaping (ProbeEvent) -> Bool) async -> ProbeEvent? {
         if let found = events(since: from).first(where: predicate) { return found }
-        now += timeout
+        pass(timeout)
         if timeout >= 1 {  // a delayed click arrives while the trial waits for it
             let due = delayed
             delayed = []
             due.forEach { $0() }
         }
         return events(since: from).first(where: predicate)
+    }
+
+    /// Lets time pass, and whatever is due in it happen.
+    private func pass(_ seconds: Double) {
+        let end = now + seconds
+        while let next = due.min(by: { $0.at < $1.at }), next.at <= end {
+            due.removeAll { $0.at == next.at }
+            now = max(now, next.at)
+            next.happens()
+        }
+        now = end
     }
 
     func request(_ command: [String: Any], timeout: Double) async -> ProbeEvent? {
@@ -346,29 +468,37 @@ private final class SimulatedTarget: FocusStage, FocusHands {
 
     func state() -> ProbeEvent {
         emit("reply", [
-            "active": active, "key": key, "order": order, "selection": ["A": selection], "firstResponder": ["A": responder],
+            "active": active, "frontmostPid": active ? 1 : isThirdInFront ? 3 : Int(getpid()), "key": key, "order": listed, "windowNumbers": Self.numbers, "selection": ["A": selection], "firstResponder": ["A": responder],
         ])
     }
 
     func click(_ shape: FocusShape, at spot: FocusSpot) async -> Bool {
         if dropsClicks { return true }
         let namesWindow = shape.address == .window && !losesWindow
-        if delaysClicks { delayed.append { self.land(namesWindow) } } else { land(namesWindow) }
+        if let clicksArriveAfter {
+            due.append((now + clicksArriveAfter, { [self] in land(namesWindow) }))
+        } else if delaysClicks { delayed.append { self.land(namesWindow) } } else { land(namesWindow) }
         return true
     }
 
-    func scroll(at spot: FocusSpot) -> Bool { point("scrollWheel") }
+    func scroll(at spot: FocusSpot, namesWindow: Bool) -> Bool {
+        if namesWindow { return point("scrollWheel") }
+        mouse("scrollWheel", "none", "app")
+        return true
+    }
     func hover(at spot: FocusSpot) -> Bool { point("mouseMoved") }
 
     func ax(_ step: FocusAX) async -> Int32 {
         if accessibilityFails { return -25204 }
         switch step {
+        case .main("B") where !active: if !mainStays { main = "B" }
         case .main("B"), .focusedWindow("B"): makeKey("B")
-        case .pressCommandButton:
-            emit("command", ["win": commandStaysInB ? "B" : key])
+        case .pressCommandButton, .pressToolbarItem, .pressCheckBox:
+            emit("command", ["win": commandStaysInB ? "B" : active ? key : main])
             if pressTakesKey { makeKey("B") }
         default:
             guard restoreWorks else { break }
+            now += 0.016
             if !restoreKeepsOrder { order = ["A", "B", "C"] }
             if restoreSelects { selection = [0, 0] }
             if restoreMovesResponder {
@@ -397,6 +527,32 @@ private final class SimulatedTarget: FocusStage, FocusHands {
             emit("active", ["isActive": true])
         }
         if clickRaisesB { order = ["B", "A", "C"] }
+        if clickPassesOther {
+            readServer(passing: true)
+            now += 0.016
+            readServer()
+        }
+        if let activatesLate {
+            due.append((now + activatesLate, { [self] in
+                active = true
+                emit("active", ["isActive": true])
+            }))
+        }
+        if let passesLate {
+            due.append((now + passesLate, { [self] in readServer(passing: true) }))
+            due.append((now + passesLate + 0.016, { [self] in readServer() }))
+        }
+        if let lendsFrontLate {
+            due.append((now + lendsFrontLate, { [self] in
+                isThirdInFront = true
+                emit("otherActivation", ["pid": 3])
+            }))
+            due.append((now + lendsFrontLate + 0.05, { [self] in
+                isThirdInFront = false
+                emit("otherActivation", ["pid": Int(getpid())])
+            }))
+        }
+        if let losesFrontLate { due.append((now + losesFrontLate, { [self] in isThirdInFront = true })) }
         if active { makeKey(window) }
         if delivers { mouse("leftMouseDown", window, "canvas") }
         mouse("leftMouseUp", window, "app")
@@ -406,9 +562,9 @@ private final class SimulatedTarget: FocusStage, FocusHands {
 
     private func makeKey(_ window: String) {
         guard key != window else { return }
-        emit("key", ["win": key, "isKey": false, "order": order])
+        emit("key", ["win": key, "isKey": false, "order": listed])
         key = window
-        emit("key", ["win": window, "isKey": true, "order": order])
+        emit("key", ["win": window, "isKey": true, "order": listed])
         now += Double(stallMs) / 1000
     }
 

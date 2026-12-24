@@ -67,6 +67,8 @@ protocol AccessibilityCalls: Sendable {
     /// The attributes and the children with one question. The children are nil for a secure text field, whose
     /// parts would tell the length of its value.
     func attributesAndChildren(of element: AXElement, limit: Int) throws(AXCallFailure) -> (attributes: AXAttributes, children: AXChildren?)
+    /// At most `limit`, also those that the children leave out. Empty for a list that tells no selection.
+    func selectedRows(of list: AXElement, limit: Int) throws(AXCallFailure) -> [AXElement]
     func canPress(_ element: AXElement) throws(AXCallFailure) -> Bool
     func canSet(_ attribute: AXSettable, of element: AXElement) throws(AXCallFailure) -> Bool
     func element(_ link: AXLink, of element: AXElement) throws(AXCallFailure) -> AXElement?
@@ -214,6 +216,12 @@ struct LiveAccessibilityCalls: AccessibilityCalls {
             if !visible.isEmpty { return (visible, false) }
         }
         return (Array(first.prefix(limit)), false)
+    }
+
+    /// A table and an outline name their selected rows, a list and a browser their selected children.
+    func selectedRows(of list: AXElement, limit: Int) throws(AXCallFailure) -> [AXElement] {
+        let rows = try self.list(kAXSelectedRowsAttribute, of: list, limit: limit)
+        return rows.isEmpty ? try self.list(kAXSelectedChildrenAttribute, of: list, limit: limit) : rows
     }
 
     func canPress(_ element: AXElement) throws(AXCallFailure) -> Bool {

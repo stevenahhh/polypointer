@@ -22,12 +22,14 @@ struct FocusShape: Equatable {
     var movedFirst = false
     /// The point is not covered by A.
     var exposed = false
+    /// The Command key held in the event. The application sees it, so this is there for the diagnosis.
+    var command = false
 
     /// One single click that works on any view. A primer clicks twice where the first click is accepted, and
     /// a click state of 2 is a double click for the app. A click without its window is there for the diagnosis.
     /// The other two are properties of the target.
     var canBeRecipe: Bool {
-        acquire != .primer && clickState == 1 && address == .window && !acceptsFirstMouse && !exposed
+        acquire != .primer && clickState == 1 && address == .window && !acceptsFirstMouse && !exposed && !command
     }
 
     /// In the order in which a survey runs them.
@@ -48,11 +50,14 @@ struct FocusShape: Equatable {
         ("globalPoint", FocusShape(address: .globalPoint)),
         ("globalPointFirstMouse", FocusShape(acceptsFirstMouse: true, address: .globalPoint)),
         ("globalPointKeyAXMain", FocusShape(acquire: .axMain, address: .globalPoint)),
+        ("command", FocusShape(command: true)),
+        ("commandFirstMouse", FocusShape(acceptsFirstMouse: true, command: true)),
     ]
 
     /// The variant that differs from this one in one factor; the baseline where nothing is given.
     static let comparedWith = [
         "globalPoint": "noWindow", "globalPointFirstMouse": "globalPoint", "globalPointKeyAXMain": "globalPoint",
+        "commandFirstMouse": "command",
     ]
 }
 
@@ -100,7 +105,7 @@ struct FocusSpot: Equatable {
         return (spot(covered), spot(exposed))
     }
 
-    private static func rect(_ value: Any?) -> CGRect? {
+    static func rect(_ value: Any?) -> CGRect? {
         guard let r = value as? [String: Double], let x = r["x"], let y = r["y"], let w = r["w"], let h = r["h"]
         else { return nil }
         return CGRect(x: x, y: y, width: w, height: h)
@@ -146,7 +151,20 @@ protocol FocusStage: AnyObject {
 
 extension TargetSession: FocusStage {}
 
-enum FocusAX { case main(String), raise(String), focusedWindow(String), pressCommandButton }
+enum FocusAX { case main(String), raise(String), focusedWindow(String), pressCommandButton, pressToolbarItem, pressCheckBox }
+
+/// A control of B without a target of its own.
+enum FocusControl: String {
+    case button, toolbar, checkBox
+
+    var step: FocusAX {
+        switch self {
+        case .button: .pressCommandButton
+        case .toolbar: .pressToolbarItem
+        case .checkBox: .pressCheckBox
+        }
+    }
+}
 
 /// What a trial does. `LiveFocusHands` posts tagged events to ProbeTarget only and calls accessibility.
 @MainActor
@@ -154,7 +172,9 @@ protocol FocusHands: AnyObject {
     /// The clock of the `t` field in the events of ProbeTarget: seconds since the Mac started.
     var now: Double { get }
     func click(_ shape: FocusShape, at spot: FocusSpot) async -> Bool
-    func scroll(at spot: FocusSpot) -> Bool
+    func scroll(at spot: FocusSpot, namesWindow: Bool) -> Bool
+    /// The title of the main window as accessibility tells it, also while the app is not active.
+    func mainWindow() async -> String?
     func hover(at spot: FocusSpot) -> Bool
     /// The AXError code, 0 for success. It never blocks the main thread.
     func ax(_ step: FocusAX) async -> Int32
@@ -268,17 +288,21 @@ struct FocusTrial {
     nonisolated static let leaseMs = 300.0
     /// How long an event or a focus change may take to arrive.
     static let signal = 0.3
+    /// How long the window server is still watched after the last answer of ProbeTarget.
+    static let settle = 0.05
 
     let stage: any FocusStage
     let hands: any FocusHands
     let before: ProbeEvent
     let spot: FocusSpot
+    var server: (any ServerWatch)?
     /// Records a missed bound. Nil in a variant that is not expected to pass.
     let miss: (([String: Double]) -> Void)?
 
     /// Click B, give the focus back to A, and say what happened. A has the focus again when this returns.
     func click(_ variant: FocusVariant) async -> FocusOutcome {
-        let start = stage.mark
+        let start = stage.mark, began = hands.now
+        server?.start()
         var reported: Set<String> = []
         func report(_ name: String, _ value: Double) {
             if reported.insert(name).inserted { miss?([name: value]) }
@@ -334,6 +358,7 @@ struct FocusTrial {
             let end = after.fields["t"] as? Double ?? hands.now
             facts = FocusFacts(stage.events(since: start), before: before, spot: spot, now: end)
         }
+        let orders = await orders(since: start, began: began)
         let fate = FocusFacts(stage.events(since: clicked), before: before, spot: spot, now: hands.now).fate
         let isBack = after?.string("key") == "A" && after?.bool("active") == true && facts.aIsKey
         var metrics: [String: Double] = [
@@ -345,6 +370,18 @@ struct FocusTrial {
             "firstResponderChanged": facts.firstResponderChanged ? 1 : 0,
         ]
         var notMeasured: [String: String] = [:]
+        if let served = orders?.served, served.reads > 1, let a = number(of: "A"), let b = number(of: "B") {
+            // The order may still be that of the trial before, so it is compared with the one A must have.
+            let expected = (before.fields["order"] as? [String])?.joined()
+            let changed = served.story(windowNames, since: began).contains { $0.order != expected }
+            metrics["serverOrderChanged"] = changed ? 1 : 0
+            metrics["serverBInFrontMs"] = served.msInFront(b, of: a).atMost
+            // The application's own list missed changes that the window server showed (2026-12-25).
+            if changed { metrics["orderChanged"] = 1 }
+        } else if !facts.orderChanged {
+            metrics["orderChanged"] = nil
+            notMeasured["orderChanged"] = "the list of the window server was not read"
+        }
         if let after, let was = FocusFacts.ofA("selection", before) as? [Int],
            let new = FocusFacts.ofA("selection", after) as? [Int]
         {
@@ -380,16 +417,19 @@ struct FocusTrial {
             "acquireError": Int(acquireError), "restoreError": Int(restoreError), "posted": posted, "fate": fate.rawValue,
             "presses": facts.pressDetail,
             "arrivedUps": facts.arrivedUps, "misplacedClicks": facts.misplacedClicks, "keyChanges": facts.keyChanges,
+            "orders": orders?.detail ?? [:], "ownOrderChanged": facts.orderChanged,
             "restoredLate": isBack && facts.noKeyMs > Self.leaseMs,
         ])
     }
 
     /// Scroll or hover over B, which must arrive once and leave the key window alone.
-    func pointer(_ type: String) async -> FocusOutcome {
-        let start = stage.mark
-        let posted = type == "scrollWheel" ? hands.scroll(at: spot) : hands.hover(at: spot)
+    func pointer(_ type: String, namesWindow: Bool = true) async -> FocusOutcome {
+        let start = stage.mark, began = hands.now
+        server?.start()
+        let posted = type == "scrollWheel" ? hands.scroll(at: spot, namesWindow: namesWindow) : hands.hover(at: spot)
         _ = await stage.waitFor(from: start, timeout: Self.signal) { Self.isAtCanvas(type, $0) }
         let after = await stage.request(["cmd": "state"], timeout: 3)
+        let orders = await orders(since: start, began: began)
         let events = stage.events(since: start)
         let facts = FocusFacts(events, before: before, spot: spot, now: hands.now)
         let metrics = [
@@ -398,39 +438,27 @@ struct FocusTrial {
         ]
         let arrived = events.filter { $0.string("at") == "app" && $0.string("type") == type && $0.bool("tagged") == true }
         let outcome = judge(metrics, wanted: ["deliveries": 1, "keyChanges": 0],
-                            detail: ["posted": posted, "arrivedIn": arrived.map { $0.string("win") ?? "none" }])
+                            detail: ["posted": posted, "arrivedIn": arrived.map { $0.string("win") ?? "none" },
+                                     "orders": orders?.detail ?? [:]])
         await giveBack(after)
         return outcome
     }
 
-    /// One click on B while another app is active, which must stay active.
-    func inactive(_ shape: FocusShape) async -> FocusOutcome {
-        let start = stage.mark
-        let posted = await hands.click(shape, at: spot)
-        await arrival(of: "leftMouseUp", from: start)
-        let after = await stage.request(["cmd": "state"], timeout: 3)
-        let facts = FocusFacts(stage.events(since: start), before: before, spot: spot, now: hands.now)
-        let isActive = after?.bool("active") != false
-        return judge(
-            ["deliveries": Double(facts.deliveries), "activations": Double(max(facts.activations, isActive ? 1 : 0))],
-            wanted: ["deliveries": 1, "activations": 0],
-            detail: ["posted": posted, "arrivedUps": facts.arrivedUps, "fate": facts.fate.rawValue,
-                     "presses": facts.pressDetail])
-    }
-
     /// Presses, through accessibility, a button of B that has no target of its own.
-    func command() async -> FocusOutcome {
-        let start = stage.mark
-        let error = await hands.ax(.pressCommandButton)
+    func command(_ control: FocusControl = .button) async -> FocusOutcome {
+        let start = stage.mark, began = hands.now
+        server?.start()
+        let error = await hands.ax(control.step)
         _ = await stage.waitFor(from: start, timeout: Self.signal) { $0.kind == "command" }
         let after = await stage.request(["cmd": "state"], timeout: 3)
+        let orders = await orders(since: start, began: began)
         let events = stage.events(since: start)
         let facts = FocusFacts(events, before: before, spot: spot, now: hands.now)
         let receivers = events.filter { $0.kind == "command" }.map { $0.string("win") ?? "none" }
         if error != 0 {
             if facts.keyChanges > 0 { miss?(["keyChanges": Double(facts.keyChanges)]) }
             await giveBack(after)
-            let why = "the accessibility call on the button failed (\(error))"
+            let why = "the accessibility call on the control failed (\(error))"
             return FocusOutcome(
                 pass: false, metrics: ["pressed": 0, "keyChanges": Double(facts.keyChanges)],
                 notMeasured: ["commandsInPressedWindow": why, "commandsInKeyWindow": why], detail: ["receivers": receivers])
@@ -443,9 +471,46 @@ struct FocusTrial {
                 "keyChanges": Double(facts.keyChanges),
             ],
             wanted: ["pressed": 1, "commandsInPressedWindow": 1, "commandsInKeyWindow": 0, "keyChanges": 0],
-            detail: ["receivers": receivers])
+            detail: ["receivers": receivers, "orders": orders?.detail ?? [:]])
         await giveBack(after)
         return outcome
+    }
+
+    var windowNames: [Int: String] {
+        let numbers = before.fields["windowNumbers"] as? [String: Int] ?? [:]
+        return Dictionary(numbers.map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
+    }
+
+    private func number(of window: String) -> Int? { (before.fields["windowNumbers"] as? [String: Int])?[window] }
+
+    /// Ends the watch and puts both lists side by side: that of the window server and the application's own.
+    /// `against` counts the reports of the application that name another order than the window server did
+    /// during the whole time around them, so a list that no longer follows the screen shows itself.
+    /// With `goesOn` the watch is not over yet.
+    func orders(
+        since start: Int, began: Double, settle: Double = settle, goesOn: Bool = false
+    ) async -> (served: ServerOrder, detail: [String: Any])? {
+        guard let served = goesOn ? await server?.look(settle: settle) : await server?.stop(settle: settle) else { return nil }
+        func ms(_ seconds: Double) -> Double { (seconds * 10_000).rounded() / 10 }
+        let names = windowNames, story = served.story(names, since: began)
+        var own: [[String: Any]] = [], reports = 0, against = 0
+        for event in stage.events(since: start) {
+            guard let order = (event.fields["order"] as? [String])?.joined(), let t = event.fields["t"] as? Double else { continue }
+            reports += 1
+            if own.last?["order"] as? String != order { own.append(["ms": ms(t - began), "order": order, "at": event.kind]) }
+            if let around = served.stretches.first(where: { $0.firstEnd <= t && t <= $0.lastStart }),
+               around.windows.compactMap({ names[$0] }).joined() != order { against += 1 }
+        }
+        var detail: [String: Any] = [
+            "server": story.map { ["ms": ($0.ms * 10).rounded() / 10, "order": $0.order] as [String: Any] }, "own": own,
+            "serverChanged": story.count > 1, "reports": reports, "against": against, "reads": served.reads,
+            "longestGapMs": (served.longestGapMs * 10).rounded() / 10, "lateGapMs": (served.lateGapMs * 10).rounded() / 10,
+        ]
+        if let a = number(of: "A"), let b = number(of: "B") {
+            let time = served.msInFront(b, of: a)
+            detail["bInFrontMs"] = [(time.seen * 10).rounded() / 10, (time.atMost * 10).rounded() / 10]
+        }
+        return (served, detail)
     }
 
     /// Whatever a trial did, the next one finds A key and the windows in their order.
@@ -462,7 +527,7 @@ struct FocusTrial {
         return FocusOutcome(pass: metrics == wanted, metrics: metrics, detail: detail)
     }
 
-    private func arrival(of type: String, from: Int, timeout: Double = signal) async {
+    func arrival(of type: String, from: Int, timeout: Double = signal) async {
         _ = await stage.waitFor(from: from, timeout: timeout) {
             $0.kind == "event" && $0.string("at") == "app" && $0.string("type") == type && $0.bool("tagged") == true
         }
@@ -478,7 +543,7 @@ struct FocusTrial {
         event.kind == "key" && event.string("win") == window && event.bool("isKey") == true
     }
 
-    private nonisolated static func isAtCanvas(_ type: String, _ event: ProbeEvent) -> Bool {
+    nonisolated static func isAtCanvas(_ type: String, _ event: ProbeEvent) -> Bool {
         event.kind == "event" && event.string("at") == "canvas" && event.string("win") == "B"
             && event.string("type") == type && event.bool("tagged") == true
     }

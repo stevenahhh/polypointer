@@ -200,6 +200,10 @@ import Testing
         // The sheet of another window, and the leased window itself, block nothing here.
         app.change { state in state.change(FakeApp.humanWindow) { $0.attributes.role = "AXSheet" } }
         #expect(try await harness.observe().blockedBy == nil)
+        // Of two modal windows it is not known which one can be used.
+        app.change { state in state.change(FakeApp.humanWindow) { $0.attributes.role = "AXWindow" } }
+        app.change { $0.modal = [FakeApp.root, FakeApp.humanWindow] }
+        #expect(try await harness.observe().blockedBy == nil)
         app.change { $0.modal = [FakeApp.root] }
         #expect(try await harness.observe().blockedBy == nil)
         // A page can claim to be a sheet, but not directly in the window.

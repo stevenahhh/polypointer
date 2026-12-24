@@ -16,8 +16,8 @@ extension AccessibilityDriver {
     /// element also during the few reads about the person, and a text of its item also during the reads
     /// of the rest of the item. Nil when there is nothing to do.
     ///
-    /// With `mustBeUnchanged` both looks also compare all texts of `TreeOutline.section` with those of the last
-    /// rating, and without a rating nothing begins.
+    /// With `mustBeUnchanged` both looks also compare the texts of the `Section` of the target with those of the
+    /// last rating, and without a rating nothing begins.
     func look(
         _ operation: Operation, on target: Referenced, in window: WindowRef, expect: Condition?, mustBeUnchanged: Bool, after first: LookBefore? = nil
     ) throws -> LookBefore? {
@@ -30,6 +30,7 @@ extension AccessibilityDriver {
             // Before the last read of the element, so that nothing is asked between that and the person.
             var needsCommands = false
             if case .press? = (try? gathered.get())?.act { needsCommands = maySendCommand(target) }
+            if let section = first?.basis.section { try checkSection(section, of: target) }
             // An element that is another one by now is stale, whatever else was wrong with it.
             let content = try check(target, root: root, evidence: (try? gathered.get())?.basis.evidence ?? [], mustBeUnchanged: mustBeUnchanged)
             guard let facts = try gathered.get() else { return nil }
@@ -121,10 +122,9 @@ extension AccessibilityDriver {
     }
 
     private func basis(of target: Referenced, in tree: WindowTree, _ mustBeUnchanged: Bool) throws -> LookBefore.Basis {
-        let (outline, index) = try checkItem(target, in: tree, mustBeUnchanged: mustBeUnchanged)
-        let evidence = outline.evidence(
-            of: index, withTold: target.told != nil, section: mustBeUnchanged ? target.told?.isInWebContent == false : nil)
-        return LookBefore.Basis(evidence: evidence, vicinity: outline.vicinity(of: index))
+        let (outline, index, section) = try checkItem(target, in: tree, mustBeUnchanged: mustBeUnchanged)
+        return LookBefore.Basis(
+            evidence: outline.evidence(of: index, withTold: target.told != nil), vicinity: outline.vicinity(of: index), section: section)
     }
 
     /// What is around an element now, as far as it can prove an action. Something that is gone has no content.
@@ -269,6 +269,8 @@ struct LookBefore: Sendable {
     struct Basis: Sendable {
         let evidence: [Reading]
         let vicinity: Vicinity?
+        /// Whose texts must be the ones of the rating.
+        var section: Section?
     }
 
     let act: Act
@@ -278,6 +280,9 @@ struct LookBefore: Sendable {
     let human: AccessibilityDriver.HumanState
     /// The window has to become the main one of its app before the press.
     let needsMain: Bool
+
+    /// What this look did, and not what it was asked to do: there is a section only when its texts were compared.
+    var texts: TextsLook { basis.section == nil ? .notCompared : .compared }
 }
 
 extension LookBefore.Seen {

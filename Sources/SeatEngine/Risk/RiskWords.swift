@@ -77,12 +77,17 @@ enum RiskWords {
     private static func closingWord(in text: String) -> String? {
         if isClosingSign(text) { return "close" }
         let plain = text.precomposedStringWithCanonicalMapping.lowercased()
-            .replacing(#/\s*(\([a-z]\)|[⌃⌥⇧⌘]+\S|[▾▼])\s*$/#, with: "", maxReplacements: 1)
+            .replacing(howToPress, with: "", maxReplacements: 1)
         let bare = plain.unicodeScalars.drop(while: isMark).reversed().drop(while: isMark).reversed()
         let name = String(String.UnicodeScalarView(bare))
-        let word = name.replacing(#/\s?하기$/#, with: "")
+        let word = name.replacing(koreanEnding, with: "")
         return closing.contains(word) ? word : nil
     }
+
+    // A literal is parsed again each time it is evaluated, so each is evaluated once. `Regex` is not `Sendable`
+    // because it can hold closures. These hold none, and the library publishes the compiled form atomically.
+    private nonisolated(unsafe) static let howToPress = #/\s*(\([a-z]\)|[⌃⌥⇧⌘]+\S|[▾▼])\s*$/#
+    private nonisolated(unsafe) static let koreanEnding = #/\s?하기$/#
 
     private static func isMark(_ scalar: Unicode.Scalar) -> Bool {
         switch scalar.properties.generalCategory {

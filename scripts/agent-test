@@ -503,6 +503,13 @@ def executable_of(pid):
     return subprocess.run(["/bin/ps", "-p", str(pid), "-o", "comm="], capture_output=True, text=True).stdout.strip()
 
 
+def name_run(place, runs):
+    """Tells gui-run where the processes of this run are named, so that its guardian finds them after a crash."""
+    if runs:
+        with open(runs, "a") as f:
+            f.write(place + "\n")
+
+
 class Host:
     """ProbeDriver with the product in it. It ends by itself when this process does, unless its main thread hangs."""
 
@@ -898,6 +905,7 @@ def run(options):
 
     # ProbeDriver accepts only a directory named like those of gui-run, private to this user.
     with tempfile.TemporaryDirectory(prefix="pp-run-", dir=TEMPORARY) as place:
+        name_run(place, os.environ.get("POLY_RUNS_FILE"))
         host = Host(host_command(options.scenario, place), place)
         try:
             order, facts, reports = play(host, place, make_agent, count)

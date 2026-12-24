@@ -586,6 +586,42 @@ def the_hung_host():
     yield "a process that is no probe is left alone", ended_by_force("hangs", t.PROBES) == (True, ["target.pid", "target-2.pid"])
 
 
+def after_a_crash(group_ends):
+    """What the guardian of gui-run leaves of a run whose gui-run is gone and whose host hangs: a host and two ProbeTargets in the
+    directory that the script made, next to a sentinel, and one process that is none of the probes."""
+    with tempfile.TemporaryDirectory(dir="/private/tmp") as directory:
+        probes, run_dir, place = (f"{directory}/{name}" for name in ("probes", "run", "pp-run-agents"))
+        for one in (probes, run_dir, place):
+            os.mkdir(one)
+        os.symlink("/bin/sleep", f"{probes}/probe")
+        started = {}
+        for path, program in {f"{run_dir}/pid": f"{probes}/probe", f"{place}/pid": f"{probes}/probe", f"{place}/target.pid": f"{probes}/probe",
+                              f"{place}/target-2.pid": f"{probes}/probe", f"{place}/target-3.pid": "/bin/sleep"}.items():
+            started[path] = subprocess.Popen([program, "600"])
+            with open(path, "w") as f:
+                f.write(f"{started[path].pid}\n")
+        t.name_run(place, f"{run_dir}/runs")
+        # The script itself: it hears SIGTERM, or it hangs too.
+        script = subprocess.Popen(["/bin/sh", "-c", "sleep 600" if group_ends else "trap '' TERM; while :; do sleep 1; done"],
+                                  start_new_session=True)
+        ended = subprocess.Popen(["/usr/bin/true"])
+        ended.wait()
+        threading.Thread(target=script.wait).start()
+        guardian = subprocess.run(["/usr/bin/python3", "-I", os.path.join(os.path.dirname(os.path.abspath(__file__)), "gui-run"),
+                                   "--guardian", str(ended.pid), str(script.pid), probes, run_dir], capture_output=True, text=True)
+        left = sorted(os.path.basename(path) for path, one in started.items() if one.poll() is None)
+        for one in started.values():
+            one.kill()
+            one.wait()
+        return guardian.returncode, script.poll() is not None, left
+
+
+def the_guardian():
+    for name, group_ends in {"hears it": True, "hangs as well": False}.items():
+        yield f"after a crash of gui-run every process of the run is ended, when the script {name}", (
+            after_a_crash(group_ends) == (0, True, ["target-3.pid"]))
+
+
 def the_host():
     (told, happened, reports), counted = with_a_host("good")
     yield "each agent does its order", [one["said"] for one in reports] == ["Done.", "Done."] and len(told["orders"]) == 2
@@ -929,7 +965,7 @@ def rehearsals():
 
 
 def self_test():
-    groups, results = [the_agent, what_omo_gets, the_isolation, the_versions, the_programs, the_runtime, the_replaced_programs, the_sandbox, the_trial, the_count, rehearsals, the_judge, the_worst_runs, the_host, the_hung_host], {}
+    groups, results = [the_agent, what_omo_gets, the_isolation, the_versions, the_programs, the_runtime, the_replaced_programs, the_sandbox, the_trial, the_count, rehearsals, the_judge, the_worst_runs, the_host, the_hung_host, the_guardian], {}
 
     def run(group):
         results[group] = list(group())

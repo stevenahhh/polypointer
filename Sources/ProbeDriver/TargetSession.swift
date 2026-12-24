@@ -67,7 +67,7 @@ final class TargetSession {
         Run.runDirectory.map { $0 + "/control\(suffix).sock" } ?? NSTemporaryDirectory() + "pp-\(getpid())\(suffix).sock"
     }
 
-    /// `number` tells several of one run apart. gui-run looks only for the first; scripts/agent-test ends them all.
+    /// `number` tells several of one run apart. gui-run and scripts/agent-test end them all, by the files `target*.pid`.
     static func launch(
         tag: UInt64, log: GateLog, number: Int = 1, extraArguments: [String] = [], readyTimeout: Double = 15
     ) async throws -> TargetSession {

@@ -60,8 +60,8 @@ public struct VerifyOnlyGuard: Sendable {
         switch event.kind {
         case .press where !ticket.isHeld: throw .notDispatched(.unsupported)
         // It needs no permission, so it has a way of its own.
-        case .release: throw .notDispatched(.unsupported)
-        case .press, .other: break
+        case .release, .unlisted: throw .notDispatched(.unsupported)
+        case .press, .move, .scroll: break
         }
         guard clock.now < ticket.end, person.isPressing == false else { throw .notDispatched(.humanPresent) }
         // Directly before the event, with nothing between them that can wait.

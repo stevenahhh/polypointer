@@ -504,6 +504,26 @@ import Testing
         #expect(holds.limits == [.seconds(11)])
     }
 
+    @Test func onlyMovementsAndPressesAreOnTheList() async {
+        for event in [{ .scroll }, { .typed(23) }, { .typed(24) }, { .typed(29) }, { .typed(40) }] as [@Sendable () -> CGEvent] {
+            let result = await run(takeover(), { gesture, permit throws(ActionError) in try gesture.post(permit, event()) })
+            #expect(result == .failure(.notDispatched(.unsupported)))
+        }
+        #expect(record.all == [])
+    }
+
+    /// One point further with every button would drag as well.
+    @Test func everyPressStaysAtTheFirstPlace() async {
+        _ = await run(takeover(), { gesture, permit throws(ActionError) in
+            try await gesture.press(.left, permit, .leftDown)
+            try await gesture.press(.button(1), permit, .mouse(.rightMouseDown, at: CGPoint(x: 1, y: 0)))
+            let third = CGEvent.mouse(.otherMouseDown, at: CGPoint(x: 2, y: 0))
+            third.setIntegerValueField(.mouseEventButtonNumber, value: 2)
+            try await gesture.press(.button(2), permit, third)
+        })
+        #expect(record.all.filter { $0.hasPrefix("down") } == ["down button 0", "down button 1"])
+    }
+
     @Test func thereIsOneGestureAtATime() async {
         let takeover = takeover(focus: FakeFocus(refusesASecond: false))
         let inner = Record()

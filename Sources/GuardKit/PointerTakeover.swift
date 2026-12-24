@@ -225,10 +225,9 @@ public final class PointerGesture: Sendable {
         (self.clock, self.releaseLimit) = (clock, releaseLimit)
     }
 
-    /// For an event that holds nothing down, such as a movement. One that presses or lets go is refused, and so is
-    /// one that would drag.
+    /// For a movement. Everything else is refused, and so is a movement that would drag.
     public func post(_ permit: borrowing ActionPermit, _ event: CGEvent) throws(ActionError) {
-        guard event.kind == .other else { throw .notDispatched(.unsupported) }
+        guard event.kind == .move else { throw .notDispatched(.unsupported) }
         try deliver(permit, holding: nil, event)
     }
 
@@ -373,7 +372,7 @@ public final class PointerGesture: Sendable {
         _ permit: borrowing ActionPermit, holding: (input: HeldInput, id: HoldID)?, _ event: CGEvent
     ) throws(ActionError) {
         guard event.isFromPrivateSource else { throw .notDispatched(.unsupported) }
-        if event.movesPointer, let place = state.withLock({ $0.held.last { $0.place != nil }?.place }) {
+        if event.movesPointer, let place = state.withLock({ $0.held.first { $0.place != nil }?.place }) {
             guard Self.isSame(place, event.location) else { throw .notDispatched(.unsupported) }
         }
         let isSeen = state.withLock { $0.watch?.isSeeing ?? false } && !person.isSecureInputOn

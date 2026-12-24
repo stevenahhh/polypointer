@@ -11,22 +11,24 @@ import SystemKit
 ///                                         must refuse every one, and the key window of ProbeTarget never
 ///                                         changes. The text of the actions is a marker; afterwards the
 ///                                         unified log and the temporary files must not contain it
-///   guard --kill-host-during hold --times N   N times (default 100) a child holds the left button down in
-///                                         ProbeTarget and is killed: the watchdog of the installed
-///                                         Polypointer.app must let go within 1 s
+///   guard --kill-host-during hold --times N   N times (default 1) a second ProbeDriver, opened as an app of its
+///                                         own, holds the left button down in ProbeTarget and is killed: the
+///                                         watchdog of the installed Polypointer.app must let go within 1 s.
+///                                         Run it once by itself first; more only after that one passed. The
+///                                         first failure ends it, and this process lets go in every ending
 /// Both need `gui-run --log-dir DIR`. The second one also writes down whether the hardware state shows a button
 /// that a program holds: `personHolds` relies on that it does not.
 enum Guard {
     @MainActor
     static func run(_ arguments: [String]) async -> Int32 {
-        if arguments == [holdArgument] { return await hold() }
+        if arguments.count == 2, arguments[0] == holdArgument { return await hold(arguments[1]) }
         func number(_ flag: String, or standard: Int) -> Int? {
             guard let place = arguments.firstIndex(of: flag) else { return standard }
             return arguments.dropFirst(place + 1).first.flatMap(Int.init).flatMap { (1...10_000).contains($0) ? $0 : nil }
         }
         let isKill = arguments.first == "--kill-host-during" && arguments.dropFirst().first == "hold"
         guard isKill || arguments.isEmpty || arguments.first == "--round-trips",
-              let count = isKill ? number("--times", or: 100) : number("--round-trips", or: 1000)
+              let count = isKill ? number("--times", or: 1) : number("--round-trips", or: 1000)
         else { return ExitCode.usage }
         let missing = Grant.missing
         guard missing.isEmpty else {
@@ -163,53 +165,102 @@ enum Guard {
 
     private struct Order: Codable {
         let x: Double, y: Double
+        let window: Int
+        let owner: pid_t
         let tag: Int64
+
+        /// Otherwise the press would go into a window of the person.
+        @MainActor var isOnTop: Bool {
+            let point = CGPoint(x: x, y: y)
+            return OverlayPoster.frame(of: window, owner: owner)?.contains(point) == true && OverlayPoster.windowOnTop(at: point) == window
+        }
+
+        /// With the hands of the harness, which do not depend on what is tested.
+        func post(_ type: CGEventType) {
+            let event = CGEvent(
+                mouseEventSource: CGEventSource(stateID: .privateState), mouseType: type, mouseCursorPosition: CGPoint(x: x, y: y),
+                mouseButton: .left)
+            event?.setIntegerValueField(.eventSourceUserData, value: tag)
+            event?.post(tap: .cgSessionEventTap)
+        }
     }
 
-    /// What the child says once the button is down.
+    /// What the holder says once the button is down.
     private struct Held: Codable {
         let answerMilliseconds: Double
         let hardwareShowsIt: Bool
     }
 
+    /// Lets go of what a holder pressed, or may have pressed, whichever way this process ends.
+    @MainActor
+    private final class SafetyNet {
+        private var order: Order?
+
+        init() { Run.atExit { [self] in _ = release() } }
+
+        func watch(_ order: Order) { self.order = order }
+        func isDone() { order = nil }
+
+        /// False when there was nothing to let go of.
+        func release() -> Bool {
+            guard let order else { return false }
+            order.post(.leftMouseUp)
+            self.order = nil
+            return true
+        }
+    }
+
     @MainActor
     private static func killed(_ count: Int, tag: UInt64, _ session: TargetSession, _ log: GateLog) async -> Int32 {
-        guard let area = await session.canvas() else {
+        let state = await session.request(["cmd": "state"])
+        guard let area = await session.canvas(), let window = (state?.fields["windowNumbers"] as? [String: Int])?["A"] else {
             Run.say("ProbeTarget has no canvas")
             return ExitCode.failure
         }
         let start = CGEvent(source: nil)?.location
         defer { if let start { OverlayPoster.warp(to: start) } }
-        let order = Order(x: area.midX, y: area.midY, tag: Int64(bitPattern: tag))
+        let order = Order(x: area.midX, y: area.midY, window: window, owner: session.pid, tag: Int64(bitPattern: tag))
+        let net = SafetyNet()
         var passed = 0
-        for _ in 0..<count {
-            let trial = log.start(sub: "kill", preconditions: [:])
-            let mark = session.mark
-            guard let (child, held) = await startChild(order, log) else {
-                trial.fail([:])
-                trial.end(pass: false, metrics: [:], notMeasured: ["release": "the child held nothing; is Polypointer.app installed?"])
+        for number in 0..<count {
+            guard order.isOnTop else {
+                Run.say("the window of ProbeTarget is not on top, so nothing was pressed")
                 break
             }
-            let down = await session.waitFor(from: mark, timeout: 2) { isTagged($0, "leftMouseDown") }
+            // The first one decides whether there are others.
+            let trial = log.start(sub: number == 0 ? "single" : "kill", preconditions: ["targetOnTop": true])
+            let mark = session.mark
+            net.watch(order)
+            let holder = await openHolder(order, log)
+            let down = holder == nil ? nil : await session.waitFor(from: mark, timeout: 2) { isTagged($0, "leftMouseDown") }
             let killedAt = ProcessInfo.processInfo.systemUptime
-            kill(child, SIGKILL)
-            let up = await session.waitFor(from: mark, timeout: 2) { isTagged($0, "leftMouseUp") }
+            if let holder { kill(holder.app.processIdentifier, SIGKILL) }
+            let up = down == nil ? nil : await session.waitFor(from: mark, timeout: 1.5) { isTagged($0, "leftMouseUp") }
             let took = ProcessInfo.processInfo.systemUptime - killedAt
             let staysDown = CGEventSource.buttonState(.combinedSessionState, button: .left)
+            // The watchdog had its time.
+            if up != nil, !staysDown { net.isDone() }
+            let isByDriver = net.release()
             let ups = session.events(since: mark).filter { isTagged($0, "leftMouseUp") }.count
-            let metrics: [String: Double] = [
-                "releaseMs": took * 1000, "ups": Double(ups), "staysDown": staysDown ? 1 : 0,
-                "answerMs": held.answerMilliseconds, "hardwareShowsIt": held.hardwareShowsIt ? 1 : 0,
-            ]
-            let passes = down != nil && up != nil && took <= 1 && ups == 1 && !staysDown && !held.hardwareShowsIt
+            var metrics: [String: Double] = ["ups": Double(ups), "staysDown": staysDown ? 1 : 0, "releasedByDriver": isByDriver ? 1 : 0]
+            var notMeasured: [String: String] = [:]
+            if let holder {
+                metrics["answerMs"] = holder.held.answerMilliseconds
+                metrics["hardwareShowsIt"] = holder.held.hardwareShowsIt ? 1 : 0
+            } else {
+                notMeasured["answerMs"] = "the holder held nothing; is Polypointer.app installed?"
+            }
+            if up == nil { notMeasured["releaseMs"] = "the watchdog did not let go" } else { metrics["releaseMs"] = took * 1000 }
+            let passes = up != nil && took <= 1 && ups == 1 && !isByDriver && holder?.held.hardwareShowsIt == false
             if !passes { trial.fail(metrics) }
-            trial.end(pass: passes, metrics: metrics)
-            if staysDown { post(.leftMouseUp, order) }
+            trial.end(
+                pass: passes, metrics: metrics, notMeasured: notMeasured,
+                detail: ["releasedBy": isByDriver ? "ProbeDriver" : "watchdog"])
             guard passes else { break }
             passed += 1
         }
         log.finish()
-        Run.say("guard: the button was let go after \(passed)/\(count) kills")
+        Run.say("guard: the watchdog let go after \(passed)/\(count) kills")
         return passed == count ? ExitCode.ok : ExitCode.failure
     }
 
@@ -218,47 +269,61 @@ enum Guard {
         event.kind == "event" && event.string("at") == "app" && event.string("type") == type && event.bool("tagged") == true
     }
 
-    /// With the hands of the harness, which do not depend on what is tested.
-    private static func post(_ type: CGEventType, _ order: Order) {
-        let event = CGEvent(
-            mouseEventSource: CGEventSource(stateID: .privateState), mouseType: type,
-            mouseCursorPosition: CGPoint(x: order.x, y: order.y), mouseButton: .left)
-        event?.setIntegerValueField(.eventSourceUserData, value: order.tag)
-        event?.post(tap: .cgSessionEventTap)
+    private struct Holder {
+        let app: NSRunningApplication
+        /// The holder lets go and ends when this closes.
+        let socket: FileHandle
+        let held: Held
     }
 
-    /// The child obeys only a parent that runs this build and made its socket.
+    /// Opened as an app of its own, so that macOS judges it and its watchdog as it judges Polypointer. A child of
+    /// this process would keep the permission of this process after it is killed.
     @MainActor
-    private static func startChild(_ order: Order, _ log: GateLog) async -> (pid: pid_t, held: Held)? {
-        var ends: [Int32] = [0, 0]
-        guard socketpair(AF_UNIX, SOCK_STREAM, 0, &ends) == 0 else { return nil }
-        for end in ends { _ = fcntl(end, F_SETFD, FD_CLOEXEC) }
-        let own = FileHandle(fileDescriptor: ends[0], closeOnDealloc: true)
-        let child = try? OwnChild.start(["guard", holdArgument], input: ends[1], output: ends[1])
-        close(ends[1])
-        guard let child, let data = try? JSONEncoder().encode(order) else { return nil }
-        log.process(child.pid, role: .app)
-        let line: Data? = await withCheckedContinuation { continuation in
+    private static func openHolder(_ order: Order, _ log: GateLog) async -> Holder? {
+        guard let path = Run.runDirectory.map({ $0 + "/hold.sock" }), let data = try? JSONEncoder().encode(order),
+              let listening = try? TargetSession.listen(at: path)
+        else { return nil }
+        defer {
+            close(listening)
+            unlink(path)
+        }
+        guard let app = try? await AppLaunch.open(
+            Bundle.main.bundleURL, as: AppLaunch.probeDriver, arguments: ["guard", holdArgument, path], activates: false)
+        else { return nil }
+        let pid = app.processIdentifier
+        log.process(pid, role: .app)
+        let answer: (socket: FileHandle, line: Data)? = await withCheckedContinuation { continuation in
             DispatchQueue.global().async {
-                guard OwnParent.give(data, over: own.fileDescriptor) else { return continuation.resume(returning: nil) }
-                var limit = timeval(tv_sec: 10, tv_usec: 0)
-                setsockopt(own.fileDescriptor, SOL_SOCKET, SO_RCVTIMEO, &limit, socklen_t(MemoryLayout<timeval>.size))
+                guard isReadable(listening), case let end = accept(listening, nil, nil), end >= 0 else {
+                    return continuation.resume(returning: nil)
+                }
+                let socket = FileHandle(fileDescriptor: end, closeOnDealloc: true)
                 var bytes = [UInt8](repeating: 0, count: 1024)
-                let count = read(own.fileDescriptor, &bytes, bytes.count)
-                continuation.resume(returning: count > 0 ? Data(bytes[..<count]) : nil)
+                guard OwnParent.isOwnProgram(pid, at: end), OwnParent.give(data, over: end), isReadable(end),
+                      case let count = read(end, &bytes, bytes.count), count > 0
+                else { return continuation.resume(returning: nil) }
+                continuation.resume(returning: (socket, Data(bytes[..<count])))
             }
         }
-        guard let held = line.flatMap({ try? JSONDecoder().decode(Held.self, from: $0) }) else {
-            kill(child.pid, SIGKILL)
+        guard let answer, let held = try? JSONDecoder().decode(Held.self, from: answer.line) else {
+            kill(pid, SIGTERM)
             return nil
         }
-        return (child.pid, held)
+        return Holder(app: app, socket: answer.socket, held: held)
     }
 
-    /// The child: holds the left button down until it is killed, or for 5 s.
+    /// Within ten seconds.
+    private static func isReadable(_ descriptor: Int32) -> Bool {
+        var waiting = pollfd(fd: descriptor, events: Int16(POLLIN), revents: 0)
+        return poll(&waiting, 1, 10_000) == 1
+    }
+
+    /// The holder: holds the left button down until it is killed, its driver is gone or 5 s are over. Every
+    /// ending but a kill lets go.
     @MainActor
-    private static func hold() async -> Int32 {
-        guard let (data, _) = try? OwnParent.order(over: STDIN_FILENO), let order = try? JSONDecoder().decode(Order.self, from: data)
+    private static func hold(_ path: String) async -> Int32 {
+        guard let socket = connect(to: path), let data = try? OwnParent.orderFromOtherEnd(of: socket),
+              let order = try? JSONDecoder().decode(Order.self, from: data)
         else { return ExitCode.usage }
         let clock = SystemEngineClock()
         let program = URL(filePath: NSHomeDirectory()).appending(path: "Applications/Polypointer.app/Contents/Helpers/FocusWatchdog")
@@ -269,13 +334,36 @@ enum Guard {
         let button = HeldInput.button(0)
         guard let id = await link.willHold(button, in: .session, for: .seconds(6)) else { return ExitCode.failure }
         let answered = clock.now.sinceOrigin - asked.sinceOrigin
-        post(.leftMouseDown, order)
+        Run.atExit {
+            order.post(.leftMouseUp)
+            link.didRelease(id)
+        }
+        let driver = DispatchSource.makeReadSource(fileDescriptor: socket, queue: .main)
+        driver.setEventHandler { MainActor.assumeIsolated { Run.finish(ExitCode.notRun) } }
+        driver.resume()
+        guard order.isOnTop else { return ExitCode.notRun }
+        order.post(.leftMouseDown)
         try? await clock.sleep(until: clock.now + .milliseconds(50))
         let held = Held(answerMilliseconds: answered / .milliseconds(1), hardwareShowsIt: SystemPersonInput().holds(button))
-        if let line = try? JSONEncoder().encode(held) { FileHandle.standardOutput.write(line) }
+        if let line = try? JSONEncoder().encode(held) { _ = line.withUnsafeBytes { write(socket, $0.baseAddress, $0.count) } }
         try? await clock.sleep(until: clock.now + .seconds(5))
-        post(.leftMouseUp, order)
-        link.didRelease(id)
+        driver.cancel()
         return ExitCode.failure
+    }
+
+    private static func connect(to path: String) -> Int32? {
+        let descriptor = socket(AF_UNIX, SOCK_STREAM, 0)
+        guard descriptor >= 0 else { return nil }
+        var address = sockaddr_un()
+        address.sun_family = sa_family_t(AF_UNIX)
+        let bytes = Array(path.utf8)
+        guard bytes.count < MemoryLayout.size(ofValue: address.sun_path) else { return nil }
+        withUnsafeMutableBytes(of: &address.sun_path) { $0.copyBytes(from: bytes) }
+        let result = withUnsafePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                Darwin.connect(descriptor, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
+            }
+        }
+        return result == 0 ? descriptor : nil
     }
 }

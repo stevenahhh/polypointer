@@ -82,7 +82,14 @@ final class LiveAccessibility: AccessibilitySystem {
     }
 
     func tabBars(of window: AXWindow) throws -> [[AXTab]] {
-        try elements(kAXChildrenAttribute, of: window.element.raw).filter { role(of: $0) == kAXTabGroupRole }.map { bar in
+        let children: [AXUIElement]
+        do {
+            children = try elements(kAXChildrenAttribute, of: window.element.raw)
+        } catch let failure as AXFailure
+            where [AXError.noValue, .attributeUnsupported].map(\.rawValue).contains(failure.code) {
+            return []
+        }
+        return try children.filter { role(of: $0) == kAXTabGroupRole }.map { bar in
             let tabs = try (try? elements(kAXTabsAttribute, of: bar)) ?? elements(kAXChildrenAttribute, of: bar)
             return tabs.filter { role(of: $0) == kAXRadioButtonRole }.map { tab in
                 AXTab(

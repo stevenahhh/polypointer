@@ -123,7 +123,7 @@ public final class WindowCatalog: Sendable {
     /// and a window that is not on screen matches only one that is minimized or whose app is hidden.
     /// For a watched window the answer is `changed` while it is rechecked whether it closed.
     /// `notFound` does not say that the window closed: an unselected tab, of which `isUnselectedTab`
-    /// knows, and a window on another Space give it too. Tabs with one title and frame are
+    /// knows, and a window on another Space give it too. Tabs that may have one title are
     /// ambiguous: which of them is on screen does not tell, because app and window server can disagree
     /// about that right after a switch.
     ///

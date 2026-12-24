@@ -63,6 +63,21 @@ struct WindowTabsTests {
         #expect(try catalog.match(Fixture.a) == .ambiguous)
     }
 
+    /// The person moved the window while A was selected, and then selected B. The window server still
+    /// lists A at the place where the app shows B already, and B where it was before the move.
+    @Test(arguments: ["A", nil] as [String?])
+    func aMovedTabIsNotTakenForAnotherThatMayHaveItsTitle(_ listedTitle: String?) throws {
+        let front = Fixture.shown(2, Fixture.frameB, "A")
+        harness.server.set([
+            Fixture.info(Fixture.a, Fixture.frameB, listedTitle), Fixture.info(Fixture.b, Fixture.frameA, listedTitle, onScreen: false),
+        ])
+        harness.accessibility.setWindows([front], pid: Fixture.editor)
+        harness.accessibility.setFocused(front, pid: Fixture.editor)
+        harness.accessibility.setTabs([Harness.tab("A", false), Harness.tab("A", true)], of: front)
+        #expect(try catalog.match(Fixture.a) == .ambiguous)
+        #expect(try catalog.focus(of: Fixture.editor).focus == nil)
+    }
+
     @Test func aTabBarThatChangesDuringTheQuestionSettlesNothing() async throws {
         harness.showTabs()
         let reads = Atomic(0)

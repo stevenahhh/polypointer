@@ -87,6 +87,12 @@ log.finish()                                      // the run did what it set out
   could not measure anything. In a variant that is expected to pass, report a miss with `trial.fail`.
   If a sleep, a lock or an abort cuts off a trial that ends with `pass: false` where trials may be
   expected to fail, the log cannot tell which it was: the trial is `unclear` and blocks `go`.
+- Run the variants first, before the recipe trials, so that such an interruption costs a batch or two
+  and not the whole series. A trial that is expected to fail yields once (`await Task.yield()`) directly
+  before `end(pass: false)`, which lets an abort that is already under way end the run first, and it
+  gives A the focus back before `end`. Otherwise the next trial is skipped as `lost`, a failure.
+- A timeout of the thing under test, such as a page that never loads, is the failed value
+  (`pageLoaded: 0`), not `notMeasured`. That is only for what the harness could not measure.
 - A trial that crashed, hung or went wrong ends with `pass: false`. Give every wait inside a trial a
   timeout below `maxTrialSeconds`.
 - A run that has to give up returns its exit code without `finish()`.

@@ -29,7 +29,6 @@ struct MenuModel: Equatable {
     let notice: String?
     let stuck: [Row]
     let seats: [Row]
-    let noSeats: String?
     let held: [HeldRow]
     let hasMoreHeld: Bool
 
@@ -47,7 +46,6 @@ struct MenuModel: Equatable {
             let activity = waiting.contains(seat.id) ? Message.activityApproval : seat.activity.message
             return Row(title: names.menuSeat(seat.id), detail: text(.seatDetail, text(activity), place))
         }
-        noSeats = seats.isEmpty ? text(.menuNoSeats) : nil
         held = heldBack.prefix(Self.maxHeldRows).map { item in
             let name = UntrustedText.fit(UntrustedText.clean(item.app.claimedName) ?? text(.appUnknown), width: 140)
             let path = UntrustedText.cleanPath(item.app.path, width: 240, font: .menuFont(ofSize: 0))

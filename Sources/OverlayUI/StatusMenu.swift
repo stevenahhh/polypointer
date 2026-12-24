@@ -92,7 +92,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         }
         addSeparator()
         for row in model.seats { menu.addItem(rowItem(row)) }
-        if let noSeats = model.noSeats { menu.addItem(note(noSeats)) }
+        if model.seats.isEmpty { menu.addItem(note(text(.menuNoSeats))) }
         addSeparator()
         let permissions = NSMenuItem()
         configure(permissions, title: text(.menuPermissions), action: #selector(permissionsPressed))

@@ -1,9 +1,12 @@
 import CoreGraphics
+import CoreMedia
+import CoreVideo
 import Dispatch
 import Foundation
 import ScreenCaptureKit
 import SeatCore
 import struct SeatCore.WindowRef // QuickDraw declares a type of the same name.
+import Synchronization
 import Testing
 @testable import CaptureDriver
 
@@ -17,6 +20,24 @@ private final class Lifetime: Sendable {
     deinit { ended.fire() }
 }
 
+private final class Arrivals: Sendable {
+    private let missing: Mutex<Int>
+    private let complete: Signal
+
+    init(_ count: Int, _ complete: Signal) {
+        missing = Mutex(count)
+        self.complete = complete
+    }
+
+    func arrive() {
+        let left = missing.withLock { missing in
+            missing -= 1
+            return missing
+        }
+        if left == 0 { complete.fire() }
+    }
+}
+
 private struct Rig: Sendable {
     let desk: Desk
     let clock = FakeClock()
@@ -24,7 +45,8 @@ private struct Rig: Sendable {
 
     init(_ desk: Desk = Desk(), ownPID: Int32 = 1) {
         self.desk = desk
-        capture = WindowCapture(screen: desk, lookup: desk, clock: clock, timeout: timeout, ownPID: ownPID)
+        capture = WindowCapture(screen: desk, lookup: desk, clock: clock, timeout: timeout, ownPID: ownPID,
+            encode: { [desk] in desk.encode($0) })
     }
 
     /// `ended` fires once the capture's own work is over, also when the caller got its answer earlier.
@@ -124,6 +146,35 @@ struct ConversionTests {
         rig.desk.set { $0.imageSizeOffset = 1 }
         #expect(try await rig.error() == .geometryUncertain)
     }
+
+    /// As after a resize that is taken back before the next lookup, or when the system does not say.
+    @Test(arguments: [CGSize(width: 1600, height: 1200), CGSize(width: 800, height: 601), nil])
+    func aPictureOfAnotherWindowSizeIsRefused(captured: CGSize?) async throws {
+        let rig = Rig()
+        rig.desk.set { $0.capturedSize = captured }
+        #expect(try await rig.error() == .geometryUncertain)
+        #expect(rig.desk.get { !$0.steps.contains(.encoding) })
+    }
+
+    @Test func aPictureWithAShadowIsRefused() async throws {
+        let rig = Rig()
+        rig.desk.set { $0.margins = (38, 56, 74, 56) }
+        #expect(try await rig.error() == .geometryUncertain)
+    }
+
+    @Test(arguments: 0..<4)
+    func aWindowThatReachesOneBorderIsNotTakenForAShadow(side: Int) async throws {
+        let rig = Rig()
+        let margins = (0..<4).map { $0 == side ? 0.0 : 40.0 }
+        rig.desk.set { $0.margins = (margins[0], margins[1], margins[2], margins[3]) }
+        _ = try await rig.result().get()
+    }
+
+    @Test func aTranslucentWindowIsNotTakenForAShadow() async throws {
+        let rig = Rig()
+        rig.desk.set { $0.opacity = 0.2 }
+        _ = try await rig.result().get()
+    }
 }
 
 struct TargetTests {
@@ -188,6 +239,52 @@ struct PermissionTests {
     }
 }
 
+/// Buffers made here, without a capture.
+struct FrameTests {
+    private func buffer(width: Int, height: Int, screenRect: CGRect?) throws -> CMSampleBuffer {
+        var pixels: CVPixelBuffer?
+        CVPixelBufferCreate(nil, width, height, kCVPixelFormatType_32BGRA, nil, &pixels)
+        let made = try #require(pixels)
+        CVPixelBufferLockBaseAddress(made, [])
+        let base = try #require(CVPixelBufferGetBaseAddress(made))
+        memset(base, 0, CVPixelBufferGetBytesPerRow(made) * height)
+        // The second pixel of the last line: blue 10, green 20, red 200, opaque.
+        let last = CVPixelBufferGetBytesPerRow(made) * (height - 1)
+        for (offset, value) in [UInt8(10), 20, 200, 255].enumerated() {
+            base.storeBytes(of: value, toByteOffset: last + 4 + offset, as: UInt8.self)
+        }
+        CVPixelBufferUnlockBaseAddress(made, [])
+        let sample = try CMSampleBuffer(
+            imageBuffer: made, formatDescription: CMVideoFormatDescription(imageBuffer: made),
+            sampleTiming: CMSampleTimingInfo(duration: .invalid, presentationTimeStamp: .zero, decodeTimeStamp: .invalid))
+        let list = try #require(CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: true) as? [NSMutableDictionary])
+        if let screenRect {
+            list[0][SCStreamFrameInfo.screenRect.rawValue] = screenRect.dictionaryRepresentation
+        }
+        return sample
+    }
+
+    @Test func pictureAndWindowSizeAreRead() throws {
+        let sample = try buffer(width: 37, height: 11, screenRect: CGRect(x: -5, y: 9, width: 18.5, height: 5.5))
+        let frame = try #require(LiveCaptureSystem.frame(from: sample))
+        #expect(frame.image.width == 37 && frame.image.height == 11)
+        #expect(frame.windowSize == CGSize(width: 18.5, height: 5.5))
+        let pixel = try #require(frame.image.cropping(to: CGRect(x: 1, y: 10, width: 1, height: 1)))
+        var rgba = [UInt8](repeating: 0, count: 4)
+        let space = try #require(CGColorSpace(name: CGColorSpace.sRGB))
+        let context = try #require(CGContext(
+            data: &rgba, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+            space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.draw(pixel, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+        #expect(rgba == [200, 20, 10, 255])
+    }
+
+    @Test func aMissingRectangleIsNotReplaced() throws {
+        let frame = try #require(LiveCaptureSystem.frame(from: buffer(width: 8, height: 8, screenRect: nil)))
+        #expect(frame.windowSize == nil)
+    }
+}
+
 struct ChangeDuringCaptureTests {
     enum Change: CaseIterable {
         case closed, processReplaced, leaseEnded, resized, hidden
@@ -215,25 +312,44 @@ struct ChangeDuringCaptureTests {
         }
     }
 
-    /// The third lookup comes after the image was taken and encoded.
-    @Test(arguments: Change.allCases, [Step.listing, .lookup(2), .imaging, .lookup(3)])
+    /// The third lookup comes after the image was taken, the fourth after it was encoded.
+    @Test(arguments: Change.allCases, [Step.listing, .lookup(2), .imaging, .lookup(3), .encoding, .lookup(4)])
     func noImageIsReturned(change: Change, step: Step) async throws {
         let rig = Rig()
         rig.desk.during(step) { [desk = rig.desk] in change.apply(to: desk) }
         #expect(try await rig.error() == change.expected)
-        let expectedCaptures = step == .imaging || step == .lookup(3) ? 1 : 0
+        let expectedCaptures = step == .listing || step == .lookup(2) ? 0 : 1
         #expect(rig.desk.get(\.captured).count == expectedCaptures)
     }
 
     /// The lookup before the question still said that all was well.
-    @Test(arguments: Change.allCases, [2, 3])
+    @Test(arguments: Change.allCases, [2, 3, 4])
     func aLookupThatGrewOldDuringASlowLeaseQuestionIsMadeAgain(change: Change, question: Int) async throws {
         let rig = Rig()
         rig.desk.during(.leaseQuestion(question)) { [desk = rig.desk, clock = rig.clock] in
             change.apply(to: desk)
-            clock.advance(by: WindowCapture.maxAnswerAge + .milliseconds(1))
+            clock.advance(by: .milliseconds(101))
         }
         #expect(try await rig.error() == change.expected)
+    }
+
+    /// Both answers said that all was well; the time is read right after them.
+    @Test(arguments: Change.allCases)
+    func answersThatGrewOldOnTheWayToTheCallerAreAskedForAgain(change: Change) async throws {
+        let rig = Rig()
+        rig.desk.during(.leaseQuestion(4)) { [desk = rig.desk, clock = rig.clock] in
+            clock.duringRead(1) {
+                change.apply(to: desk)
+                clock.advance(by: .milliseconds(101))
+            }
+        }
+        #expect(try await rig.error() == change.expected)
+    }
+
+    @Test func nothingIsDoneAfterWindowAndLeaseWereAskedForLast() async throws {
+        let rig = Rig()
+        _ = try await rig.result().get()
+        #expect(rig.desk.get(\.steps).suffix(3) == [.encoding, .lookup(4), .leaseQuestion(4)])
     }
 
     @Test(arguments: [Change.closed, .leaseEnded, .hidden])
@@ -259,13 +375,13 @@ struct ChangeDuringCaptureTests {
 
     @Test func aFailureWithoutACloseIsUnavailable() async throws {
         let rig = Rig()
-        rig.desk.set { $0.imageError = CocoaError(.fileNoSuchFile) }
+        rig.desk.set { $0.imageError = LiveCaptureSystem.translate(CocoaError(.fileNoSuchFile)) }
         #expect(try await rig.error() == .unavailable)
     }
 }
 
 struct TimingTests {
-    @Test(arguments: [Step.leaseQuestion(1), .listing, .leaseQuestion(2), .imaging, .leaseQuestion(3)])
+    @Test(arguments: [Step.leaseQuestion(1), .listing, .leaseQuestion(2), .imaging, .leaseQuestion(3), .leaseQuestion(4)])
     func aHungStepEndsAtTheDeadlineAndBlocksNoOtherWindow(step: Step) async throws {
         let rig = Rig()
         let (entered, release) = rig.desk.hang(step)
@@ -280,31 +396,47 @@ struct TimingTests {
         #expect(try await within { await hung.value }.error == .deadline)
     }
 
-    /// As many lookups block as Swift's pool has threads. If they ran there, nothing else could, not
-    /// even the limit of `within`, so the way out runs on a queue of its own.
-    @Test func blockedLookupsDoNotHoldBackTheDeadline() async throws {
+    /// In each step, as many calls block as Swift's pool has threads. If they ran there, nothing
+    /// else could, not even the limit of `within`, so the way out runs on a queue of its own.
+    /// Serialized, because Dispatch has a limit of blocked threads too.
+    @Test(.serialized, arguments: ["lookup", "permission", "listing", "filter", "imaging", "encoding"])
+    func blockedCallsDoNotHoldBackTheDeadline(kind: String) async throws {
         let rig = Rig()
-        let numbers = 1...ProcessInfo.processInfo.activeProcessorCount
-        let entered = numbers.map { _ in Signal() }
+        let count = ProcessInfo.processInfo.activeProcessorCount
+        let windows = (1...count).map { WindowRef(pid: Desk.window.pid, windowID: UInt32(100 + $0)) }
+        rig.desk.set { state in
+            for window in windows { state.facts[window] = state.facts[Desk.window] }
+            state.listed = windows
+        }
+        let allEntered = Signal()
         let gate = DispatchSemaphore(value: 0)
         let starved = Signal()
         let wayOut = DispatchWorkItem { [starved] in
             starved.fire()
-            for _ in numbers { gate.signal() }
+            for _ in windows { gate.signal() }
         }
         DispatchQueue(label: "way out").asyncAfter(deadline: .now() + 10, execute: wayOut)
         defer {
             wayOut.cancel()
-            for _ in numbers { gate.signal() }
+            for _ in windows { gate.signal() }
         }
-        for number in numbers {
-            rig.desk.during(.lookup(number)) {
-                entered[number - 1].fire()
+        let steps: [Step] = switch kind {
+        case "lookup": (1...count).map { .lookup($0) }
+        case "permission": (1...count).map { .permission($0) }
+        case "listing": [.listing]
+        case "filter": [.filter]
+        case "imaging": [.imaging]
+        default: [.encoding]
+        }
+        let arrivals = Arrivals(count, allEntered)
+        for step in steps {
+            rig.desk.during(step) {
+                arrivals.arrive()
                 gate.wait()
             }
         }
-        let hung = numbers.map { rig.start(WindowRef(pid: Desk.window.pid, windowID: UInt32(100 + $0))) }
-        for signal in entered { try await within { await signal.wait() } }
+        let hung = windows.map { rig.start($0) }
+        try await within { await allEntered.wait() }
         rig.clock.advance(by: timeout)
         for capture in hung { #expect(try await within { await capture.value }.error == .deadline) }
         #expect(!starved.hasFired)
@@ -316,9 +448,32 @@ struct TimingTests {
         let task = rig.start()
         try await within { await entered.wait() }
         try await rig.clock.waitForSleeper()
-        rig.desk.during(.leaseQuestion(3)) { [clock = rig.clock] in clock.advance(by: timeout, wakingSleepers: false) }
+        rig.desk.during(.leaseQuestion(4)) { [clock = rig.clock] in clock.advance(by: timeout, wakingSleepers: false) }
         release.fire()
         #expect(try await within { await task.value }.error == .deadline)
+    }
+
+    /// The answers are still fresh, so only the deadline speaks against the return.
+    @Test func theDeadlineCanPassOnTheWayToTheCaller() async throws {
+        let rig = Rig()
+        let step = WindowCapture.maxAnswerAge / 2
+        rig.desk.during(.encoding) { [clock = rig.clock] in clock.advance(by: timeout - step, wakingSleepers: false) }
+        rig.desk.during(.leaseQuestion(4)) { [clock = rig.clock] in
+            clock.duringRead(1) { clock.advance(by: step, wakingSleepers: false) }
+        }
+        #expect(try await rig.error() == .deadline)
+    }
+
+    @Test func aListThatArrivesBeforeALateTimerStartsNoCapture() async throws {
+        let rig = Rig()
+        let (entered, release) = rig.desk.hang(.leaseQuestion(1))
+        let task = rig.start()
+        try await within { await entered.wait() }
+        try await rig.clock.waitForSleeper()
+        rig.desk.during(.listing) { [clock = rig.clock] in clock.advance(by: timeout, wakingSleepers: false) }
+        release.fire()
+        #expect(try await within { await task.value }.error == .deadline)
+        #expect(rig.desk.get(\.captured).isEmpty)
     }
 
     @Test func aListThatArrivesLateStartsNoCapture() async throws {
@@ -334,7 +489,7 @@ struct TimingTests {
         #expect(rig.desk.get(\.captured).isEmpty)
     }
 
-    @Test(arguments: [Step.listing, .imaging, .leaseQuestion(3)])
+    @Test(arguments: [Step.listing, .imaging, .leaseQuestion(3), .leaseQuestion(4)])
     func cancellingEndsAHungCaptureAtOnce(step: Step) async throws {
         let rig = Rig()
         let (entered, release) = rig.desk.hang(step)
@@ -343,6 +498,49 @@ struct TimingTests {
         try await within { await entered.wait() }
         hung.cancel()
         #expect(try await within { await hung.value }.error == .cancelled)
+    }
+
+    /// The time is read once by the last check and once more right before the return.
+    @Test func aCancellationAfterTheLastAnswerStillCounts() async throws {
+        let rig = Rig()
+        let (entered, release) = rig.desk.hang(.leaseQuestion(1))
+        let task = rig.start()
+        try await within { await entered.wait() }
+        rig.desk.during(.leaseQuestion(4)) { [clock = rig.clock] in clock.duringRead(2) { task.cancel() } }
+        release.fire()
+        #expect(try await within { await task.value }.error == .cancelled)
+    }
+
+    @Test func workGivenUpOnDuringALeaseQuestionGoesNoFurther() async throws {
+        let rig = Rig()
+        let (entered, release) = rig.desk.hang(.leaseQuestion(2))
+        let ended = Signal()
+        let task = rig.start(ended: ended)
+        try await within { await entered.wait() }
+        task.cancel()
+        #expect(try await within { await task.value }.error == .cancelled)
+        release.fire()
+        try await within { await ended.wait() }
+        #expect(rig.desk.get(\.steps).last == .leaseQuestion(2))
+    }
+
+    @Test(arguments: [1, 2])
+    func workGivenUpOnDuringAPermissionCheckGoesNoFurther(number: Int) async throws {
+        let rig = Rig()
+        let (entered, ended) = (Signal(), Signal())
+        let gate = DispatchSemaphore(value: 0)
+        rig.desk.during(.permission(number)) {
+            entered.fire()
+            gate.wait()
+        }
+        let task = rig.start(ended: ended)
+        try await within { await entered.wait() }
+        task.cancel()
+        let error = try? await within { await task.value }.error
+        gate.signal()
+        #expect(error == .cancelled)
+        try await within { await ended.wait() }
+        #expect(rig.desk.get(\.steps).last == .permission(number))
     }
 
     @Test func twoCapturesOfOneWindowRunAtOnceAndAThirdIsRefused() async throws {
@@ -363,14 +561,16 @@ struct TimingTests {
         _ = try await within { await second.value }.get()
     }
 
-    @Test func capturesGivenUpOnCountUntilTheyReturn() async throws {
+    /// Each capture asks for the lease four times, the last time after everything else.
+    @Test(arguments: [false, true])
+    func capturesGivenUpOnCountUntilTheyReturn(duringLastQuestion: Bool) async throws {
         let rig = Rig()
         let release = Signal()
         defer { release.fire() }
         let ends = (0..<WindowCapture.maxPendingPerWindow).map { _ in Signal() }
-        for ended in ends {
+        for (index, ended) in ends.enumerated() {
             let entered = Signal()
-            rig.desk.during(.imaging) {
+            rig.desk.during(duringLastQuestion ? .leaseQuestion(4 * (index + 1)) : .imaging) {
                 entered.fire()
                 await release.wait()
             }
@@ -403,6 +603,8 @@ struct PrivacyTests {
         #expect(configuration.scalesToFit && !configuration.preservesAspectRatio)
         #expect(configuration.ignoreShadowsSingleWindow && configuration.ignoreGlobalClipSingleWindow)
         #expect(!configuration.includeChildWindows && !configuration.showsCursor)
+        #expect(configuration.captureResolution == .best && !configuration.shouldBeOpaque)
+        #expect(configuration.pixelFormat == kCVPixelFormatType_32BGRA)
     }
 
     @Test func descriptionsDoNotContainThePicture() async throws {

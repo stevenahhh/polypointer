@@ -30,16 +30,28 @@ public enum CaptureError: Error, Hashable, Sendable {
 public final class WindowCapture: Sendable {
     /// Bounds what captures that never return can pile up, for each window on its own.
     static let maxPendingPerWindow = 2
-    /// How old the oldest answer may be when a check ends.
-    static let maxAnswerAge = Duration.milliseconds(250)
+    /// How old the last answers about window and lease may be when an image is returned.
+    static let maxAnswerAge = Duration.milliseconds(100)
 
     private let screen: any CaptureSystem
     private let lookup: any WindowLookup
     private let clock: any EngineClock
     private let timeout: Duration
     private let ownPID: Int32
-    /// Captures whose system calls have not all returned, including those given up on.
-    private let pending = Mutex<[WindowRef: Int]>([:])
+    private let encode: @Sendable (CGImage) -> Data?
+    private let pending = Mutex(Pending())
+
+    /// Captures whose calls have not all returned, including those given up on.
+    private struct Pending {
+        var nextID: UInt64 = 0
+        /// For each capture, how many parts of it still run.
+        var parts: [WindowRef: [UInt64: Int]] = [:]
+    }
+
+    private struct Ticket {
+        let window: WindowRef
+        let id: UInt64
+    }
 
     public convenience init(catalog: WindowCatalog, clock: any EngineClock, timeout: Duration = .seconds(5)) {
         self.init(screen: LiveCaptureSystem(), lookup: LiveWindowLookup(catalog: catalog), clock: clock, timeout: timeout)
@@ -47,38 +59,63 @@ public final class WindowCapture: Sendable {
 
     init(
         screen: any CaptureSystem, lookup: any WindowLookup, clock: any EngineClock, timeout: Duration,
-        ownPID: Int32 = getpid()
+        ownPID: Int32 = getpid(), encode: @escaping @Sendable (CGImage) -> Data? = PNG.encode
     ) {
         self.screen = screen
         self.lookup = lookup
         self.clock = clock
         self.timeout = timeout
         self.ownPID = ownPID
+        self.encode = encode
     }
 
     /// Returns the whole window, or throws within the timeout and returns no image.
     ///
     /// `isLeased` says whether the caller's seat still holds `window`. It is asked before the
-    /// capture, between its steps and after the image is ready. A caller that learns of a lost
-    /// lease earlier cancels its task.
+    /// capture, between its steps and, together with the window, once more after everything else.
+    /// A gap remains that cannot be closed: both answers were true when they were given, up to
+    /// `maxAnswerAge` before the return, and the window or the lease can end right after. A caller
+    /// that learns of a lost lease cancels its task, and drops an image it already got.
     public func capture(
         _ window: WindowRef, isLeased: @escaping @Sendable () async -> Bool
     ) async throws(CaptureError) -> CapturedImage {
         guard window.pid != ownPID else { throw .leaseLost }
-        guard begin(window) else { throw .busy }
+        guard let ticket = begin(window) else { throw .busy }
+        defer { endPart(of: ticket) }
         let deadline = clock.now + timeout
-        // The first answer wins. The system calls cannot be interrupted, so a late one finds no reader.
+        let (image, start) = try await bounded(ticket, until: deadline) { [self] () async throws(CaptureError) in
+            try await run(window, until: deadline, isLeased: isLeased)
+        }
+        while true {
+            let asked = clock.now
+            _ = try await bounded(ticket, until: deadline) { [self] () async throws(CaptureError) in
+                try await check(window, against: start, until: deadline, isLeased: isLeased)
+            }
+            // No wait from here to the return.
+            let now = clock.now
+            guard !Task.isCancelled else { throw .cancelled }
+            guard now < deadline else { throw .deadline }
+            if now <= asked + Self.maxAnswerAge { return image }
+        }
+    }
+
+    /// Waits for `work` until the deadline or a cancellation. The calls in it cannot be
+    /// interrupted, so a late result finds no reader.
+    private func bounded<T: Sendable>(
+        _ ticket: Ticket, until deadline: Moment, _ work: @escaping @Sendable () async throws(CaptureError) -> T
+    ) async throws(CaptureError) -> T {
         let (answers, answer) = AsyncStream.makeStream(
-            of: Result<CapturedImage, CaptureError>.self, bufferingPolicy: .bufferingOldest(1)
+            of: Result<T, CaptureError>.self, bufferingPolicy: .bufferingOldest(1)
         )
-        let work = Task.detached { [self] in
-            let result: Result<CapturedImage, CaptureError>
+        beginPart(of: ticket)
+        let worker = Task.detached { [self] in
+            let result: Result<T, CaptureError>
             do throws(CaptureError) {
-                result = .success(try await run(window, until: deadline, isLeased: isLeased))
+                result = .success(try await work())
             } catch {
                 result = .failure(error)
             }
-            end(window)
+            endPart(of: ticket)
             answer.yield(result)
         }
         let timer = Task.detached { [clock] in
@@ -86,78 +123,93 @@ public final class WindowCapture: Sendable {
             answer.yield(.failure(.deadline))
         }
         defer {
-            work.cancel()
+            worker.cancel()
             timer.cancel()
         }
         var iterator = answers.makeAsyncIterator()
-        guard let first = await iterator.next(), !Task.isCancelled else { throw .cancelled }
+        guard let first = await iterator.next() else { throw .cancelled }
         return try first.get()
     }
 
-    private func begin(_ window: WindowRef) -> Bool {
+    private func begin(_ window: WindowRef) -> Ticket? {
         pending.withLock { pending in
-            guard pending[window, default: 0] < Self.maxPendingPerWindow else { return false }
-            pending[window, default: 0] += 1
-            return true
+            guard pending.parts[window, default: [:]].count < Self.maxPendingPerWindow else { return nil }
+            pending.nextID += 1
+            pending.parts[window, default: [:]][pending.nextID] = 1
+            return Ticket(window: window, id: pending.nextID)
         }
     }
 
-    private func end(_ window: WindowRef) {
+    private func beginPart(of ticket: Ticket) {
+        pending.withLock { $0.parts[ticket.window]?[ticket.id]? += 1 }
+    }
+
+    private func endPart(of ticket: Ticket) {
         pending.withLock { pending in
-            let left = pending[window, default: 0] - 1
-            pending[window] = left > 0 ? left : nil
+            let left = (pending.parts[ticket.window]?[ticket.id] ?? 1) - 1
+            pending.parts[ticket.window]?[ticket.id] = left > 0 ? left : nil
+            if pending.parts[ticket.window]?.isEmpty == true { pending.parts[ticket.window] = nil }
         }
+    }
+
+    private struct Shareable: Sendable {
+        let size: CGSize
+        let filter: any CaptureFilter
+        let contentSize: CGSize
+        let pixelsPerPoint: Double
     }
 
     private func run(
         _ window: WindowRef, until deadline: Moment, isLeased: @escaping @Sendable () async -> Bool
-    ) async throws(CaptureError) -> CapturedImage {
+    ) async throws(CaptureError) -> (CapturedImage, WindowFacts) {
         let start = try await check(window, against: nil, until: deadline, isLeased: isLeased)
 
         try await requirePermission()
-        let listed = await outcome { [screen] in try await screen.windows() }
+        let listed = await answer { [screen] in screen.windows($0) }
         // Checked before the outcome is judged: a window that closed is the reason for what failed.
         _ = try await check(window, against: start, until: deadline, isLeased: isLeased)
-        guard let shared = try listed.get().first(where: { $0.window == window }) else { throw .unavailable }
-        let filter = shared.filter()
-        guard CaptureGeometry.isSame(shared.size, start.size), CaptureGeometry.isSame(filter.contentSize, start.size),
-              let geometry = CaptureGeometry(window: start.size, pixelsPerPoint: filter.pixelsPerPoint)
+        let windows = try listed.get()
+        let found = await offPool { () -> Shareable? in
+            guard let shared = windows.first(where: { $0.window == window }) else { return nil }
+            let filter = shared.filter()
+            return Shareable(
+                size: shared.size, filter: filter, contentSize: filter.contentSize, pixelsPerPoint: filter.pixelsPerPoint)
+        }
+        guard let found else { throw .unavailable }
+        guard CaptureGeometry.isSame(found.size, start.size), CaptureGeometry.isSame(found.contentSize, start.size),
+              let geometry = CaptureGeometry(window: start.size, pixelsPerPoint: found.pixelsPerPoint)
         else { throw .geometryUncertain }
 
         try await requirePermission()
-        let taken = await outcome { try await filter.image(width: geometry.width, height: geometry.height) }
-        var encoded: Data?
-        if case .success(let image) = taken, image.width == geometry.width, image.height == geometry.height {
-            encoded = await offPool { PNG.encode(image) }
-        }
-        // Last, because encoding takes time in which the window can close or change.
+        let taken = await answer { found.filter.frame(width: geometry.width, height: geometry.height, $0) }
         _ = try await check(window, against: start, until: deadline, isLeased: isLeased)
-        let image = try taken.get()
-        guard image.width == geometry.width, image.height == geometry.height else { throw .geometryUncertain }
-        guard let encoded else { throw .unavailable }
-        return CapturedImage(data: encoded, geometry: geometry)
+        let frame = try taken.get()
+        // The lookups cannot see a window that was resized for the picture and is back; the frame can.
+        guard frame.image.width == geometry.width, frame.image.height == geometry.height,
+              let captured = frame.windowSize, CaptureGeometry.isSame(captured, start.size)
+        else { throw .geometryUncertain }
+        let encoded: Result<Data, CaptureError> = await offPool { [encode] in
+            if WindowBorder.isEmpty(in: frame.image) { return .failure(.geometryUncertain) }
+            return encode(frame.image).map { .success($0) } ?? .failure(.unavailable)
+        }
+        return (CapturedImage(data: try encoded.get(), geometry: geometry), start)
     }
 
     /// The one rule for whether a capture may go on, applied before, between and after its steps.
-    /// Both questions take time, in which the answer to the first can become false, so a check that
-    /// took too long is made again.
     private func check(
         _ window: WindowRef, against start: WindowFacts?, until deadline: Moment,
         isLeased: @Sendable () async -> Bool
     ) async throws(CaptureError) -> WindowFacts {
-        while true {
-            let asked = clock.now
-            let found = await offPool { [lookup] in Result { try lookup.facts(of: window) } }
-            let leased = await isLeased()
-            guard !Task.isCancelled else { throw .cancelled }
-            guard clock.now < deadline else { throw .deadline }
-            guard leased else { throw .leaseLost }
-            guard case .success(let answer) = found else { throw .unavailable }
-            guard let facts = answer, start == nil || start?.process == facts.process else { throw .leaseLost }
-            guard facts.isOnScreen else { throw .notOnScreen }
-            if let start, !CaptureGeometry.isSame(start.size, facts.size) { throw .geometryUncertain }
-            if clock.now <= asked + Self.maxAnswerAge { return facts }
-        }
+        let found = await offPool { [lookup] in Result { try lookup.facts(of: window) } }
+        let leased = await isLeased()
+        guard !Task.isCancelled else { throw .cancelled }
+        guard clock.now < deadline else { throw .deadline }
+        guard leased else { throw .leaseLost }
+        guard case .success(let answer) = found else { throw .unavailable }
+        guard let facts = answer, start == nil || start?.process == facts.process else { throw .leaseLost }
+        guard facts.isOnScreen else { throw .notOnScreen }
+        if let start, !CaptureGeometry.isSame(start.size, facts.size) { throw .geometryUncertain }
+        return facts
     }
 
     /// Asked right before every call into ScreenCaptureKit, which may prompt without the grant.
@@ -166,19 +218,16 @@ public final class WindowCapture: Sendable {
         guard !Task.isCancelled else { throw .cancelled }
     }
 
-    private func outcome<T>(_ call: () async throws -> T) async -> Result<T, CaptureError> {
-        do {
-            return .success(try await call())
-        } catch {
-            return .failure(error as? CaptureError ?? .unavailable)
-        }
+    /// Runs work that may block outside Swift's thread pool, which has one thread per core: calls
+    /// that hang there would hold up the timers that bound them. This includes starting a call
+    /// that answers later.
+    private func offPool<T: Sendable>(_ work: @escaping @Sendable () -> T) async -> T {
+        await answer { $0(work()) }
     }
 
-    /// Runs blocking work outside Swift's thread pool: a call that hangs there could hold up the
-    /// timers that bound it.
-    private func offPool<T: Sendable>(_ work: @escaping @Sendable () -> T) async -> T {
+    private func answer<T: Sendable>(_ start: @escaping @Sendable (@escaping @Sendable (T) -> Void) -> Void) async -> T {
         await withCheckedContinuation { continuation in
-            DispatchQueue.global(qos: .userInitiated).async { continuation.resume(returning: work()) }
+            DispatchQueue.global(qos: .userInitiated).async { start { continuation.resume(returning: $0) } }
         }
     }
 }

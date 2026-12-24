@@ -1,19 +1,20 @@
 import CoreGraphics
+import CoreMedia
+import CoreVideo
 import ScreenCaptureKit
 import SeatCore
 import struct SeatCore.WindowRef // QuickDraw declares a type of the same name.
 import SystemKit
 
-/// The part of ScreenCaptureKit a capture needs. A call may never return.
+/// The part of ScreenCaptureKit a capture needs. A call may block, and may never answer.
 protocol CaptureSystem: Sendable {
     /// Never shows a system prompt.
     func isPermitted() -> Bool
-    /// Every window that can be captured. Throws `CaptureError.permissionMissing` when the system refuses.
-    func windows() async throws -> [any ShareableWindow]
+    /// Every window that can be captured. Fails with `permissionMissing` when the system refuses.
+    func windows(_ done: @escaping @Sendable (Result<[any ShareableWindow], CaptureError>) -> Void)
 }
 
-/// Stays inside the task of one capture, like the system object behind it.
-protocol ShareableWindow {
+protocol ShareableWindow: Sendable {
     /// Nil when the system does not name the owner.
     var window: WindowRef? { get }
     /// In points, when the windows were listed.
@@ -22,27 +23,30 @@ protocol ShareableWindow {
 }
 
 /// Limits a capture to one window.
-protocol CaptureFilter {
+protocol CaptureFilter: Sendable {
     var contentSize: CGSize { get }
     var pixelsPerPoint: Double { get }
     /// The whole window stretched to exactly this many pixels.
-    func image(width: Int, height: Int) async throws -> CGImage
+    func frame(width: Int, height: Int, _ done: @escaping @Sendable (Result<CapturedFrame, CaptureError>) -> Void)
+}
+
+struct CapturedFrame: Sendable {
+    let image: CGImage
+    /// In points, when the picture was taken. Nil when the system did not say.
+    let windowSize: CGSize?
 }
 
 struct LiveCaptureSystem: CaptureSystem {
     func isPermitted() -> Bool { Permissions().isGranted(.screenRecording) }
 
-    func windows() async throws -> [any ShareableWindow] {
-        do {
-            // Not only windows on screen, so that a missing window is told apart from a hidden one.
-            return try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false)
-                .windows.map(LiveWindow.init)
-        } catch {
-            throw Self.translate(error)
+    func windows(_ done: @escaping @Sendable (Result<[any ShareableWindow], CaptureError>) -> Void) {
+        // Not only windows on screen, so that a missing window is told apart from a hidden one.
+        SCShareableContent.getExcludingDesktopWindows(true, onScreenWindowsOnly: false) { content, error in
+            done(content.map { .success($0.windows.map(LiveWindow.init)) } ?? .failure(Self.translate(error)))
         }
     }
 
-    static func translate(_ error: any Error) -> CaptureError {
+    static func translate(_ error: (any Error)?) -> CaptureError {
         (error as? SCStreamError)?.code == .userDeclined ? .permissionMissing : .unavailable
     }
 
@@ -59,12 +63,42 @@ struct LiveCaptureSystem: CaptureSystem {
         configuration.ignoreGlobalClipSingleWindow = true
         configuration.includeChildWindows = false
         configuration.showsCursor = false
+        configuration.pixelFormat = kCVPixelFormatType_32BGRA
+        // White behind transparent parts would hide a shadow from `WindowBorder`.
+        configuration.shouldBeOpaque = false
         configuration.colorSpaceName = CGColorSpace.sRGB
         return configuration
     }
+
+    /// Nil when the buffer holds no picture. `screenRect` is documented only as the "onscreen
+    /// location of the captured content". If it is missing or means something else, its size
+    /// differs from the window's and the capture is refused.
+    static func frame(from buffer: CMSampleBuffer) -> CapturedFrame? {
+        guard let pixels = buffer.imageBuffer, let image = image(from: pixels) else { return nil }
+        let attachments = CMSampleBufferGetSampleAttachmentsArray(buffer, createIfNecessary: false)
+        let details = (attachments as? [[SCStreamFrameInfo: Any]])?.first
+        let rect = (details?[.screenRect] as? NSDictionary).flatMap { CGRect(dictionaryRepresentation: $0) }
+        return CapturedFrame(image: image, windowSize: rect?.size)
+    }
+
+    private static func image(from buffer: CVPixelBuffer) -> CGImage? {
+        guard CVPixelBufferGetPixelFormatType(buffer) == kCVPixelFormatType_32BGRA,
+              CVPixelBufferLockBaseAddress(buffer, .readOnly) == kCVReturnSuccess else { return nil }
+        defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
+        guard let base = CVPixelBufferGetBaseAddress(buffer), let space = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
+        let (height, bytesPerRow) = (CVPixelBufferGetHeight(buffer), CVPixelBufferGetBytesPerRow(buffer))
+        // A copy, because the system reuses the buffer.
+        guard let provider = CGDataProvider(data: Data(bytes: base, count: bytesPerRow * height) as CFData) else { return nil }
+        let layout = CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
+        return CGImage(
+            width: CVPixelBufferGetWidth(buffer), height: height, bitsPerComponent: 8, bitsPerPixel: 32,
+            bytesPerRow: bytesPerRow, space: space, bitmapInfo: CGBitmapInfo(rawValue: layout), provider: provider,
+            decode: nil, shouldInterpolate: false, intent: .defaultIntent)
+    }
 }
 
-private struct LiveWindow: ShareableWindow {
+/// `@unchecked` because the system object is only read, by one step of one capture after the other.
+private struct LiveWindow: ShareableWindow, @unchecked Sendable {
     let shared: SCWindow
 
     var window: WindowRef? {
@@ -76,18 +110,17 @@ private struct LiveWindow: ShareableWindow {
     func filter() -> any CaptureFilter { LiveFilter(filter: SCContentFilter(desktopIndependentWindow: shared)) }
 }
 
-private struct LiveFilter: CaptureFilter {
+/// `@unchecked` for the same reason as `LiveWindow`.
+private struct LiveFilter: CaptureFilter, @unchecked Sendable {
     let filter: SCContentFilter
 
     var contentSize: CGSize { filter.contentRect.size }
     var pixelsPerPoint: Double { Double(filter.pointPixelScale) }
 
-    func image(width: Int, height: Int) async throws -> CGImage {
-        do {
-            return try await SCScreenshotManager.captureImage(
-                contentFilter: filter, configuration: LiveCaptureSystem.configuration(width: width, height: height))
-        } catch {
-            throw LiveCaptureSystem.translate(error)
+    func frame(width: Int, height: Int, _ done: @escaping @Sendable (Result<CapturedFrame, CaptureError>) -> Void) {
+        let configuration = LiveCaptureSystem.configuration(width: width, height: height)
+        SCScreenshotManager.captureSampleBuffer(contentFilter: filter, configuration: configuration) { buffer, error in
+            done(buffer.flatMap(LiveCaptureSystem.frame).map { .success($0) } ?? .failure(LiveCaptureSystem.translate(error)))
         }
     }
 }

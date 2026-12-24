@@ -61,12 +61,26 @@ final class FakeClock: EngineClock {
     private struct State {
         var now = Moment(sinceOrigin: .zero)
         var sleepers: [(deadline: Moment, woken: Signal)] = []
+        var readsUntilHook = 0
+        var hook: (@Sendable () -> Void)?
     }
 
     private let state = Mutex(State())
     private let firstSleeper = Signal()
 
-    var now: Moment { state.withLock { $0.now } }
+    var now: Moment {
+        let (now, hook) = state.withLock { state in
+            state.readsUntilHook -= 1
+            return (state.now, state.readsUntilHook == 0 ? state.hook : nil)
+        }
+        hook?()
+        return now
+    }
+
+    /// Runs `hook` once, during the given read of the time from now on, after its answer was taken.
+    func duringRead(_ number: Int, _ hook: @escaping @Sendable () -> Void) {
+        state.withLock { ($0.readsUntilHook, $0.hook) = (number, hook) }
+    }
 
     func waitForSleeper() async throws { try await within { await self.firstSleeper.wait() } }
 
@@ -96,8 +110,8 @@ final class FakeClock: EngineClock {
 /// A point of a capture at which a test can interfere.
 enum Step: Hashable, Sendable {
     /// The call number, from 1.
-    case leaseQuestion(Int), lookup(Int)
-    case listing, imaging
+    case leaseQuestion(Int), lookup(Int), permission(Int)
+    case listing, filter, imaging, encoding
 }
 
 /// The window server, ScreenCaptureKit and the seat's lease, all for `Desk.window`.
@@ -115,9 +129,15 @@ final class Desk: Sendable {
         var listed: [WindowRef?] = [Desk.namesake, Desk.neighbor, Desk.window, nil]
         var sharedSize: CGSize
         var contentSize: CGSize
+        /// The size of the window when its picture was taken.
+        var capturedSize: CGSize?
+        /// The empty part of the picture on each side, in points, as around a shadow.
+        var margins = (top: 0.0, left: 0.0, bottom: 0.0, right: 0.0)
+        var opacity = 1.0
+        var steps: [Step] = []
         var pixelsPerPoint = 2.0
-        var listingError: (any Error)?
-        var imageError: (any Error)?
+        var listingError: CaptureError?
+        var imageError: CaptureError?
         var imageSizeOffset = 0
         var leaseQuestions = 0
         var lookups = 0
@@ -134,7 +154,7 @@ final class Desk: Sendable {
     private let state: Mutex<State>
 
     init(size: CGSize = CGSize(width: 800, height: 600), pixelsPerPoint: Double = 2) {
-        var state = State(sharedSize: size, contentSize: size, pixelsPerPoint: pixelsPerPoint)
+        var state = State(sharedSize: size, contentSize: size, capturedSize: size, pixelsPerPoint: pixelsPerPoint)
         for window in [Self.window, Self.neighbor, Self.namesake] {
             state.facts[window] = WindowFacts(size: size, isOnScreen: true, process: 1)
         }
@@ -144,7 +164,8 @@ final class Desk: Sendable {
     func set(_ change: (inout State) -> Void) { state.withLock { change(&$0) } }
     func get<T: Sendable>(_ read: (State) -> T) -> T { state.withLock { read($0) } }
 
-    /// Runs `hook` during `step`, before the step's answer is taken. A lookup takes only a synchronous one.
+    /// Runs `hook` during `step`, before the step's answer is taken. A synchronous one
+    /// blocks the thread that made the call; not every step takes an asynchronous one.
     func during(_ step: Step, _ hook: @escaping @Sendable () async -> Void) { set { $0.hooks[step] = hook } }
     func during(_ step: Step, _ hook: @escaping @Sendable () -> Void) { set { $0.syncHooks[step] = hook } }
 
@@ -167,9 +188,29 @@ final class Desk: Sendable {
         return get(\.isLeased)
     }
 
-    fileprivate func run(_ step: Step) async {
-        get { $0.syncHooks[step] }?()
+    private func run(_ step: Step) async {
+        runSync(step)
         await get { $0.hooks[step] }?()
+    }
+
+    fileprivate func runSync(_ step: Step) {
+        set { $0.steps.append(step) }
+        get { $0.syncHooks[step] }?()
+    }
+
+    /// Like a call into ScreenCaptureKit: the start can block, the answer comes later.
+    fileprivate func call(_ step: Step, _ answer: @escaping @Sendable () -> Void) {
+        runSync(step)
+        let hook = get { $0.hooks[step] }
+        Task {
+            await hook?()
+            answer()
+        }
+    }
+
+    func encode(_ image: CGImage) -> Data? {
+        runSync(.encoding)
+        return PNG.encode(image)
     }
 
     fileprivate func enterCaptureKit() {
@@ -185,11 +226,14 @@ final class Desk: Sendable {
             data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
             space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
         )!
-        context.setFillColor(red: 0, green: 0, blue: 0, alpha: 1)
-        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
         // Core Graphics counts from the bottom, window points from the top.
         context.translateBy(x: 0, y: CGFloat(height))
         context.scaleBy(x: CGFloat(width) / size.width, y: -CGFloat(height) / size.height)
+        let (margins, opacity) = get { ($0.margins, $0.opacity) }
+        context.setFillColor(red: 0, green: 0, blue: 0, alpha: opacity)
+        context.fill(CGRect(
+            x: margins.left, y: margins.top, width: size.width - margins.left - margins.right,
+            height: size.height - margins.top - margins.bottom))
         context.setFillColor(red: 1, green: 1, blue: 1, alpha: 1)
         context.fill(Self.marker)
         return context.makeImage()!
@@ -202,7 +246,7 @@ extension Desk: WindowLookup {
             state.lookups += 1
             return state.lookups
         }
-        get { $0.syncHooks[.lookup(number)] }?()
+        runSync(.lookup(number))
         if get(\.lookupFails) { throw CaptureError.unavailable }
         return get { $0.facts[window] }
     }
@@ -210,19 +254,22 @@ extension Desk: WindowLookup {
 
 extension Desk: CaptureSystem {
     func isPermitted() -> Bool {
-        state.withLock { state in
+        let number = state.withLock { state in
             state.permissionChecks += 1
             state.isChecked = true
-            return state.isPermitted
+            return state.permissionChecks
         }
+        runSync(.permission(number))
+        return get(\.isPermitted)
     }
 
-    func windows() async throws -> [any ShareableWindow] {
+    func windows(_ done: @escaping @Sendable (Result<[any ShareableWindow], CaptureError>) -> Void) {
         enterCaptureKit()
         set { $0.listings += 1 }
-        await run(.listing)
-        if let error = get(\.listingError) { throw error }
-        return get(\.listed).map { FakeWindow(desk: self, window: $0) }
+        call(.listing) { [self] in
+            if let error = get(\.listingError) { return done(.failure(error)) }
+            done(.success(get(\.listed).map { FakeWindow(desk: self, window: $0) }))
+        }
     }
 }
 
@@ -234,15 +281,20 @@ private struct FakeWindow: ShareableWindow, CaptureFilter {
     var contentSize: CGSize { desk.get(\.contentSize) }
     var pixelsPerPoint: Double { desk.get(\.pixelsPerPoint) }
 
-    func filter() -> any CaptureFilter { self }
+    func filter() -> any CaptureFilter {
+        desk.runSync(.filter)
+        return self
+    }
 
-    func image(width: Int, height: Int) async throws -> CGImage {
+    func frame(width: Int, height: Int, _ done: @escaping @Sendable (Result<CapturedFrame, CaptureError>) -> Void) {
         desk.enterCaptureKit()
         desk.set { $0.captured.append(window) }
-        await desk.run(.imaging)
-        if let error = desk.get(\.imageError) { throw error }
-        let offset = desk.get(\.imageSizeOffset)
-        return desk.draw(width: width + offset, height: height, of: desk.get(\.contentSize))
+        desk.call(.imaging) { [desk] in
+            if let error = desk.get(\.imageError) { return done(.failure(error)) }
+            let offset = desk.get(\.imageSizeOffset)
+            let image = desk.draw(width: width + offset, height: height, of: desk.get(\.contentSize))
+            done(.success(CapturedFrame(image: image, windowSize: desk.get(\.capturedSize))))
+        }
     }
 }
 

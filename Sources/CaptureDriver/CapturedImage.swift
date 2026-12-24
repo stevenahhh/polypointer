@@ -82,6 +82,39 @@ struct CaptureGeometry: Equatable {
     }
 }
 
+/// The asked size says nothing about a shadow, because the system stretches whatever it draws to it.
+/// But a shadow fades out on all four sides, so nothing solid touches the border of such a picture.
+enum WindowBorder {
+    /// Of 255. A translucent window lies above it.
+    private static let faint: UInt8 = 25
+
+    /// True when all four outermost lines are nearly transparent: a shadow, or a window that draws
+    /// nothing up to its frame, which looks the same. Also true when it cannot be told.
+    static func isEmpty(in image: CGImage) -> Bool {
+        let (width, height) = (image.width, image.height)
+        return [
+            CGRect(x: 0, y: 0, width: width, height: 1), CGRect(x: 0, y: height - 1, width: width, height: 1),
+            CGRect(x: 0, y: 0, width: 1, height: height), CGRect(x: width - 1, y: 0, width: 1, height: height),
+        ].allSatisfy { line in
+            guard let part = image.cropping(to: line), let strongest = strongestAlpha(in: part) else { return true }
+            return strongest <= faint
+        }
+    }
+
+    private static func strongestAlpha(in image: CGImage) -> UInt8? {
+        var pixels = [UInt8](repeating: 0, count: image.width * image.height * 4)
+        let isDrawn = pixels.withUnsafeMutableBytes { buffer in
+            guard let space = CGColorSpace(name: CGColorSpace.sRGB), let context = CGContext(
+                data: buffer.baseAddress, width: image.width, height: image.height, bitsPerComponent: 8,
+                bytesPerRow: image.width * 4, space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            ) else { return false }
+            context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+            return true
+        }
+        return isDrawn ? stride(from: 3, to: pixels.count, by: 4).map { pixels[$0] }.max() : nil
+    }
+}
+
 enum PNG {
     static func encode(_ image: CGImage) -> Data? {
         let data = NSMutableData()

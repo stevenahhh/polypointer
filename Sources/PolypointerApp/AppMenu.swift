@@ -42,7 +42,7 @@ final class AppMenu {
         submenu.autoenablesItems = false
         for gate in Gate.allCases { submenu.addItem(row(text.feature(gate, features.whyOff(gate)))) }
         list.submenu = submenu
-        let quitItem = NSMenuItem(title: text.quit, action: #selector(quitPressed), keyEquivalent: "")
+        let quitItem = NSMenuItem(title: text.quit, action: #selector(quitPressed), keyEquivalent: "q")
         quitItem.target = self
         return [browserItem(), list, .separator(), quitItem]
     }

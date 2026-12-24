@@ -127,7 +127,7 @@ public final class WindowCatalog: Sendable {
     /// `changed` too when the window is on screen and no window of the app fits, as while it opens; for a
     /// window that its app never names this does not end.
     /// `notFound` does not say that the window closed: an unselected tab, of which `isUnselectedTab`
-    /// knows, and a window on another Space give it too. Tabs with one title and frame are
+    /// knows, and a window on another Space give it too. Tabs that may have one title are
     /// ambiguous: which of them is on screen does not tell, because app and window server can disagree
     /// about that right after a switch.
     ///

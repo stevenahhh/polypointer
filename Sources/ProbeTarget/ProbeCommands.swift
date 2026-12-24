@@ -121,7 +121,7 @@ extension ProbeApp {
             return ["ok": window.frame == frames.1 && other.window.frame == frames.0]
         case "markers":
             target.showPlate(markers: command["on"] as? Bool ?? true, color: target.plate?.color)
-            return place(of: window).merging(["markers": target.markers()]) { $1 }
+            return place(of: window).merging(["markers": target.markers(), "background": Plate.background]) { $1 }
         case "fill":
             let color = command["color"] as? String
             if let color, Plate.parse(color) == nil { return ["error": "color is RRGGBB"] }
@@ -324,6 +324,8 @@ extension ProbeApp {
 /// Plain content of one color, with five markers when asked. It has no constraints, so its window
 /// takes every size.
 final class Plate: NSView {
+    /// Neither another window nor the desktop has it by chance, as a grey could.
+    static let background = "4F9F9F"
     static let markerColors = ["FF0000", "00FF00", "0000FF", "FFFF00", "FF00FF"]
     private static let markerSide: CGFloat = 24
 
@@ -345,7 +347,7 @@ final class Plate: NSView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        (color.flatMap(Self.parse) ?? NSColor(srgbRed: 0.75, green: 0.75, blue: 0.75, alpha: 1)).setFill()
+        Self.parse(color ?? Self.background)?.setFill()
         bounds.fill()
         guard hasMarkers else { return }
         for (rect, color) in zip(markerRects, Self.markerColors) {

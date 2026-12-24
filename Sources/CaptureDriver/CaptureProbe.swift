@@ -11,7 +11,7 @@ import SystemKit
 @_spi(CaptureProbe) public struct CaptureMeasurement: Sendable {
     /// Which check refused the picture.
     public enum Refusal: String, Sendable {
-        case lookup, listing, filter, conversion, pictureSize, screenRect, border
+        case lookup, notification, listing, filter, conversion, pictureSize, screenRect, border
     }
 
     /// What ScreenCaptureKit attached to the picture.
@@ -54,6 +54,8 @@ import SystemKit
     /// How long before the return the last answers were asked for.
     public fileprivate(set) var answerAge: Duration?
     fileprivate var sizeChanged = false
+    fileprivate var firstResizes: Int?
+    fileprivate var wasReported = false
 }
 
 /// Runs the product's own capture with every check on, and reports what it saw. For the screen cases in
@@ -195,6 +197,7 @@ private extension CaptureMeasurement {
         guard error == .geometryUncertain, let windowSize else { return nil }
         func differs(_ size: CGSize?) -> Bool { size.map { !CaptureGeometry.isSame($0, windowSize) } ?? false }
         if sizeChanged { return .lookup }
+        if wasReported { return .notification }
         if differs(listedSize) { return .listing }
         if differs(contentSize) { return .filter }
         guard let askedPixels else { return .conversion }
@@ -213,8 +216,10 @@ private struct MeasuredLookup: WindowLookup {
         let began = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW)
         let facts = try base.facts(of: window)
         let ended = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW)
-        if let size = facts?.size {
+        if let size = facts?.size, let resizes = facts?.resizes {
             record.update { measurement in
+                if measurement.firstResizes ?? resizes != resizes { measurement.wasReported = true }
+                measurement.firstResizes = measurement.firstResizes ?? resizes
                 if measurement.pictureStart == nil {
                     measurement.lookupBeforePicture = began
                 } else if measurement.lookupAfterPicture == nil {

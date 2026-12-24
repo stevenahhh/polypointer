@@ -83,9 +83,11 @@ public final class PointerTakeover: Sendable {
         defer { current.withLock { $0 = nil } }
 
         // Watched first and looked at second, so nothing falls between the two.
-        guard let watch = monitor.watch({ gesture.saw($0) }) else { throw .notDispatched(.permissionMissing) }
+        guard let watch = monitor.watch({ gesture.cut($0 == .input ? .person : .unseen) }) else { throw .notDispatched(.permissionMissing) }
         defer { watch.stop() }
         gesture.watch(with: watch)
+        let holdWatch = holds.whenLost { gesture.cut(.unguarded) }
+        defer { holdWatch.stop() }
         guard await isComposing() == false, person.isPressing == false, !gesture.isOver else {
             _ = gesture.end(.finished)
             throw .notDispatched(.humanPresent)
@@ -100,9 +102,13 @@ public final class PointerTakeover: Sendable {
 
         switch ending.cause {
         case .released: throw .stopped
-        case .person, .unseen:
-            guard ending.posted > 0 else { throw .notDispatched(.humanPresent) }
-            let why = ending.cause == .person ? "the person used the mouse or the keyboard" : "input of the person could not be seen"
+        case .person, .unseen, .unguarded:
+            guard ending.posted > 0 else { throw .notDispatched(ending.cause == .unguarded ? .unsupported : .humanPresent) }
+            let why = switch ending.cause {
+            case .person: "the person used the mouse or the keyboard"
+            case .unseen: "input of the person could not be seen"
+            default: "nobody would have let go after a crash"
+            }
             throw .dispatchedUnverified(Observation("stopped, because \(why)"))
         case .finished:
             var left: Set<Disturbance> = ending.focusStayed ? [] : [.keyWindow]
@@ -138,7 +144,7 @@ public final class PointerTakeover: Sendable {
 
 /// One running takeover. Every event goes through `post`, `press` or `letGo`.
 public final class PointerGesture: Sendable {
-    enum Cause: UInt8, Sendable { case finished, person, unseen, released }
+    enum Cause: UInt8, Sendable { case finished, person, unseen, unguarded, released }
 
     struct Ending: Sendable {
         let cause: Cause
@@ -221,8 +227,7 @@ public final class PointerGesture: Sendable {
     private var cutCause: Cause { Cause(rawValue: cut.load(ordering: .acquiring)) ?? .unseen }
 
     /// Called by the event tap, so it leaves the rest to another thread.
-    func saw(_ signal: PersonSignal) {
-        let cause = signal == .input ? Cause.person : .unseen
+    func cut(_ cause: Cause) {
         let (isFirst, _) = cut.compareExchange(expected: Cause.finished.rawValue, desired: cause.rawValue, ordering: .acquiringAndReleasing)
         if isFirst { queue.async { [self] in _ = end(cause) } }
     }
@@ -235,8 +240,10 @@ public final class PointerGesture: Sendable {
             // Here and not when the gesture notices, because from now on the person moves the focus.
             let focusStayed = state.focus?.endTakeover() ?? true
             // A signal of the person can be on its way to this lock.
+            var cause = cause == .finished ? cutCause : cause
+            if cause == .finished, !holds.isAvailable { cause = .unguarded }
             let ending = Ending(
-                cause: cause == .finished ? cutCause : cause, posted: state.posted, focusStayed: focusStayed,
+                cause: cause, posted: state.posted, focusStayed: focusStayed,
                 cursorReturned: state.posted == 0 || hands.returnCursor(to: start)
             )
             state.ending = ending
@@ -251,7 +258,8 @@ public final class PointerGesture: Sendable {
         _ permit: borrowing ActionPermit, holding: (input: HeldInput, id: HoldID)?, _ event: () -> Void
     ) throws(ActionError) {
         let isSeen = state.withLock { $0.watch?.isSeeing ?? false } && !person.isSecureInputOn
-        if !isSeen { saw(.lost) }
+        if !isSeen { cut(.unseen) }
+        if !holds.isAvailable { cut(.unguarded) }
         guard !isOver else { throw .stopped }
         // Without the lock, because the engine asks the backend from inside this call.
         try permit.authorize()

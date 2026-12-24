@@ -8,12 +8,16 @@ import Synchronization
 public final class WatchdogLink: HoldReporting {
     /// The answer of a watchdog that runs takes far less.
     public static let answerTimeout = Duration.milliseconds(50)
+    static let checkInterval = Duration.milliseconds(100)
+    static let checkTimeout = Duration.milliseconds(250)
 
     private struct State {
         var isReady = false
         var hasEnded = false
         var lastNumber: UInt64 = 0
         var waiting: [UInt64: CheckedContinuation<Bool, Never>] = [:]
+        var watchers: [UInt64: @Sendable () -> Void] = [:]
+        var isChecking = false
     }
 
     private let output: Int32
@@ -68,7 +72,7 @@ public final class WatchdogLink: HoldReporting {
                 }
             }
             close(input)
-            self?.ended()
+            self?.lose()
         }
         thread.name = "WatchdogLink"
         thread.start()
@@ -80,31 +84,68 @@ public final class WatchdogLink: HoldReporting {
 
     public func willHold(_ input: HeldInput, in sink: InputSink, for limit: Duration) async -> HoldID? {
         guard isAvailable else { return nil }
-        let id = HoldID(number: state.withLock { state in
+        let (number, isKnown) = await ask(within: Self.answerTimeout) { [tag] in
+            .hold(HoldID(number: $0), input, sink, limit: min(limit, HoldMessage.longestHold), tag: tag)
+        }
+        if isKnown { return HoldID(number: number) }
+        // It may know by now, and nothing is pressed.
+        didRelease(HoldID(number: number))
+        return nil
+    }
+
+    public func whenLost(_ lost: @escaping @Sendable () -> Void) -> any HoldWatch {
+        let (number, isFirst) = state.withLock { state -> (UInt64?, Bool) in
+            guard !state.hasEnded else { return (nil, false) }
+            state.lastNumber += 1
+            state.watchers[state.lastNumber] = lost
+            defer { state.isChecking = true }
+            return (state.lastNumber, !state.isChecking)
+        }
+        if number == nil { lost() }
+        if isFirst { Task { await check() } }
+        return Watch { [weak self] in _ = self?.state.withLock { state in number.map { state.watchers[$0] = nil } } }
+    }
+
+    private struct Watch: HoldWatch {
+        let end: @Sendable () -> Void
+        func stop() { end() }
+    }
+
+    /// Only while somebody watches, which is during a gesture. The end of a watchdog is seen without this; one
+    /// that hangs is not.
+    private func check() async {
+        while state.withLock({ state in
+            state.isChecking = !state.watchers.isEmpty
+            return state.isChecking
+        }) {
+            guard await ask(within: Self.checkTimeout, { .check($0) }).isKnown else { return lose() }
+            try? await clock.sleep(until: clock.now + Self.checkInterval)
+        }
+    }
+
+    private func ask(within limit: Duration, _ message: (UInt64) -> HoldMessage) async -> (number: UInt64, isKnown: Bool) {
+        let number = state.withLock { state in
             state.lastNumber += 1
             return state.lastNumber
-        })
-        let message = HoldMessage.hold(id, input, sink, limit: min(limit, HoldMessage.longestHold), tag: tag)
-        let end = clock.now + Self.answerTimeout
+        }
+        let message = message(number)
+        let end = clock.now + limit
         let timer = Task { [clock, weak self] in
             guard (try? await clock.sleep(until: end)) != nil else { return }
-            self?.settle(id.number, isKnown: false)
+            self?.settle(number, isKnown: false)
         }
+        defer { timer.cancel() }
         let isKnown = await withCheckedContinuation { continuation in
             let isWaiting = state.withLock { state in
                 guard !state.hasEnded else { return false }
-                state.waiting[id.number] = continuation
+                state.waiting[number] = continuation
                 return true
             }
             if !isWaiting { return continuation.resume(returning: false) }
             // The time can be over before it waits, on a Mac that is very busy.
-            if clock.now >= end || !send(message) { settle(id.number, isKnown: false) }
+            if clock.now >= end || !send(message) { settle(number, isKnown: false) }
         }
-        timer.cancel()
-        if isKnown { return id }
-        // It may know by now, and nothing is pressed.
-        didRelease(id)
-        return nil
+        return (number, isKnown)
     }
 
     public func didRelease(_ hold: HoldID) { _ = send(.released(hold)) }
@@ -124,12 +165,14 @@ public final class WatchdogLink: HoldReporting {
         state.withLock { $0.waiting.removeValue(forKey: number) }?.resume(returning: isKnown)
     }
 
-    private func ended() {
-        let waiting = state.withLock { state in
+    /// It ended or it hangs. It is not asked again, even if it goes on.
+    private func lose() {
+        let (waiting, watchers) = state.withLock { state in
             state.hasEnded = true
-            defer { state.waiting = [:] }
-            return state.waiting.values.map { $0 }
+            defer { (state.waiting, state.watchers) = ([:], [:]) }
+            return (Array(state.waiting.values), Array(state.watchers.values))
         }
         for continuation in waiting { continuation.resume(returning: false) }
+        for lost in watchers { lost() }
     }
 }

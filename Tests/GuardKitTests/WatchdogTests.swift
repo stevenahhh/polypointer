@@ -27,7 +27,7 @@ private func nextMessage(_ descriptor: Int32) -> HoldMessage? {
 @Suite struct HoldMessageTests {
     @Test(arguments: [
         hold(1), hold(.max, .button(31), inProcess), hold(3, .key(code: 0xFFFF, flags: .max), inProcess, limit: .milliseconds(1)),
-        .hold(HoldID(number: 4), .shift, .session, limit: .seconds(60), tag: -1), .released(HoldID(number: 9)),
+        .hold(HoldID(number: 4), .shift, .session, limit: .seconds(60), tag: -1), .released(HoldID(number: 9)), .check(10),
     ])
     func messageArrivesAsItWasSent(_ message: HoldMessage) {
         #expect(message.bytes.count == HoldMessage.size)
@@ -198,6 +198,44 @@ private func nextMessage(_ descriptor: Int32) -> HoldMessage? {
         #expect(await answer == nil)
         #expect(!link.isAvailable)
         #expect(await link.willHold(.left, in: .session, for: .seconds(5)) == nil)
+    }
+
+    @Test func whoeverWatchesHearsThatTheWatchdogEnded() async throws {
+        let messages = Pipe(), answers = Pipe(), lost = Signal(), late = Signal()
+        let link = WatchdogLink(
+            output: dup(messages.fileHandleForWriting.fileDescriptor), input: dup(answers.fileHandleForReading.fileDescriptor),
+            tag: 42, clock: clock
+        )
+        let watch = link.whenLost { lost.fire() }
+        try answers.fileHandleForWriting.close()
+        await lost.wait()
+        #expect(!link.isAvailable)
+        _ = link.whenLost { late.fire() }
+        await late.wait()
+        watch.stop()
+    }
+
+    @Test func aWatchdogThatHangsIsLost() async throws {
+        let messages = Pipe(), answers = Pipe(), lost = Signal()
+        let link = WatchdogLink(
+            output: dup(messages.fileHandleForWriting.fileDescriptor), input: dup(answers.fileHandleForReading.fileDescriptor),
+            tag: 42, clock: clock
+        )
+        try answers.fileHandleForWriting.write(contentsOf: HoldAnswer.ready.bytes)
+        try await link.becomesReady()
+        let watch = link.whenLost { lost.fire() }
+        let reading = messages.fileHandleForReading.fileDescriptor
+        // It answers once, so it is asked again, and then no more.
+        #expect(nextMessage(reading) == .check(2))
+        try answers.fileHandleForWriting.write(contentsOf: HoldAnswer(number: 2, isKnown: true).bytes)
+        await clock.isAwaited(at: clock.now + WatchdogLink.checkInterval)
+        #expect(link.isAvailable)
+        clock.advance(by: WatchdogLink.checkInterval)
+        #expect(nextMessage(reading) == .check(3))
+        clock.advance(by: WatchdogLink.checkTimeout)
+        await lost.wait()
+        #expect(!link.isAvailable)
+        watch.stop()
     }
 
     @Test func aMessageThatTheAppCannotHaveSentEndsTheWatchdog() async throws {

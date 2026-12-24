@@ -100,6 +100,20 @@ final class FakeHolds: HoldReporting {
     }
 
     func didRelease(_ hold: HoldID) { record.add("released \(hold.number)") }
+
+    private struct Watch: HoldWatch { func stop() {} }
+    private let lost = Mutex<(@Sendable () -> Void)?>(nil)
+
+    func whenLost(_ lost: @escaping @Sendable () -> Void) -> any HoldWatch {
+        self.lost.withLock { $0 = lost }
+        return Watch()
+    }
+
+    /// The watchdog is gone. `isTold`: the gesture hears of it, instead of finding out itself.
+    func lose(isTold: Bool) {
+        state.withLock { $0.isAvailable = false }
+        if isTold { lost.withLock { $0 }?() }
+    }
 }
 
 final class FakeFocus: TakeoverFocus {

@@ -206,6 +206,31 @@ import Testing
         #expect(record.all == ["will hold button 0", "released 1"])
     }
 
+    @Test func theLossOfTheWatchdogEndsItAtOnce() async {
+        let (hands, holds) = (FakeHands(record), FakeHolds(record))
+        let result = await run(takeover(holds: holds, hands: hands), drag { [record, untilTheDrag, undone] _, _ in
+            holds.lose(isTold: true)
+            await hands.returned.wait()
+            #expect(record.all.starts(with: untilTheDrag + undone.dropLast()), "while the gesture has not noticed")
+        })
+        #expect(record.all == untilTheDrag + undone)
+        guard case .failure(.dispatchedUnverified) = result else { return #expect(Bool(false), "\(result)") }
+    }
+
+    @Test func aLossThatNobodyReportedIsNoticedBeforeTheNextEventAndAtTheEnd() async {
+        let holds = FakeHolds(record)
+        let result = await run(takeover(holds: holds), drag { _, _ in holds.lose(isTold: false) })
+        #expect(record.all == untilTheDrag + undone)
+        guard case .failure(.dispatchedUnverified) = result else { return #expect(Bool(false), "\(result)") }
+
+        let (record, late) = (Record(), FakeHolds(Record()))
+        let atTheEnd = await run(takeover(holds: late, hands: FakeHands(record)), { gesture, permit throws(ActionError) in
+            try gesture.post(permit) { record.add("move") }
+            late.lose(isTold: false)
+        })
+        guard case .failure(.dispatchedUnverified) = atTheEnd else { return #expect(Bool(false), "never restored: \(atTheEnd)") }
+    }
+
     @Test func aStopAndADeadlineLetGoAndAreReported() async {
         for refusal in [ActionError.stopped, .deadline] {
             let (record, validity) = (Record(), FakeValidity())
@@ -294,7 +319,7 @@ import Testing
             seat: FakeValidity.seat, start: .zero, hands: FakeHands(Record()), person: FakePerson(), holds: FakeHolds(Record()),
             clock: FakeClock()
         )
-        gesture.saw(signal)
+        gesture.cut(signal == .input ? .person : .unseen)
         dump(gesture.end(.finished), to: &seen)
         dump(gesture, to: &seen)
         #expect(!seen.contains(marker))

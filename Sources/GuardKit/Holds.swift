@@ -33,6 +33,13 @@ public protocol HoldReporting: Sendable {
     func willHold(_ input: HeldInput, in sink: InputSink, for limit: Duration) async -> HoldID?
     /// Never waits.
     func didRelease(_ hold: HoldID)
+    /// Calls `lost` once, from any thread, as soon as nobody would let go any more; at once if that is so
+    /// already. A gesture asks for this before it presses anything.
+    func whenLost(_ lost: @escaping @Sendable () -> Void) -> any HoldWatch
+}
+
+public protocol HoldWatch: Sendable {
+    func stop()
 }
 
 /// What the app tells the watchdog. There is no message that presses anything. It has a fixed size, no text
@@ -40,6 +47,8 @@ public protocol HoldReporting: Sendable {
 enum HoldMessage: Equatable {
     case hold(HoldID, HeldInput, InputSink, limit: Duration, tag: Int64)
     case released(HoldID)
+    /// Asks only for an answer.
+    case check(UInt64)
 
     static let size = 11 * 8
     static let longestHold = Duration.seconds(60)
@@ -51,6 +60,9 @@ enum HoldMessage: Equatable {
         case .released(let id):
             words[0] = Self.version | 2 << 8
             words[1] = id.number
+        case .check(let number):
+            words[0] = Self.version | 3 << 8
+            words[1] = number
         case .hold(let id, let input, let sink, let limit, let tag):
             var isKey: UInt64 = 0, isProcess: UInt64 = 0
             words[1] = id.number
@@ -82,6 +94,8 @@ enum HoldMessage: Equatable {
         let id = HoldID(number: words[1])
         if words[0] == Self.version | 2 << 8 {
             self = .released(id)
+        } else if words[0] == Self.version | 3 << 8 {
+            self = .check(words[1])
         } else {
             let input: HeldInput
             switch (words[0] >> 16 & 0xFF, words[2]) {
@@ -106,7 +120,7 @@ enum HoldMessage: Equatable {
     }
 }
 
-/// What the watchdog answers to a hold, and once with `ready` when it can let go of input.
+/// What the watchdog answers to a hold and to a check, and once with `ready` when it can let go of input.
 struct HoldAnswer: Equatable {
     static let size = 16
     static let ready = HoldAnswer(number: 0, isKnown: true)

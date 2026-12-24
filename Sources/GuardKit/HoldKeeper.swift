@@ -34,6 +34,8 @@ struct HoldKeeper {
         case .released(let id):
             holds.removeAll { $0.id == id }
             return nil
+        case .check(let number):
+            return HoldAnswer(number: number, isKnown: true)
         case .hold(let id, let input, let sink, let limit, let tag):
             let isKnown = holds.count < Self.maxHolds && !holds.contains { $0.id == id } && !hands.personHolds(input)
             if isKnown { holds.append(Hold(id: id, input: input, sink: sink, tag: tag, end: now + limit)) }
@@ -77,8 +79,10 @@ enum WatchdogLoop {
             var descriptor = pollfd(fd: input, events: Int16(POLLIN), revents: 0)
             let found = poll(&descriptor, 1, keeper.nextEnd.map { wait(until: $0) } ?? -1)
             guard found >= 0 || errno == EINTR else { return }
-            keeper.expire(now: now())
-            guard found > 0 else { continue }
+            guard found > 0 else {
+                keeper.expire(now: now())
+                continue
+            }
             let count = read(input, &chunk, chunk.count)
             if count < 0, errno == EINTR { continue }
             guard count > 0 else { return }
@@ -88,6 +92,8 @@ enum WatchdogLoop {
                 pending.removeFirst(HoldMessage.size)
                 if let answer = keeper.handle(message, now: now()), !send(answer, to: output) { return }
             }
+            // After the messages, because what they release is not let go again.
+            keeper.expire(now: now())
         }
     }
 

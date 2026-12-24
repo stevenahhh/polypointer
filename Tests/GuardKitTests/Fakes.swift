@@ -53,6 +53,11 @@ final class FakeClock: EngineClock {
 
     var now: Moment { state.withLock { $0.now } }
 
+    /// Returns once somebody sleeps until exactly then.
+    func isAwaited(at deadline: Moment) async {
+        while !Task.isCancelled, !state.withLock({ $0.sleepers.values.contains { $0.deadline == deadline } }) { await Task.yield() }
+    }
+
     func advance(by duration: Duration) {
         let due = state.withLock { state in
             state.now = state.now + duration

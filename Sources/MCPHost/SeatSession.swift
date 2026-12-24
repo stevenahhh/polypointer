@@ -135,7 +135,10 @@ actor SeatSession {
 
     private func perform(_ intent: Intent, _ arguments: ToolArguments) async throws(ToolProblem) -> Outcome {
         let risk = try arguments.declaredRisk()
-        if let window = await engine.leasedWindow(for: seat) { try await requireKnown(window) }
+        // The action is for this window. The lease can move during the check, so the engine compares
+        // the two again in the step that starts the action.
+        let window = await engine.leasedWindow(for: seat)
+        if let window { try await requireKnown(window) }
         // From here to the engine nothing else runs in this session. An action that got there after
         // `finish` would have a receipt that nobody is told of.
         guard !closed else { throw ToolProblem(.unknownSeat) }
@@ -145,7 +148,7 @@ actor SeatSession {
             )
         }
         acting += 1
-        let receipt = await engine.perform(intent, seat: seat, declaredRisk: risk)
+        let receipt = await engine.perform(intent, seat: seat, in: window, declaredRisk: risk)
         acting -= 1
         lastReceipt += 1
         let number = lastReceipt

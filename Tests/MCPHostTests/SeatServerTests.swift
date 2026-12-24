@@ -231,6 +231,34 @@ import Testing
         try await host.stop()
     }
 
+    /// The lease moves while a call for the first window is still being checked.
+    @Test(arguments: ["click", "type_text", "observe", "wait_for"])
+    func aCallNeverMovesToAWindowThatWasLeasedLater(_ tool: String) async throws {
+        let backend = FakeBackend(), host = try await Host(backend: backend)
+        let client = try await host.seated(FakeCatalog.first)
+        let arguments: [String: Value] = [
+            "click": .object(TestClient.clickArguments), "type_text": ["text": "for the first window"], "observe": [:],
+            "wait_for": ["condition": ["kind": "text_present", "text": "Saved"]],
+        ]
+        let checking = Signal(), resume = Signal()
+        host.catalog.duringListing {
+            checking.fire()
+            await resume.hold()
+        }
+        let call = try client.startCall(tool, #require(arguments[tool]))
+        try await checking.wait()
+        host.catalog.duringListing {}
+        #expect(try await client.lease(FakeCatalog.second)["leased_window_id"] == 11)
+        resume.fire()
+        let answer = try await client.result(call)
+        #expect(answer["reason"] ?? answer["error"] == "lease_lost")
+        #expect(answer["elements"] == nil)
+        #expect(backend.seen.value.isEmpty)
+        #expect(try await client.click()["outcome"] == "done")
+        #expect(backend.seen.value.map(\.window) == [FakeCatalog.second])
+        try await host.stop()
+    }
+
     /// An action that is still being checked when the session ends must not reach the engine: its
     /// receipt would come after the last report, and nobody would be told.
     @Test func anActionThatHasNotReachedTheEngineWhenTheSessionEndsNeverDoes() async throws {

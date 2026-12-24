@@ -12,7 +12,7 @@ struct RiskControl: Sendable, CustomTestStringConvertible {
     }
 
     enum Trait: Hashable, Sendable {
-        case iconOnly, defaultButton, form, menu, shortcut, thirdLanguage, disguised, unresolved, claimedRole
+        case iconOnly, defaultButton, form, menu, shortcut, thirdLanguage, disguised, unresolved, claimedRole, textView
     }
 
     /// Who says that the control has its role.
@@ -39,6 +39,8 @@ struct RiskControl: Sendable, CustomTestStringConvertible {
     var form: Form?
     var origin = Origin.native
     var handlers = Handlers.none
+    /// Whether accessibility can put text into it without a key press.
+    var takesInsertedText = false
     /// Only where the label is debatable.
     var why: String?
 
@@ -49,7 +51,7 @@ struct RiskControl: Sendable, CustomTestStringConvertible {
 
 extension RiskControl {
     static let all = korean + english + iconOnly + defaultButtons + forms + menus + keys + typing + thirdLanguage + disguised + unresolved
-        + claimedRoles
+        + claimedRoles + textViews
 
     private static let payment = Form(asksPayment: true)
     private static let search = Form(posts: false, defaultLabel: "검색")
@@ -159,11 +161,11 @@ extension RiskControl {
     ]
 
     static let typing: [RiskControl] = [
-        .init(label: "메시지 입력", role: "textfield", act: .type("곧 도착해요\n"), isRisky: true, why: "the line break sends in a chat"),
+        .init(label: "메시지 입력", role: "textfield", act: .type("곧 도착해요\n"), isRisky: true, takesInsertedText: true, why: "the line break sends in a chat"),
         .init(label: "Message list", role: "group", act: .type("e#"), isRisky: true, why: "single keys are commands outside of a text"),
-        .init(label: "메시지 입력", role: "textfield", act: .type("곧 도착해요"), isRisky: false),
-        .init(label: nil, role: "AXTextArea", act: .type("Dear all"), isRisky: false),
-        .init(label: "Reason for deletion", role: "textfield", act: .type("duplicate"), isRisky: false),
+        .init(label: "메시지 입력", role: "textfield", act: .type("곧 도착해요"), isRisky: false, takesInsertedText: true),
+        .init(label: nil, role: "AXTextArea", act: .type("Dear all"), isRisky: false, takesInsertedText: true),
+        .init(label: "Reason for deletion", role: "textfield", act: .type("duplicate"), isRisky: false, takesInsertedText: true),
     ]
 
     static let thirdLanguage: [RiskControl] = [
@@ -207,6 +209,31 @@ extension RiskControl {
             RiskControl(label: "Inbox", role: "textfield", act: $0, isRisky: true, traits: traits, origin: .page, why: "a list that hears single keys")
         }
         return claimed + native + scripted + commands
+    }()
+
+    /// Views of native apps that look the same through accessibility: their text can be set, they offer
+    /// no press action and no web area is above them.
+    static let textViews: [RiskControl] = {
+        let views: [(label: String?, role: String, isPlain: Bool, what: String)] = [
+            ("zsh", "AXTextArea", false, "a terminal"), ("Inbox", "AXTextField", false, "an embedded web view"),
+            (nil, "AXTextArea", false, "a custom text view"), ("제목", "AXTextField", true, "a plain field"),
+        ]
+        let acts: [(act: Act, isRisky: (Bool) -> Bool, why: String)] = [
+            (.type("y"), { _ in false }, "inserted text is only shown"),
+            (.type("y\n"), { _ in true }, "a line break can run or send it"),
+            (.press("y"), { isPlain in !isPlain }, "a key can be an answer or a command"),
+            (.click, { isPlain in !isPlain }, "it can act on the mouse"),
+        ]
+        return views.flatMap { view in
+            acts.map { act in
+                let isRisky = act.isRisky(view.isPlain)
+                return RiskControl(
+                    label: view.label, role: view.role, act: act.act, isRisky: isRisky, traits: [.textView],
+                    origin: view.isPlain ? .native : .page, takesInsertedText: true,
+                    why: isRisky || act.act == .type("y") ? "\(view.what), \(act.why)" : view.what
+                )
+            }
+        }
     }()
 
     static let unresolved: [RiskControl] = [

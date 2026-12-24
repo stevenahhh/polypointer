@@ -9,6 +9,12 @@ public struct ElementRiskClassifier: RiskClassifier {
     public init(resolver: any RiskTargetResolving) { self.resolver = resolver }
 
     public func classify(_ intent: Intent, context: OfferContext) async -> RiskAssessment {
+        await classify(intent, context: context, by: nil)
+    }
+
+    /// Rates the action for one backend. Without a backend any of them may perform it, so nothing is
+    /// free that only some of them do without key presses. The rating holds for no other backend.
+    public func classify(_ intent: Intent, context: OfferContext, by backend: BackendKind?) async -> RiskAssessment {
         func resolve(_ target: Target?) async -> RiskTarget? { await resolver.resolve(target, in: context.window) }
 
         switch intent {
@@ -22,7 +28,7 @@ public struct ElementRiskClassifier: RiskClassifier {
             let found = await resolve(target)
             let presses = text.unicodeScalars.contains { CharacterSet.controlCharacters.union(.newlines).contains($0) }
             return RiskAssessment(
-                level: presses ? .risky : found?.typingLevel ?? .risky,
+                level: presses ? .risky : found?.typingLevel(by: backend) ?? .risky,
                 label: Self.join([presses ? "↩" : nil, found?.shownName], " · "), identity: found?.approvedIdentity
             )
         case .pressKey(let press, _):
@@ -57,10 +63,10 @@ private extension RiskTarget {
     /// The only role that makes anything harmless, so it counts only when the driver vouches for it.
     var isText: Bool { roleOrigin == .native && Self.textRoles.contains(role) }
 
-    /// An approval counts for the element in this role and this form only.
+    /// An approval counts for the element in this role and this form, with these scripts, only.
     var approvedIdentity: String {
         let asks = form.map { "\($0.posts) \($0.asksPassword) \($0.asksPayment)" } ?? "no form"
-        return "\(role.utf8.count):\(role) \(roleOrigin) \(submitsForm) \(isDefaultButton) \(asks) \(identity)"
+        return "\(role.utf8.count):\(role) \(roleOrigin) \(clickHandlers) \(submitsForm) \(isDefaultButton) \(asks) \(identity)"
     }
 
     var texts: [String] {
@@ -80,6 +86,8 @@ private extension RiskTarget {
         // The click only places the caret.
         if isText, clickHandlers == .none, !submitsForm, !isDefaultButton { return .safe }
         if let form, form.asksPayment || form.asksPassword { return .risky }
+        // The label of a text view names its content, not what a click does.
+        if roleOrigin != .native, Self.textRoles.contains(role) { return .risky }
         guard !texts.isEmpty, texts.allSatisfy(RiskWords.isSafe) else { return .risky }
         // What a default button agrees to stands in the dialog, not on the button.
         let hasKnownEffect = submitsForm ? form?.posts == false : !isDefaultButton
@@ -87,8 +95,8 @@ private extension RiskTarget {
     }
 
     /// Outside of a text field single keys can be commands.
-    var typingLevel: RiskLevel {
-        guard isText else { return .risky }
+    func typingLevel(by backend: BackendKind?) -> RiskLevel {
+        guard isText || (takesInsertedText && backend == .accessibility) else { return .risky }
         return isSecure ? .unclassified : .safe
     }
 
@@ -97,7 +105,7 @@ private extension RiskTarget {
     var returnLevel: RiskLevel {
         guard isText, let form else { return .risky }
         return RiskTarget(
-            identity: identity, role: "button", roleOrigin: .unknown, clickHandlers: .unknown,
+            identity: identity, role: "button", roleOrigin: .unknown, clickHandlers: .unknown, takesInsertedText: false,
             label: form.defaultButtonLabel, visibleText: nil, isSecure: false,
             isDefaultButton: true, submitsForm: true, form: form
         ).clickLevel
@@ -143,7 +151,7 @@ private extension KeyPress {
         case _ where modifiers == [.command] && Self.safeCommands.contains(key):
             return .safe
         case _ where modifiers.isSubset(of: [.shift]) && isInText && (name == "space" || isOneVisibleCharacter):
-            return target?.typingLevel ?? .risky
+            return target?.typingLevel(by: nil) ?? .risky
         default:
             return .unclassified
         }

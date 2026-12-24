@@ -29,6 +29,11 @@ extension SeatEngine {
         /// Text is the only input that one backend inserts and another one types as keys.
         var mayRateForOne = intent.kind == .typeText
         while true {
+            // Before the rating, because the target can change while the app is asked.
+            if let tabs, await tabs.isUnselectedTab(window) {
+                if let cause = action.interrupted { return stopped(cause) }
+                return finish(.refused(.tabNotSelected))
+            }
             let before = freshContext(seat: seat, window: window)?.context
             proximity = before?.proximity
             guard let before, before.proximity != .sameWindow else { return finish(.refused(.wouldDivertHumanInput)) }
@@ -42,11 +47,6 @@ extension SeatEngine {
                 level: max(resolved.level, declaredRisk), label: resolved.label, identity: resolved.identity,
                 surroundings: resolved.surroundings
             )
-
-            if let tabs, await tabs.isUnselectedTab(window) {
-                if let cause = action.interrupted { return stopped(cause) }
-                return finish(.refused(.tabNotSelected))
-            }
 
             // Admission: synchronous from here until the permit is minted or a prompt is shown.
             checkSession()

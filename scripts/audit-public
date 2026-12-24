@@ -28,6 +28,10 @@ EXIT_CLEAN, EXIT_HITS, EXIT_UNCHECKED = 0, 1, 2
 # Visible allow lists. Everything not named here is a hit.
 NOREPLY_DOMAINS = ("users.noreply.github.com",)
 NOREPLY_ADDRESSES = ("noreply@github.com",)
+# Domains that RFC 2606 and RFC 6761 reserve for examples and tests. No person can own an address
+# there, so a fixture may use them: a domain equal to or below an entry, or ending in a suffix.
+RESERVED_DOMAINS = ("example.com", "example.org", "example.net")
+RESERVED_SUFFIXES = (".test", ".example", ".invalid", ".localhost")
 # Invented example paths that tests and documents may contain. Anything else under /Users or
 # /home names a person's home directory.
 ALLOWED_HOME_PATHS = ("/Users/Shared",)
@@ -127,7 +131,9 @@ def findings(data, needles):
     for match in EMAIL.finditer(data):
         domain = match.group(1).decode().lower()
         address = match.group(0).decode().lower()
-        if domain not in NOREPLY_DOMAINS and address not in NOREPLY_ADDRESSES:
+        reserved = domain.endswith(RESERVED_SUFFIXES) or any(
+            domain == name or domain.endswith("." + name) for name in RESERVED_DOMAINS)
+        if domain not in NOREPLY_DOMAINS and address not in NOREPLY_ADDRESSES and not reserved:
             yield "email", match.start()
     for kind, pattern, group, test in SECRET_PATTERNS:
         for match in pattern.finditer(data):
@@ -320,23 +326,24 @@ def self_test():
 
         late = repo_with("late-author")
         commit(late, "clean start", {"a.txt": "fine\n"})
-        stranger = commit(late, "wrong author", {"b.txt": "fine\n"}, email="someone" + "@example.org")
+        stranger = commit(late, "wrong author", {"b.txt": "fine\n"}, email="someone" + "@selftest-mail.org")
         code, output = audit_run("--repo", late)
         check("an author email other than noreply is found", code == EXIT_HITS and stranger[:12] in output
               and "(commit header)" in output)
         check("the address is not printed", "someone" not in output)
 
         message = repo_with("message")
-        text = "reach me at " + "name" + "@" + "example.org"
+        text = "reach me at " + "name" + "@" + "selftest-mail.org"
         named = commit(message, text, {"a.txt": "fine\n"})
         code, output = audit_run("--repo", message)
         check("an email in a commit message is found", code == EXIT_HITS and named[:12] in output
               and "(commit message)" in output)
 
         clean = repo_with("clean")
-        commit(clean, "first", {"a.txt": "example path /Users/Shared/tests\ncontact " + noreply + "\n"})
+        fixtures = "\ncontact a" + "@" + "evil.test and b" + "@" + "mail.example.org"
+        commit(clean, "first", {"a.txt": "example path /Users/Shared/tests\ncontact " + noreply + fixtures + "\n"})
         code, output = audit_run("--repo", clean)
-        check("noreply addresses and the allowed example path are clean", code == EXIT_CLEAN and "clean" in output)
+        check("noreply addresses, reserved example domains and the allowed example path are clean", code == EXIT_CLEAN and "clean" in output)
 
         local = [("device-serial", re.compile(rb"(?<![A-Za-z0-9])C02FAKE12345(?![A-Za-z0-9])")),
                  ("team-identifier", re.compile(rb"(?<![A-Za-z0-9])FAKETEAM12(?![A-Za-z0-9])"))]

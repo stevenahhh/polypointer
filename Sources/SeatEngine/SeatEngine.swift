@@ -1,4 +1,5 @@
 @_spi(PermitMint) import SeatCore
+import Synchronization
 
 /// Owns the seats, the leases, the stop latch and the release of input. That state is private to
 /// this file: the loop that runs an action asks for it and cannot change it.
@@ -11,6 +12,8 @@ public actor SeatEngine: CursorStream {
     let gate: any ConfirmationGate
     let guardPolicy: any GuardPolicy
     let limits: EngineLimits
+    /// Nil when nobody knows about tabs.
+    public nonisolated let tabs: (any TabSource)?
     let stopEpoch = StopEpoch()
     let hub = CursorHub()
 
@@ -26,11 +29,13 @@ public actor SeatEngine: CursorStream {
     /// Why nobody may act right now, whatever was reported before.
     private let session: @Sendable () -> StopCause?
     private var nextSerial: UInt64 = 0
+    /// Until their input was released. Readable while the engine does not answer.
+    private let openSeats = Mutex<Set<SeatID>>([])
 
     init(
         backends: [any InputBackend], humanFocus: any HumanFocusSource, denyList: LeaseDenyList,
         clock: any EngineClock, classifier: any RiskClassifier, gate: any ConfirmationGate,
-        guardPolicy: any GuardPolicy, limits: EngineLimits, session: @escaping @Sendable () -> StopCause?
+        guardPolicy: any GuardPolicy, limits: EngineLimits, tabs: (any TabSource)?, session: @escaping @Sendable () -> StopCause?
     ) {
         self.backends = Dictionary(uniqueKeysWithValues: backends.map { ($0.kind, $0) })
         self.humanFocus = humanFocus
@@ -40,6 +45,7 @@ public actor SeatEngine: CursorStream {
         self.gate = gate
         self.guardPolicy = guardPolicy
         self.limits = limits
+        self.tabs = tabs
         self.session = session
     }
 
@@ -66,6 +72,7 @@ public actor SeatEngine: CursorStream {
         nextSerial += 1
         let id = SeatID(slot: slot, serial: nextSerial)
         seats[id] = Seat()
+        openSeats.withLock { _ = $0.insert(id) }
         hub.emit(.opened(id))
         return id
     }
@@ -84,6 +91,7 @@ public actor SeatEngine: CursorStream {
         for kind in backends.keys {
             for wait in releasing.removeValue(forKey: ReleaseKey(seat: id, kind: kind)) ?? [] { wait.arbiter.settle(()) }
         }
+        openSeats.withLock { _ = $0.remove(id) }
         return .closed(unreleased: unreleased.union(stuck))
     }
 
@@ -96,6 +104,7 @@ public actor SeatEngine: CursorStream {
         }
         let holder = leaseHolders[candidate.window]
         if let holder, holder != id { throw .heldByAnotherSeat }
+        if holder == nil, candidate.otherTabs.contains(where: { leaseHolders[$0].map { $0 != id } == true }) { throw .otherTabHeld }
         if holder == nil, stuckInput[candidate.window] != nil { throw .inputNotReleased }
         if let previous = seat.lease, previous != candidate.window { vacate(previous, from: id) }
         seats[id]?.lease = candidate.window
@@ -155,6 +164,18 @@ public actor SeatEngine: CursorStream {
             seats[id]?.lease = nil
             seats[id]?.approvalWithOldTexts = nil
             hub.emit(.leased(id, nil))
+        }
+    }
+
+    /// Does not wait for the engine. No permit authorizes an event any more, so nothing is posted after the
+    /// releases.
+    nonisolated func releaseAtOnce() async {
+        stopEpoch.advance()
+        let seats = openSeats.withLock { $0 }
+        await withTaskGroup(of: Void.self) { group in
+            for seat in seats {
+                for backend in backends.values { group.addTask { await backend.releaseAll(seat: seat) } }
+            }
         }
     }
 

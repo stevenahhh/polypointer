@@ -1,0 +1,132 @@
+#!/bin/bash
+# Makes the icon of Polypointer.app from the drawing in icon/AppIcon.svg.
+#   scripts/make-icon OUT.icns     write the icon
+#   scripts/make-icon --self-test  prove that the icon it writes is complete, has the shape of a
+#                                  macOS icon and still shows its three pointers at 16 pixels
+# sips draws the drawing at the sizes of an icon set and iconutil packs the set. Both come with
+# macOS; nothing is shown on the screen and nothing is installed.
+# Only the pictures of 128 points and more are packed. With the pictures of 16 and 32 points in the
+# set, macOS 27.3 draws those sizes shrunk on a dark plate; without them it draws every size from
+# the larger pictures, in its own shape.
+# The icon is one bitmap picture and not the layered kind of Icon Composer: that kind is compiled
+# by actool, which comes with Xcode only, and scripts/build-app builds with Command Line Tools.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+DRAWING="$ROOT/icon/AppIcon.svg"
+WORK="$(mktemp -d)"
+trap 'rm -rf "$WORK"' EXIT
+
+die() { echo "make-icon: error: $*" >&2; exit 1; }
+
+make_icon() { # out.icns
+  local iconset="$WORK/AppIcon.iconset" points scale pixels name
+  rm -rf "$iconset"
+  mkdir "$iconset"
+  for points in 128 256 512; do
+    for scale in 1 2; do
+      pixels=$((points * scale))
+      name="icon_${points}x${points}"
+      [[ $scale -eq 2 ]] && name+="@2x"
+      # sips can exit 0 without having written anything, so the picture itself is checked.
+      sips -s format png -z "$pixels" "$pixels" "$DRAWING" --out "$iconset/$name.png" >/dev/null 2>&1 || true
+      [[ -s "$iconset/$name.png" ]] || die "sips did not draw $name.png from icon/AppIcon.svg"
+    done
+  done
+  iconutil --convert icns --output "$1" "$iconset" || die "iconutil could not pack the icon set"
+  [[ -s "$1" ]] || die "iconutil left no icon at $1"
+}
+
+self_test() {
+  local made="$WORK/made.icns" back="$WORK/back.iconset" left failed=""
+  # A stand-in for an iconutil that exits 0 without an icon; its fourth argument is the output file.
+  for left in "no file" "an empty file"; do
+    rm -f "$WORK/left.icns"
+    if (iconutil() { [[ $left == "no file" ]] || : >"$4"; }; make_icon "$WORK/left.icns") 2>/dev/null; then
+      echo "make-icon: self-test: not true: make-icon fails when iconutil exits 0 and leaves $left" >&2
+      failed=yes
+    fi
+  done
+  [[ -z $failed ]] || exit 1
+  make_icon "$made"
+  iconutil --convert iconset --output "$back" "$made" || die "iconutil could not unpack the icon"
+  sips -s format bmp -z 16 16 "$back/icon_128x128.png" --out "$WORK/16.bmp" >/dev/null 2>&1 || true
+  sips -s format bmp "$back/icon_512x512@2x.png" --out "$WORK/1024.bmp" >/dev/null 2>&1 || true
+  /usr/bin/python3 -I - "$back" "$WORK/16.bmp" "$WORK/1024.bmp" <<'PY'
+import os, struct, sys
+
+back, small_path, large_path = sys.argv[1:4]
+failures = []
+
+
+def check(holds, what):
+    if not holds:
+        failures.append(what)
+
+
+def png_size(path):
+    with open(path, "rb") as file:
+        return struct.unpack(">II", file.read(24)[16:24])
+
+
+def bitmap(path):
+    """A 32-bit BMP as sips writes it: (width, pixel), where pixel(x, y) is (red, green, blue, alpha)."""
+    with open(path, "rb") as file:
+        data = file.read()
+    start, = struct.unpack_from("<I", data, 10)
+    width, height = struct.unpack_from("<ii", data, 18)
+    bits, = struct.unpack_from("<H", data, 28)
+    if bits != 32:
+        sys.exit("make-icon: error: expected a 32-bit picture, got %d bits" % bits)
+    rows = abs(height)
+
+    def pixel(x, y):
+        row = y if height < 0 else rows - 1 - y
+        blue, green, red, alpha = data[start + 4 * (row * width + x):start + 4 * (row * width + x) + 4]
+        return red, green, blue, alpha
+    return width, pixel
+
+
+wanted = sorted("icon_%dx%d%s.png" % (points, points, scale) for points in (128, 256, 512) for scale in ("", "@2x"))
+check(sorted(os.listdir(back)) == wanted, "the icon holds the six pictures of 128 points and more, and no smaller one")
+for name in wanted:
+    points = int(name.split("_")[1].split("x")[0])
+    pixels = points * (2 if "@2x" in name else 1)
+    path = os.path.join(back, name)
+    check(os.path.exists(path) and png_size(path) == (pixels, pixels), "%s is %d pixels wide and high" % (name, pixels))
+
+# The shape of a macOS icon: a rounded square of 824 in a canvas of 1024, clear around it.
+width, pixel = bitmap(large_path)
+check(width == 1024, "the largest picture is 1024 pixels wide")
+if width == 1024:
+    for x, y in ((0, 0), (1023, 0), (0, 1023), (1023, 1023), (50, 512), (512, 973), (112, 112), (911, 911)):
+        check(pixel(x, y)[3] == 0, "the picture is clear at (%d, %d), outside the rounded square" % (x, y))
+    for x, y in ((512, 106), (106, 512), (917, 512), (512, 917), (512, 512)):
+        check(pixel(x, y)[3] == 255, "the picture is opaque at (%d, %d), inside the rounded square" % (x, y))
+
+# The three pointers when the picture of 128 pixels is reduced to 16, as macOS reduces it for a
+# list: white for the person, blue and orange for two agents.
+width, pixel = bitmap(small_path)
+check(width == 16, "the reduced picture is 16 pixels wide")
+if width == 16:
+    colours = [pixel(x, y)[:3] for y in range(16) for x in range(16) if pixel(x, y)[3] == 255]
+    white = sum(1 for r, g, b in colours if min(r, g, b) > 215)
+    blue = sum(1 for r, g, b in colours if b > 180 and b - r > 70)
+    orange = sum(1 for r, g, b in colours if r > 200 and r - b > 90 and 100 < g < 200)
+    check(white >= 4, "at 16 pixels the white pointer fills 4 pixels or more (%d)" % white)
+    check(blue >= 4, "at 16 pixels the blue pointer fills 4 pixels or more (%d)" % blue)
+    check(orange >= 4, "at 16 pixels the orange pointer fills 4 pixels or more (%d)" % orange)
+
+for what in failures:
+    print("make-icon: self-test: not true: " + what, file=sys.stderr)
+if failures:
+    sys.exit(1)
+print("make-icon: self-test passed")
+PY
+}
+
+case "${1:-}" in
+  --self-test) [[ $# -eq 1 ]] || die "--self-test takes no other argument"; self_test ;;
+  *.icns) [[ $# -eq 1 ]] || die "one file is written at a time"; make_icon "$1" ;;
+  *) echo "usage: make-icon OUT.icns | --self-test" >&2; exit 64 ;;
+esac

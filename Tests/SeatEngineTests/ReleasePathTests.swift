@@ -6,6 +6,23 @@ private let click = Fixture.click
 private let pointerDrag = Fixture.pointerDrag
 
 @Suite struct ReleasePath {
+    /// The last resort of a process that ends. After a seat closed there is nothing left to release.
+    @Test func aReleaseAtOnceEndsEveryPermitAndReachesEveryBackendOfAnOpenSeat() async throws {
+        let gesture = GestureBackend(), other = FakeBackend(.accessibility)
+        let h = try Harness([gesture, other])
+        let closed = try await h.open(), seat = try await h.seat()
+        _ = try await h.close(closed)
+        let before = other.releases.count
+        let action = h.start(click, seat)
+        try await wait(gesture.started)
+        try await within { await h.host.releaseAtOnce() }
+        #expect(other.releases.dropFirst(before) == [seat])
+        gesture.resume.fire()
+        try await wait(gesture.finished)
+        #expect(gesture.lateError == .stopped)
+        _ = try await value(action)
+    }
+
     @Test func leaseSwitchAwayFromUnreleasedInputQuarantinesTheWindow() async throws {
         let backend = GestureBackend(releaseGate: Signal())
         let h = try Harness([backend])

@@ -30,14 +30,18 @@ public struct RiskAssessment: Hashable, Sendable {
     public let identity: String?
     /// The texts around the target, shown in the prompt too.
     public let surroundings: Surroundings
+    /// Why the action must not run, whoever would approve it.
+    public let refusal: Refusal?
 
     public init(
-        level: RiskLevel, label: String? = nil, identity: String? = nil, surroundings: Surroundings = .unknown
+        level: RiskLevel, label: String? = nil, identity: String? = nil, surroundings: Surroundings = .unknown,
+        refusal: Refusal? = nil
     ) {
         self.level = level
         self.label = label
         self.identity = identity
         self.surroundings = surroundings
+        self.refusal = refusal
     }
 }
 

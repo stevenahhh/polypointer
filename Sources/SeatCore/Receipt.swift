@@ -1,6 +1,8 @@
 public enum Refusal: Hashable, Sendable {
     case humanPresent, wouldDivertHumanInput, needsPointerTakeover, noBackend, busy
     case permissionMissing, staleElement, leaseLost
+    /// Nothing tells the element apart from others, and observing it again does not change that.
+    case indistinctElement
     /// The human approved, but right before the action the target or the texts around it were not the
     /// approved ones any more, or could not be read. The approval is used up. Observing again helps: the
     /// next attempt asks the human about what is there then.
@@ -14,6 +16,9 @@ public enum Refusal: Hashable, Sendable {
 public enum StopCause: Hashable, Sendable {
     /// The human pressed "stop all", or the engine is stopped until the human resumes it.
     case humanStop
+    /// The Mac went to sleep, the screen was locked or another user took over. As after `humanStop`,
+    /// every agent stays stopped until the human resumes.
+    case macSlept, screenLocked, otherUser
     /// While the action ran, the human was in the target window or in another place where the
     /// guard plan did not fit, even if only between two events.
     case humanTookFocus
@@ -27,6 +32,14 @@ public enum StopCause: Hashable, Sendable {
     case leaseDenied
     /// The request that asked for the action was cancelled.
     case cancelled
+
+    /// Whether it ends the actions of all seats and not only one.
+    public var isForEveryone: Bool {
+        switch self {
+        case .humanStop, .macSlept, .screenLocked, .otherUser: true
+        case .humanTookFocus, .humanFocusUnknown, .seatClosed, .windowClosed, .leaseDenied, .cancelled: false
+        }
+    }
 }
 
 /// The truthful result of one action. Only the engine creates receipts, and they never

@@ -44,14 +44,16 @@ extension SeatEngine {
             )
 
             // Admission: synchronous from here until the permit is minted or a prompt is shown.
+            checkSession()
             if let cause = action.interrupted { return stopped(cause) }
-            guard !isStopped, stopEpoch.current == action.validity.epoch else { return stopped(.humanStop) }
+            guard !isStopped, stopEpoch.current == action.validity.epoch else { return stopped(stopCause ?? .humanStop) }
             guard leasedWindow(for: seat) == window else { return finish(.refused(.leaseLost)) }
             let admitted = freshContext(seat: seat, window: window)
             proximity = admitted?.context.proximity
             guard let (context, mark) = admitted, context.proximity != .sameWindow else {
                 return finish(.refused(.wouldDivertHumanInput))
             }
+            if let ruledOut = resolved.refusal { return finish(.refused(ruledOut)) }
             if let basis = approvedRisk ?? approvedTakeover {
                 guard let identity = assessed.identity, identity == basis.identity,
                       assessed.surroundings == basis.surroundings
@@ -61,6 +63,12 @@ extension SeatEngine {
                     }
                     return finish(.refused(.approvalVoid))
                 }
+            }
+
+            // Nobody is asked to approve what no backend can do.
+            var unoffered = refusal
+            if assessed.level > .safe, chooseBackend(intent, context: context, skipping: skipped, refusal: &unoffered) == nil {
+                return finish(.refused(unoffered ?? .noBackend))
             }
 
             // An approval of an unknown target could never be honored, so neither prompt asks for one.

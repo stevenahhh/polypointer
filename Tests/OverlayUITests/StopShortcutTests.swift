@@ -93,4 +93,27 @@ struct StopShortcutTests {
         overlay.checkStopShortcut()
         #expect(registrar.registered == nil)
     }
+
+    /// The icon in the menu bar has the status as its text.
+    @Test func theMenuBarShowsThatNoShortcutWorksWhileAgentsCanAct() throws {
+        func model(_ event: CursorEvent?) -> MenuModel {
+            if let event { harness.apply(event) }
+            let board = SeatBoard(snapshot: harness.control.truth, traces: SeatTraces())
+            return MenuModel(
+                board: board, waiting: [], heldBack: [], names: SeatNames(directory: harness.directory, text: Localizer(preferences: ["en"])),
+                hotKey: .unavailable)
+        }
+        #expect(model(nil).symbol == .noShortcut)
+        #expect(model(nil).status == "Agents can act, but the stop shortcut does not work")
+        #expect(model(.stopped(epoch: 1)).symbol == .stopped)
+        #expect(model(.resumed).symbol == .noShortcut)
+
+        registrar.taken = Set(Self.candidates)
+        overlay.follow()
+        harness.showEngine()
+        #expect(harness.titles[0] == "Agents can act, but the stop shortcut does not work")
+        registrar.taken = [Self.candidates[0]]
+        overlay.checkStopShortcut()
+        #expect(harness.titles[0] == "Agents can act")
+    }
 }

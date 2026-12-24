@@ -141,6 +141,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         let name = switch model.symbol {
         case .unknown: "questionmark.circle"
         case .running: "cursorarrow.motionlines"
+        case .noShortcut: "exclamationmark.circle"
         case .stopped: "stop.circle.fill"
         case .stuck: "exclamationmark.triangle.fill"
         }

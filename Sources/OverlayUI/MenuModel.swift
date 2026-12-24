@@ -2,7 +2,7 @@ import SeatCore
 
 /// The menu's content, independent of AppKit.
 struct MenuModel: Equatable {
-    enum Symbol: Equatable { case unknown, running, stopped, stuck }
+    enum Symbol: Equatable { case unknown, running, noShortcut, stopped, stuck }
 
     struct Row: Equatable {
         let title: String
@@ -59,6 +59,7 @@ struct MenuModel: Equatable {
         let state: (Message, Symbol) = switch board.snapshot?.isStopped {
         case nil: (.statusUnknown, .unknown)
         case true?: (Self.reason(board.snapshot?.stopCause), .stopped)
+        case false? where hotKey == .unavailable: (.statusRunningNoShortcut, .noShortcut)
         case false?: (.statusRunning, .running)
         }
         status = text(state.0)
@@ -71,7 +72,7 @@ struct MenuModel: Equatable {
             stopShortcut = combination
             notice = combination == wanted ? nil : text(.hotKeyAlternate, wanted.symbols, combination.symbols)
         case .unavailable:
-            (stopShortcut, notice) = (nil, text(.hotKeyUnavailable))
+            (stopShortcut, notice) = (nil, text(.hotKeyUnavailable, text(.menuStopAll)))
         }
     }
 }

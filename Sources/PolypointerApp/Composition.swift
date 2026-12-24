@@ -9,7 +9,7 @@ import SystemKit
 /// Everything the app takes from outside. Tests replace these and nothing else.
 struct AppEdges {
     typealias MakeOverlay = @MainActor (
-        SeatHost, any SeatDirectory, EngineLimits, Duration, @escaping @MainActor () -> [NSMenuItem]
+        any SeatControl, any SeatDirectory, EngineLimits, Duration, @escaping @MainActor () -> [NSMenuItem]
     ) -> SeatOverlay
 
     var clock: any EngineClock
@@ -26,6 +26,8 @@ struct AppEdges {
     var makeOverlay: MakeOverlay = { SeatOverlay(control: $0, directory: $1, limits: $2, promptTimeout: $3, appItems: $4) }
     var startServices: @MainActor (SystemServices) -> Void = { $0.start() }
     var startOverlay: @MainActor (SeatOverlay) -> Void = { $0.start() }
+    /// At once, since whatever would still run at an orderly exit may be what hangs.
+    var endProcess: @Sendable () -> Void = { _exit(1) }
 
     static func live() -> AppEdges {
         let clock = SystemEngineClock()
@@ -41,6 +43,7 @@ struct AppEdges {
 @MainActor
 final class Composition {
     let host: SeatHost
+    let control: EngineControl
     let overlay: SeatOverlay
     let menu: AppMenu
     private let edges: AppEdges
@@ -61,12 +64,13 @@ final class Composition {
             backends: drivers.backends, humanFocus: edges.services.focus, denyList: denyList, clock: edges.clock,
             classifier: TargetClassifier(drivers: drivers), gate: prompts, guardPolicy: drivers.guardPolicy, limits: engineLimits
         )
+        let control = EngineControl(host: host, clock: edges.clock, endProcess: edges.endProcess)
 
         let menu = AppMenu(
             features: features, permissions: edges.permissions, canAct: !drivers.backends.isEmpty, text: edges.text, quit: quit
         )
         let overlay = edges.makeOverlay(
-            host, OverlayWindows(listings: listings), engineLimits, serverLimits.promptTimeout, { menu.items() }
+            control, OverlayWindows(listings: listings), engineLimits, serverLimits.promptTimeout, { menu.items() }
         )
         prompts.connect(to: overlay.prompts)
 
@@ -83,13 +87,14 @@ final class Composition {
                 clock: edges.clock, limits: serverLimits
             )
         }
-        (self.edges, self.host, self.overlay, self.menu, self.keeper) = (edges, host, overlay, menu, keeper)
+        (self.edges, self.host, self.control, self.overlay, self.menu, self.keeper) = (edges, host, control, overlay, menu, keeper)
         // This is what makes the system ask for Input Monitoring.
         if features.isOn(.mouseSeize) { overlay.permissions.setSecondMouseEnabled(true) }
     }
 
     /// Agents can connect only after everything that protects the person runs.
     func start() async {
+        guard !control.isEnding else { return }
         edges.startServices(edges.services)
         edges.startOverlay(overlay)
         keeper.start()
@@ -111,6 +116,7 @@ final class Composition {
     /// For the end of the app. The engine stops first, while the overlay still shows it; then every
     /// agent is told its receipts and its input is released; only then does the overlay go.
     func shutDown() async {
+        control.beginEnd()
         let stopping = stopping ?? Task {
             await overlay.stopAll().value
             await server?.stop()

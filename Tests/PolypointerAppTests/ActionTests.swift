@@ -1,4 +1,3 @@
-import Darwin
 import SeatCore
 import SeatEngine
 import Synchronization
@@ -59,7 +58,6 @@ import Testing
         await app.stop()
     }
 
-    /// The capture asks about the lease before the permission, so this also shows that it gets a true answer.
     @Test func aPictureWithoutThePermissionSaysSo() async throws {
         let app = try TestApp(drivers: Drivers(readers: [FakeReader()]))
         try await app.start()
@@ -107,29 +105,6 @@ import Testing
         await app.stop()
     }
 
-    /// The overlay denies open prompts at once; the engine alone would leave them on the screen.
-    @Test func theTestHookStopsThroughTheOverlayAndNothingActsAfterwards() async throws {
-        let backend = FakeBackend()
-        let app = try TestApp(drivers: Drivers(backends: [backend], readers: [FakeReader()]))
-        try await app.start()
-        let agent = try await app.agent(leasing: Desk.first)
-        async let receipt = agent.click().outcome
-        try await eventually("the person is asked") { app.surface.current != nil }
-        let promptsWhenStopped = Mutex<Bool?>(nil)
-        let signals = AppDelegate.signals(stopAll: {
-            app.composition.stopAll()
-            promptsWhenStopped.withLock { $0 = app.surface.current != nil }
-        }, quit: {})
-        kill(getpid(), SIGUSR1)
-        try await eventually("the stop arrived") { promptsWhenStopped.withLock { $0 } != nil }
-        #expect(promptsWhenStopped.withLock { $0 } == false)
-        #expect(["stopped", "denied"].contains(try await receipt))
-        try await eventually("the engine stopped") { await app.host.snapshot().isStopped }
-        #expect(try await agent.click().outcome == "stopped")
-        #expect(backend.performed.isEmpty)
-        for signal in signals { signal.cancel() }
-        await app.stop()
-    }
 
     /// While input is released the engine is already stopped and the overlay is still there.
     @Test func theEngineStopsBeforeTheOverlayGoes() async throws {

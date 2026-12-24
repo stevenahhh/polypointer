@@ -64,13 +64,4 @@ import Testing
         #expect(app.menuTitles.contains("Agents cannot connect"))
         await app.stop()
     }
-
-    @Test func aSecondAppSaysThatAnotherOneIsRunning() async throws {
-        let app = try TestApp()
-        try await app.start()
-        await app.composition.start()
-        #expect(app.composition.menu.connections == .failed(.hostAlreadyRunning))
-        #expect(app.menuTitles.contains("Agents cannot connect"))
-        await app.stop()
-    }
 }

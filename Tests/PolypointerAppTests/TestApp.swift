@@ -55,13 +55,19 @@ final class TestApp {
     let directory: String
     private var edges: AppEdges!
     private let uptime = Shared<TimeInterval>(1000)
+    let appKit = FakeAppKit()
+    let processEnded = Shared(false)
+    private(set) var delegate: AppDelegate?
     private(set) var composition: Composition!
     private(set) var quits = 0
+    private let first: TestApp?
 
     init(
         drivers: Drivers = Drivers(), isSigned: Bool = true, capabilities: CapabilityReport = CapabilityReport(json: nil, osBuild: "X"),
-        environment: [String: String] = [:]
+        environment: [String: String] = [:], delegated: Bool = false, beside first: TestApp? = nil,
+        onProcessEnd: @escaping @Sendable () -> Void = {}
     ) throws {
+        self.first = first
         var template = Array((NSTemporaryDirectory() + "pp-XXXXXX").utf8CString)
         directory = String(cString: try #require(mkdtemp(&template)))
         server.set(Desk.windows())
@@ -76,17 +82,17 @@ final class TestApp {
             ),
             peers: isSigned ? peers : nil
         )
-        edges.endpoint = SocketEndpoint(path: directory + "/run/s")
+        edges.endpoint = SocketEndpoint(path: (first?.directory ?? directory) + "/run/s")
         edges.capabilities = capabilities
         edges.environment = environment
         edges.permissions = Permissions(check: { [granted] in granted.value.contains($0) }, prompt: { _ in false })
         edges.drivers = drivers
         edges.text = AppText(languages: ["en"])
-        edges.makeOverlay = { [clock, surface, registrar, access, uptime] host, directory, _, _, items in
+        edges.makeOverlay = { [clock, surface, registrar, access, uptime] control, directory, _, _, items in
             let ticker = FakeTicker(), names = SeatNames(directory: directory, text: Localizer(preferences: ["en"]))
             let policy = HardwareInputPolicy(uptime: { uptime.value }, timeSince: { _ in 0 })
             return SeatOverlay(
-                control: host, clock: clock, names: names,
+                control: control, clock: clock, names: names,
                 deck: CursorDeck(
                     ticker: ticker, displays: { [] }, reduceMotion: { true }, measure: { _ in 60 },
                     makeSurface: { _ in FakeCursorSurface() }
@@ -99,20 +105,32 @@ final class TestApp {
         edges.startServices = { $0.focus.appActivated(Desk.person.pid) }
         // The rest of `start` shows the menu bar item.
         edges.startOverlay = { $0.follow() }
+        edges.endProcess = { [processEnded] in
+            processEnded.set(true)
+            onProcessEnd()
+        }
         self.edges = edges
-        composition = try Composition(edges, quit: { [unowned self] in quits += 1 })
+        guard delegated else {
+            composition = try Composition(edges, quit: { [unowned self] in quits += 1 })
+            return
+        }
+        let delegate = AppDelegate(makeEdges: { edges }, appKit: appKit.asEnd)
+        appKit.delegate = delegate
+        delegate.applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
+        self.delegate = delegate
+        composition = delegate.composition
     }
 
     deinit { try? FileManager.default.removeItem(atPath: directory) }
 
     var host: SeatHost { composition.host }
     var overlay: SeatOverlay { composition.overlay }
-    var socket: String { directory + "/run/s" }
+    var socket: String { (first?.directory ?? directory) + "/run/s" }
     var menuTitles: [String] { composition.menu.items().map(\.title) }
 
     func start() async throws {
-        await composition.start()
-        try #require(composition.menu.connections == .open)
+        if delegate == nil { await composition.start() }
+        try await eventually("agents can connect") { composition.menu.connections == .open }
     }
 
     /// Answers the prompt on the screen as the person's mouse would.

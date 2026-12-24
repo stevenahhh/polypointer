@@ -42,11 +42,6 @@ struct AppText: Sendable {
                 ("Agents cannot connect", "This copy of Polypointer has no developer signature."),
                 ("에이전트 연결 불가", "이 Polypointer에는 개발자 서명이 없습니다.")
             )
-        case .failed(.hostAlreadyRunning):
-            line(
-                ("Agents cannot connect", "Another Polypointer is running."),
-                ("에이전트 연결 불가", "다른 Polypointer가 실행 중입니다.")
-            )
         case .failed:
             line(
                 ("Agents cannot connect", "The connection for agents could not be opened."),

@@ -71,14 +71,16 @@ enum RiskWords {
     static func onlyCloses(_ text: String) -> Bool { closingWord(in: text).map { !saving.contains($0) } ?? false }
 
     /// The word of `closing` that the label is, or "close" for a sign. A word may have 하기 at its end and
-    /// punctuation or math signs around it, as in 취소하기, "Cancel…" or "× Close". With another word or sign it
-    /// is a name nobody knows, such as "Save as", "Cancel order" or one with an emoji, and asks everywhere.
+    /// punctuation or math signs around it, as in 취소하기, "Cancel…" or "× Close". One addition that only tells
+    /// how to press it may follow: its letter in brackets, its shortcut or the arrow of a menu. With another word
+    /// or sign it is a name nobody knows, such as "Save as", "Cancel order" or one with an emoji, and asks everywhere.
     private static func closingWord(in text: String) -> String? {
         if isClosingSign(text) { return "close" }
         let plain = text.precomposedStringWithCanonicalMapping.lowercased()
+            .replacing(#/\s*(\([a-z]\)|[⌃⌥⇧⌘]+\S|[▾▼])\s*$/#, with: "", maxReplacements: 1)
         let bare = plain.unicodeScalars.drop(while: isMark).reversed().drop(while: isMark).reversed()
         let name = String(String.UnicodeScalarView(bare))
-        let word = name.hasSuffix("하기") ? String(name.dropLast(2)) : name
+        let word = name.replacing(#/\s?하기$/#, with: "")
         return closing.contains(word) ? word : nil
     }
 

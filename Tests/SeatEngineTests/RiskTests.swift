@@ -170,6 +170,7 @@ private extension RiskControl {
 
     @Test(arguments: [
         "취소", "닫기", "저장", "Cancel", "Close", "Save", "취소하기", "저장하기", "Cancel…", "Save...", "× Close", "(취소)", "Cancel ×",
+        "Save (S)", "저장(S)", "Save ⌘S", "Close ⇧⌘W", "Cancel ⌘.", "취소 하기", "Close ▾", "Save ▼",
     ], Surface.allCases)
     func closingNameIsSafeOnlyInADialogOrBar(label: String, surface: Surface) async {
         func level(_ stand: RiskControl.Stand) async -> RiskLevel {
@@ -183,6 +184,7 @@ private extension RiskControl {
     @Test(arguments: [
         "Save as…", "Save changes", "Cancel order", "Close account", "저장 후 닫기", "주문 취소하기", "🗑 Cancel", "✕ Cancel", "Sa\u{200B}ve", "하기", "❌", "✗", "✘", "☒", "X", "××", "x2", "✕ 3",
         "\u{FE0F}", "✕\u{200B}", "\u{445}",
+        "Save (3)", "Save (all)", "Save S", "Save ⌘", "Save ⌘S now", "Close ▸", "Cancel (O) order", "하기 취소", "▾",
     ])
     func closingNameWithAnythingElseAsksInADialogToo(label: String) async {
         #expect(await RiskControl(label: label, isRisky: true).assessment(on: .nativeApp).level > .safe)

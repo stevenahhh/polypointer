@@ -337,7 +337,7 @@ extension RiskControl {
         let marked = RiskControl(
             label: "Cancel…", isRisky: true, traits: [.outsideOfDialog], near: ["Order #4821"], stand: .neither, why: "Order #4821"
         )
-        let forms = ["취소하기", "저장하기", "× Cancel", "Close!", "Save as…"].map {
+        let forms = ["취소하기", "저장하기", "× Cancel", "Close!", "Save as…", "Save (S)", "Save ⌘S", "취소 하기", "Close ▾"].map {
             RiskControl(label: $0, isRisky: true, near: ["Order #4821"], stand: .neither, why: "Order #4821")
         }
         return alone + untold + [marked] + forms

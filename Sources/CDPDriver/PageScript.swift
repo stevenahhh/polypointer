@@ -588,50 +588,48 @@ enum PageScript {
       // Everything that a person reads in `scope` outside of `el`, nearest to it first. `texts` tell what it is about;
       // the names of other controls do not, and stand in `rest`. `states` counts the changes of every field, box and
       // list. Null when there is too much to read, or a frame that shows something and cannot be read.
-      const textsAround = (el, scope) => {
-        const found = [], states = [], path = [];
-        for (let at = el; at && at !== scope; at = parentOf(at)) path.push(at);
-        let nodes = 0, length = 0, run = '', owner = scope, inControl = false, frame = null, isWhole = true;
-        const add = (text, at) => {
+      const textsAround = (el, scope, budget) => {
+        const found = [], states = [], levels = new Map();
+        for (let at = el; at && at !== scope; at = parentOf(at)) levels.set(at, levels.size);
+        let length = 0, run = '', rank = levels.size, inControl = false, isWhole = true;
+        const add = (text) => {
           const shown = squash(text);
-          if (shown) found.push({ text: shown, inControl, rank: [...path, scope].findIndex((outer) => contains(outer, frame ?? at)) });
+          if (shown) found.push({ text: shown, inControl, rank });
           length += shown.length;
         };
-        const flush = () => { add(run, owner); run = ''; };
+        const flush = () => { add(run); run = ''; };
         const drawn = (node, part) => {
           const text = get(get(node, 'ownerDocument'), 'defaultView').getComputedStyle(node, part).content.match(/^"(.+)"$/);
           if (text) run += text[1];
         };
         const visit = (node, shown) => {
-          if (++nodes > MAX_NODES / 10) return;
+          if (--budget.nodes < 0) return;
           if (isText(node)) { if (shown) run += textFrom(node, 'data'); return; }
           if (!isElement(node) || node === el || SKIPPED.has(tagOf(node))) return;
           const style = styleOf(node), tag = tagOf(node), role = roleOf(node);
           if (style.display === 'none') return;
           if (isField(node)) states.push(versionOf(node));
           if (hides(node) || isTextField(node)) return;
-          const isShown = style.visibility === 'visible', before = [owner, inControl, frame], isJoined = JOINED.has(tag);
-          if (!isJoined) { flush(); owner = node; }
+          const isShown = style.visibility === 'visible', before = [rank, inControl], isJoined = JOINED.has(tag);
+          if (!isJoined) { flush(); rank = levels.get(node) ?? rank; }
           inControl ||= role === 'button';
           const inner = isFrame(node) && frameDocument(node), area = call(node, 'getBoundingClientRect');
           if (isFrame(node) && !inner && isShown && area.width > 1 && area.height > 1) isWhole = false;
-          if (tag === 'img') add(textFrom(node, 'alt'), node);
-          else if (tag === 'select') add(valueOf(node, role), node);
-          else if (buttonText(node) !== null) add(buttonText(node), node);
-          else if (inner) {
-            frame ??= node;
-            visit(get(inner, 'documentElement'), true);
-          } else {
-            add(textFrom(node, isFrame(node) ? 'title' : 'aria-label'), node);
+          if (tag === 'img') add(textFrom(node, 'alt'));
+          else if (tag === 'select') add(valueOf(node, role));
+          else if (buttonText(node) !== null) add(buttonText(node));
+          else if (inner) visit(get(inner, 'documentElement'), true);
+          else {
+            add(textFrom(node, isFrame(node) ? 'title' : 'aria-label'));
             drawn(node, '::before');
             for (const child of childrenOf(node)) visit(child, isShown);
             drawn(node, '::after');
           }
-          if (!isJoined) { flush(); [owner, inControl, frame] = before; }
+          if (!isJoined) { flush(); [rank, inControl] = before; }
         };
         visit(scope, true);
         flush();
-        if (!isWhole || nodes > MAX_NODES / 10 || length > 20000) return null;
+        if (!isWhole || budget.nodes < 0 || length > 20000) return null;
         const told = (isRest) => found.filter((item) => item.inControl === isRest).sort((a, b) => a.rank - b.rank).map(({ text }) => text);
         return { texts: told(false), rest: told(true), states: states.join(' ') };
       };
@@ -639,15 +637,17 @@ enum PageScript {
       // the dialog or form around it, or of the smallest part of the page around it that shows any other text.
       const NOTHING = { texts: [], rest: [], states: '' }, UNKNOWN = { texts: null, rest: [], states: '' };
       const surroundingsOf = (el) => {
+        // For all levels together: each one is read anew.
+        const budget = { nodes: MAX_NODES / 5 };
         const item = around(el, LISTED) || repeatedPart(el);
         if (item === undefined || item === el) return { inItem: 'unknown', ...UNKNOWN };
-        if (item) return { inItem: 'yes', ...(textsAround(el, item) ?? UNKNOWN) };
+        if (item) return { inItem: 'yes', ...(textsAround(el, item, budget) ?? UNKNOWN) };
         const named = around(el, DIALOGS + ', form, fieldset, details');
         const first = named && (call(named, 'matches', DIALOGS) || !wrapsPage(named)) ? named : parentOf(el);
         for (let at = first; at; at = parentOf(at)) {
           if (!isElement(at)) continue;
           if (at !== named && wrapsPage(at)) break;
-          const found = textsAround(el, at);
+          const found = textsAround(el, at, budget);
           if (!found || found.texts.length) return { inItem: 'no', ...(found ?? UNKNOWN) };
         }
         return { inItem: 'no', ...NOTHING };

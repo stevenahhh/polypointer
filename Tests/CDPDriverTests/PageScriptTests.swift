@@ -322,6 +322,18 @@ struct PageScriptTests {
         }
     }
 
+    /// Every level around the target is read anew, so all of them share one limit. Beyond it the texts are unknown.
+    @Test func manyLevelsAroundTheTargetAreReadWithinALimit() async throws {
+        let nest = "for (let i = 0, n = box; i < 300; i++) { const d = document.createElement('div'); d.append(LEVEL); n.append(d); n = d; if (i == 299) n.append(b) }"
+        for (role, level, isKnown) in [("dialog", "'t' + i", true), ("none", "document.createElement('i')", false)] {
+            let page = try await ScriptPage("<div id=box role=\(role)></div><button id=b>T</button>")
+            try await page.page(nest.replacingOccurrences(of: "LEVEL", with: level))
+            let around = try await page.read("return r.signals('\(try await page.token("T"))')")
+            let texts = around["texts"]?.array?.compactMap(\.string)
+            #expect(texts?.count == (isKnown ? 300 : nil) && texts?.first == (isKnown ? "t299" : nil), "\(role)")
+        }
+    }
+
     @Test func theLastItemOfAListStaysOne() async throws {
         let page = try await ScriptPage("""
             <div id=list><div><h3>One</h3><button>T</button></div><div><h3>Two</h3><button>T</button></div></div>

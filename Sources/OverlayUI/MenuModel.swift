@@ -82,6 +82,7 @@ private extension MenuModel {
         case .macSlept: .statusStoppedSleep
         case .screenLocked: .statusStoppedLocked
         case .otherUser: .statusStoppedOtherUser
+        case .screenLockUnknown: .statusStoppedLockUnknown
         default: .statusStopped
         }
     }

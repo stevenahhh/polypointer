@@ -1,4 +1,5 @@
 import AppKit
+import IOKit
 import SeatCore
 import Synchronization
 
@@ -35,7 +36,9 @@ struct SessionEdge: Sendable {
     var timeAsleep: @Sendable () -> Duration
 
     static let live = SessionEdge(
-        observe: { SystemSessionObserver($0) }, stopCause: { currentStopCause() },
+        observe: { SystemSessionObserver($0) }, stopCause: {
+            stopCause(session: CGSessionCopyCurrentDictionary() as? [String: Any], consoleLocked: consoleLocked())
+        },
         timeAsleep: {
             // The first goes on while the Mac sleeps, the second does not.
             let all = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW), awake = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
@@ -43,13 +46,26 @@ struct SessionEdge: Sendable {
         }
     )
 
-    /// Public API tells whether this session is the one at the screen. For a locked screen there is only a
-    /// key that Apple does not document; if it is gone one day, the notification is all that is left.
-    private static func currentStopCause() -> StopCause? {
-        guard let session = CGSessionCopyCurrentDictionary() as? [String: Any],
-              session[kCGSessionOnConsoleKey as String] as? Bool == true
-        else { return .otherUser }
-        return session["CGSSessionScreenIsLocked"] as? Bool == true ? .screenLocked : nil
+    /// `session` is documented for whether this session is the one at the screen. Apple documents nothing
+    /// that tells whether the screen is locked. The key in `session` is there only while it is, so its
+    /// absence proves nothing; `consoleLocked` says no while it is not. Without that no, nobody may act.
+    static func stopCause(session: [String: Any]?, consoleLocked: Any?) -> StopCause? {
+        guard let session, session[kCGSessionOnConsoleKey as String] as? Bool == true else { return .otherUser }
+        let key = session["CGSSessionScreenIsLocked"]
+        if truth(consoleLocked) == true || key as? Bool == true { return .screenLocked }
+        return truth(consoleLocked) == false && (key == nil || key as? Bool == false) ? nil : .screenLockUnknown
+    }
+
+    /// Nil for anything but a yes or no, also for a number.
+    private static func truth(_ value: Any?) -> Bool? {
+        guard let value, CFGetTypeID(value as CFTypeRef) == CFBooleanGetTypeID() else { return nil }
+        return value as? Bool
+    }
+
+    private static func consoleLocked() -> Any? {
+        let root = IORegistryGetRootEntry(kIOMainPortDefault)
+        defer { IOObjectRelease(root) }
+        return IORegistryEntryCreateCFProperty(root, "IOConsoleLocked" as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue()
     }
 }
 

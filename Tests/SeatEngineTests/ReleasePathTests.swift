@@ -46,6 +46,33 @@ private let pointerDrag = Fixture.pointerDrag
         try await h.lease(Fixture.agentWindow, for: other)
     }
 
+    /// As `InputBackend.releaseAll` promises, also when the last resort finds a release that hangs.
+    @Test func aReleaseAtOnceJoinsTheReleaseThatRuns() async throws {
+        let gate = Signal(), backend = GestureBackend(releaseGate: gate)
+        let h = try Harness([backend])
+        let seat = try await h.seat()
+        let closing = Task { try await h.close(seat) }
+        try await wait(backend.releaseEntered)
+        let atOnce = Task { await h.host.releaseAtOnce() }
+        try await within { while await h.engine.stopEpoch.current == 0 { await Task.yield() } }
+        for _ in 0..<1000 { await Task.yield() }
+        #expect(backend.releaseCalls == 1)
+        gate.fire()
+        try await within { await atOnce.value }
+        _ = try await closing.value
+    }
+
+    @Test func aBackendReleasesASeatOnceAtATime() async throws {
+        let gate = Signal(), backend = GestureBackend(releaseGate: gate), releases = InputReleases()
+        let seat = try await Harness([backend]).open()
+        let first = releases.release(seat, by: backend), second = releases.release(seat, by: backend)
+        gate.fire()
+        try await within { for task in [first, second] { await task.value } }
+        #expect(backend.releaseCalls == 1)
+        try await within { await releases.release(seat, by: backend).value }
+        #expect(backend.releaseCalls == 2)
+    }
+
     /// Runs a click whose backend hangs in `perform` and then in `releaseAll`, past both bounds.
     private func hangRelease(of backend: GestureBackend, _ h: Harness, _ seat: SeatID) async throws {
         let action = h.start(click, seat)

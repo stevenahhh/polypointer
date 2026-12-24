@@ -1,3 +1,4 @@
+import AXDriver
 import MCPHost
 import SeatCore
 import SeatEngine
@@ -11,11 +12,17 @@ struct Drivers: Sendable {
     /// The first one that reads a window is asked about it.
     var readers: [any WindowReader] = []
     var guardPolicy: any GuardPolicy = VerifyOnlyGuardPolicy()
+    /// Hears of every window that an agent gave up or lost, once every release of its input has returned.
+    var windowVacated: @Sendable (WindowRef) -> Void = { _ in }
+    var browser: AgentBrowser?
     /// The gated features whose code is part of this build.
     var gated: Set<Gate> = []
 
-    /// Todos 11, 12, 14 and 15 add theirs. Drivers that read or watch use the services and the clock of the engine.
-    static func included(services: SystemServices, clock: any EngineClock) -> Drivers { Drivers() }
+    /// Todos 12, 14 and 15 add theirs. Drivers that read or watch use the services and the clock of the engine.
+    static func included(services: SystemServices, clock: any EngineClock) -> Drivers {
+        let accessibility = AccessibilityDriver(services: services, clock: clock)
+        return Drivers(backends: [accessibility], readers: [AccessibilityReader(driver: accessibility)])
+    }
 
     func reader(of window: WindowRef) -> (any WindowReader)? { readers.first { $0.reads(window) } }
 }

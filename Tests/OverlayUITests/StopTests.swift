@@ -126,7 +126,7 @@ struct RealEngineStopTests {
     @Test func aForeignStopRightBeforeTheResumeIsNotLost() async throws {
         let host = SeatHost(backends: [], humanFocus: NoFocus(), denyList: try .bundled(), clock: FakeClock())
         let control = StopControl(
-            stopEpoch: { await host.snapshot().stopEpoch }, stopAll: { await host.stopAll(for: $0) },
+            stopEpoch: { await host.snapshot().stopEpoch }, beginStop: { host.beginStop(for: $0) },
             resumeAll: {
                 await host.stopAll()
                 await host.resume()
@@ -140,7 +140,7 @@ struct RealEngineStopTests {
     @Test func aResumeWithoutAForeignStopResumes() async throws {
         let host = SeatHost(backends: [], humanFocus: NoFocus(), denyList: try .bundled(), clock: FakeClock())
         let control = StopControl(
-            stopEpoch: { await host.snapshot().stopEpoch }, stopAll: { await host.stopAll(for: $0) }, resumeAll: { await host.resume() }
+            stopEpoch: { await host.snapshot().stopEpoch }, beginStop: { host.beginStop(for: $0) }, resumeAll: { await host.resume() }
         )
         try await within { await control.stop().value }
         try await within { await control.stop().value }

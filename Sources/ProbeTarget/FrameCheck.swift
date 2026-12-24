@@ -20,6 +20,8 @@ extension ProbeApp {
             ("swap", ["win": "A", "with": "C"]), ("arrange", ["win": "A", "like": "B"]), ("arrange", ["win": "A", "like": "C"]),
             ("cover", ["win": "B", "by": "A"]), ("restore", ["win": "A"]), ("markers", ["win": "B", "on": true]),
             ("fill", ["win": "B", "color": "FF8000"]), ("markers", ["win": "B", "on": false]), ("fill", ["win": "B"]),
+            ("checkBox", ["win": "B", "on": true]), ("checkBox", ["win": "B", "on": false]),
+            ("toolbar", ["win": "B", "on": true]), ("toolbar", ["win": "B", "on": false]),
         ]
         for (name, arguments) in commands {
             leaveLayoutPending()
@@ -32,7 +34,7 @@ extension ProbeApp {
             problems += wrongAnswers(name, arguments, reply, settled)
         }
         // Joining could show a window, so only the refusals are checked here.
-        for arguments in [["op": "select", "win": "B"], ["op": "separate"], ["op": "other"]] where perform("tabs", arguments)["error"] == nil {
+        for arguments in [["op": "select", "win": "B"], ["op": "open"], ["op": "closeNew"], ["op": "separate"], ["op": "other"]] where perform("tabs", arguments)["error"] == nil {
             problems.append("tabs \(arguments): not refused although nothing is joined")
         }
         if NSWindow.allowsAutomaticWindowTabbing { problems.append("a command turned automatic tabs on") }

@@ -6,8 +6,13 @@ import Synchronization
 final class StopEpoch: Sendable {
     let running = RunningActions()
     private let value = Atomic<UInt64>(0)
-    /// Stops that have advanced the counter and have not reached the engine yet, by their epoch.
-    private let waiting = Mutex<[UInt64: StopCause]>([:])
+    private struct State {
+        /// Stops that have advanced the counter and have not reached the engine yet, by their epoch.
+        var waiting: [UInt64: StopCause] = [:]
+        var latest: (epoch: UInt64, cause: StopCause)?
+    }
+
+    private let state = Mutex(State())
 
     var current: UInt64 { value.load(ordering: .acquiring) }
 
@@ -17,19 +22,33 @@ final class StopEpoch: Sendable {
 
     /// Advances for a stop that the engine hears of later. Whoever sees the new epoch finds the cause here.
     func request(_ cause: StopCause) -> UInt64 {
-        let epoch = waiting.withLock { waiting in
+        let epoch = state.withLock { state in
             let epoch = advance()
-            waiting[epoch] = cause
+            state.waiting[epoch] = cause
+            state.latest = (epoch, cause)
             return epoch
         }
         running.endAll(for: cause)
         return epoch
     }
 
-    func arrived(_ epoch: UInt64) { waiting.withLock { _ = $0.removeValue(forKey: epoch) } }
+    /// Advances for a stop that the engine finds itself.
+    func advance(for cause: StopCause) -> UInt64 {
+        state.withLock { state in
+            let epoch = advance()
+            state.latest = (epoch, cause)
+            return epoch
+        }
+    }
+
+    func arrived(_ epoch: UInt64) { state.withLock { _ = $0.waiting.removeValue(forKey: epoch) } }
 
     /// The cause of the first stop that is on its way.
-    var requested: StopCause? { waiting.withLock { waiting in waiting.min { $0.key < $1.key }?.value } }
+    var requested: StopCause? { state.withLock { state in state.waiting.min { $0.key < $1.key }?.value } }
+
+    func latest(since epoch: UInt64) -> StopCause? {
+        state.withLock { state in state.latest.flatMap { $0.epoch > epoch ? $0.cause : nil } }
+    }
 }
 
 /// What one action's permit checks before each event: whether the action was sealed, the

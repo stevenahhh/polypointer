@@ -31,7 +31,7 @@ struct SeatTraces: Equatable, Sendable {
             var trace = self[receipt.seat] ?? Trace(seat: receipt.seat)
             trace.outcome = SeatBoard.Activity(receipt.outcome)
             keep(trace)
-        case .opened, .closed, .stopped, .resumed, .inputStuck:
+        case .opened, .closed, .stopped, .resumed, .inputStuck, .vacated:
             break
         }
     }

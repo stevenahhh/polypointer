@@ -22,6 +22,7 @@ struct EngineTruth: Sendable {
         case .stopped(let epoch): (isStopped, stopEpoch) = (true, epoch)
         case .resumed: (isStopped, stopCause) = (false, nil)
         case .inputStuck(let window, let unreleased): stuck[window] = unreleased
+        case .vacated: break
         }
         return CursorUpdate(position: position, event: event)
     }
@@ -65,12 +66,18 @@ final class FakeControl: SeatControl {
 
     var truth: EngineSnapshot { state.withLock { $0.truth.snapshot } }
 
-    func stopAll(for cause: StopCause) async {
+    func beginStop(for cause: StopCause) -> Task<Void, Never> {
         state.withLock {
             $0.calls.append("stop")
             $0.truth.stop(for: cause)
         }
         stopped.add()
+        return Task {}
+    }
+
+    func unseenStop(since epoch: UInt64) -> StopCause? {
+        let truth = truth
+        return truth.stopEpoch > epoch ? truth.stopCause : nil
     }
 
     func resume() async {

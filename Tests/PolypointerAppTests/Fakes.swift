@@ -114,6 +114,7 @@ final class FakeAccessibility: AccessibilitySystem {
     func tabBars(of window: AXWindow) throws -> [[AXTab]] { state.withLock { $0.tabs[window.element] }.map { [$0] } ?? [] }
     func observeFocus(pid: Int32, _ onChange: @escaping @Sendable () -> Void) throws -> any AXObservation { Observation() }
     func observeLayout(pid: Int32, _ onChange: @escaping @Sendable () -> Void) throws -> any AXObservation { Observation() }
+    func observeResize(of window: AXWindow, pid: Int32, _ onResize: @escaping @Sendable () -> Void) throws -> any AXObservation { Observation() }
     func observeClose(of window: AXWindow, pid: Int32, _ onClose: @escaping @Sendable () -> Void) throws -> any AXObservation {
         state.withLock { $0.closeHandlers[window] = onClose }
         return Observation()
@@ -203,12 +204,14 @@ struct HarmlessReader: WindowReader {
 
 @MainActor
 final class FakeRegistrar: HotKeyRegistrar {
-    private(set) var isRegistered = false
+    private var onPress: (@MainActor () -> Void)?
+    var isRegistered: Bool { onPress != nil }
     func register(_ combination: KeyCombination, onPress: @escaping @MainActor () -> Void) -> Bool {
-        isRegistered = true
+        self.onPress = onPress
         return true
     }
-    func unregister() { isRegistered = false }
+    func unregister() { onPress = nil }
+    func press() { onPress?() }
 }
 
 @MainActor

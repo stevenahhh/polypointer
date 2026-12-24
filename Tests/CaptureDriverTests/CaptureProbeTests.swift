@@ -45,7 +45,7 @@ struct CaptureProbeTests {
         let desk = Desk()
         desk.set { state in
             switch refusal {
-            case .lookup: break
+            case .lookup, .notification: break
             case .listing: state.sharedSize.width += 1
             case .filter: state.contentSize.width += 1
             case .conversion: state.pixelsPerPoint = 0
@@ -67,6 +67,13 @@ struct CaptureProbeTests {
         desk.set { $0.facts[Desk.window] = WindowFacts(size: CGSize(width: 800, height: 600), isOnScreen: true, process: nil) }
         let (_, seen) = try await measure(desk)
         #expect(seen.error == .geometryUncertain && seen.refusal == .lookup)
+    }
+
+    @Test func aResizeThatOnlyTheAppReportsIsNamed() async throws {
+        let desk = Desk()
+        desk.during(.imaging) { desk.set { $0.facts[Desk.window]?.resizes += 1 } }
+        let (_, seen) = try await measure(desk)
+        #expect(seen.error == .geometryUncertain && seen.refusal == .notification)
     }
 
     @Test func withoutTheGrantNoCallIsCounted() async throws {

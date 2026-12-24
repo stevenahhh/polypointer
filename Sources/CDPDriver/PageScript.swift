@@ -340,7 +340,8 @@ enum PageScript {
         return {
           nodes: [...new Set([...deep, ...reachOf(...deep, form, over)])], own: own.length, deep: deep.length,
           events: ['click', 'mousedown', 'mouseup', 'pointerdown', 'pointerup', 'touchstart', 'touchend', 'focus', 'focusin',
-            ...(changes ? ['input', 'change'] : []), ...(form ? ['submit', 'reset'] : [])],
+            ...(changes ? ['input', 'change'] : []), ...(form ? ['submit', 'reset'] : []),
+            ...(tagOf(el) === 'summary' ? ['toggle'] : [])],
         };
       };
       const itemOf = (el) => describe(el) || { el, role: 'text', label: visibleText(el) || null, value: null, secure: isClosed(el) };

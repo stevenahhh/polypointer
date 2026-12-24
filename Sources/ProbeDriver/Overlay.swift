@@ -6,6 +6,7 @@ import AppKit
 ///   overlay --guide clicks|screen     cases by the hand of the owner, only with gui-run --attended
 ///     --shortcut-by-hand              adds step 7, when posted shortcuts did not arrive in case 10a
 ///   overlay --self-check [DIR]        checks the harness without the screen; DIR gets the guide as images
+/// Case 10s takes secure event input for a moment. It runs alone and only after ten minutes without input.
 /// All but the last need `gui-run --log-dir DIR`, because these cases are no gate.
 enum Overlay {
     private enum Mode {
@@ -33,6 +34,13 @@ enum Overlay {
         guard missing.isEmpty else {
             Run.say("missing grants: \(missing.map(\.rawValue).joined(separator: ", ")); run preflight")
             return ExitCode.missingGrant
+        }
+
+        if case .cases(let cases) = mode, cases.contains(.secureField),
+           Run.attended || !SecureInput.isIdleEnough(ProcessInfo.processInfo.environment["POLY_IDLE_SECONDS"])
+        {
+            Run.say("case 10s needs gui-run without --attended and \(Int(SecureInput.idleRequired)) s without any input before it")
+            return ExitCode.notRun
         }
 
         let tag = UInt64.random(in: 1...UInt64.max)

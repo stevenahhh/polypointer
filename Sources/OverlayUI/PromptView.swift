@@ -180,14 +180,14 @@ final class PromptView: NSView {
         hint.heightAnchor.constraint(equalToConstant: max(hint.fittingSize.height, refusal.fittingSize.height)).isActive = true
         add(hint, below: 14)
         buttons = [(PromptChoice.deny, content.deny), (.approve, content.approve)].map { choice, title in
-            ClickOnlyButton(
+            let button = ClickOnlyButton(
                 title: title, help: content.buttonHelp, onDown: { onDown(choice, $0) },
                 onUp: { inside, input in onUp(inside ? choice : nil, input) }
             )
-        }
-        for button in buttons {
+            button.identifier = PromptPart.button(choice)
             button.font = styles.font(.body)
             if #available(macOS 26, *), styles.unit > 1.15 { button.controlSize = .extraLarge }
+            return button
         }
         let row = NSStackView(views: buttons)
         row.distribution = .fillEqually

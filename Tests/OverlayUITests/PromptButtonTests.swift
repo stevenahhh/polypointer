@@ -36,6 +36,29 @@ struct PromptButtonTests {
         #expect(ups == [true, false])
     }
 
+    /// The screen cases find the prompt and its buttons by these names.
+    @Test func thePartsOfAPromptHaveNamesThatFitTheirAnswer() throws {
+        let names = SeatNames(directory: FakeDirectory(), text: Localizer(preferences: ["en"]))
+        #expect(PromptPanel(names: names).panel.identifier == PromptPart.panel)
+        for subject in [PromptSubject.action(Fixture.request), .newApp(Fixture.app(.unproven)), .resume] {
+            var pressed: [PromptChoice] = []
+            let view = PromptView(PromptContent(subject, names: names), onDown: { choice, _ in pressed.append(choice) }, onUp: { _, _ in })
+            view.update(PromptState(isSettled: true))
+            for (part, choice) in [(PromptPart.approve, PromptChoice.approve), (PromptPart.deny, .deny)] {
+                let found = Self.all(in: view).filter { $0.identifier == part }
+                #expect(found.count == 1)
+                let event = try #require(NSEvent.mouseEvent(
+                    with: .leftMouseDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, eventNumber: 0,
+                    clickCount: 1, pressure: 1
+                ))
+                found.first?.mouseDown(with: event)
+                #expect(pressed.last == choice)
+            }
+        }
+    }
+
+    private static func all(in view: NSView) -> [NSView] { view.subviews.flatMap { [$0] + all(in: $0) } }
+
     @Test func overlayPanelsNeverTakeFocusAndStayVisible() {
         let cursor = CursorPanel(style: CursorStyle(slot: 0, name: "Agent 1"), label: "Cursor of Agent 1").panel
         let prompt = PromptPanel(names: SeatNames(directory: FakeDirectory(), text: Localizer(preferences: ["en"]))).panel

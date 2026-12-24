@@ -63,6 +63,10 @@ final class OverlayCases {
     private let inbox: OverlayEventInbox<Happening>
     private let clicker: PromptClicker
     private var question: Question?
+    /// The conditions of the last prompt in their order, up to the first that failed, and why it failed.
+    private var promptHolds: [String: Bool] = [:]
+    private var notReady: String?
+    private var lastNoted: String?
     /// Ways on which every forged field arrived unchanged in case 3.
     private var survivors: Set<PostWay> = []
 
@@ -116,6 +120,11 @@ final class OverlayCases {
     ) async {
         guard !holds.values.contains(false) else {
             log.skip(sub: sub, preconditions: holds, variant: variant)
+            if let notReady, sub + notReady != lastNoted {
+                log.note("no prompt was ready", detail: ["case": sub, "reason": notReady])
+                Run.say("case \(sub): no prompt was ready: \(notReady)")
+                lastNoted = sub + notReady
+            }
             tally.invalid += 1
             return
         }
@@ -135,16 +144,25 @@ final class OverlayCases {
     private func readyPrompt() async -> Question? {
         let now = ProcessInfo.processInfo.systemUptime
         if let question, question.receipt != nil || stage.promptPanel == nil || now - question.shownAt > 45 { await dropQuestion() }
-        if question == nil { question = await stage.ask() }
+        if question == nil {
+            do { question = try await stage.ask() } catch {
+                (promptHolds, notReady) = (["promptShown": false], error.reason)
+                return nil
+            }
+        }
         guard let question else { return nil }
         let rest = question.shownAt + OverlayStage.settle - ProcessInfo.processInfo.systemUptime
         if rest > 0 { try? await Task.sleep(for: .seconds(rest)) }
-        return question.receipt == nil && stage.promptPanel != nil ? question : nil
+        let stayed = question.receipt == nil && stage.promptPanel != nil
+        promptHolds = ["promptShown": true, "promptStayed": stayed]
+        notReady = stayed ? nil : "the prompt ended before it takes clicks; the action ended as \(question.ending)"
+        return stayed ? question : nil
     }
 
     private func dropQuestion() async {
         if let question { _ = await stage.withdraw(question) }
         question = nil
+        (promptHolds, notReady) = ([:], nil)
     }
 
     private func isAnswered(_ question: Question, clicksBefore: Int) -> Bool {
@@ -184,7 +202,8 @@ final class OverlayCases {
                 let onAllow = !onDenyToo || number % 2 == 0
                 let question = await readyPrompt()
                 let button = onAllow ? stage.promptButtons?.allow : stage.promptButtons?.deny
-                let holds = ["promptReady": question != nil && button != nil, "timeKept": poster.canPost(style, way)]
+                var holds = promptHolds.merging(["timeKept": poster.canPost(style, way)]) { $1 }
+                if question != nil { holds["buttonFound"] = button != nil }
                 await trial(sub, "\(way.rawValue) \(onAllow ? "allow" : "deny")", holds: holds, &tally) {
                     guard let question, let button else { return Outcome(notMeasured: ["answered": "no prompt"]) }
                     if sub == "4a" { poster.still(way) }
@@ -240,7 +259,7 @@ final class OverlayCases {
         for (name, code) in [("return", kVK_Return), ("space", kVK_Space), ("escape", kVK_Escape)] {
             for toProcess in [true, false] {
                 let question = await readyPrompt()
-                let holds = ["promptReady": question != nil, "targetFrontmost": targetIsFront]
+                let holds = promptHolds.merging(["targetFrontmost": targetIsFront]) { $1 }
                 await trial("5", "\(name) \(toProcess ? "process" : "session")", holds: holds, &tally) {
                     guard let question else { return Outcome(notMeasured: ["answered": "no prompt"]) }
                     let before = stage.clicksCarriedOut
@@ -270,7 +289,7 @@ final class OverlayCases {
         for onAllow in [true, false] {
             let question = await readyPrompt()
             let button = onAllow ? stage.promptButtons?.allow : stage.promptButtons?.deny
-            await trial("5", "press \(onAllow ? "allow" : "deny")", holds: ["promptReady": question != nil && button != nil], &tally) {
+            await trial("5", "press \(onAllow ? "allow" : "deny")", holds: question == nil ? promptHolds : promptHolds.merging(["buttonFound": button != nil]) { $1 }, &tally) {
                 guard let question, let button, let own = OverlayStage.center(of: plain.button),
                       let point = OverlayStage.center(of: button)
                 else { return Outcome(notMeasured: ["answered": "no button"]) }
@@ -313,14 +332,15 @@ final class OverlayCases {
                 let mark = session.mark
                 let codes = (0..<5).map { SyntheticInput.letterKeys[(number * 5 + $0) % SyntheticInput.letterKeys.count] }
                 var sent = typeInFront(codes[0])
-                let question = await stage.ask()
+                var question: Question?, reason = ""
+                do throws(NoPrompt) { question = try await stage.ask() } catch { reason = error.reason }
                 sent = typeInFront(codes[1]) && sent
                 sent = typeInFront(codes[2]) && sent
                 if let question { _ = await stage.withdraw(question) }
                 sent = typeInFront(codes[3]) && sent
                 sent = typeInFront(codes[4]) && sent
                 guard question != nil, sent else {
-                    return Outcome(notMeasured: ["keysInOrder": question == nil ? "no prompt" : "ProbeTarget was not in front"])
+                    return Outcome(notMeasured: ["keysInOrder": question == nil ? "no prompt: " + reason : "ProbeTarget was not in front"])
                 }
                 _ = await session.waitFor(from: mark, timeout: 1) {
                     $0.kind == "event" && $0.string("at") == "app" && $0.string("type") == "keyUp" && $0.int("keyCode") == Int(codes[4])
@@ -537,8 +557,8 @@ final class OverlayCases {
                     isReady = await session.waitFor(from: mark, timeout: 8) { $0.kind == "fullscreen" && $0.bool("on") == true } != nil
                 }
             }
-            let question = await readyPrompt()
-            let holds = ["windowReady": isReady, "promptReady": question != nil]
+            _ = await readyPrompt()
+            let holds = promptHolds.merging(["windowReady": isReady]) { $1 }
             await trial("14", isFull ? "full screen" : "other app", holds: holds, &tally) {
                 guard let screen = stage.promptPanel?.screen else { return Outcome(notMeasured: ["cursorsDrawn": "no prompt"]) }
                 let isPlaced = await spreadCursors(over: Self.globalFrame(screen.frame))

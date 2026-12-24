@@ -32,6 +32,8 @@ public enum Refusal: Hashable, Sendable {
     /// The app needs too long to tell all elements of the window, so nothing in it can be checked before an
     /// action. Observing again does not help.
     case windowTooLarge
+    /// The app gave no usable answer in time, for example because it is busy. Another try later can succeed.
+    case noAnswer
 }
 
 public enum StopCause: Hashable, Sendable {

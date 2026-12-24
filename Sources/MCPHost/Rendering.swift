@@ -90,6 +90,7 @@ private extension Refusal {
         case .surroundingsUnknown: "surroundings_unknown"
         case .commandGoesElsewhere: "command_goes_elsewhere"
         case .windowTooLarge: "window_too_large"
+        case .noAnswer: "app_not_responding"
         }
     }
 }

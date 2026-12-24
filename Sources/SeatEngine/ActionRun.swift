@@ -257,6 +257,7 @@ extension SeatEngine {
         case .staleElement, .surroundingsChanged: .staleElement
         case .commandGoesElsewhere: .commandGoesElsewhere
         case .windowTooLarge: .windowTooLarge
+        case .noAnswer: .noAnswer
         case .tabNotSelected: .tabNotSelected
         case .tabBar: .tabBar
         case .ambiguousWindow: .ambiguousWindow

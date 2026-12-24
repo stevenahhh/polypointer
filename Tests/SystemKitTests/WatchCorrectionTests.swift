@@ -43,6 +43,8 @@ struct WatchCorrectionTests {
         try await watchBThroughA()
         harness.accessibility.setWindows([], pid: Fixture.editor)
         try await closeA()
+        // The search at the end of the recheck asks again, because B is on screen.
+        try await advanceThroughARecheck()
         #expect(try await harness.next(of: catalog.lostWatches) == Fixture.b)
         #expect(try await harness.next(of: catalog.closedWindows) == Fixture.a)
         #expect(harness.accessibility.liveCloseObservations == 0)

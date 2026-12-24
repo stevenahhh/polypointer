@@ -6,7 +6,8 @@ import SystemKit
 ///   catalog   first windows A and B, which differ in title and place: each must match its own
 ///             accessibility window. Then B gets the title and frame of A: both must be ambiguous
 ///   catalog tabs   counts nothing: writes down how real tabs look from outside, see TabFacts
-/// Needs the commands `title`, `frame` and `tabs` of ProbeTarget. It posts no event.
+/// Needs the commands `arrange` and `tabs` of ProbeTarget. It posts no event. After a failure the log says
+/// what the window server and accessibility tell about the windows of ProbeTarget.
 enum Catalog {
     private static let limit = Duration.seconds(2)
     private static let pause = Duration.milliseconds(100)
@@ -35,8 +36,9 @@ enum Catalog {
             Run.say("ProbeTarget named no windows")
             return ExitCode.failure
         }
+        let facts = TabFacts(session: session, log: log, numbers: numbers)
         if isAboutTabs {
-            let isDone = await TabFacts(session: session, log: log, numbers: numbers).record()
+            let isDone = await facts.record()
             log.finish()
             Run.say("catalog tabs: \(isDone ? "every step was done" : "ProbeTarget did not do every step"); the facts are in the log")
             return isDone ? ExitCode.ok : ExitCode.failure
@@ -52,18 +54,13 @@ enum Catalog {
         if case .one(let first) = found[0], case .one(let second) = found[1] {
             isDistinct = apart && a != b && first.element != second.element && first.title == "A" && second.title == "B"
         }
+        var sides = isDistinct ? [:] : facts.bothSides()
         if !isDistinct { trial.fail(["distinct": 0]) }
         trial.end(
             pass: isDistinct, metrics: ["distinct": isDistinct ? 1 : 0],
-            detail: ["listed": apart, "A": describe(found[0]), "B": describe(found[1])])
+            detail: ["listed": apart, "A": describe(found[0]), "B": describe(found[1])].merging(sides) { $1 })
 
-        guard let frame = (try? services.catalog.windows())?.first(where: { $0.window == windows[0] })?.frame,
-              await session.request(["cmd": "title", "win": "B", "title": "A"])?.bool("ok") == true,
-              await session.request([
-                  "cmd": "frame", "win": "B", "x": Double(frame.minX), "y": Double(frame.minY),
-                  "w": Double(frame.width), "h": Double(frame.height),
-              ])?.bool("ok") == true
-        else {
+        guard await session.request(["cmd": "arrange", "win": "B", "like": "A"])?.bool("ok") == true else {
             Run.say("ProbeTarget did not arrange its windows, so the second case did not run")
             return ExitCode.failure
         }
@@ -71,10 +68,11 @@ enum Catalog {
         let alike = await listing(windows, services, clock) { $0.title == $1.title && $0.frame == $1.frame }
         let twins = await [match(windows[0], services, clock), match(windows[1], services, clock)]
         let isAmbiguous = alike && twins.allSatisfy { if case .ambiguous = $0 { true } else { false } }
+        sides = isAmbiguous ? [:] : facts.bothSides()
         if !isAmbiguous { trial.fail(["ambiguous": 0]) }
         trial.end(
             pass: isAmbiguous, metrics: ["ambiguous": isAmbiguous ? 1 : 0],
-            detail: ["listed": alike, "A": describe(twins[0]), "B": describe(twins[1])])
+            detail: ["listed": alike, "A": describe(twins[0]), "B": describe(twins[1])].merging(sides) { $1 })
 
         log.finish()
         Run.say("catalog: distinct \(isDistinct ? "passed" : "FAILED"), ambiguous \(isAmbiguous ? "passed" : "FAILED")")

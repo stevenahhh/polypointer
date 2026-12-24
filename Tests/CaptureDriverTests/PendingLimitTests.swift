@@ -115,9 +115,18 @@ struct PendingLimitTests {
                 arrivals.arrive()
                 await release.wait()
             }
+            // The places of the round before come back one after another, so a refused capture starts again.
             let hung = windows.map { window in
-                ends.append(Signal())
-                return rig.start(window, by: first, ended: ends[ends.count - 1])
+                Task { () -> (error: CaptureError?, ended: Signal) in
+                    for _ in 0..<100_000 {
+                        let ended = Signal()
+                        let capture = rig.start(window, by: first, ended: ended)
+                        let error = await withTaskCancellationHandler { await capture.value.error } onCancel: { capture.cancel() }
+                        if error != .overloaded { return (error, ended) }
+                        await Task.yield()
+                    }
+                    return (.overloaded, Signal())
+                }
             }
             try await within { await entered.wait() }
             rig.desk.set { state in
@@ -126,7 +135,11 @@ struct PendingLimitTests {
             }
             // As the session does when the lease ends.
             for capture in hung { capture.cancel() }
-            for capture in hung { #expect(try await within { await capture.value }.error == .cancelled) }
+            for capture in hung {
+                let (error, ended) = try await within { await capture.value }
+                #expect(error == .cancelled)
+                ends.append(ended)
+            }
         }
         /// The places come back a moment later.
         func capture(_ window: WindowRef, by seat: SeatID, until isWanted: @escaping @Sendable (CaptureError?) -> Bool) async throws {

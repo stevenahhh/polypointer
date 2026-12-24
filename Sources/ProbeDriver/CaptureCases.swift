@@ -277,10 +277,16 @@ final class CaptureCases {
         try await focus("A")
         // The first picture of a process takes longer than the others, so its times do not count.
         try await requirePicture(scene)
-        guard var call = Self.call(in: try await requirePicture(scene)) else { throw Failure(description: "the picture call has no times") }
+        var times: (offset: Double, length: Double)?
         for index in 0..<(limit ?? 50) {
             if change == "close", index > 0 { try await ask("restore", ["win": "B"]) }
             scene = try await place(base)
+            if times == nil {
+                // As long after the capture before it as a trial, because one right after another is faster.
+                times = Self.call(in: try await requirePicture(scene))
+                scene = try await place(base)
+            }
+            guard let call = times else { throw Failure(description: "the picture call has no times") }
             // As the app does with a leased window.
             let isWatched = try await catalog.watch(scene.window) == .watching
             let share = Double(index % 9 + 1) / 10
@@ -315,7 +321,8 @@ final class CaptureCases {
                             lookups: before...after)
                     }
                 }
-                if let next = Self.call(in: shot) { call = next }
+                // Nil after a trial that ended before its picture was there, so the next one measures afresh.
+                times = Self.call(in: shot)
 
                 var outcome: Outcome
                 if shot.image != nil, shot.seen.windowSize != scene.size {
@@ -334,6 +341,7 @@ final class CaptureCases {
                     trial.fail(["imageAfterClose": 1])
                     outcome.pass = false
                 }
+                if shot.seen.pictureStart == nil { outcome.tally["ended before the picture call"] = 1 }
                 if shot.seen.pictureStart != nil, shot.seen.pictureEnd == nil {
                     outcome.tally[shot.seen.pictureCallReturned ? "call returned, no answer" : "call did not return"] = 1
                 }

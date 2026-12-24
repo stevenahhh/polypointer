@@ -40,6 +40,15 @@ enum OtherAppChecks {
             let bad = await attempt(click, change)
             check("\(name) fails", !bad.outcome.pass && bad.missed.contains(metric))
         }
+        for (name, metric, time, change) in [
+            ("a target that comes to the front 100 ms later", "activations", "activatedAfterMs", { $0.activatesLate = 0.1 }),
+            ("a window that passes another application 200 ms later", "passedWindows", "passedAfterMs", { $0.passesLate = 0.2 }),
+            ("a third application that is in front 300 ms later", "frontLost", "frontLostSeenAfterMs", { $0.losesFrontLate = 0.3 }),
+        ] as [(String, String, String, (SimulatedTarget) -> Void)] {
+            let late = await attempt(click, change)
+            check("\(name) fails the click", !late.outcome.pass && late.missed.contains(metric))
+            check("\(name): the log has the time", (late.outcome.detail[time] as? Double).map { (100...600).contains($0) } == true)
+        }
         let inside = await attempt(click) { $0.clickRaisesB = true }
         check("an order that changes only inside the target passes and is logged",
               inside.outcome.pass && (inside.outcome.detail["orders"] as? [String: Any])?["serverChanged"] as? Bool == true)
@@ -81,6 +90,12 @@ enum OtherAppChecks {
         }
         check("ready behind the window of ProbeDriver", !holds(ready, [100, 5, 6]).values.contains(false))
         check("B in front of the window of ProbeDriver is not ready", holds(ready, [6, 100, 5])["driverOverB"] == false)
+        let backAgain = OtherAppGate.preconditions(
+            ready, windows: [100, 5, 6], target: 1, cover: 100, b: 6, driver: 9, cameForward: true)
+        check("a target that came forward and went back between two trials is not ready", backAgain["targetInactive"] == false)
+        check("after a trial that decides, nothing lost is repaired",
+              !OtherAppGate.mayRepair(backAgain, decides: true) && OtherAppGate.mayRepair(backAgain, decides: false)
+                  && OtherAppGate.mayRepair(holds(ready, [100, 5, 6]), decides: true))
         check("a third application in front is not ready",
               holds(ProbeEvent(index: 0, fields: ["active": false, "frontmostPid": 3]), [100, 5, 6])["driverInFront"] == false)
 

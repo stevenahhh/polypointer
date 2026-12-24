@@ -148,9 +148,12 @@ log.finish()                                      // the run did what it set out
     build, and repeat the trial. The earlier run stays listed and needs a written reason.
 - other-app-click (todo 3, for todo 15): clicks into ProbeTarget while ProbeDriver itself is in front, with a window
   over the target. `passedWindows` counts the windows of the target that came in front of a window of another
-  application at any reading of the window server during the trial. Nobody opens, closes or moves windows meanwhile:
-  a window of another application that goes back by itself looks the same. A `go` holds only for views that accept
-  the first click. Survey logs have the setting `series: survey` and never count.
+  application at any reading of the window server during the trial. A trial watches on for 0.5 s after the click,
+  with nothing repaired meanwhile, so a front or an order that is lost late fails the click that caused it; the
+  detail names the time. What shows later still is a failed precondition of the next trial (`lost`).
+  Nobody opens, closes or moves windows meanwhile: a window of another application that goes back by itself looks
+  the same. A `go` holds only for views that accept the first click. Survey logs have the setting
+  `series: survey` and never count.
 - key-hold: write one trial per Korean sentence, in the negative control too. One long trial would
   exceed `maxTrialSeconds`, and in this gate that decides the verdict.
 - key-hold and key-hold-private (todo 4): a replayed key that lost its tag looks exactly like the

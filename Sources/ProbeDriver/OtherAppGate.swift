@@ -114,29 +114,32 @@ enum OtherAppGate {
         let cover = CoverWindow(over: rig.frameOfB)
 
         var valid = 0, passes = 0, attempts = 0, lostState = false
+        var last = LastTrial(mark: rig.session.mark, decides: false)
         var fates: [String: [String: Int]] = [:]
         while valid < options.planned && attempts < options.planned + max(2, options.planned / 10) {
             attempts += 1
             let next = options.cases[valid % options.cases.count]
-            let before: ProbeEvent, wasReset: Bool
+            let ready: Ready
             do {
-                (before, wasReset) = try await prepare(next, rig, cover)
+                ready = try await prepare(next, after: last, rig, cover)
             } catch {
                 return FocusRig.stop(error, log)
             }
             if log.displaysChanged { return FocusRig.stopForDisplays() }
-            let holds = preconditions(
-                before, windows: LiveServerWatch.windows(), target: rig.session.pid, cover: cover.number, b: rig.spots.covered.window)
+            let holds = ready.holds
             if holds.values.contains(false) {
                 if valid > 0 { lostState = true }
                 log.skip(sub: next.sub, preconditions: holds, variant: next.loggedVariant)
+                last = LastTrial(mark: rig.session.mark, decides: false)
                 continue
             }
+            last = LastTrial(mark: rig.session.mark, decides: !next.isInformation)
             let trial = log.start(sub: next.sub, preconditions: holds, variant: next.loggedVariant)
             var outcome = await next.perform(FocusTrial(
-                stage: rig.session, hands: rig.hands, before: before, spot: rig.spots.covered, server: rig.server,
+                stage: rig.session, hands: rig.hands, before: ready.state, spot: rig.spots.covered, server: rig.server,
                 miss: next.isInformation ? nil : { trial.fail($0) }))
-            outcome.detail["madeAMainBefore"] = wasReset
+            outcome.detail["madeAMainBefore"] = ready.madeAMain
+            if !ready.repaired.isEmpty { outcome.detail["repairedBefore"] = ready.repaired }
             if let fate = outcome.detail["fate"] as? String { fates["\(next.sub) \(next.name)", default: [:]][fate, default: 0] += 1 }
             if !outcome.pass { await Task.yield() }
             if trial.end(pass: outcome.pass, metrics: outcome.metrics, notMeasured: outcome.notMeasured, detail: outcome.detail) {
@@ -149,39 +152,72 @@ enum OtherAppGate {
         return valid == options.planned && passes == valid && !lostState ? ExitCode.ok : ExitCode.failure
     }
 
-    /// Puts ProbeDriver in front and its window over B. A is made the main window of the target again only
-    /// after a trial that changed that, because the call could itself change what the next click does.
+    /// The trial before the next one. `mark` is where its events begin; a trial that passed has no activation there.
+    private struct LastTrial {
+        let mark: Int
+        let decides: Bool
+    }
+
+    private struct Ready {
+        var state: ProbeEvent
+        var holds: [String: Bool]
+        /// The preconditions that did not hold until the front was given back.
+        var repaired: [String] = []
+        var madeAMain = false
+    }
+
+    /// Looks before it repairs. After a trial that decides something, a front or an order that was lost stays as
+    /// it is: the failed precondition then shows it, and the checker counts it as a failure. Otherwise this puts
+    /// ProbeDriver in front and its window over B. A is made the main window of the target again only after a
+    /// trial that changed that, because the call could itself change what the next click does.
     @MainActor
     private static func prepare(
-        _ next: Case, _ rig: FocusRig, _ cover: CoverWindow
-    ) async throws -> (state: ProbeEvent, wasReset: Bool) {
-        let session = rig.session
-        _ = try await FocusRig.answer(["cmd": "set", "acceptsFirstMouse": next.acceptsFirstMouse, "stallOnKeyChangeMs": 0], session)
-        let state = try await FocusRig.answer(["cmd": "state"], session)
-        if state.bool("active") == true || state.int("frontmostPid") != Int(getpid()) {
-            let mark = session.mark
-            _ = try await FocusRig.answer(["cmd": "yield", "pid": Int(getpid())], session)
-            if state.bool("active") == true {
-                _ = await session.waitFor(from: mark, timeout: 2) { $0.kind == "active" && $0.bool("isActive") == false }
-            }
+        _ next: Case, after last: LastTrial, _ rig: FocusRig, _ cover: CoverWindow
+    ) async throws -> Ready {
+        let session = rig.session, a = rig.numberOfA, b = rig.spots.covered.window
+        func look(from mark: Int) async throws -> Ready {
+            let state = try await FocusRig.answer(["cmd": "state"], session)
+            let cameForward = session.events(since: mark).contains { $0.kind == "active" && $0.bool("isActive") == true }
+            return Ready(state: state, holds: preconditions(
+                state, windows: LiveServerWatch.windows(), target: session.pid, cover: cover.number, b: b, cameForward: cameForward))
         }
-        let a = rig.numberOfA, b = rig.spots.covered.window
+        _ = try await FocusRig.answer(["cmd": "set", "acceptsFirstMouse": next.acceptsFirstMouse, "stallOnKeyChangeMs": 0], session)
+        let found = try await look(from: last.mark)
+        guard mayRepair(found.holds, decides: last.decides) else { return found }
+        let lost = found.holds.filter { !$0.value }.keys.sorted()
+        if !lost.isEmpty { try await takeFront(from: found.state, rig) }
         let isOrdered = ServerOrder.isInFront(a, of: b, in: LiveServerWatch.windows()), main = await rig.hands.mainWindow()
         let needsReset = !isOrdered || main != "A"
         if needsReset { _ = await rig.hands.ax(.main("A")) }
-        cover.bringForward()
-        _ = await OverlayStage.wait(0.5) {
-            let windows = LiveServerWatch.windows()
-            return NSApplication.shared.isActive && ServerOrder.isInFront(cover.number, of: b, in: windows) && ServerOrder.isInFront(a, of: b, in: windows)
+        if !lost.isEmpty || needsReset {
+            cover.bringForward()
+            _ = await OverlayStage.wait(0.5) {
+                let windows = LiveServerWatch.windows()
+                return NSApplication.shared.isActive && ServerOrder.isInFront(cover.number, of: b, in: windows) && ServerOrder.isInFront(a, of: b, in: windows)
+            }
         }
-        return (try await FocusRig.answer(["cmd": "state"], session), needsReset)
+        var ready = try await look(from: lost.isEmpty ? last.mark : session.mark)
+        ready.repaired = lost
+        ready.madeAMain = needsReset
+        return ready
     }
 
+    static func mayRepair(_ holds: [String: Bool], decides: Bool) -> Bool { !decides || !holds.values.contains(false) }
+
+    @MainActor
+    private static func takeFront(from state: ProbeEvent, _ rig: FocusRig) async throws {
+        let mark = rig.session.mark
+        _ = try await FocusRig.answer(["cmd": "yield", "pid": Int(getpid())], rig.session)
+        guard state.bool("active") == true else { return }
+        _ = await rig.session.waitFor(from: mark, timeout: 2) { $0.kind == "active" && $0.bool("isActive") == false }
+    }
+
+    /// `cameForward`: the target was activated since the last trial began, even if it is not active any more.
     static func preconditions(
-        _ state: ProbeEvent, windows: [Int], target: pid_t, cover: Int, b: Int, driver: pid_t = getpid()
+        _ state: ProbeEvent, windows: [Int], target: pid_t, cover: Int, b: Int, driver: pid_t = getpid(), cameForward: Bool = false
     ) -> [String: Bool] {
         [
-            "targetInactive": state.bool("active") == false && state.int("frontmostPid") != Int(target),
+            "targetInactive": state.bool("active") == false && state.int("frontmostPid") != Int(target) && !cameForward,
             "driverInFront": state.int("frontmostPid") == Int(driver),
             "driverOverB": ServerOrder.isInFront(cover, of: b, in: windows),
         ]
@@ -217,7 +253,17 @@ private final class CoverWindow {
 }
 
 extension FocusTrial {
-    private static let calm: [String: Double] = ["activations": 0, "passedWindows": 0]
+    private static let calm: [String: Double] = ["activations": 0, "passedWindows": 0, "frontLost": 0]
+    /// How long a trial watches on before anything is repaired. What the click causes later than this shows as a
+    /// failed precondition of the next trial.
+    static let late = 0.5
+
+    /// What a trial has shown so far, apart from what every trial behind another application must keep.
+    private struct Shown {
+        var metrics: [String: Double]
+        var untried: [String: String] = [:]
+        var detail: [String: Any] = [:]
+    }
 
     /// One click on B while another application is in front.
     func clickBehind(_ shape: FocusShape) async -> FocusOutcome {
@@ -225,14 +271,13 @@ extension FocusTrial {
         server?.start()
         let posted = await hands.click(shape, at: spot)
         await arrival(of: "leftMouseUp", from: start)
-        let after = await stage.request(["cmd": "state"], timeout: 3)
-        let orders = await orders(since: start, began: began)
-        let facts = FocusFacts(stage.events(since: start), before: before, spot: spot, now: hands.now)
-        return settled(
-            ["deliveries": Double(facts.deliveries)], wanted: ["deliveries": 1], facts, after, orders,
-            untried: posted && ![.neverArrived, .arrivedWithoutTag].contains(facts.fate)
-                ? [:] : ["deliveries": "no press with the tag reached ProbeTarget (posted \(posted))"],
-            detail: ["posted": posted, "fate": facts.fate.rawValue, "presses": facts.pressDetail])
+        return await watched(from: start, began, wanted: ["deliveries": 1]) { facts, _ in
+            let isTried = posted && ![.neverArrived, .arrivedWithoutTag].contains(facts.fate)
+            return Shown(
+                metrics: ["deliveries": Double(facts.deliveries)],
+                untried: isTried ? [:] : ["deliveries": "no press with the tag reached ProbeTarget (posted \(posted))"],
+                detail: ["posted": posted, "fate": facts.fate.rawValue, "presses": facts.pressDetail])
+        }
     }
 
     /// One scroll over B while another application is in front.
@@ -241,15 +286,13 @@ extension FocusTrial {
         server?.start()
         let posted = hands.scroll(at: spot, namesWindow: namesWindow)
         _ = await stage.waitFor(from: start, timeout: Self.signal) { Self.isAtCanvas("scrollWheel", $0) }
-        let after = await stage.request(["cmd": "state"], timeout: 3)
-        let orders = await orders(since: start, began: began)
-        let events = stage.events(since: start)
-        let arrived = events.filter { $0.string("at") == "app" && $0.string("type") == "scrollWheel" && $0.bool("tagged") == true }
-        return settled(
-            ["deliveries": Double(events.filter { Self.isAtCanvas("scrollWheel", $0) }.count)], wanted: ["deliveries": 1],
-            FocusFacts(events, before: before, spot: spot, now: hands.now), after, orders,
-            untried: posted ? [:] : ["deliveries": "the scroll could not be created"],
-            detail: ["posted": posted, "arrivedIn": arrived.map { $0.string("win") ?? "none" }])
+        return await watched(from: start, began, wanted: ["deliveries": 1]) { _, events in
+            let arrived = events.filter { $0.string("at") == "app" && $0.string("type") == "scrollWheel" && $0.bool("tagged") == true }
+            return Shown(
+                metrics: ["deliveries": Double(events.filter { Self.isAtCanvas("scrollWheel", $0) }.count)],
+                untried: posted ? [:] : ["deliveries": "the scroll could not be created"],
+                detail: ["posted": posted, "arrivedIn": arrived.map { $0.string("win") ?? "none" }])
+        }
     }
 
     /// Presses a control of B that has no target of its own, and says which window got its command.
@@ -270,54 +313,72 @@ extension FocusTrial {
         }
         let error = await hands.ax(control.step)
         _ = await stage.waitFor(from: start, timeout: Self.signal) { $0.kind == "command" }
-        let after = await stage.request(["cmd": "state"], timeout: 3)
-        let orders = await orders(since: start, began: began)
-        let events = stage.events(since: start)
-        let receivers = events.filter { $0.kind == "command" }.map { $0.string("win") ?? "none" }
-        var metrics: [String: Double] = [
-            "pressed": error == 0 ? 1 : 0,
-            "commandsInPressedWindow": Double(receivers.filter { $0 == "B" }.count),
-            "commandsInOtherWindow": Double(receivers.filter { $0 != "B" }.count),
-        ]
         var wanted: [String: Double] = ["pressed": 1, "commandsInPressedWindow": 1, "commandsInOtherWindow": 0]
-        if afterMain {
-            metrics["mainIsB"] = main == "B" ? 1 : 0
-            wanted["mainIsB"] = 1
+        if afterMain { wanted["mainIsB"] = 1 }
+        return await watched(from: start, began, wanted: wanted) { _, events in
+            let receivers = events.filter { $0.kind == "command" }.map { $0.string("win") ?? "none" }
+            var metrics: [String: Double] = [
+                "pressed": error == 0 ? 1 : 0,
+                "commandsInPressedWindow": Double(receivers.filter { $0 == "B" }.count),
+                "commandsInOtherWindow": Double(receivers.filter { $0 != "B" }.count),
+            ]
+            if afterMain { metrics["mainIsB"] = main == "B" ? 1 : 0 }
+            let why = "the accessibility call on the control failed (\(error))"
+            return Shown(
+                metrics: metrics, untried: error == 0 ? [:] : ["commandsInPressedWindow": why, "commandsInOtherWindow": why],
+                detail: [
+                    "receivers": receivers, "pressError": Int(error), "mainError": Int(mainError),
+                    "mainBefore": mainBefore ?? "none", "mainAtPress": main ?? "none",
+                ])
         }
-        let why = "the accessibility call on the control failed (\(error))"
-        return settled(
-            metrics, wanted: wanted, FocusFacts(events, before: before, spot: spot, now: hands.now), after, orders,
-            untried: error == 0 ? [:] : ["commandsInPressedWindow": why, "commandsInOtherWindow": why],
-            detail: [
-                "receivers": receivers, "pressError": Int(error), "mainError": Int(mainError),
-                "mainBefore": mainBefore ?? "none", "mainAtPress": main ?? "none",
-            ])
     }
 
-    /// Adds what every trial behind another application must keep. A case that only informs and was not
-    /// tried did not lose; where the case has to work, the same is a failure.
-    private func settled(
-        _ metrics: [String: Double], wanted: [String: Double], _ facts: FocusFacts, _ after: ProbeEvent?,
-        _ orders: (served: ServerOrder, detail: [String: Any])?, untried: [String: String], detail: [String: Any]
-    ) -> FocusOutcome {
-        let isActive = after?.bool("active") != false
-        var metrics = metrics, notMeasured: [String: String] = [:], detail = detail
-        metrics["activations"] = Double(max(facts.activations, isActive ? 1 : 0))
-        if let orders, orders.served.reads > 1 {
-            metrics["passedWindows"] = Double(orders.served.passed(by: Set(windowNames.keys)))
-            detail["orders"] = orders.detail
-        } else {
-            notMeasured["passedWindows"] = "the list of the window server was not read"
-        }
-        let wanted = wanted.merging(Self.calm) { $1 }
-        for (name, good) in wanted where metrics[name].map({ $0 != good }) == true { miss?([name: metrics[name]!]) }
-        if metrics["passedWindows"] == nil { miss?([:]) }
-        if miss == nil {
-            for (name, why) in untried {
-                metrics[name] = nil
-                notMeasured[name] = why
+    /// Looks at once, and again after `late` seconds in which nothing is touched, so that a front or an order that
+    /// is lost late still fails this trial. A case that only informs and was not tried did not lose; where the case
+    /// has to work, the same is a failure.
+    private func watched(
+        from start: Int, _ began: Double, wanted: [String: Double], _ show: (FocusFacts, ArraySlice<ProbeEvent>) -> Shown
+    ) async -> FocusOutcome {
+        var reported: Set<String> = []
+        func judge(_ state: ProbeEvent?, _ orders: (served: ServerOrder, detail: [String: Any])?) -> FocusOutcome {
+            let events = stage.events(since: start), seen = (hands.now - began) * 1000
+            let facts = FocusFacts(events, before: before, spot: spot, now: hands.now)
+            let shown = show(facts, events)
+            var metrics = shown.metrics, notMeasured: [String: String] = [:], detail = shown.detail
+            let isActive = state?.bool("active") != false, isInFront = state?.int("frontmostPid") == Int(getpid())
+            metrics["activations"] = Double(max(facts.activations, isActive ? 1 : 0))
+            metrics["frontLost"] = isInFront ? 0 : 1
+            if metrics["activations"] != 0 {
+                let first = events.first { $0.kind == "active" && $0.bool("isActive") == true }?.fields["t"] as? Double
+                detail["activatedAfterMs"] = first.map { ($0 - began) * 1000 } ?? seen
             }
+            if !isInFront { detail["frontLostSeenAfterMs"] = seen }
+            if let orders, orders.served.reads > 1 {
+                let passes = orders.served.passes(by: Set(windowNames.keys))
+                metrics["passedWindows"] = Double(passes.count)
+                if let first = passes.firstAt { detail["passedAfterMs"] = (first - began) * 1000 }
+                detail["orders"] = orders.detail
+            } else {
+                notMeasured["passedWindows"] = "the list of the window server was not read"
+            }
+            let wanted = wanted.merging(Self.calm) { $1 }
+            for (name, good) in wanted {
+                if let value = metrics[name], value != good, reported.insert(name).inserted { miss?([name: value]) }
+            }
+            if metrics["passedWindows"] == nil, reported.insert("unread").inserted { miss?([:]) }
+            if miss == nil {
+                for (name, why) in shown.untried {
+                    metrics[name] = nil
+                    notMeasured[name] = why
+                }
+            }
+            return FocusOutcome(pass: metrics == wanted, metrics: metrics, notMeasured: notMeasured, detail: detail)
         }
-        return FocusOutcome(pass: metrics == wanted, metrics: metrics, notMeasured: notMeasured, detail: detail)
+
+        let state = await stage.request(["cmd": "state"], timeout: 3)
+        _ = judge(state, await orders(since: start, began: began, goesOn: true))
+        _ = await stage.waitFor(from: start, timeout: Self.late) { $0.kind == "active" && $0.bool("isActive") == true }
+        let last = await stage.request(["cmd": "state"], timeout: 3)
+        return judge(last, await orders(since: start, began: began, settle: 0))
     }
 }

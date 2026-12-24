@@ -18,12 +18,18 @@ struct ServerOrder {
 
     private(set) var stretches: [Stretch] = []
     private(set) var reads = 0
+    /// Between two readings up to `settle`, and after it.
     private(set) var longestGapMs = 0.0
+    private(set) var lateGapMs = 0.0
+    private var isSettled = false
     private var lastEnd: Double?
 
     mutating func add(_ windows: [Int], from start: Double, to end: Double) {
         reads += 1
-        if let lastEnd { longestGapMs = max(longestGapMs, (end - lastEnd) * 1000) }
+        if let lastEnd {
+            let gap = (end - lastEnd) * 1000
+            if isSettled { lateGapMs = max(lateGapMs, gap) } else { longestGapMs = max(longestGapMs, gap) }
+        }
         lastEnd = end
         if stretches.last?.windows == windows {
             stretches[stretches.count - 1].lastStart = start
@@ -31,6 +37,9 @@ struct ServerOrder {
             stretches.append(Stretch(windows: windows, firstEnd: end, lastStart: start))
         }
     }
+
+    /// What follows is only the watch for late effects.
+    mutating func settle() { isSettled = true }
 
     /// The order of the named windows only: "ABC", then every change with its time after `start`.
     func story(_ names: [Int: String], since start: Double) -> [(ms: Double, order: String)] {
@@ -67,23 +76,29 @@ struct ServerOrder {
 
     /// Pairs of a window of the target and one of another application that stood in front of it at the start
     /// and behind it at any later reading. Windows that came or went meanwhile say nothing.
-    func passed(by target: Set<Int>) -> Int {
-        guard let before = stretches.first?.windows else { return 0 }
+    func passed(by target: Set<Int>) -> Int { passes(by: target).count }
+
+    /// The same with the time at which the first of them was seen.
+    func passes(by target: Set<Int>) -> (count: Int, firstAt: Double?) {
+        guard let before = stretches.first?.windows else { return (0, nil) }
         func places(_ windows: [Int]) -> [Int: Int] {
             Dictionary(windows.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
         }
         let old = places(before)
-        var pairs: Set<[Int]> = []
+        var pairs: Set<[Int]> = [], firstAt: Double?
         for stretch in stretches.dropFirst() {
             let new = places(stretch.windows)
             for mine in target {
                 guard let was = old[mine], let isNow = new[mine] else { continue }
                 for (other, place) in old where !target.contains(other) && place < was {
-                    if let there = new[other], there > isNow { pairs.insert([mine, other]) }
+                    if let there = new[other], there > isNow {
+                        pairs.insert([mine, other])
+                        firstAt = firstAt ?? stretch.firstEnd
+                    }
                 }
             }
         }
-        return pairs.count
+        return (pairs.count, firstAt)
     }
 }
 
@@ -92,6 +107,8 @@ protocol ServerWatch: AnyObject {
     func start()
     /// Goes on for `settle` seconds, because the window server follows an application a moment later.
     func stop(settle: Double) async -> ServerOrder
+    /// The same, but the watch goes on, for effects that come late.
+    func look(settle: Double) async -> ServerOrder
 }
 
 /// Reads the list of the window server over and over on a thread of its own, but only during a trial.
@@ -107,6 +124,14 @@ final class LiveServerWatch: ServerWatch {
             let windows = LiveServerWatch.windows()
             let end = ProcessInfo.processInfo.systemUptime
             lock.withLock { if runs { order.add(windows, from: start, to: end) } }
+        }
+
+        func look() -> ServerOrder {
+            read()
+            return lock.withLock {
+                defer { order.settle() }
+                return order
+            }
         }
 
         var isRunning: Bool { lock.withLock { runs } }
@@ -146,5 +171,10 @@ final class LiveServerWatch: ServerWatch {
         if settle > 0 { try? await Task.sleep(for: .seconds(settle)) }
         defer { loop = nil }
         return loop?.end() ?? ServerOrder()
+    }
+
+    func look(settle: Double) async -> ServerOrder {
+        try? await Task.sleep(for: .seconds(settle))
+        return loop?.look() ?? ServerOrder()
     }
 }

@@ -486,8 +486,11 @@ struct FocusTrial {
     /// Ends the watch and puts both lists side by side: that of the window server and the application's own.
     /// `against` counts the reports of the application that name another order than the window server did
     /// during the whole time around them, so a list that no longer follows the screen shows itself.
-    func orders(since start: Int, began: Double) async -> (served: ServerOrder, detail: [String: Any])? {
-        guard let served = await server?.stop(settle: Self.settle) else { return nil }
+    /// With `goesOn` the watch is not over yet.
+    func orders(
+        since start: Int, began: Double, settle: Double = settle, goesOn: Bool = false
+    ) async -> (served: ServerOrder, detail: [String: Any])? {
+        guard let served = goesOn ? await server?.look(settle: settle) : await server?.stop(settle: settle) else { return nil }
         func ms(_ seconds: Double) -> Double { (seconds * 10_000).rounded() / 10 }
         let names = windowNames, story = served.story(names, since: began)
         var own: [[String: Any]] = [], reports = 0, against = 0
@@ -501,7 +504,7 @@ struct FocusTrial {
         var detail: [String: Any] = [
             "server": story.map { ["ms": ($0.ms * 10).rounded() / 10, "order": $0.order] as [String: Any] }, "own": own,
             "serverChanged": story.count > 1, "reports": reports, "against": against, "reads": served.reads,
-            "longestGapMs": (served.longestGapMs * 10).rounded() / 10,
+            "longestGapMs": (served.longestGapMs * 10).rounded() / 10, "lateGapMs": (served.lateGapMs * 10).rounded() / 10,
         ]
         if let a = number(of: "A"), let b = number(of: "B") {
             let time = served.msInFront(b, of: a)

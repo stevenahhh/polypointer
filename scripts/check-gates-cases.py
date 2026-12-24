@@ -150,9 +150,9 @@ def seize(metrics=None, cut=None, end="summary", **extra):
 
 
 BEHIND = {"targetInactive": True, "driverInFront": True, "driverOverB": True}
-CLICKED = {"deliveries": 1, "activations": 0, "passedWindows": 0}
+CLICKED = {"deliveries": 1, "activations": 0, "passedWindows": 0, "frontLost": 0}
 COMMANDED = {"pressed": 1, "mainIsB": 1, "commandsInPressedWindow": 1, "commandsInOtherWindow": 0, "activations": 0,
-             "passedWindows": 0}
+             "passedWindows": 0, "frontLost": 0}
 
 
 def other_app(count=200, extra=(), series="count", **options):
@@ -1236,14 +1236,17 @@ def all_cases(checker):
     go("200 clicks into another application", "other-app-click", other_app(), "go")
     go("199 clicks into another application", "other-app-click", other_app(199), "untested")
     for name, change in (("a window that passed another application", {"passedWindows": 1}), ("an activation", {"activations": 1}),
+                         ("a front that was lost after the click", {"frontLost": 1}),
                          ("a swallowed click", {"deliveries": 0}), ("a click delivered twice", {"deliveries": 2})):
         go(f"clicks into another application, {name}", "other-app-click", other_app(extra=[
             ("click", 1, {**CLICKED, **change}, {"pass": False})]), "no-go", click="no-go")
     one("a click into another application without the order of the window server", "other-app-click", other_app(extra=[
-        ("click", 1, {"deliveries": 1, "activations": 0}, {})]), 1, "passedWindows")
+        ("click", 1, {"deliveries": 1, "activations": 0, "frontLost": 0}, {})]), 1, "passedWindows")
     go("clicks into another application, once without a reading of the window server", "other-app-click", other_app(extra=[
-        ("click", 1, {"deliveries": 1, "activations": 0}, {"notMeasured": {"passedWindows": "not read"}, "pass": False})]),
+        ("click", 1, {"deliveries": 1, "activations": 0, "frontLost": 0}, {"notMeasured": {"passedWindows": "not read"}, "pass": False})]),
        "no-go", click="no-go")
+    go("clicks into another application, one that shows late, before the next trial", "other-app-click", other_app(extra=[
+        ("click", 1, CLICKED, {"without": ["targetInactive"]})]), "no-go", click="no-go")
     one("a survey of other applications never counts", "other-app-click", other_app(series="survey"), 1, "settings.series")
     both_controls = [("commandMainB", 50, COMMANDED, {"variant": name}) for name in ("button", "toolbar", "checkBox")]
     go("commands stay in the main window", "other-app-click", other_app(extra=both_controls), "go", commandMainB="go")

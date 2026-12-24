@@ -297,6 +297,11 @@ enum FocusGateChecks {
         check("the changes of the window server", raised.story(names, since: 1).map(\.order) == ["ABC", "BAC", "ABC"])
         check("how long B was in front, as seen and at most", abs(time.seen - 9) < 0.01 && abs(time.atMost - 31) < 0.01)
         check("the longest gap between two readings", abs(raised.longestGapMs - 10) < 0.01 && raised.reads == 5)
+        var settled = order([(1, [9, 5, 6]), (1.01, [9, 5, 6])])
+        settled.settle()
+        settled.add([6, 9, 5], from: 1.05, to: 1.051)
+        check("a gap after the click is kept apart", abs(settled.longestGapMs - 10) < 0.01 && abs(settled.lateGapMs - 40) < 0.01)
+        check("a pass has its time", settled.passes(by: [5, 6]).count == 1 && settled.passes(by: [5, 6]).firstAt == 1.051)
         check("an order inside the target passes nothing", raised.passed(by: [5, 6, 7]) == 0)
         check("a window of the target that passes another application, only for a moment",
               order([(1, [9, 5, 6]), (2, [6, 9, 5]), (3, [9, 5, 6])]).passed(by: [5, 6]) == 1)
@@ -357,6 +362,11 @@ final class SimulatedTarget: FocusStage, FocusHands, ServerWatch {
     var pressTakesKey = false
     var clickActivates = false
     var clickPassesOther = false
+    /// Seconds after the click at which ProbeTarget comes to the front, B passes the other application for a
+    /// moment, or a third application comes to the front.
+    var activatesLate: Double?
+    var passesLate: Double?
+    var losesFrontLate: Double?
     var listIsBlind = false
     var serverIsSilent = false
     /// The window server shows B in front all the time.
@@ -375,6 +385,8 @@ final class SimulatedTarget: FocusStage, FocusHands, ServerWatch {
     private var responder = "textView"
     private var log: [ProbeEvent] = []
     private var delayed: [() -> Void] = []
+    private var due: [(at: Double, happens: () -> Void)] = []
+    private var isThirdInFront = false
     private(set) var now = 1000.0
 
     private var listed: [String] { listIsBlind ? ["A", "B", "C"] : order }
@@ -391,6 +403,13 @@ final class SimulatedTarget: FocusStage, FocusHands, ServerWatch {
         return serverIsSilent ? ServerOrder() : served
     }
 
+    func look(settle: Double) async -> ServerOrder {
+        pass(settle)
+        readServer()
+        defer { served.settle() }
+        return serverIsSilent ? ServerOrder() : served
+    }
+
     private func readServer(passing: Bool = false) {
         guard isWatched else { return }
         let mine = (serverStaysBehind ? ["B", "A", "C"] : order).compactMap { Self.numbers[$0] }, other = isBehindOther ? [100] : []
@@ -404,13 +423,24 @@ final class SimulatedTarget: FocusStage, FocusHands, ServerWatch {
 
     func waitFor(from: Int, timeout: Double, _ predicate: @escaping (ProbeEvent) -> Bool) async -> ProbeEvent? {
         if let found = events(since: from).first(where: predicate) { return found }
-        now += timeout
+        pass(timeout)
         if timeout >= 1 {  // a delayed click arrives while the trial waits for it
             let due = delayed
             delayed = []
             due.forEach { $0() }
         }
         return events(since: from).first(where: predicate)
+    }
+
+    /// Lets time pass, and whatever is due in it happen.
+    private func pass(_ seconds: Double) {
+        let end = now + seconds
+        while let next = due.min(by: { $0.at < $1.at }), next.at <= end {
+            due.removeAll { $0.at == next.at }
+            now = max(now, next.at)
+            next.happens()
+        }
+        now = end
     }
 
     func request(_ command: [String: Any], timeout: Double) async -> ProbeEvent? {
@@ -424,7 +454,7 @@ final class SimulatedTarget: FocusStage, FocusHands, ServerWatch {
 
     func state() -> ProbeEvent {
         emit("reply", [
-            "active": active, "key": key, "order": listed, "windowNumbers": Self.numbers, "selection": ["A": selection], "firstResponder": ["A": responder],
+            "active": active, "frontmostPid": active ? 1 : isThirdInFront ? 3 : Int(getpid()), "key": key, "order": listed, "windowNumbers": Self.numbers, "selection": ["A": selection], "firstResponder": ["A": responder],
         ])
     }
 
@@ -486,6 +516,17 @@ final class SimulatedTarget: FocusStage, FocusHands, ServerWatch {
             now += 0.016
             readServer()
         }
+        if let activatesLate {
+            due.append((now + activatesLate, { [self] in
+                active = true
+                emit("active", ["isActive": true])
+            }))
+        }
+        if let passesLate {
+            due.append((now + passesLate, { [self] in readServer(passing: true) }))
+            due.append((now + passesLate + 0.016, { [self] in readServer() }))
+        }
+        if let losesFrontLate { due.append((now + losesFrontLate, { [self] in isThirdInFront = true })) }
         if active { makeKey(window) }
         if delivers { mouse("leftMouseDown", window, "canvas") }
         mouse("leftMouseUp", window, "app")

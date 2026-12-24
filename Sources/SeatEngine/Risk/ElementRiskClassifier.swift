@@ -38,7 +38,7 @@ public struct ElementRiskClassifier: RiskClassifier {
                 level: found.pressed.map(\.clickLevel).max() ?? .risky, label: Self.join(found.pressed.map(\.shownName), " + "),
                 names: found.others.isEmpty ? [] : found.pressed.compactMap(\.shownName),
                 identity: found.pressedIdentity, surroundings: found.pressedSurroundings,
-                isNotProven: found.pressed.contains { $0.unproven != nil }
+                isNotProven: found.pressed.contains { $0.unproven != nil }, saves: found.pressed.contains(where: \.saves)
             )
         case .typeText(let text, let target):
             let found = await resolve(target)
@@ -58,7 +58,8 @@ public struct ElementRiskClassifier: RiskClassifier {
                 level: press.level(on: found),
                 label: Self.join([press.shownName, found?.shownName, isReturn ? found?.form?.defaultButtonLabel : nil], " · "),
                 identity: found?.approvedIdentity, surroundings: found?.surroundings ?? .unknown,
-                isNotProven: found.map { press.presses($0) && $0.unproven != nil } ?? false
+                isNotProven: found.map { press.presses($0) && $0.unproven != nil } ?? false,
+                saves: found.map { press.presses($0) && $0.saves } ?? false
             )
         case .drag(let from, let to, let kind, _):
             guard let source = await resolve(from), let end = await resolve(to) else { return RiskAssessment(level: .risky) }
@@ -141,6 +142,8 @@ private extension RiskTarget {
     var texts: [String] {
         [visibleText, label].compactMap { $0 }.filter { !$0.allSatisfy(\.isWhitespace) }
     }
+
+    var saves: Bool { (texts + [form?.defaultButtonLabel].compactMap(\.self)).contains(where: RiskWords.saves) }
 
     var saysRisky: Bool { texts.contains(where: RiskWords.isRisky) }
 

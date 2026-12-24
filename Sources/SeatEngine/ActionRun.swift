@@ -45,7 +45,7 @@ extension SeatEngine {
             }
             let assessed = RiskAssessment(
                 level: max(resolved.level, declaredRisk), label: resolved.label, names: resolved.names, identity: resolved.identity,
-                surroundings: resolved.surroundings, isNotProven: resolved.isNotProven
+                surroundings: resolved.surroundings, isNotProven: resolved.isNotProven, saves: resolved.saves
             )
 
             // Admission: synchronous from here until the permit is minted or a prompt is shown.
@@ -135,10 +135,11 @@ extension SeatEngine {
             let deadline = clock.now + limits.actionTimeout
             let validity = action.validity
             let plan = choice.plan
+            let textsMustBeUnchanged = approvedRisk != nil || approvedTakeover != nil || assessed.saves
             var raced = await bounded(action, until: deadline) { () -> Result<Delivery, ActionError> in
                 let permit = ActionPermit(
                     seat: seat, window: window, guardPlan: plan, epoch: validity.epoch, deadline: deadline,
-                    validity: validity
+                    textsMustBeUnchanged: textsMustBeUnchanged, validity: validity
                 )
                 do throws(ActionError) {
                     return .success(try await backend.perform(intent, permit: permit))

@@ -117,3 +117,38 @@ private func control(
         #expect(backend.performCount == (wasProven ? 0 : 1))
     }
 }
+
+@Suite struct UnchangedTextsTests {
+    private final class Seen: Sendable {
+        private let values = Mutex<[Bool]>([])
+        func add(_ value: Bool) { values.withLock { $0.append(value) } }
+        var all: [Bool] { values.withLock { $0 } }
+    }
+
+    private static func run(_ control: RiskTarget, _ intent: Intent = click, risk: RiskLevel = .safe, byPointer: Bool = false) async throws -> [Bool] {
+        let seen = Seen()
+        let backend = FakeBackend(byPointer ? .pointerTakeover : .cdp, disturbances: byPointer ? [.systemCursor] : []) { intent, permit throws(ActionError) in
+            seen.add(permit.textsMustBeUnchanged)
+            return try await FakeBackend.verified(intent, permit)
+        }
+        let h = try Harness(
+            [backend], classifier: ElementRiskClassifier(resolver: Shown(control)), gate: Person(), guardPolicy: TakeoverPolicy()
+        )
+        _ = try await h.perform(intent, try await h.seat(), risk: risk)
+        return seen.all
+    }
+
+    @Test(arguments: ["Save", "저장", "저장하기", "Save…", "Save ⌘S"])
+    func wordThatSavesNeedsTheSameTextsWithoutAnApproval(word: String) async throws {
+        #expect(try await Self.run(control(word)) == [true])
+        #expect(try await Self.run(control(word), .pressKey(KeyPress(key: "Space"))) == [true])
+        #expect(try await Self.run(control("Copy", alsoActs: [control(word, identity: "b")])) == [true])
+    }
+
+    @Test(arguments: ["Copy", "Cancel", "Search", "Preview"])
+    func wordThatSavesNothingNeedsThemOnlyAfterAnApproval(word: String) async throws {
+        #expect(try await Self.run(control(word)) == [false])
+        #expect(try await Self.run(control(word), risk: .risky) == [true])
+        #expect(try await Self.run(control(word), byPointer: true) == [true])
+    }
+}

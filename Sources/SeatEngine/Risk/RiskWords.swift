@@ -68,6 +68,8 @@ enum RiskWords {
 
     static func closesOrSaves(_ text: String) -> Bool { closingWord(in: text) != nil }
 
+    static func saves(_ text: String) -> Bool { closingWord(in: text).map(saving.contains) ?? false }
+
     static func onlyCloses(_ text: String) -> Bool { closingWord(in: text).map { !saving.contains($0) } ?? false }
 
     /// The word of `closing` that the label is, or "close" for a sign. A word may have 하기 at its end and

@@ -100,8 +100,8 @@ private extension RiskTarget {
         // The click only places the caret.
         if isText, clickHandlers == .none, !submitsForm, !isDefaultButton { return .safe }
         if let form, form.asksPayment || form.asksPassword { return .risky }
-        guard Self.actionRoles.contains(role), !texts.isEmpty, texts.allSatisfy(RiskWords.isSafe), inItem == .no
-        else { return .risky }
+        let isHarmless = inItem == .no ? RiskWords.isSafe : RiskWords.onlyShows
+        guard Self.actionRoles.contains(role), !texts.isEmpty, texts.allSatisfy(isHarmless) else { return .risky }
         // What a default button agrees to stands in the dialog, not on the button.
         let hasKnownEffect = submitsForm ? form?.posts == false : !isDefaultButton
         return hasKnownEffect ? .safe : .unclassified

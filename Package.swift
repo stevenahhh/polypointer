@@ -69,7 +69,13 @@ let tests: [Target] = libraries.map { library in
         dependencies: [.target(name: library.name)],
         swiftSettings: [.unsafeFlags(["-plugin-path", cltTestingPlugins])]
     )
-}
+} + [
+    .testTarget(
+        name: "PolypointerAppTests",
+        dependencies: ["PolypointerApp"],
+        swiftSettings: [.unsafeFlags(["-plugin-path", cltTestingPlugins])]
+    ),
+]
 
 let package = Package(
     name: "Polypointer",

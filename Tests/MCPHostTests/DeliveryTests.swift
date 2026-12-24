@@ -16,13 +16,14 @@ import Testing
     @Test(arguments: delays) func theEndOfInputRightAfterAClickLosesNoReceipt(_ microseconds: UInt32) async throws {
         let backend = FakeBackend()
         let host = try await Host(backend: backend)
-        for _ in 0..<60 {
+        for round in 0..<60 {
             let client = try await host.seated(FakeCatalog.first)
-            let before = backend.seen.value.count
-            let id = try client.startCall("click", .object(TestClient.clickArguments))
+            let id = try client.startCall("click", ["target": ["element": .string("e\(round)")]])
             usleep(microseconds)
             try await client.leave()
-            let performed = backend.seen.value.count > before
+            // An action of an earlier round can arrive at the backend late, so this one has a target of its own.
+            let own = Intent.click(.element(ElementRef(token: "e\(round)")))
+            let performed = backend.seen.value.contains { $0.intent == own }
             #expect(!performed || client.receipts(for: id).count == 1)
         }
         try await host.stop()
@@ -31,15 +32,16 @@ import Testing
     @Test(arguments: delays) func cancellingRightAfterAClickLosesNoReceipt(_ microseconds: UInt32) async throws {
         let backend = FakeBackend()
         let host = try await Host(backend: backend)
-        for _ in 0..<60 {
+        for round in 0..<60 {
             let client = try await host.seated(FakeCatalog.first)
-            let before = backend.seen.value.count
-            let id = try client.startCall("click", .object(TestClient.clickArguments))
+            let id = try client.startCall("click", ["target": ["element": .string("e\(round)")]])
             usleep(microseconds)
             try client.cancel(id)
             _ = try await client.call("windows_list")
             try await client.leave()
-            let performed = backend.seen.value.count > before
+            // An action of an earlier round can arrive at the backend late, so this one has a target of its own.
+            let own = Intent.click(.element(ElementRef(token: "e\(round)")))
+            let performed = backend.seen.value.contains { $0.intent == own }
             #expect(!performed || client.receipts(for: id).count == 1)
         }
         try await host.stop()
@@ -69,9 +71,9 @@ import Testing
         let seat = try #require(events.lazy.compactMap { if case .opened(let seat) = $0 { seat } else { nil } }.first)
         try await host.app.engine.lease(LeaseCandidate(window: FakeCatalog.first, bundleIdentifier: "com.example.editor"), for: seat)
         _ = try client.startCall("observe", ["include_image": true])
-        try await host.clock.sleepBegan(SeatServerLimits().sendTimeout)
+        try await host.awake.sleepBegan(SeatServerLimits().sendTimeout)
         _ = try client.startCall("click", .object(TestClient.clickArguments))
-        try await host.clock.sleepBegan(SeatServerLimits().sendTimeout, times: 2)
+        try await host.awake.sleepBegan(SeatServerLimits().sendTimeout, times: 2)
         client.endInput()
         try await host.closedSeats(1)
         client.startReading()

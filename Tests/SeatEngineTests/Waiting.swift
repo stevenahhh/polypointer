@@ -15,6 +15,8 @@ final class Signal: Sendable {
         for waiter in waiters { waiter.resume() }
     }
 
+    var hasFired: Bool { state.withLock { $0.fired } }
+
     func wait() async {
         await withCheckedContinuation { continuation in
             let fired = state.withLock { state in

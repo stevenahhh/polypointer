@@ -11,6 +11,9 @@ enum RiskWords {
         "inbox", "sent folder", "sent items", "sent mail",
     ]
 
+    /// Names that change nothing but what is on the screen, whatever item they stand in.
+    private static let showing: Set<String> = ["미리보기", "펼치기", "접기", "preview", "expand", "collapse"]
+
     /// A label made only of these words, with at least one of `viewing`, shows something.
     private static let viewing: Set<String> = ["보기", "view", "show"]
     private static let viewed: Set<String> = [
@@ -37,11 +40,24 @@ enum RiskWords {
     ]
 
     static func isSafe(_ text: String) -> Bool {
+        let words = words(of: text)
+        return safeLabels.contains(words.joined(separator: " ")) || isView(words)
+    }
+
+    /// Safe in an item too. A bare Show or View is not: it can publish the item.
+    static func onlyShows(_ text: String) -> Bool {
+        let words = words(of: text)
+        return showing.contains(words.joined(separator: " ")) || (isView(words) && words.contains(where: viewed.contains))
+    }
+
+    private static func isView(_ words: [String]) -> Bool {
+        words.contains(where: viewing.contains) && words.allSatisfy { viewing.contains($0) || viewed.contains($0) }
+    }
+
+    private static func words(of text: String) -> [String] {
         var plain = text.precomposedStringWithCanonicalMapping.lowercased()
         for ellipsis in ["…", "..."] where plain.hasSuffix(ellipsis) { plain.removeLast(ellipsis.count) }
-        let words = plain.split(separator: " ").map(String.init)
-        return safeLabels.contains(words.joined(separator: " "))
-            || (words.contains(where: viewing.contains) && words.allSatisfy { viewing.contains($0) || viewed.contains($0) })
+        return plain.split(separator: " ").map(String.init)
     }
 
     static func isRisky(_ text: String) -> Bool {

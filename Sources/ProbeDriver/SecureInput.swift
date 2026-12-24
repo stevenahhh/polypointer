@@ -34,6 +34,11 @@ enum SecureInput {
         return holder == target ? nil : "secure event input is not held by ProbeTarget"
     }
 
+    /// Posts only if the look directly before it finds nothing.
+    static func post(ifFree isFree: () -> Bool, _ post: () -> Void) {
+        if isFree() { post() }
+    }
+
     /// Whether gui-run saw no input for long enough before the run.
     static func isIdleEnough(_ seconds: String?) -> Bool { seconds.flatMap(Double.init).map { $0 >= idleRequired } ?? false }
 }

@@ -249,12 +249,14 @@ final class HumanSentinel: @unchecked Sendable {
         return true
     }
 
-    /// Everything that is posted while secure input is allowed goes through here.
+    /// Everything that is posted while secure input is allowed goes through here. After input of the person nothing is
+    /// posted any more.
     func posting(_ post: () -> Void) {
-        checkSecureInput()
-        lock.withLock { secure?.watch.willPost(at: HIDClock.now()) }
-        post()
-        lock.withLock { secure?.watch.posted(at: HIDClock.now()) }
+        SecureInput.post(ifFree: checkSecureInput) {
+            lock.withLock { secure?.watch.willPost(at: HIDClock.now()) }
+            post()
+            lock.withLock { secure?.watch.posted(at: HIDClock.now()) }
+        }
     }
 
     /// From now on secure input ends the run again.
@@ -266,7 +268,9 @@ final class HumanSentinel: @unchecked Sendable {
         }
     }
 
-    private func checkSecureInput() {
+    /// False when the run ends.
+    @discardableResult
+    private func checkSecureInput() -> Bool {
         let isOn = SecureInput.isOn, front = NSWorkspace.shared.frontmostApplication?.processIdentifier, holder = SecureInput.holder
         let found = lock.withLock { () -> (String, GateLog.AbortCause)? in
             guard let allowed = secure else { return nil }
@@ -276,6 +280,7 @@ final class HumanSentinel: @unchecked Sendable {
                 .map { ("\($0); \(SecureInput.holderDescription)", .secureInput) }
         }
         if let found { abort(found.0, found.1) }
+        return found == nil
     }
 
     /// Ends the run from the tap thread: the "human" run file first, then a clean exit on the

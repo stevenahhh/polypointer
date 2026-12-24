@@ -205,6 +205,12 @@ enum OverlayCheck {
         twice.willPost(at: 5)
         twice.posted(at: 5.001)
         check("10s: input after a post is seen at the next read", !twice.isForeign(5.002) && twice.isForeign(5.05))
+        func posts(afterInputAt reading: Double) -> Bool {
+            var watch = InputWatch(last: 1), isPosted = false
+            SecureInput.post(ifFree: { !watch.isForeign(reading) }) { isPosted = true }
+            return isPosted
+        }
+        check("10s: no key is posted when the look before it finds input of the person", posts(afterInputAt: 1) && !posts(afterInputAt: 4))
         let miss = OverlayCases.secureMiss(arrivedBefore: true), unknown = OverlayCases.secureMiss(arrivedBefore: false)
         check("10s: a miss fails when the way stopped the engine before", miss.failed == ["stopped": 0] && unknown.failed.isEmpty && !unknown.notMeasured.isEmpty)
         check("10s: it needs ten minutes without input", SecureInput.isIdleEnough("600") && !SecureInput.isIdleEnough("599.9")

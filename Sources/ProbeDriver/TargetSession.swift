@@ -151,8 +151,9 @@ final class TargetSession {
         if !exited {
             var command: [String: Any] = ["cmd": "shutdown", "id": 0]
             if let restorePid { command["restorePid"] = Int(restorePid) }
-            _ = send(command)
-            if !Self.waitForExit(pid, seconds: 3) {
+            // A target that has not connected yet cannot be asked. Waiting for it would outlast the
+            // sentinel's grace after an abort.
+            if !send(command) || !Self.waitForExit(pid, seconds: 3) {
                 Run.say("ProbeTarget did not quit; killing it")
                 kill(pid, SIGKILL)
                 _ = Self.waitForExit(pid, seconds: 2)

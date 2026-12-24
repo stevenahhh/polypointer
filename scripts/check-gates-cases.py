@@ -39,7 +39,8 @@ def build(gate, groups, number=1, settings=None, build_id="b" * 16, os_build="TE
     """The lines of one log. groups: (sub, count, metrics, extra); extra may set fail (indices), without
     (failed preconditions), seconds, sleep (seconds asleep during the trial or before the skip), variant, or any
     field of the end line. cut: (sub, seconds, extra) of a last trial that never ends. end: 'summary', None or
-    the cause of an abort."""
+    the cause of an abort. extra may also set missed, the metrics of a fail line, and when: before or after the
+    sleep, or late, behind the abort line."""
     start = START * number
     lines = [{"type": "meta", "gate": gate, "number": number, "osBuild": os_build, "build": build_id,
               "settings": SETTINGS.get(gate, {}) if settings is None else settings, "startedAt": start, "planned": 1}]
@@ -55,8 +56,12 @@ def build(gate, groups, number=1, settings=None, build_id="b" * 16, os_build="TE
                 "preconditions": {k: k not in without for k in PRECONDITIONS.get(sub, IN_A)}, **fields}
         lines.append({**line, "variant": extra["variant"]} if "variant" in extra else line)
 
+    def missed(sub, extra, when):
+        if "missed" in extra and extra.get("when", "before") == when:
+            lines.append({"type": "fail", "sub": sub, "index": index[sub], **clock(), "metrics": extra["missed"]})
+
     for sub, count, metrics, extra in groups:
-        fields = {k: v for k, v in extra.items() if k not in ("fail", "without", "seconds", "sleep", "variant")}
+        fields = {k: v for k, v in extra.items() if k not in ("fail", "without", "seconds", "sleep", "variant", "missed", "when")}
         for i in range(count):
             t += 0.01
             if extra.get("without"):
@@ -64,7 +69,11 @@ def build(gate, groups, number=1, settings=None, build_id="b" * 16, os_build="TE
                 begin("skip", sub, extra["without"], extra, **{"interference": [], **fields})
                 continue
             begin("start", sub, (), extra)
-            t, slept = t + extra.get("seconds", 0.01) + extra.get("sleep", 0), slept + extra.get("sleep", 0)
+            t += extra.get("seconds", 0.01)
+            missed(sub, extra, "before")
+            t, slept = t + extra.get("sleep", 0) + 0.01 * ("missed" in extra), slept + extra.get("sleep", 0)
+            missed(sub, extra, "after")
+            t += 0.01 * ("missed" in extra)
             line = {"type": "end", "sub": sub, "index": index[sub], **clock(), "interference": [],
                     "pass": i not in extra.get("fail", ()), "metrics": dict(metrics), **fields}
             lines.append(line)
@@ -74,13 +83,18 @@ def build(gate, groups, number=1, settings=None, build_id="b" * 16, os_build="TE
         t += 0.01
         extra = cut[2] if len(cut) > 2 else {}
         begin("start", cut[0], (), extra)
-        t, slept = t + cut[1] + extra.get("sleep", 0), slept + extra.get("sleep", 0)
+        t += cut[1]
+        missed(cut[0], extra, "before")
+        t, slept = t + extra.get("sleep", 0), slept + extra.get("sleep", 0)
     lines[0]["planned"] = max(1, valid) if planned is None else planned
     t += 0.01
     if end == "summary":
         lines.append({"type": "summary", **clock(), "trials": sum(index.values()), "passes": passes})
     elif end:
         lines.append({"type": "abort", **clock(), "cause": end})
+        if cut:
+            t += 0.01
+            missed(cut[0], extra, "late")
     return lines
 
 
@@ -374,7 +388,7 @@ def all_cases(checker):
     broken = {**CONTROL, "keyChanges": 1}
     for name, state, extra in (("a sleep", "sleep", {"sleep": 600}), ("a screen lock", "screenLocked", {"locked": True})):
         one(f"{name} during a trial is excused, not counted, and visible", "selftest",
-            control(("control", 1, broken, {**extra, "pass": False})), 0, None, both(
+            control(("control", 1, CONTROL, extra)), 0, None, both(
                 verdict("selftest", "go"), tally("selftest", "control", {f"cut:{state}": 1}),
                 lambda r: (r.gate("selftest")["trials"], r.gate("selftest")["subVerdicts"]["control"]["invalid"]) == (20, 1)))
         one(f"a hang does not hide behind {name}", "selftest", control(("control", 1, CONTROL, {**extra, "seconds": 11})),
@@ -388,10 +402,84 @@ def all_cases(checker):
             verdict("mouse-seize", "untested"), tally("mouse-seize", "seize", {f"unclear:{state}": 1})))
         def _(r, extra=extra):
             return r.record("mouse-seize", seize(SEIZE, **extra)(planned=1), seize(SEIZE)(number=2))
+        failed = both(verdict("selftest", "no-go"), tally("selftest", "control", {f"failed:{state}": 1}),
+                      lambda r: r.gate("selftest")["logs"]["Gates/logs/selftest-1.jsonl"]["failed"])
+        one(f"a failure recorded before {name} counts", "selftest", control(
+            ("control", 1, broken, {**extra, "pass": False, "missed": {"keyChanges": 1}})), 0, None, failed)
+        one(f"a failure counts when nothing shows that {name} came first", "selftest", control(
+            ("control", 1, broken, {**extra, "pass": False})), 0, None, failed)
+        go(f"{name} excuses a trial that could not be measured", "selftest", control(("control", 1, {
+            k: v for k, v in CONTROL.items() if k != "keyChanges"}, {
+                **extra, "pass": False, "notMeasured": {"keyChanges": "x"}})), "go")
+        go(f"{name} excuses a variant that is expected to fail", "same-app-focus", focus(
+            extra=[("variants", 1, MISSED, {**extra, "variant": "no-move", "pass": False})]), "go")
+        go(f"mouse seize: {name} without movement stays untested", "mouse-seize", seize(
+            dict(SEIZE, observedMovement=0), **extra, **{"pass": False})(planned=1), "untested")
+        go(f"mouse seize: the cursor moved, and {name} during the trial", "mouse-seize", seize(
+            dict(SEIZE, observedMovement=0, systemCursorMovement=9), **extra, **{"pass": False})(planned=1), "no-go")
+    one("a failure recorded after a sleep is excused", "selftest", control(
+        ("control", 1, broken, {"sleep": 600, "pass": False, "missed": {"keyChanges": 1}, "when": "after"})), 0, None,
+        both(verdict("selftest", "go"), tally("selftest", "control", {"cut:sleep": 1})))
+
+    # --- a failure that was known when the trial was cut off
+    for cause in outside:
+        for when, how in (("before", "before"), ("late", "known before, but written after")):
+            one(f"a failure {how} {cause} counts", "selftest", control(
+                cut=("control", 1, {"missed": {"keyChanges": 2}, "when": when}), end=cause), 0, None, both(
+                    verdict("selftest", "no-go"), tally("selftest", "control", {f"failed:{cause}": 1}),
+                    lambda r: "keyChanges.sum = 2 exceeds 0" in r.gate("selftest")["subVerdicts"]["control"]["reasons"],
+                    lambda r: r.gate("selftest")["logs"]["Gates/logs/selftest-1.jsonl"]["unfinished"]["judged"] == "failed"))
+    late = control(cut=("control", 1, {"missed": {"keyChanges": 1}, "when": "late"}), end="screenLocked")
+    late[-1]["locked"] = True
+    one("a failure known before a lock and written while locked counts", "selftest", late, 0, None, both(
+        verdict("selftest", "no-go"), tally("selftest", "control", {"failed:screenLocked": 1})))
+    go("a failure without a metric counts", "selftest", control(cut=("control", 1, {"missed": {}}), end="humanInput"), "no-go")
+    go("a variant expected to fail that was cut off", "same-app-focus", focus(cut=(
+        "variants", 1, {"variant": "no-move", "missed": {"deliveries": 0}}), end="humanInput"), "go")
+    one("mouse seize: a failure before other input", "mouse-seize", seize(cut=(
+        "seize", 3, {"missed": {"releasedAfterSigkill": 0}}), end="humanInput")(), 0, None, both(
+            verdict("mouse-seize", "no-go"), tally("mouse-seize", "seize", {"failed:humanInput": 1})))
+    one("a failure in a trial that ended is counted once", "selftest", control(
+        ("control", 1, broken, {"pass": False, "missed": {"keyChanges": 1}})), 0, None, both(
+            verdict("selftest", "no-go"), tally("selftest", "control", {}),
+            lambda r: r.gate("selftest")["metrics"]["control"]["keyChanges"]["sum"] == 1))
+    known = {"missed": {"keyChanges": 1}}
+    refused("a pass after a recorded failure", "contradicts the fail line", ("control", 1, CONTROL, known))
+    refused("a fail line with an undeclared metric", "is not declared", ("control", 1, CONTROL, {"missed": {"made_up": 1}}))
+    refused("a fail line of another trial", "has not started", ("control", 1, broken, {**known, "pass": False}),
+            change=line(-3, index=3))
+    refused("a fail line with an extra field", "a fail line has", ("control", 1, broken, {**known, "pass": False}),
+            change=line(-3, extra=1))
+    refused("a fail line after an abort between two trials", "nothing may follow", end="humanInput", change=lambda lines: [
+        *lines, {**lines[-2], "type": "fail", "t": lines[-1]["t"] + 1}])
+    refused("an end line after the abort", "nothing may follow", cut=("control", 1), end="humanInput", change=lambda lines: [
+        *lines, {**lines[-3], "index": 21, "t": lines[-1]["t"] + 1}])
+
+    # --- keys that the thing under test replays look like the owner's when they lose their tag
+    for gate, base, private in (("key-hold", "same-app-focus", {}), ("key-hold-private", "same-app-focus-private", {
+            "variants": False})):
+        for name, options, want, seen in (
+                ("during a trial", {"cut": ("roundTrip", 1), "end": "humanInput"}, "untested", {"unclear:humanInput": 1}),
+                ("between two trials", {"end": "humanInput"}, "untested", {}),
+                ("during a trial, by the pointer,", {"cut": ("roundTrip", 1), "end": "pointerMoved"}, "go",
+                 {"cut:pointerMoved": 1})):
+            @case(f"{gate}: input {name} {'blocks' if want != 'go' else 'does not block'} go", 0, None, both(
+                verdict(gate, want), tally(gate, "roundTrip", seen)))
+            def _(r, gate=gate, base=base, private=private, options=options):
+                r.record(base, focus(gate=base, **private))
+                return r.record(gate, hold(gate=gate, **options), hold(gate=gate, number=2))
+
+        @case(f"{gate}: input before the first trial is harmless", 0, None, verdict(gate, "go"))
+        def _(r, gate=gate, base=base, private=private):
+            r.record(base, focus(gate=base, **private))
+            return r.record(gate, build(gate, [], end="humanInput"), hold(gate=gate, number=2))
     go("a sleep explains only the state right after it", "selftest", control(
         ("control", 1, CONTROL, {"without": ["aKey"], "sleep": 3600}), ("control", 1, CONTROL, {"without": ["aKey"]})), "no-go")
     go("a pause too short for a sleep excuses nothing", "selftest",
        control(("control", 1, broken, {"sleep": 0.4, "pass": False})), "no-go")
+    one("a trial with a pause too short for a sleep is a measurement", "selftest",
+        control(("control", 1, CONTROL, {"sleep": 0.4})), 0, None, both(
+            tally("selftest", "control", {}), lambda r: r.gate("selftest")["trials"] == 21))
     for cause, state, want in (("heartbeatLost", "cut", "go"), ("driverDied", "unfinished", "no-go")):
         one(f"{cause} after a sleep", "selftest", control(cut=("control", 1, {"sleep": 3600}), end=cause), 0, None,
             both(verdict("selftest", want), tally("selftest", "control", {f"{state}:{cause}": 1})))
@@ -437,6 +525,15 @@ def all_cases(checker):
     refused("a line without a type", "JSON object with a type", change=before_last({"t": 5}))
     refused("unknown line type", "unknown line type", change=before_last({"type": "trial"}))
     refused("a second meta line", "unknown line type", change=lambda lines: before_last(lines[0])(lines))
+
+    for value in (True, False):
+        refused(f"an attended run, {value}", "proves nothing for a gate", change=line(0, attended=value))
+        one(f"an attended mouse seizure, {value}", "mouse-seize", lambda value=value: [
+            {**x, "attended": value} if x["type"] == "meta" else x for x in seize(SEIZE)()], 1, "proves nothing for a gate")
+    said = {"type": "announced", "kind": "keyDown", "t": 5}
+    refused("an announced event between two trials", "which no gate may do", change=before_last(said))
+    refused("an announced event during a trial", "which no gate may do", change=lambda lines: [*lines[:-2], said, *lines[-2:]])
+    refused("an announced event behind the closing line", "which no gate may do", change=lambda lines: [*lines, said])
 
     @case("a log that starts with a note", 1, "must be the meta line")
     def _(r):
@@ -690,6 +787,29 @@ def all_cases(checker):
             return r.record("selftest", control(), build("selftest", [("control", 1, CONTROL, {"without": ["aKey"]})],
                                                         number=2, end="humanInput", **options))
 
+        for cause in inside:
+            @case(f"{name} that is newer and ended with {cause} before its first trial needs a reason", 1,
+                  "why: Gates/logs/selftest-2.jsonl is not counted")
+            def _(r, options=options, cause=cause):
+                return r.record("selftest", control(), build("selftest", [], number=2, end=cause, **options))
+
+        for cause in outside:
+            @case(f"{name} that is newer and ended with {cause} before its first trial needs no reason", 0, None,
+                  verdict("selftest", "go"))
+            def _(r, options=options, cause=cause):
+                return r.record("selftest", control(), build("selftest", [], number=2, end=cause, **options))
+
+        @case(f"{name} that is newer and gave up without a trial needs a reason", 1,
+              "why: Gates/logs/selftest-2.jsonl is not counted")
+        def _(r, options=options):
+            return r.record("selftest", control(), build("selftest", [], number=2, **options))
+
+        @case(f"{name} that is newer and crashed, with a reason", 0, None, verdict("selftest", "go"))
+        def _(r, options=options):
+            r.update("selftest", control())
+            return r.record("selftest", build("selftest", [], number=2, end="driverDied", **options),
+                            why=[(second, "a typo in the launch path")])
+
         @case(f"{name} that is newer replaces a go as soon as a trial started", 0, None, verdict("selftest", "untested"))
         def _(r, options=options):
             r.update("selftest", control())
@@ -861,6 +981,7 @@ def all_cases(checker):
     for value in ({}, [1]):
         gate_rule("needs a non-empty 'subs' object", subs=value)
     gate_rule("'optionalFailuresDecide' must be", optionalFailuresDecide=None)
+    gate_rule("'replaysKeys' must be", replaysKeys=1)
     gate_rule("'settings' must be an object", settings=None)
     for value in ("nope", "key-hold-private", 5):
         gate_rule("'like' must name a gate", like=value)

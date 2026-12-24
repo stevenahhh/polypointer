@@ -26,6 +26,14 @@ final class GateLog: @unchecked Sendable {
         fileprivate let sub: String
         fileprivate let index: Int
 
+        /// Records a missed bound. Call it as soon as it is known, before anything else is awaited: a sleep,
+        /// a lock or an abort that comes later then does not excuse the trial. `end` still follows.
+        func fail(_ metrics: [String: Double], detail: [String: Any] = [:]) {
+            var line: [String: Any] = ["type": "fail", "sub": sub, "index": index, "metrics": metrics]
+            if !detail.isEmpty { line["detail"] = detail }
+            log.fail(line)
+        }
+
         /// Records the outcome; true when the trial counts towards `planned`: nothing interfered, and the
         /// Mac neither slept nor was locked. A required metric that could not be measured goes into
         /// `notMeasured` with the reason, never into `metrics`.
@@ -55,6 +63,9 @@ final class GateLog: @unchecked Sendable {
     private var awake = 0.0
     private var asleep = 0.0
     private var asleepAtStart = 0.0
+    private var closedAt = 0.0
+    private var failureReported = false
+    private let origin = GateLog.uptime()
     private static let sleepSeconds = 0.5  // as in scripts/check-gates
     private var running = false
     private var closed = false
@@ -75,10 +86,13 @@ final class GateLog: @unchecked Sendable {
         } else {
             file = nil
         }
-        write([
+        Run.writeRunFile("clock", "\(origin.awake) \(origin.asleep)")
+        var meta: [String: Any] = [
             "type": "meta", "gate": gate, "number": number, "osBuild": Self.osBuild, "build": Self.build,
             "settings": settings, "startedAt": startedAt, "planned": planned,
-        ])
+        ]
+        if Run.attended { meta["attended"] = true }
+        write(meta)
         process(getpid(), role: .driver)
         Self.active.withLock { $0 = self }
     }
@@ -123,6 +137,7 @@ final class GateLog: @unchecked Sendable {
             lastIndex[sub] = index
             trials += 1
             running = fields["type"] as? String == "start"
+            failureReported = false
             line["index"] = index
             emit(line.merging(clock()) { $1 })
             asleepAtStart = asleep
@@ -135,16 +150,40 @@ final class GateLog: @unchecked Sendable {
         return begun
     }
 
+    /// After an abort, a failure that was known before it is still written, behind the abort line.
+    private func fail(_ line: [String: Any]) {
+        let known = Self.uptime().awake, locked = ScreenLock.isOn
+        lock.withLock {
+            precondition(running, "no trial is running")
+            failureReported = true
+            guard !closed || known < closedAt else {
+                return Run.say("a trial failed after its log was closed, which shows it as unfinished")
+            }
+            emit(stamped(line, locked))
+        }
+    }
+
+    private func stamped(_ line: [String: Any], _ locked: Bool) -> [String: Any] {
+        line.merging(clock()) { $1 }.merging(locked ? ["locked": true] : [:]) { $1 }
+    }
+
+    /// A failed trial that ends after an abort leaves a fail line behind the abort line, because nothing
+    /// shows that the abort came first; `fail` would have shown it.
     private func end(_ line: [String: Any], pass: Bool) -> Bool {
         let locked = ScreenLock.isOn
         return lock.withLock {
             guard !closed else {
                 Run.say("a trial ended (pass \(pass)) after its log was closed, which shows it as unfinished")
+                if !pass && running && !failureReported {
+                    failureReported = true
+                    let kept = line.filter { !["pass", "interference"].contains($0.key) }
+                    emit(stamped(kept.merging(["type": "fail"]) { $1 }, locked))
+                }
                 return false
             }
             running = false
             if pass { passes += 1 }
-            emit(line.merging(clock()) { $1 }.merging(locked ? ["locked": true] : [:]) { $1 })
+            emit(stamped(line, locked))
             return !locked && asleep - asleepAtStart < Self.sleepSeconds
         }
     }
@@ -172,11 +211,28 @@ final class GateLog: @unchecked Sendable {
     /// Closes the log of the current run, if there is one, with the cause that ended it. Any thread
     /// may call it; it gives up after 0.2 s rather than wait for a thread that hangs while writing.
     static func abortActive(_ cause: AbortCause) {
+        let now = uptime().awake
         guard let log = active.withLock({ $0 }), log.lock.lock(before: Date(timeIntervalSinceNow: 0.2)) else { return }
         defer { log.lock.unlock() }
         guard !log.closed else { return }
         log.closed = true
+        log.closedAt = now
         log.emit(log.clock().merging(["type": "abort", "cause": cause.rawValue]) { $1 })
+    }
+
+    /// Records that the harness is about to post an event without its tag. False when that cannot be
+    /// recorded, or when the log lies where gates are judged; then nothing may be posted.
+    static func recordAnnouncement(of kind: String) -> Bool {
+        guard let log = active.withLock({ $0 }) else { return false }
+        if ProcessInfo.processInfo.environment["POLY_LOG_DIR"]?.hasSuffix("/Gates/logs") == true {
+            Run.say("a gate cannot announce events")
+            return false
+        }
+        return log.lock.withLock {
+            guard !log.closed else { return false }
+            log.emit(log.clock().merging(["type": "announced", "kind": kind]) { $1 })
+            return true
+        }
     }
 
     /// The activation of `pid` as interference, or nil when the process is not shown to be outside the
@@ -204,19 +260,27 @@ final class GateLog: @unchecked Sendable {
         return (info.kp_eproc.e_ppid, Double(start.tv_sec) + Double(start.tv_usec) / 1e6)
     }
 
-    /// Now: the wall clock `t`, strictly increasing within the log, and the seconds this Mac was awake and
-    /// asleep since it started. Durations come from `awake`, and a larger `asleep` proves a sleep. Call it
-    /// with the lock held.
-    private func clock() -> [String: Any] {
+    /// Seconds this Mac was awake and asleep since it started. They never go into a log, which would show
+    /// when that was.
+    private static func uptime() -> (awake: Double, asleep: Double) {
         func seconds(_ id: clockid_t) -> Double { Double(clock_gettime_nsec_np(id)) / 1e9 }
         var now = 0.0, both = 0.0
         repeat {
             now = seconds(CLOCK_UPTIME_RAW)
             both = seconds(CLOCK_MONOTONIC_RAW)
         } while seconds(CLOCK_UPTIME_RAW) - now >= 0.001  // interrupted between the two readings
+        return (now, both - now)
+    }
+
+    /// Now: the wall clock `t`, strictly increasing within the log, and the seconds this Mac was awake and
+    /// asleep since the log began. Durations come from `awake`, and a larger `asleep` proves a sleep. Call
+    /// it with the lock held.
+    private func clock() -> [String: Any] {
+        func rounded(_ seconds: Double) -> Double { (seconds * 1000).rounded() / 1000 }
+        let now = Self.uptime()
         lastTime = max(Date().timeIntervalSince1970, max(lastTime, startedAt) + 1e-5)
-        awake = max(awake, now)
-        asleep = max(asleep, ((both - now) * 1000).rounded() / 1000)
+        awake = max(awake, rounded(now.awake - origin.awake))
+        asleep = max(asleep, rounded(now.asleep - origin.asleep))
         return ["t": lastTime, "awake": awake, "asleep": asleep]
     }
 

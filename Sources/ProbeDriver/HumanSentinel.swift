@@ -3,7 +3,8 @@ import CoreGraphics
 import Foundation
 
 /// The in-run human input detector, a listen-only session event tap on its own thread. Every
-/// keyboard, mouse or scroll event without the harness tag counts as human input. The system
+/// keyboard, mouse or scroll event without the harness tag counts as human input, except the one
+/// event that `announce` allows, and except in an attended run (`Run.attended`). The system
 /// idle clocks are not used during a run, because harness start-up can reset them (selftest
 /// records when). Everything that ends a run happens on the tap thread, so a hung main thread
 /// cannot delay it:
@@ -15,17 +16,35 @@ import Foundation
 final class HumanSentinel: @unchecked Sendable {
     static let abortGrace = 1.0
     static let heartbeatInterval = 0.25
+    static let announcementLifetime = 0.25
     private let tag: Int64
     private let onAbort: @MainActor @Sendable () -> Void
     private let lock = NSLock()
     private var aborted = false
     private var taggedSeen = 0
+    private var announced: (event: Mark, until: UInt64)?
     private var taggedWait: (target: Int, generation: Int, continuation: CheckedContinuation<Bool, Never>)?
     private var waitGeneration = 0
     private var beats = 0
     private var tap: CFMachPort?
     private var runLoop: CFRunLoop?
     private var activity: (any NSObjectProtocol)?
+
+    /// What identifies one event. An event of the owner would need the same nanosecond to match.
+    private struct Mark: Equatable {
+        let type: UInt32
+        let time: CGEventTimestamp
+        let key: Int64
+        let point: CGPoint
+
+        init(_ event: CGEvent) {
+            let isKey = event.type == .keyDown || event.type == .keyUp
+            type = event.type.rawValue
+            time = event.timestamp
+            key = isKey ? event.getIntegerValueField(.keyboardEventKeycode) : 0
+            point = isKey ? .zero : CGPoint(x: event.location.x.rounded(), y: event.location.y.rounded())
+        }
+    }
 
     init(tag: UInt64, onAbort: @escaping @MainActor @Sendable () -> Void) {
         self.tag = Int64(bitPattern: tag)
@@ -49,6 +68,30 @@ final class HumanSentinel: @unchecked Sendable {
             return nil
         }
         return sentinel
+    }
+
+    /// Allows one event without the harness tag, for cases that must post one (todo 10). Call it directly
+    /// before posting exactly this event, and do not post when it returns false. Only a left click or key,
+    /// down or up, can be announced, and only one at a time. The tap must see the same type, timestamp and
+    /// key or point within `announcementLifetime`; the first match uses the allowance up. Everything else
+    /// ends the run as human input, also a second copy of the event. The log records it, so a gate cannot
+    /// use it: the checker refuses such a log, and with its logs in Gates/logs nothing is allowed.
+    func announce(_ event: CGEvent) -> Bool {
+        let kinds: [CGEventType: String] = [
+            .leftMouseDown: "leftMouseDown", .leftMouseUp: "leftMouseUp", .keyDown: "keyDown", .keyUp: "keyUp",
+        ]
+        guard let kind = kinds[event.type] else { return false }
+        let now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
+        if event.timestamp == 0 { event.timestamp = now }
+        guard lock.withLock({ announced.map { $0.until < now } ?? true }),
+              GateLog.recordAnnouncement(of: kind)
+        else { return false }
+        return lock.withLock {
+            guard !aborted else { return false }
+            let lifetime = UInt64(Self.announcementLifetime * 1e9)
+            announced = (Mark(event), clock_gettime_nsec_np(CLOCK_UPTIME_RAW) + lifetime)
+            return true
+        }
     }
 
     var taggedEventsSeen: Int { lock.withLock { taggedSeen } }
@@ -136,7 +179,7 @@ final class HumanSentinel: @unchecked Sendable {
         self.tap = nil
     }
 
-    private func heartbeat() {
+    func heartbeat() {
         if let tap, !CGEvent.tapIsEnabled(tap: tap) {
             return abort("the event tap is disabled", .tapLost)
         }
@@ -188,6 +231,13 @@ final class HumanSentinel: @unchecked Sendable {
             satisfied?.resume(returning: true)
             return
         }
+        let allowed = lock.withLock { () -> Bool in
+            guard let one = announced, one.event == Mark(event), clock_gettime_nsec_np(CLOCK_UPTIME_RAW) <= one.until
+            else { return false }
+            announced = nil
+            return true
+        }
+        if allowed || Run.attended { return }
         let moves: [CGEventType] = [.mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged]
         abort("human input", moves.contains(type) ? .pointerMoved : .humanInput)
     }

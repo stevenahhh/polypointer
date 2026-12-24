@@ -1,7 +1,7 @@
 #!/usr/bin/python3 -I
 """Screen safety runner: every command that shows a window or posts an event runs through it.
 
-usage: scripts/gui-run [--timeout SECONDS] [--log-dir DIR] COMMAND [ARGS...]
+usage: scripts/gui-run [--timeout SECONDS] [--log-dir DIR] [--attended] COMMAND [ARGS...]
 
 COMMAND "ProbeDriver" launches the installed ~/Applications/PolypointerProbes/ProbeDriver.app
 through LaunchServices, so macOS judges the app's own permission grants rather than the
@@ -15,6 +15,10 @@ it into the gate file right after the run, whatever its result. --log-dir sends 
 drill elsewhere. `selftest` keeps a log only with --log-dir. If ProbeDriver was killed, gui-run closes
 its log with the cause; if gui-run was killed too, the guardian or the next gui-run does.
 
+--attended, only for ProbeDriver and only when the owner asked for it and takes part: it neither asks for
+idle time nor ends on input of the owner. Everything else below stays. Its log is marked, never goes to
+Gates/logs, and no gate accepts it.
+
 Rules ("Verification strategy" in the plan):
   - one run at a time: an exclusive flock, released by the kernel when a run dies, so a stale
     lock never blocks and a live run's lock is never taken;
@@ -25,10 +29,12 @@ Rules ("Verification strategy" in the plan):
     covers the time up to that point and only then does gui-run write "handoff", before which
     ProbeDriver posts nothing. From then on the tap decides (run file "human"), and a stale
     "heartbeat" (older than 1 s) also ends the run;
-  - give the front back to the app that had it before, on success, failure and abort;
+  - give the front back to the app that had it before, on success, failure and abort. Only input of a
+    person stops that, when another app is in front: a lost tap, a timeout or a killed ProbeTarget
+    also bring another app forward. "frontSteps" in the result line says who was in front when;
   - leave nothing behind: if gui-run itself is killed, ProbeDriver notices that its runner is gone.
     A guardian process kills a driver and a ProbeTarget that are still there 2 s later, because
-    they hang or are frozen, and a child command's process group.
+    they hang or are frozen, and a child command's process group. It then gives the front back too.
 
 Bounds:
   - human input to abort: the tap's 1 s grace (the tap thread exits the driver itself if its main
@@ -38,7 +44,7 @@ Bounds:
     1 s old, so ProbeTarget can hold the front unwatched for about 1.1 s. The result line reports
     the measured time as "unwatchedSeconds";
   - gui-run killed while the driver hangs: about 2 s until the guardian kills;
-  - a driver that never reports its pid: 15 s; a command that ignores SIGTERM: 5 s.
+  - a driver that never reports its pid: 15 s, then SIGTERM, and SIGKILL 5 s later; a command that ignores SIGTERM: 5 s.
 
 Exit codes: 75 not run (lock busy, human input before or during the run, the tap stopped), 69
 installed app missing or wrongly signed, 70 the command ended without an exit status or the
@@ -87,6 +93,7 @@ DRIVER_APP = os.path.join(PROBE_DIR, "ProbeDriver.app")
 DRIVER_EXECUTABLE = os.path.join(DRIVER_APP, "Contents/MacOS/ProbeDriver")
 DRIVER_ID = "local.polypointer.probe-driver"
 HARNESS_PREFIX = "local.polypointer."
+PERSON_CAUSES = ("humanInput", "pointerMoved")  # aborts by ProbeDriver that show input of a person
 SCREEN_FREE = {("ProbeDriver", "preflight")}
 FORWARDED_HOOKS = ("POLY_FAKE_HUMAN_AFTER", "POLY_STALL_MAIN_MS", "POLY_HANG_BEFORE_PID_MS",
                    "POLY_DISABLE_TAP_AFTER")
@@ -205,13 +212,40 @@ def activate(pid):
     return bool(activate_with(app, objc.sel_registerName(b"activateWithOptions:"), 0))
 
 
-def restore_front(previous_pid, human_input):
+def front_place(previous_pid):
+    """Who is in front, without a name, so that the result line can be published."""
+    pid, bundle = front_app()
+    if pid is None:
+        return "unknown"
+    return "previous" if pid == previous_pid else "harness" if (bundle or "").startswith(HARNESS_PREFIX) else "other"
+
+
+def read_human(run_dir):
+    """(when, cause, reason) of an abort by ProbeDriver's sentinel, or None."""
+    try:
+        stamp, cause, reason = (read_text(os.path.join(run_dir, "human")) or "").split(" ", 2)
+        return float(stamp), cause, reason
+    except ValueError:
+        return None
+
+
+def person_acted(run_dir, ended):
+    """Whether ProbeDriver's tap saw input of a person, or the HID clock did after the driver ended (monotonic
+    time `ended`), when nothing of the harness posts any more. Launching ProbeTarget resets the other idle
+    clock, so that one shows nothing here. A test hook's simulated input is none."""
+    human = read_human(run_dir)
+    if human and human[1] in PERSON_CAUSES and not human[2].startswith("simulated"):
+        return True
+    return ended is not None and hid_idle() < time.monotonic() - ended
+
+
+def restore_front(previous_pid, person):
     if previous_pid is None:
         return "unknown"
     pid, bundle = front_app()
     if pid == previous_pid:
         return "kept"
-    if human_input and not (bundle or "").startswith(HARNESS_PREFIX):
+    if person and not (bundle or "").startswith(HARNESS_PREFIX):
         return "skipped: the person moved the front"
     if not activate(previous_pid):
         return "failed"
@@ -297,7 +331,9 @@ def guard(runner, group, probe_dir, run_dir):
         if pid and executable_of(pid).startswith(probe_dir + os.sep):
             os.kill(pid, signal.SIGKILL)
             wait_exit(pid, GUARDIAN_GRACE)
-    close_log(read_text(os.path.join(run_dir, "log")), "runnerGone")
+    ended = time.monotonic()
+    close_log(read_text(os.path.join(run_dir, "log")), "runnerGone", origin=log_origin(run_dir))
+    restore_front(read_int(os.path.join(run_dir, "front")), person_acted(run_dir, ended))
     return 0
 
 
@@ -335,17 +371,27 @@ def signing_identifier(path):
 # --- gate logs ------------------------------------------------------------------------------
 
 def clock():
-    """Now, as GateLog writes it: the wall clock, and the seconds this Mac was awake and asleep."""
+    """Now: the wall clock, and the seconds this Mac was awake and asleep since it started."""
     while True:
         awake = time.clock_gettime(time.CLOCK_UPTIME_RAW)
         both = time.clock_gettime(time.CLOCK_MONOTONIC_RAW)
         if time.clock_gettime(time.CLOCK_UPTIME_RAW) - awake < 0.001:
-            return {"t": time.time(), "awake": awake, "asleep": round(both - awake, 3)}
+            return {"t": time.time(), "awake": awake, "asleep": both - awake}
 
 
-def close_log(path, cause, at=None):
+def log_origin(run_dir):
+    """The awake and asleep seconds when the log of a run began (run file "clock"), or None."""
+    try:
+        awake, asleep = (read_text(os.path.join(run_dir, "clock")) or "").split()
+        return float(awake), float(asleep)
+    except ValueError:
+        return None
+
+
+def close_log(path, cause, at=None, origin=None):
     """Adds the abort line to a log whose ProbeDriver is gone, unless it is closed. A last line that was
-    cut off while it was written is dropped, and the abort line says so. at: a `clock()` reading."""
+    cut off while it was written is dropped, and the abort line says so. at: a `clock()` reading; origin:
+    see `log_origin`. Without it the whole time since the last line counts as awake."""
     if not path or not os.path.isfile(path) or os.path.islink(path):
         return
     name = os.path.basename(path)
@@ -354,7 +400,8 @@ def close_log(path, cause, at=None):
         whole = data[:data.rfind(b"\n") + 1]
         try:
             lines = [json.loads(line) for line in whole.splitlines()]
-            if lines and lines[-1]["type"] in ("summary", "abort"):
+            if any(line["type"] in ("summary", "abort") for line in lines):
+                f.truncate(len(whole))  # a fail line behind the abort line may have been cut off
                 return
             last = max((line.get("t", line.get("startedAt", 0)) for line in lines), default=0)
             timed = [line for line in lines if "awake" in line]
@@ -362,12 +409,15 @@ def close_log(path, cause, at=None):
             return say(f"{name} is not a readable log; left as it is")
         if not lines:
             return say(f"{name} is empty: its run ended before the first line was written (Gates/README.md)")
-        line = {"cause": cause, "type": "abort", **(at or clock())}
-        line["t"] = max(line["t"], last + 1e-5)
-        if timed and line["awake"] < timed[-1]["awake"]:  # restarted since: count the whole time as awake
-            line["awake"] = timed[-1]["awake"] + line["t"] - timed[-1]["t"]
+        now = at or clock()
+        line = {"cause": cause, "type": "abort", "t": max(now["t"], last + 1e-5), "awake": 0.0, "asleep": 0.0}
+        if origin:
+            line.update(awake=round(now["awake"] - origin[0], 3), asleep=max(0.0, round(now["asleep"] - origin[1], 3)))
         if timed:
-            line["asleep"] = max(line["asleep"], timed[-1]["asleep"])
+            before = timed[-1]
+            if not origin or line["awake"] < before["awake"]:  # unknown, or the Mac restarted since
+                line["awake"] = before["awake"] + line["t"] - before["t"]
+            line["asleep"] = max(line["asleep"], before["asleep"])
         if len(whole) < len(data):
             line["detail"] = {"droppedBytes": len(data) - len(whole)}
         f.truncate(len(whole))
@@ -427,7 +477,12 @@ class Run:
         self.target = None  # callable(sig): deliver a signal to the command
         self.app = None  # the DriverApp that holds the event tap
         self.child_running = False
+        self.attended = False
         self.unwatched = None  # seconds from the last heartbeat until the harness was gone
+        self.previous_pid = None  # the app in front before the run
+        self.person = False  # the idle clocks showed input of a person before the handoff
+        self.ended = None  # when the driver ended (monotonic)
+        self.front_steps = []  # [(when, who was in front)]
 
     def file(self, name):
         return os.path.join(self.run_dir, name)
@@ -489,13 +544,20 @@ class Run:
         say("timed out; stopping the command")
         self.stop(signal.SIGTERM)
 
-    def read_human(self):
-        """(when, cause, reason) of an abort by ProbeDriver's sentinel, or None."""
-        try:
-            stamp, cause, reason = (read_text(self.file("human")) or "").split(" ", 2)
-            return float(stamp), cause, reason
-        except ValueError:
-            return None
+    def see_front(self, when):
+        if self.previous_pid is not None:
+            self.front_steps.append((when, front_place(self.previous_pid)))
+
+    def give_front_back(self):
+        """Stops what is left of the harness and then restores the front, because macOS brings some app forward
+        when the one in front ends. Returns the outcome and the number of processes that were left."""
+        left = harness_processes()
+        for pid in left:
+            stop_harness_process(pid)
+        chosen = self.attended and ("driverEnded", "other") in self.front_steps  # by the owner, who takes part
+        front = restore_front(self.previous_pid, self.person or chosen or person_acted(self.run_dir, self.ended))
+        self.see_front("restored")
+        return front, len(left)
 
 
 class Monitor(threading.Thread):
@@ -529,14 +591,15 @@ class Monitor(threading.Thread):
         while not self.halt.wait(WATCH_INTERVAL):
             if self.simulated_after is not None and time.monotonic() - self.baseline_time >= self.simulated_after:
                 return run.on_input("simulated hardware input (POLY_FAKE_INPUT_AFTER)")
-            human = run.read_human()
+            human = read_human(run.run_dir)
             if human:
                 return run.on_input(f"ProbeDriver's event tap: {human[2]}", human[0], human[1])
             if not run.handed_off.is_set():
                 # Look for the tap first, then sample: input between the two is seen by both.
                 tap_running = os.path.exists(run.file("sentinel"))
-                seen = self.input_since_baseline()
+                seen = None if run.attended else self.input_since_baseline()
                 if seen:
+                    run.person = True
                     return run.on_input(seen)
                 if tap_running:
                     with open(run.file("handoff"), "w") as f:
@@ -635,6 +698,7 @@ class DriverApp:
         try:
             return self.wait_for_app()
         finally:
+            self.run.ended = time.monotonic()
             self.guardian.terminate()
             self.guardian.wait()
 
@@ -645,6 +709,10 @@ class DriverApp:
             wait_exit(pid, max(0.0, self.run.deadline - time.monotonic()) + KILL_GRACE)
         if pid and alive(pid):
             stop_harness_process(pid, signal.SIGKILL)
+        if pid is None:  # stopping `open` does not stop a driver that hangs, and it holds both FIFOs open
+            for hanging in harness_processes():
+                say(f"harness process {hanging} never reported its pid; stopping it")
+                stop_harness_process(hanging)
         ended = clock()
         self.out.finish()
         self.err.finish()
@@ -675,17 +743,19 @@ def run_driver(arguments, run):
     code, ended = app.wait()
     with run.lock:
         run.target = None
-    human = run.read_human()
+    run.see_front("driverEnded")
+    human = read_human(run.run_dir)
     if human:
         run.human = run.human or f"ProbeDriver's event tap: {human[2]}"
         run.human_at = human[0]
         run.ended_at = ended["t"]
         run.cause = run.cause or human[1]
-    close_log(read_text(run.file("log")), run.cause or "driverDied", ended)
+    close_log(read_text(run.file("log")), run.cause or "driverDied", ended, log_origin(run.run_dir))
     target = read_int(run.file("target.pid"))
     if target and alive(target):
         say(f"ProbeTarget {target} outlived the driver; stopping it")
         stop_harness_process(target)
+    run.see_front("targetEnded")
     if code is None:
         say("ProbeDriver ended without an exit status")
     return code
@@ -745,15 +815,19 @@ def run_child(command, run):
     sentinel.wait()
     with run.lock:
         run.target = None
-    human = run.read_human()
+    run.see_front("commandEnded")
+    human = read_human(run.run_dir)
     if human and not run.human:
         run.human, run.human_at = f"ProbeDriver's event tap: {human[2]}", human[0]
     return code if code >= 0 else 128 - code
 
 
 def parse(argv):
-    timeout, log_dir, rest = DEFAULT_TIMEOUT, None, list(argv)
-    while rest[:1] in (["--timeout"], ["--log-dir"]):
+    timeout, log_dir, attended, rest = DEFAULT_TIMEOUT, None, False, list(argv)
+    while rest[:1] in (["--timeout"], ["--log-dir"], ["--attended"]):
+        if rest[0] == "--attended":
+            attended, rest = True, rest[1:]
+            continue
         if len(rest) < 2:
             raise SystemExit(f"gui-run: {rest[0]} needs a value")
         if rest[0] == "--timeout":
@@ -764,15 +838,17 @@ def parse(argv):
     if not rest or rest[0] in ("-h", "--help"):
         print(__doc__, file=sys.stderr)
         raise SystemExit(64)
-    if log_dir is None and rest[0] == "ProbeDriver" and rest[1:2] not in (["selftest"], ["preflight"]):
+    if attended and (rest[0] != "ProbeDriver" or log_dir and os.path.realpath(log_dir) == os.path.realpath(GATE_LOGS)):
+        raise SystemExit("gui-run: --attended is only for ProbeDriver, and its log cannot go to Gates/logs")
+    if log_dir is None and not attended and rest[0] == "ProbeDriver" and rest[1:2] not in (["selftest"], ["preflight"]):
         log_dir = GATE_LOGS
-    return timeout, log_dir, rest
+    return timeout, log_dir, rest, attended
 
 
 def main(argv):
     if argv[:1] == ["--guardian"]:
         return guard(int(argv[1]), int(argv[2]), argv[3], argv[4])
-    timeout, log_dir, command = parse(argv)
+    timeout, log_dir, command, attended = parse(argv)
     is_driver = command[0] == "ProbeDriver"
     screen_free = tuple(command[:2]) in SCREEN_FREE
     if not os.path.isdir(DRIVER_APP) or signing_identifier(DRIVER_APP) != DRIVER_ID:
@@ -788,7 +864,9 @@ def main(argv):
         close_stale_logs(directory)
 
     baseline_idle, baseline_time = real_idle(), time.monotonic()
-    if not screen_free:
+    if attended:
+        say("attended run: input of the owner does not end it")
+    elif not screen_free:
         idle = decided_idle(baseline_idle)
         if idle < IDLE_REQUIRED:
             say(f"not run: keyboard or mouse used {idle:.1f} s ago (needs {IDLE_REQUIRED:.0f} s idle)")
@@ -799,13 +877,20 @@ def main(argv):
         os.makedirs(log_dir, exist_ok=True)
     run = Run(tempfile.mkdtemp(prefix=RUN_DIR_PREFIX), log_dir)
     run.ended_at = None
+    run.attended = attended
+    if attended:
+        with open(run.file("attended"), "w") as f:
+            f.write("1\n")
     run.deadline = time.monotonic() + timeout
     monitor = None if screen_free else Monitor(run, baseline_idle, baseline_time)
     if monitor:
         monitor.start()
     for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
         signal.signal(sig, run.on_signal)
-    run.previous_pid = front_app()[0]
+    if not screen_free:
+        run.previous_pid = front_app()[0]
+        with open(run.file("front"), "w") as f:  # for the guardian
+            f.write(f"{run.previous_pid or ''}\n")
     timer = threading.Timer(timeout, run.on_timeout)
     timer.daemon = True
     code = None
@@ -816,7 +901,9 @@ def main(argv):
         timer.cancel()
         if monitor:
             monitor.halt.set()
-        front = restore_front(run.previous_pid, run.human is not None) if not screen_free else "not touched"
+        front, left = run.give_front_back()  # a screen-free run knows no previous app
+        if screen_free:
+            front = "not touched"
         reason = "completed"
         if run.human:
             code, reason = EX_NOT_RUN, run.human
@@ -830,13 +917,12 @@ def main(argv):
             code, reason = EX_SOFTWARE, "no exit status"
         if front == "failed" and code == 0:
             code, reason = 1, "front app not restored"
-        left = harness_processes()
-        for pid in left:
-            stop_harness_process(pid)
         if not record_log(read_text(run.file("log"))) and code == 0:
             code, reason = 1, "the log was not entered into the gate file"
         result = {"exit": code, "reason": reason, "front": front, "previousFrontPid": run.previous_pid,
-                  "harnessLeft": len(left)}
+                  "harnessLeft": left, "frontSteps": dict(run.front_steps)}
+        if attended:
+            result["attended"] = True
         if run.unwatched is not None:
             result["unwatchedSeconds"] = round(run.unwatched, 3)
         if run.human_at and run.ended_at:

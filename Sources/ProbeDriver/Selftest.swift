@@ -93,6 +93,8 @@ enum Selftest {
                     && $0.bool("tagged") == true && $0.int("keyCode") == Int(code)
             }
             let latency = ProcessInfo.processInfo.systemUptime - idleBefore.at
+            let delivered = received?.string("win") == "A"
+            if !delivered { trial.fail(["delivered": 0]) }
             _ = await session.waitFor(from: mark, timeout: 1) {
                 $0.kind == "event" && $0.string("type") == "keyUp" && $0.int("keyCode") == Int(code)
             }
@@ -100,12 +102,12 @@ enum Selftest {
             let seenBefore = sentinel.taggedEventsSeen
             let tapSaw = input.sessionTapProbe()
                 ? await sentinel.waitForTaggedEvents(atLeast: seenBefore + 1, timeout: 1) : false
+            if !tapSaw { trial.fail(["tapSawGeneratedEvent": 0]) }
             let after = await session.request(["cmd": "state"])
 
             let during = session.events(since: mark)
             let keyChanges = during.filter { $0.kind == "key" }.count
             let untagged = max(0, (after?.int("untaggedKeyEvents") ?? untaggedBefore) - untaggedBefore)
-            let delivered = received?.string("win") == "A"
             let pass = delivered && after?.string("key") == "A" && after?.bool("active") == true
                 && keyChanges == 0 && untagged == 0 && tapSaw
             let counted = trial.end(

@@ -16,11 +16,14 @@ enum ExitCode {
 ///   pid, target.pid   written by this process          exit       exit status
 ///   sentinel          HumanSentinel is watching          heartbeat  sentinel heartbeat (mtime)
 ///   human             "<epoch> <cause> <reason>"         handoff    written by gui-run: go ahead
-///   log               path of the gate log (GateLog)
+///   log               path of the gate log (GateLog)     clock      uptime when that log began
 ///   timeout           written by gui-run before it stops a run that took too long
+///   attended          written by gui-run --attended: the owner takes part
 @MainActor
 enum Run {
     nonisolated static let runDirectory = ProcessInfo.processInfo.environment["POLY_RUN_DIR"]
+    /// Input of the owner belongs to this run and does not end it. Every log says so, and no gate accepts it.
+    nonisolated static let attended = runFileExists("attended")
     static let restorePid = ProcessInfo.processInfo.environment["POLY_RESTORE_PID"].flatMap { pid_t($0) }
     private nonisolated static let home = FileManager.default.homeDirectoryForCurrentUser.path
     private static var exitActions: [() -> Void] = []
@@ -74,7 +77,7 @@ enum Run {
         exit(code)
     }
 
-    private static func runFileExists(_ name: String) -> Bool {
+    private nonisolated static func runFileExists(_ name: String) -> Bool {
         runDirectory.map { access("\($0)/\(name)", F_OK) == 0 } ?? false
     }
 

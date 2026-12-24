@@ -143,6 +143,7 @@
     },
     "key-hold": {
       "optionalFailuresDecide": true,
+      "replaysKeys": true,
       "requiresGates": ["same-app-focus"],
       "settings": {
         "inject": "none",

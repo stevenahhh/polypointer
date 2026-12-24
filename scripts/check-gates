@@ -36,9 +36,10 @@ GATE_KEYS = ["gate", "osBuild", "build", "settings", "trials", "passes", "metric
 META_KEYS = {"type", "gate", "number", "osBuild", "build", "settings", "startedAt", "planned"}
 PROCESS_KEYS = {"type", "pid", "role"}
 PROCESS_ROLES = ("driver", "target", "app")
-CLOCK_KEYS = {"t", "awake", "asleep"}  # wall clock; seconds this Mac was awake and asleep since it started
+CLOCK_KEYS = {"t", "awake", "asleep"}  # wall clock; seconds this Mac was awake and asleep since the run began
 START_KEYS = {"type", "sub", "index", "preconditions"} | CLOCK_KEYS
 END_KEYS = {"type", "sub", "index", "interference", "pass", "metrics"} | CLOCK_KEYS
+FAIL_KEYS = {"type", "sub", "index", "metrics"} | CLOCK_KEYS
 SKIP_KEYS = START_KEYS | {"interference"}
 NOTE_KEYS = {"type", "text", "detail"}
 SUMMARY_KEYS = {"type", "trials", "passes"} | CLOCK_KEYS
@@ -52,12 +53,13 @@ OUTSIDE_CAUSES = ("pointerMoved", "humanInput", "screenLocked", "tapLost", "hear
 SUSPECT_CAUSES = ("timeout", "driverDied", "driverStopped")
 ABORT_CAUSES = (*OUTSIDE_CAUSES, "secureInput", *SUSPECT_CAUSES)
 INTERFERENCE_KEYS = {"otherProcessActivation": {"kind", "pid", "startedAt", "ancestors"}}
-COUNTED_STATES = ("clean", "lost", "overlong", "unfinished")
-FAILED_STATES = ("lost", "overlong", "unfinished")
+COUNTED_STATES = ("clean", "lost", "overlong", "unfinished", "failed")
+FAILED_STATES = ("lost", "overlong", "unfinished", "failed")
 LOG_NAME = re.compile(r"(.+)-([1-9][0-9]*)\.jsonl")
 IGNORED_FILES = {".gitkeep", ".DS_Store"}
 STATS = ("count", "sum", "min", "max", "mean", "p50", "p95", "p99")
-GATE_SPEC_KEYS = {"subs", "settings", "optionalFailuresDecide", "requiresGates", "causeRequired", "causeSupport"}
+GATE_SPEC_KEYS = {"subs", "settings", "optionalFailuresDecide", "requiresGates", "causeRequired", "causeSupport",
+                  "replaysKeys"}
 SUB_KEYS = {"required", "minValidTrials", "belowMinTrials", "minPassRate", "maxInvalidShare", "maxTrialSeconds",
             "measuresCursor", "preconditions", "interference", "metrics", "passRequires", "trialsPerVariant", "requires",
             "untestedWhen"}
@@ -145,6 +147,8 @@ def load_thresholds():
             raise GateError(f"{where}: needs a non-empty 'subs' object")
         if not isinstance(spec.get("optionalFailuresDecide"), bool):
             raise GateError(f"{where}: 'optionalFailuresDecide' must be true or false")
+        if not isinstance(spec.get("replaysKeys", False), bool):
+            raise GateError(f"{where}: 'replaysKeys' must be true or false")
         if not isinstance(spec.get("settings"), dict):
             raise GateError(f"{where}: 'settings' must be an object")
         for other in spec.get("requiresGates", []):
@@ -242,14 +246,24 @@ def missed_limits(rule, metrics):
             and (metrics[name] < limit if side == "min" else metrics[name] > limit)]
 
 
+def shows_failure(rule, metrics, unmeasured):
+    """Whether a trial that did not pass is known as failed: it missed a bound, or it had to pass and
+    nothing says that it could not be measured."""
+    if missed_limits({**rule, "passRequires": {}}, metrics):
+        return True
+    unproven = any(metrics.get(c["metric"], c["below"]) < c["below"] for c in rule.get("untestedWhen", []))
+    return rule["minPassRate"] > 0 and not unmeasured and not unproven
+
+
 # --- logs ---------------------------------------------------------------------------------------
 
 class Log:
     """One parsed log. trials: [(trial, state)], see `trial_state`. suspect: why it may hide a failure
     that no trial shows, or ''. unfinished: the trial that was cut off, or None. acted: whether any trial
-    acted, or None when the log cannot tell because it never began."""
+    acted, or None when the log cannot tell because it never began. own: the causes that the thing under
+    test may produce itself."""
 
-    def __init__(self, path, digest, meta, trials, notes, end, unfinished):
+    def __init__(self, path, digest, meta, trials, notes, end, unfinished, own=()):
         self.path, self.digest, self.meta, self.trials, self.notes = path, digest, meta, trials, notes
         self.stop, self.unfinished, self.began = end["t"], unfinished, meta is not NEVER_BEGAN
         self.settings = json.dumps(meta["settings"], sort_keys=True)
@@ -261,7 +275,7 @@ class Log:
         self.ending = f"aborted: {cause}" if cause else \
             f"stopped after {self.valid} of {meta['planned']} planned valid trials" if short else "complete"
         self.acted = any(state not in ("setup", "explained") for _, state in trials) if self.began else None
-        self.suspect = self.ending if self.acted and (short or cause in SUSPECT_CAUSES) else ""
+        self.suspect = self.ending if self.acted and (short or cause in (*SUSPECT_CAUSES, *own)) else ""
 
 
 def check_keys(record, needed, optional, where):
@@ -327,7 +341,7 @@ def check_start(record, where, spec, last_index):
     return rule
 
 
-def check_end(trial, where, rule):
+def check_metrics(trial, where, rule):
     metrics, unmeasured = trial["metrics"], trial["notMeasured"]
     if not (isinstance(trial["pass"], bool) and isinstance(metrics, dict) and isinstance(unmeasured, dict)):
         raise GateError(f"{where}: trial field types are wrong")
@@ -345,10 +359,17 @@ def check_end(trial, where, rule):
     for name, why in unmeasured.items():
         if name not in rule["metrics"] or name in metrics or not is_text(why):
             raise GateError(f"{where}: notMeasured {name} needs a declared, unmeasured metric and a reason")
+
+
+def check_end(trial, where, rule):
+    check_metrics(trial, where, rule)
+    metrics, unmeasured = trial["metrics"], trial["notMeasured"]
     lacking = sorted(required_metrics(rule) - set(metrics) - set(unmeasured))
     if lacking:
         raise GateError(f"{where}: trial lacks required metric {', '.join(lacking)}")
     if trial["pass"]:
+        if trial["reported"]:
+            raise GateError(f"{where}: pass contradicts the fail line of this trial")
         missed = missed_limits(rule, metrics)
         missed += sorted(f"{name} not measured" for name in required_metrics(rule) & set(unmeasured))
         if missed:
@@ -356,7 +377,7 @@ def check_end(trial, where, rule):
 
 
 def outside_state(record, asleep_before):
-    """What the clocks and the screen lock prove about an end or skip line: a cause outside the test, or None."""
+    """What the clocks and the screen lock prove about a fail, end or skip line: a cause outside the test, or None."""
     if record.get("locked"):
         return "screenLocked"
     return "sleep" if record["asleep"] - asleep_before >= SLEEP_SECONDS else None
@@ -365,7 +386,8 @@ def outside_state(record, asleep_before):
 def trial_state(trial, rule, acted_before):
     """The one validity rule for every gate. trial["cause"] is what cut the trial off, if anything did;
     trial["outside"] is the sleep or screen lock that the log proves. trial["seconds"] leaves out sleep, so a
-    hang cannot hide behind one.
+    hang cannot hide behind one. trial["failed"]: it was known as failed, and the log does not show that the
+    sleep or lock came first. trial["own"]: the thing under test may have caused the abort itself.
     A measurement:
       clean       it ended in time
       interfered  so did it, but an accepted, attributed cause from outside interfered: not counted as a
@@ -373,6 +395,7 @@ def trial_state(trial, rule, acted_before):
     A failure:
       overlong    it took longer than maxTrialSeconds, whatever ended it
       unfinished  it was cut off by something that is not shown to be outside the thing under test
+      failed      it had already failed when a cause from outside cut it off
       lost        a precondition failed after an earlier trial acted, without an accepted cause: a late
                   effect of that trial looks exactly like this
     Not counted:
@@ -390,7 +413,9 @@ def trial_state(trial, rule, acted_before):
     # A sleep or lock excuses no crash: what cut the trial off comes first.
     if cause and cause not in OUTSIDE_CAUSES or (cursor and cause == "pointerMoved"):
         return "unfinished"
-    return "unclear" if cursor else "cut"
+    if trial["failed"]:
+        return "failed"
+    return "unclear" if cursor or trial.get("own") else "cut"
 
 
 def read_lines(root, path):
@@ -425,20 +450,25 @@ def read_log(root, gate, number, spec):
     if not records:
         return Log(path, digest, NEVER_BEGAN, [], 0, {"t": None, "cause": "before its first line was written"}, None)
     where, meta = records[0]
+    if "attended" in meta:
+        raise GateError(f"{where}: a person took part in this run (gui-run --attended), so it proves nothing for a gate")
     check_keys(meta, META_KEYS, set(), where)
     check_meta(meta, where, gate, number, spec)
 
     trials, harness, roles, last_index, notes = [], set(), set(), {}, 0
     last_t, running, rule, end, unfinished, clock = meta["startedAt"], None, None, None, None, None
+    own = ("humanInput",) if spec.get("replaysKeys") else ()
     for where, record in records[1:]:
         kind = record["type"]
-        if end is not None:
-            raise GateError(f"{where}: nothing may follow the summary or abort line")
+        if kind == "announced":
+            raise GateError(f"{where}: this run posted an event without the harness tag, which no gate may do")
+        if end is not None and not (running and kind == "fail"):
+            raise GateError(f"{where}: nothing may follow the summary or abort line but the failure of the trial it cut off")
         if "t" in record:
             if not is_number(record["t"]) or record["t"] <= last_t:
                 raise GateError(f"{where}: times t must increase within a log")
             last_t = record["t"]
-        if kind in ("start", "skip", "end", "summary", "abort"):
+        if kind in ("start", "skip", "fail", "end", "summary", "abort"):
             before, clock = clock, [record.get("awake"), record.get("asleep")]
             if not all(is_number(value) for value in clock) or (before and (clock[0] < before[0] or clock[1] < before[1])):
                 raise GateError(f"{where}: awake and asleep must be numbers that never decrease")
@@ -458,21 +488,33 @@ def read_log(root, gate, number, spec):
                        {"variant"} if kind == "start" else {"variant", "locked"}, where)
             rule = check_start(record, where, spec, last_index)
             last_index[record["sub"]] = record["index"]
-            trial = {"interference": [], "pass": False, "metrics": {}, "notMeasured": {}, **record}
+            trial = {"interference": [], "pass": False, "metrics": {}, "notMeasured": {}, "outside": None,
+                     "reported": False, "failed": False, **record}
             if kind == "start":
                 running = trial
             else:
                 trial["outside"] = outside_state(record, before[1] if before else record["asleep"])
                 check_interference(trial, where, rule, meta, harness)
                 trials.append((trial, trial_state(trial, rule, acted_before)))
-        elif kind == "end":
-            check_keys(record, END_KEYS, {"notMeasured", "detail", "locked"}, where)
+        elif kind in ("fail", "end"):
+            check_keys(record, FAIL_KEYS if kind == "fail" else END_KEYS, {"notMeasured", "detail", "locked"}, where)
             if not running or (record["sub"], record["index"]) != (running["sub"], running["index"]):
                 raise GateError(f"{where}: this trial has not started")
-            trial, running = {**running, **record, "seconds": record["awake"] - running["awake"],
-                              "outside": outside_state(record, running["asleep"])}, None
+            outside = outside_state(record, running["asleep"])
+            if kind == "fail":
+                check_metrics({**running, "notMeasured": {}, **record}, where, rule)
+                if shows_failure(rule, record["metrics"], record.get("notMeasured")):
+                    running["reported"] = True
+                    # A line after the abort is written only for a failure not shown to be later than it.
+                    if end is not None or not outside:
+                        running["failed"] = True
+                        running["metrics"] = {**running["metrics"], **record["metrics"]}
+                continue
+            trial, running = {**running, **record, "seconds": record["awake"] - running["awake"], "outside": outside}, None
             check_interference(trial, where, rule, meta, harness)
             check_end(trial, where, rule)
+            if not trial["pass"] and not trial["reported"]:  # nothing shows that the sleep or lock came first
+                trial["failed"] = shows_failure(rule, trial["metrics"], trial["notMeasured"])
             trials.append((trial, trial_state(trial, rule, acted_before)))
         elif kind == "note":
             if set(record) - NOTE_KEYS or not is_text(record.get("text")):
@@ -490,12 +532,6 @@ def read_log(root, gate, number, spec):
             if record["cause"] not in ABORT_CAUSES:
                 raise GateError(f"{where}: an abort needs a cause from {ABORT_CAUSES}")
             end = record
-            if running:
-                trial = {**running, "seconds": record["awake"] - running["awake"], "cause": record["cause"],
-                         "outside": None}
-                trials.append((trial, trial_state(trial, rule, acted_before)))
-                unfinished = {"sub": trial["sub"], "index": trial["index"], "seconds": round(trial["seconds"], 3),
-                              "judged": trials[-1][1]}
         else:
             raise GateError(f"{where}: unknown line type {kind!r}")
     if "driver" not in roles:
@@ -503,7 +539,12 @@ def read_log(root, gate, number, spec):
     if end is None:
         raise GateError(f"{path}: it has no closing line. If no run is in progress, "
                         "`scripts/gui-run ProbeDriver preflight` closes it")
-    return Log(path, digest, meta, trials, notes, end, unfinished)
+    if running:  # the abort cut it off; a fail line may have followed
+        trial = {**running, "seconds": end["awake"] - running["awake"], "cause": end["cause"], "own": end["cause"] in own}
+        trials.append((trial, trial_state(trial, rule, True)))
+        unfinished = {"sub": trial["sub"], "index": trial["index"], "seconds": round(trial["seconds"], 3),
+                      "judged": trials[-1][1]}
+    return Log(path, digest, meta, trials, notes, {**end, "t": last_t}, unfinished, own)
 
 
 def inventory(root, gates):
@@ -568,7 +609,7 @@ def judge(rule, records):
     """(sub-verdict entry, metrics, failed) from [(trial, state)]. The order: trials that failed as a
     whole and exceeded maximums, nothing recorded, untestedWhen, other failures, then every missing
     proof. Only what is left is a go."""
-    acted = [t for t, state in records if state in ("clean", "interfered", "overlong")]
+    acted = [t for t, state in records if state in ("clean", "interfered", "overlong", "failed")]
     counted = [(t, state) for t, state in records if state in COUNTED_STATES]
     trials, invalid = len(counted), len(records) - len(counted)
     passes = sum(t["pass"] and state == "clean" for t, state in counted)
@@ -722,11 +763,13 @@ def evaluate(root, gate, gates, logs, settings, whys):
 
 
 def to_do(spec, gate):
-    """What a person still has to write into a computed gate file. A run in which no trial acted needs no
-    explanation; an empty log does, because it cannot show that."""
+    """What a person still has to write into a computed gate file. A run that a cause from outside ended
+    before any trial acted needs no explanation; an empty log does, because it cannot show that."""
+    harmless = [f"aborted: {cause}" for cause in OUTSIDE_CAUSES]
     found = [f"why: {path} is " + ("empty" if entry["acted"] is None else "not counted") + "; say why with --why"
              for path, entry in gate["logs"].items()
-             if not entry["counted"] and entry["acted"] is not False and not is_text(entry["why"])]
+             if not entry["counted"] and not (entry["acted"] is False and entry["ending"] in harmless)
+             and not is_text(entry["why"])]
     if not is_text(gate["cause"]) and (gate["verdict"] != "go" or spec.get("causeRequired") == "always"):
         found.append(f"cause: empty, but this {gate['verdict']} verdict needs one")
     return found

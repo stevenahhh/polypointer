@@ -105,6 +105,11 @@ private extension RiskTarget {
 }
 
 private extension KeyPress {
+    static let shownNames = [
+        "return": "Return", "enter": "Enter", "space": "Space", "backspace": "Backspace", "delete": "Delete",
+        "tab": "Tab", "escape": "Escape", "arrowup": "ArrowUp", "arrowdown": "ArrowDown", "arrowleft": "ArrowLeft",
+        "arrowright": "ArrowRight", "home": "Home", "end": "End", "pageup": "PageUp", "pagedown": "PageDown",
+    ]
     static let navigation: Set<String> = [
         "tab", "escape", "arrowup", "arrowdown", "arrowleft", "arrowright", "home", "end", "pageup", "pagedown",
     ]
@@ -114,9 +119,11 @@ private extension KeyPress {
 
     var isReturn: Bool { ["return", "enter"].contains(name) }
 
+    /// The agent writes the key, so only a known name or one character is shown.
     var shownName: String {
         let symbols: [(KeyModifier, String)] = [(.control, "⌃"), (.option, "⌥"), (.shift, "⇧"), (.command, "⌘")]
-        return symbols.filter { modifiers.contains($0.0) }.map(\.1).joined() + (key == " " ? "Space" : key)
+        return symbols.filter { modifiers.contains($0.0) }.map(\.1).joined()
+            + (Self.shownNames[name] ?? (isOneVisibleCharacter ? key : "?"))
     }
 
     func level(on target: RiskTarget?) -> RiskLevel {
@@ -143,6 +150,8 @@ private extension KeyPress {
     }
 
     private var isOneVisibleCharacter: Bool {
-        key.count == 1 && !key.unicodeScalars.contains { CharacterSet.controlCharacters.union(.newlines).contains($0) }
+        guard let scalar = key.unicodeScalars.first, key.unicodeScalars.count == 1 else { return false }
+        return !scalar.properties.isWhitespace && !scalar.properties.isDefaultIgnorableCodePoint
+            && !CharacterSet.controlCharacters.contains(scalar)
     }
 }

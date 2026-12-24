@@ -119,7 +119,8 @@ private extension RiskTarget {
         guard isText, let form else { return .risky }
         return RiskTarget(
             identity: identity, role: "button", roleOrigin: .unknown, clickHandlers: .unknown, takesInsertedText: false,
-            label: form.defaultButtonLabel, visibleText: nil, surroundings: .none, inItem: inItem, isSecure: false,
+            label: form.defaultButtonLabel, visibleText: nil, surroundings: .none, inItem: inItem,
+            inDialogOrBar: inDialogOrBar, isSecure: false,
             isDefaultButton: true, submitsForm: true, form: form
         ).clickLevel
     }

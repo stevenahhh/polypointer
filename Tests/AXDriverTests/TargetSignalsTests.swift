@@ -355,6 +355,20 @@ import Testing
         #expect(try await harness.signals(ref).isInListItem == place.expected)
     }
 
+    /// A splitter does not say what is in the parts beside it: two of them with the same button can be items.
+    @Test(arguments: [("Save", nil), ("Edit", false)] as [(String, Bool?)])
+    func aPartBesideASplitterWithTheSameButtonMayBeAnItem(other: String, expected: Bool?) async throws {
+        app.add(9, "AXGroup")
+        for (id, name) in [(Int32(10), "Save"), (20, other)] {
+            app.add(id, "AXScrollArea", to: 9)
+            app.addButton(id + 1, name, to: id)
+        }
+        app.add(30, "AXSplitter", to: 9)
+        _ = try await harness.observe()
+        let ref = try #require(harness.driver.references.reference(to: FakeApp.element(11), in: FakeApp.leased))
+        #expect(try await harness.signals(ref).isInListItem == expected)
+    }
+
     /// Lists and tables side by side can be items, and whether scroll areas are is not known.
     @Test(arguments: [("AXList", true), ("AXTable", true), ("AXScrollArea", nil), ("AXTabGroup", nil), ("AXWebArea", nil)] as [(String, Bool?)])
     func aContainerBesideAnotherWithTheSameButton(role: String, expected: Bool?) async throws {

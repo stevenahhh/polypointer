@@ -78,6 +78,9 @@ public final class WindowCapture: Sendable {
 
     /// Returns the whole window, or throws within the timeout and returns no image.
     ///
+    /// A window that changes its size and back between the lookups before and after the picture is not
+    /// noticed. The points of such an image can be off, so take points for actions from the elements.
+    ///
     /// `isLeased` says whether the caller's seat still holds `window`. It is asked before the
     /// capture, between its steps and, together with the window, once more after everything else.
     /// A gap remains that cannot be closed: both answers were true when they were given, up to

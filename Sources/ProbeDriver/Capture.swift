@@ -8,7 +8,8 @@ import SystemKit
 /// The screen cases of todo 13. B is captured; A covers it or has the keys.
 ///   capture --case S1...S12 [--trials N]   one batch; without N as many as the case needs
 ///     S5, the first to run: the shadow, with B inactive and active, and the control that must be refused
-///     S7 --change close|resize|resizeBack|move|moveDisplay   counts changes inside the picture call
+///     S7 --change close|resize|resizeBack|move|moveDisplay   counts changes inside the picture call;
+///        resizeBack reports the share of them that gave wrong points, without pass or fail
 ///     S8 [--state minimized|hidden|otherSpace]
 ///     S9 while the owner unplugs a display: it must go during a capture, otherwise untested
 ///     S12 types during the captures; like S7 it needs 50 hits, added up over the batches

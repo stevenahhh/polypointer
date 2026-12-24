@@ -55,6 +55,22 @@ private let click = Fixture.click
         #expect(next.performCount == 0)
     }
 
+    /// It never asked the permit, so it did nothing or acted without being allowed to.
+    @Test func successWithoutAnAuthorizedEventIsUncertain() async throws {
+        let liar = FakeBackend(.cdp) { _, _ in Delivery(proof: .verified(Observation("claimed")), guardReport: .clean) }
+        let next = FakeBackend(.accessibility)
+        let h = try Harness([liar, next])
+        let seat = try await h.seat()
+
+        let receipt = try await h.perform(click, seat)
+        guard case .uncertain = receipt.outcome else {
+            Issue.record("\(receipt.outcome)")
+            return
+        }
+        #expect(liar.releases == [seat])
+        #expect(next.performCount == 0)
+    }
+
     @Test func refusalOfAnEarlierBackendDoesNotCount() async throws {
         let focus = FakeFocus(Fixture.humanWindow)
         let honest = FakeBackend(.cdp) { _, permit throws(ActionError) in
@@ -144,9 +160,9 @@ private let click = Fixture.click
         for own in [success, .failure(.notDispatched(.unsupported)), .failure(.dispatchedUnverified(Observation("seen")))] {
             #expect(SeatEngine.cutCause(own, interrupted: .seatClosed, focusLoss: .humanTookFocus) == nil)
         }
-        #expect(SeatEngine.believed(success, refusal: nil) == success)
-        #expect(SeatEngine.believed(success, refusal: .deadline) == .failure(.deadline))
-        #expect(SeatEngine.believed(.failure(.stopped), refusal: .deadline) == .failure(.deadline))
+        #expect(SeatEngine.believed(success, refusal: nil, eventsPosted: 1) == success)
+        #expect(SeatEngine.believed(success, refusal: .deadline, eventsPosted: 1) == .failure(.deadline))
+        #expect(SeatEngine.believed(.failure(.stopped), refusal: .deadline, eventsPosted: 1) == .failure(.deadline))
     }
 
     /// The engine hears of a stop, a close or the deadline in more than one way at once, so what the

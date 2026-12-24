@@ -65,7 +65,8 @@ extension AccessibilityDriver: InputBackend {
             case .humanPresent: .notDispatched(.humanPresent)
             case .commandGoesElsewhere: .notDispatched(.commandGoesElsewhere)
             // For an element that nothing tells apart too: `staleElement` would ask to observe again.
-            case .unsupported, .indistinct, .noAnswer: .notDispatched(.unsupported)
+            case .unsupported, .indistinct: .notDispatched(.unsupported)
+            case .noAnswer: .notDispatched(.noAnswer)
             case .cancelled: .stopped
             }
         }
@@ -94,7 +95,7 @@ extension AccessibilityDriver: InputBackend {
                 // Registered before the authorization, so a release that starts right after it waits.
                 let step = steps.start(for: seat)
                 do {
-                    try permit.authorize(texts: mustBeUnchanged ? .compared : .notCompared)
+                    try permit.authorize(texts: first.texts)
                     return try await turn.call(until: deadline) { [self] in
                         defer { steps.finish(step, for: seat) }
                         return try carryOut(

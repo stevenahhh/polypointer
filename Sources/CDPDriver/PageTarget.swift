@@ -39,6 +39,7 @@ extension PageAction {
         if let known = judged[target], known.identity != aim.judged || (use == .press && known.doubt != aim.doubt) {
             throw refused(.staleElement)
         }
+        _ = try await lookAtTexts(of: aim.judged, document, permit)
         return aim
     }
 
@@ -58,15 +59,15 @@ extension PageAction {
 
     /// The focused element, which must be the one a classifier judged, if any did.
     func focused(_ document: PageDocument, _ permit: borrowing ActionPermit) async throws(ActionError) -> String? {
+        let focus: (token: String?, doubt: ElementSignals.Unproven?)
         do {
-            let focus = try await page.focus(in: document, until: limit(permit))
-            guard let known = judged[Target?.none], known.identity != focus.token || known.doubt != focus.doubt else {
-                return focus.token
-            }
+            focus = try await page.focus(in: document, until: limit(permit))
         } catch {
             throw failure(error)
         }
-        throw refused(.staleElement)
+        if let known = judged[Target?.none], known.identity != focus.token || known.doubt != focus.doubt { throw refused(.staleElement) }
+        _ = try await lookAtTexts(of: focus.token, document, permit)
+        return focus.token
     }
 
     func layout(_ document: PageDocument, _ permit: borrowing ActionPermit) async throws(ActionError) -> PageLayout? {
@@ -107,7 +108,7 @@ extension PageAction {
         return aim
     }
 
-    /// Before the first event of every action, and again before text goes in. The pointer compares them once more in
+    /// When an action has found its target, right before its first event, and again before text goes in. The pointer compares them once more in
     /// its own last look.
     func lookAtTexts(
         of token: String?, isAfterFocus: Bool = false, _ document: PageDocument, _ permit: borrowing ActionPermit

@@ -7,19 +7,25 @@ import SystemKit
 @testable import CDPDriver
 @testable import PolypointerApp
 
-/// The page in the first window of the desk: an item with five texts and a button "Delete". It answers the protocol
-/// and the reader in the shapes that the tests of the driver recorded; how a page is read is tested there.
+/// The page in the first window of the desk: an item with five texts, a button, a field and a part that scrolls. It
+/// answers the protocol and the reader in the shapes that the tests of the driver recorded; how a page is read is
+/// tested there.
 final class FakeWebPage: CDPSocketOpening {
     private struct State {
         var name = "Alice"
-        var hasPressed = false
+        var hasActed = false
+        var renamesAfterNextLook = false
         var nonce = ""
     }
 
     private let state = Mutex(State())
 
-    var hasPressed: Bool { state.withLock { $0.hasPressed } }
-    func rename(_ name: String) { state.withLock { $0.name = name } }
+    private static let elements = [(role: "button", label: "Delete"), (role: "textfield", label: "Note"), (role: "list", label: "Page")]
+
+    var hasActed: Bool { state.withLock { $0.hasActed } }
+    func rename() { state.withLock { $0.name = "Bob" } }
+    /// As soon as the driver has read the texts once more.
+    func renameAfterNextLook() { state.withLock { $0.renamesAfterNextLook = true } }
 
     func drivers(_ services: SystemServices, _ clock: any EngineClock) -> Drivers {
         let host = BrowserHost(
@@ -87,33 +93,43 @@ final class FakeWebPage: CDPSocketOpening {
         case "Runtime.callFunctionOn":
             let name = params["arguments"]?.array?.first?["value"]?.string ?? ""
             if ["element", "hostNode"].contains(name) { return ["result": ["type": "object", "objectId": "node"]] }
-            return ["result": ["value": read(name)]]
+            return ["result": ["value": read(name, params["arguments"]?.array?.last?["value"]?.array ?? [])]]
         case "DOM.describeNode": return ["node": ["backendNodeId": 7]]
-        case "Input.dispatchMouseEvent":
-            if params["type"] == "mousePressed" { state.withLock { $0.hasPressed = true } }
+        case "Input.insertText", "Input.dispatchMouseEvent":
+            if params["type"] != "mouseMoved" { state.withLock { $0.hasActed = true } }
             return [:]
         default: return [:]
         }
     }
 
-    private func read(_ name: String) -> JSONValue {
-        let (person, nonce) = state.withLock { ($0.name, $0.nonce) }
-        let token = JSONValue.string(nonce + "-1"), texts: JSONValue = ["4", "3", "2", .string(person), "1"]
+    private func read(_ name: String, _ arguments: [JSONValue]) -> JSONValue {
+        let looks = ["around", "confirm"].contains(name)
+        let (person, nonce) = state.withLock { state in
+            defer { if looks, state.renamesAfterNextLook { state.name = "Bob" } }
+            return (state.name, state.nonce)
+        }
+        let near: [String: JSONValue] = ["inItem": "yes", "texts": ["4", "3", "2", .string(person), "1"]]
+        let token = arguments.first?["token"] ?? arguments.first ?? .null
+        let element = Self.elements.indices.first { token == .string("\(nonce)-\($0)") }.map { Self.elements[$0] }
         switch name {
         case "size": return ["width": 400, "height": 300]
         case "observe":
-            return ["truncated": false, "elements": [[
-                "token": token, "role": "button", "label": "Delete", "value": .null, "secure": false, "x": 10, "y": 20, "width": 100, "height": 30,
-            ]]]
+            return ["truncated": false, "elements": .array(Self.elements.enumerated().map { place, element in
+                ["token": .string("\(nonce)-\(place)"), "role": .string(element.role), "label": .string(element.label), "value": .null,
+                 "secure": false, "x": 10, "y": .number(Double(20 + 40 * place)), "width": 100, "height": 30]
+            })]
         case "signals":
-            return ["token": token, "role": "button", "origin": "native", "label": "Delete", "text": "Delete", "secure": false,
-                    "isDefault": false, "submits": false, "form": .null, "unproven": .null, "inDialogOrBar": "no", "inItem": "yes",
-                    "texts": texts, "beside": 0, "words": .null, "wasSecret": false]
+            guard let element else { return ["problem": "stale"] }
+            return .object(near.merging([
+                "token": token, "role": .string(element.role), "origin": "native", "label": .string(element.label), "text": .string(element.label),
+                "secure": false, "isDefault": false, "submits": false, "form": .null, "unproven": .null, "inDialogOrBar": "no",
+                "beside": 0, "words": element.role == "textfield" ? .string(element.label) : .null, "wasSecret": false,
+            ]) { $1 })
         case "aim": return ["token": token, "judged": token, "x": 60, "y": 35, "frame": "none", "draggable": false, "secure": false, "hosts": 1]
-        case "around": return ["inItem": "yes", "texts": texts]
-        case "confirm": return ["frame": "none", "same": true, "inItem": "yes", "texts": texts]
+        case "around": return .object(near)
+        case "confirm": return .object(near.merging(["frame": "none", "same": true]) { $1 })
         case "proof", "untilProof": return ["by": "element", "arrived": true, "elsewhere": false, "condition": .null, "before": .null]
-        case "holds": return true
+        case "holds", "textArrived", "untilText", "scrolled", "untilScrolled": return true
         case "isField": return false
         case "untold": return 0
         case "hosts": return 1

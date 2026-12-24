@@ -83,6 +83,8 @@ public enum NotDispatchedReason: Hashable, Sendable {
     case commandGoesElsewhere
     /// The app needs too long to tell all elements of the window, so the element could not be checked.
     case windowTooLarge
+    /// The app gave no usable answer in time, so the element could not be checked. It can later.
+    case noAnswer
 }
 
 public enum ActionError: Error, Hashable, Sendable {

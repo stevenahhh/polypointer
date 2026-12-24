@@ -20,6 +20,8 @@ extension ProbeApp {
             ("swap", ["win": "A", "with": "C"]), ("arrange", ["win": "A", "like": "B"]), ("arrange", ["win": "A", "like": "C"]),
             ("cover", ["win": "B", "by": "A"]), ("restore", ["win": "A"]), ("markers", ["win": "B", "on": true]),
             ("fill", ["win": "B", "color": "FF8000"]), ("markers", ["win": "B", "on": false]), ("fill", ["win": "B"]),
+            ("checkBox", ["win": "B", "on": true]), ("checkBox", ["win": "B", "on": false]),
+            ("toolbar", ["win": "B", "on": true]), ("toolbar", ["win": "B", "on": false]),
         ]
         for (name, arguments) in commands {
             leaveLayoutPending()

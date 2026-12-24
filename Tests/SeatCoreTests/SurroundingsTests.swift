@@ -77,6 +77,19 @@ import Testing
         #expect(Surroundings.unknown.including(["Alice"]) == .unknown)
     }
 
+    @Test func keptTextsMayGetCompanyButMayNotGo() {
+        func page(_ texts: String...) -> Surroundings { Surroundings(["Draft"]).including([], keeping: texts) }
+        let approved = page("Alice", "Alice", "Hello")
+        #expect(page("New", "Hello", "Alice", "Alice").stillShows(approved))
+        for gone in [page("Alice", "Hello"), page("Alice", "Alice", "Hello!"), page(), .unknown] { #expect(!gone.stillShows(approved)) }
+        #expect(!Surroundings(["Other"]).including([], keeping: ["Alice", "Alice", "Hello"]).stillShows(approved))
+        #expect(!Surroundings(["Draft"]).including(["Title"], keeping: ["Alice", "Alice", "Hello"]).stillShows(approved))
+        // Of an action with two ends, those of both.
+        let other = Surroundings(["End"])
+        #expect(page("Alice", "New").joined(with: other).stillShows(page("Alice").joined(with: other)))
+        #expect(!page("New").joined(with: other).stillShows(page("Alice").joined(with: other)))
+    }
+
     @Test func textsAreNotInDescriptions() {
         let surroundings = Surroundings(["Alice"])
         var dumped = ""

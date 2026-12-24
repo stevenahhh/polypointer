@@ -10,7 +10,8 @@ import Testing
     enum Way: CaseIterable { case press, select, insertAtCaret, setText, scroll, makeMain }
     enum Moment: CaseIterable { case beforeTheAction, duringTheLastLook }
 
-    /// "Draft" stands beside the target. "Alice" is directly in the window, where only this rule looks.
+    /// "Draft" stands beside the target. "Alice" is directly in the window, where only this rule looks. With a scroll
+    /// area in the window its title counts instead.
     private func setUp(_ way: Way) async throws -> (harness: Harness, intent: Intent) {
         let app = FakeApp()
         let harness = Harness(app: app, calls: app, windows: app, makesWindowMain: way == .makeMain)
@@ -56,7 +57,11 @@ import Testing
     @Test(arguments: Way.allCases, [(Moment.beforeTheAction, true), (.duringTheLastLook, true), (.beforeTheAction, false), (.duringTheLastLook, false)])
     func anotherTextAnywhereInTheWindowEndsEveryWayToAct(way: Way, when: (moment: Moment, mustBeUnchanged: Bool)) async throws {
         let (harness, intent) = try await setUp(way), app = harness.app
-        let change: @Sendable () -> Void = { app.change { state in state.change(41) { $0.value = .text("Bob") } } }
+        let change: @Sendable () -> Void = {
+            app.change { state in
+                if way == .scroll { state.change(FakeApp.root) { $0.attributes.label = "Bob" } } else { state.change(41) { $0.value = .text("Bob") } }
+            }
+        }
         if when.moment == .beforeTheAction { change() } else { harness.validity.during(1, change) }
         let error = try await harness.perform(intent, mustBeUnchanged: when.mustBeUnchanged).error
         #expect(error == (when.mustBeUnchanged ? .notDispatched(.surroundingsChanged) : nil))
@@ -92,11 +97,11 @@ import Testing
         #expect(app.pressed.isEmpty)
     }
 
-    /// The question of a sheet counts and the document behind it does not. The other part of a split view does
-    /// not count either, and of an item every text does, however far down. In a page a role proves nothing.
-    @Test(arguments: [("AXSheet", "AXWindow", false), ("AXGroup", "AXSplitGroup", false), ("AXGroup", "AXGroup", true),
-                      ("AXSheet", "AXWebArea", true)] as [(String, String, Bool)])
-    func whatIsOutsideOfTheSectionDoesNotCount(section: String, parent: String, outsideCounts: Bool) async throws {
+    /// The question of a sheet counts and the document behind it does not. In a page a role proves nothing, so
+    /// both count. A heading in a part of a split view is not in the prompt, the title or a selected row: given up.
+    @Test(arguments: [("AXSheet", "AXWindow", true, false), ("AXGroup", "AXSplitGroup", false, false),
+                      ("AXSheet", "AXWebArea", true, true)] as [(String, String, Bool, Bool)])
+    func whatIsOutsideOfTheSectionDoesNotCount(section: String, parent: String, insideCounts: Bool, outsideCounts: Bool) async throws {
         for changed in [Int32(41), 21] {
             let harness = Harness(), app = harness.app
             app.add(8, parent == "AXWindow" ? "AXGroup" : parent)
@@ -109,13 +114,13 @@ import Testing
             app.addButton(10, "Delete", to: 12)
             let ref = try await harness.ref("Delete"), before = try await harness.signals(ref)
             app.change { state in state.change(changed) { $0.value = .text("Bob") } }
-            let counts = changed == 21 || outsideCounts
+            let counts = changed == 21 ? insideCounts : outsideCounts
             let result = try await harness.perform(.click(.element(ref)), mustBeUnchanged: true)
             #expect(result.error == (counts ? .notDispatched(.surroundingsChanged) : nil))
             // The engine compares these after the prompt, which shows only the nearest.
             let after = try await harness.signals(ref)
             #expect(after.surroundings.texts == before.surroundings.texts)
-            #expect((after.surroundings != before.surroundings) == counts)
+            #expect(after.surroundings.stillShows(before.surroundings) == !counts)
         }
     }
 

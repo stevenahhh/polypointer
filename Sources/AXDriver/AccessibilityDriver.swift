@@ -179,6 +179,8 @@ public final class AccessibilityDriver: Sendable {
     /// A sheet is directly in its window, where no page can claim to be one.
     private func blocker(of tree: WindowTree, pid: Int32) -> WindowBlocker? {
         if tree.nodes.contains(where: { $0.parent == 0 && $0.content.role == "AXSheet" }) { return .sheet }
+        // Of two modal windows the later one can be used, and which one that is nobody says.
+        guard (try? calls.isModal(tree.nodes[0].element)) == false else { return nil }
         let others = ((try? calls.windows(pid: pid)) ?? []).filter { $0 != tree.nodes[0].element }
         // The sheet of another window is modal too, and holds up only that one.
         let isHeldUp = others.contains { (try? calls.isModal($0)) == true && (try? calls.attributes(of: $0))?.role == "AXWindow" }
@@ -269,19 +271,35 @@ public final class AccessibilityDriver: Sendable {
     }
 
     /// The same before an action, which is also not performed when it would not be about what the
-    /// person was told. With `mustBeUnchanged` all texts of its section are the ones of the last rating.
-    func checkItem(_ target: Referenced, in tree: WindowTree, mustBeUnchanged: Bool) throws -> (outline: TreeOutline, index: Int) {
+    /// person was told. With `mustBeUnchanged` the texts of its section, which is returned then, are those of the
+    /// last rating.
+    func checkItem(
+        _ target: Referenced, in tree: WindowTree, mustBeUnchanged: Bool
+    ) throws -> (outline: TreeOutline, index: Int, section: Section?) {
         guard tree.end != .time else { throw Problem.tooLarge }
         let outline = TreeOutline(tree)
         guard let index = outline.index(of: target.element) else { throw Problem.stale }
+        var section: Section?
         if mustBeUnchanged {
-            guard let told = target.told, let section = told.section,
-                  section == outline.section(of: index, isOutsideOfWeb: told.isInWebContent == false)
-            else { throw Problem.textsChanged }
+            guard let told = target.told else { throw Problem.textsChanged }
+            let found = try self.section(of: index, in: outline, isInWebContent: told.isInWebContent)
+            try checkSection(found, of: target, in: tree)
+            section = found
         }
         guard target.told == nil || target.told?.surroundings == outline.surroundings(of: index) else { throw Problem.textsChanged }
         try checkFingerprint(target, at: index, in: outline)
-        return (outline, index)
+        return (outline, index, section)
+    }
+
+    /// Without `tree` the texts are read now.
+    func checkSection(_ section: Section, of target: Referenced, in tree: WindowTree? = nil) throws {
+        do {
+            guard let told = target.told?.section, let now = try texts(of: section, target: target.element, in: tree)?.fingerprint,
+                  now.stillShows(told)
+            else { throw Problem.textsChanged }
+        } catch let failure as AXCallFailure where failure == .invalidElement {
+            throw Problem.textsChanged
+        }
     }
 
     private func checkPath(_ target: Referenced, root: AXElement) throws {

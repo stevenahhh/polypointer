@@ -58,6 +58,7 @@ final class Composition {
     private let edges: AppEdges
     let keeper: LeaseKeeper
     private let session: Session
+    private let watch: MainThreadWatch
     private var sessionObserver: AnyObject?
     private let server: SeatServer?
     private var stopping: Task<Void, Never>?
@@ -78,6 +79,9 @@ final class Composition {
             tabs: edges.services.catalog, session: { session.stopCause() }
         )
         let control = EngineControl(host: host, session: session, wait: edges.waitForEnd, endProcess: edges.endProcess)
+
+        // Not through the overlay, which needs the main thread. It takes this as a stop from elsewhere.
+        watch = MainThreadWatch(wait: edges.waitForEnd) { _ = control.beginStop(for: .notResponding) }
 
         let menu = AppMenu(
             features: features, permissions: edges.permissions, canAct: !drivers.backends.isEmpty, browser: drivers.browser,
@@ -110,9 +114,10 @@ final class Composition {
     /// Agents can connect only after everything that protects the person runs.
     func start() async {
         guard !control.isEnding else { return }
-        sessionObserver = edges.session.observe { [weak self] in self?.sessionEnds($0) }
+        sessionObserver = edges.session.observe({ [weak self] in self?.sessionEnds($0) }, { [overlay] in overlay.renewStopShortcut() })
         edges.startServices(edges.services)
         edges.startOverlay(overlay)
+        watch.start()
         keeper.start()
         if let cause = session.stopCause() { await overlay.stopAll(for: cause).value }
         guard let server else {
@@ -148,6 +153,7 @@ final class Composition {
             await server?.stop()
             keeper.stop()
             overlay.shutDown()
+            watch.end()
             // Nothing acts in it any more. If it does not answer, it stays open and is found at the next start.
             await edges.drivers.browser?.close()
         }

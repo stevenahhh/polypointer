@@ -35,6 +35,8 @@ public enum Refusal: Hashable, Sendable {
     /// The app needs too long to tell all elements of the window, so nothing in it can be checked before an
     /// action. Observing again does not help.
     case windowTooLarge
+    /// The app gave no usable answer in time, for example because it is busy. Another try later can succeed.
+    case noAnswer
 }
 
 public enum StopCause: Hashable, Sendable {
@@ -46,6 +48,9 @@ public enum StopCause: Hashable, Sendable {
     /// The system did not say whether the screen is locked, so it may be. Every agent stays stopped as after
     /// `screenLocked`.
     case screenLockUnknown
+    /// Polypointer did not respond, so the human could not have stopped anybody. Every agent stays stopped as after
+    /// `humanStop`.
+    case notResponding
     /// While the action ran, the human was in the target window or in another place where the
     /// guard plan did not fit, even if only between two events.
     case humanTookFocus
@@ -63,7 +68,7 @@ public enum StopCause: Hashable, Sendable {
     /// Whether it ends the actions of all seats and not only one.
     public var isForEveryone: Bool {
         switch self {
-        case .humanStop, .macSlept, .screenLocked, .otherUser, .screenLockUnknown: true
+        case .humanStop, .macSlept, .screenLocked, .otherUser, .screenLockUnknown, .notResponding: true
         case .humanTookFocus, .humanFocusUnknown, .seatClosed, .windowClosed, .leaseDenied, .cancelled: false
         }
     }

@@ -149,6 +149,7 @@ struct HumanFocusTests {
         try await harness.activate(Fixture.editor)
         #expect(focus.beginBorrow() == Fixture.a)
         #expect(focus.beginBorrow() == nil)
+        #expect(!focus.beginTakeover())
         let mark = focus.trail(since: nil).mark
         harness.accessibility.setFocused(Fixture.shownB, pid: Fixture.editor)
         harness.accessibility.notifyFocus(Fixture.editor)
@@ -170,5 +171,39 @@ struct HumanFocusTests {
         #expect(focus.beginBorrow() == Fixture.a)
         try await harness.activate(Fixture.browser)
         #expect(current == .window(Fixture.page))
+    }
+
+    @Test func takeoverKeepsReportingWhereTheHumanWas() async throws {
+        try await harness.activate(Fixture.editor)
+        #expect(focus.beginTakeover())
+        #expect(!focus.beginTakeover())
+        let mark = focus.trail(since: nil).mark
+        try await harness.activate(Fixture.browser)
+        #expect(focus.trail(since: mark).focuses == [.window(Fixture.a)])
+
+        #expect(!focus.endTakeover(), "the target came to the front")
+        try await harness.settle()
+        #expect(focus.trail(since: mark).focuses == [
+            .window(Fixture.a), .unknown(frontApp: Fixture.browser), .window(Fixture.page),
+        ])
+    }
+
+    @Test func takeoverThatMovesNothingSaysSoAndReadsAgain() async throws {
+        try await harness.activate(Fixture.editor)
+        #expect(focus.beginTakeover())
+        let mark = focus.trail(since: nil).mark
+        #expect(focus.endTakeover())
+        try await harness.settle()
+        #expect(focus.trail(since: mark).focuses == [
+            .window(Fixture.a), .unknown(frontApp: Fixture.editor), .window(Fixture.a),
+        ])
+        #expect(focus.endTakeover(), "without a takeover it changes nothing")
+        #expect(current == .window(Fixture.a))
+    }
+
+    @Test func takeoverMakesNoUnknownFocusKnown() async throws {
+        #expect(focus.beginTakeover())
+        try await harness.activate(Fixture.editor)
+        #expect(current == .unknown(frontApp: nil))
     }
 }

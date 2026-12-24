@@ -62,7 +62,7 @@ public actor SeatEngine: CursorStream {
         // Read first, so that a stop in between is not hidden by an epoch that seems to include it.
         let epoch = stopEpoch.current, requested = stopEpoch.requested
         return EngineSnapshot(
-            position: hub.position, isStopped: isStopped || requested != nil, stopCause: stopCause ?? requested, stopEpoch: epoch,
+            position: hub.position, isStopped: isStopped || requested != nil, stopCause: stopCause ?? stopEpoch.first ?? requested, stopEpoch: epoch,
             seats: seats.sorted { $0.key.slot < $1.key.slot }.map { id, seat in
                 EngineSnapshot.Seat(id: id, lease: seat.lease, runningAction: seat.action?.intent)
             },
@@ -226,7 +226,8 @@ public actor SeatEngine: CursorStream {
     }
 
     private func latch(_ cause: StopCause, epoch: UInt64) {
-        stopCause = stopCause ?? cause
+        // The news of two stops can arrive in any order.
+        stopCause = stopCause ?? stopEpoch.first ?? cause
         hub.emit(.stopped(epoch: epoch))
         for seat in seats.values { seat.action?.interrupt(cause) }
     }
@@ -245,8 +246,8 @@ public actor SeatEngine: CursorStream {
         if !isStopped, let cause = stopEpoch.requested { latch(cause, epoch: stopEpoch.current) }
     }
 
-    func resume() {
-        guard isStopped else { return }
+    func resume(since epoch: UInt64) {
+        guard isStopped, stopEpoch.resume(since: epoch) else { return }
         stopCause = nil
         hub.emit(.resumed)
     }

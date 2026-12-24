@@ -371,6 +371,20 @@ private extension RiskControl {
         #expect(backend.performCount == 0)
     }
 
+    /// On a web page texts may come while the prompt is open, and none may go.
+    @Test(arguments: [(["Alice", "A new message"], true), (["A new message"], false)])
+    func anApprovalHoldsWhileNoTextOfThePageIsGone(now: [String], holds: Bool) async throws {
+        let backend = FakeBackend(.accessibility)
+        func button(_ page: [String]) -> RiskTarget { element("Delete", surroundings: Surroundings(["Inbox"]).including([], keeping: page)) }
+        let elements = FakeElements([place: button(["Alice"])]), changed = button(now)
+        let gate = HumanGate { _ in elements.set(place, to: changed) }
+        let h = try Harness([backend], classifier: ElementRiskClassifier(resolver: elements), gate: gate)
+        let seat = try await h.seat()
+        let outcome = try await h.perform(.click(place), seat).outcome
+        #expect((outcome == .refused(.approvalVoid)) == !holds)
+        #expect(backend.performCount == (holds ? 1 : 0))
+    }
+
     @Test(arguments: [Surroundings(["Bob"]), .none])
     func approvalForAliceDoesNotHoldForBob(changed: Surroundings) async throws {
         let backend = FakeBackend(.accessibility)

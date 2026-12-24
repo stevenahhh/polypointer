@@ -196,7 +196,7 @@ struct FakeElement: Sendable {
 /// One app with one leased window. Element `n` is an accessibility reference that is equal only to
 /// itself; no process is ever contacted.
 final class FakeApp: AccessibilityCalls, WindowLocating {
-    enum Call: Hashable, Sendable { case attributes, value, children, press, set, focusedWindow, mainWindow, windows, match, observe, canPress, canSet }
+    enum Call: Hashable, Sendable { case attributes, value, children, press, set, focusedWindow, mainWindow, windows, match, observe, canPress, canSet, selectedRows }
 
     struct State: Sendable {
         var elements: [Int32: FakeElement] = [:]
@@ -433,6 +433,15 @@ final class FakeApp: AccessibilityCalls, WindowLocating {
             return state.hit
         }.map(Self.element)
     }
+    func selectedRows(of list: AXElement, limit: Int) throws(AXCallFailure) -> [AXElement] {
+        try enter(.selectedRows)
+        let id = Self.id(list)
+        return change { state in
+            let rows = (state.elements[id]?.children ?? []).filter { state.elements[$0]?.attributes.isSelected == true }
+            return rows.prefix(limit).map(Self.element)
+        }
+    }
+
     func isModal(_ window: AXElement) throws(AXCallFailure) -> Bool { change { $0.modal.contains(Self.id(window)) } }
 
     func isFrontmost(pid: Int32) throws(AXCallFailure) -> Bool {

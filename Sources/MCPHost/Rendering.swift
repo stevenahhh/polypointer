@@ -91,6 +91,7 @@ private extension Refusal {
         case .textsNotCompared: "texts_not_compared"
         case .commandGoesElsewhere: "command_goes_elsewhere"
         case .windowTooLarge: "window_too_large"
+        case .noAnswer: "app_not_responding"
         }
     }
 }
@@ -113,6 +114,7 @@ private extension StopCause {
         case .screenLocked: "screen_locked"
         case .otherUser: "other_user_active"
         case .screenLockUnknown: "screen_lock_unknown"
+        case .notResponding: "polypointer_not_responding"
         case .humanTookFocus: "person_took_focus"
         case .humanFocusUnknown: "person_focus_unknown"
         case .seatClosed: "seat_closed"
@@ -190,6 +192,11 @@ extension ToolProblem {
             self.init(
                 code: "not_capturable",
                 message: "No picture can be made of this window. Use its elements: call observe without include_image."
+            )
+        case .picturesUsedUp:
+            self.init(
+                code: "pictures_used_up",
+                message: "Too many earlier pictures were never finished, so no new one is taken. Trying again does not help. Call observe without include_image."
             )
         case .noElements: self = .noElements
         }

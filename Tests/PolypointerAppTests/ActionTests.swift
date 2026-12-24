@@ -96,7 +96,7 @@ import Testing
         #expect(RiskTarget(TargetFacts(identity: "x", role: "button", form: .none)).form == nil)
         let card = RiskTarget(TargetFacts(identity: "x", role: "button", alsoActs: [TargetFacts(identity: "y", role: "link")]))
         #expect(card.alsoActs == [RiskTarget(TargetFacts(identity: "y", role: "link"))])
-        #expect(target.alsoActs.isEmpty)
+        #expect(target.alsoActs == nil)
     }
 
     /// As the instructions for agents say: here observing again and repeating the action helps.
@@ -172,6 +172,16 @@ import Testing
         )
         facts.setForm(isInWebContent: false, asksPassword: false, defaultButtonLabel: defaultButton)
         return facts
+    }
+
+    /// Accessibility presses the target itself; only in web content can the press go on to something else.
+    @Test(arguments: [false, true, nil])
+    func pressThroughAccessibilityReachesOnlyItsTargetOutsideOfWebContent(isInWebContent: Bool?) async throws {
+        var facts = Self.saveButton()
+        facts.setForm(isInWebContent: isInWebContent, asksPassword: false, defaultButtonLabel: nil)
+        #expect(facts.alsoActs?.isEmpty == (isInWebContent == false ? true : nil))
+        let click = Intent.click(.element(ElementRef(token: "x")))
+        #expect(try await Self.rate(click, facts).refusal == (isInWebContent == false ? nil : .otherControl))
     }
 
     private static func rate(_ intent: Intent, _ facts: TargetFacts) async throws -> RiskAssessment {

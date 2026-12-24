@@ -172,8 +172,7 @@ final class OverlaySession {
     }
 
     private func ask(seat: Int = 0) async throws -> Question {
-        guard let question = await stage.ask(seat: seat) else { throw Broken(reason: "no prompt appeared") }
-        return question
+        do { return try await stage.ask(seat: seat) } catch { throw Broken(reason: "no prompt appeared: " + error.reason) }
     }
 
     private func settled(seat: Int = 0) async throws -> Question {

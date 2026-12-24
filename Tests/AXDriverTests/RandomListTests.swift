@@ -301,6 +301,33 @@ struct RandomList: Sendable {
         var underOtherHeading = 0
         /// The items are scroll areas or the like, which the driver does not compare.
         var inBoxes = 0
+
+        /// With what came of lists after these.
+        mutating func add(_ later: Tally) {
+            tried += later.tried
+            during += later.during
+            acted += later.acted
+            underOtherHeading += later.underOtherHeading
+            inBoxes += later.inBoxes
+            violations.merge(later.violations) { ($0.count + $1.count, $0.example) }
+            kept.merge(later.kept) { ($0.kept + $1.kept, $0.of + $1.of) }
+            buttons.merge(later.buttons) { ($0.kept + $1.kept, $0.of + $1.of) }
+        }
+    }
+
+    /// No list depends on another one, because each comes from its own seed. So parts of them run at once, and
+    /// what came of them is returned in the order of the seeds, as if they had run one after another.
+    private func inParts<Part: Sendable>(_ body: @escaping @Sendable (Range<Int>) async throws -> Part) async throws -> [Part] {
+        let parts = stride(from: 0, to: Self.lists, by: 25).map { $0..<min($0 + 25, Self.lists) }
+        return try await withThrowingTaskGroup(of: (Int, Part).self) { group in
+            var done: [Int: Part] = [:]
+            for (index, seeds) in parts.enumerated() {
+                if index >= ProcessInfo.processInfo.activeProcessorCount, let (earlier, part) = try await group.next() { done[earlier] = part }
+                group.addTask { (index, try await body(seeds)) }
+            }
+            for try await (index, part) in group { done[index] = part }
+            return parts.indices.map { done[$0]! }
+        }
     }
 
     /// References of all elements of the window by the number of the element.
@@ -315,8 +342,20 @@ struct RandomList: Sendable {
     /// last read of what it changes is not seen, and these reads are few. And the value of a field does
     /// not count when the action is to change it, so before the authorization it may be another one.
     @Test func anActionNeverReachesAnotherItem() async throws {
+        let tally = try await inParts(actions).reduce(into: Tally()) { $0.add($1) }
+        print("RANDOM LISTS: \(Self.lists) lists, \(tally.tried) actions, \(tally.during) changes during the last look, \(tally.acted) acted, "
+            + "\(tally.violations.values.reduce(0) { $0 + $1.count }) reached another item, "
+            + "\(tally.underOtherHeading) the same item under another heading, \(tally.inBoxes) another scroll area or the like")
+        for (kind, found) in tally.violations.sorted(by: { $0.key < $1.key }) {
+            Issue.record("\(found.count) x \(kind); \(found.example)")
+        }
+        #expect(tally.acted > Self.lists / 2)
+        #expect(tally.during > Self.lists / 2)
+    }
+
+    private func actions(on seeds: Range<Int>) async throws -> Tally {
         var tally = Tally()
-        for seed in 0..<Self.lists {
+        for seed in seeds {
             for isLate in [false, true] {
                 var random = SeededGenerator(state: UInt64(seed))
                 let app = FakeApp()
@@ -377,20 +416,22 @@ struct RandomList: Sendable {
                 tally.violations[kind, default: (0, example)].count += 1
             }
         }
-        print("RANDOM LISTS: \(Self.lists) lists, \(tally.tried) actions, \(tally.during) changes during the last look, \(tally.acted) acted, "
-            + "\(tally.violations.values.reduce(0) { $0 + $1.count }) reached another item, "
-            + "\(tally.underOtherHeading) the same item under another heading, \(tally.inBoxes) another scroll area or the like")
-        for (kind, found) in tally.violations.sorted(by: { $0.key < $1.key }) {
-            Issue.record("\(found.count) x \(kind); \(found.example)")
-        }
-        #expect(tally.acted > Self.lists / 2)
-        #expect(tally.during > Self.lists / 2)
+        return tally
     }
 
     /// The button does nothing, and meanwhile a text goes on that changes by itself or counts.
     @Test func aPressThatDoesNothingIsNeverToldAsDone() async throws {
+        let parts = try await inParts(deadPresses)
+        let tried = parts.reduce(0) { $0 + $1.tried }
+        let done = parts.reduce(into: [:]) { $0.merge($1.done, uniquingKeysWith: +) }
+        print("DEAD PRESSES: \(tried), told as done: \(done.sorted { $0.key.rawValue < $1.key.rawValue }.map { "\($0.key) \($0.value)" })")
+        #expect(done.isEmpty)
+        #expect(tried > Self.lists / 10)
+    }
+
+    private func deadPresses(on seeds: Range<Int>) async throws -> (tried: Int, done: [RandomList.Ticking: Int]) {
         var tried = 0, done: [RandomList.Ticking: Int] = [:]
-        for seed in 0..<Self.lists {
+        for seed in seeds {
             var random = SeededGenerator(state: UInt64(seed))
             let app = FakeApp()
             let harness = Harness(app: app, calls: app, windows: app)
@@ -405,16 +446,28 @@ struct RandomList: Sendable {
             tried += 1
             if result.isVerified { done[ticking, default: 0] += 1 }
         }
-        print("DEAD PRESSES: \(tried), told as done: \(done.sorted { $0.key.rawValue < $1.key.rawValue }.map { "\($0.key) \($0.value)" })")
-        #expect(done.isEmpty)
-        #expect(tried > Self.lists / 10)
+        return (tried, done)
     }
 
     /// Elements that move with their items, as lists that do not reuse them do: a new item on top, one
     /// that goes, another order, and typing into the field beside the list.
     @Test func howOftenAnUnchangedItemLosesItsReference() async throws {
+        let tally = try await inParts(lostReferences).reduce(into: Tally()) { $0.add($1) }
+        let all = tally.kept.values.reduce((0, 0)) { ($0.0 + $1.kept, $0.1 + $1.of) }
+        print("REFERENCES LOST: \(all.1 - all.0) of \(all.1), \(100 * (all.1 - all.0) / all.1) %")
+        for (layout, found) in tally.buttons.sorted(by: { $0.key < $1.key }) {
+            print("BUTTONS LOST, \(layout): \(found.of - found.kept) of \(found.of), \(100 * (found.of - found.kept) / found.of) %")
+        }
+        let plain = tally.kept.filter { $0.key.hasSuffix("plain items") }.values.reduce((0, 0)) { ($0.0 + $1.kept, $0.1 + $1.of) }
+        print("REFERENCES LOST in plain lists: \(plain.1 - plain.0) of \(plain.1), \(Double(1000 * (plain.1 - plain.0) / plain.1) / 10) %")
+        for (kind, found) in tally.kept.sorted(by: { $0.key < $1.key }) {
+            print("REFERENCES LOST, \(kind): \(found.of - found.kept) of \(found.of), \(100 * (found.of - found.kept) / found.of) %")
+        }
+    }
+
+    private func lostReferences(on seeds: Range<Int>) async throws -> Tally {
         var tally = Tally()
-        for seed in 0..<Self.lists {
+        for seed in seeds {
             var random = SeededGenerator(state: UInt64(seed))
             let app = FakeApp()
             let harness = Harness(app: app, calls: app, windows: app)
@@ -470,45 +523,14 @@ struct RandomList: Sendable {
                 }
             }
         }
-        let all = tally.kept.values.reduce((0, 0)) { ($0.0 + $1.kept, $0.1 + $1.of) }
-        print("REFERENCES LOST: \(all.1 - all.0) of \(all.1), \(100 * (all.1 - all.0) / all.1) %")
-        for (layout, found) in tally.buttons.sorted(by: { $0.key < $1.key }) {
-            print("BUTTONS LOST, \(layout): \(found.of - found.kept) of \(found.of), \(100 * (found.of - found.kept) / found.of) %")
-        }
-        let plain = tally.kept.filter { $0.key.hasSuffix("plain items") }.values.reduce((0, 0)) { ($0.0 + $1.kept, $0.1 + $1.of) }
-        print("REFERENCES LOST in plain lists: \(plain.1 - plain.0) of \(plain.1), \(Double(1000 * (plain.1 - plain.0) / plain.1) / 10) %")
-        for (kind, found) in tally.kept.sorted(by: { $0.key < $1.key }) {
-            print("REFERENCES LOST, \(kind): \(found.of - found.kept) of \(found.of), \(100 * (found.of - found.kept) / found.of) %")
-        }
+        return tally
     }
 
     /// Only the texts that change by themselves change while the person decides. The approval is void when
     /// the item is not the one the person was told about any more, or the action ends for it.
     @Test func howManyApprovalsBecomeVoidWhileTimePasses() async throws {
-        var asked: [RandomList.Ticking: (void: Int, of: Int)] = [:]
-        var refused: [String: Int] = [:]
-        var isInItem = ["yes": 0, "no": 0, "unknown": 0]
-        for seed in 0..<Self.lists {
-            var random = SeededGenerator(state: UInt64(seed))
-            let app = FakeApp()
-            let harness = Harness(app: app, calls: app, windows: app)
-            let list = RandomList(in: app, using: &random)
-            guard let ticking = list.ticking, let button = list.slots.compactMap(\.delete).randomElement(using: &random),
-                  let ref = try await references(harness)[button] else { continue }
-            guard let before = try? await harness.signals(ref) else {
-                let reason = list.isNamedByTime ? "named only by a time" : list.name == .button ? "named only by buttons"
-                    : list.shape == .beside ? "texts and buttons side by side" : "named by a text, link or field"
-                refused[reason, default: 0] += 1
-                continue
-            }
-            isInItem[before.isInListItem.map { $0 ? "yes" : "no" } ?? "unknown"]! += 1
-            let ticks = list.ticks(using: &random)
-            app.change { RandomList.apply(ticks, to: &$0) }
-            let after = try? await harness.signals(ref)
-            _ = try await harness.perform(.click(.element(ref)))
-            asked[ticking, default: (0, 0)].of += 1
-            if after != before || app.pressed != [button] { asked[ticking]!.void += 1 }
-        }
+        let sum = try await inParts(approvals).reduce(into: Approvals()) { $0.add($1) }
+        let (asked, refused, isInItem) = (sum.asked, sum.refused, sum.isInItem)
         for ticking in RandomList.Ticking.allCases {
             let found = try #require(asked[ticking])
             print("APPROVALS VOID, \(ticking): \(found.void) of \(found.of), \(100 * found.void / found.of) %")
@@ -518,5 +540,43 @@ struct RandomList: Sendable {
         print("BUTTONS IN ITEMS: \(isInItem.sorted { $0.key < $1.key }.map { "\($0.key) \($0.value)" }.joined(separator: ", "))")
         #expect(isInItem["no"] == 0)
         for (reason, count) in refused.sorted(by: { $0.key < $1.key }) { print("APPROVALS never asked for, \(reason): \(count)") }
+    }
+
+    private struct Approvals: Sendable {
+        var asked: [RandomList.Ticking: (void: Int, of: Int)] = [:]
+        var refused: [String: Int] = [:]
+        var isInItem = ["yes": 0, "no": 0, "unknown": 0]
+
+        mutating func add(_ later: Approvals) {
+            asked.merge(later.asked) { ($0.void + $1.void, $0.of + $1.of) }
+            refused.merge(later.refused, uniquingKeysWith: +)
+            isInItem.merge(later.isInItem, uniquingKeysWith: +)
+        }
+    }
+
+    private func approvals(on seeds: Range<Int>) async throws -> Approvals {
+        var approvals = Approvals()
+        for seed in seeds {
+            var random = SeededGenerator(state: UInt64(seed))
+            let app = FakeApp()
+            let harness = Harness(app: app, calls: app, windows: app)
+            let list = RandomList(in: app, using: &random)
+            guard let ticking = list.ticking, let button = list.slots.compactMap(\.delete).randomElement(using: &random),
+                  let ref = try await references(harness)[button] else { continue }
+            guard let before = try? await harness.signals(ref) else {
+                let reason = list.isNamedByTime ? "named only by a time" : list.name == .button ? "named only by buttons"
+                    : list.shape == .beside ? "texts and buttons side by side" : "named by a text, link or field"
+                approvals.refused[reason, default: 0] += 1
+                continue
+            }
+            approvals.isInItem[before.isInListItem.map { $0 ? "yes" : "no" } ?? "unknown"]! += 1
+            let ticks = list.ticks(using: &random)
+            app.change { RandomList.apply(ticks, to: &$0) }
+            let after = try? await harness.signals(ref)
+            _ = try await harness.perform(.click(.element(ref)))
+            approvals.asked[ticking, default: (0, 0)].of += 1
+            if after != before || app.pressed != [button] { approvals.asked[ticking]!.void += 1 }
+        }
+        return approvals
     }
 }

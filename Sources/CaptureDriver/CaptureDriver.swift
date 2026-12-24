@@ -46,8 +46,9 @@ public final class WindowCapture: Sendable {
     /// leave places for others. Four seats with two captures each stay below it.
     static let maxPendingForSecond = 8
     /// A picture call whose window closes may never be answered. It holds no thread then and gives its place
-    /// back, but it cannot be ended and what the system keeps for it is not known. So these are bounded apart,
-    /// and by seat, so that one agent cannot use them up for the others.
+    /// back, but it cannot be ended and what the system keeps for it is not known. So these are bounded apart.
+    /// The limit of a seat holds for one connection only: a program that connects again gets a new seat, which
+    /// starts at 0, so it can still use up all of them.
     static let maxClosed = 256
     static let maxClosedPerSeat = 64
     /// How old the last answers about window and lease may be when an image is returned.

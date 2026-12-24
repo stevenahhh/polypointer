@@ -22,6 +22,14 @@ struct TabTests {
         try await host.stop()
     }
 
+    @Test func anotherAgentCannotLeaseAnotherTabOfTheSameWindow() async throws {
+        let host = try await Host(tabs: FakeTabs())
+        let first = try await host.seated(FakeCatalog.first), second = try await host.seated()
+        #expect(try await second.lease(FakeCatalog.second)["error"] == "tab_held_by_another_agent")
+        #expect(try await first.click()["outcome"] == "done")
+        try await host.stop()
+    }
+
     @Test func aTabThatIsLeftDuringTheReadIsNotCalledGone() async throws {
         let tabs = FakeTabs(), observer = FakeObserver(failure: .windowGone)
         observer.duringRead { tabs.select(FakeCatalog.second) }

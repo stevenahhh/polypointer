@@ -26,6 +26,16 @@ struct TabTests {
         #expect(try await h.perform(Fixture.click, seat).outcome == Fixture.verifiedClick)
     }
 
+    @Test func twoSeatsCannotHoldTwoTabsOfOneWindow() async throws {
+        let h = try Harness([])
+        let first = try await h.seat(), second = try await h.open()
+        let tab = LeaseCandidate(
+            window: Fixture.otherAgentWindow, bundleIdentifier: "com.example.editor", otherTabs: [Fixture.agentWindow])
+        await #expect(throws: LeaseError.otherTabHeld) { try await within { try await h.engine.lease(tab, for: second) } }
+        try await within { try await h.engine.lease(tab, for: first) }
+        #expect(try await h.leased(first) == Fixture.otherAgentWindow)
+    }
+
     /// Nothing was sent, so the refusal names the tab and not what the driver ran into.
     @Test func aTabThatIsLeftBeforeTheInputIsRefusedAsATab() async throws {
         let tabs = FakeTabs()

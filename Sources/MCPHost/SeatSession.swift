@@ -204,7 +204,10 @@ actor SeatSession {
     /// The agent names only a window identifier; the process and the app come from the catalog.
     private func lease(_ id: UInt32) async throws(ToolProblem) -> Outcome {
         guard let entry = try await catalog().first(where: { $0.window.windowID == id }) else { throw .windowGone }
-        let candidate = LeaseCandidate(window: entry.window, bundleIdentifier: entry.bundleIdentifier)
+        let candidate = LeaseCandidate(
+            window: entry.window, bundleIdentifier: entry.bundleIdentifier,
+            otherTabs: await engine.tabs?.otherTabs(of: entry.window) ?? []
+        )
         do throws(LeaseError) {
             try await engine.lease(candidate, for: seat)
         } catch {

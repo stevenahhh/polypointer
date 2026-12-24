@@ -99,6 +99,7 @@ public actor SeatEngine: CursorStream {
         }
         let holder = leaseHolders[candidate.window]
         if let holder, holder != id { throw .heldByAnotherSeat }
+        if holder == nil, candidate.otherTabs.contains(where: { leaseHolders[$0].map { $0 != id } == true }) { throw .otherTabHeld }
         if holder == nil, stuckInput[candidate.window] != nil { throw .inputNotReleased }
         if let previous = seat.lease, previous != candidate.window { vacate(previous, from: id) }
         seats[id]?.lease = candidate.window

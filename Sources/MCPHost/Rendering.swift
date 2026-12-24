@@ -140,6 +140,11 @@ extension ToolProblem {
         case .seatBusy: self.init(code: "busy", message: "An action of yours is still running.")
         case .denied, .unidentifiedApp: self = .windowGone
         case .heldByAnotherSeat: self.init(code: "held_by_another_agent", message: "Another agent holds this window.")
+        case .otherTabHeld:
+            self.init(
+                code: "tab_held_by_another_agent",
+                message: "This window is a tab, and another agent holds another tab of the same window. Only one tab can be used at a time."
+            )
         case .cancelled: self = .cancelled
         case .inputNotReleased:
             self.init(

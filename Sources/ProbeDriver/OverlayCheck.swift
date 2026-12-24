@@ -41,6 +41,8 @@ enum OverlayCheck {
         checkEvents(check)
         checkOwnWindow(check)
         check("the menu names the shortcut", OverlayCases.shortcut(in: "Stop  \u{2303}\u{21E7}\u{2318}\u{238B}") == 2)
+        check("10a: a shortcut that is late, lost in the menu or never seen has three names", OverlayCases.lostShortcut(cameLate: true).contains("only after the menu had closed")
+            && OverlayCases.lostShortcut(cameLate: false).contains("lost while the menu was open") && !OverlayCases.lostShortcut(cameLate: nil).contains("menu"))
         check("no shortcut in the menu", OverlayCases.shortcut(in: "Stop All Agents") == nil)
 
         checkRules(check)

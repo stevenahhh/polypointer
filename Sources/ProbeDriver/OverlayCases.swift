@@ -456,7 +456,13 @@ final class OverlayCases {
                     let began = ProcessInfo.processInfo.systemUptime
                     guard pressShortcut(index, tap) else { return Outcome(notMeasured: ["stopped": "ProbeTarget was not in front"]) }
                     guard await OverlayStage.wait(1, until: { await self.stage.stopCount() > before }) else {
-                        return Outcome(notMeasured: ["stopped": "the posted shortcut did not arrive"])
+                        guard situation == "menu" else { return Outcome(notMeasured: ["stopped": Self.lostShortcut(cameLate: nil)]) }
+                        let stayedOpen = stage.menuIsOpen
+                        _ = await stage.closeMenu()
+                        let cameLate = await OverlayStage.wait(1) { await self.stage.stopCount() > before }
+                        return Outcome(
+                            notMeasured: ["stopped": Self.lostShortcut(cameLate: cameLate)],
+                            detail: ["menuStayedOpen": stayedOpen, "stoppedAfterMenu": cameLate])
                     }
                     let latency = (ProcessInfo.processInfo.systemUptime - began) * 1000
                     let promptGone = await OverlayStage.wait(1) { self.stage.promptPanel == nil }
@@ -472,6 +478,15 @@ final class OverlayCases {
             }
         }
         await stage.host.resume()
+    }
+
+    /// `cameLate`: whether the stop came once the menu of the app had closed; nil when it was not open.
+    static func lostShortcut(cameLate: Bool?) -> String {
+        switch cameLate {
+        case nil: "the posted shortcut did not arrive"
+        case true?: "the posted shortcut arrived only after the menu had closed"
+        case false?: "the posted shortcut was lost while the menu was open"
+        }
     }
 
     /// Replaces the overlay, because a shortcut is registered only once, at its start.

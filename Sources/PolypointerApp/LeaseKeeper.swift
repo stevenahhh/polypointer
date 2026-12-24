@@ -15,6 +15,7 @@ final class LeaseKeeper: Sendable {
     private let listings: Listings
     private let denyList: LeaseDenyList
     private let windowClosed: @Sendable () -> Void
+    private let windowVacated: @Sendable (WindowRef) -> Void
     private let tasks = Mutex<[Task<Void, Never>]>([])
     /// Leased tabs that could not be watched, because they were not selected or because a tab that was
     /// just selected cannot be told from the others yet. They keep their lease.
@@ -23,13 +24,14 @@ final class LeaseKeeper: Sendable {
     /// `windowClosed` runs after the engine was told of a close.
     init(
         host: SeatHost, catalog: WindowCatalog, listings: Listings, denyList: LeaseDenyList,
-        windowClosed: @escaping @Sendable () -> Void
+        windowClosed: @escaping @Sendable () -> Void, windowVacated: @escaping @Sendable (WindowRef) -> Void
     ) {
         self.host = host
         self.catalog = catalog
         self.listings = listings
         self.denyList = denyList
         self.windowClosed = windowClosed
+        self.windowVacated = windowVacated
     }
 
     /// Call it once, before the first seat opens.
@@ -68,13 +70,25 @@ final class LeaseKeeper: Sendable {
 
     private func followLeases(_ events: AsyncStream<CursorUpdate>) async {
         var position: UInt64 = 0
+        var held: Set<WindowRef> = []
         for await update in events {
             // The stream drops its oldest events when this falls behind; a lease may be among them.
             if update.position != position + 1 {
-                for window in await leasedWindows() { Task { await self.lookAfterLeasing(window) } }
+                let snapshot = await host.snapshot(), leased = Set(snapshot.seats.compactMap(\.lease))
+                for window in leased { Task { await self.lookAfterLeasing(window) } }
+                for window in held.subtracting(leased).subtracting(snapshot.leaving) { windowVacated(window) }
+                held = leased.union(snapshot.leaving)
             }
             position = update.position
-            if case .leased(_, let window?) = update.event { Task { await self.lookAfterLeasing(window) } }
+            switch update.event {
+            case .leased(_, let window?):
+                held.insert(window)
+                Task { await self.lookAfterLeasing(window) }
+            // Another agent may have it by now.
+            case .vacated(_, let window) where await !leasedWindows().contains(window):
+                if held.remove(window) != nil { windowVacated(window) }
+            default: break
+            }
         }
     }
 

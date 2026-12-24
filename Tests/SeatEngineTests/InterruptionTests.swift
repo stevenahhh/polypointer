@@ -1,3 +1,4 @@
+import Dispatch
 import SeatCore
 import Testing
 @testable import SeatEngine
@@ -55,6 +56,35 @@ private let verifiedClick = Fixture.verifiedClick
         #expect(try await within { await h.host.snapshot() }.stopCause == cause)
         try await h.resume()
         #expect(try await within { await h.host.snapshot() }.stopCause == nil)
+    }
+
+    /// The look at the session holds the engine up, as any call into the system can.
+    @Test(arguments: [StopCause.humanStop, .macSlept, .screenLocked])
+    func aStopRefusesTheNextEventWhileTheEngineIsStuck(_ cause: StopCause) async throws {
+        let backend = GestureBackend(), blocks = Signal(), stuck = Signal(), free = DispatchSemaphore(value: 0)
+        let h = try Harness([backend], session: {
+            guard blocks.hasFired, !stuck.hasFired else { return nil }
+            stuck.fire()
+            free.wait()
+            return nil
+        })
+        let seat = try await h.seat(), other = try await h.seat(leasing: Fixture.otherAgentWindow)
+        let action = h.start(click, seat)
+        try await wait(backend.started)
+        blocks.fire()
+        let late = h.start(click, other)
+        try await wait(stuck)
+        let stop = h.host.beginStop(for: cause)
+        backend.resume.fire()
+        try await wait(backend.finished)
+        #expect(backend.lateError == .stopped)
+        free.signal()
+        #expect(try await value(action).outcome == .stopped(cause, eventsPosted: 1))
+        #expect(try await value(late).outcome == .stopped(cause, eventsPosted: 0))
+        try await within { await stop.value }
+        #expect(try await within { await h.host.snapshot() }.stopEpoch == 1)
+        try await h.resume()
+        #expect(try await within { await h.host.snapshot() }.isStopped == false)
     }
 
     /// Nobody told the engine; it finds the locked screen itself, before the action or during its prompt.

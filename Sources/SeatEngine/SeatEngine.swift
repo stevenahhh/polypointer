@@ -25,6 +25,9 @@ public actor SeatEngine: CursorStream {
     /// Releases still running, at most one per seat and backend, with the callers waiting for each.
     /// While one runs, that backend gets no new action from that seat.
     private var releasing: [ReleaseKey: [ReleaseWait]] = [:]
+    private let releases = InputReleases()
+    /// Windows that left their seat, until `vacated` was told.
+    private var leaving: Set<WindowRef> = []
     private(set) var stopCause: StopCause?
     /// Why nobody may act right now, whatever was reported before.
     private let session: @Sendable () -> StopCause?
@@ -54,13 +57,17 @@ public actor SeatEngine: CursorStream {
     public var isStopped: Bool { stopCause != nil }
 
     /// Offered by `SeatHost` only: the MCP host has no use for the seats of other clients.
+    /// A stop that is on its way counts, because no permit is valid any more.
     func snapshot() -> EngineSnapshot {
-        EngineSnapshot(
-            position: hub.position, isStopped: isStopped, stopCause: stopCause, stopEpoch: stopEpoch.current,
+        // Read first, so that a stop in between is not hidden by an epoch that seems to include it.
+        let epoch = stopEpoch.current, requested = stopEpoch.requested
+        return EngineSnapshot(
+            position: hub.position, isStopped: isStopped || requested != nil, stopCause: stopCause ?? requested, stopEpoch: epoch,
             seats: seats.sorted { $0.key.slot < $1.key.slot }.map { id, seat in
                 EngineSnapshot.Seat(id: id, lease: seat.lease, runningAction: seat.action?.intent)
             },
-            stuckInput: stuckInput
+            stuckInput: stuckInput,
+            leaving: leaving.union(leaseHolders.filter { seats[$0.value] == nil }.keys)
         )
     }
 
@@ -78,9 +85,15 @@ public actor SeatEngine: CursorStream {
     }
 
     /// Ends the seat's action, releases every backend's input exactly once (even when the caller
-    /// is cancelled), then lets the window go through `vacate`.
+    /// is cancelled), then lets the window go through `vacate`. The permit is void before this waits for the
+    /// engine.
     @discardableResult
-    public func closeSeat(_ id: SeatID) async -> SeatClosure {
+    public nonisolated func closeSeat(_ id: SeatID) async -> SeatClosure {
+        stopEpoch.running.end(of: id, for: .seatClosed)
+        return await close(id)
+    }
+
+    private func close(_ id: SeatID) async -> SeatClosure {
         guard let seat = seats.removeValue(forKey: id) else { return .alreadyClosed }
         seat.action?.interrupt(.seatClosed)
         hub.emit(.closed(id))
@@ -124,8 +137,13 @@ public actor SeatEngine: CursorStream {
     }
 
     /// The window catalog reports a closed window: the action in flight on it stops, its lease
-    /// ends and any record of stuck input in it is dropped.
-    public func windowClosed(_ window: WindowRef) {
+    /// ends and any record of stuck input in it is dropped. The permit is void before this waits for the engine.
+    public nonisolated func windowClosed(_ window: WindowRef) async {
+        stopEpoch.running.end(in: window, for: .windowClosed)
+        await forget(window)
+    }
+
+    private func forget(_ window: WindowRef) {
         stuckInput[window] = nil
         guard let holder = leaseHolders[window] else { return }
         seats[holder]?.action?.interrupt(.windowClosed)
@@ -134,11 +152,15 @@ public actor SeatEngine: CursorStream {
 
     /// The seat holds the window until the release is over, so input that was not released is
     /// recorded against it. Until then the seat neither acts nor takes another window.
-    func endLeaseIfDenied(_ candidate: LeaseCandidate) async -> Bool {
+    nonisolated func endLeaseIfDenied(_ candidate: LeaseCandidate) async -> Bool {
+        guard denyList.denies(candidate.bundleIdentifier) else { return false }
+        stopEpoch.running.end(in: candidate.window, for: .leaseDenied)
+        return await endDeniedLease(candidate)
+    }
+
+    private func endDeniedLease(_ candidate: LeaseCandidate) async -> Bool {
         let window = candidate.window
-        guard denyList.denies(candidate.bundleIdentifier), let id = leaseHolders[window],
-              let seat = seats[id], !seat.isLosingLease
-        else { return false }
+        guard let id = leaseHolders[window], let seat = seats[id], !seat.isLosingLease else { return false }
         seats[id]?.isLosingLease = true
         if let action = seat.action {
             action.interrupt(.leaseDenied)
@@ -165,31 +187,62 @@ public actor SeatEngine: CursorStream {
             seats[id]?.approvalWithOldTexts = nil
             hub.emit(.leased(id, nil))
         }
+        leaving.insert(window)
+        if let action = seats[id]?.action { action.lostWindow = true } else { tellVacated(window, by: id) }
+    }
+
+    /// The wait for a release is bounded, but the release goes on after it, and until it returns a backend may
+    /// still work in the window.
+    private func tellVacated(_ window: WindowRef, by id: SeatID) {
+        let running = releases.running(for: id)
+        guard !running.isEmpty else { return endLeaving(window, by: id) }
+        Task.detached { [weak self] in
+            for release in running { await release.value }
+            await self?.endLeaving(window, by: id)
+        }
+    }
+
+    private func endLeaving(_ window: WindowRef, by id: SeatID) {
+        leaving.remove(window)
+        hub.emit(.vacated(id, window))
     }
 
     /// Does not wait for the engine. No permit authorizes an event any more, so nothing is posted after the
     /// releases.
     nonisolated func releaseAtOnce() async {
-        stopEpoch.advance()
+        _ = stopEpoch.request(.humanStop)
         let seats = openSeats.withLock { $0 }
         await withTaskGroup(of: Void.self) { group in
             for seat in seats {
-                for backend in backends.values { group.addTask { await backend.releaseAll(seat: seat) } }
+                for backend in backends.values { group.addTask { [releases] in await releases.release(seat, by: backend).value } }
             }
         }
     }
 
-    func stopAll(for cause: StopCause) {
+    /// The arrival of a stop that advanced the epoch before.
+    func stop(for cause: StopCause, epoch: UInt64) {
+        stopEpoch.arrived(epoch)
+        latch(cause, epoch: epoch)
+    }
+
+    private func latch(_ cause: StopCause, epoch: UInt64) {
         stopCause = stopCause ?? cause
-        let epoch = stopEpoch.advance()
         hub.emit(.stopped(epoch: epoch))
         for seat in seats.values { seat.action?.interrupt(cause) }
     }
 
     /// The news of a sleep or a locked screen can come late, so the state is looked at before an action
-    /// starts and before its input is allowed.
+    /// starts and before its input is allowed. A stop can be requested during that look.
     func checkSession() {
-        if !isStopped, let cause = session() { stopAll(for: cause) }
+        guard !isStopped else { return }
+        let cause = session()
+        takeRequestedStop()
+        if !isStopped, let cause { latch(cause, epoch: stopEpoch.advance(for: cause)) }
+    }
+
+    /// A stop that is on its way counts already, so a receipt tells it although the action ended first.
+    func takeRequestedStop() {
+        if !isStopped, let cause = stopEpoch.requested { latch(cause, epoch: stopEpoch.current) }
     }
 
     func resume() {
@@ -214,6 +267,8 @@ public actor SeatEngine: CursorStream {
 
     public func perform(_ intent: Intent, seat id: SeatID, declaredRisk: RiskLevel = .safe) async -> ActionReceipt {
         let result: ActionReceipt
+        // Taken first: a stop from here on voids the permit of this action.
+        let epoch = stopEpoch.current
         checkSession()
         if let stopCause {
             result = receipt(id, intent, .stopped(stopCause, eventsPosted: 0))
@@ -222,13 +277,16 @@ public actor SeatEngine: CursorStream {
                 result = receipt(id, intent, .refused(.busy))
             } else {
                 let action = LiveAction(intent: intent.kind, validity: ActionValidity(
-                    stop: stopEpoch, epoch: stopEpoch.current, clock: clock, focus: humanFocus, window: window
+                    stop: stopEpoch, epoch: epoch, clock: clock, focus: humanFocus, window: window
                 ))
                 seats[id]?.action = action
+                stopEpoch.running.add(action.validity, seat: id, window: window)
                 result = await run(intent, seat: id, window: window, declaredRisk: declaredRisk, action: action)
                 action.validity.seal(.deadline)
+                stopEpoch.running.remove(action.validity)
                 if seats[id]?.action === action { seats[id]?.action = nil }
                 action.ended.settle(())
+                if action.lostWindow { tellVacated(window, by: id) }
             }
         } else {
             result = receipt(id, intent, .refused(.leaseLost))
@@ -257,8 +315,7 @@ public actor SeatEngine: CursorStream {
         releasing[ReleaseKey(seat: seat, kind: kind)] != nil
     }
 
-    /// The only caller of `releaseAll`. Every backend releases in its own task, which the caller
-    /// cannot cancel, so a hung one holds up no other; the wait is bounded by `releaseTimeout`.
+    /// Every backend releases in its own task, which the caller cannot cancel, so a hung one holds up no other; the wait is bounded by `releaseTimeout`.
     /// A release of a backend that is still releasing this seat joins the running call: the permit
     /// was sealed before that call started and none is minted while it runs, so it covers all of
     /// the seat's input, if the backend orders its events as `InputBackend.releaseAll` asks. Input
@@ -277,8 +334,9 @@ public actor SeatEngine: CursorStream {
                 continue
             }
             releasing[key] = [wait]
+            let release = releases.release(seat, by: backend)
             Task.detached { [weak self] in
-                await backend.releaseAll(seat: seat)
+                await release.value
                 await self?.releaseFinished(key)
             }
         }
@@ -309,11 +367,6 @@ public actor SeatEngine: CursorStream {
             if wait.pending.isEmpty { wait.arbiter.settle(()) }
         }
     }
-}
-
-private struct ReleaseKey: Hashable {
-    let seat: SeatID
-    let kind: BackendKind
 }
 
 /// Actor-confined state of one caller waiting for releases to return.

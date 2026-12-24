@@ -45,10 +45,22 @@ public final class SeatHost: Sendable {
         )
     }
 
-    /// Ends every action in flight and starts no new one until `resume`.
-    public func stopAll(for cause: StopCause) async { await engine.stopAll(for: cause) }
+    /// Ends every action in flight and starts no new one until `resume`. The next event of every action is
+    /// refused before this waits for the engine, which may be stuck.
+    public func stopAll(for cause: StopCause) async { await beginStop(for: cause).value }
+
+    /// The same for a caller that cannot wait: every permit is void when this returns.
+    @discardableResult
+    public func beginStop(for cause: StopCause) -> Task<Void, Never> {
+        let epoch = engine.stopEpoch.request(cause)
+        return Task.detached(priority: .userInitiated) { [engine] in await engine.stop(for: cause, epoch: epoch) }
+    }
 
     public func stopAll() async { await stopAll(for: .humanStop) }
+
+    /// For showing a stop before the engine tells of it: why agents were stopped last, if a snapshot with this
+    /// `stopEpoch` is older than that stop. Answers at once, on any thread, also while the engine is stuck.
+    public func unseenStop(since epoch: UInt64) -> StopCause? { engine.stopEpoch.latest(since: epoch) }
 
     public func resume() async { await engine.resume() }
 

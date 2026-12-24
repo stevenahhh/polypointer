@@ -2,7 +2,7 @@ import SeatCore
 
 /// The one path for the human's stop and resume, in the order in which they were decided.
 ///
-/// A stop is sent at once and waits for nothing. A resume waits until everything decided before
+/// A stop is in force when `stop` returns, on the thread of the caller, and waits for nothing. A resume waits until everything decided before
 /// it has finished and is dropped when a stop was decided after it, here or elsewhere. A stop that
 /// finds a resume already sent is sent again after it, so the engine cannot end up resumed.
 ///
@@ -16,7 +16,7 @@ final class StopControl {
     struct Mark: Equatable { fileprivate let stops: Int }
 
     private let stopEpoch: @Sendable () async -> UInt64
-    private let stopAll: @Sendable (StopCause) async -> Void
+    private let beginStop: @Sendable (StopCause) -> Task<Void, Never>
     private let resumeAll: @Sendable () async -> Void
     private var stops = 0
     private var sent: UInt64 = 0
@@ -25,11 +25,11 @@ final class StopControl {
     private var last: Task<Void, Never>?
 
     init(
-        stopEpoch: @escaping @Sendable () async -> UInt64, stopAll: @escaping @Sendable (StopCause) async -> Void,
+        stopEpoch: @escaping @Sendable () async -> UInt64, beginStop: @escaping @Sendable (StopCause) -> Task<Void, Never>,
         resumeAll: @escaping @Sendable () async -> Void
     ) {
         self.stopEpoch = stopEpoch
-        self.stopAll = stopAll
+        self.beginStop = beginStop
         self.resumeAll = resumeAll
     }
 
@@ -38,10 +38,10 @@ final class StopControl {
 
     @discardableResult
     func stop(for cause: StopCause = .humanStop) -> Task<Void, Never> {
+        let first = send(for: cause)
         stops += 1
         let earlier = last
         let overtakesResume = openResumes > 0
-        let first = send(for: cause)
         let task = Task {
             await first.value
             await earlier?.value
@@ -77,12 +77,11 @@ final class StopControl {
         return task
     }
 
-    /// Not on the main actor, so a stop arrives although the main thread is busy.
     private func send(for cause: StopCause) -> Task<Void, Never> {
         sent += 1
-        return Task.detached(priority: .userInitiated) { [stopAll] in await stopAll(cause) }
+        return beginStop(cause)
     }
 
-    /// At least this many; a stop from here that has not arrived yet lowers it.
+    /// At least this many; a snapshot from before the last stop from here lowers it.
     private func foreignStops(in epoch: UInt64) -> UInt64 { epoch > sent ? epoch - sent : 0 }
 }

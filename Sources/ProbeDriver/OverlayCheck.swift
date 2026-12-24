@@ -111,7 +111,7 @@ enum OverlayCheck {
     }
 
     private static func checkInbox(_ check: (String, Bool) -> Void) async {
-        let inbox = Inbox<Int>()
+        let inbox = OverlayEventInbox<Int>()
         inbox.add(1)
         inbox.add(2)
         check("an earlier match is found", await inbox.next(from: 0) { $0 == 2 } == 1)

@@ -58,13 +58,13 @@ final class OverlayCases {
     private let session: TargetSession
     private let stage: OverlayStage
     private let poster: OverlayPoster
-    private let inbox: Inbox<Happening>
+    private let inbox: OverlayEventInbox<Happening>
     private let clicker: PromptClicker
     private var question: Question?
     /// Ways on which every forged field arrived unchanged in case 3.
     private var survivors: Set<PostWay> = []
 
-    init(log: GateLog, session: TargetSession, stage: OverlayStage, poster: OverlayPoster, inbox: Inbox<Happening>) {
+    init(log: GateLog, session: TargetSession, stage: OverlayStage, poster: OverlayPoster, inbox: OverlayEventInbox<Happening>) {
         (self.log, self.session, self.stage, self.poster, self.inbox) = (log, session, stage, poster, inbox)
         clicker = PromptClicker(stage: stage, poster: poster, inbox: inbox)
     }
@@ -381,7 +381,7 @@ final class OverlayCases {
         helper.environment = ProcessInfo.processInfo.environment.filter { !$0.key.hasPrefix("POLY_") }
         let output = Pipe(), input = Pipe()
         (helper.standardOutput, helper.standardInput) = (output, input)
-        let ready = Inbox<Bool>()
+        let ready = OverlayEventInbox<Bool>()
         output.fileHandleForReading.readabilityHandler = { handle in
             let isHeld = String(decoding: handle.availableData, as: UTF8.self).contains("held")
             handle.readabilityHandler = nil

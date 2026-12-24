@@ -32,13 +32,13 @@ final class OverlaySession {
     private let stage: OverlayStage
     private let poster: OverlayPoster
     private let clicker: PromptClicker
-    private let inbox: Inbox<Happening>
+    private let inbox: OverlayEventInbox<Happening>
     private let guide: GuideWindow
     private var results: [String: Result] = [:]
     /// Why a step has no pass.
     private var reasons: [String: String] = [:]
 
-    init(log: GateLog, stage: OverlayStage, poster: OverlayPoster, inbox: Inbox<Happening>, guide: GuideWindow) {
+    init(log: GateLog, stage: OverlayStage, poster: OverlayPoster, inbox: OverlayEventInbox<Happening>, guide: GuideWindow) {
         (self.log, self.stage, self.poster, self.inbox, self.guide) = (log, stage, poster, inbox, guide)
         clicker = PromptClicker(stage: stage, poster: poster, inbox: inbox)
         guide.field.onEnter = { inbox.add(.pointerEnteredField) }

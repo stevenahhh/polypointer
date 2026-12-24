@@ -42,7 +42,7 @@ enum Overlay {
         }
         guard let sentinel = await HumanSentinel.guardRun(tag: tag) else { return ExitCode.notRun }
         await OverlayStage.startAppKit()
-        let inbox = Inbox<Happening>()
+        let inbox = OverlayEventInbox<Happening>()
         do {
             switch mode {
             case .cases(let cases): return try await run(cases, tag, log, sentinel, inbox)
@@ -68,7 +68,7 @@ enum Overlay {
 
     @MainActor
     private static func run(
-        _ cases: [OverlayCase], _ tag: UInt64, _ log: GateLog, _ sentinel: HumanSentinel, _ inbox: Inbox<Happening>
+        _ cases: [OverlayCase], _ tag: UInt64, _ log: GateLog, _ sentinel: HumanSentinel, _ inbox: OverlayEventInbox<Happening>
     ) async throws -> Int32 {
         let session = try await TargetSession.launch(tag: tag, log: log)
         let stage = try OverlayStage(pid: session.pid)
@@ -98,7 +98,7 @@ enum Overlay {
     @MainActor
     private static func guide(
         _ part: OverlaySession.Part, byHand: Bool, _ tag: UInt64, _ log: GateLog, _ sentinel: HumanSentinel,
-        _ inbox: Inbox<Happening>
+        _ inbox: OverlayEventInbox<Happening>
     ) async throws -> Int32 {
         // A prompt must not time out while the owner reads. The product waits 60 s.
         let stage = try OverlayStage(pid: getpid(), promptTimeout: .seconds(900)) { inbox.add(.menuOpened) }

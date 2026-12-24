@@ -2,7 +2,7 @@ import AppKit
 
 /// Things that happened, in order, and one-shot waits for the next one that matches.
 @MainActor
-final class Inbox<Element> {
+final class OverlayEventInbox<Element> {
     private final class Waiter {
         let matches: (Element) -> Bool
         let continuation: CheckedContinuation<Int?, Never>
@@ -116,7 +116,7 @@ enum Happening {
 final class ClickReceiver {
     private var monitor: Any?
 
-    init(tag: UInt64, inbox: Inbox<Happening>, place: @escaping @MainActor (NSEvent) -> ClickFact.Place) {
+    init(tag: UInt64, inbox: OverlayEventInbox<Happening>, place: @escaping @MainActor (NSEvent) -> ClickFact.Place) {
         let mark = Int64(bitPattern: tag)
         monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .leftMouseUp, .keyDown, .keyUp]) { event in
             MainActor.assumeIsolated {
@@ -334,7 +334,7 @@ final class OverlayPoster {
 struct PromptClicker {
     let stage: OverlayStage
     let poster: OverlayPoster
-    let inbox: Inbox<Happening>
+    let inbox: OverlayEventInbox<Happening>
 
     /// `missing` is nil only when both halves arrived.
     func click(_ button: NSView, _ place: ClickFact.Place, _ style: ClickStyle, _ way: PostWay) async
@@ -368,7 +368,7 @@ final class TimeWatch {
     @MainActor
     private final class Seen {
         let mark: Int64
-        let inbox = Inbox<CGEventTimestamp>()
+        let inbox = OverlayEventInbox<CGEventTimestamp>()
         init(mark: Int64) { self.mark = mark }
     }
 

@@ -53,6 +53,12 @@ extension SeatEngine {
                 }
             }
 
+            // Nobody is asked to approve what no backend can do.
+            var unoffered = refusal
+            if assessed.level > .safe, chooseBackend(intent, context: context, skipping: skipped, refusal: &unoffered) == nil {
+                return finish(.refused(unoffered ?? .noBackend))
+            }
+
             // An approval of an unknown target could never be honored, so neither prompt asks for one.
             let mayPrompt = assessed.identity != nil && prompts < EngineLimits.maxPromptsPerAction
             if assessed.level > .safe, !(approvedRisk.map { $0.covers(assessed) } ?? false) {

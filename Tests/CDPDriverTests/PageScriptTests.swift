@@ -1,0 +1,244 @@
+import Foundation
+import Testing
+import WebKit
+@testable import CDPDriver
+
+/// The page reader in a page of WebKit that is never shown. As in the browser, it runs in a world
+/// of its own beside the page. WebKit offers no trusted input here, so everything that needs a real
+/// event is covered by `HeadlessTests` only.
+@MainActor
+private final class ScriptPage: NSObject, WKNavigationDelegate {
+    private let view = WKWebView(frame: CGRect(x: 0, y: 0, width: 800, height: 600))
+    private let world = WKContentWorld.world(name: "reader")
+    private let loaded = Signal()
+
+    init(_ html: String) async throws {
+        super.init()
+        view.navigationDelegate = self
+        view.loadHTMLString("<!doctype html><meta charset=utf-8><body style='margin:0'>" + html, baseURL: nil)
+        try await within { [loaded] in await loaded.wait() }
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { loaded.fire() }
+
+    /// Runs `body` with the reader as `r` and returns its result.
+    @discardableResult
+    func read(_ body: String) async throws -> JSONValue {
+        let script = "const r = globalThis.reader ??= (\(PageScript.source))('n'); return JSON.stringify(await (async () => { \(body) })()) ?? 'null'"
+        let result = try await view.callAsyncJavaScript(script, arguments: [:], in: nil, contentWorld: world)
+        return try #require((result as? String).flatMap { JSONValue(parsing: Data($0.utf8)) })
+    }
+
+    /// Runs `body` in the world of the page.
+    func page(_ body: String) async throws {
+        _ = try await view.callAsyncJavaScript(body + "; return null", arguments: [:], in: nil, contentWorld: .page)
+    }
+
+    func observe() async throws -> [JSONValue] { try await read("return r.observe()")["elements"]?.array ?? [] }
+
+    func token(_ label: String) async throws -> String {
+        try #require(try await observe().first { $0["label"]?.string == label }?["token"]?.string, "\(label)")
+    }
+
+    func judge(_ text: String, present: Bool = true, within token: String? = nil) async throws -> String? {
+        let within = token.map { "'\($0)'" } ?? "null"
+        return try await read("return r.judge({present: \(present), text: '\(text)', within: \(within)})").string
+    }
+}
+
+@MainActor
+struct PageScriptTests {
+    @Test func elementsAndTextAreDescribed() async throws {
+        let page = try await ScriptPage("""
+            <p>Plain <b>text</b></p><button aria-label="Close">x</button><label>Name <input value="Kim"></label>
+            <a href="#">Link</a><select aria-label="Size"><option>S<option selected>M</select>
+            <input type=checkbox checked aria-label=Agree><p style="display:none">hidden</p><p style="visibility:hidden">unseen</p>
+            <div id=host></div><script>host.attachShadow({mode:'open'}).innerHTML='<button>Shadow</button>'</script>
+            """)
+        let seen = try await page.observe().map { [$0["role"]?.string, $0["label"]?.string, $0["value"]?.string] }
+        let expected: [[String?]] = [
+            ["text", "Plain text", nil], ["button", "Close", nil], ["textfield", "Name", "Kim"], ["link", "Link", nil],
+            ["combobox", "Size", "M"], ["checkbox", "Agree", "1"], ["button", "Shadow", nil],
+        ]
+        for item in expected { #expect(seen.contains(item), "\(item)") }
+        #expect(!seen.contains { $0[1] == "hidden" || $0[1] == "unseen" })
+    }
+
+    @Test func aHostilePageCannotChangeTheReader() async throws {
+        let page = try await ScriptPage("<button>Real</button>")
+        try await page.page("""
+            Object.prototype.toJSON = () => 'fake'; Array.prototype.map = () => []; JSON.stringify = () => 'fake';
+            Element.prototype.getAttribute = () => 'fake'; Document.prototype.elementFromPoint = () => null
+            """)
+        #expect(try await page.observe().compactMap { $0["label"]?.string } == ["Real"])
+    }
+
+    @Test(arguments: [
+        "<input type=password aria-label=Secret value=hunter2>",
+        "<input aria-label=Secret value=hunter2 autocomplete='section-a current-password'>",
+        "<input aria-label=Secret value=hunter2 style='-webkit-text-security:disc'>",
+        "<div contenteditable aria-label=Secret style='-webkit-text-security:disc'>hunter2</div>",
+    ])
+    func secretsAreInNothingThatIsRead(field: String) async throws {
+        let page = try await ScriptPage("<form>\(field)<button aria-describedby=x>Go</button></form>")
+        let all = try await page.read("""
+            const all = [r.observe()];
+            for (const e of all[0].elements) all.push(r.signals({token: e.token}), r.aim({token: e.token}, true));
+            all.push(r.prepareText(null, 'x'));
+            return all
+            """)
+        let text = String(decoding: try #require(all.encoded), as: UTF8.self)
+        #expect(text.contains("Secret") && !text.contains("hunter"))
+        // The outcome for the right guess is the outcome for a wrong one.
+        let secret = try await page.token("Secret")
+        for guess in ["hunter2", "h", "wrong"] {
+            #expect(try await page.judge(guess) == "fails")
+            #expect(try await page.judge(guess, present: false) == "holds")
+            #expect(try await page.judge(guess, within: secret) == "secure")
+            #expect(try await page.judge(guess, present: false, within: secret) == "secure")
+        }
+        #expect(try await page.judge("Secret", within: secret) == "secure")
+        #expect(try await page.judge("Secret") == "holds")
+    }
+
+    @Test func aPasswordStaysSecretWhenThePageShowsIt() async throws {
+        let page = try await ScriptPage("<input id=p type=password aria-label=Secret value=hunter2>")
+        try await page.read("return r.size()")
+        try await page.page("p.type = 'text'")
+        #expect(try await page.observe().first?["value"] == .null)
+        #expect(try await page.judge("hunter2") == "fails")
+    }
+
+    @Test func conditionsFollowTheirRules() async throws {
+        let page = try await ScriptPage("""
+            <div id=box role=group aria-label=Box><p id=out>처리 완료</p><input aria-label=Note value="Done now"></div><p>Outside</p>
+            """)
+        let box = try await page.token("Box")
+        #expect(try await page.judge("완료") == "holds")
+        #expect(try await page.judge("완료".decomposedStringWithCanonicalMapping) == "holds")
+        #expect(try await page.judge("done") == "fails", "case counts")
+        #expect(try await page.judge("Done now", within: box) == "holds")
+        #expect(try await page.judge("Outside", within: box) == "fails")
+        #expect(try await page.judge("Outside", present: false, within: box) == "holds")
+        // The named element may change; only its absence ends the condition.
+        try await page.page("out.textContent = 'Failed'")
+        #expect(try await page.judge("Failed", within: box) == "holds")
+        try await page.page("box.remove()")
+        #expect(try await page.judge("Failed", present: false, within: box) == "gone")
+    }
+
+    @Test func whatCannotBeReadIsNotCalledAbsent() async throws {
+        let page = try await ScriptPage("<p>Here</p><iframe sandbox srcdoc='<p>Inside</p>' style='width:200px;height:100px'></iframe>")
+        #expect(try await page.judge("Inside", present: false) == "unknown")
+        #expect(try await page.judge("Here") == "holds")
+        let large = try await ScriptPage("<div id=big></div><p>End</p>")
+        try await large.page("big.innerHTML = '<i>a</i>'.repeat(31000)")
+        #expect(try await large.judge("End", present: false) == "unknown")
+        #expect(try await large.read("return r.observe().truncated") == true)
+    }
+
+    @Test func aReferenceStandsForOneElementWithOneLabel() async throws {
+        let page = try await ScriptPage("<button id=a>저장</button><button aria-label=Quiet id=q>Pay</button>")
+        let save = try await page.token("저장"), quiet = try await page.token("Quiet")
+        #expect(try await page.token("저장") == save)
+        let same = try await page.read("return r.signals({token: '\(save)'})")
+        #expect(same["token"]?.string == save && same["label"] == "저장")
+        #expect(try await page.read("return r.signals({token: '\(quiet)'})")["text"] == "Pay", "what is shown differs from the name")
+
+        try await page.page("a.textContent = '삭제'; q.textContent = 'Delete'")
+        for token in [save, quiet] {
+            #expect(try await page.read("return r.signals({token: '\(token)'})")["problem"] == "stale")
+            #expect(try await page.read("return r.aim({token: '\(token)'}, false)")["problem"] == "stale")
+        }
+        #expect(try await page.token("삭제") != save)
+        // A new element that looks the same is another one.
+        let deleted = try await page.token("삭제")
+        try await page.page("a.outerHTML = a.outerHTML")
+        #expect(try await page.read("return r.signals({token: '\(deleted)'})")["problem"] == "stale")
+    }
+
+    @Test func signalsNameTheFormAndItsDefaultButton() async throws {
+        let page = try await ScriptPage("""
+            <form method=post><input aria-label=Card autocomplete="billing cc-number"><input type=password aria-label=Pin>
+            <button type=button>Help</button><button>결제</button><button>Later</button></form><button>Alone</button>
+            """)
+        func signals(_ label: String) async throws -> JSONValue {
+            try await page.read("return r.signals({token: '\(try await page.token(label))'})")
+        }
+        let pay = try await signals("결제")
+        #expect(pay["isDefault"] == true && pay["submits"] == true)
+        #expect(pay["form"] == ["method": "post", "asksPassword": true, "asksPayment": true, "defaultLabel": "결제"])
+        #expect(try await signals("Later")["isDefault"] == false)
+        #expect(try await signals("Help")["submits"] == false)
+        #expect(try await signals("Card")["form"]?["defaultLabel"] == "결제")
+        #expect(try await signals("Alone")["form"] == .null)
+    }
+
+    @Test func thePointerAimsOnlyAtWhatItReaches() async throws {
+        let page = try await ScriptPage("""
+            <button style="position:absolute;left:10px;top:10px;width:100px;height:40px">Under</button>
+            <div id=cover style="position:absolute;left:0;top:0;width:200px;height:200px"></div>
+            <button style="position:absolute;top:3000px">Below</button>
+            """)
+        let under = try await page.token("Under"), below = try await page.token("Below")
+        #expect(try await page.read("return r.aim({token: '\(under)'}, false)")["problem"] == "covered")
+        #expect(try await page.read("return r.aim({token: '\(below)'}, false)")["problem"] == "offscreen")
+        try await page.page("cover.remove()")
+        let aim = try await page.read("return r.aim({token: '\(under)'}, false)")
+        #expect(aim["x"] == 60 && aim["y"] == 30 && aim["frame"] == "none" && aim["draggable"] == false)
+        // The last check looks at the same point again.
+        try await page.read("return r.arm('\(under)', 'click', null)")
+        #expect(try await page.read("return r.confirm('\(under)', 60, 30)") == [:])
+        #expect(try await page.read("return r.confirm('\(under)', 400, 300)")["problem"] == "covered")
+    }
+
+    @Test func eventsOfThePageItselfProveNothing() async throws {
+        let page = try await ScriptPage("<button id=b onclick=\"b.textContent='Done'\">Go</button>")
+        let go = try await page.token("Go")
+        try await page.read("return r.arm('\(go)', 'click', {present: true, text: 'Later', within: null})")
+        try await page.read("return r.confirm('\(go)', 5, 5)")
+        try await page.page("b.click()")
+        let report = try await page.read("return r.proof()")
+        #expect(report["by"] == .null && report["arrived"] == false)
+    }
+
+    @Test func anExpectedConditionProvesOnlyWhenItWasFalse() async throws {
+        let page = try await ScriptPage("<button>Go</button><p id=out>old</p>")
+        let go = try await page.token("Go")
+        for (text, by) in [("old", JSONValue.null), ("new", "expect")] {
+            try await page.page("out.textContent = 'old'")
+            try await page.read("return r.arm('\(go)', 'click', {present: true, text: '\(text)', within: null})")
+            try await page.read("return r.confirm('\(go)', 5, 5)")
+            try await page.page("out.textContent = 'old new'")
+            #expect(try await page.read("return r.proof()")["by"] == by)
+        }
+    }
+
+    @Test func aWaitEndsWithTheChange() async throws {
+        let page = try await ScriptPage("<p id=out>wait</p>")
+        try await page.read("globalThis.waiting = r.untilHolds('w', {present: true, text: 'ready', within: null}); return null")
+        try await page.page("out.textContent = 'ready'")
+        #expect(try await page.read("return globalThis.waiting") == "holds")
+        try await page.read("globalThis.waiting = r.untilHolds('w', {present: true, text: 'never', within: null}); r.cancel('w'); return null")
+        #expect(try await page.read("return globalThis.waiting") == .null)
+    }
+
+    @Test func textMustArriveExactly() async throws {
+        let page = try await ScriptPage("<input id=f value='ab' maxlength=20><div id=e contenteditable>hi</div>")
+        try await page.page("f.focus(); f.setSelectionRange(1, 1)")
+        #expect(try await page.read("return r.prepareText(null, '\("한글".decomposedStringWithCanonicalMapping)')") == [:])
+        #expect(try await page.read("return r.textArrived()") == false)
+        try await page.page("f.value = 'a한글b'")
+        #expect(try await page.read("return r.textArrived()") == true)
+        try await page.page("f.value = 'a한글b!'")
+        #expect(try await page.read("return r.textArrived()") == false)
+        try await page.page("f.readOnly = true")
+        #expect(try await page.read("return r.prepareText(null, 'x')")["problem"] == "notEditable")
+        try await page.page("e.focus(); getSelection().collapse(e.firstChild, 1)")
+        try await page.read("return r.prepareText(null, ' ')")
+        try await page.page("e.textContent = 'h\\u00a0i'")
+        #expect(try await page.read("return r.textArrived()") == true)
+        try await page.page("e.blur()")
+        #expect(try await page.read("return r.prepareText(null, 'x')")["problem"] == "unfocused")
+    }
+}

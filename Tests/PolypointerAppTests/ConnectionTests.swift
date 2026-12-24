@@ -62,8 +62,8 @@ import Testing
         await app.composition.start()
         #expect(app.composition.menu.connections == .refused(refusal))
         #expect(!FileManager.default.fileExists(atPath: app.socket))
-        let item = try #require(app.composition.menu.items().first { $0.title == "Agents cannot connect" })
-        #expect(item.subtitle?.contains(why) == true)
+        let status = app.overlay.menuItems[0]
+        #expect(status.title == "Agents cannot connect" && status.subtitle?.contains(why) == true)
         await app.stop()
     }
 }

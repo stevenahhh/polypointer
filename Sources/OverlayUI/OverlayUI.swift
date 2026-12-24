@@ -27,15 +27,18 @@ public final class SeatOverlay {
     private var board = SeatBoard()
     private let watch: EngineWatch
     private let announce: @MainActor (String) -> Void
+    private let appProblem: @MainActor () -> AppProblem?
     private var isShutDown = false
     private var observers: [(center: NotificationCenter, token: any NSObjectProtocol)] = []
 
     /// `control` is the app's `SeatHost`, and `limits` are the limits it was created with. Nothing
     /// here resumes except a click on the resume prompt that `HardwareInputPolicy` accepts.
-    /// `appItems` are menu items the app adds, for example "Quit".
+    /// `appProblem` says why no agent can connect or act, if the app knows a reason; call `refresh` after it
+    /// changed. `appItems` are menu items the app adds, for example "Quit".
     public convenience init(
         control: any SeatControl, directory: any SeatDirectory, limits: EngineLimits = EngineLimits(),
-        promptTimeout: Duration = .seconds(60), appItems: @escaping @MainActor () -> [NSMenuItem] = { [] }
+        promptTimeout: Duration = .seconds(60), appProblem: @escaping @MainActor () -> AppProblem? = { nil },
+        appItems: @escaping @MainActor () -> [NSMenuItem] = { [] }
     ) {
         let names = SeatNames(directory: directory, text: Localizer())
         let panel = PromptPanel(names: names)
@@ -54,7 +57,7 @@ public final class SeatOverlay {
                 policy: HardwareInputPolicy(), surface: panel
             ),
             promptPanel: panel, permissions: PermissionCenter(access: SystemPermissionAccess()),
-            appItems: appItems, announce: PromptPanel.postAnnouncement
+            appProblem: appProblem, appItems: appItems, announce: PromptPanel.postAnnouncement
         )
         panel.center = prompts
     }
@@ -62,9 +65,11 @@ public final class SeatOverlay {
     init(
         control: any SeatControl, clock: any EngineClock, names: SeatNames, deck: CursorDeck, ticker: any FrameTicker,
         registrar: any HotKeyRegistrar, prompts: PromptCenter, promptPanel: PromptPanel?, permissions: PermissionCenter,
-        appItems: @escaping @MainActor () -> [NSMenuItem], announce: @escaping @MainActor (String) -> Void = { _ in }
+        appProblem: @escaping @MainActor () -> AppProblem? = { nil }, appItems: @escaping @MainActor () -> [NSMenuItem],
+        announce: @escaping @MainActor (String) -> Void = { _ in }
     ) {
         self.announce = announce
+        self.appProblem = appProblem
         self.names = names
         self.deck = deck
         self.ticker = ticker
@@ -134,8 +139,12 @@ public final class SeatOverlay {
         menu.remove()
     }
 
-    /// Looks at the engine again. Call it after a window closed: the end of its stuck input has no event.
-    public func refresh() { watch.refresh() }
+    /// Draws what the app says by now and looks at the engine again. Call it also after a window closed: the end of
+    /// its stuck input has no event.
+    public func refresh() {
+        redraw()
+        watch.refresh()
+    }
 
     /// Registers the shortcut again, the wanted one if it is free by now. Call it when the person comes back, for
     /// example after sleep.
@@ -158,7 +167,7 @@ public final class SeatOverlay {
         board.unseenStop = engine.unseenStop(since: epoch)
         if control.noteStops(epoch: latestEpoch(from: epoch)) { prompts.cancelAll() }
         if let now = board.isStopped, let old = before.isStopped, now != old {
-            announce(names.text(now ? MenuModel.announcement(of: board.stopCause) : .resumeAnnounced))
+            announce(now ? MenuModel.announcement(of: board.stopCause, names.text) : names.text(.resumeAnnounced))
         }
         for seat in before.seats where board[seat.id] == nil { deck.close(seat.id) }
         placeCursors()
@@ -242,7 +251,7 @@ public final class SeatOverlay {
     private func updateMenu() {
         menu.show(MenuModel(
             board: board, waiting: prompts.waitingSeats, heldBack: prompts.heldBack, names: names, hotKey: hotKey.status,
-            missing: permissions.missing
+            isAsking: prompts.openRequests > 0, missing: permissions.missing, problem: appProblem()
         ))
     }
 

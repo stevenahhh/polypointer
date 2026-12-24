@@ -25,18 +25,19 @@ struct StopTests {
     }
 
     @Test(arguments: [
-        (.humanStop, "Stopped. No"), (.macSlept, "Stopped because the Mac"), (.screenLocked, "Stopped because the screen"),
-        (.otherUser, "Stopped because another user"), (.screenLockUnknown, "Stopped because Polypointer cannot tell"),
+        (.humanStop, "No agent acts"), (.macSlept, "The Mac went to sleep."), (.screenLocked, "The screen was locked."),
+        (.otherUser, "Another user took over."), (.screenLockUnknown, "Polypointer cannot tell"),
     ] as [(StopCause, String)])
     func theMenuSaysWhyTheAgentsAreStopped(_ cause: StopCause, _ start: String) async throws {
         try await within { await overlay.stopAll(for: cause).value }
         harness.showEngine()
-        #expect(harness.titles.first?.hasPrefix(start) == true)
+        #expect(harness.titles.first == "Stopped")
+        #expect(overlay.menuItems[0].subtitle?.hasPrefix(start) == true)
     }
 
     @Test(arguments: [
-        (.humanStop, "Agents stopped."), (.macSlept, "Stopped because the Mac went to sleep. No agent acts until you resume."),
-        (.screenLocked, "Stopped because the screen was locked. No agent acts until you resume."),
+        (.humanStop, "Agents stopped."), (.macSlept, "Agents stopped. The Mac went to sleep. Resume when you are ready."),
+        (.screenLocked, "Agents stopped. The screen was locked. Resume when you are ready."),
     ] as [(StopCause, String)])
     func everyStopAndResumeIsAnnouncedOnce(_ cause: StopCause, _ text: String) async throws {
         harness.showEngine()
@@ -86,7 +87,7 @@ struct StopTests {
         for look in [nil, before, harness.control.truth] {
             if let look { overlay.show(SeatBoard(snapshot: look)) }
             #expect(cursors == [.stopped, .stopped])
-            #expect(harness.titles.first?.hasPrefix("Stopped.") == true)
+            #expect(harness.titles.first == "Stopped")
             #expect(!harness.prompt.surface.isVisible)
             #expect(harness.spoken == ["Agents stopped."])
         }
@@ -104,7 +105,7 @@ struct StopTests {
         _ = harness.control.change(.stopped(epoch: 1))
         harness.prompt.click(.approve)
         #expect(try await within { await question.value } == .unanswered)
-        #expect(harness.titles.first?.hasPrefix("Stopped.") == true)
+        #expect(harness.titles.first == "Stopped")
     }
 
     /// The overlay knows the first stop, and the engine has told of neither.

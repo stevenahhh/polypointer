@@ -140,17 +140,18 @@ struct StopShortcutTests {
                 board: board, waiting: [], heldBack: [], names: SeatNames(directory: harness.directory, text: Localizer(preferences: ["en"])),
                 hotKey: .unavailable)
         }
-        #expect(model(nil).symbol == .noShortcut)
-        #expect(model(nil).status == "Agents can act, but the stop shortcut does not work")
-        #expect(model(.stopped(epoch: 1)).symbol == .stopped)
-        #expect(model(.resumed).symbol == .noShortcut)
+        let warning = "The stop shortcut does not work. Stop from this menu."
+        #expect(model(nil).status.symbol == .noShortcut)
+        #expect(model(nil).status.detail == warning)
+        #expect(model(.stopped(epoch: 1)).status.symbol == .stopped)
+        #expect(model(.resumed).status.symbol == .noShortcut)
 
         registrar.taken = Set(Self.candidates)
         overlay.follow()
         harness.showEngine()
-        #expect(harness.titles[0] == "Agents can act, but the stop shortcut does not work")
+        #expect(overlay.menuItems[0].subtitle == warning)
         registrar.taken = [Self.candidates[0]]
         overlay.renewStopShortcut()
-        #expect(harness.titles[0] == "Agents can act")
+        #expect(overlay.menuItems[0].subtitle == "No agent is connected.")
     }
 }

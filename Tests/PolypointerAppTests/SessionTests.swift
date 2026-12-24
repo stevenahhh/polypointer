@@ -8,9 +8,9 @@ import Testing
 @MainActor
 @Suite struct SessionTests {
     nonisolated static let causes: [(StopCause, String, String)] = [
-        (.macSlept, "mac_went_to_sleep", "Stopped because the Mac"), (.screenLocked, "screen_locked", "Stopped because the screen"),
-        (.otherUser, "other_user_active", "Stopped because another user"),
-        (.screenLockUnknown, "screen_lock_unknown", "Stopped because Polypointer cannot tell"),
+        (.macSlept, "mac_went_to_sleep", "The Mac went to sleep."), (.screenLocked, "screen_locked", "The screen was locked."),
+        (.otherUser, "other_user_active", "Another user took over."),
+        (.screenLockUnknown, "screen_lock_unknown", "Polypointer cannot tell whether the screen is locked."),
     ]
 
     private static func app(_ backend: any InputBackend) throws -> TestApp {
@@ -18,8 +18,8 @@ import Testing
     }
 
     /// The input is released when the handler returns, because the Mac sleeps then.
-    @Test(arguments: causes + [(.notResponding, "polypointer_not_responding", "Stopped because Polypointer did not respond")])
-    func theNewsStopsTheAgentsUntilThePersonResumes(_ cause: StopCause, _ reason: String, _ title: String) async throws {
+    @Test(arguments: causes + [(.notResponding, "polypointer_not_responding", "Polypointer did not respond.")])
+    func theNewsStopsTheAgentsUntilThePersonResumes(_ cause: StopCause, _ reason: String, _ why: String) async throws {
         let backend = HoldingBackend(), app = try Self.app(backend)
         try await app.start()
         let agent = try await app.agent(leasing: Desk.first)
@@ -30,7 +30,7 @@ import Testing
         if cause == .macSlept { #expect(backend.released == 1) }
         let stopped = try await receipt
         #expect(stopped.outcome == "stopped" && stopped.reason == reason)
-        try await eventually("the menu says why") { app.overlay.menuItems[0].title.hasPrefix(title) }
+        try await eventually("the menu says why") { app.overlay.menuItems[0].subtitle?.hasPrefix(why) == true }
 
         // Nothing is wrong any more, as after unlocking, and still nobody acts.
         #expect(try await agent.click().reason == reason)
@@ -45,21 +45,21 @@ import Testing
     }
 
     @Test(arguments: causes)
-    func anAppThatStartsMeanwhileStartsStopped(_ cause: StopCause, _ reason: String, _ title: String) async throws {
+    func anAppThatStartsMeanwhileStartsStopped(_ cause: StopCause, _ reason: String, _ why: String) async throws {
         let backend = FakeBackend(), app = try Self.app(backend)
         app.sessionStop.set(cause)
         app.beforeServer = { [host = app.host] in #expect(await host.snapshot().stopCause == cause) }
         try await app.start()
         let agent = try await app.agent(leasing: Desk.first)
         #expect(try await agent.click().reason == reason)
-        #expect(app.overlay.menuItems[0].title.hasPrefix(title))
+        #expect(app.overlay.menuItems[0].subtitle?.hasPrefix(why) == true)
         #expect(backend.performed.isEmpty)
         await app.stop()
     }
 
     /// No news came. A dark wake is a sleep that nobody reported.
     @Test(arguments: causes)
-    func anActionFindsOutByItself(_ cause: StopCause, _ reason: String, _ title: String) async throws {
+    func anActionFindsOutByItself(_ cause: StopCause, _ reason: String, _ why: String) async throws {
         let backend = FakeBackend(), app = try Self.app(backend)
         try await app.start()
         let agent = try await app.agent(leasing: Desk.first)
@@ -67,7 +67,7 @@ import Testing
         if cause == .macSlept { app.timeAsleep.set(.seconds(3600)) } else { app.sessionStop.set(cause) }
         #expect(try await agent.click().reason == reason)
         #expect(backend.performed.isEmpty)
-        try await eventually("the menu says why") { app.overlay.menuItems[0].title.hasPrefix(title) }
+        try await eventually("the menu says why") { app.overlay.menuItems[0].subtitle?.hasPrefix(why) == true }
         // Resuming does not help while it lasts, and the menu does not claim it.
         if cause != .macSlept {
             try await app.resume()

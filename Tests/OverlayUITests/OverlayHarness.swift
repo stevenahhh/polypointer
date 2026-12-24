@@ -43,7 +43,8 @@ final class OverlayHarness {
     }
 
     var titles: [String] { overlay.menuItems.map(\.title) }
-    var details: [String] { overlay.menuItems.compactMap(\.subtitle) }
+    /// Of the rows below the first one.
+    var details: [String] { overlay.menuItems.dropFirst().compactMap(\.subtitle) }
 
     func press(_ index: Int) {
         let item = overlay.menuItems[index]

@@ -1,8 +1,9 @@
 import AppKit
 import MCPHost
+import OverlayUI
 import SystemKit
 
-/// The app's own part of the menu: what does not work and why, and "Quit".
+/// The app's own part of the menu: why no agent can connect or act, the features, the browser and "Quit".
 @MainActor
 final class AppMenu {
     enum Connections: Equatable {
@@ -11,7 +12,8 @@ final class AppMenu {
         case failed(EndpointError)
     }
 
-    var connections = Connections.starting
+    var connections = Connections.starting { didSet { onChange?() } }
+    var onChange: (@MainActor () -> Void)?
     private let features: Features
     private let canAct: Bool
     private let browser: AgentBrowser?
@@ -31,12 +33,10 @@ final class AppMenu {
         self.quit = quit
     }
 
+    var problem: AppProblem? { text.problem(connections) ?? (canAct ? nil : text.cannotAct) }
+
     /// Made anew each time the menu opens.
     func items() -> [NSMenuItem] {
-        var items: [NSMenuItem] = []
-        if let problem = text.problem(connections) { items.append(warning(problem)) }
-        if !canAct { items.append(row(text.cannotAct)) }
-        items.append(browserItem())
         let list = NSMenuItem(title: text.features, action: nil, keyEquivalent: "")
         let submenu = NSMenu()
         submenu.autoenablesItems = false
@@ -44,7 +44,7 @@ final class AppMenu {
         list.submenu = submenu
         let quitItem = NSMenuItem(title: text.quit, action: #selector(quitPressed), keyEquivalent: "")
         quitItem.target = self
-        return items + [list, .separator(), quitItem]
+        return [browserItem(), list, .separator(), quitItem]
     }
 
     private func browserItem() -> NSMenuItem {
@@ -69,12 +69,6 @@ final class AppMenu {
         let item = NSMenuItem(title: line.title, action: nil, keyEquivalent: "")
         item.subtitle = line.detail
         item.isEnabled = false
-        return item
-    }
-
-    private func warning(_ line: AppText.Line) -> NSMenuItem {
-        let item = row(line)
-        item.image = NSImage(systemSymbolName: "exclamationmark.triangle.fill", accessibilityDescription: nil)
         return item
     }
 

@@ -1,5 +1,6 @@
 import Foundation
 import MCPHost
+import OverlayUI
 import SystemKit
 
 /// The app's own texts, in Korean or English.
@@ -18,9 +19,9 @@ struct AppText: Sendable {
 
     private func pick(_ english: String, _ korean: String) -> String { isKorean ? korean : english }
 
-    private func line(_ english: (String, String), _ korean: (String, String)) -> Line {
+    private func problem(_ english: (String, String), _ korean: (String, String)) -> AppProblem {
         let (title, detail) = isKorean ? korean : english
-        return Line(title: title, detail: detail)
+        return AppProblem(title: title, detail: detail)
     }
 
     var quit: String { pick("Quit Polypointer", "Polypointer 종료") }
@@ -35,31 +36,31 @@ struct AppText: Sendable {
 
     var features: String { pick("Optional features", "선택 기능") }
 
-    var cannotAct: Line {
-        line(
+    var cannotAct: AppProblem {
+        problem(
             ("Agents can only look", "This version cannot click or type in any window."),
             ("에이전트는 보기만 가능", "이 버전에는 클릭이나 입력 기능이 없습니다.")
         )
     }
 
     @MainActor
-    func problem(_ connections: AppMenu.Connections) -> Line? {
+    func problem(_ connections: AppMenu.Connections) -> AppProblem? {
         switch connections {
         case .starting, .open: nil
         case .refused(.notHardened):
-            line(
-                ("Agents cannot connect", "Other programs could use the permissions of this copy of Polypointer."),
-                ("에이전트 연결 불가", "다른 프로그램이 이 Polypointer의 권한을 사용할 수 있습니다.")
+            problem(
+                ("Agents cannot connect", "Other programs could use the permissions of this copy. Install Polypointer again."),
+                ("에이전트 연결 불가", "다른 프로그램이 이 Polypointer의 권한을 사용할 수 있습니다. 다시 설치하세요.")
             )
         case .refused(.notSigned):
-            line(
-                ("Agents cannot connect", "This copy of Polypointer has no developer signature."),
-                ("에이전트 연결 불가", "이 Polypointer에는 개발자 서명이 없습니다.")
+            problem(
+                ("Agents cannot connect", "This copy has no developer signature. Install a signed one."),
+                ("에이전트 연결 불가", "이 Polypointer에는 개발자 서명이 없습니다. 서명된 버전을 설치하세요.")
             )
         case .failed:
-            line(
-                ("Agents cannot connect", "The connection for agents could not be opened."),
-                ("에이전트 연결 불가", "에이전트용 연결을 열지 못했습니다.")
+            problem(
+                ("Agents cannot connect", "The connection for agents could not be opened. Quit Polypointer and open it again."),
+                ("에이전트 연결 불가", "에이전트용 연결을 열지 못했습니다. Polypointer를 종료했다가 다시 여세요.")
             )
         }
     }

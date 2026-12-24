@@ -1,8 +1,32 @@
 import SeatCore
 
+/// Why no agent can connect or act, for reasons that only the app knows.
+public struct AppProblem: Equatable, Sendable {
+    public let title: String
+    /// Ends with what the person can do about it.
+    public let detail: String
+
+    public init(title: String, detail: String) {
+        self.title = title
+        self.detail = detail
+    }
+}
+
 /// The menu's content, independent of AppKit.
 struct MenuModel: Equatable {
-    enum Symbol: Equatable { case unknown, running, noShortcut, stopped, stuck }
+    enum Symbol: Equatable { case unknown, running, noShortcut, waiting, stopped, problem }
+
+    /// The first row, and what the icon says. Only words of ours, and always both lines, because a row that grew
+    /// would move the ones below it under the pointer.
+    struct Status: Equatable {
+        let symbol: Symbol
+        let title: String
+        let detail: String
+
+        init(_ symbol: Symbol, _ title: String, _ detail: String) {
+            (self.symbol, self.title, self.detail) = (symbol, title, detail)
+        }
+    }
 
     struct Row: Equatable {
         let title: String
@@ -29,8 +53,7 @@ struct MenuModel: Equatable {
         let isChosen: Bool
     }
 
-    let symbol: Symbol
-    let status: String
+    let status: Status
     let canResume: Bool
     let stopShortcut: KeyCombination?
     /// Something about the stop shortcut the human must know.
@@ -43,7 +66,7 @@ struct MenuModel: Equatable {
     @MainActor
     init(
         board: SeatBoard, waiting: Set<SeatID>, heldBack: [ConnectionPace.Held], names: SeatNames, hotKey: StopHotKey.Status,
-        missing: [Permission] = []
+        isAsking: Bool = false, missing: [Permission] = [], problem: AppProblem? = nil
     ) {
         let text = names.text
         let stuck: [Warning] = (board.snapshot?.stuckInput ?? [:]).keys.sorted { ($0.pid, $0.windowID) < ($1.pid, $1.windowID) }.compactMap { window in
@@ -70,14 +93,24 @@ struct MenuModel: Equatable {
             )
         }
         hasMoreHeld = heldBack.count > Self.maxHeldRows
-        let state: (Message, Symbol) = switch board.isStopped {
-        case nil: (.statusUnknown, .unknown)
-        case true?: (Self.reason(board.stopCause), .stopped)
-        case false? where hotKey == .unavailable: (.statusRunningNoShortcut, .noShortcut)
-        case false?: (.statusRunning, .running)
+        // The first that holds. One further down can hold too, but would hide what the person has to know.
+        status = if !stuck.isEmpty {
+            Status(.problem, text(.statusStuck), text(.statusStuckDetail))
+        } else if let problem {
+            Status(.problem, problem.title, problem.detail)
+        } else if missing.contains(.accessibility) {
+            Status(.problem, text(.statusCannotAct), text(.statusCannotActDetail))
+        } else if board.isStopped == true {
+            Status(.stopped, text(.statusStopped), text(Self.reason(board.stopCause)))
+        } else if isAsking {
+            Status(.waiting, text(.statusWaiting), text(.statusWaitingDetail))
+        } else if board.isStopped == nil {
+            Status(.unknown, text(.statusUnknown), text(.statusUnknownDetail))
+        } else if hotKey == .unavailable {
+            Status(.noShortcut, text(.statusRunning), text(.statusNoShortcut))
+        } else {
+            Status(.running, text(.statusRunning), Self.connected(board.seats.count, text))
         }
-        status = text(state.0)
-        symbol = stuck.isEmpty ? state.1 : .stuck
         // An engine that has not told of the stop yet could not resume either.
         canResume = board.snapshot?.isStopped == true
         switch hotKey {
@@ -93,10 +126,10 @@ struct MenuModel: Equatable {
 }
 
 extension MenuModel {
-    /// Short after a stop by the person, who knows why.
-    static func announcement(of cause: StopCause?) -> Message {
+    /// Without a reason after a stop by the person, who knows it.
+    static func announcement(of cause: StopCause?, _ text: Localizer) -> String {
         let reason = reason(cause)
-        return reason == .statusStopped ? .stopAnnounced : reason
+        return text(.stopAnnounced) + (reason == .statusStoppedByPerson ? "" : " " + text(reason))
     }
 
     private static func reason(_ cause: StopCause?) -> Message {
@@ -106,7 +139,15 @@ extension MenuModel {
         case .otherUser: .statusStoppedOtherUser
         case .screenLockUnknown: .statusStoppedLockUnknown
         case .notResponding: .statusStoppedNotResponding
-        default: .statusStopped
+        default: .statusStoppedByPerson
+        }
+    }
+
+    private static func connected(_ count: Int, _ text: Localizer) -> String {
+        switch count {
+        case 0: text(.statusConnectedNone)
+        case 1: text(.statusConnectedOne)
+        default: text(.statusConnectedMore, String(count))
         }
     }
 }

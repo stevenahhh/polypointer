@@ -10,7 +10,7 @@ struct MenuTests {
     private let seat = Fixture.seat(0)
 
     @Test func theMenuSaysWhenTheStateIsUnknown() {
-        #expect(harness.titles.first == "Checking whether agents can act\u{2026}")
+        #expect(harness.titles.first == "Checking whether agents can act")
         #expect(overlay.menuItems[1].isEnabled)
         #expect(!overlay.menuItems[2].isEnabled)
     }
@@ -152,15 +152,57 @@ struct MenuTests {
 
     @Test func stopAndResumeNeverChangePlace() {
         let fixed = Array(overlay.menuItems.prefix(3))
-        #expect(fixed.map(\.isEnabled) == [false, true, false])
+        #expect(fixed.map(\.isEnabled) == [true, true, false])
         harness.apply(.opened(seat))
         harness.apply(.inputStuck(Fixture.window, unreleased: [.cdp]))
         harness.apply(.stopped(epoch: 1))
         #expect(Array(overlay.menuItems.prefix(3)) == fixed)
-        #expect(fixed.map(\.isEnabled) == [false, true, true])
-        #expect(fixed[0].title == "Stopped. No agent acts until you resume.")
+        #expect(fixed.map(\.isEnabled) == [true, true, true])
         harness.apply(.resumed)
-        #expect(fixed.map(\.isEnabled) == [false, true, false])
+        #expect(fixed.map(\.isEnabled) == [true, true, false])
+    }
+
+    /// Everything holds at first, then one after the other is over.
+    @Test func theFirstRowSaysWhatThePersonHasToKnowMost() {
+        let names = SeatNames(directory: harness.directory, text: Localizer(preferences: ["en"]))
+        let problem = AppProblem(title: "Agents cannot connect", detail: "Install a signed copy.")
+        let states: [(Bool, AppProblem?, Permission, Bool, Bool, StopHotKey.Status, MenuModel.Symbol, String)] = [
+            (true, problem, .accessibility, true, true, .unavailable, .problem, "A button or key may be stuck"),
+            (false, problem, .accessibility, true, true, .unavailable, .problem, "Agents cannot connect"),
+            (false, nil, .accessibility, true, true, .unavailable, .problem, "Agents cannot act"),
+            // Agents can act without pictures.
+            (false, nil, .screenRecording, true, true, .unavailable, .stopped, "Stopped"),
+            (false, nil, .screenRecording, false, true, .unavailable, .waiting, "Waiting for your answer"),
+            (false, nil, .screenRecording, false, false, .unavailable, .noShortcut, "Agents can act"),
+            (false, nil, .screenRecording, false, false, .off, .running, "Agents can act"),
+        ]
+        for (isStuck, problem, missing, isStopped, isAsking, hotKey, symbol, title) in states {
+            var truth = EngineTruth()
+            if isStuck { _ = truth.apply(.inputStuck(Fixture.window, unreleased: [.cdp])) }
+            if isStopped { _ = truth.apply(.stopped(epoch: 1)) }
+            let status = MenuModel(
+                board: SeatBoard(snapshot: truth.snapshot), waiting: [], heldBack: [], names: names, hotKey: hotKey, isAsking: isAsking,
+                missing: [missing], problem: problem
+            ).status
+            #expect(status.symbol == symbol && status.title == title)
+            #expect(!status.detail.isEmpty)
+        }
+    }
+
+    @Test func theFirstRowSaysThatAQuestionWaitsAndHowManyAgentsThereAre() async throws {
+        func status() -> [String?] { [overlay.menuItems[0].title, overlay.menuItems[0].subtitle] }
+        harness.showEngine()
+        #expect(status() == ["Agents can act", "No agent is connected."])
+        harness.apply(.opened(seat))
+        #expect(status() == ["Agents can act", "1 agent is connected."])
+        harness.apply(.opened(Fixture.seat(1)))
+        #expect(status() == ["Agents can act", "2 agents are connected."])
+        let question = try await harness.prompt.ask()
+        #expect(status() == ["Waiting for your answer", "Answer in the prompt on the screen."])
+        harness.prompt.settle()
+        harness.prompt.click(.deny)
+        #expect(status().first == "Agents can act")
+        _ = try await within { await question.value }
     }
 
     /// Right below the fixed items, and not dimmed.

@@ -45,7 +45,6 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         super.init()
         menu.autoenablesItems = false
         menu.delegate = self
-        statusItem.isEnabled = false
         configure(stopItem, title: text(.menuStopAll), action: #selector(stopPressed))
         // These keys are the same on every layout.
         stopItem.allowsAutomaticKeyEquivalentLocalization = false
@@ -73,7 +72,8 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         stopItem.keyEquivalent = model.stopShortcut?.menuKey ?? ""
         stopItem.keyEquivalentModifierMask = model.stopShortcut?.menuModifiers ?? []
         resumeItem.isEnabled = model.canResume
-        statusItem.title = model.status
+        statusItem.title = model.status.title
+        statusItem.subtitle = model.status.detail
         let old = shown
         shown = model
         if old?.warnings != model.warnings || old?.seats != model.seats || old?.notice != model.notice || old?.held != model.held
@@ -145,14 +145,15 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     /// Any button will do, so the icon can be seen without being in the menu bar.
     func drawIcon(on button: NSButton) {
         guard let shown else { return }
-        let name = switch shown.symbol {
-        case .unknown: "questionmark.circle"
+        let name = switch shown.status.symbol {
+        case .unknown: "cursorarrow"
         case .running: "cursorarrow.motionlines"
         case .noShortcut: "exclamationmark.circle"
-        case .stopped: "stop.circle.fill"
-        case .stuck: "exclamationmark.triangle.fill"
+        case .waiting: "hand.raised.fill"
+        case .stopped: "cursorarrow.slash"
+        case .problem: "exclamationmark.triangle.fill"
         }
-        let label = ([shown.status] + shown.warnings.map(\.title)).joined(separator: " ")
+        let label = "\(shown.status.title): \(shown.status.detail)"
         button.image = NSImage(systemSymbolName: name, accessibilityDescription: label)
         button.toolTip = label
     }

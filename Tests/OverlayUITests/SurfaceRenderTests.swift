@@ -97,31 +97,42 @@ struct SurfaceRenderTests {
         let bar = NSStackView(views: [button, try symbol("wifi"), try symbol("battery.100percent"), clock])
         bar.addArrangedSubview(try view(button.image?.withSymbolConfiguration(.init(pointSize: 40, weight: .regular))))
         bar.edgeInsets = NSEdgeInsets(top: 0, left: 12, bottom: 0, right: 12)
-        bar.setFrameSize(CGSize(width: bar.fittingSize.width, height: 56))
+        bar.heightAnchor.constraint(equalToConstant: 56).isActive = true
+        bar.setFrameSize(bar.fittingSize)
         return bar
     }
 
-    @Test func theMenuBarIconInEveryState() throws {
-        let states: [(caption: String, name: String, events: [CursorEvent]?)] = [
-            ("The state is not known yet", "unknown", nil), ("Agents can act", "running", []),
-            ("Stopped", "stopped", [.stopped(epoch: 1)]),
-            ("Input may be stuck", "stuck", [.inputStuck(Fixture.window, unreleased: [.cdp])]),
+    @Test func theMenuBarIconInEveryState() async throws {
+        let states: [(caption: String, name: String, enter: @MainActor (OverlayHarness) async throws -> Void)] = [
+            ("The state is not known yet", "unknown", { _ in }),
+            ("Agents can act", "running", { $0.showEngine() }),
+            ("Agents can act, no stop shortcut", "no-shortcut", { harness in
+                harness.registrar.taken = Set(KeyCombination.stopCandidates)
+                harness.overlay.follow()
+                harness.showEngine()
+            }),
+            ("Waiting for an answer", "waiting", { harness in
+                harness.showEngine()
+                _ = try await harness.prompt.ask()
+            }),
+            ("Stopped", "stopped", { $0.apply(.stopped(epoch: 1)) }),
+            ("Agents cannot act, or input may be stuck", "problem", { $0.apply(.inputStuck(Fixture.window, unreleased: [.cdp])) }),
         ]
         let looks: [(caption: String, appearance: NSAppearance.Name)] = [
             ("Light", .aqua), ("Dark", .darkAqua),
         ]
-        try Picture.sheet("icon", columns: looks.map(\.caption), rows: states.map { state in
+        var rows: [Picture.Row] = []
+        for state in states {
             let harness = OverlayHarness()
-            if let events = state.events {
-                harness.showEngine()
-                events.forEach(harness.apply)
-            }
-            return (state.caption, try looks.map { look in
+            try await state.enter(harness)
+            rows.append((state.caption, try looks.map { look in
                 let bar = try menuBar(harness.overlay.menu)
                 try check(bar, "icon-\(state.name)", look.appearance)
                 return bar
-            })
-        })
+            }))
+            harness.overlay.shutDown()
+        }
+        try Picture.sheet("icon", columns: looks.map(\.caption), rows: rows)
     }
 }
 

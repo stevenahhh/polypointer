@@ -2,10 +2,21 @@ import Foundation
 
 /// Every user-facing text. The raw value is the key in both `Localizable.strings` files.
 enum Message: String, CaseIterable, Sendable {
+    case statusStuck = "status.stuck"
+    case statusStuckDetail = "status.stuck.detail"
+    case statusCannotAct = "status.cannotAct"
+    case statusCannotActDetail = "status.cannotAct.detail"
     case statusUnknown = "status.unknown"
+    case statusUnknownDetail = "status.unknown.detail"
     case statusRunning = "status.running"
-    case statusRunningNoShortcut = "status.running.noShortcut"
+    case statusConnectedNone = "status.connected.none"
+    case statusConnectedOne = "status.connected.one"
+    case statusConnectedMore = "status.connected.more"
+    case statusNoShortcut = "status.noShortcut"
+    case statusWaiting = "status.waiting"
+    case statusWaitingDetail = "status.waiting.detail"
     case statusStopped = "status.stopped"
+    case statusStoppedByPerson = "status.stopped.byPerson"
     case statusStoppedSleep = "status.stopped.sleep"
     case statusStoppedLocked = "status.stopped.locked"
     case statusStoppedOtherUser = "status.stopped.otherUser"

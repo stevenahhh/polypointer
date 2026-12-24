@@ -92,13 +92,13 @@ struct MenuRenderTests {
         )
         let model = MenuModel(
             board: SeatBoard(snapshot: state.snapshot), waiting: state.waiting, heldBack: state.held, names: names, hotKey: state.hotKey,
-            missing: state.missing
+            isAsking: !state.waiting.isEmpty, missing: state.missing, problem: app.problem
         )
         menu.show(model)
         let button = NSButton()
         menu.drawIcon(on: button)
         // The menu's items belong to it, and only the test holds it.
-        return (menu.menu, "\(model.symbol), tooltip: \(button.toolTip ?? "none")")
+        return (menu.menu, "\(model.status.symbol), tooltip: \(button.toolTip ?? "none")")
     }
 
     private func tree(_ menu: NSMenu, _ indent: String = "", known: inout [String]) -> [String] {

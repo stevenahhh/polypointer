@@ -72,8 +72,10 @@ extension AccessibilityDriver {
             let defaultButton = try defaultButton(around: found)
             return TargetSignals(
                 role: content.role, label: content.label, visibleText: try visibleText(of: found, content),
-                surroundings: surroundings, isInListItem: outline.isInItem(index),
-                isInDialogOrBar: isInWebContent != false ? nil : Self.isInDialogOrBar(path) { outline.index(of: found.path[$0]).flatMap(outline.isInItem) == false },
+                surroundings: surroundings, isInListItem: outline.isInItem(index, isOutsideOfWeb: isInWebContent == false),
+                isInDialogOrBar: isInWebContent != false ? nil : Self.isInDialogOrBar(path) { level in
+                    outline.index(of: found.path[level]).flatMap { outline.isInItem($0, isOutsideOfWeb: true) } == false
+                },
                 isInWebContent: isInWebContent, isSecure: content.isSecure,
                 takesInsertedText: isInWebContent == false && takesInsertedText(found, content),
                 isDefaultButton: defaultButton == found.element,

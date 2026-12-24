@@ -338,6 +338,23 @@ import Testing
         #expect(try await harness.signals(harness.ref("Save")).isInListItem == expected)
     }
 
+    /// Two groups beside a splitter or in a toolbar are parts of the window. A page can claim both roles, and
+    /// a group beside one with the same button can be an item everywhere.
+    @Test(arguments: ["AXSplitter", "AXToolbar"], [(false, "Edit", false), (true, "Edit", nil), (false, "Save", true)] as [(Bool, String, Bool?)])
+    func groupsBesideASplitterOrInAToolbarAreNoItems(part: String, place: (isWeb: Bool, other: String, expected: Bool?)) async throws {
+        app.add(8, place.isWeb ? "AXWebArea" : "AXGroup")
+        app.add(9, part == "AXToolbar" ? "AXToolbar" : "AXGroup", to: 8)
+        if part == "AXSplitter" { app.add(40, "AXSplitter", to: 9) }
+        for (id, name) in [(Int32(10), "Save"), (20, place.other)] {
+            app.add(id, "AXGroup", to: 9)
+            app.addButton(id + 1, name, to: id)
+            app.add(id + 2, "AXStaticText", value: .text("Part \(id)"), to: id)
+        }
+        _ = try await harness.observe()
+        let ref = try #require(harness.driver.references.reference(to: FakeApp.element(11), in: FakeApp.leased))
+        #expect(try await harness.signals(ref).isInListItem == place.expected)
+    }
+
     /// Lists and tables side by side can be items, and whether scroll areas are is not known.
     @Test(arguments: [("AXList", true), ("AXTable", true), ("AXScrollArea", nil), ("AXTabGroup", nil), ("AXWebArea", nil)] as [(String, Bool?)])
     func aContainerBesideAnotherWithTheSameButton(role: String, expected: Bool?) async throws {

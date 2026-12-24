@@ -267,15 +267,20 @@ final class TreeOutline {
     }
 
     /// Whether the target is, or belongs to, an item of a list. Nil when that cannot be told: not all around
-    /// it was read, or something around it has a sibling of its role. Only the parts of a split view are known to be panes.
-    func isInItem(_ target: Int) -> Bool? {
+    /// it was read, or something around it has a sibling of its role and is not known to be a pane. Known are
+    /// the parts of a split view and, outside of web content, where no page can claim a role, what is beside
+    /// a splitter or in a toolbar.
+    func isInItem(_ target: Int, isOutsideOfWeb: Bool) -> Bool? {
         let scope = scope(of: target), path = scope.path
         if scope.whole != nil { return true }
+        let toolbar = isOutsideOfWeb ? path.firstIndex { nodes[$0].content.role == "AXToolbar" } : nil
         let isKnown = path.dropLast().allSatisfy { nodes[$0].isWhole } && path.indices.dropFirst().allSatisfy { level in
             let index = path[level]
             if level == path.count - 1, isControl(target) { return true }
-            let isPart = nodes[path[level - 1]].content.role == "AXSplitGroup" && !isBesideLike(target, path[level...])
-            return isPart || !isRow(index) && alike(index).isEmpty
+            guard !isRow(index), !isBesideLike(target, path[level...]) else { return false }
+            let isBesideSplitter = isOutsideOfWeb && siblings(of: index).contains { nodes[$0].content.role == "AXSplitter" }
+            return alike(index).isEmpty || nodes[path[level - 1]].content.role == "AXSplitGroup" || isBesideSplitter
+                || toolbar.map { $0 < level } ?? false
         }
         return isKnown ? false : nil
     }

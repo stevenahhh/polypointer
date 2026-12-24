@@ -89,6 +89,29 @@ final class ScriptedDirectory: SeatDirectory {
 }
 
 /// The action behind one prompt.
+/// The item "Optional features" as the app has it, with a submenu that says whether it is open.
+@MainActor
+final class OpenSubmenu: NSObject, NSMenuDelegate {
+    let item = NSMenuItem(title: "Optional features", action: nil, keyEquivalent: "")
+    private(set) var isOpen = false
+
+    override init() {
+        super.init()
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        for title in ["Test 1", "Test 2"] {
+            let row = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+            row.isEnabled = false
+            menu.addItem(row)
+        }
+        menu.delegate = self
+        item.submenu = menu
+    }
+
+    func menuWillOpen(_ menu: NSMenu) { isOpen = true }
+    func menuDidClose(_ menu: NSMenu) { isOpen = false }
+}
+
 struct MenuItemPlace {
     let title: String
     let frame: CGRect
@@ -140,13 +163,17 @@ final class OverlayStage {
     private(set) var stopItemUses = 0
     private var observers: [any NSObjectProtocol] = []
 
-    init(pid: pid_t, promptTimeout: Duration = .seconds(60), onMenuOpened: @escaping @MainActor () -> Void = {}) throws {
+    /// Only for the cases: the app adds such an item to the menu, the overlay has none.
+    let submenu: OpenSubmenu?
+
+    init(pid: pid_t, promptTimeout: Duration = .seconds(60), hasSubmenu: Bool = false, onMenuOpened: @escaping @MainActor () -> Void = {}) throws {
         let limits = EngineLimits(confirmationTimeout: promptTimeout, releaseTimeout: .seconds(1))
+        submenu = hasSubmenu ? OpenSubmenu() : nil
         host = try Self.makeHost(backend, ScriptedRisk(), gate, limits)
         windows = (1...4).map { SeatCore.WindowRef(pid: pid, windowID: UInt32($0)) }
         overlay = SeatOverlay(
             control: host, directory: directory, limits: limits, promptTimeout: promptTimeout,
-            appItems: { [ownItem] in [ownItem] }
+            appItems: { [ownItem, submenu] in [ownItem] + (submenu.map { [$0.item] } ?? []) }
         )
         gate.prompt.withLock { [prompts = overlay.prompts] in $0 = prompts }
         for (name, opened) in [(NSMenu.didBeginTrackingNotification, true), (NSMenu.didEndTrackingNotification, false)] {
@@ -318,7 +345,7 @@ final class OverlayStage {
     /// With the shortcut, which the menu draws at the end of the line.
     var stopTitle: String { stopItem.map(Self.line) ?? "" }
 
-    private var stopItem: NSMenuItem? { menu.flatMap { $0.items.count > 1 ? $0.items[1] : nil } }
+    var stopItem: NSMenuItem? { menu.flatMap { $0.items.count > 1 ? $0.items[1] : nil } }
 
     /// Calls back right before the action of any menu item.
     static func observeUses(_ onUse: @escaping @MainActor (ObjectIdentifier) -> Void) -> any NSObjectProtocol {
@@ -350,10 +377,10 @@ final class OverlayStage {
         return await Self.wait(1) { self.menuIsOpen }
     }
 
-    /// Where the open menu shows its item for the stop, global with the origin at the top left, as macOS tells
+    /// Where the open menu shows the item with this title, global with the origin at the top left, as macOS tells
     /// assistive software. Nil when that is not certain. Must be called on the main thread, like every such question
     /// to the own process.
-    func stopItemFrame() -> CGRect? {
+    func frame(ofItem title: String) -> CGRect? {
         let app = AXUIElementCreateApplication(getpid())
         func read(_ name: String, of element: AXUIElement) -> CFTypeRef? {
             var value: CFTypeRef?
@@ -374,7 +401,7 @@ final class OverlayStage {
             level = level.flatMap { read(kAXChildrenAttribute, of: $0) as? [AXUIElement] ?? [] }
         }
         // Accessibility gives the title without the shortcut.
-        guard let title = stopItem?.title, let frame = MenuItemPlace.only(title, in: items) else { return nil }
+        guard let frame = MenuItemPlace.only(title, in: items) else { return nil }
         // The same question from the other side: what is at that point?
         var found: AXUIElement?
         guard AXUIElementCopyElementAtPosition(app, Float(frame.midX), Float(frame.midY), &found) == .success, let found,

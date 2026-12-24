@@ -50,9 +50,15 @@ enum OverlayCheck {
             let outcome = OverlayCases.menuMiss(arrivedElsewhere: false, cameLate: $0)
             return outcome.failed.isEmpty && !outcome.notMeasured.isEmpty
         })
-        check("10a: three trials of every new situation, and the own menu last", StopSituation.allCases.last == .ownMenu
-            && [StopSituation.otherMenu, .twice, .draggedPrompt, .ownMenu].allSatisfy { $0.trials == 3 } && OverlayCase.shortcut.trials == 28
+        check("10a: three trials of every new situation, and the own menus last", Array(StopSituation.allCases.suffix(2)) == [.ownMenu, .ownSubmenu]
+            && StopSituation.allCases.filter(\.isOwnMenu) == [.ownMenu, .ownSubmenu]
+            && [StopSituation.otherMenu, .twice, .draggedPrompt, .ownMenu, .ownSubmenu].allSatisfy { $0.trials == 3 } && OverlayCase.shortcut.trials == 34
             && OverlayCase.parse("5,10a,10c") != nil)
+        let submenu = OpenSubmenu(), wasOpen = submenu.isOpen
+        submenu.item.submenu?.delegate?.menuWillOpen?(NSMenu())
+        let isOpen = submenu.isOpen
+        submenu.item.submenu?.delegate?.menuDidClose?(NSMenu())
+        check("10a: the submenu says whether it is open", !wasOpen && isOpen && !submenu.isOpen)
         check("10a: the two ways of a stop have two names", OverlayCases.stopWay(usedItem: true) != OverlayCases.stopWay(usedItem: false))
         check("10a: both presses must be heard, about 50 ms apart", OverlayCases.twoPresses(heard: 2, gap: 52) == nil
             && OverlayCases.twoPresses(heard: 1, gap: 52) != nil && OverlayCases.twoPresses(heard: 2, gap: 200) != nil)

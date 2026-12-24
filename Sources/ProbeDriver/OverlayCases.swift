@@ -38,20 +38,21 @@ enum OverlayCase: String, CaseIterable {
     }
 }
 
-/// Where the stop shortcut is pressed in case 10a. The own menu comes last, so that it is known by then whether the
+/// Where the stop shortcut is pressed in case 10a. The own menu and its submenu come last, so that it is known by then whether the
 /// shortcut arrives by a way at all.
 enum StopSituation: String, CaseIterable {
     case otherApp = "other app", prompt, otherMenu = "menu of another app", twice = "two presses", draggedPrompt = "prompt dragged"
-    case ownMenu = "menu"
+    case ownMenu = "menu", ownSubmenu = "submenu"
 
     var trials: Int {
         switch self {
         case .otherApp, .prompt: 1
-        case .otherMenu, .twice, .draggedPrompt, .ownMenu: 3
+        case .otherMenu, .twice, .draggedPrompt, .ownMenu, .ownSubmenu: 3
         }
     }
 
     var needsPrompt: Bool { self == .prompt || self == .draggedPrompt }
+    var isOwnMenu: Bool { self == .ownMenu || self == .ownSubmenu }
 }
 
 /// What a trial showed. A bound that was missed makes it a failure. Something that could not be
@@ -478,6 +479,7 @@ final class OverlayCases {
             guard let index, let tap = way.tap else { return Outcome(notMeasured: ["stopped": "no shortcut"]) }
             let before = await stage.stopCount(), uses = stage.stopItemUses
             var wasOpen = false
+            if situation.isOwnMenu, !isOpen(situation) { return Outcome(notMeasured: ["stopped": "the menu had closed before the press"]) }
             if situation == .draggedPrompt, await !dragPrompt() { return Outcome(notMeasured: ["stopped": "the prompt did not move with the pointer"]) }
             let began = ProcessInfo.processInfo.systemUptime
             guard pressShortcut(index, tap) else { return Outcome(notMeasured: ["stopped": "ProbeTarget was not in front"]) }
@@ -489,11 +491,11 @@ final class OverlayCases {
             }
             guard await OverlayStage.wait(1, until: {
                 guard await self.stage.stopCount() > before else { return false }
-                wasOpen = self.stage.menuIsOpen
+                wasOpen = self.isOpen(situation)
                 return true
             }) else {
-                guard situation == .ownMenu else { return Outcome(notMeasured: ["stopped": Self.lostShortcut(cameLate: nil)]) }
-                let stayedOpen = stage.menuIsOpen
+                guard situation.isOwnMenu else { return Outcome(notMeasured: ["stopped": Self.lostShortcut(cameLate: nil)]) }
+                let stayedOpen = isOpen(situation)
                 _ = await stage.closeMenu()
                 let cameLate = await OverlayStage.wait(1) { await self.stage.stopCount() > before }
                 var outcome = Self.menuMiss(arrivedElsewhere: arrivedElsewhere, cameLate: cameLate)
@@ -501,7 +503,7 @@ final class OverlayCases {
                 if cameLate { outcome.detail["by"] = Self.stopWay(usedItem: stage.stopItemUses != uses) }
                 return outcome
             }
-            if situation != .ownMenu { arrivedElsewhere = true }
+            if !situation.isOwnMenu { arrivedElsewhere = true }
             let latency = (ProcessInfo.processInfo.systemUptime - began) * 1000
             let promptGone = await OverlayStage.wait(1) { self.stage.promptPanel == nil }
             // Time for anything that would resume by itself, and for a second press.
@@ -510,7 +512,7 @@ final class OverlayCases {
             var outcome = Outcome(metrics: ["stopped": 1, "promptLeft": 0, "stopMs": latency])
             if !promptGone { outcome.failed["promptLeft"] = 1 }
             if !isStopped { outcome.failed["stopped"] = 0 }
-            if situation == .ownMenu {
+            if situation.isOwnMenu {
                 // The item closes the menu when it is used, so both moments are logged.
                 outcome.detail = ["menuOpenAtStop": wasOpen, "by": Self.stopWay(usedItem: stage.stopItemUses != uses)]
                 outcome.detail["menuClosedMs"] = stage.menuClosedAt.map { ($0 - began) * 1000 }
@@ -530,6 +532,7 @@ final class OverlayCases {
         await dropQuestion()
         switch situation {
         case .ownMenu: return await stage.openMenu()
+        case .ownSubmenu: return await openSubmenu()
         case .otherMenu:
             let mark = session.mark
             guard await session.request(["cmd": "attach", "win": "A", "what": "menu"])?.bool("ok") == true else { return false }
@@ -538,9 +541,39 @@ final class OverlayCases {
         }
     }
 
+    private func isOpen(_ situation: StopSituation) -> Bool {
+        stage.menuIsOpen && (situation != .ownSubmenu || stage.submenu?.isOpen == true)
+    }
+
+    /// Opens the own menu and clicks the item with the submenu.
+    private func openSubmenu() async -> Bool {
+        guard let submenu = stage.submenu, await stage.openMenu() else { return false }
+        let (frame, window) = await onScreen(submenu.item.title)
+        guard let frame, let window else { return false }
+        let point = CGPoint(x: frame.midX, y: frame.midY)
+        guard poster.half(isDown: true, at: point, on: window, .tagged, .hid) else { return false }
+        await OverlayStage.delivered()
+        _ = poster.half(isDown: false, at: point, on: window, .tagged, .hid)
+        return await OverlayStage.wait(1) { submenu.isOpen && self.stage.menuIsOpen }
+    }
+
+    /// Where an item of the open menu is, and the window it is in. The menu is announced and has its items before its
+    /// window, which ProbeDriver owns, is on the screen.
+    private func onScreen(_ title: String) async -> (frame: CGRect?, window: Int?) {
+        var frame: CGRect?, window: Int?
+        _ = await OverlayStage.wait(1) {
+            frame = self.stage.frame(ofItem: title)
+            window = frame.flatMap { OverlayPoster.ownWindow(at: CGPoint(x: $0.midX, y: $0.midY)) }
+            return window != nil
+        }
+        return (frame, window)
+    }
+
     private func leave(_ situation: StopSituation) async {
         switch situation {
-        case .ownMenu: if stage.menuIsOpen { _ = await stage.closeMenu() }
+        case .ownMenu, .ownSubmenu:
+            if stage.menuIsOpen { _ = await stage.closeMenu() }
+            poster.restorePointer()
         case .otherMenu: _ = await session.request(["cmd": "detach"])
         case .draggedPrompt:
             poster.finish(ownerReleased: false)
@@ -675,15 +708,7 @@ final class OverlayCases {
             for _ in 0..<3 {
                 await stage.host.resume()
                 let isOpen = await stage.openMenu()
-                var frame: CGRect?, window: Int?
-                if isOpen {
-                    // The menu is announced and has its items before its window, which ProbeDriver owns, is on the screen.
-                    _ = await OverlayStage.wait(1) {
-                        frame = self.stage.stopItemFrame()
-                        window = frame.flatMap { OverlayPoster.ownWindow(at: CGPoint(x: $0.midX, y: $0.midY)) }
-                        return window != nil
-                    }
-                }
+                let (frame, window) = isOpen ? await onScreen(stage.stopItem?.title ?? "") : (nil, nil)
                 await trial("10c", way.rawValue, holds: ["menuOpen": isOpen, "itemFound": frame != nil, "windowIsOurs": window != nil], &tally) {
                     guard let frame, let window else { return Outcome(notMeasured: ["stopped": "no item"]) }
                     let point = CGPoint(x: frame.midX, y: frame.midY), before = await stage.stopCount(), uses = stage.stopItemUses

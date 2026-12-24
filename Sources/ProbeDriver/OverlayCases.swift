@@ -488,11 +488,14 @@ final class OverlayCases {
 
     private func cursors(in area: CGRect) -> Int { stage.cursorPanels.count { area.contains(Self.globalFrame($0.frame)) } }
 
-    /// Cursors that are drawn on the screenshots.
-    private func drawnCursors(_ shots: [(display: CGRect, image: CGImage)]) -> Int {
-        stage.cursorPanels.count { panel in
+    /// Cursors that are drawn on the screenshots. Nil when it is not certain what one of them shows.
+    private func drawnCursors(_ shots: [OverlayShots.Shot]) -> Int? {
+        guard !shots.isEmpty, shots.allSatisfy({ $0.area != nil }) else { return nil }
+        return stage.cursorPanels.count { panel in
             let rect = Self.globalFrame(panel.frame)
-            return shots.contains { $0.display.contains(rect) && OverlayShots.showsCursor(in: $0.image, display: $0.display, rect: rect) }
+            return shots.contains { shot in
+                shot.display.contains(rect) && shot.area.map { OverlayShots.showsCursor(in: shot.image, display: $0, rect: rect) } == true
+            }
         }
     }
 
@@ -504,10 +507,13 @@ final class OverlayCases {
             for (index, screen) in NSScreen.screens.enumerated() {
                 let isPlaced = await spreadCursors(over: Self.globalFrame(screen.visibleFrame))
                 let shots = await OverlayShots.take("case12-screen\(index + 1)", target: session.pid, log: log)
-                if shots.isEmpty { outcome.notMeasured["cursorsDrawn"] = "no screenshot" }
-                let drawn = drawnCursors(shots)
+                outcome.detail["placed\(index + 1)"] = isPlaced
+                guard let drawn = drawnCursors(shots) else {
+                    outcome.notMeasured["cursorsDrawn"] = shots.isEmpty ? "no screenshot" : "it is not certain where a picture begins"
+                    continue
+                }
                 outcome.metrics["cursorsDrawn\(index + 1)"] = Double(drawn)
-                if !isPlaced || !shots.isEmpty && drawn != 4 { outcome.failed["cursorsDrawn\(index + 1)"] = Double(drawn) }
+                if !isPlaced || drawn != 4 { outcome.failed["cursorsDrawn\(index + 1)"] = Double(drawn) }
             }
             let changes = focusChanges(since: mark)
             outcome.metrics["focusChanges"] = changes
@@ -572,9 +578,9 @@ final class OverlayCases {
                 let isPlaced = await spreadCursors(over: Self.globalFrame(screen.frame))
                 let shots = await OverlayShots.take(isFull ? "case14-full" : "case14-other", target: session.pid, log: log)
                 guard !shots.isEmpty else { return Outcome(notMeasured: ["cursorsDrawn": "no screenshot"]) }
-                let drawn = drawnCursors(shots)
+                guard let drawn = drawnCursors(shots) else { return Outcome(notMeasured: ["cursorsDrawn": "it is not certain where a picture begins"]) }
                 let promptShown = stage.promptPanel.map { $0.isOnActiveSpace && $0.occlusionState.contains(.visible) } ?? false
-                var outcome = Outcome(metrics: ["cursorsDrawn": Double(drawn), "promptShown": 1])
+                var outcome = Outcome(metrics: ["cursorsDrawn": Double(drawn), "promptShown": 1], detail: ["placed": isPlaced])
                 // The prompt may cover one of the quarters, and it belongs above the cursors.
                 if !isPlaced || drawn < 3 { outcome.failed["cursorsDrawn"] = Double(drawn) }
                 if !promptShown { outcome.failed["promptShown"] = 0 }

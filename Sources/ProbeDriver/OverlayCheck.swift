@@ -251,6 +251,43 @@ enum OverlayCheck {
             OverlayShots.showsCursor(in: image, display: display, rect: CGRect(x: 1000 + x, y: y, width: 50, height: 25))
         }
         check("a drawn cursor is found where it is", shows(0, 0) && !shows(50, 0) && !shows(0, 25))
+        checkPictures(check)
+    }
+
+    /// Two windows and a cursor, drawn as a picture that begins at `origin`.
+    private static func checkPictures(_ check: (String, Bool) -> Void) {
+        let display = CGRect(x: 1000, y: 0, width: 600, height: 400)
+        let windows = [CGRect(x: 1120, y: 60, width: 200, height: 150), CGRect(x: 1160, y: 40, width: 200, height: 150)]
+        let cursor = CGRect(x: 1450, y: 300, width: 80, height: 40)
+        func picture(_ origin: CGPoint, _ drawn: [CGRect], cursor: CGRect?) -> CGImage? {
+            guard let context = CGContext(
+                data: nil, width: 1200, height: 800, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+            else { return nil }
+            func fill(_ rect: CGRect, _ color: CGColor) {
+                context.setFillColor(color)
+                context.fill([CGRect(x: (rect.minX - origin.x) * 2, y: 800 - (rect.maxY - origin.y) * 2, width: rect.width * 2, height: rect.height * 2)])
+            }
+            for window in drawn { fill(window, CGColor(srgbRed: 0.2, green: 0.2, blue: 0.2, alpha: 1)) }
+            if let cursor {
+                fill(cursor, CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1))
+                fill(cursor.insetBy(dx: 4, dy: 4), CGColor(srgbRed: 0.1, green: 0.35, blue: 0.7, alpha: 1))
+            }
+            return context.makeImage()
+        }
+        func origin(_ image: CGImage?) -> CGPoint? {
+            image.flatMap { OverlayShots.origin(of: $0, display: display, windows: windows + [cursor], filled: windows) }
+        }
+        let corner = CGPoint(x: 1120, y: 40), moved = picture(corner, windows, cursor: cursor)
+        check("12: a picture that begins at the captured windows is recognized", origin(moved) == corner)
+        check("12: so is one that begins at the display", origin(picture(display.origin, windows, cursor: cursor)) == display.origin)
+        check("12: a missing cursor does not move the picture", origin(picture(corner, windows, cursor: nil)) == corner)
+        check("12: a picture that begins anywhere else is not used", origin(picture(CGPoint(x: 1090, y: 20), windows, cursor: cursor)) == nil)
+        guard let moved else { return }
+        func shows(_ begin: CGPoint) -> Bool {
+            OverlayShots.showsCursor(in: moved, display: CGRect(origin: begin, size: display.size), rect: cursor)
+        }
+        check("12: the cursor is found from there and not from the corner of the display", shows(corner) && !shows(display.origin))
     }
 
     private static func drawGuide(in directory: String) {

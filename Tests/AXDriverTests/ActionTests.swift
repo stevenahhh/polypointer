@@ -271,7 +271,8 @@ private func type(_ text: String, _ ref: ElementRef) -> Intent { .typeText(text,
         app.addButton(10, "Close")
         app.change { $0.onPress = { _, state in
             state.elements[FakeApp.root] = nil
-            state.match = .notFound
+            state.windows = [FakeApp.humanWindow]
+            (state.match, state.isListed) = (.notFound, false)
         } }
         let result = try await harness.perform(click(harness.ref("Close")))
         #expect(result.summary == "the window closed")
@@ -471,10 +472,12 @@ private func type(_ text: String, _ ref: ElementRef) -> Intent { .typeText(text,
         let ref = try await harness.ref("Light")
         app.change { $0.match = .one(FakeApp.window(FakeApp.humanWindow)) }
         #expect(try await harness.perform(click(ref)).error == .notDispatched(.staleElement))
-        for match in [WindowMatch<AXWindow>.notFound, .ambiguous, .changed] {
+        for match in [WindowMatch<AXWindow>.notFound, .changed] {
             app.change { $0.match = match }
             #expect(try await harness.perform(click(ref)).error == .notDispatched(.staleElement))
         }
+        app.change { $0.match = .ambiguous }
+        #expect(try await harness.perform(click(ref)).error == .notDispatched(.ambiguousWindow))
         #expect(app.pressed.isEmpty)
     }
 

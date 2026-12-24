@@ -42,12 +42,15 @@ public enum AXPerceptionError: Error, Hashable, Sendable {
     case permissionMissing
     /// The app quit, or it shows no such window.
     case windowGone
+    /// It is a tab that is not selected. Only the person can select it.
+    case tabNotSelected
+    /// Another window of the app has the same frame and title, as tabs with equal titles do.
     case ambiguousWindow
     /// The element was replaced or changed what it is, or it is not known which one is meant.
     case staleElement
     /// Nothing tells the element from another one. Observing again does not help.
     case indistinctElement
-    /// The app did not answer, or its windows kept changing.
+    /// The app did not answer or does not show the window, or its windows kept changing.
     case notReadable
     /// The app needs too long to tell all elements of the window. Observing again does not help.
     case windowTooLarge
@@ -56,9 +59,15 @@ public enum AXPerceptionError: Error, Hashable, Sendable {
 /// Finds the accessibility window that shows a window; see `WindowCatalog.match`.
 protocol WindowLocating: Sendable {
     func match(_ window: WindowRef) throws -> WindowMatch<AXWindow>
+    /// Whether the window exists, shown or not. True also when that is not known.
+    func isListed(_ window: WindowRef) -> Bool
+    /// It takes a turn on the lane of the process, so never ask while holding one.
+    func isUnselectedTab(_ window: WindowRef) async -> Bool
 }
 
-extension WindowCatalog: WindowLocating {}
+extension WindowCatalog: WindowLocating {
+    func isListed(_ window: WindowRef) -> Bool { (try? windows())?.contains { $0.window == window } ?? true }
+}
 
 /// Reads and operates leased windows through accessibility, without changing the human's focus.
 ///
@@ -80,6 +89,9 @@ extension WindowCatalog: WindowLocating {}
 /// The driver acts only on elements named by a reference: a point does not say which of two
 /// overlapping elements is on top, and what is focused in a window
 /// that is not key cannot be relied on.
+///
+/// A tab that is not selected is neither read nor operated, and nothing proves an action once its window is
+/// no longer shown, because the person may have selected another tab.
 ///
 /// A click is done when its expected condition came true, or when the element, the row or group it is in,
 /// or the set of windows of the app and of the sheets, popovers and menus directly in the leased one
@@ -287,8 +299,15 @@ public final class AccessibilityDriver: Sendable {
                 }
             }
         } catch {
-            throw Problem(error, isTrusted: calls.isTrusted).perceptionError
+            throw await explain(Problem(error, isTrusted: calls.isTrusted), window).perceptionError
         }
+    }
+
+    /// The app does not show every window that exists: not an unselected tab, and not one on another Space.
+    func explain(_ problem: Problem, _ window: WindowRef) async -> Problem {
+        guard problem == .gone || problem == .ambiguous else { return problem }
+        if await windows.isUnselectedTab(window) { return .tabNotSelected }
+        return problem == .gone && windows.isListed(window) ? .notShown : problem
     }
 
     /// The element of the window. Run it on the lane.
@@ -317,7 +336,7 @@ public final class AccessibilityDriver: Sendable {
 
 /// Why something could not be read, or why an action did not begin.
 enum Problem: Error, Hashable {
-    case permissionMissing, gone, ambiguous, changing, stale, textsChanged, indistinct, tooLarge, humanPresent, commandGoesElsewhere, unsupported, noAnswer, cancelled
+    case permissionMissing, gone, notShown, tabNotSelected, ambiguous, changing, stale, textsChanged, indistinct, tooLarge, humanPresent, commandGoesElsewhere, unsupported, noAnswer, cancelled
 
     init(_ error: any Error, isTrusted: Bool) {
         switch error {
@@ -333,11 +352,12 @@ enum Problem: Error, Hashable {
         switch self {
         case .permissionMissing: .permissionMissing
         case .gone: .windowGone
+        case .tabNotSelected: .tabNotSelected
         case .ambiguous: .ambiguousWindow
         case .stale, .textsChanged: .staleElement
         case .indistinct: .indistinctElement
         case .tooLarge: .windowTooLarge
-        case .changing, .humanPresent, .commandGoesElsewhere, .unsupported, .noAnswer, .cancelled: .notReadable
+        case .notShown, .changing, .humanPresent, .commandGoesElsewhere, .unsupported, .noAnswer, .cancelled: .notReadable
         }
     }
 }

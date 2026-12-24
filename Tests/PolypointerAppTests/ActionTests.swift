@@ -136,7 +136,8 @@ import Testing
         await app.stop()
     }
 
-    @Test(arguments: [(.indistinct, "indistinct_element"), (.obstructed, "other_control"), (.tooLarge, "window_too_large"), (.unknown, "stale_element")] as [(TargetAnswer, String)])
+    @Test(arguments: [(.indistinct, "indistinct_element"), (.obstructed, "other_control"), (.tooLarge, "window_too_large"),
+                      (.ambiguousWindow, "ambiguous_window"), (.tabNotSelected, "tab_not_selected"), (.unknown, "stale_element")] as [(TargetAnswer, String)])
     func anElementThatCannotBePressedIsRefusedWithItsOwnAnswer(_ answer: TargetAnswer, _ reason: String) async throws {
         let backend = FakeBackend()
         let app = try TestApp(drivers: Drivers(backends: [backend], readers: [HarmlessReader(answer: answer)]))

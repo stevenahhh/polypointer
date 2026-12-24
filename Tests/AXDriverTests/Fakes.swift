@@ -208,6 +208,9 @@ final class FakeApp: AccessibilityCalls, WindowLocating {
         /// Answers of `match` before the usual one.
         var matches: [WindowMatch<AXWindow>] = []
         var match: WindowMatch<AXWindow> = .one(FakeApp.window(FakeApp.root))
+        /// Whether the leased window exists, and whether it is a tab that is not selected.
+        var isListed = true
+        var isUnselectedTab = false
         var onPress: @Sendable (Int32, inout State) -> Void = { _, _ in }
         /// Replaces what a set does.
         var onSet: (@Sendable (Int32, AXSettable, AXContent, inout State) -> Void)?
@@ -234,6 +237,12 @@ final class FakeApp: AccessibilityCalls, WindowLocating {
 
         /// The person goes to a window of this app.
         mutating func personEnters(_ window: Int32 = FakeApp.root) { (isFrontmost, focused, main) = (true, window, window) }
+
+        /// The person selects another tab of the leased window, which is a window of its own.
+        mutating func switchTab() {
+            windows = windows.map { $0 == FakeApp.root ? 70 : $0 }
+            (match, isUnselectedTab) = (.notFound, true)
+        }
 
         /// Gives the element a value it never had before.
         mutating func tick(_ id: Int32) {
@@ -465,6 +474,9 @@ final class FakeApp: AccessibilityCalls, WindowLocating {
         try enter(.match)
         return change { $0.matches.isEmpty ? $0.match : $0.matches.removeFirst() }
     }
+
+    func isListed(_ window: WindowRef) -> Bool { change { $0.isListed } }
+    func isUnselectedTab(_ window: WindowRef) async -> Bool { change { $0.isUnselectedTab } }
 }
 
 private final class FakeObservation: Sendable {

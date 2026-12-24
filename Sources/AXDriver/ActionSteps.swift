@@ -138,16 +138,17 @@ extension AccessibilityDriver {
     }
 
     /// The windows of the app, and the sheets, popovers and menus directly in the leased one. Those deeper
-    /// in it count only in the vicinity of the target. Nil when not all of them are known.
-    func openings(of window: WindowRef, root: AXElement) throws(AXCallFailure) -> Set<AXElement>? {
+    /// in it count only in the vicinity of the target. Of the windows only the number counts, because the
+    /// app names another one when a tab is switched. Nil when not all of them are known.
+    func openings(of window: WindowRef, root: AXElement) throws(AXCallFailure) -> Openings? {
         let (parts, isAll) = try calls.children(of: root, limit: limits.childrenPerElement)
         guard isAll, let windows = try? calls.windows(pid: window.pid) else { return nil }
-        var found = Set(windows)
+        var found: Set<AXElement> = []
         for part in parts {
             guard let attributes = try? calls.attributes(of: part) else { return nil }
             if ["AXSheet", "AXDrawer", "AXPopover", "AXMenu"].contains(attributes.role) { found.insert(part) }
         }
-        return found
+        return Openings(windows: windows.count, parts: found)
     }
 
     /// Looks again and acts. It throws only while nothing was done; what the app answers to the action
@@ -238,11 +239,16 @@ enum Act: Sendable {
     case set(AXSettable, AXContent)
 }
 
+struct Openings: Hashable, Sendable {
+    let windows: Int
+    let parts: Set<AXElement>
+}
+
 /// The state right before an action.
 struct LookBefore: Sendable {
     enum Seen: Sendable {
         /// A part is nil when it was not read well enough to be compared.
-        case click(element: NodeContent, vicinity: [NodeContent]?, openings: Set<AXElement>?, judged: Judgement?)
+        case click(element: NodeContent, vicinity: [NodeContent]?, openings: Openings?, judged: Judgement?)
         case text(AccessibilityDriver.Insertion)
         case position(Double, forward: Bool)
     }
@@ -286,7 +292,7 @@ extension LookBefore.Seen {
 
 enum Effect: Sendable {
     /// A part is nil when it changed by itself.
-    case change(element: NodeContent?, vicinity: [NodeContent]?, openings: Set<AXElement>?, expectFailed: Bool)
+    case change(element: NodeContent?, vicinity: [NodeContent]?, openings: Openings?, expectFailed: Bool)
     case text(String, isNew: Bool)
     case position(from: Double, forward: Bool, isSteady: Bool)
 }

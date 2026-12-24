@@ -31,7 +31,7 @@ extension AccessibilityDriver: InputBackend {
             do {
                 acted = try await act(operation, on: target, expect: request.expect, permit: permit)
             } catch {
-                throw actionError(error, afterEarlierStep: proven != nil)
+                throw await actionError(error, in: permit.window, afterEarlierStep: proven != nil)
             }
             guard let acted else { continue }
             let proof = await verify(acted, expect: request.expect, window: permit.window, until: permit.deadline)
@@ -49,14 +49,16 @@ extension AccessibilityDriver: InputBackend {
         disturbances.isEmpty ? .clean : .violated(disturbances)
     }
 
-    private func actionError(_ error: any Error, afterEarlierStep: Bool) -> ActionError {
+    private func actionError(_ error: any Error, in window: WindowRef, afterEarlierStep: Bool) async -> ActionError {
         let found: ActionError
         if let error = error as? ActionError {
             found = error
         } else {
-            found = switch Problem(error, isTrusted: calls.isTrusted) {
+            found = switch await explain(Problem(error, isTrusted: calls.isTrusted), window) {
             case .permissionMissing: .notDispatched(.permissionMissing)
-            case .gone, .ambiguous, .changing, .stale: .notDispatched(.staleElement)
+            case .gone, .notShown, .changing, .stale: .notDispatched(.staleElement)
+            case .tabNotSelected: .notDispatched(.tabNotSelected)
+            case .ambiguous: .notDispatched(.ambiguousWindow)
             case .textsChanged: .notDispatched(.surroundingsChanged)
             case .tooLarge: .notDispatched(.windowTooLarge)
             case .humanPresent: .notDispatched(.humanPresent)

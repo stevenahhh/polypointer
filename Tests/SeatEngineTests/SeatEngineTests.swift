@@ -162,7 +162,8 @@ private let verifiedClick = Fixture.verifiedClick
         #expect(try await h.perform(.typeText("secret"), seat).outcome == .uncertain(seen))
     }
 
-    @Test(arguments: [(.staleElement, .staleElement), (.windowTooLarge, .windowTooLarge), (.commandGoesElsewhere, .commandGoesElsewhere)] as [(NotDispatchedReason, Refusal)])
+    @Test(arguments: [(.staleElement, .staleElement), (.windowTooLarge, .windowTooLarge), (.commandGoesElsewhere, .commandGoesElsewhere),
+                      (.tabNotSelected, .tabNotSelected), (.ambiguousWindow, .ambiguousWindow)] as [(NotDispatchedReason, Refusal)])
     func specificReasonSurvivesFallthrough(reason: NotDispatchedReason, refusal: Refusal) async throws {
         let ax = FakeBackend(.accessibility, script: FakeBackend.failing(.notDispatched(reason)))
         let events = FakeBackend(.processEvents, script: FakeBackend.failing(.notDispatched(.unsupported)))

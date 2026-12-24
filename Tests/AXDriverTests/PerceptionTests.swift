@@ -194,8 +194,11 @@ import Testing
     }
 
     @Test func saysWhyAWindowCannotBeRead() async throws {
-        app.change { $0.match = .notFound }
+        app.change { ($0.match, $0.isListed) = (.notFound, false) }
         #expect(try await observeError() == .windowGone)
+        // It exists, but the app does not show it, as on another Space.
+        app.change { $0.isListed = true }
+        #expect(try await observeError() == .notReadable)
         app.change { $0.match = .ambiguous }
         #expect(try await observeError() == .ambiguousWindow)
         app.change { state in

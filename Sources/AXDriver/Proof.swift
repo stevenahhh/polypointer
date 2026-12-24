@@ -77,6 +77,12 @@ extension AccessibilityDriver {
             func change() throws -> String? {
                 try self.change(after: acted, elementBefore, vicinityBefore, openingsBefore, in: window)
             }
+            guard let shown = try? calls.windows(pid: window.pid) else { return .nothing("the app did not name its windows after the action") }
+            guard shown.contains(acted.root) else {
+                if windows.isListed(window) { return .nothing("the window is not shown any more, maybe because another tab was selected") }
+                let closed = "the window closed"
+                return expect == nil ? .proven(closed) : .otherChange(closed + ", but the expected condition was not met by the action")
+            }
             guard let expect else {
                 guard let change = try change() else { return .nothing("no change that proves the action was seen; name the text it should lead to in expect") }
                 return .proven(change)
@@ -103,7 +109,7 @@ extension AccessibilityDriver {
     /// it is the value of the target. Only what was read counts; an error is no change.
     /// When the app refused the action, only the element itself and the end of its window count.
     private func change(
-        after acted: Acted, _ element: NodeContent?, _ vicinity: [NodeContent]?, _ openings: Set<AXElement>?, in window: WindowRef
+        after acted: Acted, _ element: NodeContent?, _ vicinity: [NodeContent]?, _ openings: Openings?, in window: WindowRef
     ) throws -> String? {
         if let element, let now = try calls.contentUnlessGone(of: acted.element), now.asProof(isTarget: true).differs(from: element.asProof(isTarget: true)) {
             return "the element changed"
@@ -117,9 +123,8 @@ extension AccessibilityDriver {
             if let openings, let opened, opened != openings { return "a window, sheet or menu opened or closed" }
             return nil
         } catch where error == .invalidElement {
-            // Neither the window server nor the app may list it any more. An app that quit does not answer.
-            guard case .notFound = try windows.match(window) else { return nil }
-            return "the window closed"
+            // It is closing. The next look finds out whether it did.
+            return nil
         }
     }
 }

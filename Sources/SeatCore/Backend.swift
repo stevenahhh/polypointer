@@ -68,6 +68,10 @@ public struct Delivery: Hashable, Sendable {
 
 public enum NotDispatchedReason: Hashable, Sendable {
     case unsupported, staleElement, permissionMissing, humanPresent, leaseLost
+    /// The window is a tab that is not selected.
+    case tabNotSelected
+    /// The window cannot be told apart from another one of its app.
+    case ambiguousWindow
     /// The element is there, but the texts that tell which item it is about are not the ones the driver
     /// last gave for it, or could not be read.
     case surroundingsChanged

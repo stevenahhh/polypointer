@@ -220,7 +220,7 @@ private extension RiskControl {
         }
         print("RISK SHARE \(surface), places reported: \(report): \(prompting.count) of \(safe.count) safe controls would prompt, \(RiskControl.all.count) controls in all")
         for control in prompting { print("RISK PROMPT \(surface), places reported: \(report): \(control.testDescription)") }
-        if report != .nothing { #expect(prompting.count * 2 <= safe.count) }
+        if report != .nothing { #expect(prompting.count * 2 < safe.count) }
     }
 
     @Test(arguments: ["Save", "저장", "Cancel"])

@@ -1,0 +1,157 @@
+import Foundation
+import SeatCore
+
+/// Rates an action by the element it would reach. Only what is known to be harmless is safe; the
+/// engine asks the human about everything else and adds the risk the agent declares.
+public struct ElementRiskClassifier: RiskClassifier {
+    private let resolver: any RiskTargetResolving
+
+    public init(resolver: any RiskTargetResolving) { self.resolver = resolver }
+
+    public func classify(_ intent: Intent, context: OfferContext) async -> RiskAssessment {
+        func resolve(_ target: Target?) async -> RiskTarget? { await resolver.resolve(target, in: context.window) }
+
+        switch intent {
+        case .hover(let target), .scroll(let target, _, _):
+            let found = await resolve(target)
+            return RiskAssessment(level: .safe, label: found?.shownName, identity: found?.approvedIdentity)
+        case .click(let target, _):
+            let found = await resolve(target)
+            return RiskAssessment(level: found?.clickLevel ?? .risky, label: found?.shownName, identity: found?.approvedIdentity)
+        case .typeText(let text, let target):
+            let found = await resolve(target)
+            let presses = text.unicodeScalars.contains { CharacterSet.controlCharacters.union(.newlines).contains($0) }
+            return RiskAssessment(
+                level: presses ? .risky : found?.typingLevel ?? .risky,
+                label: Self.join([presses ? "↩" : nil, found?.shownName], " · "), identity: found?.approvedIdentity
+            )
+        case .pressKey(let press, _):
+            let found = await resolve(nil)
+            let isReturn = press.isReturn
+            return RiskAssessment(
+                level: press.level(on: found),
+                label: Self.join([press.shownName, found?.shownName, isReturn ? found?.form?.defaultButtonLabel : nil], " · "),
+                identity: found?.approvedIdentity
+            )
+        case .drag(let from, let to, _, _):
+            guard let source = await resolve(from), let end = await resolve(to) else { return RiskAssessment(level: .risky) }
+            return RiskAssessment(
+                level: source.saysRisky || end.saysRisky ? .risky : .unclassified,
+                label: Self.join([source.shownName ?? source.role, end.shownName ?? end.role], " → "),
+                identity: "\(source.approvedIdentity.utf8.count):\(source.approvedIdentity)\(end.approvedIdentity)"
+            )
+        }
+    }
+
+    private static func join(_ parts: [String?], _ separator: String) -> String? {
+        let known = parts.compactMap(\.self)
+        return known.isEmpty ? nil : known.joined(separator: separator)
+    }
+}
+
+private extension RiskTarget {
+    static let textRoles: Set<String> = ["textfield", "AXTextField", "AXTextArea", "AXSearchField", "AXSecureTextField"]
+    /// The label describes the whole, not what is under the pointer.
+    static let opaqueRoles: Set<String> = ["iframe", "canvas", "AXWebArea", "AXWindow", "AXUnknown"]
+
+    /// The only role that makes anything harmless, so it counts only when the driver vouches for it.
+    var isText: Bool { roleOrigin == .native && Self.textRoles.contains(role) }
+
+    /// An approval counts for the element in this role and this form only.
+    var approvedIdentity: String {
+        let asks = form.map { "\($0.posts) \($0.asksPassword) \($0.asksPayment)" } ?? "no form"
+        return "\(role.utf8.count):\(role) \(roleOrigin) \(submitsForm) \(isDefaultButton) \(asks) \(identity)"
+    }
+
+    var texts: [String] {
+        [visibleText, label].compactMap { $0 }.filter { !$0.allSatisfy(\.isWhitespace) }
+    }
+
+    var saysRisky: Bool { texts.contains(where: RiskWords.isRisky) }
+
+    /// Both names when they differ, what the human sees first.
+    var shownName: String? {
+        guard let first = texts.first, let last = texts.last else { return nil }
+        return first == last ? first : "\(first) / \(last)"
+    }
+
+    var clickLevel: RiskLevel {
+        if Self.opaqueRoles.contains(role) || saysRisky { return .risky }
+        // The click only places the caret.
+        if isText, clickHandlers == .none, !submitsForm, !isDefaultButton { return .safe }
+        if let form, form.asksPayment || form.asksPassword { return .risky }
+        guard !texts.isEmpty, texts.allSatisfy(RiskWords.isSafe) else { return .risky }
+        // What a default button agrees to stands in the dialog, not on the button.
+        let hasKnownEffect = submitsForm ? form?.posts == false : !isDefaultButton
+        return hasKnownEffect ? .safe : .unclassified
+    }
+
+    /// Outside of a text field single keys can be commands.
+    var typingLevel: RiskLevel {
+        guard isText else { return .risky }
+        return isSecure ? .unclassified : .safe
+    }
+
+    /// Return in a field presses the button of its form. Anywhere else it can press the default button
+    /// of a dialog, which is not the focused one, or send a message.
+    var returnLevel: RiskLevel {
+        guard isText, let form else { return .risky }
+        return RiskTarget(
+            identity: identity, role: "button", roleOrigin: .unknown, clickHandlers: .unknown,
+            label: form.defaultButtonLabel, visibleText: nil, isSecure: false,
+            isDefaultButton: true, submitsForm: true, form: form
+        ).clickLevel
+    }
+}
+
+private extension KeyPress {
+    static let shownNames = [
+        "return": "Return", "enter": "Enter", "space": "Space", "backspace": "Backspace", "delete": "Delete",
+        "tab": "Tab", "escape": "Escape", "arrowup": "ArrowUp", "arrowdown": "ArrowDown", "arrowleft": "ArrowLeft",
+        "arrowright": "ArrowRight", "home": "Home", "end": "End", "pageup": "PageUp", "pagedown": "PageDown",
+    ]
+    static let navigation: Set<String> = [
+        "tab", "escape", "arrowup", "arrowdown", "arrowleft", "arrowright", "home", "end", "pageup", "pagedown",
+    ]
+    static let safeCommands: Set<String> = ["a", "c", "f", "s"]
+
+    var name: String { key == " " ? "space" : key.lowercased() }
+
+    var isReturn: Bool { ["return", "enter"].contains(name) }
+
+    /// The agent writes the key, so only a known name or one character is shown.
+    var shownName: String {
+        let symbols: [(KeyModifier, String)] = [(.control, "⌃"), (.option, "⌥"), (.shift, "⇧"), (.command, "⌘")]
+        return symbols.filter { modifiers.contains($0.0) }.map(\.1).joined()
+            + (Self.shownNames[name] ?? (isOneVisibleCharacter ? key : "?"))
+    }
+
+    func level(on target: RiskTarget?) -> RiskLevel {
+        let isPlain = modifiers.isEmpty
+        let isInText = target?.isText ?? false
+        switch name {
+        case "return", "enter":
+            return isPlain ? target?.returnLevel ?? .risky : .risky
+        case "backspace", "delete":
+            return isPlain && isInText ? .safe : .risky
+        case "d" where modifiers == [.command, .shift]:
+            return .risky
+        case "space" where isPlain && !isInText:
+            return target?.clickLevel ?? .risky
+        case _ where Self.navigation.contains(name) && modifiers.isSubset(of: [.shift]):
+            return .safe
+        case _ where modifiers == [.command] && Self.safeCommands.contains(key):
+            return .safe
+        case _ where modifiers.isSubset(of: [.shift]) && isInText && (name == "space" || isOneVisibleCharacter):
+            return target?.typingLevel ?? .risky
+        default:
+            return .unclassified
+        }
+    }
+
+    private var isOneVisibleCharacter: Bool {
+        guard let scalar = key.unicodeScalars.first, key.unicodeScalars.count == 1 else { return false }
+        return !scalar.properties.isWhitespace && !scalar.properties.isDefaultIgnorableCodePoint
+            && !CharacterSet.controlCharacters.contains(scalar)
+    }
+}

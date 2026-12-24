@@ -527,6 +527,9 @@ enum PageScript {
       // Many pages build a list without saying so. Then the same control with the same name is there again, in a
       // part of the same kind beside the one that holds `el`. That part, `el` itself if it stands beside the other
       // one without a part of its own, or null. Undefined when there is too much to compare.
+      // A list ends with one item. What was once seen as an item stays one, and so does the same control in the
+      // same kind of part of the same list, when the page draws it anew.
+      const itemsSeen = new WeakSet(), listsSeen = new WeakMap();
       const repeatedPart = (el) => {
         const role = roleOf(el), name = role && nameOf(el, role), path = [];
         if (!role) return null;
@@ -534,7 +537,12 @@ enum PageScript {
           path.push(at);
           if (isElement(at) && call(at, 'matches', DIALOGS)) break;
         }
-        let closest = path.length, asked = 0;
+        const kindOf = (part, shared) => JSON.stringify([tagOf(part), isPage(shared) ? attribute(part, 'class') : null, role, name]);
+        const twins = [];
+        let asked = 0;
+        const known = path.findIndex((shared, level) => level > 0 && isElement(path[level - 1])
+          && ((level > 1 && itemsSeen.has(path[level - 1])) || listsSeen.get(shared)?.has(kindOf(path[level - 1], shared))));
+        let closest = known > 0 ? known : path.length;
         for (const other of [...followed].flatMap((root) => list(call(root, 'querySelectorAll', tagOf(el))))) {
           if (contains(el, other) || contains(other, el)) continue;
           if (++asked > MAX_ELEMENTS) return undefined;
@@ -542,11 +550,18 @@ enum PageScript {
           let part = null, shared = other;
           for (; shared && !path.includes(shared); shared = parentOf(shared)) part = shared;
           const level = path.indexOf(shared), own = path[level - 1];
-          if (level < 1 || level >= closest || !isElement(own) || !isElement(part) || tagOf(own) !== tagOf(part)) continue;
+          if (level < 1 || level > closest || !isElement(own) || !isElement(part) || tagOf(own) !== tagOf(part)) continue;
           // The parts of a whole page, such as its root and what lies over it, are alike only by accident.
           const kind = attribute(own, 'class');
           if (own !== el && isPage(shared) && (!kind || kind !== attribute(part, 'class'))) continue;
           closest = level;
+          twins.push({ level, own, part, shared });
+        }
+        for (const { level, own, part, shared } of twins) {
+          if (level !== closest) continue;
+          if (own !== el) { itemsSeen.add(own); itemsSeen.add(part); }
+          if (!listsSeen.has(shared)) listsSeen.set(shared, new Set());
+          listsSeen.get(shared).add(kindOf(own, shared));
         }
         return closest < path.length ? path[closest - 1] : null;
       };

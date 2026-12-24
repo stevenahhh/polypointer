@@ -277,6 +277,22 @@ struct PageScriptTests {
         #expect(around["texts"]?.array?.compactMap(\.string) == texts, "\(around)")
     }
 
+    @Test func theLastItemOfAListStaysOne() async throws {
+        let page = try await ScriptPage("""
+            <div id=list><div><h3>One</h3><button>T</button></div><div><h3>Two</h3><button>T</button></div></div>
+            <div id=other><div><h3>Three</h3><button>T2</button></div></div>
+            """)
+        func around(_ label: String) async throws -> JSONValue? {
+            try await page.read("return r.signals('\(try await page.token(label))').around")
+        }
+        #expect(try await around("T")?["texts"] == ["One"])
+        try await page.page("list.firstChild.remove()")
+        #expect(try await around("T")?["texts"] == ["Two"], "the one that was not asked about")
+        try await page.page("list.innerHTML = '<div><h3>Two</h3><button>T</button></div>'")
+        #expect(try await around("T")?["inItem"] == "yes", "drawn anew")
+        #expect(try await around("T2")?["inItem"] == "no")
+    }
+
     @Test(arguments: [
         ("<dialog id=box>Sure? <button>T</button></dialog><script>box.showModal()</script>", "yes"),
         ("<dialog open>Sure? <button>T</button></dialog>", "yes"),

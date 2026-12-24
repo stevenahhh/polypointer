@@ -103,12 +103,18 @@ final class PermissionWindow: NSObject, NSWindowDelegate {
 
     /// Opened by the human from the menu, so it may take focus.
     func open() {
-        let window = window ?? makeWindow()
-        self.window = window
-        reload()
+        let window = prepared()
         window.center()
         NSApplication.shared.activate()
         window.makeKeyAndOrderFront(nil)
+    }
+
+    /// The window with the page as it is now, not on the screen yet.
+    func prepared() -> NSWindow {
+        let window = window ?? makeWindow()
+        self.window = window
+        reload()
+        return window
     }
 
     func close() { window?.close() }

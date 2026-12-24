@@ -4,19 +4,20 @@ import SeatCore
 extension PageAction {
     func mouse(
         _ type: String, _ x: Double, _ y: Double, isPressed: Bool = false, holding hold: HeldInput.Hold,
-        _ permit: borrowing ActionPermit
+        _ texts: TextsLook, _ permit: borrowing ActionPermit
     ) async throws(ActionError) {
         let isButton = type != "mouseMoved"
         try await event("Input.dispatchMouseEvent", [
             "type": .string(type), "x": .number(x), "y": .number(y), "button": isButton || isPressed ? "left" : "none",
             "buttons": type == "mousePressed" || isPressed ? 1 : 0, "clickCount": isButton ? 1 : 0,
-        ], holding: hold, permit)
+        ], holding: hold, texts, permit)
     }
 
+    /// `texts` is what the look before this event answered, never what the permit asks for.
     func event(
-        _ method: String, _ params: JSONValue, holding hold: HeldInput.Hold, _ permit: borrowing ActionPermit
+        _ method: String, _ params: JSONValue, holding hold: HeldInput.Hold, _ texts: TextsLook, _ permit: borrowing ActionPermit
     ) async throws(ActionError) {
-        let call = try held.post(method, params, holding: hold, by: gesture, permit: permit)
+        let call = try held.post(method, params, holding: hold, by: gesture, texts, permit: permit)
         try await answered(call, permit)
     }
 

@@ -6,12 +6,15 @@ import SystemKit
 struct AXCallFailure: Error, Hashable {
     let code: Int32
 
-    init(_ error: AXError) { code = error.rawValue }
+    init(_ error: AXError) { self.init(code: error.rawValue) }
+    private init(code: Int32) { self.code = code }
 
     /// The app did not answer in time, or messaging failed.
     static let cannotComplete = AXCallFailure(.cannotComplete)
     static let invalidElement = AXCallFailure(.invalidUIElement)
     static let permissionMissing = AXCallFailure(.apiDisabled)
+    /// Not a code of the system.
+    static let ownProcess = AXCallFailure(code: .min)
 
     /// Whether the element simply does not have what was asked for.
     var isAbsence: Bool {
@@ -44,12 +47,9 @@ struct AXAttributes: Hashable, Sendable {
     var unread: Set<AXPart> = []
 }
 
-struct AXInside: Sendable {
-    let value: Result<AXContent?, AXCallFailure>
-    let children: Result<(elements: [AXElement], isAll: Bool), AXCallFailure>
-}
+typealias AXChildren = Result<(elements: [AXElement], isAll: Bool), AXCallFailure>
 
-enum AXSettable: Hashable, Sendable { case value, selectedText, selected }
+enum AXSettable: Hashable, Sendable { case value, selectedText, selected, main }
 
 enum AXLink: Hashable, Sendable { case parent, defaultButton, verticalScrollBar, horizontalScrollBar }
 
@@ -64,14 +64,18 @@ protocol AccessibilityCalls: Sendable {
     func selection(of element: AXElement) throws(AXCallFailure) -> NSRange?
     /// At most `limit` children; `isAll` is false when there are more.
     func children(of element: AXElement, limit: Int) throws(AXCallFailure) -> (elements: [AXElement], isAll: Bool)
-    /// The value and the children with one question. Never call it for a secure text field.
-    func inside(of element: AXElement, limit: Int) throws(AXCallFailure) -> AXInside
+    /// The attributes and the children with one question. The children are nil for a secure text field, whose
+    /// parts would tell the length of its value.
+    func attributesAndChildren(of element: AXElement, limit: Int) throws(AXCallFailure) -> (attributes: AXAttributes, children: AXChildren?)
     func canPress(_ element: AXElement) throws(AXCallFailure) -> Bool
     func canSet(_ attribute: AXSettable, of element: AXElement) throws(AXCallFailure) -> Bool
     func element(_ link: AXLink, of element: AXElement) throws(AXCallFailure) -> AXElement?
     func windows(pid: Int32) throws(AXCallFailure) -> [AXElement]
     func focusedWindow(pid: Int32) throws(AXCallFailure) -> AXElement?
+    func mainWindow(pid: Int32) throws(AXCallFailure) -> AXElement?
     func focusedElement(pid: Int32) throws(AXCallFailure) -> AXElement?
+    /// Whether the window holds up every other window of its app.
+    func isModal(_ window: AXElement) throws(AXCallFailure) -> Bool
     /// The element of the app at a global point. A window of the same app that lies in front hides what is behind it.
     func element(at point: CGPoint, pid: Int32) throws(AXCallFailure) -> AXElement?
     func isFrontmost(pid: Int32) throws(AXCallFailure) -> Bool
@@ -81,23 +85,48 @@ protocol AccessibilityCalls: Sendable {
     func observeChanges(pid: Int32, _ onChange: @escaping @Sendable () -> Void) throws(AXCallFailure) -> any Sendable
 }
 
+/// It never asks the own process, like `LiveAccessibility` and for the same reason: AppKit would answer on the
+/// thread of the caller, which can end the app.
 struct LiveAccessibilityCalls: AccessibilityCalls {
     /// Below the deadlines of the callers, so a stalled app normally returns an error and frees its lane.
     private static let messagingTimeout: Float = 0.5
 
     var isTrusted: Bool { AXIsProcessTrusted() }
 
-    func attributes(of element: AXElement) throws(AXCallFailure) -> AXAttributes {
+    func attributes(of element: AXElement) throws(AXCallFailure) -> AXAttributes { try read(element, with: []).attributes }
+
+    func attributesAndChildren(of element: AXElement, limit: Int) throws(AXCallFailure) -> (attributes: AXAttributes, children: AXChildren?) {
+        let (attributes, others) = try read(element, with: [kAXChildrenAttribute])
+        guard !attributes.isSecure else { return (attributes, nil) }
+        // Of a long list only a part is wanted.
+        let children = Self.children(from: others[0], limit: limit)
+            ?? Result { () throws(AXCallFailure) in try self.children(of: element, limit: limit) }
+        return (attributes, children)
+    }
+
+    /// Nil when there are more than `limit`.
+    static func children(from value: AnyObject, limit: Int) -> AXChildren? {
+        if let failure = error(in: value), !failure.isAbsence { return .failure(failure) }
+        let children = (value as? [AXUIElement] ?? []).map(AXElement.init)
+        return children.count <= limit ? .success((children, true)) : nil
+    }
+
+    private func read(_ element: AXElement, with others: [String]) throws(AXCallFailure) -> (attributes: AXAttributes, others: [AnyObject]) {
         let names = [
             kAXRoleAttribute, kAXSubroleAttribute, kAXTitleAttribute, kAXDescriptionAttribute, kAXTitleUIElementAttribute,
             kAXPlaceholderValueAttribute, kAXIdentifierAttribute, kAXEnabledAttribute, kAXSelectedAttribute,
             kAXExpandedAttribute, kAXDisclosingAttribute, kAXPositionAttribute, kAXSizeAttribute,
-        ]
+        ] + others
         var copied: CFArray?
         try check(AXUIElementCopyMultipleAttributeValues(ready(element), names as CFArray, [], &copied))
         guard let values = copied as? [AnyObject], values.count == names.count else { throw AXCallFailure(.failure) }
         let found = Dictionary(uniqueKeysWithValues: zip(names, values))
-        var attributes = try Self.attributes(from: found)
+        return (try labelled(Self.attributes(from: found), from: found), Array(values.suffix(others.count)))
+    }
+
+    /// With the name that another element or the placeholder gives, when the element has none of its own.
+    private func labelled(_ attributes: AXAttributes, from found: [String: AnyObject]) throws(AXCallFailure) -> AXAttributes {
+        var attributes = attributes
         guard attributes.label == nil, !attributes.unread.contains(.label) else { return attributes }
         do {
             attributes.label = try title(from: found[kAXTitleUIElementAttribute])
@@ -168,29 +197,6 @@ struct LiveAccessibilityCalls: AccessibilityCalls {
         return (value as? NSNumber).map { .number($0.doubleValue) }
     }
 
-    func inside(of element: AXElement, limit: Int) throws(AXCallFailure) -> AXInside {
-        var copied: CFArray?
-        let names = [kAXValueAttribute, kAXChildrenAttribute]
-        let error = AXUIElementCopyMultipleAttributeValues(ready(element), names as CFArray, [], &copied)
-        if error == .success, let values = copied as? [AnyObject], let found = Self.inside(from: values, limit: limit) { return found }
-        guard error != .invalidUIElement, error != .apiDisabled, error != .cannotComplete else { throw AXCallFailure(error) }
-        // Of a long list only a part is wanted.
-        return AXInside(
-            value: Result { () throws(AXCallFailure) in try value(of: element) },
-            children: Result { () throws(AXCallFailure) in try children(of: element, limit: limit) })
-    }
-
-    /// Nil when there are more children than `limit`.
-    static func inside(from values: [AnyObject], limit: Int) -> AXInside? {
-        guard values.count == 2 else { return nil }
-        func failure(_ value: AnyObject) -> AXCallFailure? { error(in: value).flatMap { $0.isAbsence ? nil : $0 } }
-        let children = (values[1] as? [AXUIElement] ?? []).map(AXElement.init)
-        guard children.count <= limit else { return nil }
-        return AXInside(
-            value: failure(values[0]).map { .failure($0) } ?? .success(content(values[0])),
-            children: failure(values[1]).map { .failure($0) } ?? .success((children, true)))
-    }
-
     func selection(of element: AXElement) throws(AXCallFailure) -> NSRange? {
         var range = CFRange()
         guard let value = Self.axValue(try copy(kAXSelectedTextRangeAttribute, of: element)),
@@ -240,13 +246,19 @@ struct LiveAccessibilityCalls: AccessibilityCalls {
         Self.element(try copy(kAXFocusedWindowAttribute, of: application(pid)))
     }
 
+    func mainWindow(pid: Int32) throws(AXCallFailure) -> AXElement? {
+        Self.element(try copy(kAXMainWindowAttribute, of: application(pid)))
+    }
+
     func focusedElement(pid: Int32) throws(AXCallFailure) -> AXElement? {
         Self.element(try copy(kAXFocusedUIElementAttribute, of: application(pid)))
     }
 
+    func isModal(_ window: AXElement) throws(AXCallFailure) -> Bool { try copy(kAXModalAttribute, of: window) as? Bool ?? false }
+
     func element(at point: CGPoint, pid: Int32) throws(AXCallFailure) -> AXElement? {
         var found: AXUIElement?
-        let error = AXUIElementCopyElementAtPosition(ready(application(pid)), Float(point.x), Float(point.y), &found)
+        let error = try AXUIElementCopyElementAtPosition(ready(application(pid)), Float(point.x), Float(point.y), &found)
         return try answers(error) ? found.map(AXElement.init) : nil
     }
 
@@ -261,19 +273,23 @@ struct LiveAccessibilityCalls: AccessibilityCalls {
     func set(_ attribute: AXSettable, to content: AXContent, of element: AXElement) throws(AXCallFailure) {
         let value: CFTypeRef = switch content {
         case .text(let text): text as CFString
-        case .number(let number): attribute == .selected ? (number != 0) as CFBoolean : number as CFNumber
+        case .number(let number): attribute == .selected || attribute == .main ? (number != 0) as CFBoolean : number as CFNumber
         }
         try check(AXUIElementSetAttributeValue(ready(element), attribute.name as CFString, value))
     }
 
     func observeChanges(pid: Int32, _ onChange: @escaping @Sendable () -> Void) throws(AXCallFailure) -> any Sendable {
-        try ChangeObservation(pid: pid, application: application(pid).raw, handler: onChange)
+        try ChangeObservation(pid: pid, application: ready(application(pid)), handler: onChange)
     }
 
     private func application(_ pid: Int32) -> AXElement { AXElement(AXUIElementCreateApplication(pid)) }
 
-    /// The timeout belongs to one reference, not to every reference of the same element.
-    private func ready(_ element: AXElement) -> AXUIElement {
+    /// Every call takes its element from here. The timeout belongs to one reference, not to every reference of
+    /// the same element.
+    private func ready(_ element: AXElement) throws(AXCallFailure) -> AXUIElement {
+        var pid: pid_t = 0
+        try check(AXUIElementGetPid(element.raw, &pid))
+        guard pid != getpid() else { throw .ownProcess }
         AXUIElementSetMessagingTimeout(element.raw, Self.messagingTimeout)
         return element.raw
     }
@@ -296,7 +312,7 @@ struct LiveAccessibilityCalls: AccessibilityCalls {
 
     private func list(_ name: String, of element: AXElement, limit: Int) throws(AXCallFailure) -> [AXElement] {
         var values: CFArray?
-        let error = AXUIElementCopyAttributeValues(ready(element), name as CFString, 0, limit, &values)
+        let error = try AXUIElementCopyAttributeValues(ready(element), name as CFString, 0, limit, &values)
         if error == .illegalArgument {
             // An empty list has no index 0, which some apps answer like this.
             var count: CFIndex = -1
@@ -340,6 +356,7 @@ private extension AXSettable {
         case .value: kAXValueAttribute
         case .selectedText: kAXSelectedTextAttribute
         case .selected: kAXSelectedAttribute
+        case .main: kAXMainAttribute
         }
     }
 }
@@ -375,7 +392,6 @@ private final class ChangeObservation: @unchecked Sendable {
         guard error == .success, let created else { throw AXCallFailure(error == .success ? .failure : error) }
         subscription = Subscription(observer: created, handler: Handler(handler))
         CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(created), .commonModes)
-        AXUIElementSetMessagingTimeout(application, 0.5)
         let context = Unmanaged.passUnretained(subscription.handler).toOpaque()
         var accepted = false
         for name in Self.notifications {

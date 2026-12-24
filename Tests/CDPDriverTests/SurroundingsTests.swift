@@ -15,7 +15,7 @@ struct SurroundingsTests {
     ] as [(JSONValue?, ElementSignals.InItem, Surroundings)])
     func whatCannotBeReadIsUnknown(answer: JSONValue?, inItem: ElementSignals.InItem, surroundings: Surroundings) {
         let around = Around(answer)
-        #expect(around.inItem == inItem && around.surroundings == surroundings)
+        #expect(around.inItem == inItem && around.surroundings.texts == surroundings.texts)
     }
 
     /// `now` is seen from the first look of the action on, or only from the last one, after the pointer moved.
@@ -38,16 +38,16 @@ struct SurroundingsTests {
         return harness
     }
 
-    @Test func onlyWhileTypingAHintMayAppear() {
+    @Test func aHintMayAppearOnlyAfterTheFocus() {
         let before = Around(["inItem": "no", "texts": ["Name"]])
         let hinted = Around(["inItem": "no", "texts": ["Name", "At least 2 letters"]])
-        #expect(hinted.stillFits(before, isTyping: true) && !hinted.stillFits(before, isTyping: false))
-        for isTyping in [true, false] {
-            #expect(before.stillFits(before, isTyping: isTyping))
-            #expect(!Around(["inItem": "yes", "texts": ["Name"]]).stillFits(before, isTyping: isTyping))
+        #expect(hinted.stillFits(before, isAfterFocus: true) && !hinted.stillFits(before, isAfterFocus: false))
+        for isAfterFocus in [true, false] {
+            #expect(before.stillFits(before, isAfterFocus: isAfterFocus))
+            #expect(!Around(["inItem": "yes", "texts": ["Name"]]).stillFits(before, isAfterFocus: isAfterFocus))
             let item = Around(["inItem": "yes", "texts": ["One"]])
-            #expect(!Around(["inItem": "yes", "texts": ["Two"]]).stillFits(item, isTyping: isTyping))
-            #expect(!Around(nil).stillFits(before, isTyping: isTyping) && Around(nil).stillFits(Around(nil), isTyping: isTyping))
+            #expect(!Around(["inItem": "yes", "texts": ["Two"]]).stillFits(item, isAfterFocus: isAfterFocus))
+            #expect(!Around(nil).stillFits(before, isAfterFocus: isAfterFocus) && Around(nil).stillFits(Around(nil), isAfterFocus: isAfterFocus))
         }
     }
 
@@ -75,5 +75,70 @@ struct SurroundingsTests {
             #expect(try await harness.perform(intent).error == .notDispatched(.surroundingsChanged), "\(intent)")
             #expect(harness.browser.input.isEmpty && !harness.browser.commands.contains { $0.method == "DOM.focus" }, "\(intent)")
         }
+    }
+
+    /// While a person reads the prompt, only the engine compares, so what is not shown has to be in there too.
+    @Test(arguments: [["states": "2"], ["rest": ["Berta"]]] as [[String: JSONValue]])
+    func whatIsNotShownIsPartOfTheSurroundings(change: [String: JSONValue]) {
+        let before: [String: JSONValue] = ["inItem": "no", "texts": ["Delete?"], "rest": ["Anna"], "states": "1"]
+        let now = Around(.object(before.merging(change) { $1 })).surroundings
+        #expect(now.texts == ["Delete?"] && now != Around(.object(before)).surroundings)
+    }
+
+    private static let intents: [Intent] = [
+        .click(Fixture.point), .hover(Fixture.point), .typeText("x", into: Fixture.point), .scroll(Fixture.point, dx: 0, dy: 9),
+    ]
+
+    /// A driver that says it compared, although it did not, would get past the permit. So a look answers for itself.
+    @Test func withoutAComparisonThereIsNoEvent() async throws {
+        for intent in Self.intents + [.drag(from: Fixture.point, to: Fixture.farPoint, kind: .html5)] {
+            let harness = try await Harness()
+            let refused = try await harness.perform(intent, textsMustBeUnchanged: true)
+            #expect(refused.error == .notDispatched(.textsNotCompared), "\(intent), nobody rated it")
+            #expect(!harness.browser.input.contains { $0 != "Input.setInterceptDrags" }, "\(intent)")
+        }
+        for intent in Self.intents {
+            let harness = try await Harness(), driver = harness.driver
+            _ = try await within { await driver.signals(for: Fixture.point, in: Fixture.window) }
+            #expect(try await harness.perform(intent, textsMustBeUnchanged: true).error == nil, "\(intent)")
+        }
+    }
+
+    /// They were unknown for the rating and still are. That is no comparison.
+    @Test func unknownTextsAreNotCompared() async throws {
+        for hidden in [["texts": .null, "beside": 0], ["texts": ["One"], "beside": 1001]] as [[String: JSONValue]] {
+            let harness = try await Harness(), driver = harness.driver
+            let near: [String: JSONValue] = ["inItem": "no", "texts": hidden["texts"]!, "frame": "none", "same": true]
+            harness.browser.onRead { name, _ in
+                switch name {
+                case "signals": .result(.object(near.merging(["token": "t", "role": "button", "beside": hidden["beside"]!]) { $1 }))
+                case "aim": .result(FakeBrowser.aim("t"))
+                case "around", "confirm": .result(.object(near))
+                default: nil
+                }
+            }
+            let signals = try await within { await driver.signals(for: Fixture.point, in: Fixture.window) }
+            #expect(signals?.surroundings == .unknown)
+            #expect(try await harness.perform(.click(Fixture.point), textsMustBeUnchanged: true).error == .notDispatched(.textsNotCompared))
+            #expect(harness.browser.input.isEmpty)
+        }
+    }
+
+    /// Command-S goes to the page when nothing has the focus, and then the page has to stay as it is.
+    @Test(arguments: [("page", nil, nil), (.null, nil, .textsNotCompared), ("page", "changed", .surroundingsChanged)]
+        as [(JSONValue, JSONValue?, NotDispatchedReason?)])
+    func aCommandWithNothingFocusedComparesThePage(bare: JSONValue, problem: JSONValue?, reason: NotDispatchedReason?) async throws {
+        let harness = try await Harness()
+        harness.browser.onRead { name, _ in
+            switch name {
+            case "focused": .result(["token": .null, "hosts": 0])
+            case "unfocusedPage": .result(bare)
+            case "confirmFocus": .result(problem.map { ["problem": $0] } ?? ["same": true])
+            default: nil
+            }
+        }
+        let saved = try await harness.perform(.pressKey(KeyPress(key: "s", modifiers: [.command])), textsMustBeUnchanged: true)
+        #expect(saved.error == reason.map { .notDispatched($0) })
+        #expect(harness.browser.input.isEmpty == (reason != nil))
     }
 }

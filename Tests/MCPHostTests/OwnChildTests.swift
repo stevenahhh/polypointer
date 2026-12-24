@@ -18,11 +18,13 @@ struct OwnChildTests {
     }
 
     @Test func expectedChildRunsWithTheFixedEnvironment() throws {
-        setenv("POLY_TEST_LEAK_CHILD", "1", 1)
-        defer { unsetenv("POLY_TEST_LEAK_CHILD") }
+        // The shell sets the last four itself.
+        let ours = Set(ProcessInfo.processInfo.environment.keys)
+            .subtracting(ChildProcess.environment.keys).subtracting(["PWD", "SHLVL", "_", "OLDPWD"])
         let (refusal, text) = try output { _ in true }
         #expect(refusal == nil)
-        #expect(text.hasPrefix("ran\n") && text.contains("PATH=/usr/bin:/bin") && !text.contains("POLY_TEST_LEAK"))
+        #expect(text.hasPrefix("ran\n") && text.contains("PATH=/usr/bin:/bin"))
+        #expect(!ours.isEmpty && ours.allSatisfy { !text.contains("\n\($0)=") })
     }
 
     /// The real comparison: a shell is not this program, and none of its code runs.

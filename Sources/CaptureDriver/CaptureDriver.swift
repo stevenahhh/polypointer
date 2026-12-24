@@ -17,8 +17,8 @@ public enum CaptureError: Error, Hashable, Sendable {
     /// The window was resized meanwhile, or its size is not certain, so pixels could not be
     /// converted to window points. Ask again.
     case geometryUncertain
-    /// Nothing solid touches the border of the picture. It may contain a shadow, which would shift
-    /// every point, or the window draws its own shape inside a transparent margin. Asking again does
+    /// Nothing solid touches one of the four sides of the picture. It may contain a shadow, which would
+    /// shift every point, or the window draws its own shape inside a transparent margin. Asking again does
     /// not help while the window looks like this.
     case borderEmpty
     /// An earlier capture of this window has not returned.
@@ -42,6 +42,11 @@ public final class WindowCapture: Sendable {
     /// From here on a window gets no second capture, so that a few windows that hang again and again
     /// leave places for others. Four seats with two captures each stay below it.
     static let maxPendingForSecond = 8
+    /// A picture call whose window closes may never be answered. It holds no thread then and gives its place
+    /// back, but it cannot be ended and what the system keeps for it is not known. So these are bounded apart,
+    /// and by seat, so that one agent cannot use them up for the others.
+    static let maxClosed = 256
+    static let maxClosedPerSeat = 64
     /// How old the last answers about window and lease may be when an image is returned.
     static let maxAnswerAge = Duration.milliseconds(100)
 
@@ -51,9 +56,25 @@ public final class WindowCapture: Sendable {
     private let timeout: Duration
     private let ownPID: Int32
     private let encode: @Sendable (CGImage) -> Data?
-    /// Captures whose calls have not all returned, including those given up on, each with the number
-    /// of its parts that still run.
-    private let pending = Mutex<[Ticket: Int]>([:])
+    /// Captures whose calls have not all returned, including those given up on.
+    private let state = Mutex(State())
+
+    private struct State {
+        var pending: [Ticket: Pending] = [:]
+        var isLooking = false
+        var mustLookAgain = false
+    }
+
+    private struct Pending {
+        let seat: SeatID?
+        /// Parts that still run.
+        var parts = 1
+        /// 1 while a call into ScreenCaptureKit has returned and its answer is missing, so that no thread waits.
+        var unanswered = 0
+        var isClosed = false
+
+        var isWaiting: Bool { unanswered > 0 && !isClosed }
+    }
 
     private struct Ticket: Hashable {
         let window: WindowRef
@@ -78,20 +99,29 @@ public final class WindowCapture: Sendable {
 
     /// Returns the whole window, or throws within the timeout and returns no image.
     ///
+    /// A window that changes its size and back between the lookups before and after the picture is noticed only
+    /// if the catalog watches it and its app reports the change before the last lookup. Otherwise the points of
+    /// the image can be off, so take points for actions from the elements.
+    ///
     /// `isLeased` says whether the caller's seat still holds `window`. It is asked before the
     /// capture, between its steps and, together with the window, once more after everything else.
     /// A gap remains that cannot be closed: both answers were true when they were given, up to
     /// `maxAnswerAge` before the return, and the window or the lease can end right after. A caller
     /// that learns of a lost lease cancels its task, and drops an image it already got.
+    ///
+    /// `seat` is the one that holds the lease; only the screen cases have none.
     public func capture(
-        _ window: WindowRef, isLeased: @escaping @Sendable () async -> Bool
+        _ window: WindowRef, by seat: SeatID?, isLeased: @escaping @Sendable () async -> Bool
     ) async throws(CaptureError) -> CapturedImage {
         guard window.pid != ownPID else { throw .leaseLost }
-        let ticket = try begin(window)
-        defer { endPart(of: ticket) }
+        let ticket = try begin(window, by: seat)
+        defer {
+            endPart(of: ticket)
+            releaseClosed()
+        }
         let deadline = clock.now + timeout
         let (image, start) = try await bounded(ticket, until: deadline) { [self] () async throws(CaptureError) in
-            try await run(window, until: deadline, isLeased: isLeased)
+            try await run(window, ticket, until: deadline, isLeased: isLeased)
         }
         while true {
             let asked = clock.now
@@ -138,26 +168,80 @@ public final class WindowCapture: Sendable {
         return try first.get()
     }
 
-    private func begin(_ window: WindowRef) throws(CaptureError) -> Ticket {
-        try pending.withLock { pending throws(CaptureError) in
-            let own = pending.keys.count { $0.window == window }
-            let all = pending.count
-            guard own == 0 || (own < Self.maxPendingPerWindow && all < Self.maxPendingForSecond) else { throw .busy }
-            guard all < Self.maxPending else { throw .overloaded }
-            let ticket = Ticket(window: window)
-            pending[ticket] = 1
-            return ticket
+    private func begin(_ window: WindowRef, by seat: SeatID?) throws(CaptureError) -> Ticket {
+        do throws(CaptureError) {
+            return try state.withLock { state throws(CaptureError) in
+                let open = state.pending.filter { !$0.value.isClosed }
+                let own = open.keys.count { $0.window == window }
+                guard own == 0 || (own < Self.maxPendingPerWindow && open.count < Self.maxPendingForSecond) else { throw .busy }
+                let closed = state.pending.values.filter(\.isClosed)
+                guard open.count < Self.maxPending, closed.count < Self.maxClosed,
+                      closed.count(where: { $0.seat == seat }) < Self.maxClosedPerSeat
+                else { throw .overloaded }
+                let ticket = Ticket(window: window)
+                state.pending[ticket] = Pending(seat: seat)
+                return ticket
+            }
+        } catch {
+            releaseClosed()
+            throw error
         }
     }
 
     private func beginPart(of ticket: Ticket) {
-        pending.withLock { $0[ticket]? += 1 }
+        state.withLock { $0.pending[ticket]?.parts += 1 }
     }
 
     private func endPart(of ticket: Ticket) {
-        pending.withLock { pending in
-            let left = (pending[ticket] ?? 1) - 1
-            pending[ticket] = left > 0 ? left : nil
+        state.withLock { state in
+            state.pending[ticket]?.parts -= 1
+            if state.pending[ticket]?.parts == 0 { state.pending[ticket] = nil }
+        }
+    }
+
+    private func changeUnanswered(of ticket: Ticket, by change: Int) {
+        let isGivenUp = state.withLock { state in
+            state.pending[ticket]?.unanswered += change
+            return state.pending[ticket].map { $0.isWaiting && $0.parts == 1 } ?? false
+        }
+        if isGivenUp { releaseClosed() }
+    }
+
+    /// Looks which windows with an unanswered call are gone. Their calls no longer take a place. Only one look
+    /// runs at a time, because it can block.
+    private func releaseClosed() {
+        let isFirst = state.withLock { state in
+            guard state.pending.values.contains(where: \.isWaiting) else { return false }
+            defer { state.isLooking = true }
+            if state.isLooking { state.mustLookAgain = true }
+            return !state.isLooking
+        }
+        guard isFirst else { return }
+        Task.detached { [self] in
+            repeat {
+                let windows = state.withLock { state in
+                    state.mustLookAgain = false
+                    return Set(state.pending.filter(\.value.isWaiting).keys.map(\.window))
+                }
+                for window in windows {
+                    guard await isGone(window) else { continue }
+                    state.withLock { state in
+                        for (ticket, pending) in state.pending where ticket.window == window && pending.isWaiting {
+                            state.pending[ticket]?.isClosed = true
+                        }
+                    }
+                }
+            } while state.withLock { state in
+                state.isLooking = state.mustLookAgain
+                return state.isLooking
+            }
+        }
+    }
+
+    /// An app can keep a window that it closed. The window server then lists it off screen.
+    private func isGone(_ window: WindowRef) async -> Bool {
+        await offPool { [lookup] in
+            do { return try lookup.facts(of: window)?.isOnScreen != true } catch { return false }
         }
     }
 
@@ -169,12 +253,12 @@ public final class WindowCapture: Sendable {
     }
 
     private func run(
-        _ window: WindowRef, until deadline: Moment, isLeased: @escaping @Sendable () async -> Bool
+        _ window: WindowRef, _ ticket: Ticket, until deadline: Moment, isLeased: @escaping @Sendable () async -> Bool
     ) async throws(CaptureError) -> (CapturedImage, WindowFacts) {
         let start = try await check(window, against: nil, until: deadline, isLeased: isLeased)
 
         try await requirePermission()
-        let listed = await answer { [screen] in screen.windows($0) }
+        let listed = await ask(ticket) { [screen] in screen.windows($0) }
         // Checked before the outcome is judged: a window that closed is the reason for what failed.
         _ = try await check(window, against: start, until: deadline, isLeased: isLeased)
         let windows = try listed.get()
@@ -190,16 +274,16 @@ public final class WindowCapture: Sendable {
         else { throw .geometryUncertain }
 
         try await requirePermission()
-        let taken = await answer { found.filter.frame(width: geometry.width, height: geometry.height, $0) }
+        let taken = await ask(ticket) { found.filter.frame(width: geometry.width, height: geometry.height, $0) }
         _ = try await check(window, against: start, until: deadline, isLeased: isLeased)
         let frame = try taken.get()
-        // The lookups cannot see a window that was resized for the picture and is back. The frame can,
-        // if its rectangle belongs to the moment of the picture.
+        // The lookups before and after the picture agree. They cannot see a window that was resized for
+        // the picture and is back; a rectangle can, but macOS 27.3 gives none with a single picture.
         guard frame.image.width == geometry.width, frame.image.height == geometry.height,
-              let captured = frame.windowSize, CaptureGeometry.isSame(captured, start.size)
+              frame.windowSize.map({ CaptureGeometry.isSame($0, start.size) }) ?? true
         else { throw .geometryUncertain }
         let encoded: Result<Data, CaptureError> = await offPool { [encode] in
-            if WindowBorder.isEmpty(in: frame.image) {
+            if WindowBorder.hasGap(in: frame.image) {
                 return .failure(WindowBorder.isBlank(frame.image) ? .unavailable : .borderEmpty)
             }
             return encode(frame.image).map { .success($0) } ?? .failure(.unavailable)
@@ -224,7 +308,9 @@ public final class WindowCapture: Sendable {
             throw start.process == nil || facts.process == nil ? .unavailable : .leaseLost
         }
         guard facts.isOnScreen else { throw .notOnScreen }
-        if let start, !CaptureGeometry.isSame(start.size, facts.size) { throw .geometryUncertain }
+        if let start, start.resizes != facts.resizes || !CaptureGeometry.isSame(start.size, facts.size) {
+            throw .geometryUncertain
+        }
         return facts
     }
 
@@ -241,6 +327,19 @@ public final class WindowCapture: Sendable {
         await answer { $0(work()) }
     }
 
+    /// A call into ScreenCaptureKit, which answers later or never.
+    private func ask<T: Sendable>(
+        _ ticket: Ticket, _ start: @escaping @Sendable (@escaping @Sendable (T) -> Void) -> Void
+    ) async -> T {
+        await answer { [self] done in
+            start { result in
+                self.changeUnanswered(of: ticket, by: -1)
+                done(result)
+            }
+            changeUnanswered(of: ticket, by: 1)
+        }
+    }
+
     private func answer<T: Sendable>(_ start: @escaping @Sendable (@escaping @Sendable (T) -> Void) -> Void) async -> T {
         await withCheckedContinuation { continuation in
             DispatchQueue.global(qos: .userInitiated).async { start { continuation.resume(returning: $0) } }
@@ -252,6 +351,8 @@ struct WindowFacts: Equatable, Sendable {
     let size: CGSize
     let isOnScreen: Bool
     let process: ProcessStart?
+    /// Only a difference says something.
+    var resizes = 0
 }
 
 protocol WindowLookup: Sendable {
@@ -264,6 +365,7 @@ struct LiveWindowLookup: WindowLookup {
 
     func facts(of window: WindowRef) throws -> WindowFacts? {
         guard let info = try catalog.windows().first(where: { $0.window == window }) else { return nil }
-        return WindowFacts(size: info.frame.size, isOnScreen: info.isOnScreen, process: info.processStart)
+        return WindowFacts(size: info.frame.size, isOnScreen: info.isOnScreen, process: info.processStart,
+            resizes: catalog.resizes(of: window))
     }
 }

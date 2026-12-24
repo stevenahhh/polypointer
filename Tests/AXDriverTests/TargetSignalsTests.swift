@@ -90,7 +90,7 @@ import Testing
         let ref = try await harness.ref("Name")
         let found = try await harness.signals(for: point)
         #expect(found.identity == ref.token)
-        #expect(found.visibleText == nil)
+        #expect(found.visibleText == "")
     }
 
     @Test func aPointIsUnknownUnlessTheObservedElementIsStillThere() async throws {
@@ -131,6 +131,26 @@ import Testing
         #expect(try await harness.signals(harness.ref("Save")).isDefaultButton)
     }
 
+    /// Return presses it, whatever its name for assistive software is.
+    @Test func theDefaultButtonIsNamedByWhatItShows() async throws {
+        app.add(20, "AXTextField", label: "Name")
+        app.addButton(10, "Search")
+        app.change { $0.elements[FakeApp.root]!.links[.defaultButton] = 10 }
+        func name() async throws -> String? { try await harness.signals(harness.ref("Name")).defaultButtonLabel }
+        #expect(try await name() == "Search")
+        app.add(11, "AXStaticText", value: .text("Search"), to: 10)
+        #expect(try await name() == "Search")
+        app.change { state in state.change(11) { $0.value = .text("Delete account") } }
+        #expect(try await name() == "Delete account / Search")
+        app.change { state in state.change(10) { $0.attributes.label = nil } }
+        #expect(try await name() == "Delete account")
+        // Behind more parts than are read.
+        app.change { state in state.change(10) { ($0.attributes.label, $0.children) = ("Search", []) } }
+        for id in Int32(100)..<160 { app.add(id, "AXImage", to: 10) }
+        app.change { state in state.change(10) { $0.children.append(11) } }
+        #expect(try await name() == nil)
+    }
+
     @Test func aPasswordIsLookedForInTheFormOrElseInTheWindow() async throws {
         app.add(10, "AXGroup") { $0.attributes.subrole = "AXLandmarkForm" }
         app.addButton(11, "Search", to: 10)
@@ -148,7 +168,19 @@ import Testing
         harness.app.addSecureField(11, "secret")
         let found = try await harness.signals(harness.ref("Go"))
         #expect(found.asksPassword == nil)
-        #expect(found.visibleText == nil)
+    }
+
+    /// No text is something else than a text that was not reached.
+    @Test func aTextThatWasNotReadIsNotTakenForNone() async throws {
+        app.addButton(10, "Search")
+        app.add(11, "AXImage", to: 10)
+        #expect(try await harness.signals(harness.ref("Search")).visibleText == "")
+        app.add(12, "AXStaticText", value: .text("Delete account"), to: 10)
+        #expect(try await harness.signals(harness.ref("Search")).visibleText == "Delete account")
+        app.change { state in state.change(10) { $0.children = [11] } }
+        for id in Int32(100)..<160 { app.add(id, "AXImage", to: 10) }
+        app.change { state in state.change(10) { $0.children.append(12) } }
+        #expect(try await harness.signals(harness.ref("Search")).visibleText == nil)
     }
 
     @Test func descriptionsContainNoContent() async throws {
@@ -231,13 +263,30 @@ import Testing
     }
 
     /// No item: a pane that shows one name, and a window with the name beside the button.
-    @Test(arguments: [true, false], ["AXStaticText", "AXTextField"])
-    func withoutAnItemTheClosestTextIsTold(isInPane: Bool, role: String) async throws {
+    @Test(arguments: [true, false])
+    func withoutAnItemTheClosestTextIsTold(isInPane: Bool) async throws {
         let parent = isInPane ? Int32(9) : FakeApp.root
         if isInPane { app.add(9, "AXGroup") }
-        app.add(10, role, value: .text("Alice"), to: parent)
+        app.add(10, "AXStaticText", value: .text("Alice"), to: parent)
         app.addButton(11, "Delete", to: parent)
         #expect(try await surroundings() == ["Alice"])
+    }
+
+    /// In a list a field names the item. Anywhere else, and in every page, it is told by its label.
+    @Test(arguments: [("AXTable", nil), ("AXTable", "Name"), ("AXTable", "PIN"), ("AXGroup", nil), ("AXGroup", "To"), ("AXGroup", "Verification code"),
+                      ("AXWebArea", "To"), ("AXWebArea", nil)] as [(String, String?)])
+    func theValueOfAFieldIsToldOnlyWhereItNamesAnItemOrForATargetThatSends(container: String, label: String?) async throws {
+        app.add(8, container)
+        for row in [Int32(20), 30] {
+            app.add(row, container == "AXGroup" ? "AXGroup" : "AXRow", to: container == "AXGroup" && row == 30 ? FakeApp.root : 8)
+            app.add(row + 1, "AXTextField", label: label, value: .text("alice \(row)"), to: row)
+            app.addButton(row + 2, "Send \(row)", to: row)
+        }
+        let isSecret = label == "PIN" || label == "Verification code", signals = try await harness.signals(harness.ref("Send 20"))
+        let names: [String] = label.map { [$0] } ?? []
+        let namesItem = container == "AXTable" && !isSecret
+        #expect(signals.surroundings.texts == (namesItem ? ["alice 20"] : names))
+        #expect(signals.surroundingsWithValues.texts == (namesItem ? ["alice 20"] : isSecret || label == nil ? names : names + ["alice 20"]))
     }
 
     /// The name of a link is not around it, also when a text in the link has it.
@@ -269,14 +318,14 @@ import Testing
         app.addButton(10, "Delete", to: 9)
         app.add(11, "AXGroup")
         app.add(12, "AXStaticText", value: .text("Inbox"), to: 11)
-        #expect(try await harness.signals(harness.ref("Delete")).surroundings == .none)
+        #expect(try await harness.signals(harness.ref("Delete")).surroundings.texts == [])
     }
 
     @Test func aSecureFieldTellsNothingAndWhatWasNotReadIsUnknown() async throws {
         app.add(9, "AXGroup")
         app.addSecureField(10, "secret", to: 9)
         app.addButton(11, "Delete", to: 9)
-        #expect(try await harness.signals(harness.ref("Delete")).surroundings == .none)
+        #expect(try await harness.signals(harness.ref("Delete")).surroundings.texts == [])
         #expect(app.change { $0.secretReads } == 0)
         app.add(12, "AXStaticText", value: .text("Alice"), to: 9) { $0.attributes.unread = [.value] }
         #expect(try await harness.signals(harness.ref("Delete")).surroundings == .unknown)
@@ -286,16 +335,16 @@ import Testing
     @Test(arguments: [true, false])
     func anActionIsNotAboutAnotherNameThanTheOneThatWasTold(isLate: Bool) async throws {
         app.add(9, "AXGroup")
-        app.add(10, "AXTextField", value: .text("Alice"), to: 9)
+        app.add(10, "AXTextField", label: "Name", value: .text("Alice"), to: 9)
         app.addButton(11, "Delete", to: 9)
         let ref = try await harness.ref("Delete")
-        #expect(try await harness.signals(ref).surroundings.texts == ["Alice"])
+        #expect(try await harness.signals(ref).surroundingsWithValues.texts == ["Name", "Alice"])
         let change: @Sendable () -> Void = { [app] in app.change { state in state.change(10) { $0.value = .text("Bob") } } }
         if isLate { harness.validity.during(1, change) } else { change() }
         #expect(try await harness.perform(.click(.element(ref))).error == .notDispatched(.surroundingsChanged))
         #expect(app.pressed.isEmpty)
         // Asked again, the person sees the other name.
-        #expect(try await harness.signals(ref).surroundings.texts == ["Bob"])
+        #expect(try await harness.signals(ref).surroundingsWithValues.texts == ["Name", "Bob"])
         #expect(try await harness.perform(.click(.element(ref))).error == nil)
         #expect(app.pressed == [11])
     }
@@ -338,11 +387,43 @@ import Testing
         #expect(try await harness.signals(harness.ref("Save")).isInListItem == expected)
     }
 
+    /// Two groups beside a splitter or in a toolbar are parts of the window. A page can claim both roles, and
+    /// a group beside one with the same button can be an item everywhere.
+    @Test(arguments: ["AXSplitter", "AXToolbar"], [(false, "Edit", false), (true, "Edit", nil), (false, "Save", true)] as [(Bool, String, Bool?)])
+    func groupsBesideASplitterOrInAToolbarAreNoItems(part: String, place: (isWeb: Bool, other: String, expected: Bool?)) async throws {
+        app.add(8, place.isWeb ? "AXWebArea" : "AXGroup")
+        app.add(9, part == "AXToolbar" ? "AXToolbar" : "AXGroup", to: 8)
+        if part == "AXSplitter" { app.add(40, "AXSplitter", to: 9) }
+        for (id, name) in [(Int32(10), "Save"), (20, place.other)] {
+            app.add(id, "AXGroup", to: 9)
+            app.addButton(id + 1, name, to: id)
+            app.add(id + 2, "AXStaticText", value: .text("Part \(id)"), to: id)
+        }
+        _ = try await harness.observe()
+        let ref = try #require(harness.driver.references.reference(to: FakeApp.element(11), in: FakeApp.leased))
+        #expect(try await harness.signals(ref).isInListItem == place.expected)
+    }
+
+    /// A splitter does not say what is in the parts beside it: two of them with the same button can be items.
+    @Test(arguments: [("Save", nil), ("Edit", false)] as [(String, Bool?)])
+    func aPartBesideASplitterWithTheSameButtonMayBeAnItem(other: String, expected: Bool?) async throws {
+        app.add(9, "AXGroup")
+        for (id, name) in [(Int32(10), "Save"), (20, other)] {
+            app.add(id, "AXScrollArea", to: 9)
+            app.addButton(id + 1, name, to: id)
+        }
+        app.add(30, "AXSplitter", to: 9)
+        _ = try await harness.observe()
+        let ref = try #require(harness.driver.references.reference(to: FakeApp.element(11), in: FakeApp.leased))
+        #expect(try await harness.signals(ref).isInListItem == expected)
+    }
+
     /// Lists and tables side by side can be items, and whether scroll areas are is not known.
     @Test(arguments: [("AXList", true), ("AXTable", true), ("AXScrollArea", nil), ("AXTabGroup", nil), ("AXWebArea", nil)] as [(String, Bool?)])
     func aContainerBesideAnotherWithTheSameButton(role: String, expected: Bool?) async throws {
+        app.add(9, "AXGroup")
         for id in [Int32(10), 30] {
-            app.add(id, role)
+            app.add(id, role, to: 9)
             app.add(id + 1, "AXStaticText", value: .text("Order \(id)"), to: id)
             app.addButton(id + 2, "Cancel", to: id)
         }
@@ -384,9 +465,9 @@ import Testing
     /// In web content the page claims a sheet of its own each time.
     @Test(arguments: [
         ("AXSheet", false, true), ("AXPopover", false, true), ("AXToolbar", false, true), ("AXGroup", false, false), ("AXScrollArea", false, false),
-        ("AXSheet", true, true), ("AXGroup", true, nil),
+        ("AXSheet", true, nil), ("AXGroup", true, nil),
     ] as [(String, Bool, Bool?)])
-    func onlyWhatThePageCannotChooseProvesADialogOrBar(role: String, isWeb: Bool, expected: Bool?) async throws {
+    func aDialogOrBarIsOnlyKnownOutsideOfWebContent(role: String, isWeb: Bool, expected: Bool?) async throws {
         app.add(9, role)
         if isWeb {
             app.add(10, "AXWebArea", to: 9)
@@ -395,6 +476,14 @@ import Testing
         app.add(12, "AXGroup", to: isWeb ? 11 : 9)
         app.addButton(13, "Cancel", to: 12)
         #expect(try await isInDialogOrBar() == expected)
+    }
+
+    /// The parents name a web area that the children leave out, or they break off.
+    @Test(arguments: [20, 99] as [Int32]) func aToolbarThatMayBeOfAPageProvesNothing(parent: Int32) async throws {
+        app.add(9, "AXToolbar") { $0.links[.parent] = parent }
+        app.addButton(10, "Cancel", to: 9)
+        app.change { $0.elements[20] = FakeElement(attributes: AXAttributes(role: "AXWebArea")) }
+        #expect(try await isInDialogOrBar() == nil)
     }
 
     /// The toolbar of a card is no place where Cancel only closes something.

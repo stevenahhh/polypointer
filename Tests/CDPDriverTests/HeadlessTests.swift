@@ -87,7 +87,7 @@ struct HeadlessTests {
             let result: Result<Delivery, ActionError> = try await within(20) { [driver, window, clock] in
                 let permit = ActionPermit(
                     seat: Fixture.seat, window: window, guardPlan: .verifyOnly, epoch: 0,
-                    deadline: clock.now + .seconds(10), validity: validity
+                    deadline: clock.now + .seconds(10), textsMustBeUnchanged: false, validity: validity
                 )
                 do throws(ActionError) {
                     return .success(try await driver.perform(intent, permit: permit))

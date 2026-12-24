@@ -19,7 +19,8 @@ import AppKit
 ///   cover       {win, by}                 put `by` over all of `win`; replies whether it is covered
 ///   swap        {win, with}               the two windows trade frames
 ///   screens     {}                        id, frame, visible (without menu bar and Dock), scale, pixelWidth, nativePixelWidth, scaled (null: unknown)
-///   tabs        {op, win?}                join makes B and C tabs of one window, select {win} selects one, separate
+///   tabs        {op, win?, afterMs?}      open makes a new tab with the title and frame of the selected one, after
+///               a while, so that a caller can look from before; closeNew closes it; join makes B and C tabs of one window, select {win} selects one, separate
 ///               gives both their frames back and A the keys; ok is false until the tab bar is gone, so repeat it then
 ///   markers     {win, on}                 plain content with five markers; replies center, size and color of each
 ///   fill        {win, color?}             plain content of one color "RRGGBB"; without color, the controls return
@@ -56,7 +57,8 @@ extension ProbeApp {
                     "canvas": target.canvasFrame.map { Self.json(Self.flip($0)) } ?? NSNull(),
                 ] as [String: Any])
             })]
-        case "tabs": return tabs(command["op"] as? String, window(command["win"]))
+        case "tabs":
+            return tabs(command["op"] as? String, window(command["win"]), after: Self.number(command["afterMs"]) ?? 0)
         case "yield":
             guard let pid = command["pid"] as? Int, let app = NSRunningApplication(processIdentifier: pid_t(pid)) else {
                 return ["error": "unknown pid"]
@@ -121,7 +123,7 @@ extension ProbeApp {
             return ["ok": window.frame == frames.1 && other.window.frame == frames.0]
         case "markers":
             target.showPlate(markers: command["on"] as? Bool ?? true, color: target.plate?.color)
-            return place(of: window).merging(["markers": target.markers()]) { $1 }
+            return place(of: window).merging(["markers": target.markers(), "background": Plate.background]) { $1 }
         case "fill":
             let color = command["color"] as? String
             if let color, Plate.parse(color) == nil { return ["error": "color is RRGGBB"] }
@@ -173,7 +175,7 @@ extension ProbeApp {
     private func window(_ name: Any?) -> ProbeWindow? { windows.first { $0.name == name as? String } }
 
     /// Joins them explicitly: automatic tabs stay off, so no other window can become a tab.
-    private func tabs(_ op: String?, _ target: ProbeWindow?) -> [String: Any] {
+    private func tabs(_ op: String?, _ target: ProbeWindow?, after: Double) -> [String: Any] {
         guard let a = window("A"), let b = window("B"), let c = window("C") else { return ["error": "a window is closed"] }
         var isDone = true
         switch op {
@@ -188,10 +190,30 @@ extension ProbeApp {
             }
             group.selectedWindow = target.window
             isDone = group.selectedWindow === target.window
+        case "open":
+            guard !framesBeforeTabs.isEmpty, extraTab == nil else { return ["error": "B and C are not joined, or there is a new tab"] }
+            let selected = b.window.tabGroup?.selectedWindow ?? b.window
+            schedule(after) { [weak self] in
+                guard let self else { return }
+                let new = makeWindow("D")
+                new.window.title = selected.title
+                new.window.setFrame(selected.frame, display: true)
+                extraTab = new
+                selected.addTabbedWindow(new.window, ordered: .above)
+                new.window.makeKeyAndOrderFront(nil)
+                CATransaction.flush()
+            }
+        case "closeNew":
+            guard let new = extraTab else { return ["error": "there is no new tab"] }
+            isDone = b.window.tabbedWindows?.contains(new.window) == true
+            new.window.close()
+            extraTab = nil
         case "separate":
             guard let frameOfB = framesBeforeTabs["B"], let frameOfC = framesBeforeTabs["C"] else {
                 return ["error": "B and C are not joined"]
             }
+            extraTab?.window.close()
+            extraTab = nil
             if b.window.tabbedWindows?.contains(c.window) == true { c.window.moveTabToNewWindow(nil) }
             layOut()
             b.window.setFrame(frameOfB, display: true)
@@ -202,7 +224,7 @@ extension ProbeApp {
             let hasTabBar = [b, c].contains { ($0.window.tabbedWindows?.count ?? 0) > 1 || $0.window.tabGroup?.isTabBarVisible == true }
             isDone = !hasTabBar && b.window.frame == frameOfB && c.window.frame == frameOfC
             if isDone { framesBeforeTabs = [:] }
-        default: return ["error": "op is join, select or separate"]
+        default: return ["error": "op is join, select, open, closeNew or separate"]
         }
         layOut()
         return [
@@ -324,6 +346,8 @@ extension ProbeApp {
 /// Plain content of one color, with five markers when asked. It has no constraints, so its window
 /// takes every size.
 final class Plate: NSView {
+    /// Neither another window nor the desktop has it by chance, as a grey could.
+    static let background = "4F9F9F"
     static let markerColors = ["FF0000", "00FF00", "0000FF", "FFFF00", "FF00FF"]
     private static let markerSide: CGFloat = 24
 
@@ -345,7 +369,7 @@ final class Plate: NSView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        (color.flatMap(Self.parse) ?? NSColor(srgbRed: 0.75, green: 0.75, blue: 0.75, alpha: 1)).setFill()
+        Self.parse(color ?? Self.background)?.setFill()
         bounds.fill()
         guard hasMarkers else { return }
         for (rect, color) in zip(markerRects, Self.markerColors) {

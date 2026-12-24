@@ -9,6 +9,8 @@ final class FakeValidity: PermitValidity {
     private let state = Mutex<(epoch: UInt64, events: Int)>((0, 0))
     private let rule: @Sendable (Int) -> ActionError?
 
+    let stopSignal = StopSignal()
+
     init(_ rule: @escaping @Sendable (Int) -> ActionError? = { _ in nil }) { self.rule = rule }
 
     var currentEpoch: UInt64 { state.withLock { $0.epoch } }
@@ -16,7 +18,8 @@ final class FakeValidity: PermitValidity {
 
     func stop() { state.withLock { $0.epoch += 1 } }
 
-    func authorizeEvent(deadline: Moment) throws(ActionError) {
+    func authorizeEvent(deadline: Moment, unless refusal: ActionError?) throws(ActionError) {
+        if let refusal { throw refusal }
         let number = state.withLock { state in
             state.events += 1
             return state.events
@@ -27,11 +30,13 @@ final class FakeValidity: PermitValidity {
 
 extension Harness {
     func perform(
-        _ intent: Intent, seat: SeatID = Fixture.seat, validity: FakeValidity = FakeValidity()
+        _ intent: Intent, seat: SeatID = Fixture.seat, validity: FakeValidity = FakeValidity(),
+        textsMustBeUnchanged: Bool = false
     ) async throws -> Result<Delivery, ActionError> {
         try await within { [driver, clock] in
             let permit = ActionPermit(
-                seat: seat, window: Fixture.window, guardPlan: .verifyOnly, epoch: 0, deadline: clock.now + .seconds(10), validity: validity
+                seat: seat, window: Fixture.window, guardPlan: .verifyOnly, epoch: 0, deadline: clock.now + .seconds(10),
+                textsMustBeUnchanged: textsMustBeUnchanged, validity: validity
             )
             do throws(ActionError) {
                 return .success(try await driver.perform(intent, permit: permit))

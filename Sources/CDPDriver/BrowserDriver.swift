@@ -121,6 +121,7 @@ public final class BrowserDriver: Sendable {
         let identity: String
         let doubt: ElementSignals.Unproven?
         let around: Around
+        let areTextsKnown: Bool
     }
 
     private struct State {
@@ -312,17 +313,17 @@ public final class BrowserDriver: Sendable {
               let identity = seen["token"]?.string, let role = seen["role"]?.string,
               let hidesText = try? await page.hasClosedRoot(seen["beside"], in: document, until: deadline)
         else { return nil }
-        let around = Around(seen)
-        let judged = Judged(identity: identity, doubt: found.doubt, around: around)
+        let around = Around(seen), surroundings = hidesText ? .unknown : around.surroundings
+        let judged = Judged(identity: identity, doubt: found.doubt, around: around, areTextsKnown: surroundings.texts != nil)
         state.withLock { $0.judged[window, default: [:]][target] = judged }
         return ElementSignals(
             identity: identity, role: role, roleOrigin: seen["origin"]?.string.flatMap(ElementSignals.RoleOrigin.init) ?? .unknown,
             unproven: seen["unproven"] == .null
                 ? found.doubt : seen["unproven"]?.string.flatMap(ElementSignals.Unproven.init) ?? .otherParts,
             label: seen["label"]?.string, visibleText: seen["text"]?.string,
-            surroundings: hidesText ? .unknown : around.surroundings, inItem: around.inItem,
+            surroundings: surroundings, inItem: around.inItem,
             inDialogOrBar: seen["inDialogOrBar"]?.string.flatMap(ElementSignals.InDialogOrBar.init) ?? .unknown,
-            isSecure: seen["secure"]?.bool ?? true, mayBeSecret: seen["mayBeSecret"]?.bool ?? true, isDefaultButton: seen["isDefault"]?.bool ?? false,
+            isSecure: seen["secure"]?.bool ?? true, mayBeSecret: Self.mayBeSecret(seen), isDefaultButton: seen["isDefault"]?.bool ?? false,
             submitsForm: seen["submits"]?.bool ?? false,
             form: seen["form"].flatMap { form in
                 form["method"]?.string.map { method in
@@ -360,6 +361,12 @@ public final class BrowserDriver: Sendable {
             let layout = try await PageLayout.read(page, document, frame: frame(of: window), until: deadline)
             return layout?.pagePoint(point).map { ["x": .number($0.x), "y": .number($0.y)] }
         }
+    }
+
+    /// By the words of a field, or because it was a password field before.
+    static func mayBeSecret(_ seen: JSONValue) -> Bool {
+        guard let words = seen["words"], seen["wasSecret"]?.bool == false else { return true }
+        return words.string.map(SecretWords.areIn) ?? false
     }
 
     private func judgedToken(

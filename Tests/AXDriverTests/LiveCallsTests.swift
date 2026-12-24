@@ -54,20 +54,18 @@ import Testing
         #expect(throws: AXCallFailure.cannotComplete) { try parse(["AXRole": failed(.cannotComplete)]) }
     }
 
-    @Test func theValueAndTheChildrenAreToldApartFromTheirErrors() throws {
-        func inside(_ value: AnyObject, _ children: AnyObject) throws -> AXInside {
-            try #require(LiveAccessibilityCalls.inside(from: [value, children], limit: 2))
+    @Test func childrenAreToldApartFromTheirErrors() throws {
+        let child = AXUIElementCreateApplication(9_999_999)
+        func children(_ value: AnyObject) throws -> [AXElement] {
+            try #require(LiveAccessibilityCalls.children(from: value, limit: 2)).get().elements
         }
-        let child = AXUIElementCreateApplication(9_999_999), text = "Alice" as NSString
-        let found = try inside(text, [child] as NSArray)
-        #expect(try found.value.get() == .text("Alice"))
-        #expect(try found.children.get().elements == [AXElement(child)])
-        #expect(try inside(failed(.noValue), failed(.attributeUnsupported)).value.get() == nil)
-        #expect(try inside(failed(.noValue), failed(.attributeUnsupported)).children.get().elements.isEmpty)
-        #expect(throws: AXCallFailure.cannotComplete) { try inside(failed(.cannotComplete), [] as NSArray).value.get() }
-        #expect(throws: AXCallFailure.invalidElement) { try inside(text, failed(.invalidUIElement)).children.get() }
+        #expect(try children([child] as NSArray) == [AXElement(child)])
+        #expect(try children(failed(.noValue)).isEmpty)
+        #expect(try children(failed(.attributeUnsupported)).isEmpty)
+        #expect(throws: AXCallFailure.cannotComplete) { try children(failed(.cannotComplete)) }
+        #expect(throws: AXCallFailure.invalidElement) { try children(failed(.invalidUIElement)) }
         // More than are wanted are asked for in another way.
-        #expect(LiveAccessibilityCalls.inside(from: [text, [child, child, child] as NSArray], limit: 2) == nil)
+        #expect(LiveAccessibilityCalls.children(from: [child, child, child] as NSArray, limit: 2) == nil)
     }
 
     @Test func aProcessThatDoesNotExistIsAnErrorForEveryCall() {
@@ -77,9 +75,32 @@ import Testing
         let calls = LiveAccessibilityCalls()
         #expect(throws: AXCallFailure.self) { try calls.attributes(of: element) }
         #expect(throws: AXCallFailure.self) { try calls.children(of: element, limit: 1) }
-        #expect(throws: AXCallFailure.self) { try calls.inside(of: element, limit: 1) }
+        #expect(throws: AXCallFailure.self) { try calls.attributesAndChildren(of: element, limit: 1) }
         #expect(throws: AXCallFailure.self) { try calls.focusedWindow(pid: nobody) }
         #expect(throws: AXCallFailure.self) { try calls.isFrontmost(pid: nobody) }
         #expect(throws: AXCallFailure.self) { _ = try calls.observeChanges(pid: nobody) {} }
+    }
+
+    /// AppKit would answer on this thread. Every function of `AccessibilityCalls` that asks an app is here.
+    @Test func theOwnProcessIsNeverAsked() {
+        let own = getpid(), element = AXElement(AXUIElementCreateApplication(own)), calls = LiveAccessibilityCalls()
+        #expect(throws: AXCallFailure.ownProcess) { try calls.attributes(of: element) }
+        #expect(throws: AXCallFailure.ownProcess) { try calls.value(of: element) }
+        #expect(throws: AXCallFailure.ownProcess) { try calls.selection(of: element) }
+        #expect(throws: AXCallFailure.ownProcess) { try calls.children(of: element, limit: 1) }
+        #expect(throws: AXCallFailure.ownProcess) { try calls.attributesAndChildren(of: element, limit: 1) }
+        #expect(throws: AXCallFailure.ownProcess) { try calls.canPress(element) }
+        #expect(throws: AXCallFailure.ownProcess) { try calls.canSet(.selected, of: element) }
+        #expect(throws: AXCallFailure.ownProcess) { try calls.element(.parent, of: element) }
+        #expect(throws: AXCallFailure.ownProcess) { try calls.windows(pid: own) }
+        #expect(throws: AXCallFailure.ownProcess) { try calls.focusedWindow(pid: own) }
+        #expect(throws: AXCallFailure.ownProcess) { try calls.mainWindow(pid: own) }
+        #expect(throws: AXCallFailure.ownProcess) { try calls.focusedElement(pid: own) }
+        #expect(throws: AXCallFailure.ownProcess) { try calls.element(at: .zero, pid: own) }
+        #expect(throws: AXCallFailure.ownProcess) { try calls.isFrontmost(pid: own) }
+        #expect(throws: AXCallFailure.ownProcess) { try calls.isModal(element) }
+        #expect(throws: AXCallFailure.ownProcess) { try calls.press(element) }
+        #expect(throws: AXCallFailure.ownProcess) { try calls.set(.selected, to: .number(1), of: element) }
+        #expect(throws: AXCallFailure.ownProcess) { _ = try calls.observeChanges(pid: own) {} }
     }
 }

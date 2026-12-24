@@ -17,7 +17,16 @@ extension BrowserGate {
         var series = try await launches(3, keeps: true, options, pages, stage)
         expect("a quiet reuse passes", series.passed && series.trials.count == 3)
         expect("reuse has one browser", Set(series.trials.map { $0.kept?.pid ?? 0 }).count == 1)
-        if let kept = series.trials.last?.kept { try await stage.quit(kept) }
+        if let kept = series.trials.last?.kept {
+            let url = pages.url(frame: .none, acceptsDrops: true)
+            try await kept.openWindow(url)
+            let page = try await kept.page(url, timeout: 15)
+            let desktop = Stage(session: quiet, log: log, windows: {
+                quiet.isFullScreen ? [] : [Stage.Window(number: 1, pid: kept.pid, frame: CGRect(x: 0, y: 0, width: 9, height: 9))]
+            })
+            expect("the app in front leaves the Space of the browser", (try? await desktop.place(kept, page, for: .otherSpace)) != nil)
+            try await stage.quit(kept)
+        }
         expect("a quiet end is accepted", (try? await stage.expectQuiet()) != nil)
         quiet.loseFront()
         expect("a front change after the last trial ends the run", (try? await stage.expectQuiet()) == nil)
@@ -55,6 +64,7 @@ private final class SimulatedFront: FrontApp {
     let pid = getpid()
     private var recorded: [ProbeEvent] = []
     private var isInFront = true
+    private(set) var isFullScreen = false
 
     var mark: Int { recorded.count }
     func events(since mark: Int) -> ArraySlice<ProbeEvent> { recorded[min(mark, recorded.count)...] }
@@ -69,8 +79,12 @@ private final class SimulatedFront: FrontApp {
             isInFront = true
             record("active", ["isActive": true])
         }
+        if command["cmd"] as? String == "fullscreen", let on = command["on"] as? Bool {
+            isFullScreen = on
+            record("fullscreen", ["win": "A", "on": on])
+        }
         return ProbeEvent(index: 0, fields: [
-            "active": isInFront, "frontmostPid": isInFront ? Int(pid) : 1, "key": isInFront ? "A" : "none",
+            "ok": true, "active": isInFront, "frontmostPid": isInFront ? Int(pid) : 1, "key": isInFront ? "A" : "none",
         ])
     }
 

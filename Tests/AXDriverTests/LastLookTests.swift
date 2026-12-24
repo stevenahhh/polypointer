@@ -22,7 +22,7 @@ import Testing
 
     /// The person enters the window while the target is read for the last time.
     private func personArrivesDuringTheLastLook(atEvent event: Int = 1) {
-        harness.validity.during(event) { [app] in app.beforeNext(.attributes) { $0.focused = FakeApp.root } }
+        harness.validity.during(event) { [app] in app.beforeNext(.attributes) { $0.personEnters() } }
     }
 
     @Test func aPersonWhoArrivesDuringTheLastLookPreventsAPress() async throws {
@@ -66,31 +66,12 @@ import Testing
         #expect(app.sets == (step == 1 ? [] : [32]))
     }
 
-    @Test func aMenuItemIsNotPressedOnceItsWindowLostTheCommandsOfTheApp() async throws {
-        app.add(9, "AXMenu")
-        app.add(10, "AXMenuItem", label: "Delete", to: 9) { $0.canPress = true }
-        harness.focus.move(to: .window(WindowRef(pid: 999, windowID: 1)))
-        app.change { state in
-            state.isFrontmost = false
-            state.focused = FakeApp.root
-        }
-        let ref = try await harness.ref("Delete")
-        harness.validity.during(1) { [app] in
-            app.change { state in
-                state.isFrontmost = true
-                state.focused = FakeApp.humanWindow
-            }
-        }
-        _ = try await harness.perform(click(ref))
-        #expect(app.pressed.isEmpty)
-    }
-
     @Test func aPersonInASheetOfASheetIsInTheWindow() async throws {
         addLamp()
         app.add(40, "AXSheet")
         app.add(41, "AXSheet", to: 40)
         let ref = try await harness.ref("Light")
-        app.change { $0.focused = 41 }
+        app.change { ($0.isFrontmost, $0.focused) = (true, 41) }
         #expect(try await harness.perform(click(ref)).error == .notDispatched(.humanPresent))
         #expect(app.pressed.isEmpty)
     }
@@ -133,5 +114,43 @@ import Testing
         }
         #expect(try await harness.perform(click(ref, expecting: "on")).isUnverified)
         #expect(app.pressed == [10])
+    }
+
+    // MARK: - What tells the item
+
+    /// The content beside a sidebar shows another contact. Nobody was told a text, so only the pane shows it.
+    @Test func anotherTextInThePaneIsNoticedInTheLastLook() async throws {
+        app.add(5, "AXGroup")
+        app.add(6, "AXStaticText", value: .text("Folders"), to: 5)
+        app.add(9, "AXGroup")
+        app.add(11, "AXStaticText", value: .text("Alice"), to: 9)
+        app.addButton(10, "Delete", to: 9)
+        let ref = try await harness.ref("Delete")
+        harness.validity.during(1) { [app] in app.change { state in state.change(11) { $0.value = .text("Bob") } } }
+        #expect(try await harness.perform(click(ref)).error == .notDispatched(.staleElement))
+        #expect(app.pressed.isEmpty)
+    }
+
+    /// Three rows show the same. The first one becomes another item right before the last read of the others.
+    @Test func theItemIsReadAfterItsTwins() async throws {
+        func lastLook(changingBefore index: Int) async throws -> (pressed: [Int32], read: [Int32]) {
+            let app = FakeApp(), calls = SteppedCalls(app)
+            let harness = Harness(app: app, calls: calls, windows: calls)
+            app.add(9, "AXTable")
+            for id in [Int32(10), 20, 30] {
+                app.add(id, "AXRow", to: 9)
+                app.add(id + 1, "AXStaticText", value: .text("Alice"), to: id)
+                app.addButton(id + 2, "Delete", to: id)
+            }
+            _ = try await harness.observe()
+            let ref = try #require(harness.driver.references.reference(to: FakeApp.element(12), in: FakeApp.leased))
+            harness.validity.during(1) { calls.arm(before: index) { app.change { state in state.change(11) { $0.value = .text("Bob") } } } }
+            _ = try await harness.perform(click(ref))
+            return (app.pressed, calls.read)
+        }
+        let unchanged = try await lastLook(changingBefore: .max)
+        #expect(unchanged.pressed == [12])
+        let last = try #require(unchanged.read.lastIndex { (20...32).contains(abs($0)) })
+        #expect(try await lastLook(changingBefore: last).pressed.isEmpty)
     }
 }

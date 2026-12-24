@@ -12,10 +12,11 @@ struct AppTexts: Equatable {
 
         @MainActor
         init(_ raw: String, text: Localizer) {
-            let clean = UntrustedText.clean(raw)
-            isQuote = clean != nil
-            shown = clean.map { UntrustedText.quoted($0, width: AppTexts.quoteWidth, font: AppTexts.font) } ?? text(.nearbyUnreadable)
-            spoken = clean.map { text(.nearbySpoken, $0) } ?? text(.nearbyUnreadable)
+            // Read aloud as it is drawn, with the same cut.
+            let drawn = UntrustedText.clean(raw).map { UntrustedText.quotable($0, width: AppTexts.quoteWidth, font: AppTexts.font) }
+            isQuote = drawn != nil
+            shown = drawn.map(UntrustedText.quoted) ?? text(.nearbyUnreadable)
+            spoken = drawn.map { text(.nearbySpoken, $0) } ?? text(.nearbyUnreadable)
         }
     }
 

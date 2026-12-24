@@ -31,6 +31,8 @@ public enum PerceptionError: Error, Hashable, Sendable {
     case windowNotVisible
     /// It could not be read this time; another try can succeed.
     case notReadable
+    /// It has too many elements to be read in time, and another try does not help.
+    case windowTooLarge
     /// No picture of this window can be made as long as it looks like this.
     case notCapturable
     /// Nothing here can read the elements of this window.
@@ -89,10 +91,13 @@ public struct WindowObservation: Hashable, Sendable {
     /// Nil when nothing here can read them. An empty list says that the window has none.
     public let elements: [ObservedElement]?
     public let image: ObservedImage?
+    /// Nil when nothing is known to block the window.
+    public let blockedBy: WindowBlocker?
 
-    public init(elements: [ObservedElement]?, image: ObservedImage?) {
+    public init(elements: [ObservedElement]?, image: ObservedImage?, blockedBy: WindowBlocker? = nil) {
         self.elements = elements
         self.image = image
+        self.blockedBy = blockedBy
     }
 }
 

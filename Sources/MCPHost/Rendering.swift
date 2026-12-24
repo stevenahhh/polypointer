@@ -80,12 +80,17 @@ private extension Refusal {
         case .busy: "busy"
         case .permissionMissing: "permission_missing"
         case .staleElement: "stale_element"
+        case .tabBar: "tab_bar"
+        case .ambiguousWindow: "ambiguous_window"
         case .indistinctElement: "indistinct_element"
         case .otherControl: "other_control"
         case .leaseLost: "lease_lost"
         case .tabNotSelected: ToolProblem.tabNotSelected.code
         case .approvalVoid: "approval_void"
         case .surroundingsUnknown: "surroundings_unknown"
+        case .textsNotCompared: "texts_not_compared"
+        case .commandGoesElsewhere: "command_goes_elsewhere"
+        case .windowTooLarge: "window_too_large"
         }
     }
 }
@@ -174,6 +179,11 @@ extension ToolProblem {
             self.init(
                 code: "window_not_visible",
                 message: "The window is minimized, hidden or on another Space, so there is no current picture of it. Call observe without include_image."
+            )
+        case .windowTooLarge:
+            self.init(
+                code: "window_too_large",
+                message: "The window is too large to read in time. Trying again does not help while it shows this much. Name an element in 'within', or make the window show less."
             )
         case .notReadable: self.init(code: "not_readable", message: "The window could not be read now. Try again later.")
         case .notCapturable:

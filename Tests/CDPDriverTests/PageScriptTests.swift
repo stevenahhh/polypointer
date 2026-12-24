@@ -207,7 +207,8 @@ struct PageScriptTests {
         let page = try await ScriptPage(html)
         try await page.read("return r.size()")
         try await page.page("t.focus(); if (t.type == 'password') { t.type = 'text' }")
-        #expect(try await page.read("return r.signals(r.focused().token, true)")["mayBeSecret"] == true)
+        let seen = try await page.read("return r.signals(r.focused().token, true)")
+        #expect(BrowserDriver.mayBeSecret(seen) == true)
     }
 
     @Test(arguments: [
@@ -217,7 +218,8 @@ struct PageScriptTests {
     func ordinaryWordsDoNot(html: String) async throws {
         let page = try await ScriptPage(html)
         try await page.page("t.focus()")
-        #expect(try await page.read("return r.signals(r.focused().token, true)")["mayBeSecret"] == false)
+        let seen = try await page.read("return r.signals(r.focused().token, true)")
+        #expect(BrowserDriver.mayBeSecret(seen) == false)
     }
 
     @Test func conditionsFollowTheirRules() async throws {
@@ -502,6 +504,18 @@ struct PageScriptTests {
         try await page.page(change)
         let now = try await page.read(look)
         #expect(now["same"] == false || now["problem"] != nil, "\(now)")
+    }
+
+    @Test(arguments: [
+        ("document.title = 'Other'", "changed"), ("history.replaceState(0, '', '#x')", "changed"), ("d.showModal()", "changed"), ("t.focus()", "changed"),
+        ("0", nil),
+    ] as [(String, String?)])
+    func aKeyWithNothingFocusedNeedsTheSamePage(change: String, problem: String?) async throws {
+        let page = try await ScriptPage("<title>Letter</title><input id=t><dialog id=d>Sure?</dialog><img name=title>")
+        let bare = try #require(try await page.read("globalThis.before = r.unfocusedPage(); return globalThis.before").string)
+        #expect(bare.contains("Letter"))
+        try await page.page(change)
+        #expect(try await page.read("return r.confirmFocus(null, true, null, globalThis.before)")["problem"]?.string == problem)
     }
 
     @Test func eventsOfThePageItselfProveNothing() async throws {

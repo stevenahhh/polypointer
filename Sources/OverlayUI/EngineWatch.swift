@@ -4,8 +4,12 @@ import Synchronization
 
 /// What the overlay needs from the engine. The app passes its `SeatHost`.
 public protocol SeatControl: CursorStream {
-    /// Every call raises the `stopEpoch` of later snapshots by exactly one.
-    func stopAll(for cause: StopCause) async
+    /// No action may do anything any more when it returns. It waits for nothing. Every call raises the
+    /// `stopEpoch` of later snapshots by exactly one. The task ends when the engine has stopped.
+    @discardableResult
+    func beginStop(for cause: StopCause) -> Task<Void, Never>
+    /// Why agents were stopped last, if a snapshot with this `stopEpoch` does not show it yet. Answers at once.
+    func unseenStop(since epoch: UInt64) -> StopCause?
     func resume() async
     func snapshot() async -> EngineSnapshot
 }

@@ -135,8 +135,20 @@ import Testing
         let clock = harness.clock
         app.change { $0.beforeEach[.attributes] = { _ in clock.advance(by: .milliseconds(300)) } }
         let content = try await harness.observe()
-        #expect(content.elements.count == 4)
+        #expect(content.elements.count == 7)
         #expect(!content.isComplete)
+    }
+
+    /// Observing again would not help, so the answer is not that the element is stale.
+    @Test func aWindowThatCannotBeReadInTimeSaysSo() async throws {
+        for id in Int32(10)..<20 { app.add(id, "AXButton", label: "b\(id)") { $0.canPress = true } }
+        let ref = try await harness.ref("b10"), clock = harness.clock
+        app.change { $0.beforeEach[.attributes] = { _ in clock.advance(by: .milliseconds(300)) } }
+        #expect(try await signalsError(ref) == .windowTooLarge)
+        #expect(try await harness.perform(.click(.element(ref))).error == .notDispatched(.windowTooLarge))
+        #expect(app.pressed.isEmpty)
+        let condition = try #require(Condition(.textPresent, text: "done"))
+        await #expect(throws: AXPerceptionError.windowTooLarge) { try await harness.driver.waitFor(condition, in: FakeApp.leased) }
     }
 
     @Test func longTextIsClippedAndSaidToBeIncomplete() async throws {
@@ -181,9 +193,29 @@ import Testing
         #expect(app.count(.match) == AccessibilityDriver.changedDelays.count + 1)
     }
 
+    @Test func saysWhatBlocksTheWindow() async throws {
+        #expect(try await harness.observe().blockedBy == nil)
+        app.change { $0.modal = [FakeApp.humanWindow] }
+        #expect(try await harness.observe().blockedBy == .dialog)
+        // The sheet of another window, and the leased window itself, block nothing here.
+        app.change { state in state.change(FakeApp.humanWindow) { $0.attributes.role = "AXSheet" } }
+        #expect(try await harness.observe().blockedBy == nil)
+        app.change { $0.modal = [FakeApp.root] }
+        #expect(try await harness.observe().blockedBy == nil)
+        // A page can claim to be a sheet, but not directly in the window.
+        app.add(8, "AXWebArea")
+        app.add(9, "AXSheet", to: 8)
+        #expect(try await harness.observe().blockedBy == nil)
+        app.add(10, "AXSheet")
+        #expect(try await harness.observe().blockedBy == .sheet)
+    }
+
     @Test func saysWhyAWindowCannotBeRead() async throws {
-        app.change { $0.match = .notFound }
+        app.change { ($0.match, $0.isListed) = (.notFound, false) }
         #expect(try await observeError() == .windowGone)
+        // It exists, but the app does not show it, as on another Space.
+        app.change { $0.isListed = true }
+        #expect(try await observeError() == .notReadable)
         app.change { $0.match = .ambiguous }
         #expect(try await observeError() == .ambiguousWindow)
         app.change { state in

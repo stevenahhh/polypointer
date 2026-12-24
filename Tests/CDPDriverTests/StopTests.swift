@@ -111,10 +111,10 @@ struct StopTests {
         }
         let permit = ActionPermit(
             seat: Fixture.seat, window: Fixture.window, guardPlan: .verifyOnly, epoch: 0,
-            deadline: harness.clock.now + .seconds(5), validity: validity
+            deadline: harness.clock.now + .seconds(5), textsMustBeUnchanged: false, validity: validity
         )
         #expect(throws: ActionError.stopped) {
-            _ = try held.post("Input.dispatchMouseEvent", ["type": "mousePressed"], holding: .button, by: gesture, permit: permit)
+            _ = try held.post("Input.dispatchMouseEvent", ["type": "mousePressed"], holding: .button, by: gesture, .notCompared, permit: permit)
         }
         try await harness.release()
         #expect(harness.browser.input.isEmpty)

@@ -45,7 +45,8 @@ extension SeatEngine {
             }
             let assessed = RiskAssessment(
                 level: max(resolved.level, declaredRisk), label: resolved.label, names: resolved.names, identity: resolved.identity,
-                surroundings: resolved.surroundings
+                surroundings: resolved.surroundings, isNotProven: resolved.isNotProven, isUnnamed: resolved.isUnnamed,
+                saves: resolved.saves
             )
 
             // Admission: synchronous from here until the permit is minted or a prompt is shown.
@@ -58,7 +59,16 @@ extension SeatEngine {
             guard let (context, mark) = admitted, context.proximity != .sameWindow else {
                 return finish(.refused(.wouldDivertHumanInput))
             }
-            if let ruledOut = resolved.refusal { return finish(.refused(ruledOut)) }
+            if let ruledOut = resolved.refusal {
+                // Typing can set off what inserting the same text does not, so the one backend that would act is
+                // rated by itself. A fallback to another one is refused here again.
+                var ignored: Refusal?
+                guard ruledOut == .otherControl, mayRateForOne,
+                      let choice = chooseBackend(intent, context: context, skipping: skipped, refusal: &ignored)
+                else { return finish(.refused(ruledOut)) }
+                (rated, mayRateForOne) = (choice.kind, false)
+                continue
+            }
             if let basis = approvedRisk ?? approvedTakeover {
                 guard let identity = assessed.identity, identity == basis.identity,
                       assessed.surroundings == basis.surroundings
@@ -126,10 +136,11 @@ extension SeatEngine {
             let deadline = clock.now + limits.actionTimeout
             let validity = action.validity
             let plan = choice.plan
+            let textsMustBeUnchanged = approvedRisk != nil || approvedTakeover != nil || assessed.saves
             var raced = await bounded(action, until: deadline) { () -> Result<Delivery, ActionError> in
                 let permit = ActionPermit(
                     seat: seat, window: window, guardPlan: plan, epoch: validity.epoch, deadline: deadline,
-                    validity: validity
+                    textsMustBeUnchanged: textsMustBeUnchanged, validity: validity
                 )
                 do throws(ActionError) {
                     return .success(try await backend.perform(intent, permit: permit))
@@ -139,6 +150,7 @@ extension SeatEngine {
             }
 
             if case .value(let result) = raced {
+                takeRequestedStop()
                 let believed = Self.believed(result, refusal: validity.refusal)
                 if let cause = Self.cutCause(believed, interrupted: action.interrupted, focusLoss: validity.focusLoss) {
                     return stopped(cause, kind, unreleased: await endAndRelease(kind, seat: seat, window: window, action: action))
@@ -181,11 +193,16 @@ extension SeatEngine {
     }
 
     /// What a backend's answer is worth when its permit refused an event. Success is not believed,
-    /// because the action did not run to its end, and `stopped` gives way to the real refusal.
+    /// because the action did not run to its end, and `stopped` gives way to the real refusal. Whoever claims success
+    /// may have acted, so no other backend tries again.
     static func believed(_ result: Result<Delivery, ActionError>, refusal: ActionError?) -> Result<Delivery, ActionError> {
         switch result {
-        case .success, .failure(.stopped): refusal.map { .failure($0) } ?? result
-        case .failure: result
+        case .success:
+            guard let refusal else { return result }
+            guard case .notDispatched = refusal else { return .failure(refusal) }
+            return .failure(.dispatchedUnverified(Observation("backend reported success although the permit refused an event")))
+        case .failure(.stopped): return refusal.map { .failure($0) } ?? result
+        case .failure: return result
         }
     }
 
@@ -225,7 +242,7 @@ extension SeatEngine {
     ) async -> Confirmation {
         let request = ConfirmationRequest(
             seat: context.seat, window: context.window, intent: intent.kind, reason: reason, label: target.label,
-            names: target.names, surroundings: target.surroundings,
+            names: target.names, surroundings: target.surroundings, isNotProven: target.isNotProven, isUnnamed: target.isUnnamed,
             textsChangedAfterApproval: takeUnused(
                 UnusedApproval(window: context.window, intent: intent.kind, label: target.label), for: context.seat
             )
@@ -244,6 +261,12 @@ extension SeatEngine {
         switch reason {
         case .unsupported: nil
         case .staleElement, .surroundingsChanged: .staleElement
+        case .textsNotCompared: .textsNotCompared
+        case .commandGoesElsewhere: .commandGoesElsewhere
+        case .windowTooLarge: .windowTooLarge
+        case .tabNotSelected: .tabNotSelected
+        case .tabBar: .tabBar
+        case .ambiguousWindow: .ambiguousWindow
         case .permissionMissing: .permissionMissing
         case .humanPresent: .humanPresent
         case .leaseLost: .leaseLost
@@ -264,8 +287,10 @@ extension SeatEngine {
 private extension RiskAssessment {
     /// An approval of `self` also covers `other` when it is the same target, shown with the same
     /// label, at the same or a lower level. That includes a fallback to another backend, for example
-    /// from inserted text to key events, because the prompt would have been the same.
+    /// from inserted text to key events, because the prompt would have been the same. An approval that did not
+    /// tell the person that the target is not proven does not count once it is not.
     func covers(_ other: RiskAssessment) -> Bool {
         identity != nil && identity == other.identity && label == other.label && names == other.names && level >= other.level
+            && (isNotProven || !other.isNotProven)
     }
 }

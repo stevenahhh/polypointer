@@ -3,6 +3,7 @@ import Testing
 @_spi(PermitMint) @testable import SeatCore
 
 private final class ScriptedValidity: PermitValidity {
+    let stopSignal = StopSignal()
     private let epoch = Mutex<UInt64>(0)
     private let checks = Mutex(0)
     private let failure: ActionError?
@@ -11,9 +12,10 @@ private final class ScriptedValidity: PermitValidity {
 
     var currentEpoch: UInt64 { epoch.withLock { $0 } }
 
-    func authorizeEvent(deadline: Moment) throws(ActionError) {
+    func authorizeEvent(deadline: Moment, unless refusal: ActionError?) throws(ActionError) {
         checks.withLock { $0 += 1 }
         if let failure { throw failure }
+        if let refusal { throw refusal }
     }
 
     func advanceEpoch() { epoch.withLock { $0 += 1 } }
@@ -21,10 +23,10 @@ private final class ScriptedValidity: PermitValidity {
     var eventChecks: Int { checks.withLock { $0 } }
 }
 
-private func permit(_ validity: ScriptedValidity) -> ActionPermit {
+private func permit(_ validity: ScriptedValidity, textsMustBeUnchanged: Bool = false) -> ActionPermit {
     ActionPermit(
         seat: SeatID(slot: 0, serial: 1), window: WindowRef(pid: 1, windowID: 1), guardPlan: .verifyOnly,
-        epoch: validity.currentEpoch, deadline: Moment(sinceOrigin: .seconds(5)), validity: validity
+        epoch: validity.currentEpoch, deadline: Moment(sinceOrigin: .seconds(5)), textsMustBeUnchanged: textsMustBeUnchanged, validity: validity
     )
 }
 
@@ -32,13 +34,56 @@ private func permit(_ validity: ScriptedValidity) -> ActionPermit {
     let validity = ScriptedValidity(failure: .deadline)
     let stale = permit(validity)
     validity.advanceEpoch()
-    #expect(throws: ActionError.stopped) { try stale.authorize() }
+    #expect(throws: ActionError.stopped) { try stale.authorize(texts: .compared) }
     #expect(validity.eventChecks == 0)
 }
 
+@Test func permitRefusesTextsThatWereNotComparedOnlyWhenTheyMustBeUnchanged() throws {
+    let strict = permit(ScriptedValidity(), textsMustBeUnchanged: true)
+    #expect(throws: ActionError.notDispatched(.textsNotCompared)) { try strict.authorize(texts: .notCompared) }
+    try strict.authorize(texts: .compared)
+    try permit(ScriptedValidity()).authorize(texts: .notCompared)
+    let ended = permit(ScriptedValidity(failure: .deadline), textsMustBeUnchanged: true)
+    #expect(throws: ActionError.deadline) { try ended.authorize(texts: .notCompared) }
+}
+
+@Test func aStopCheckOutlivesItsPermitAndAuthorizesNothing() {
+    let validity = ScriptedValidity(), check = permit(validity).stopCheck
+    #expect(!check.isStopped)
+    validity.advanceEpoch()
+    #expect(check.isStopped)
+    #expect(validity.eventChecks == 0)
+}
+
+@Test func aStopIsAnnouncedOnceAndOnlyToWhoeverStillWatches() {
+    let validity = ScriptedValidity(), check = permit(validity).stopCheck, told = Mutex<[String]>([])
+    func watch(_ name: String) -> StopWatch { check.whenStopped { told.withLock { $0.append(name) } } }
+    let kept = watch("kept"), ended = watch("ended")
+    _ = watch("let go")
+    ended.end()
+    validity.stopSignal.raise()
+    #expect(check.isStopped)
+    #expect(told.withLock { $0 } == ["kept"])
+    validity.stopSignal.raise()
+    let late = watch("late")
+    #expect(told.withLock { $0 } == ["kept", "late"])
+    withExtendedLifetime((kept, late)) {}
+}
+
+/// The epoch moves before the signal is raised, and somebody can begin to watch in between.
+@Test func aStopThatWasNotAnnouncedYetIsToldAtOnceAndNotAgain() {
+    let validity = ScriptedValidity(), check = permit(validity).stopCheck, told = Mutex(0)
+    validity.advanceEpoch()
+    let watch = check.whenStopped { told.withLock { $0 += 1 } }
+    #expect(told.withLock { $0 } == 1)
+    validity.stopSignal.raise()
+    #expect(told.withLock { $0 } == 1)
+    withExtendedLifetime(watch) {}
+}
+
 @Test func permitForwardsTheEnginesVerdict() throws {
-    try permit(ScriptedValidity()).authorize()
-    #expect(throws: ActionError.deadline) { try permit(ScriptedValidity(failure: .deadline)).authorize() }
+    try permit(ScriptedValidity()).authorize(texts: .compared)
+    #expect(throws: ActionError.deadline) { try permit(ScriptedValidity(failure: .deadline)).authorize(texts: .compared) }
 }
 
 @Test func intentNeverRevealsTypedText() {

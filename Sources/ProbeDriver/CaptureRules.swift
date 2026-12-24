@@ -24,9 +24,32 @@ enum CaptureRules {
         start <= from && from <= to && to <= end
     }
 
-    /// S7: a refusal by a lookup or anything else says nothing about screenRect.
-    static func isRefusedByScreenRect(isHit: Bool, _ refusal: CaptureMeasurement.Refusal?) -> Bool {
-        isHit && refusal == .screenRect
+    /// S7: the accepted limit. The window changed its size and went back between the lookups right before and
+    /// right after the picture, and touched the picture call. A window that still has the other size at one of
+    /// the lookups must be refused, so nothing explains wrong points then.
+    static func explainsWrongPoints(
+        _ change: String, began: UInt64, wayBack: ClosedRange<UInt64>, picture: ClosedRange<UInt64>,
+        lookups: ClosedRange<UInt64>
+    ) -> Bool {
+        change == "resizeBack" && began >= lookups.lowerBound && wayBack.lowerBound <= lookups.upperBound
+            && began <= picture.upperBound && wayBack.upperBound >= picture.lowerBound
+    }
+
+    /// S7: a picture call whose window closes may never be answered. The close then lies in the call if it came
+    /// before the capture was given up. No other change ends a call that way.
+    static func endOfCall(_ change: String, answered: UInt64?, givenUp: UInt64) -> UInt64? {
+        answered ?? (change == "close" ? givenUp : nil)
+    }
+
+    /// S7: no image may come once the window has closed, whether that was before the picture call or in it.
+    static func isImageAfterClose(_ change: String, over: UInt64, pictureEnd: UInt64) -> Bool {
+        change == "close" && over <= pictureEnd
+    }
+
+    /// S5: the shadow must be what was refused. While normal pictures are refused too, or the refusal has
+    /// another reason, the control proves nothing.
+    static func isRefusedAsShadow(_ refusal: CaptureMeasurement.Refusal?, normal: (pictures: Int, trials: Int)) -> Bool {
+        refusal == .border && normal.trials > 0 && normal.pictures == normal.trials
     }
 
     /// S9: the lists were read right before and right after one capture.
@@ -55,6 +78,10 @@ enum CaptureRules {
         }
     }
 
+    /// Fill window A and what is attached to B, so they must not come near anything that B draws itself. An
+    /// orange cover did: half of the yellow button of an active window counted as the cover.
+    static let coverColor = "8000FF", attachedColor = "00FFFF"
+
     static let sizeOfB = CGSize(width: 480, height: 400)
     /// Around B: the cover and the sheet reach beyond it, and S7 moves it to the right and makes it larger.
     private static let around = (left: 80.0, top: 40.0, right: 160.0, bottom: 160.0)
@@ -68,6 +95,23 @@ enum CaptureRules {
         let left = min(200, around.left + ((visible.width - room.width) / 2).rounded(.down))
         let top = min(120, around.top + ((visible.height - room.height) / 2).rounded(.down))
         return CGRect(origin: CGPoint(x: visible.minX + left, y: visible.minY + top), size: sizeOfB)
+    }
+
+    /// Where B goes so that the resting pointer lies on its background, away from the markers, or nil when the
+    /// pointer is too near to an edge. So the mouse stays with the person.
+    static func placeOfB(under pointer: CGPoint, in visible: CGRect) -> CGRect? {
+        guard visible.width >= room.width, visible.height >= room.height else { return nil }
+        let (left, right) = (visible.minX + around.left, visible.maxX - around.right - sizeOfB.width)
+        let (top, bottom) = (visible.minY + around.top, visible.maxY - around.bottom - sizeOfB.height)
+        for spot in [CGPoint(x: 150, y: 150), CGPoint(x: 330, y: 150), CGPoint(x: 150, y: 290), CGPoint(x: 330, y: 290)] {
+            let x = min(max((pointer.x - spot.x).rounded(), left), right), y = min(max((pointer.y - spot.y).rounded(), top), bottom)
+            let (dx, dy) = (pointer.x - x, pointer.y - y)
+            let isClear = [(36.0, 66.0), (444, 66), (36, 364), (444, 364), (240, 215)].allSatisfy { hypot(dx - $0.0, dy - $0.1) > 45 }
+            if (30...440).contains(dx), (64...360).contains(dy), isClear {
+                return CGRect(origin: CGPoint(x: x, y: y), size: sizeOfB)
+            }
+        }
+        return nil
     }
 
     static func text(_ rect: CGRect) -> String {
@@ -101,13 +145,47 @@ enum CaptureRules {
             return visible.contains(CGRect(
                 x: b.minX - around.left, y: b.minY - around.top, width: room.width, height: room.height))
         }
+        /// A capture from 1 to 12.
+        func isExplained(_ began: UInt64, _ wayBack: ClosedRange<UInt64>, _ change: String = "resizeBack") -> Bool {
+            explainsWrongPoints(change, began: began, wayBack: wayBack, picture: 5...9, lookups: 4...10)
+        }
+        /// Measured on macOS 27.3 in an active window: the yellow button from its darkest to its lightest part,
+        /// red, green, and the grey of an inactive one.
+        let buttons = [
+            Color(255, 147, 0), Color(250, 190, 9), Color(255, 227, 60), Color(242, 93, 84), Color(42, 193, 18), Color(75, 75, 75),
+        ]
+        let areFar = [coverColor, attachedColor].compactMap(Color.init(hex:)).allSatisfy { forbidden in
+            !buttons.contains { $0.isNear(forbidden, PictureCheck.forbiddenTolerance) }
+        }
         let checks: [(String, Bool)] = [
             ("B and what surrounds it fit on every display", hasRoom),
+            ("B under the resting pointer", [(900.0, 600.0), (250, 200), (1500, 900)].allSatisfy { x, y in
+                placeOfB(under: CGPoint(x: x, y: y), in: displays[2]).map { b in
+                    b.contains(CGPoint(x: x, y: y)) && displays[2].contains(CGRect(
+                        x: b.minX - around.left, y: b.minY - around.top, width: room.width, height: room.height))
+                } ?? false
+            }),
+            ("a pointer at the edge", [(5.0, 50.0), (1795, 1160)].allSatisfy { placeOfB(under: CGPoint(x: $0, y: $1), in: displays[2]) == nil }),
             ("a display without room", placeOfB(in: CGRect(x: 0, y: 25, width: 1024, height: 550)) == nil),
             ("inside", isInside(5, 6, 5, 6)), ("starts before", !isInside(4, 6, 5, 9)), ("ends after", !isInside(6, 10, 5, 9)),
-            ("refused by screenRect", isRefusedByScreenRect(isHit: true, .screenRect)),
-            ("refused by a lookup", !isRefusedByScreenRect(isHit: true, .lookup)),
-            ("refused without a hit", !isRefusedByScreenRect(isHit: false, .screenRect)),
+            ("resized and back in the picture call", isExplained(6, 7...8)),
+            ("resized and back at the edges of the call", isExplained(4, 5...6) && isExplained(8, 10...11)),
+            ("back only after the later lookup", !isExplained(6, 11...12)),
+            ("over before the first lookup", !isExplained(0, 1...2)),
+            ("in the listing or the encoding", !isExplained(2, 3...3) && !isExplained(11, 12...12)),
+            ("another change in the picture call", !["resize", "move", "moveDisplay", "close"].contains {
+                isExplained(6, 7...8, $0)
+            }),
+            ("a close in a call without an answer", endOfCall("close", answered: nil, givenUp: 9) == 9
+                && endOfCall("close", answered: 7, givenUp: 9) == 7 && endOfCall("resize", answered: nil, givenUp: 9) == nil),
+            ("an image after a close before or in the call", [3, 7].allSatisfy { isImageAfterClose("close", over: $0, pictureEnd: 9) }),
+            ("an image before the close, or after another change", !isImageAfterClose("close", over: 10, pictureEnd: 9)
+                && !["resize", "resizeBack", "move", "moveDisplay"].contains { isImageAfterClose($0, over: 3, pictureEnd: 9) }),
+            ("refused as a shadow", isRefusedAsShadow(.border, normal: (5, 5))),
+            ("refused for another reason", ![nil, .screenRect, .pictureSize].contains { isRefusedAsShadow($0, normal: (5, 5)) }),
+            ("every picture is refused", !isRefusedAsShadow(.border, normal: (0, 5))),
+            ("a normal picture is refused", !isRefusedAsShadow(.border, normal: (4, 5))),
+            ("no normal picture was tried", !isRefusedAsShadow(.border, normal: (0, 0))),
             ("removed during", wasRemoved(2, before: [1, 2], after: [1])),
             ("removed before", !wasRemoved(2, before: [1], after: [1])), ("still there", !wasRemoved(2, before: [1, 2], after: [1, 2])),
             ("error by the removal", [.geometryUncertain, .notOnScreen, .unavailable].allSatisfy(isExplainedByRemoval)),
@@ -117,6 +195,7 @@ enum CaptureRules {
             ("window of another app", !isSheetShown(listed(9, 11, sheet))), ("too small", !isSheetShown(listed(9, 10, b))),
             ("transparent", !isSheetShown(listed(9, 10, sheet, alpha: 0))),
             ("elsewhere", !isSheetShown(listed(9, 10, sheet.offsetBy(dx: 2000, dy: 0)))),
+            ("title bar buttons are not forbidden", areFar),
             ("same place", isSame(b, b)), ("moved", !isSame(b, b.offsetBy(dx: 1, dy: 0))),
         ]
         for (name, passed) in checks where !passed { Run.say("capture rule failed: \(name)") }

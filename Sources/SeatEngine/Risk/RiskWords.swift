@@ -15,6 +15,9 @@ enum RiskWords {
     private static let closing: Set<String> = saving.union(["취소", "닫기", "cancel", "close"])
     private static let saving: Set<String> = ["저장", "save"]
 
+    /// The only words by which a form may be sent without a question.
+    private static let sending: Set<String> = ["검색", "찾기", "필터", "정렬", "search", "find", "filter", "sort"]
+
     /// Names that change nothing but what is on the screen, whatever item they stand in.
     private static let showing: Set<String> = ["미리보기", "펼치기", "접기", "preview", "expand", "collapse"]
 
@@ -68,6 +71,10 @@ enum RiskWords {
 
     static func closesOrSaves(_ text: String) -> Bool { closingWord(in: text) != nil }
 
+    static func maySendForm(_ text: String) -> Bool { sending.contains(words(of: text).joined(separator: " ")) }
+
+    static func saves(_ text: String) -> Bool { closingWord(in: text).map(saving.contains) ?? false }
+
     static func onlyCloses(_ text: String) -> Bool { closingWord(in: text).map { !saving.contains($0) } ?? false }
 
     /// The word of `closing` that the label is, or "close" for a sign. A word may have 하기 at its end and
@@ -77,12 +84,17 @@ enum RiskWords {
     private static func closingWord(in text: String) -> String? {
         if isClosingSign(text) { return "close" }
         let plain = text.precomposedStringWithCanonicalMapping.lowercased()
-            .replacing(#/\s*(\([a-z]\)|[⌃⌥⇧⌘]+\S|[▾▼])\s*$/#, with: "", maxReplacements: 1)
+            .replacing(howToPress, with: "", maxReplacements: 1)
         let bare = plain.unicodeScalars.drop(while: isMark).reversed().drop(while: isMark).reversed()
         let name = String(String.UnicodeScalarView(bare))
-        let word = name.replacing(#/\s?하기$/#, with: "")
+        let word = name.replacing(koreanEnding, with: "")
         return closing.contains(word) ? word : nil
     }
+
+    // A literal is parsed again each time it is evaluated, so each is evaluated once. `Regex` is not `Sendable`
+    // because it can hold closures. These hold none, and the library publishes the compiled form atomically.
+    private nonisolated(unsafe) static let howToPress = #/\s*(\([a-z]\)|[⌃⌥⇧⌘]+\S|[▾▼])\s*$/#
+    private nonisolated(unsafe) static let koreanEnding = #/\s?하기$/#
 
     private static func isMark(_ scalar: Unicode.Scalar) -> Bool {
         switch scalar.properties.generalCategory {

@@ -1,5 +1,5 @@
 import CoreGraphics
-import SeatCore
+@_spi(PermitMint) import SeatCore
 import struct SeatCore.WindowRef // QuickDraw declares a type of the same name.
 import Testing
 @testable import CaptureDriver
@@ -93,6 +93,99 @@ struct PendingLimitTests {
             for ended in ends { try await within { await ended.wait() } }
             _ = try await rig.result(windows[12]).get()
         }
+    }
+
+    /// Windows of the first agent close during the picture call, which is never answered. That costs the second
+    /// agent nothing, and the first one only when it happens again and again.
+    @Test func callsOfClosedWindowsTakeNoPlaceFromOthers() async throws {
+        let rig = Rig(Desk(size: CGSize(width: 40, height: 30)))
+        let (first, second) = (SeatID(slot: 0, serial: 1), SeatID(slot: 1, serial: 2))
+        let release = Signal()
+        defer { release.fire() }
+        var ends: [Signal] = []
+
+        func close(_ count: Int) async throws {
+            let windows = (0..<count).map { WindowRef(pid: Desk.window.pid, windowID: UInt32(100 + ends.count + $0)) }
+            let entered = Signal(), arrivals = Arrivals(count, entered)
+            rig.desk.set { state in
+                for window in windows { state.facts[window] = state.facts[Desk.window] }
+                state.listed = windows + [Desk.window, Desk.neighbor]
+            }
+            rig.desk.during(.imaging) {
+                arrivals.arrive()
+                await release.wait()
+            }
+            // The places of the round before come back one after another, so a refused capture starts again.
+            let hung = windows.map { window in
+                Task { () -> (error: CaptureError?, ended: Signal) in
+                    for _ in 0..<100_000 {
+                        let ended = Signal()
+                        let capture = rig.start(window, by: first, ended: ended)
+                        let error = await withTaskCancellationHandler { await capture.value.error } onCancel: { capture.cancel() }
+                        if error != .overloaded { return (error, ended) }
+                        await Task.yield()
+                    }
+                    return (.overloaded, Signal())
+                }
+            }
+            try await within { await entered.wait() }
+            rig.desk.set { state in
+                for window in windows { state.facts[window] = nil }
+                state.hooks = [:]
+            }
+            // As the session does when the lease ends.
+            for capture in hung { capture.cancel() }
+            for capture in hung {
+                let (error, ended) = try await within { await capture.value }
+                #expect(error == .cancelled)
+                ends.append(ended)
+            }
+        }
+        /// The places come back a moment later.
+        func capture(_ window: WindowRef, by seat: SeatID, until isWanted: @escaping @Sendable (CaptureError?) -> Bool) async throws {
+            try await within { while await !isWanted(rig.start(window, by: seat).value.error) { await Task.yield() } }
+        }
+
+        try await close(WindowCapture.maxPending)
+        try await capture(Desk.neighbor, by: second) { $0 == nil }
+        try await capture(Desk.window, by: first) { $0 == nil }
+        while ends.count < WindowCapture.maxClosedPerSeat {
+            try await close(WindowCapture.maxPending / 2)
+            // Two at once of one window need more than half of the places free.
+            try await capture(Desk.neighbor, by: second) { $0 == nil }
+        }
+        try await capture(Desk.window, by: first) { $0 == .overloaded }
+        _ = try await rig.result(Desk.neighbor, by: second).get()
+
+        release.fire()
+        for ended in ends { try await within { await ended.wait() } }
+        _ = try await rig.result(Desk.window, by: first).get()
+    }
+
+    /// The window is open when its capture is given up on, and closes later.
+    @Test func aWindowThatClosesLaterGivesItsPlaceBackToo() async throws {
+        let rig = Rig()
+        let windows = (0..<WindowCapture.maxPending).map { WindowRef(pid: Desk.window.pid, windowID: UInt32(100 + $0)) }
+        rig.desk.set { state in
+            for window in windows { state.facts[window] = state.facts[Desk.window] }
+            state.listed = windows + [Desk.window]
+        }
+        let entered = Signal(), release = Signal(), arrivals = Arrivals(windows.count, entered)
+        defer { release.fire() }
+        rig.desk.during(.imaging) {
+            arrivals.arrive()
+            await release.wait()
+        }
+        let hung = windows.map { rig.start($0) }
+        try await within { await entered.wait() }
+        for capture in hung { capture.cancel() }
+        for capture in hung { #expect(try await within { await capture.value }.error == .cancelled) }
+        #expect(try await rig.error() == .overloaded)
+        rig.desk.set { state in
+            for window in windows { state.facts[window] = nil }
+            state.hooks = [:]
+        }
+        try await within { while await rig.start().value.error == .overloaded { await Task.yield() } }
     }
 
     /// One round more than there are places in total.

@@ -182,7 +182,7 @@ struct ProcessLanesTests {
         let action = Task { [lanes] in
             let permit = ActionPermit(
                 seat: SeatID(slot: 0, serial: 1), window: WindowRef(pid: 1, windowID: 1), guardPlan: .verifyOnly,
-                epoch: 0, deadline: clock.now + .seconds(100), validity: validity
+                epoch: 0, deadline: clock.now + .seconds(100), textsMustBeUnchanged: false, validity: validity
             )
             try await Self.post(permit, lanes) { posted.withLock { $0 += 1 } }
         }
@@ -199,18 +199,19 @@ struct ProcessLanesTests {
     ) async throws {
         let deadline = permit.deadline
         try await lanes.withTurn(for: permit.window.pid, until: deadline) { turn in
-            try permit.authorize()
+            try permit.authorize(texts: .compared)
             try await turn.call(until: deadline, event)
         }
     }
 }
 
 private final class StoppableValidity: PermitValidity {
+    let stopSignal = StopSignal()
     private let epoch = Mutex<UInt64>(0)
 
     var currentEpoch: UInt64 { epoch.withLock { $0 } }
 
-    func authorizeEvent(deadline: Moment) throws(ActionError) {}
+    func authorizeEvent(deadline: Moment, unless refusal: ActionError?) throws(ActionError) {}
 
     func stop() { epoch.withLock { $0 += 1 } }
 }

@@ -88,18 +88,13 @@ enum PageScript {
         return secret;
       };
       const hides = (el) => everSecure.has(el) || isMasked(el);
-      // Words that say what a field may hold. They only make somebody be asked before text goes in, so a false hit
-      // costs little, and the list need not be complete: values are never told anyway.
-      const SECRET_WORDS = new RegExp('passw|passcode|passphrase|passkey|kennwort|contrase|mot de passe|비밀 ?번호|암호(?!화|학)|패스워드|(?<![가-힣])비번'
-        + '|핀 ?번호|(?:인증|보안|확인) ?(?:번호|코드)|パスワード|密码|密碼|пароль|senha|wachtwoord|lösenord|passord|hasło|şifre|mật khẩu'
-        + '|(?:security|verification|one.?time|auth|sms|2fa) ?code|(?<![a-z])(?!compass|bypass|surpass|trespass)(?:[a-z]*pw|pwd|psw|pword|[a-z]{0,5}pass|otp|pin|cvc|cvv)(?![a-z])');
-      const mayBeSecret = (el) => {
-        if (!isEditable(el)) return false;
+      // The words that say what a field may hold. Outside, they only make somebody be asked before text goes in, so a
+      // false hit costs little: values are never told anyway.
+      const wordsOf = (el) => {
+        if (!isEditable(el)) return null;
         const parent = get(el, 'parentElement'), beside = parent && !isPage(parent) ? visibleText(parent) : '';
-        const words = [...['id', 'name', 'placeholder', 'title', 'autocomplete'].map((name) => attribute(el, name) || ''),
+        return [...['id', 'name', 'placeholder', 'title', 'autocomplete'].map((name) => attribute(el, name) || ''),
           nameOf(el, roleOf(el)) || '', beside.length < 80 ? beside : ''].join(' | ');
-        return everSecure.has(el) || SECRET_WORDS.test(words.normalize('NFKC').replace(/([a-z0-9])([A-Z])/g, '$1 $2').toLowerCase()
-          .replace(/[_.\d-]+/g, ' '));
       };
 
       // The one way by which text of the page leaves this reader, for labels, conditions and signals alike: the text
@@ -792,7 +787,7 @@ enum PageScript {
         return {
           facts: {
             role: item.role, origin: roleAndOrigin(el)[1], label: clip(item.label, MAX_LABEL), text: isTold ? clip(shown.text, MAX_LABEL) : null,
-            secure: item.secure, mayBeSecret: mayBeSecret(el), isDefault: form !== null && defaultButtonOf(form) === el, submits: isSubmit(el) && form !== null,
+            secure: item.secure, isDefault: form !== null && defaultButtonOf(form) === el, submits: isSubmit(el) && form !== null,
             form: form && describeForm(form, el), unproven: unprovenOf(el, node), inItem, inDialogOrBar: standsInDialog(el) ? 'yes' : 'no',
           },
           near,
@@ -851,8 +846,15 @@ enum PageScript {
         if (el && (!acts(el) || isEditable(el))) return true;
         return resolve(token) !== null && Boolean(active) && el === hostOf(active) && addressOf(el) === pressedAddress;
       };
+      // What a key goes to when nothing has the focus: this page. Null when something has it or a dialog lies over it.
+      const unfocusedPage = () => {
+        const active = deepActive();
+        if ((active && !isBody(active)) || [...followed].some((root) => call(root, 'querySelector', ':modal'))) return null;
+        return JSON.stringify([location.href, get(document, 'title')]);
+      };
       // The last look before a key: the focus is still where it was.
-      const confirmFocus = (token, isNamedKey, judged) => {
+      const confirmFocus = (token, isNamedKey, judged, before) => {
+        if (before !== null && unfocusedPage() !== before) return { problem: 'changed' };
         const active = deepActive(), isSomething = active && !isBody(active);
         if (token === null ? isSomething : resolve(token)?.el !== (active && hostOf(active))) return { problem: 'stale' };
         if (active && isFrame(active)) return { problem: 'frame' };
@@ -999,7 +1001,7 @@ enum PageScript {
           told.set(token, factPrint(item.el, facts));
           if (told.size > MAX_TOKENS) told.delete(told.keys().next().value);
           hosts = [...beside];
-          return { ...facts, token, ...near, beside: hosts.length };
+          return { ...facts, token, ...near, beside: hosts.length, words: wordsOf(item.el), wasSecret: everSecure.has(item.el) };
         },
         size: () => ({ width: innerWidth, height: innerHeight }),
         untold: () => untold.length,
@@ -1032,7 +1034,7 @@ enum PageScript {
           const el = elementOf(token);
           return el ? surroundingsOf(el) : {};
         },
-        aim, arm, confirm, confirmFocus, holds, holdsKey, proof, prepareText, textArrived, armScroll, scrolled, judge,
+        aim, arm, unfocusedPage, confirm, confirmFocus, holds, holdsKey, proof, prepareText, textArrived, armScroll, scrolled, judge,
         untilProof: (id) => until(id, () => { const report = proof(); return report.by && report; }),
         untilText: (id) => until(id, () => textArrived()),
         untilScrolled: (id) => until(id, () => scrolled()),

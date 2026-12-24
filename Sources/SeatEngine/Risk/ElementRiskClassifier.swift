@@ -13,7 +13,8 @@ public struct ElementRiskClassifier: RiskClassifier {
     }
 
     /// A click is rated as the riskiest of all controls it sets off. Typing, keys and pointer drags that would
-    /// set off several are refused, and so is a click that nobody could judge.
+    /// set off several are refused, and so is a click that nobody could judge. All of them are refused when it
+    /// is not known what else they set off. Text that accessibility inserts is not: it presses nothing.
     ///
     /// Rates the action for one backend, and for no other. Without a backend any of them may perform it,
     /// so that rating is never lower than the one for any single backend. Label and identity do not
@@ -35,36 +36,44 @@ public struct ElementRiskClassifier: RiskClassifier {
             guard found.canBeJudged else { return Self.setsOffOthers }
             return RiskAssessment(
                 level: found.pressed.map(\.clickLevel).max() ?? .risky, label: Self.join(found.pressed.map(\.shownName), " + "),
-                names: found.alsoActs.isEmpty ? [] : found.pressed.compactMap(\.shownName),
-                identity: found.pressedIdentity, surroundings: found.surroundings
+                names: found.others.isEmpty ? [] : found.pressed.compactMap(\.shownName),
+                identity: found.pressedIdentity, surroundings: found.pressedSurroundings,
+                isNotProven: found.pressed.contains { $0.unproven != nil }, isUnnamed: found.pressed.allSatisfy { $0.shownName == nil }, saves: found.pressed.contains(where: \.saves)
             )
         case .typeText(let text, let target):
             let found = await resolve(target)
-            if found?.alsoActs.isEmpty == false { return Self.setsOffOthers }
+            let isInserted = backend == .accessibility
+            if let found, found.mayReachOthers, !(isInserted && found.alsoActs == nil) { return Self.setsOffOthers }
             let presses = text.unicodeScalars.contains { CharacterSet.controlCharacters.union(.newlines).contains($0) }
             return RiskAssessment(
                 level: presses ? .risky : found?.typingLevel(by: backend) ?? .risky,
                 label: Self.join([presses ? "↩" : nil, found?.shownName], " · "), identity: found?.approvedIdentity,
-                surroundings: found?.surroundings ?? .unknown
+                surroundings: found?.told(whenSending: presses && found?.sendsByReturn == true) ?? .unknown,
+                isNotProven: presses && found?.unproven != nil, isUnnamed: found?.shownName == nil
             )
         case .pressKey(let press, _):
             let found = await resolve(nil)
-            if found?.alsoActs.isEmpty == false { return Self.setsOffOthers }
+            if let found, found.mayReachOthers { return Self.setsOffOthers }
             let isReturn = press.isReturn
             return RiskAssessment(
                 level: press.level(on: found),
-                label: Self.join([press.shownName, found?.shownName, isReturn ? found?.form?.defaultButtonLabel : nil], " · "),
-                identity: found?.approvedIdentity, surroundings: found?.surroundings ?? .unknown
+                label: Self.join([press.shownName(in: found), found?.shownName, isReturn ? found?.form?.defaultButtonLabel : nil], " · "),
+                identity: found?.approvedIdentity, surroundings: found?.told(whenSending: press.sends(found)) ?? .unknown,
+                isNotProven: found.map { press.presses($0) && $0.unproven != nil } ?? false,
+                isUnnamed: found?.shownName == nil && !(isReturn && found?.form?.defaultButtonLabel != nil),
+                saves: press.isSaveCommand || (found.map { press.presses($0) && $0.saves } ?? false)
             )
         case .drag(let from, let to, let kind, _):
             guard let source = await resolve(from), let end = await resolve(to) else { return RiskAssessment(level: .risky) }
             // A pointer that is released where it was pressed clicks.
-            if kind == .pointer, !(source.alsoActs + end.alsoActs).isEmpty { return Self.setsOffOthers }
+            if kind == .pointer, source.mayReachOthers || end.mayReachOthers { return Self.setsOffOthers }
             return RiskAssessment(
                 level: source.saysRisky || end.saysRisky ? .risky : .unclassified,
                 label: Self.join([source.shownName ?? source.role, end.shownName ?? end.role], " → "),
                 identity: "\(source.approvedIdentity.utf8.count):\(source.approvedIdentity)\(end.approvedIdentity)",
-                surroundings: source.surroundings.joined(with: end.surroundings)
+                surroundings: source.surroundings.joined(with: end.surroundings),
+                isNotProven: source.unproven != nil || end.unproven != nil,
+                isUnnamed: source.shownName == nil && end.shownName == nil
             )
         }
     }
@@ -104,25 +113,49 @@ private extension RiskTarget {
     }
 
     /// Everything a press sets off, the target first.
-    var pressed: [RiskTarget] { [self] + alsoActs }
+    var pressed: [RiskTarget] { [self] + others }
 
-    /// Whether a person could judge the press: at most three controls, each with a name that shows, and none
-    /// that brings further ones.
+    var others: [RiskTarget] { alsoActs ?? [] }
+
+    /// Typing and keys are refused for several controls, and when nobody can tell whether there are others. A
+    /// driver that says why it could not prove it leaves that to the person.
+    var mayReachOthers: Bool { alsoActs.map { !$0.isEmpty } ?? (unproven == nil) }
+
+    /// Whether a person could judge the press: all it sets off is known or said to be not proven, at most three controls, each with a
+    /// name that shows, and none that brings further ones.
     var canBeJudged: Bool {
-        alsoActs.isEmpty || (alsoActs.count <= 2 && alsoActs.allSatisfy(\.alsoActs.isEmpty) && pressed.allSatisfy {
+        guard let alsoActs else { return unproven != nil }
+        return alsoActs.isEmpty || (alsoActs.count <= 2 && alsoActs.allSatisfy { $0.alsoActs == [] } && pressed.allSatisfy {
             Surroundings($0.texts) != .none
         })
     }
 
     /// Of all controls of the press, so an approval of one set never holds for another.
     var pressedIdentity: String {
-        guard !alsoActs.isEmpty else { return approvedIdentity }
+        guard !others.isEmpty else { return approvedIdentity }
         return pressed.map { "\($0.approvedIdentity.utf8.count):\($0.approvedIdentity)" }.joined()
+    }
+
+    /// Around all controls of the press: another one can stand in another row. A card and the button in it often
+    /// have the same texts, which are then shown once.
+    var pressedSurroundings: Surroundings {
+        let isSending = pressed.contains(where: \.sends), all = pressed.map { $0.told(whenSending: isSending) }
+        return all.allSatisfy { $0 == all[0] } ? all[0] : .joined(all)
     }
 
     var texts: [String] {
         [visibleText, label].compactMap { $0 }.filter { !$0.allSatisfy(\.isWhitespace) }
     }
+
+    var saves: Bool { (texts + [form?.defaultButtonLabel].compactMap(\.self)).contains(where: RiskWords.saves) }
+
+    /// Whether a press sends, pays for or deletes something, by the words that also make it risky. A button that is
+    /// risky only because nobody knows its name does not count: the values around it would be shown for no reason.
+    var sends: Bool { !hasTextRole && saysRisky }
+
+    var sendsByReturn: Bool { sends || form?.defaultButtonLabel.map(RiskWords.isRisky) == true }
+
+    func told(whenSending isSending: Bool) -> Surroundings { isSending ? surroundingsWithValues ?? surroundings : surroundings }
 
     var saysRisky: Bool { texts.contains(where: RiskWords.isRisky) }
 
@@ -141,25 +174,32 @@ private extension RiskTarget {
     /// nor being its default button count against them. A submit button sends the form whatever its name is.
     var onlyLeavesDialog: Bool {
         Self.actionRoles.contains(role) && inDialogOrBar == .yes && inItem == .no && !submitsForm
-            && !texts.isEmpty && texts.allSatisfy(RiskWords.onlyCloses)
+            && visibleText != nil && !texts.isEmpty && texts.allSatisfy(RiskWords.onlyCloses)
     }
 
-    var clickLevel: RiskLevel {
+    var clickLevel: RiskLevel { unproven == nil ? provenLevel : max(provenLevel, .unclassified) }
+
+    private var provenLevel: RiskLevel {
         // The click only places the caret. The name tells what to write there, not what the click does.
         if isText, clickHandlers == .none, !submitsForm, !isDefaultButton { return .safe }
         if saysRisky { return .risky }
         if onlyLeavesDialog { return .safe }
         if let form, form.asksPayment || form.asksPassword { return .risky }
-        guard Self.actionRoles.contains(role), !texts.isEmpty, texts.allSatisfy(isHarmlessHere) else { return .risky }
+        // A text that was not read can say what the name does not.
+        guard Self.actionRoles.contains(role), visibleText != nil, !texts.isEmpty, texts.allSatisfy(isHarmlessHere) else { return .risky }
+        if submitsForm {
+            // Then it is no more than a link, and still only these words tell what the address does.
+            let onlyOpensAddress = form.map { $0.opensAddress && !$0.posts } ?? false
+            return onlyOpensAddress && texts.allSatisfy(RiskWords.maySendForm) ? .safe : .unclassified
+        }
         // What a default button agrees to stands in the dialog, not on the button.
-        let hasKnownEffect = submitsForm ? form?.posts == false : !isDefaultButton
-        return hasKnownEffect ? .safe : .unclassified
+        return isDefaultButton ? .unclassified : .safe
     }
 
     /// Outside of a text field single keys can be commands.
     func typingLevel(by backend: BackendKind?) -> RiskLevel {
         guard isText || (takesInsertedText && hasTextRole && backend == .accessibility) else { return .risky }
-        return isSecure ? .unclassified : .safe
+        return isSecure || mayBeSecret ? .unclassified : .safe
     }
 
     /// Return in a field presses the button of its form. Anywhere else it can press the default button
@@ -168,9 +208,9 @@ private extension RiskTarget {
         guard isText, let form else { return .risky }
         return RiskTarget(
             identity: identity, role: "button", roleOrigin: .unknown, clickHandlers: .unknown, takesInsertedText: false,
-            label: form.defaultButtonLabel, visibleText: nil, surroundings: .none, inItem: inItem,
+            label: form.defaultButtonLabel, visibleText: "", surroundings: .none, inItem: inItem,
             inDialogOrBar: inDialogOrBar, isSecure: false,
-            isDefaultButton: true, submitsForm: true, form: form
+            isDefaultButton: true, submitsForm: true, form: form, unproven: unproven
         ).clickLevel
     }
 }
@@ -190,8 +230,22 @@ private extension KeyPress {
 
     var isReturn: Bool { ["return", "enter"].contains(name) }
 
+    /// Does what the word Save does, but without a control. The letters of other layouts ask in any case.
+    var isSaveCommand: Bool { modifiers == [.command] && name == "s" }
+
+    func sends(_ target: RiskTarget?) -> Bool {
+        guard let target, presses(target) else { return false }
+        return isReturn ? target.sendsByReturn : target.sends
+    }
+
+    /// Whether the key presses a control instead of entering a character or moving.
+    func presses(_ target: RiskTarget) -> Bool { isReturn || (name == "space" && !target.isText) }
+
     /// The agent writes the key, so only a known name or one character is shown.
-    var shownName: String {
+    /// A character that may be part of a password or a code is not.
+    func shownName(in target: RiskTarget?) -> String {
+        let isCharacter = modifiers.isSubset(of: [.shift, .option]) && (name == "space" || isOneVisibleCharacter)
+        if let target, isCharacter, target.isSecure || target.mayBeSecret { return "•" }
         let symbols: [(KeyModifier, String)] = [(.control, "⌃"), (.option, "⌥"), (.shift, "⇧"), (.command, "⌘")]
         return symbols.filter { modifiers.contains($0.0) }.map(\.1).joined()
             + (Self.shownNames[name] ?? (isOneVisibleCharacter ? key : "?"))

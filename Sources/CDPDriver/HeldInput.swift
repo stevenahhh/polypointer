@@ -78,9 +78,9 @@ final class HeldInput: Sendable {
 
     /// Queues one input event right after the permit allowed it.
     func post(
-        _ method: String, _ params: JSONValue, holding hold: Hold, by gesture: Gesture, permit: borrowing ActionPermit
+        _ method: String, _ params: JSONValue, holding hold: Hold, by gesture: Gesture, _ texts: TextsLook, permit: borrowing ActionPermit
     ) throws(ActionError) -> CDPCall {
-        try permit.authorize()
+        try permit.authorize(texts: texts)
         gesture.countEvent()
         return try prepare(method, params, holding: hold, by: gesture)
     }
@@ -150,7 +150,7 @@ final class HeldInput: Sendable {
     }
 
     /// Lets go of the button where no element of the page is, so that nothing is clicked but the root of the page.
-    static let releaseOutside = JSONValue.object(
+    private static let releaseOutside = JSONValue.object(
         away.merging(["type": "mouseReleased", "button": "left", "buttons": 0, "clickCount": 1]) { $1 }
     )
 

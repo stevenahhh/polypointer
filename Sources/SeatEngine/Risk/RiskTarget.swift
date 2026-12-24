@@ -10,12 +10,15 @@ public struct RiskTarget: Hashable, Sendable {
         public let asksPayment: Bool
         /// The label of the button that Return presses in this form.
         public let defaultButtonLabel: String?
+        /// It has a written http or https address, and both the form and the button that sends it use GET.
+        public let opensAddress: Bool
 
-        public init(posts: Bool, asksPassword: Bool, asksPayment: Bool, defaultButtonLabel: String?) {
+        public init(posts: Bool, asksPassword: Bool, asksPayment: Bool, defaultButtonLabel: String?, opensAddress: Bool = false) {
             self.posts = posts
             self.asksPassword = asksPassword
             self.asksPayment = asksPayment
             self.defaultButtonLabel = defaultButtonLabel
+            self.opensAddress = opensAddress
         }
     }
 
@@ -49,6 +52,18 @@ public struct RiskTarget: Hashable, Sendable {
         case unknown
     }
 
+    /// Why a driver could not prove what a press on the control reaches.
+    public enum Unproven: Hashable, Sendable {
+        /// Another control, a label or a part that cannot be seen into takes part, or it is no plain button or link.
+        case otherParts
+        /// What a person sees on it is no text, or not the text that the driver read. An icon, for example.
+        case notReadable
+        /// It does more than open an address or run its own button: ping, another window, a file, another app.
+        case otherAddress
+        /// A key goes to an element that is not itself the control which the key presses.
+        case otherFocus
+    }
+
     /// The same for the same element and for nothing else.
     public let identity: String
     /// As the driver names it: an accessibility role such as `AXButton`, or a page role such as `button`.
@@ -60,25 +75,35 @@ public struct RiskTarget: Hashable, Sendable {
     public let takesInsertedText: Bool
     /// The name for assistive software. It can differ from what is shown.
     public let label: String?
+    /// Empty when the element shows no text. Nil when that is not known, and then its name makes nothing harmless.
     public let visibleText: String?
     public let surroundings: Surroundings
+    /// The same with the values of the fields around it, which the person sees when the action sends something. Nil
+    /// when none was left out of `surroundings`. Never with the value of a field that is or may be secret.
+    public let surroundingsWithValues: Surroundings?
     public let inItem: InItem
     public let inDialogOrBar: InDialogOrBar
     public let isSecure: Bool
+    /// The words of the field, or what it was before, say that it may hold a password or a code. Typing asks.
+    public let mayBeSecret: Bool
     public let isDefaultButton: Bool
     public let submitsForm: Bool
     public let form: Form?
     /// The other controls that a press on this one sets off as well, such as the link of the card a button
-    /// stands in. Empty for almost every target. A driver gives them all, each with its name, and without
-    /// others of their own; when it cannot see them all, the target is not known. Their surroundings are not
-    /// used.
-    public let alsoActs: [RiskTarget]
+    /// stands in. Empty when the driver looked and there are none, as for almost every target; nil when it
+    /// cannot tell, and then every action that presses something is refused. It gives them all, each with its name and with none of
+    /// its own. Their surroundings are shown and compared with those of the target.
+    public let alsoActs: [RiskTarget]?
+    /// Nil when it is proven which control a press reaches, or when the driver does not work by proof. With a
+    /// reason the person is asked, and `alsoActs` may be nil without a refusal. It never tells what the control does.
+    public let unproven: Unproven?
 
     public init(
         identity: String, role: String, roleOrigin: RoleOrigin, clickHandlers: ClickHandlers, takesInsertedText: Bool,
         label: String?, visibleText: String?, surroundings: Surroundings, inItem: InItem,
         inDialogOrBar: InDialogOrBar, isSecure: Bool,
-        isDefaultButton: Bool, submitsForm: Bool, form: Form?, alsoActs: [RiskTarget] = []
+        isDefaultButton: Bool, submitsForm: Bool, form: Form?, alsoActs: [RiskTarget]? = nil,
+        unproven: Unproven? = nil, mayBeSecret: Bool = false, surroundingsWithValues: Surroundings? = nil
     ) {
         self.identity = identity
         self.role = role
@@ -88,13 +113,16 @@ public struct RiskTarget: Hashable, Sendable {
         self.label = label
         self.visibleText = visibleText
         self.surroundings = surroundings
+        self.surroundingsWithValues = surroundingsWithValues
         self.inItem = inItem
         self.inDialogOrBar = inDialogOrBar
         self.isSecure = isSecure
+        self.mayBeSecret = mayBeSecret
         self.isDefaultButton = isDefaultButton
         self.submitsForm = submitsForm
         self.form = form
         self.alsoActs = alsoActs
+        self.unproven = unproven
     }
 }
 

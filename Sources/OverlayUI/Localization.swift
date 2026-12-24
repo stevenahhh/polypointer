@@ -61,6 +61,8 @@ enum Message: String, CaseIterable, Sendable {
     case signerUnproven = "signer.unproven"
     case promptResumeNote = "prompt.resume.note"
     case promptNamesNote = "prompt.namesNote"
+    case promptNotProven = "prompt.notProven"
+    case promptNotProvenUnnamed = "prompt.notProven.unnamed"
     case promptHardwareOnly = "prompt.hardwareOnly"
     case promptVoiceOver = "prompt.voiceOver"
     case promptAllowOnce = "prompt.allowOnce"

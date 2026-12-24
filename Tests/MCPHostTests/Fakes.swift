@@ -179,17 +179,17 @@ final class FakeBackend: InputBackend {
     func releaseAll(seat: SeatID) async { await release() }
 
     static let verified: Script = { permit throws(ActionError) in
-        try permit.authorize()
+        try permit.authorize(texts: .compared)
         return Delivery(proof: .verified(Observation("button state changed")), guardReport: .clean)
     }
 
     /// Posts one event, says so, and holds until `resume` fires.
     static func pausing(_ started: Signal, _ resume: Signal) -> Script {
         { permit throws(ActionError) in
-            try permit.authorize()
+            try permit.authorize(texts: .compared)
             started.fire()
             await resume.hold()
-            try permit.authorize()
+            try permit.authorize(texts: .compared)
             return Delivery(proof: .verified(Observation("dropped")), guardReport: .clean)
         }
     }
@@ -238,8 +238,10 @@ final class FakeObserver: WindowObserving {
 
     private let readsElements: Bool
     private let failure: PerceptionError?
+    private let blocker: WindowBlocker?
 
-    init(gate: Signal? = nil, image: ObservedImage? = nil, readsElements: Bool = true, failure: PerceptionError? = nil) {
+    init(gate: Signal? = nil, image: ObservedImage? = nil, readsElements: Bool = true, failure: PerceptionError? = nil, blocker: WindowBlocker? = nil) {
+        self.blocker = blocker
         self.readsElements = readsElements
         self.failure = failure
         self.gate = gate
@@ -254,7 +256,7 @@ final class FakeObserver: WindowObserving {
         await duringRead.withLock { $0 }.action?()
         let element = ObservedElement(ref: ElementRef(token: "e1"), role: "button", label: "Save", value: nil, frame: nil)
         if let failure { throw failure }
-        return WindowObservation(elements: readsElements ? [element] : nil, image: includeImage ? image : nil)
+        return WindowObservation(elements: readsElements ? [element] : nil, image: includeImage ? image : nil, blockedBy: blocker)
     }
 
     func waitFor(_ condition: Condition, in window: WindowRef) async throws(PerceptionError) -> Observation {
@@ -443,6 +445,14 @@ final class TestClient: Sendable {
     /// Wakes the reader thread, which then lets go of the descriptor too.
     deinit { disconnect() }
 
+    /// `firstIndex(of:)` asks for one byte after the other, which is slow in a debug build.
+    private static func firstNewline(in data: Data) -> Int? {
+        data.withUnsafeBytes { bytes in
+            guard let start = bytes.baseAddress, let found = memchr(start, 0x0A, bytes.count) else { return nil }
+            return data.startIndex + start.distance(to: UnsafeRawPointer(found))
+        }
+    }
+
     private static func readLines(_ socket: Descriptor, into received: Watched<Received>) {
         var pending = Data()
         var buffer = [UInt8](repeating: 0, count: 65536)
@@ -450,7 +460,7 @@ final class TestClient: Sendable {
             let count = read(socket.number, &buffer, buffer.count)
             guard count > 0 else { break }
             pending.append(contentsOf: buffer[..<count])
-            while let newline = pending.firstIndex(of: 0x0A) {
+            while let newline = firstNewline(in: pending) {
                 let line = Data(pending[pending.startIndex..<newline])
                 pending = Data(pending[(newline + 1)...])
                 if line == Data([RelaySocket.everythingTold]) { continue }

@@ -1,3 +1,4 @@
+import AXDriver
 import MCPHost
 import SeatCore
 import SeatEngine
@@ -11,11 +12,17 @@ struct Drivers: Sendable {
     /// The first one that reads a window is asked about it.
     var readers: [any WindowReader] = []
     var guardPolicy: any GuardPolicy = VerifyOnlyGuardPolicy()
+    /// Hears of every window that an agent gave up or lost, once every release of its input has returned.
+    var windowVacated: @Sendable (WindowRef) -> Void = { _ in }
+    var browser: AgentBrowser?
     /// The gated features whose code is part of this build.
     var gated: Set<Gate> = []
 
-    /// Todos 11, 12, 14 and 15 add theirs. Drivers that read or watch use the services and the clock of the engine.
-    static func included(services: SystemServices, clock: any EngineClock) -> Drivers { Drivers() }
+    /// Todos 12, 14 and 15 add theirs. Drivers that read or watch use the services and the clock of the engine.
+    static func included(services: SystemServices, clock: any EngineClock) -> Drivers {
+        let accessibility = AccessibilityDriver(services: services, clock: clock)
+        return Drivers(backends: [accessibility], readers: [AccessibilityReader(driver: accessibility)])
+    }
 
     func reader(of window: WindowRef) -> (any WindowReader)? { readers.first { $0.reads(window) } }
 }
@@ -23,7 +30,8 @@ struct Drivers: Sendable {
 /// What the app needs from a driver besides acting.
 protocol WindowReader: Sendable {
     func reads(_ window: WindowRef) -> Bool
-    func elements(of window: WindowRef) async throws(PerceptionError) -> [ObservedElement]
+    /// With what keeps the window from being used, as far as that is known.
+    func elements(of window: WindowRef) async throws(PerceptionError) -> (all: [ObservedElement], blockedBy: WindowBlocker?)
     func waitFor(_ condition: Condition, in window: WindowRef) async throws(PerceptionError) -> Observation
     /// The focused element when `target` is nil.
     func facts(about target: Target?, in window: WindowRef) async -> TargetAnswer
@@ -36,13 +44,21 @@ enum TargetAnswer: Sendable {
     case indistinct
     /// A press would set off another control, or more than one. A driver that is not sure says `unknown`.
     case obstructed
+    /// The window has too many elements to be read in time.
+    case tooLarge
+    /// The window cannot be told apart from another one of its app.
+    case ambiguousWindow
+    /// The window is a tab that is not selected.
+    case tabNotSelected
+    /// The element is in the tab bar of the window.
+    case tabBar
 }
 
 /// What a driver found out about a target. Nil always means "not known".
 struct TargetFacts: Sendable {
     enum Form: Sendable {
         case none, unknown
-        case known(posts: Bool?, asksPassword: Bool?, asksPayment: Bool?, defaultButtonLabel: String?)
+        case known(posts: Bool?, asksPassword: Bool?, asksPayment: Bool?, defaultButtonLabel: String?, opensAddress: Bool? = nil)
     }
 
     var identity: String
@@ -53,16 +69,22 @@ struct TargetFacts: Sendable {
     var label: String?
     var visibleText: String?
     var surroundings = Surroundings.unknown
+    /// Nil when no value of a field was left out of `surroundings`.
+    var surroundingsWithValues: Surroundings?
     /// Whether it belongs to an item of a list.
     var inItem: Bool?
     /// Whether it stands in a dialog, sheet, popover or toolbar, or closes the window.
     var inDialogOrBar: Bool?
     var isSecure: Bool?
+    /// True only from a driver that looked at the words of the field.
+    var mayBeSecret = false
     var isDefaultButton: Bool?
     var submitsForm: Bool?
     var form = Form.unknown
-    /// The other controls that the same press sets off, all of them.
-    var alsoActs: [TargetFacts] = []
+    /// The other controls that the same press sets off, all of them; empty only when the driver looked.
+    var alsoActs: [TargetFacts]?
+    /// Only from a driver that works by proof.
+    var unproven: RiskTarget.Unproven?
 }
 
 extension TargetFacts {
@@ -70,9 +92,13 @@ extension TargetFacts {
     /// control sends no form. `isInWebContent` may be false only when every element from the window to the
     /// target was read; nil leaves everything open, as in web content. A password that the dialog asks for
     /// counts in any case, and the default button is named in the prompt for Return.
+    ///
+    /// The driver presses or selects the target itself, not a place, so outside of web content it reaches no other
+    /// control. Inside, a press can go on to what is around it, which accessibility does not tell.
     mutating func setForm(isInWebContent: Bool?, asksPassword: Bool?, defaultButtonLabel: String?) {
         let isNative = isInWebContent == false
         submitsForm = isNative ? false : nil
+        alsoActs = isNative ? [] : nil
         form = isNative && asksPassword == false && defaultButtonLabel == nil ? .none : .known(
             posts: nil, asksPassword: asksPassword, asksPayment: isNative ? false : nil, defaultButtonLabel: defaultButtonLabel
         )
@@ -85,8 +111,8 @@ extension RiskTarget {
         let form: Form? = switch facts.form {
         case .none: nil
         case .unknown: Form(posts: true, asksPassword: true, asksPayment: true, defaultButtonLabel: nil)
-        case .known(let posts, let password, let payment, let button):
-            Form(posts: posts ?? true, asksPassword: password ?? true, asksPayment: payment ?? true, defaultButtonLabel: button)
+        case .known(let posts, let password, let payment, let button, let opensAddress):
+            Form(posts: posts ?? true, asksPassword: password ?? true, asksPayment: payment ?? true, defaultButtonLabel: button, opensAddress: opensAddress ?? false)
         }
         self.init(
             identity: facts.identity, role: facts.role, roleOrigin: facts.roleOrigin ?? .page,
@@ -95,7 +121,8 @@ extension RiskTarget {
             inItem: facts.inItem.map { $0 ? .yes : .no } ?? .unknown,
             inDialogOrBar: facts.inDialogOrBar.map { $0 ? .yes : .no } ?? .unknown,
             isSecure: facts.isSecure ?? true, isDefaultButton: facts.isDefaultButton ?? true, submitsForm: facts.submitsForm ?? true,
-            form: form, alsoActs: facts.alsoActs.map { RiskTarget($0) }
+            form: form, alsoActs: facts.alsoActs?.map { RiskTarget($0) }, unproven: facts.unproven,
+            mayBeSecret: facts.mayBeSecret, surroundingsWithValues: facts.surroundingsWithValues
         )
     }
 }
@@ -104,18 +131,22 @@ extension RiskTarget {
 /// cannot be about them.
 private final class AskedTargets: RiskTargetResolving {
     private let reader: (any WindowReader)?
-    private let found = Mutex<(isIndistinct: Bool, isObstructed: Bool)>((false, false))
+    private let found = Mutex<Refusal?>(nil)
 
     init(_ reader: (any WindowReader)?) { self.reader = reader }
 
-    var isIndistinct: Bool { found.withLock { $0.isIndistinct } }
-    var isObstructed: Bool { found.withLock { $0.isObstructed } }
+    /// Why the action cannot be about its target.
+    var refusal: Refusal? { found.withLock { $0 } }
 
     func resolve(_ target: Target?, in window: WindowRef) async -> RiskTarget? {
         switch await reader?.facts(about: target, in: window) {
         case .known(let facts)?: return RiskTarget(facts)
-        case .indistinct?: found.withLock { $0.isIndistinct = true }
-        case .obstructed?: found.withLock { $0.isObstructed = true }
+        case .indistinct?: found.withLock { $0 = .indistinctElement }
+        case .obstructed?: found.withLock { $0 = $0 ?? .otherControl }
+        case .tooLarge?: found.withLock { $0 = $0 ?? .windowTooLarge }
+        case .ambiguousWindow?: found.withLock { $0 = $0 ?? .ambiguousWindow }
+        case .tabNotSelected?: found.withLock { $0 = $0 ?? .tabNotSelected }
+        case .tabBar?: found.withLock { $0 = $0 ?? .tabBar }
         case .unknown?, nil: break
         }
         return nil
@@ -134,9 +165,10 @@ struct TargetClassifier: RiskClassifier {
     func classify(_ intent: Intent, context: OfferContext, by backend: BackendKind?) async -> RiskAssessment {
         let targets = AskedTargets(drivers.reader(of: context.window))
         let rating = await ElementRiskClassifier(resolver: targets).classify(intent, context: context, by: backend)
-        if targets.isIndistinct { return RiskAssessment(level: .risky, refusal: .indistinctElement) }
         // Moving the pointer or scrolling there presses nothing.
-        if targets.isObstructed, rating.level > .safe { return RiskAssessment(level: .risky, refusal: .otherControl) }
+        if let refusal = targets.refusal, refusal == .indistinctElement || rating.level > .safe {
+            return RiskAssessment(level: .risky, refusal: refusal)
+        }
         return rating
     }
 }

@@ -1,0 +1,14 @@
+{"build":"497fbee6dbc591d7","gate":"browser-background","number":1,"osBuild":"26C62","planned":3,"settings":{"antiThrottling":true,"focusEmulation":true,"launchMethod":"no-startup-window","page":"drop-target"},"startedAt":1798133428.2495232,"type":"meta"}
+{"pid":34941,"role":"driver","type":"process"}
+{"detail":{"count":1,"displays":[{"height":1169,"hz":120,"main":true,"scale":2,"width":1800}]},"text":"displays","type":"note"}
+{"pid":34947,"role":"target","type":"process"}
+{"asleep":0,"awake":0.499,"index":1,"preconditions":{"otherAppFrontmost":true},"sub":"launch","t":1798133428.7482219,"type":"start"}
+{"pid":34973,"role":"app","type":"process"}
+{"asleep":0,"awake":2.605,"detail":{"opened":"browser","problem":"none"},"index":1,"interference":[],"metrics":{"closed":1,"frontmostChanges":0,"keyWindowChanges":0,"loadSeconds":0.80484004167374223,"pageLoaded":1,"windowsOverFront":0},"pass":true,"sub":"launch","t":1798133430.8545408,"type":"end"}
+{"asleep":0,"awake":2.6059999999999999,"index":2,"preconditions":{"otherAppFrontmost":true},"sub":"launch","t":1798133430.855444,"type":"start"}
+{"pid":35092,"role":"app","type":"process"}
+{"asleep":0,"awake":5.2069999999999999,"detail":{"opened":"browser","problem":"none"},"index":2,"interference":[],"metrics":{"closed":1,"frontmostChanges":0,"keyWindowChanges":0,"loadSeconds":0.64816479169530794,"pageLoaded":1,"windowsOverFront":0},"pass":true,"sub":"launch","t":1798133433.4568191,"type":"end"}
+{"asleep":0,"awake":5.2080000000000002,"index":3,"preconditions":{"otherAppFrontmost":true},"sub":"launch","t":1798133433.4577579,"type":"start"}
+{"pid":35217,"role":"app","type":"process"}
+{"asleep":0,"awake":6.6849999999999996,"detail":{"opened":"browser","problem":"none"},"index":3,"interference":[],"metrics":{"closed":1,"frontmostChanges":0,"keyWindowChanges":0,"loadSeconds":0.7014862917130813,"pageLoaded":1,"windowsOverFront":0},"pass":true,"sub":"launch","t":1798133434.9340801,"type":"end"}
+{"asleep":0,"awake":7.1859999999999999,"passes":3,"t":1798133435.435951,"trials":3,"type":"summary"}

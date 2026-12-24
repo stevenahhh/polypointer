@@ -10,21 +10,23 @@ struct Observer: WindowObserving {
     let host: SeatHost
 
     func observe(_ window: WindowRef, includeImage: Bool) async throws(PerceptionError) -> WindowObservation {
-        let elements = try await drivers.reader(of: window)?.elements(of: window)
+        let read = try await drivers.reader(of: window)?.elements(of: window)
         guard includeImage else {
-            guard let elements else { throw .noElements }
-            return WindowObservation(elements: elements, image: nil)
+            guard let read else { throw .noElements }
+            return WindowObservation(elements: read.all, image: nil, blockedBy: read.blockedBy)
         }
+        guard let seat = await host.snapshot().seats.first(where: { $0.lease == window })?.id else { throw .windowGone }
         let image: CapturedImage
         do throws(CaptureError) {
-            image = try await capture.capture(window) { [host] in
+            image = try await capture.capture(window, by: seat) { [host] in
                 await host.snapshot().seats.contains { $0.lease == window }
             }
         } catch {
             throw PerceptionError(error)
         }
         return WindowObservation(
-            elements: elements, image: ObservedImage(data: image.data, mimeType: image.mimeType, scale: image.scale)
+            elements: read?.all, image: ObservedImage(data: image.data, mimeType: image.mimeType, scale: image.scale),
+            blockedBy: read?.blockedBy
         )
     }
 

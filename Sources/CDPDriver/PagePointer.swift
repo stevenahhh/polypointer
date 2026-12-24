@@ -16,7 +16,8 @@ struct Aim: Hashable, Sendable {
     let isSecure: Bool
     /// How the expected condition stood at the last look, and what was around the judged element.
     var condition: String?
-    var around: Around?
+    var around = Around(nil)
+    var texts = TextsLook.notCompared
 }
 
 enum Pointing: Sendable {

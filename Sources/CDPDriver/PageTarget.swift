@@ -12,7 +12,8 @@ extension PageAction {
             throw refused(.staleElement)
         }
         try await checkBinding(document, permit)
-        try await event("DOM.scrollIntoViewIfNeeded", ["objectId": .string(handle)], holding: .nothing, permit)
+        let texts = try await lookAtTexts(of: ref.token, document, permit)
+        try await event("DOM.scrollIntoViewIfNeeded", ["objectId": .string(handle)], holding: .nothing, texts, permit)
         guard let aim = try await aim(at: target, for: use, document, permit) else { throw refused(.unsupported) }
         return aim
     }
@@ -101,26 +102,30 @@ extension PageAction {
         } catch {
             throw failure(error)
         }
-        let aim = try met(pointing)
-        try compare(aim.around, of: aim.judged, isTyping: false)
+        var aim = try met(pointing)
+        aim.texts = try compare(aim.around, of: aim.judged)
         return aim
     }
 
     /// Before the first event of every action, and again before text goes in. The pointer compares them once more in
     /// its own last look.
-    func checkSurroundings(
-        of token: String?, isTyping: Bool, _ document: PageDocument, _ permit: borrowing ActionPermit
-    ) async throws(ActionError) {
-        guard let token, known(token) != nil else { return }
-        try compare(Around(try await read("around", [.string(token)], document, permit)), of: token, isTyping: isTyping)
+    func lookAtTexts(
+        of token: String?, isAfterFocus: Bool = false, _ document: PageDocument, _ permit: borrowing ActionPermit
+    ) async throws(ActionError) -> TextsLook {
+        guard let token, known(token) != nil else { return .notCompared }
+        return try compare(Around(try await read("around", [.string(token)], document, permit)), of: token, isAfterFocus: isAfterFocus)
     }
 
     func known(_ token: String?) -> BrowserDriver.Judged? { judged.values.first { $0.identity == token } }
 
-    /// An approval was given for a target among these texts and for nothing else.
-    func compare(_ around: Around?, of token: String?, isTyping: Bool) throws(ActionError) {
-        guard let known = known(token), around?.stillFits(known.around, isTyping: isTyping) != true else { return }
-        throw gesture.hasPosted ? .dispatchedUnverified(BrowserDriver.surroundingsChanged) : .notDispatched(.surroundingsChanged)
+    /// An approval was given for a target among these texts and for nothing else. Only what a rating knows and what can
+    /// be read is compared; anything else is said as it is, and then the permit decides.
+    func compare(_ around: Around, of token: String?, isAfterFocus: Bool = false) throws(ActionError) -> TextsLook {
+        guard let known = known(token) else { return .notCompared }
+        guard around.stillFits(known.around, isAfterFocus: isAfterFocus) else {
+            throw gesture.hasPosted ? .dispatchedUnverified(BrowserDriver.surroundingsChanged) : .notDispatched(.surroundingsChanged)
+        }
+        return known.areTextsKnown ? .compared : .notCompared
     }
 
     func checkBinding(_ document: PageDocument, _ permit: borrowing ActionPermit) async throws(ActionError) {

@@ -162,13 +162,16 @@ private let verifiedClick = Fixture.verifiedClick
         #expect(try await h.perform(.typeText("secret"), seat).outcome == .uncertain(seen))
     }
 
-    @Test func specificReasonSurvivesFallthrough() async throws {
-        let ax = FakeBackend(.accessibility, script: FakeBackend.failing(.notDispatched(.staleElement)))
+    @Test(arguments: [(.staleElement, .staleElement), (.windowTooLarge, .windowTooLarge), (.commandGoesElsewhere, .commandGoesElsewhere),
+                      (.tabNotSelected, .tabNotSelected), (.ambiguousWindow, .ambiguousWindow), (.tabBar, .tabBar),
+                      (.textsNotCompared, .textsNotCompared)] as [(NotDispatchedReason, Refusal)])
+    func specificReasonSurvivesFallthrough(reason: NotDispatchedReason, refusal: Refusal) async throws {
+        let ax = FakeBackend(.accessibility, script: FakeBackend.failing(.notDispatched(reason)))
         let events = FakeBackend(.processEvents, script: FakeBackend.failing(.notDispatched(.unsupported)))
         let h = try Harness([ax, events])
         let seat = try await h.seat()
 
-        #expect(try await h.perform(.click(.element(ElementRef(token: "e1"))), seat).outcome == .refused(.staleElement))
+        #expect(try await h.perform(.click(.element(ElementRef(token: "e1"))), seat).outcome == .refused(refusal))
     }
 
     @Test func html5DragNeverUsesAccessibility() async throws {

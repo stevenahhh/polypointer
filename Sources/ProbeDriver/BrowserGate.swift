@@ -496,14 +496,14 @@ enum BrowserGate {
                 "left": Int(frame.minX), "top": Int(frame.minY), "width": Int(frame.width), "height": Int(frame.height),
             ])
             switch dragCase {
-            case .coveredDrag, .sameSiteIframe, .crossOriginIframe: break
+            case .coveredDrag, .sameSiteIframe, .crossOriginIframe, .otherSpace: break
             case .minimized: try await browser.setWindow(page, ["windowState": "minimized"])
-            case .otherSpace: try await browser.setWindow(page, ["windowState": "fullscreen"])
             }
             let answer = await session.request([
                 "cmd": "frame", "win": "A", "x": cover.minX, "y": cover.minY, "w": cover.width, "h": cover.height,
             ], timeout: 3)
             guard answer?.bool("ok") == true else { throw BrowserProbeError.unexpected("ProbeTarget cannot set its frame") }
+            if dragCase == .otherSpace { try await leaveSpaceOfBrowser() }
             // Minimizing and the change of the Space are animated.
             for _ in 0..<20 {
                 await bringTargetToFront()
@@ -513,12 +513,24 @@ enum BrowserGate {
             throw BrowserProbeError.unexpected("the window of the browser did not get into place: \(dragCase.place)")
         }
 
+        /// ProbeTarget goes full screen, which gives it a Space of its own. A browser in full screen would come
+        /// to the front, and macOS need not give the front back.
+        private func leaveSpaceOfBrowser() async throws {
+            let mark = session.mark
+            _ = await session.request(["cmd": "fullscreen", "win": "A", "on": true], timeout: 3)
+            guard await session.waitFor(from: mark, timeout: 8, { $0.kind == "fullscreen" && $0.bool("on") == true }) != nil else {
+                throw BrowserProbeError.unexpected("ProbeTarget did not go full screen")
+            }
+        }
+
         func isPlaced(_ browser: GateBrowser, _ page: GateBrowser.Page, for dragCase: Case) async throws -> Bool {
             switch dragCase {
             case .coveredDrag, .sameSiteIframe, .crossOriginIframe: return isCovered(browser.pid)
             case .minimized, .otherSpace:
                 guard !windowsOnScreen().contains(where: { $0.pid == browser.pid }) else { return false }
-                return try await browser.windowState(page) == (dragCase == .minimized ? "minimized" : "fullscreen")
+                // The windows of a hidden app are not on the screen either.
+                guard NSRunningApplication(processIdentifier: browser.pid)?.isHidden != true else { return false }
+                return try await browser.windowState(page) == (dragCase == .minimized ? "minimized" : "normal")
             }
         }
     }

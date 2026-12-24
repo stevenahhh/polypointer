@@ -114,6 +114,7 @@ final class FakeAccessibility: AccessibilitySystem {
     func tabBars(of window: AXWindow) throws -> [[AXTab]] { state.withLock { $0.tabs[window.element] }.map { [$0] } ?? [] }
     func observeFocus(pid: Int32, _ onChange: @escaping @Sendable () -> Void) throws -> any AXObservation { Observation() }
     func observeLayout(pid: Int32, _ onChange: @escaping @Sendable () -> Void) throws -> any AXObservation { Observation() }
+    func observeResize(of window: AXWindow, pid: Int32, _ onResize: @escaping @Sendable () -> Void) throws -> any AXObservation { Observation() }
     func observeClose(of window: AXWindow, pid: Int32, _ onClose: @escaping @Sendable () -> Void) throws -> any AXObservation {
         state.withLock { $0.closeHandlers[window] = onClose }
         return Observation()
@@ -158,7 +159,7 @@ final class FakeBackend: InputBackend {
     func offer(_ intent: Intent, context: OfferContext) -> Offer? { Offer(disturbances: disturbances) }
 
     func perform(_ intent: Intent, permit: borrowing ActionPermit) async throws(ActionError) -> Delivery {
-        try permit.authorize()
+        try permit.authorize(texts: .compared)
         let window = permit.window
         state.withLock { $0.append(window) }
         return Delivery(proof: .verified(Observation("pressed")), guardReport: .clean)
@@ -173,12 +174,12 @@ struct FakeReader: WindowReader {
     var surroundings = Shared(Surroundings.none)
 
     func reads(_ window: WindowRef) -> Bool { true }
-    func elements(of window: WindowRef) async throws(PerceptionError) -> [ObservedElement] {
-        [ObservedElement(ref: ElementRef(token: "e1"), role: "button", label: label, value: nil, frame: nil)]
+    func elements(of window: WindowRef) async throws(PerceptionError) -> (all: [ObservedElement], blockedBy: WindowBlocker?) {
+        ([ObservedElement(ref: ElementRef(token: "e1"), role: "button", label: label, value: nil, frame: nil)], nil)
     }
     func waitFor(_ condition: Condition, in window: WindowRef) async throws(PerceptionError) -> Observation { Observation("holds") }
     func facts(about target: Target?, in window: WindowRef) async -> TargetAnswer {
-        .known(TargetFacts(identity: "e1", role: "button", label: label, surroundings: surroundings.value))
+        .known(TargetFacts(identity: "e1", role: "button", label: label, surroundings: surroundings.value, alsoActs: []))
     }
 }
 
@@ -189,25 +190,28 @@ struct HarmlessReader: WindowReader {
     var asked = Shared(0)
 
     func reads(_ window: WindowRef) -> Bool { true }
-    func elements(of window: WindowRef) async throws(PerceptionError) -> [ObservedElement] { [] }
+    func elements(of window: WindowRef) async throws(PerceptionError) -> (all: [ObservedElement], blockedBy: WindowBlocker?) { ([], nil) }
     func waitFor(_ condition: Condition, in window: WindowRef) async throws(PerceptionError) -> Observation { Observation("holds") }
     func facts(about target: Target?, in window: WindowRef) async -> TargetAnswer {
         asked.set(asked.value + 1)
         return answer ?? .known(TargetFacts(
             identity: "e1", role: "AXButton", roleOrigin: .native, clickHandlers: RiskTarget.ClickHandlers.none, label: "Search",
-            visibleText: "Search", inItem: false, isSecure: false, isDefaultButton: false, submitsForm: false, form: .none
+            visibleText: "Search", inItem: false, isSecure: false, isDefaultButton: false, submitsForm: false, form: .none,
+            alsoActs: []
         ))
     }
 }
 
 @MainActor
 final class FakeRegistrar: HotKeyRegistrar {
-    private(set) var isRegistered = false
+    private var onPress: (@MainActor () -> Void)?
+    var isRegistered: Bool { onPress != nil }
     func register(_ combination: KeyCombination, onPress: @escaping @MainActor () -> Void) -> Bool {
-        isRegistered = true
+        self.onPress = onPress
         return true
     }
-    func unregister() { isRegistered = false }
+    func unregister() { onPress = nil }
+    func press() { onPress?() }
 }
 
 @MainActor

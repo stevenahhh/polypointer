@@ -57,25 +57,36 @@ struct StopShortcutTests {
         case .menuOpens:
             let menu = try #require(overlay.menuItems[0].menu)
             menu.delegate?.menuNeedsUpdate?(menu)
-        case .personIsBack: overlay.checkStopShortcut()
+        case .personIsBack: overlay.renewStopShortcut()
         }
     }
 
-    @Test(arguments: Look.allCases) func theWantedShortcutIsTakenOnceItIsFreeAndNeverWithoutOne(_ look: Look) throws {
+    @Test(arguments: Look.allCases) func theWantedShortcutIsTakenOnceItIsFree(_ look: Look) throws {
         registrar.taken = [Self.candidates[0]]
         overlay.follow()
         try self.look(look)
-        #expect(registrar.history == [[], [Self.candidates[1]]])
+        #expect(registrar.registered == Self.candidates[1])
         registrar.taken = []
         try self.look(look)
-        #expect(registrar.history.dropFirst(2) == [[Self.candidates[1], Self.candidates[0]], [Self.candidates[0]]])
+        #expect(registrar.registered == Self.candidates[0])
+        #expect(registrar.history.allSatisfy { $0.count <= 1 })
         #expect(!harness.titles.contains { $0.contains("is already in use") })
         #expect(try pressInMenu(kVK_Escape, [.maskControl, .maskAlternate, .maskCommand]))
         registrar.press()
         #expect(harness.control.calls == ["stop", "stop"])
     }
 
-    @Test(arguments: Look.allCases) func aLostShortcutIsReplacedAndReported(_ look: Look) throws {
+    @Test(arguments: Look.allCases) func aShortcutThatWasLostWithoutNewsWorksAgain(_ look: Look) throws {
+        overlay.follow()
+        registrar.loseSilently()
+        registrar.press()
+        #expect(harness.control.calls.isEmpty)
+        try self.look(look)
+        registrar.press()
+        #expect(harness.control.calls == ["stop"])
+    }
+
+    @Test(arguments: Look.allCases) func aShortcutTakenByAnotherAppIsReplacedAndReported(_ look: Look) throws {
         overlay.follow()
         registrar.taken = [Self.candidates[0]]
         try self.look(look)
@@ -86,11 +97,11 @@ struct StopShortcutTests {
     }
 
     @Test func nothingIsRegisteredBeforeTheStartOrAfterTheEnd() {
-        overlay.checkStopShortcut()
+        overlay.renewStopShortcut()
         #expect(registrar.history == [[]])
         overlay.follow()
         overlay.shutDown()
-        overlay.checkStopShortcut()
+        overlay.renewStopShortcut()
         #expect(registrar.registered == nil)
     }
 
@@ -113,7 +124,7 @@ struct StopShortcutTests {
         harness.showEngine()
         #expect(harness.titles[0] == "Agents can act, but the stop shortcut does not work")
         registrar.taken = [Self.candidates[0]]
-        overlay.checkStopShortcut()
+        overlay.renewStopShortcut()
         #expect(harness.titles[0] == "Agents can act")
     }
 }

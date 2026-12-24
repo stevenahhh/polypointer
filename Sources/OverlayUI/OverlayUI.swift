@@ -80,7 +80,7 @@ public final class SeatOverlay {
             choose: { [weak self] in self?.prompts.choose($0) }, appItems: appItems,
             refresh: { [weak self] in
                 self?.watch.refresh()
-                self?.checkStopShortcut()
+                self?.renewStopShortcut()
             }
         )
         prompts.onChange = { [weak self] in
@@ -120,10 +120,10 @@ public final class SeatOverlay {
     /// Looks at the engine again. Call it after a window closed: the end of its stuck input has no event.
     public func refresh() { watch.refresh() }
 
-    /// Whether the shortcut still works, or a better one does by now. Call it when the person comes back, for
+    /// Registers the shortcut again, the wanted one if it is free by now. Call it when the person comes back, for
     /// example after sleep.
-    public func checkStopShortcut() {
-        hotKey.check()
+    public func renewStopShortcut() {
+        hotKey.renew()
         updateMenu()
     }
 

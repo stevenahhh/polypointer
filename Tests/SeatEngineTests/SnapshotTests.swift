@@ -41,9 +41,10 @@ private let click = Fixture.click
         #expect(!now.isStopped && now.stopEpoch == 1)
     }
 
-    @Test func stuckInputIsShownFromTheFailedReleaseUntilTheWindowCloses() async throws {
-        let backend = GestureBackend(releaseGate: Signal())
+    @Test func stuckInputIsShownFromTheFailedReleaseUntilTheReleaseReturns() async throws {
+        let gate = Signal(), backend = GestureBackend(releaseGate: gate)
         let h = try Harness([backend])
+        let events = h.engine.cursorEvents()
         let seat = try await h.seat()
         let action = h.start(click, seat)
         try await wait(backend.started)
@@ -57,6 +58,9 @@ private let click = Fixture.click
         try await h.lease(Fixture.otherAgentWindow, for: seat)
         #expect(try await snapshot(h).stuckInput == [Fixture.agentWindow: [.cdp]])
         try await h.windowClosed(Fixture.agentWindow)
+        #expect(try await snapshot(h).stuckInput == [Fixture.agentWindow: [.cdp]])
+        gate.fire()
+        #expect(try await h.vacated(events) == .vacated(seat, Fixture.agentWindow))
         #expect(try await snapshot(h).stuckInput == [:])
     }
 

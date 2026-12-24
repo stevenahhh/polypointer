@@ -62,6 +62,29 @@ public final class WindowCatalog: Sendable {
     private struct State {
         var entries: [WindowRef: Entry] = [:]
         var nextIncarnation: UInt64 = 0
+        var identities: [WindowRef: Identity] = [:]
+        var nextIdentity: UInt64 = 0
+
+        /// Only a listing tells that a window is gone: an app can keep one that closed, and it stays listed.
+        mutating func identify(_ listed: [WindowInfo]) {
+            let known = identities
+            identities = [:]
+            for info in listed {
+                var identity = known[info.window]
+                if let start = identity?.processStart, let now = info.processStart, start != now { identity = nil }
+                if identity == nil {
+                    nextIdentity += 1
+                    identity = Identity(number: nextIdentity)
+                }
+                if let start = info.processStart { identity?.processStart = start }
+                identities[info.window] = identity
+            }
+        }
+    }
+
+    private struct Identity {
+        let number: UInt64
+        var processStart: ProcessStart?
     }
 
     private struct TooManyElements: Error {}
@@ -102,6 +125,7 @@ public final class WindowCatalog: Sendable {
         // Listed under the lock, so an older list can never be applied after a newer one.
         try state.withLock { state throws(WindowCatalogError) in
             guard let listed = server.windows() else { throw .listUnavailable }
+            state.identify(listed)
             let present = Set(listed.map(\.window))
             for window in Array(state.entries.keys) where !present.contains(window) { close(window, in: &state) }
             for info in listed {
@@ -118,6 +142,11 @@ public final class WindowCatalog: Sendable {
             return listed
         }
     }
+
+    /// The same number for as long as every list has the window, also when it closed and its app keeps it. Another
+    /// one after a list without it, or when its process ended. The element cannot tell this: a hidden window has
+    /// none, and some apps replace it.
+    public func identity(of window: WindowRef) -> UInt64? { state.withLock { $0.identities[window]?.number } }
 
     /// Finds the accessibility window that shows `window`. It blocks on calls into the process, so
     /// run it inside a turn on the lane of that process. Throws when the app or the window server
@@ -216,6 +245,7 @@ public final class WindowCatalog: Sendable {
     func processExited(_ pid: Int32) {
         state.withLock { state in
             for window in Array(state.entries.keys) where window.pid == pid { close(window, in: &state) }
+            state.identities = state.identities.filter { $0.key.pid != pid }
         }
     }
 

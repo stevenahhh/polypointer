@@ -79,7 +79,7 @@ enum Overlay {
         _ cases: [OverlayCase], _ tag: UInt64, _ log: GateLog, _ sentinel: HumanSentinel, _ inbox: OverlayEventInbox<Happening>
     ) async throws -> Int32 {
         let session = try await TargetSession.launch(tag: tag, log: log)
-        let stage = try OverlayStage(pid: session.pid)
+        let stage = try OverlayStage(pid: session.pid, hasSubmenu: true)
         try await stage.start(in: CGRect(x: 200, y: 200, width: 400, height: 300))
         let field = ClickField()
         let receiver = ClickReceiver(tag: tag, inbox: inbox) { place(of: $0, stage, [field.field]) }

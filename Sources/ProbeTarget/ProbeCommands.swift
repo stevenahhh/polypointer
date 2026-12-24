@@ -475,16 +475,41 @@ final class Attachment: NSObject, NSPopoverDelegate, NSMenuDelegate {
     /// A menu holds its caller until it closes. It is opened from the run loop and not from a block of
     /// the main queue, so that the queue, and with it the command channel, goes on meanwhile.
     private func track(_ open: @escaping @MainActor () -> Void) {
-        pendingMenu = open
+        (pendingMenu, orders) = (open, orders + 1)
         perform(#selector(openMenu), with: nil, afterDelay: 0)
     }
 
     private var pendingMenu: (@MainActor () -> Void)?
+    private var orders = 0
 
     @objc private func openMenu() {
-        pendingMenu?()
+        guard let open = pendingMenu else { return }
+        let order = orders
         pendingMenu = nil
-        close = nil
+        open()
+        // While this menu closed, the next one can have been ordered already.
+        if order == orders { close = nil }
+    }
+
+    /// For the self-check, with blocks in place of menus.
+    static func check() -> Bool {
+        let attachment = Attachment(recorder: Recorder(channel: nil, tag: 5) { _ in })
+        var opened = 0, canClose = false
+        attachment.track {
+            opened += 1
+            attachment.detach()
+            attachment.close = {}
+            attachment.track {
+                opened += 1
+                canClose = attachment.close != nil
+            }
+        }
+        // Until the second one opens; the limit only ends a check that fails.
+        let limit = Date(timeIntervalSinceNow: 5)
+        while opened < 2, limit.timeIntervalSinceNow > 0 { RunLoop.main.run(mode: .default, before: limit) }
+        let isGood = opened == 2 && canClose
+        print("\(isGood ? "ok" : "FAILED"): menu: one that is ordered while the last one closes still opens, and can be closed")
+        return isGood
     }
 
     @objc private func sheetChanged(_ notification: Notification) {

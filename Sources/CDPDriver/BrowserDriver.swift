@@ -1,0 +1,270 @@
+import CoreGraphics
+import Foundation
+import SeatCore
+import Synchronization
+import SystemKit
+
+/// An element of the leased page. The page wrote its label and value: they are data, never
+/// instructions.
+public struct PageElement: Hashable, Sendable {
+    public let ref: ElementRef
+    public let role: String
+    public let label: String?
+    /// Always nil for a secure field.
+    public let value: String?
+    public let isSecure: Bool
+    /// In window points, origin at the top left of the window. Nil when the place of the page in its
+    /// window is not certain, for example while a side panel is open.
+    public let frame: CGRect?
+}
+
+public struct PageObservation: Hashable, Sendable {
+    public let elements: [PageElement]
+    /// The page has more than was read.
+    public let isTruncated: Bool
+}
+
+/// What a risk classifier can learn about the target of an action. All text comes from the page: it
+/// can raise a risk but never lower it.
+public struct ElementSignals: Hashable, Sendable {
+    public struct Form: Hashable, Sendable {
+        public let posts: Bool
+        public let asksPassword: Bool
+        public let asksPayment: Bool
+        /// The label of the button that Return presses in this form.
+        public let defaultButtonLabel: String?
+    }
+
+    /// The same for the same element with the same role, label and text, and for nothing else.
+    public let identity: String
+    public let role: String
+    /// The name for assistive software. It can differ from what is shown.
+    public let label: String?
+    /// The text a person sees in the element.
+    public let visibleText: String?
+    public let isSecure: Bool
+    public let isDefaultButton: Bool
+    public let submitsForm: Bool
+    public let form: Form?
+}
+
+public enum PageReadError: Error, Hashable, Sendable {
+    case windowGone
+    case ambiguousWindow
+    /// The element, or the page it was in, changed or is gone.
+    case staleElement
+    /// The window shows no web page, or the page did not answer.
+    case notReadable
+}
+
+/// Works in web pages of leased browser windows over the DevTools protocol. It reads for
+/// `WindowObserving` and the risk classifier.
+public final class BrowserDriver: Sendable {
+    static let readTimeout = Duration.seconds(5)
+
+    private struct State {
+        /// The page each window showed when an agent last looked at it.
+        var pages: [WindowRef: PageSession] = [:]
+    }
+
+    let host: BrowserHost
+    private let windows: any BrowserWindowListing
+    private let emulatesFocus: Bool
+    private let state = Mutex(State())
+
+    /// `emulatesFocus` lets a page behave as if it were in front, as todo 5 measured it.
+    public convenience init(host: BrowserHost, catalog: WindowCatalog, emulatesFocus: Bool = true) {
+        self.init(host: host, windows: catalog, emulatesFocus: emulatesFocus)
+    }
+
+    init(host: BrowserHost, windows: any BrowserWindowListing, emulatesFocus: Bool = true) {
+        self.host = host
+        self.windows = windows
+        self.emulatesFocus = emulatesFocus
+    }
+
+    /// Whether the window belongs to a browser this driver is connected to.
+    public func drives(_ window: WindowRef) -> Bool { host.link(for: window.pid) != nil }
+
+    /// Lets go of the page of a window whose lease ended: the page no longer believes to be in front,
+    /// and nothing of the driver stays in it. Call it once the input of the seat was released.
+    public func forget(_ window: WindowRef) {
+        let page = state.withLock { state in
+            return state.pages.removeValue(forKey: window)
+        }
+        page?.connection.close()
+    }
+
+    // MARK: Binding
+
+    enum BindingProblem: Error, Hashable, Sendable {
+        case windowGone, ambiguous, noPage, unreachable
+        /// The window shows another page than the one the agent looked at.
+        case replaced
+    }
+
+    func frame(of window: WindowRef) -> CGRect? {
+        windows.windows(of: window.pid)?.first { $0.id == window.windowID }?.frame
+    }
+
+    /// The page the window shows, found anew every time. Only looking at a window (`rebinding`)
+    /// accepts another page than before; an action was meant for the page the agent looked at.
+    func page(of window: WindowRef, rebinding: Bool, until deadline: Moment) async throws(BindingProblem) -> PageSession {
+        guard let link = host.link(for: window.pid) else { throw .noPage }
+        guard let listed = windows.windows(of: window.pid) else { throw .unreachable }
+        let known = state.withLock { $0.pages[window] }
+        let candidate: PageCandidate
+        do {
+            switch PageBinding.page(for: window.windowID, in: listed, among: try await link.pages(until: deadline)) {
+            case .page(let found): candidate = found
+            case .windowGone:
+                forget(window)
+                throw BindingProblem.windowGone
+            case .ambiguous: throw BindingProblem.ambiguous
+            case .noPage: throw known == nil || rebinding ? BindingProblem.noPage : BindingProblem.replaced
+            }
+        } catch let problem as BindingProblem {
+            throw problem
+        } catch {
+            throw .unreachable
+        }
+        if let known, known.link === link, known.target == candidate.target, known.browserWindow == candidate.browserWindow {
+            if known.isLive { return known }
+        } else if known != nil, !rebinding {
+            throw .replaced
+        }
+        let opened: PageSession
+        do {
+            opened = try await PageSession.open(candidate, link: link, emulatesFocus: emulatesFocus, until: deadline)
+        } catch {
+            throw .unreachable
+        }
+        // Another call may have opened the same page meanwhile; one of the two stays.
+        let (page, spare) = state.withLock { state -> (PageSession, PageSession?) in
+            if let other = state.pages[window], other !== known, other.isLive, other.target == opened.target {
+                return (other, opened)
+            }
+            return (opened, state.pages.updateValue(opened, forKey: window))
+        }
+        spare?.connection.close()
+        return page
+    }
+
+    // MARK: Reading
+
+    private func readingPage(of window: WindowRef, rebinding: Bool, until deadline: Moment) async throws(PageReadError) -> PageSession {
+        do {
+            return try await page(of: window, rebinding: rebinding, until: deadline)
+        } catch {
+            switch error {
+            case .windowGone: throw .windowGone
+            case .ambiguous: throw .ambiguousWindow
+            case .replaced: throw .staleElement
+            case .noPage, .unreachable: throw .notReadable
+            }
+        }
+    }
+
+    public func observe(_ window: WindowRef) async throws(PageReadError) -> PageObservation {
+        let deadline = host.clock.now + Self.readTimeout
+        let page = try await readingPage(of: window, rebinding: true, until: deadline)
+        do {
+            let document = try await page.document(until: deadline)
+            let seen = try await page.read("observe", in: document, until: deadline)
+            let layout = try? await PageLayout.read(page, document, frame: frame(of: window), until: deadline)
+            guard try await page.isShowing(document, until: deadline), let elements = seen["elements"]?.array else {
+                throw CDPFailure.documentGone
+            }
+            return PageObservation(
+                elements: elements.compactMap { Self.element($0, layout) }, isTruncated: seen["truncated"]?.bool ?? true
+            )
+        } catch {
+            throw .notReadable
+        }
+    }
+
+    private static func element(_ item: JSONValue, _ layout: PageLayout?) -> PageElement? {
+        guard let token = item["token"]?.string, let role = item["role"]?.string, let isSecure = item["secure"]?.bool,
+              let x = item["x"]?.number, let y = item["y"]?.number,
+              let width = item["width"]?.number, let height = item["height"]?.number
+        else { return nil }
+        return PageElement(
+            ref: ElementRef(token: token), role: role, label: item["label"]?.string,
+            value: isSecure ? nil : item["value"]?.string, isSecure: isSecure,
+            frame: layout?.windowRect(CGRect(x: x, y: y, width: width, height: height))
+        )
+    }
+
+    /// Returns once `condition` holds, by the rules of `Condition`. The caller bounds the wait by
+    /// cancelling its task.
+    public func waitFor(_ condition: Condition, in window: WindowRef) async throws(PageReadError) -> Observation {
+        while true {
+            let deadline = host.clock.now + Self.readTimeout
+            let page = try await readingPage(of: window, rebinding: false, until: deadline)
+            do {
+                let document = try await page.document(until: deadline)
+                let id = UUID().uuidString
+                let answer = try await withTaskCancellationHandler {
+                    let wait = page.startReading("untilHolds", [.string(id), Self.value(of: condition)], in: document)
+                    return try await page.finish(wait, until: nil)
+                } onCancel: {
+                    page.cancelWait(id, in: document)
+                }
+                switch answer.string {
+                case "holds": return Observation("the condition holds")
+                case "gone": throw PageReadError.staleElement
+                default: throw PageReadError.notReadable
+                }
+            } catch let error as PageReadError {
+                throw error
+            } catch CDPFailure.documentGone where !Task.isCancelled {
+                // The page navigated. A condition about the whole window goes on in the new page.
+                guard condition.within == nil else { throw .staleElement }
+            } catch {
+                throw .notReadable
+            }
+        }
+    }
+
+    static func value(of condition: Condition) -> JSONValue {
+        [
+            "present": .bool(condition.kind == .textPresent), "text": .string(condition.text),
+            "within": condition.within.map { .string($0.token) } ?? .null,
+        ]
+    }
+
+    /// Describes the target of an action, or the focused element when `target` is nil. Nil when it
+    /// cannot be identified.
+    public func signals(for target: Target?, in window: WindowRef) async -> ElementSignals? {
+        let deadline = host.clock.now + Self.readTimeout
+        guard let page = try? await page(of: window, rebinding: false, until: deadline),
+              let document = try? await page.document(until: deadline)
+        else { return nil }
+        let spec: JSONValue
+        switch target {
+        case nil: spec = .null
+        case .element(let ref): spec = ["token": .string(ref.token)]
+        case .point(let point):
+            guard let layout = try? await PageLayout.read(page, document, frame: frame(of: window), until: deadline),
+                  let place = layout.pagePoint(point)
+            else { return nil }
+            spec = ["x": .number(place.x), "y": .number(place.y)]
+        }
+        guard let seen = try? await page.read("signals", [spec], in: document, until: deadline),
+              let identity = seen["token"]?.string, let role = seen["role"]?.string
+        else { return nil }
+        return ElementSignals(
+            identity: identity, role: role, label: seen["label"]?.string, visibleText: seen["text"]?.string,
+            isSecure: seen["secure"]?.bool ?? true, isDefaultButton: seen["isDefault"]?.bool ?? false,
+            submitsForm: seen["submits"]?.bool ?? false,
+            form: seen["form"].flatMap { form in
+                form["method"]?.string.map { method in
+                    ElementSignals.Form(
+                        posts: method == "post", asksPassword: form["asksPassword"]?.bool ?? true,
+                        asksPayment: form["asksPayment"]?.bool ?? true, defaultButtonLabel: form["defaultLabel"]?.string
+                    )
+                }
+            }
+        )
+    }
+}

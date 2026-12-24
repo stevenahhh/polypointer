@@ -108,8 +108,10 @@ func within<T: Sendable>(_ seconds: Int = 10, _ operation: @escaping @Sendable (
 }
 
 enum Fixture {
+    static let window = WindowRef(pid: getpid(), windowID: 41)
     static let frame = CGRect(x: 100, y: 50, width: 800, height: 700)
     static let endpoint = BrowserEndpoint(
         activePortFile: Data("9222\n/devtools/browser/0a1b2c3d-0000-4000-8000-0123456789ab".utf8)
     )!
+    static let dragOnly = BrowserVerdicts(launch: .go, coveredDrag: .go)
 }

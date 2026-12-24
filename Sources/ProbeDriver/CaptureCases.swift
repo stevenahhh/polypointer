@@ -245,6 +245,7 @@ final class CaptureCases {
                 let armed = await self.session.request(["cmd": "arm", "win": "B", "change": "close", "afterMs": 0])
                 let closed = await self.session.waitFor(from: mark, timeout: 2) { $0.kind == "changed" }
                 guard armed?.bool("ok") == true, closed != nil else { return self.harnessFailure(trial, "B did not close") }
+                guard await self.untilGone(scene.window) else { return self.harnessFailure(trial, "B closed and is still listed") }
                 return await self.expectError([.leaseLost], scene, trial)
             }
             try await ask("restore", ["win": "B"])
@@ -256,7 +257,8 @@ final class CaptureCases {
     /// resizeBack has no pass or fail for wrong points: it reports in what share of the hits they are wrong.
     private func changing(_ change: String) async throws {
         let allowed: [String: Set<CaptureError>] = [
-            "close": [.leaseLost], "resize": [.geometryUncertain], "resizeBack": [.geometryUncertain], "move": [], "moveDisplay": [],
+            // A window that closes gets smaller first and may leave the screen before the list.
+            "close": [.leaseLost, .geometryUncertain, .notOnScreen], "resize": [.geometryUncertain], "resizeBack": [.geometryUncertain], "move": [], "moveDisplay": [],
         ]
         guard let errorsAllowed = allowed[change] else { throw Failure(description: "--change is needed") }
         var scene = try await place(base)
@@ -264,6 +266,8 @@ final class CaptureCases {
             guard try await displays().count > 1 else { return untested.append("a second display") }
         }
         try await focus("A")
+        // The first picture of a process takes longer than the others, so its times do not count.
+        try await requirePicture(scene)
         guard var call = Self.call(in: try await requirePicture(scene)) else { throw Failure(description: "the picture call has no times") }
         for index in 0..<(limit ?? 50) {
             if change == "close", index > 0 { try await ask("restore", ["win": "B"]) }
@@ -557,8 +561,9 @@ final class CaptureCases {
         let scene = try await place(base)
         try await focus("A")
         let keys = 3
-        var last = await shoot(scene)
-        guard last.image != nil else { throw Untested(what: "a first picture") }
+        // The first picture of a process takes longer than the others, so its length does not count.
+        try await requirePicture(scene)
+        var last = try await requirePicture(scene)
         try await repeated(limit ?? 50, key: "A") { trial in
             let mark = self.session.mark
             // The last capture says how long this one will take: the keys go at 20, 40 and 60 percent.
@@ -819,6 +824,7 @@ final class CaptureCases {
         await settle()
         let scene = Scene(
             window: WindowRef(pid: session.pid, windowID: UInt32(number)), frame: real, markers: markers)
+        try await untilListed(scene)
         placed = scene
         return scene
     }
@@ -840,6 +846,30 @@ final class CaptureCases {
                 + "the display shows \(CaptureRules.text(display.visible))")
         }
         return frame
+    }
+
+    /// The window server follows the app, and shows a window that opens in changing sizes.
+    private func untilListed(_ scene: Scene) async throws {
+        let end = clock.now + .seconds(2)
+        while !isInPlace(scene) {
+            guard clock.now < end else {
+                let listed = Self.listedOnScreen().first { $0.number == Int(scene.window.windowID) }?.frame
+                throw Untested(what: "B at its place: wanted \(CaptureRules.text(scene.frame)), the window server has "
+                    + (listed.map(CaptureRules.text) ?? "no such window on screen"))
+            }
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+    }
+
+    /// While a window closes, it is still listed and gets smaller.
+    private func untilGone(_ window: WindowRef) async -> Bool {
+        let end = clock.now + .seconds(2)
+        while clock.now < end {
+            let list = CGWindowListCopyWindowInfo([.optionAll], kCGNullWindowID) as? [[CFString: Any]] ?? []
+            if !list.isEmpty, !list.contains(where: { $0[kCGWindowNumber] as? Int == Int(window.windowID) }) { return true }
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        return false
     }
 
     /// By the window server, not by what the target says.

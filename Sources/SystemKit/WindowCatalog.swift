@@ -198,14 +198,16 @@ public final class WindowCatalog: Sendable {
     /// Stored before the subscription is made, so a close that arrives at once finds it.
     private func follow(_ shown: AXWindow, as window: WindowRef, incarnation: UInt64) throws {
         let element = shown.element
-        let count = change(window, incarnation) { entry in
-            let known = entry.followed.firstIndex { $0.element == element }.map { entry.followed.remove(at: $0) }
-            guard known != nil || entry.followed.count < Self.maxFollowed else { return Self.maxFollowed + 1 }
-            entry.followed.append(known ?? Followed(element: element))
-            return known == nil ? entry.followed.count : 0
+        let isNew = try change(window, incarnation) { entry throws(TooManyElements) in
+            if let known = entry.followed.firstIndex(where: { $0.element == element }) {
+                entry.followed.append(entry.followed.remove(at: known))
+                return false
+            }
+            guard entry.followed.count < Self.maxFollowed else { throw TooManyElements() }
+            entry.followed.append(Followed(element: element))
+            return true
         }
-        guard let count, count > 0 else { return }
-        guard count <= Self.maxFollowed else { throw TooManyElements() }
+        guard isNew == true else { return }
         do {
             let observation = try accessibility.observeClose(of: shown, pid: window.pid) { [weak self] in
                 self?.elementDestroyed(element, followedAs: window, incarnation: incarnation)
@@ -222,10 +224,12 @@ public final class WindowCatalog: Sendable {
 
     /// Nil when the window closed, even if another one has its numbers now.
     @discardableResult
-    private func change<T>(_ window: WindowRef, _ incarnation: UInt64, _ body: (inout Entry) -> T) -> T? {
-        state.withLock { state in
+    private func change<T, E>(
+        _ window: WindowRef, _ incarnation: UInt64, _ body: (inout Entry) throws(E) -> T
+    ) throws(E) -> T? {
+        try state.withLock { state throws(E) in
             guard state.entries[window]?.incarnation == incarnation else { return nil }
-            return body(&state.entries[window]!)
+            return try body(&state.entries[window]!)
         }
     }
 

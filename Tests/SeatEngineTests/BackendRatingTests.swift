@@ -7,7 +7,7 @@ private let typing = Intent.typeText("y", into: .element(ElementRef(token: "fiel
 private let notDispatched = FakeBackend.failing(.notDispatched(.unsupported))
 
 private func field(_ level: RiskLevel, identity: String? = "field") -> RiskAssessment {
-    RiskAssessment(level: level, label: "zsh", identity: identity)
+    RiskAssessment(level: level, label: "zsh", identity: identity, surroundings: .none)
 }
 
 /// Rates for each backend, records for which one it was asked, and tells the closure the number of the call.

@@ -48,7 +48,8 @@ ABORT_KEYS = {"type", "cause"} | CLOCK_KEYS
 NEVER_BEGAN = {"osBuild": "", "build": "", "settings": {}, "planned": 0}
 SLEEP_SECONDS = 0.5  # as in GateLog.swift
 # Causes outside the thing under test: they excuse the trial they cut off.
-OUTSIDE_CAUSES = ("pointerMoved", "humanInput", "screenLocked", "tapLost", "heartbeatLost", "signal", "runnerGone")
+OUTSIDE_CAUSES = ("pointerMoved", "otherPointer", "humanInput", "screenLocked", "tapLost", "heartbeatLost", "signal",
+                  "runnerGone")
 # Causes that may hide a failure even between two trials.
 SUSPECT_CAUSES = ("timeout", "driverDied", "driverStopped")
 ABORT_CAUSES = (*OUTSIDE_CAUSES, "secureInput", *SUSPECT_CAUSES)
@@ -456,7 +457,9 @@ def trial_state(trial, rule, acted_before):
     # A sleep or lock excuses no crash: what cut the trial off comes first.
     if cause and cause not in OUTSIDE_CAUSES or (cursor and cause == "pointerMoved"):
         return "unfinished"
-    return "unclear" if cursor or trial.get("own") or trial["unclear"] else "cut"
+    # otherPointer: the cursor moved, and the log's writer showed that the device under test did not do it.
+    own = trial.get("own") or cursor and (cause != "otherPointer" or trial["outside"])
+    return "unclear" if own or trial["unclear"] else "cut"
 
 
 def read_lines(root, path):

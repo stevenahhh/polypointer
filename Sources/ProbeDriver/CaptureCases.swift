@@ -47,6 +47,8 @@ final class CaptureCases {
         var pass = true
         var metrics: [String: Double] = [:]
         var detail: [String: Any] = [:]
+        /// Events for the result of the case, added up only when nothing interfered with the trial.
+        var tally: [String: Int] = [:]
     }
 
     private let name: String
@@ -60,6 +62,7 @@ final class CaptureCases {
 
     private var valid = 0, passed = 0, failed = 0
     private var errors: [String: Int] = [:]
+    private var tally: [String: Int] = [:]
     private var untested: [String] = []
     private var summary: [String: Any] = [:]
     private var previousEnd = 0
@@ -109,6 +112,7 @@ final class CaptureCases {
         summary["passed"] = passed
         summary["failed"] = failed
         summary["errors"] = errors
+        if !tally.isEmpty { summary["tally"] = tally }
         if !untested.isEmpty { summary["untested"] = untested }
         let result = failed > 0 ? "failed" : untested.isEmpty && valid > 0 ? "passed" : "untested"
         summary["result"] = result
@@ -147,6 +151,10 @@ final class CaptureCases {
                     origin = CGPoint(x: left + 10, y: a.frame.maxY - 200)
                 }
                 guard let origin else { continue }
+                // B would then be shown on one of the two only, although its frame spans both.
+                guard !NSScreen.screensHaveSeparateSpaces else {
+                    throw Untested(what: "a window on two displays: every display has its own Space (Mission Control setting)")
+                }
                 let scene = try await place(CGRect(origin: origin, size: Self.base.size))
                 try await focus("A")
                 return try await repeated(limit ?? 5, key: "A") { trial in await self.expectImage(scene, trial) }
@@ -240,8 +248,6 @@ final class CaptureCases {
         try await focus("A")
         let first = await shoot(scene)
         guard var call = Self.call(in: first) else { throw Failure(description: "the first capture gave no picture") }
-        var hits = 0, refusedByScreenRect = 0
-        var refusals: [String: Int] = [:]
         for index in 0..<(limit ?? 50) {
             if change == "close", index > 0 { try await ask("restore", ["win": "B"]) }
             scene = try await place(Self.base)
@@ -285,19 +291,22 @@ final class CaptureCases {
                     outcome = self.judgeError(shot, errorsAllowed, trial)
                 }
                 if isHit {
-                    hits += 1
-                    if shot.image == nil { refusals[shot.seen.refusal?.rawValue ?? "\(shot.seen.error!)", default: 0] += 1 }
+                    outcome.tally["hits"] = 1
+                    if let error = shot.seen.error {
+                        outcome.tally["refused: \(shot.seen.refusal?.rawValue ?? "\(error)")"] = 1
+                    }
                 }
-                if CaptureRules.isRefusedByScreenRect(isHit: isHit, shot.seen.refusal) { refusedByScreenRect += 1 }
+                if CaptureRules.isRefusedByScreenRect(isHit: isHit, shot.seen.refusal) {
+                    outcome.tally["refusedByScreenRect"] = 1
+                }
                 outcome.metrics["hit"] = isHit ? 1 : 0
                 return outcome
             }
         }
-        summary["hits"] = hits
-        summary["refusedHits"] = refusals
+        let hits = tally["hits", default: 0]
         // Over all batches of one kind there must be 50, so a batch with fewer is no result of its own.
         if hits < 50 { untested.append("50 hits; this batch has \(hits), add up the batches") }
-        if change == "resizeBack", refusedByScreenRect == 0 {
+        if change == "resizeBack", tally["refusedByScreenRect", default: 0] == 0 {
             untested.append("no hit was refused by screenRect, which may be constant")
         }
     }
@@ -328,8 +337,8 @@ final class CaptureCases {
                 continue
             }
             await settle()
-            for _ in 0..<(limit ?? 3) {
-                await run(variant: state, holds: ["reached": true]) { trial in
+            await untilValid(limit ?? 3, state) {
+                await self.run(variant: state, holds: ["reached": true]) { trial in
                     await self.expectError([.notOnScreen], scene, trial)
                 }
             }
@@ -346,41 +355,88 @@ final class CaptureCases {
     }
 
     private func displayRemoved() async throws {
-        let before = try await displays()
-        guard before.count > 1, let display = before.last else { return untested.append("a second display") }
+        // One trial before the removal and three after it; the others watch, about a second each.
+        let total = limit ?? 50, afterwards = 3
+        guard total > afterwards + 1 else { throw Failure(description: "S9 needs --trials 5 or more") }
+        let all = try await displays()
+        guard all.count > 1, let display = all.last(where: { CGDisplayIsBuiltin(CGDirectDisplayID($0.id)) == 0 }) else {
+            throw Untested(what: "a second display that can be unplugged")
+        }
         let origin = CGPoint(x: display.frame.minX + 120, y: display.frame.minY + 120)
         let scene = try await place(CGRect(origin: origin, size: Self.base.size))
         guard isInPlace(scene) else { throw Untested(what: "B on the second display") }
+        await run(variant: "before", holds: ["displayPresent": Self.activeDisplays().contains(display.id)]) { trial in
+            var outcome = await self.expectImage(scene, trial)
+            if outcome.pass { outcome.tally["goodPicturesBefore"] = 1 }
+            return outcome
+        }
+        guard tally["goodPicturesBefore"] != nil else { throw Untested(what: "a good picture before the removal") }
+
         Run.say("unplug the display that shows window B now")
-        // One capture right after the other, so that the display hardly ever goes between two of them.
-        let end = clock.now + .seconds(45)
-        var isHit = false
-        while !isHit, clock.now < end, Self.activeDisplays().contains(display.id) {
+        var watched = 0
+        while watched < total - afterwards - 1, Self.activeDisplays().contains(display.id) {
+            watched += 1
             await run(variant: "watching", holds: ["displayPresent": true]) { trial in
-                let present = Self.activeDisplays()
+                await self.watchRemoval(of: display.id, scene, trial)
+            }
+        }
+        guard tally["removedDuringCapture"] != nil else {
+            let isThere = Self.activeDisplays().contains(display.id)
+            throw Untested(what: isThere ? "a removed display" : "a removal during a capture; it came between two")
+        }
+        summary["removal"] = "the display list changed during a capture, or within 0.5 s after one without an image; "
+            + "the display itself may have gone a little earlier"
+        await settle()
+        for _ in 0..<afterwards {
+            await run(variant: "afterwards", holds: ["displayRemoved": !Self.activeDisplays().contains(display.id)]) { trial in
                 let shot = await self.shoot(scene)
-                isHit = CaptureRules.wasRemoved(display.id, before: present, after: Self.activeDisplays())
-                var outcome = await self.imageOrError(shot, scene, trial, isJudged: isHit)
-                outcome.metrics["removedDuringCapture"] = isHit ? 1 : 0
+                var outcome = await self.imageOrExplainedError(shot, scene, trial)
+                if shot.image != nil, outcome.pass { outcome.tally["goodPicturesAfterwards"] = 1 }
                 return outcome
             }
         }
-        guard isHit else { throw Untested(what: "the display removed during a capture") }
-        for _ in 0..<3 {
-            await run(variant: "afterwards", holds: ["displayRemoved": !Self.activeDisplays().contains(display.id)]) { trial in
-                await self.imageOrError(await self.shoot(scene), scene, trial, isJudged: true)
+        if tally["goodPicturesAfterwards"] == nil { untested.append("a good picture after the removal") }
+    }
+
+    /// Captures for about a second, one right after the other, and reads every picture. It ends when the
+    /// display went while a picture was read: the next capture could not tell anything about the removal.
+    private func watchRemoval(of display: Int, _ scene: Scene, _ trial: GateLog.Trial) async -> Outcome {
+        let end = clock.now + .seconds(1)
+        var captures = 0.0
+        var last = Outcome()
+        while true {
+            let present = Self.activeDisplays()
+            guard present.contains(display) else {
+                last.metrics["captures"] = captures
+                last.metrics["removedBetweenCaptures"] = 1
+                return last
             }
+            let shot = await shoot(scene)
+            captures += 1
+            // The list can follow a little after the capture that the removal has ended.
+            if shot.image == nil { try? await Task.sleep(for: .milliseconds(500)) }
+            let isHit = CaptureRules.wasRemoved(display, before: present, after: Self.activeDisplays())
+            var outcome = isHit ? await imageOrExplainedError(shot, scene, trial) : await judge(shot, scene, trial)
+            guard isHit || !outcome.pass || clock.now >= end else {
+                last = outcome
+                continue
+            }
+            outcome.metrics["captures"] = captures
+            outcome.metrics["removedDuringCapture"] = isHit ? 1 : 0
+            if isHit { outcome.tally["removedDuringCapture"] = 1 }
+            return outcome
         }
     }
 
-    /// A display that goes may end a capture with an error, but never late and never with a wrong picture.
-    private func imageOrError(_ shot: Shot, _ scene: Scene, _ trial: GateLog.Trial, isJudged: Bool) async -> Outcome {
+    /// Once the display goes, a capture may end with an error that this explains, but not late and not
+    /// with a wrong picture.
+    private func imageOrExplainedError(_ shot: Shot, _ scene: Scene, _ trial: GateLog.Trial) async -> Outcome {
         if shot.milliseconds > 5500 {
             trial.fail(["milliseconds": shot.milliseconds])
             return Outcome(pass: false, metrics: ["milliseconds": shot.milliseconds], detail: numbers(shot.seen))
         }
-        if isJudged, shot.image != nil { return await judge(shot, scene, trial) }
-        return Outcome(metrics: ["milliseconds": shot.milliseconds], detail: numbers(shot.seen))
+        guard CaptureRules.isExplainedByRemoval(shot.seen.error) else { return await judge(shot, scene, trial) }
+        return Outcome(metrics: ["explainedError": 1, "milliseconds": shot.milliseconds], detail: numbers(shot.seen))
     }
 
     private func withoutGrant(_ copy: String?) async throws {
@@ -429,7 +485,6 @@ final class CaptureCases {
     }
 
     private func attached() async throws {
-        var cursorOver = 0
         for (what, size) in [("sheet", CGSize(width: 640, height: 520)), ("popover", CGSize(width: 300, height: 200)),
                              ("menu", CGSize(width: 200, height: 120))] {
             let scene = try await place(Self.base)
@@ -451,26 +506,26 @@ final class CaptureCases {
                     before: before)
             }
             let wanted = limit ?? 5
-            var shown = 0
-            for _ in 0..<wanted {
-                await run(variant: what, holds: ["attachedOnScreen": isShown()]) { trial in
+            await untilValid(wanted, what) {
+                await self.run(variant: what, holds: ["attachedOnScreen": isShown()]) { trial in
                     var outcome = await self.expectImage(scene, trial)
                     let isStillShown = isShown()
-                    if isStillShown { shown += 1 }
+                    if isStillShown { outcome.tally[what] = 1 }
                     outcome.metrics["attachedOnScreen"] = isStillShown ? 1 : 0
                     let frame = await self.session.request(["cmd": "state"])
                         .flatMap { ($0.fields["frames"] as? [String: Any])?["B"] as? [String: Any] }.flatMap(Self.rect)
                     let isOver = CGEvent(source: nil).flatMap { event in frame.map { $0.contains(event.location) } } ?? false
-                    if isOver { cursorOver += 1 }
+                    if isOver { outcome.tally["cursorOverB"] = 1 }
                     outcome.metrics["cursorOverB"] = isOver ? 1 : 0
                     return outcome
                 }
             }
+            let shown = tally[what, default: 0]
             if shown < wanted { untested.append("\(what) on the screen in \(shown) of \(wanted) captures") }
             try await ask("detach", [:])
             await settle()
         }
-        if cursorOver == 0 { untested.append("the cursor over B") }
+        if tally["cursorOverB"] == nil { untested.append("the cursor over B") }
     }
 
     private func whileTyping() async throws {
@@ -479,7 +534,6 @@ final class CaptureCases {
         let keys = 3
         var last = await shoot(scene)
         guard last.image != nil else { throw Untested(what: "a first picture") }
-        var hits = 0
         try await repeated(limit ?? 50, key: "A") { trial in
             let mark = self.session.mark
             // The last capture says how long this one will take: the keys go at 20, 40 and 60 percent.
@@ -497,8 +551,8 @@ final class CaptureCases {
             let shot = await capture
             last = shot
             let inside = posted.filter { CaptureRules.isInside($0.from, $0.to, shot.startedNs, shot.endedNs) }.count
-            if inside == keys { hits += 1 }
             var outcome = await self.judge(shot, scene, trial)
+            if inside == keys { outcome.tally["hits"] = 1 }
             outcome.metrics["keysDuringCapture"] = Double(inside)
             var arrived = 0
             _ = await self.session.waitFor(from: mark, timeout: 2) { event in
@@ -525,7 +579,7 @@ final class CaptureCases {
             outcome.metrics.merge(facts) { $1 }
             return outcome
         }
-        summary["capturesWithAllKeys"] = hits
+        let hits = tally["hits", default: 0]
         if hits < 50 { untested.append("50 captures with every key inside; this batch has \(hits), add up the batches") }
     }
 
@@ -586,19 +640,27 @@ final class CaptureCases {
         _ count: Int, variant: String? = nil, holds: [String: Bool] = [:], key: String,
         _ act: @escaping (GateLog.Trial) async -> Outcome
     ) async throws {
-        var done = 0
-        for _ in 0..<(count + 3) where done < count {
+        try await untilValid(count, variant ?? name) {
             guard let state = await session.request(["cmd": "state"]) else { throw Failure(description: "the target is gone") }
             let known = holds.merging([
                 "targetActive": state.bool("active") == true, "\(key.lowercased())Key": state.string("key") == key,
                 "bVisible": (state.fields["visible"] as? [String])?.contains("B") == true,
                 "bInPlace": placed.map(isInPlace) ?? false,
             ]) { $1 }
-            if await run(variant: variant, holds: known, act) { done += 1 } else if known.values.contains(false) {
-                try await focus(key)
-            }
+            let isValid = await self.run(variant: variant, holds: known, act)
+            if !isValid, known.values.contains(false) { try await self.focus(key) }
+            return isValid
         }
-        if done < count { untested.append("\(variant ?? name): \(done) of \(count) valid trials") }
+    }
+
+    /// Makes up to three more trials for those that another app interfered with. What is still missing
+    /// then is untested.
+    private func untilValid(_ count: Int, _ what: String, _ trial: () async throws -> Bool) async rethrows {
+        var done = 0
+        for _ in 0..<(count + 3) where done < count {
+            if try await trial() { done += 1 }
+        }
+        if done < count { untested.append("\(what): \(done) of \(count) valid trials") }
     }
 
     @discardableResult
@@ -617,6 +679,7 @@ final class CaptureCases {
             pass: outcome.pass, metrics: outcome.metrics, interference: session.interference(since: mark),
             detail: outcome.detail)
         previousEnd = mark
+        if counts { tally.merge(outcome.tally, uniquingKeysWith: +) }
         // A miss is a miss, also when another app came forward meanwhile.
         if !outcome.pass { failed += 1 }
         guard counts || !outcome.pass else { return false }

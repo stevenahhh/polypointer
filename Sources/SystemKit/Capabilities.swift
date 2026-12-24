@@ -13,6 +13,7 @@ public enum Gate: String, Hashable, Sendable, CaseIterable {
     case sameAppFocus = "same-app-focus"
     case sameAppFocusPrivate = "same-app-focus-private"
     case keyHold = "key-hold"
+    case keyHoldPrivate = "key-hold-private"
     case browserBackground = "browser-background"
     case mouseSeize = "mouse-seize"
 }

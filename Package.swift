@@ -56,8 +56,11 @@ let executables: [Target] = [
 
 // With Command Line Tools and the default swiftbuild system, test compiles intermittently
 // fail with "plugin for module 'TestingMacros' not found" because the scanner is not always
-// given the Swift Testing plugin directory. Naming it explicitly makes `swift test` reliable;
-// the path is only a search location, so other toolchains ignore it.
+// given the Swift Testing plugin directory. Naming it explicitly makes `swift test` reliable.
+// The path is a search location, not a requirement: it is searched wherever Command Line Tools
+// are installed, including when Xcode's toolchain is the one compiling, so a large version gap
+// between the two can make the plugin there too old. Where that happens, update Command Line
+// Tools or remove this flag. `unsafeFlags` also stops other packages from depending on this one.
 let cltTestingPlugins = "/Library/Developer/CommandLineTools/usr/lib/swift/host/plugins/testing"
 
 let tests: [Target] = libraries.map { library in

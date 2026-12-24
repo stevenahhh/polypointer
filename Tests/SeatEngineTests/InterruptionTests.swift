@@ -38,7 +38,7 @@ private let verifiedClick = Fixture.verifiedClick
         #expect(try await h.perform(click, seat).outcome == verifiedClick)
     }
 
-    @Test(arguments: [StopCause.macSlept, .screenLocked, .otherUser, .screenLockUnknown])
+    @Test(arguments: [StopCause.macSlept, .screenLocked, .otherUser, .screenLockUnknown, .notResponding])
     func aStopForAnotherCauseIsToldAsThatUntilTheHumanResumes(_ cause: StopCause) async throws {
         let backend = GestureBackend()
         let h = try Harness([backend])
@@ -59,7 +59,7 @@ private let verifiedClick = Fixture.verifiedClick
     }
 
     /// The look at the session holds the engine up, as any call into the system can.
-    @Test(arguments: [StopCause.humanStop, .macSlept, .screenLocked])
+    @Test(arguments: [StopCause.humanStop, .macSlept, .screenLocked, .otherUser, .screenLockUnknown, .notResponding])
     func aStopRefusesTheNextEventWhileTheEngineIsStuck(_ cause: StopCause) async throws {
         let backend = GestureBackend(), blocks = Signal(), stuck = Signal(), free = DispatchSemaphore(value: 0)
         let h = try Harness([backend], session: {

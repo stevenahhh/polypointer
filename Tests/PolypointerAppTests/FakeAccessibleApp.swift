@@ -32,6 +32,7 @@ final class FakeAccessibleApp: AccessibilityCalls {
         var elements: [Int32: Element] = [FakeAccessibleApp.window: Element(role: "AXWindow", subrole: "AXStandardWindow", label: "A")]
         var defaultButton: Int32?
         var main = FakeAccessibleApp.window
+        var saysWhoIsInFront = true
         var pressed: [Int32] = []
         var sets = 0
         var afterRead: (id: Int32, run: @Sendable () -> Void)?
@@ -57,6 +58,8 @@ final class FakeAccessibleApp: AccessibilityCalls {
     /// Runs once, right after somebody has read the value of the element.
     func afterNextRead(of id: Int32, _ run: @escaping @Sendable () -> Void) { state.withLock { $0.afterRead = (id, run) } }
     func setDefaultButton(_ id: Int32) { state.withLock { $0.defaultButton = id } }
+    func stopAnsweringWhoIsInFront() { state.withLock { $0.saysWhoIsInFront = false } }
+    func answerAgain() { state.withLock { $0.saysWhoIsInFront = true } }
     func setMain(_ id: Int32) { state.withLock { $0.main = id } }
     func text(of id: Int32) -> String? { state.withLock { $0.elements[id]?.value?.string } }
 
@@ -140,7 +143,10 @@ final class FakeAccessibleApp: AccessibilityCalls {
     /// The person is in another app.
     func selectedRows(of list: AXElement, limit: Int) throws(AXCallFailure) -> [AXElement] { [] }
     func isModal(_ window: AXElement) throws(AXCallFailure) -> Bool { false }
-    func isFrontmost(pid: Int32) throws(AXCallFailure) -> Bool { false }
+    func isFrontmost(pid: Int32) throws(AXCallFailure) -> Bool {
+        guard state.withLock({ $0.saysWhoIsInFront }) else { throw .cannotComplete }
+        return false
+    }
 
     /// The button shows that it was pressed.
     func press(_ element: AXElement) throws(AXCallFailure) {

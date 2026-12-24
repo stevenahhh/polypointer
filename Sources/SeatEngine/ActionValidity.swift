@@ -9,7 +9,8 @@ final class StopEpoch: Sendable {
     private struct State {
         /// Stops that have advanced the counter and have not reached the engine yet, by their epoch.
         var waiting: [UInt64: StopCause] = [:]
-        var latest: (epoch: UInt64, cause: StopCause)?
+        /// Of the first stop since the last resume. It is the one that everybody is told.
+        var first: StopCause?
     }
 
     private let state = Mutex(State())
@@ -25,7 +26,7 @@ final class StopEpoch: Sendable {
         let epoch = state.withLock { state in
             let epoch = advance()
             state.waiting[epoch] = cause
-            state.latest = (epoch, cause)
+            state.first = state.first ?? cause
             return epoch
         }
         running.endAll(for: cause)
@@ -35,9 +36,18 @@ final class StopEpoch: Sendable {
     /// Advances for a stop that the engine finds itself.
     func advance(for cause: StopCause) -> UInt64 {
         state.withLock { state in
-            let epoch = advance()
-            state.latest = (epoch, cause)
-            return epoch
+            state.first = state.first ?? cause
+            return advance()
+        }
+    }
+
+    /// False when a stop came after `epoch`. A stop on another thread comes before this or after it, never in
+    /// the middle.
+    func resume(since epoch: UInt64) -> Bool {
+        state.withLock { state in
+            guard current == epoch else { return false }
+            state.first = nil
+            return true
         }
     }
 
@@ -46,9 +56,9 @@ final class StopEpoch: Sendable {
     /// The cause of the first stop that is on its way.
     var requested: StopCause? { state.withLock { state in state.waiting.min { $0.key < $1.key }?.value } }
 
-    func latest(since epoch: UInt64) -> StopCause? {
-        state.withLock { state in state.latest.flatMap { $0.epoch > epoch ? $0.cause : nil } }
-    }
+    var first: StopCause? { state.withLock { $0.first } }
+
+    func unseen(since epoch: UInt64) -> StopCause? { state.withLock { current > epoch ? $0.first : nil } }
 }
 
 /// What one action's permit checks before each event: whether the action was sealed, the

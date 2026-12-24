@@ -80,12 +80,14 @@ final class FakeControl: SeatControl {
         return truth.stopEpoch > epoch ? truth.stopCause : nil
     }
 
-    func resume() async {
-        state.withLock {
+    func resume(since epoch: UInt64) async {
+        let isAllowed = state.withLock {
+            guard $0.truth.snapshot.stopEpoch == epoch else { return false }
             $0.calls.append("resume")
             _ = $0.truth.apply(.resumed)
+            return true
         }
-        resumed.add()
+        if isAllowed { resumed.add() }
     }
 
     func snapshot() async -> EngineSnapshot {

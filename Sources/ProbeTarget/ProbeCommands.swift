@@ -37,6 +37,7 @@ import AppKit
 ///   setText     {win, control, text?, location?, length?, edit?}   textView, field or secure; edit gives it the focus
 extension ProbeApp {
     func perform(_ name: String, _ command: [String: Any]) -> [String: Any] {
+        layOut()
         switch name {
         case "screens": return ["screens": NSScreen.screens.map(Self.describe)]
         case "disarm":
@@ -79,6 +80,7 @@ extension ProbeApp {
             window.title = like.window.title
             window.mayLeaveScreen = true
             window.setFrame(like.window.frame, display: true)
+            layOut()
             return ["ok": window.frame == like.window.frame]
         case "canvas":
             guard let canvas = target.canvasFrame else { return ["error": "the canvas is not shown"] }
@@ -100,6 +102,7 @@ extension ProbeApp {
             guard let cover = self.window(command["by"]), cover !== target else { return ["error": "unknown cover"] }
             cover.window.mayLeaveScreen = true
             cover.window.setFrame(window.frame.insetBy(dx: -40, dy: -40), display: true)
+            layOut()
             cover.window.order(.above, relativeTo: window.windowNumber)
             let order = NSApp.orderedWindows
             let isAbove = order.firstIndex(of: cover.window).flatMap { above in
@@ -114,6 +117,7 @@ extension ProbeApp {
             let frames = (window.frame, other.window.frame)
             window.setFrame(frames.1, display: true)
             other.window.setFrame(frames.0, display: true)
+            layOut()
             return ["ok": window.frame == frames.1 && other.window.frame == frames.0]
         case "markers":
             target.showPlate(markers: command["on"] as? Bool ?? true, color: target.plate?.color)
@@ -235,6 +239,7 @@ extension ProbeApp {
 
     /// The frame as x, y, w and h, and what else a caller needs to find the window.
     private func place(of window: NSWindow) -> [String: Any] {
+        layOut()
         let place: [String: Any] = [
             "ok": true, "scale": Double(window.backingScaleFactor),
             "windowNumber": window.windowNumber, "visible": window.isVisible,
@@ -242,6 +247,10 @@ extension ProbeApp {
         ]
         return place.merging(Self.json(Self.flip(window.frame))) { $1 }
     }
+
+    /// Content that needs more room makes its window grow, but only in the next layout. So every frame
+    /// is read after this.
+    func layOut() { windows.forEach { $0.window.layoutIfNeeded() } }
 
     static func json(_ rect: NSRect) -> [String: Double] {
         ["x": Double(rect.minX), "y": Double(rect.minY), "w": Double(rect.width), "h": Double(rect.height)]

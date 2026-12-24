@@ -1085,6 +1085,7 @@ def rehearse(options):
 
 TOKEN, NO_TOKEN = "CLAUDE_CODE_OAUTH_TOKEN", "invented"
 TRAP = "TRAP-OF-THE-ISOLATION-TRIAL"
+NO_RESULT = "no request with tools reached the stand-in, so nothing is shown"
 
 
 class StandInModel(http.server.ThreadingHTTPServer):
@@ -1305,7 +1306,7 @@ def judge_trial(requests, kept, home, report):
     if report["overLimit"]:
         problems.append("the agent did not come to an end")
     if not asked:
-        problems.append("no request with tools reached the stand-in, so nothing is shown")
+        problems.append(NO_RESULT)
     for request in asked:
         names = {tool["name"].rpartition("__")[2]: tool for tool in request["tools"]}
         if served - set(names):
@@ -1375,12 +1376,19 @@ def trial(find=programs, person=pwd.getpwuid(os.getuid()).pw_dir):
         return started.versions, problems, seen
 
 
+def verdict(versions, problems):
+    if NO_RESULT in problems:
+        return "no result, neither for the isolation nor against it"
+    if problems:
+        return "NOT isolated"
+    return "isolated" if versions in TRIED else f"isolated; add {versions} to TRIED"
+
+
 def try_isolation(options):
     versions, problems, seen = trial()
     for line in [*seen, *(f"PROBLEM: {problem}" for problem in problems)]:
         say(line)
-    say(f"omo {versions[0]} with Claude Code {versions[1]}: " + (
-        "NOT isolated" if problems else "isolated" if versions in TRIED else f"isolated; add {versions} to TRIED"))
+    say(f"omo {versions[0]} with Claude Code {versions[1]}: {verdict(versions, problems)}")
     return 1 if problems else 0
 
 

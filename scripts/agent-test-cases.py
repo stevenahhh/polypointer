@@ -974,6 +974,8 @@ def the_trial():
             invented_programs = install(case, directory, ("9.8.7", "6.5.4"))
             versions, problems, seen = t.trial(lambda: invented_programs)
         yield f"the trial names the versions that it tried: {case}", versions == ("9.8.7", "6.5.4")
+        said = {"trial": "isolated; add", "trialSilent": "no result"}.get(case, "NOT isolated")
+        yield f"the last word of the trial fits: {case}", t.verdict(versions, problems).startswith(said)
         yield f"the trial describes what it saw: {case}", any("tools offered" in line for line in seen)
         yield f"the trial tells: {case}", problems == [] if words is None else len(problems) == 1 and words in problems[0]
     with tempfile.TemporaryDirectory(dir=t.SCRATCH) as home, tempfile.TemporaryDirectory(dir=t.SCRATCH) as person:

@@ -42,12 +42,33 @@ enum Picture {
 
     static func save(_ view: NSView, _ name: String) throws {
         guard let folder else { return }
-        let image = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
-        view.cacheDisplay(in: view.bounds, to: image)
-        let data = try #require(image.representation(using: .png, properties: [:]))
+        let data = try #require(image(of: view).representation(using: .png, properties: [:]))
         let file = folder.appending(path: "\(name).png")
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         try data.write(to: file)
+    }
+
+    /// In sRGB with two pixels to a point, whatever display is connected.
+    static func image(of view: NSView) throws -> NSBitmapImageRep {
+        view.layoutSubtreeIfNeeded()
+        drawLabelsOnce(in: view)
+        let size = view.bounds.size
+        let image = try #require(NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: Int(2 * size.width), pixelsHigh: Int(2 * size.height), bitsPerSample: 8,
+            samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0
+        )?.retagging(with: .sRGB))
+        image.size = size
+        view.cacheDisplay(in: view.bounds, to: image)
+        return image
+    }
+
+    /// AppKit keeps a view inside every label, and `cacheDisplay` draws both, so the text would be darker than on
+    /// the screen. That view shows itself again when it is hidden, but it keeps its opacity.
+    private static func drawLabelsOnce(in view: NSView) {
+        for child in view.subviews {
+            if view is NSTextField { child.alphaValue = 0 }
+            drawLabelsOnce(in: child)
+        }
     }
 }
 

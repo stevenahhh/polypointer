@@ -77,6 +77,16 @@ struct RenderTests {
         }
     }
 
+    @Test func aPictureShowsTextAsLightAsItsColor() throws {
+        let label = NSTextField(labelWithString: "\u{25A0}")
+        label.font = .systemFont(ofSize: 40)
+        label.textColor = NSColor(white: 0, alpha: 0.5)
+        label.setFrameSize(label.fittingSize)
+        let image = try Picture.image(of: label)
+        let alphas = (0..<image.pixelsWide).compactMap { image.colorAt(x: $0, y: image.pixelsHigh / 2)?.alphaComponent }
+        #expect(abs(try #require(alphas.max()) - 0.5) < 0.02)
+    }
+
     private func labels(_ parent: NSView) -> [NSTextField] {
         parent.subviews.flatMap { ($0 as? NSTextField).map { [$0] } ?? labels($0) }
     }

@@ -125,8 +125,13 @@ extension AccessibilityDriver {
         return [path[0], target].contains { $0.isSecure && $0.subrole == nil } ? nil : false
     }
 
-    /// Goes up by the parents, because an app can leave the web area out of the children it lists.
+    /// Looks at the path from the window down and at the parents from the target up, because an app can
+    /// leave the web area out of either.
     func isInWebContent(_ target: Referenced) -> Bool? {
+        for element in target.path {
+            guard let found = try? calls.attributes(of: element) else { return nil }
+            if found.role == "AXWebArea" { return true }
+        }
         var next: AXElement? = target.element
         for _ in 0...limits.depth {
             guard let element = next, let found = try? calls.attributes(of: element) else { return nil }

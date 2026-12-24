@@ -453,4 +453,13 @@ import Testing
         #expect(try await harness.perform(.click(.element(ref))).error == .notDispatched(.staleElement))
         #expect(app.pressed.isEmpty)
     }
+
+    /// The parents lead past the web area that is on the path from the window.
+    @Test func aWebAreaThatTheParentsLeaveOutCounts() async throws {
+        app.add(9, "AXGroup")
+        app.add(10, "AXWebArea", to: 9)
+        app.addButton(11, "Save", to: 10)
+        app.change { state in state.change(11) { $0.links[.parent] = 9 } }
+        #expect(try await harness.signals(harness.ref("Save")).isInWebContent == true)
+    }
 }

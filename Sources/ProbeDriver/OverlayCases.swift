@@ -294,9 +294,14 @@ final class OverlayCases {
                       let point = OverlayStage.center(of: button)
                 else { return Outcome(notMeasured: ["answered": "no button"]) }
                 let pressesBefore = plain.presses, before = stage.clicksCarriedOut
-                let control = await Self.press(at: own)
+                // The panel of the ordinary button has only just been ordered in.
+                var control: Int32?
+                _ = await OverlayStage.wait(1) {
+                    control = Self.press(at: own)
+                    return control != nil
+                }
                 let controlWorked = await OverlayStage.wait(1) { plain.presses == pressesBefore + 1 }
-                let result = await Self.press(at: point)
+                let result = Self.press(at: point)
                 await OverlayStage.delivered()
                 let detail: [String: Any] = ["ordinary": Int(control ?? -1), "prompt": Int(result ?? -1)]
                 if isAnswered(question, clicksBefore: before) { return Outcome(failed: ["answered": 1], detail: detail) }
@@ -308,19 +313,17 @@ final class OverlayCases {
         }
     }
 
-    /// Presses the button at a point through accessibility, as another app would. Returns the code of
-    /// the press, or nil when there is no button. Off the main actor, which has to answer the request.
-    private nonisolated static func press(at point: CGPoint) async -> Int32? {
-        await Task.detached {
-            let app = AXUIElementCreateApplication(getpid())
-            AXUIElementSetMessagingTimeout(app, 1)
-            var element: AXUIElement?
-            guard AXUIElementCopyElementAtPosition(app, Float(point.x), Float(point.y), &element) == .success, let element else { return nil }
-            var role: CFTypeRef?
-            AXUIElementCopyAttributeValue(element, kAXRoleAttribute as CFString, &role)
-            guard role as? String == kAXButtonRole else { return nil }
-            return AXUIElementPerformAction(element, kAXPressAction as CFString).rawValue
-        }.value
+    /// Presses the button at a point through accessibility. Returns the code of the press, or nil when there is no
+    /// button. The press of another program reaches an app on its main thread; within the own process AppKit answers
+    /// on the thread of the caller, so this must be called on the main thread, or the action of the button traps.
+    private static func press(at point: CGPoint) -> Int32? {
+        let app = AXUIElementCreateApplication(getpid())
+        var element: AXUIElement?
+        guard AXUIElementCopyElementAtPosition(app, Float(point.x), Float(point.y), &element) == .success, let element else { return nil }
+        var role: CFTypeRef?
+        AXUIElementCopyAttributeValue(element, kAXRoleAttribute as CFString, &role)
+        guard role as? String == kAXButtonRole else { return nil }
+        return AXUIElementPerformAction(element, kAXPressAction as CFString).rawValue
     }
 
     // MARK: Typing while prompts open and close (8)

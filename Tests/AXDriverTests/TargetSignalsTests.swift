@@ -338,4 +338,45 @@ import Testing
         app.change { state in state.change(FakeApp.root) { $0.children = [11, 20, 9] } }
         #expect(try await cut.signals(cut.ref("Close")).isInListItem == nil)
     }
+
+    // MARK: - Dialogs and bars
+
+    private func isInDialogOrBar() async throws -> Bool? { try await harness.signals(harness.ref("Cancel")).isInDialogOrBar }
+
+    /// In web content the page claims a sheet of its own each time.
+    @Test(arguments: [
+        ("AXSheet", false, true), ("AXPopover", false, true), ("AXToolbar", false, true), ("AXGroup", false, false), ("AXScrollArea", false, false),
+        ("AXSheet", true, true), ("AXGroup", true, nil),
+    ] as [(String, Bool, Bool?)])
+    func onlyWhatThePageCannotChooseProvesADialogOrBar(role: String, isWeb: Bool, expected: Bool?) async throws {
+        app.add(9, role)
+        if isWeb {
+            app.add(10, "AXWebArea", to: 9)
+            app.add(11, "AXSheet", to: 10)
+        }
+        app.add(12, "AXGroup", to: isWeb ? 11 : 9)
+        app.addButton(13, "Cancel", to: 12)
+        #expect(try await isInDialogOrBar() == expected)
+    }
+
+    @Test(arguments: [("AXDialog", true), ("AXSystemDialog", true), ("AXStandardWindow", false), ("AXFloatingWindow", false)])
+    func aWindowSaysWhetherItIsADialog(subrole: String, expected: Bool) async throws {
+        app.change { state in state.change(FakeApp.root) { $0.attributes.subrole = subrole } }
+        app.addButton(10, "Cancel")
+        #expect(try await isInDialogOrBar() == expected)
+    }
+
+    /// Another one with this subrole may close a tab or a card.
+    @Test(arguments: [true, false]) func theButtonThatClosesTheWindowIsKnownByItsPlace(isInTitleBar: Bool) async throws {
+        app.add(9, "AXGroup")
+        app.addButton(10, "Cancel", to: isInTitleBar ? FakeApp.root : 9)
+        app.change { state in state.change(10) { $0.attributes.subrole = "AXCloseButton" } }
+        #expect(try await isInDialogOrBar() == isInTitleBar)
+    }
+
+    @Test func aWindowThatDidNotSayWhatItIsMayBeADialog() {
+        let button = AXAttributes(role: "AXButton")
+        #expect(AccessibilityDriver.isInDialogOrBar([AXAttributes(role: "AXWindow", isSecure: true), button]) == nil)
+        #expect(AccessibilityDriver.isInDialogOrBar([AXAttributes(role: "AXWindow"), button]) == false)
+    }
 }

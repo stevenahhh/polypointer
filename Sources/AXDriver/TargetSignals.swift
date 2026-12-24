@@ -18,6 +18,9 @@ public struct TargetSignals: Hashable, Sendable {
     public let surroundings: Surroundings
     /// Whether the target is, or belongs to, an item of a list. Nil when that cannot be told.
     public let isInListItem: Bool?
+    /// Whether the target stands in a dialog, sheet, popover or toolbar, or is the button that closes the
+    /// window. Nil when that cannot be told, as in web content: a page can claim any role.
+    public let isInDialogOrBar: Bool?
     public let isSecure: Bool
     /// Text can be inserted here without a key press: the text can be set, the element offers no press
     /// action, and no web content is around it. False also when any of this is not known.
@@ -59,12 +62,13 @@ extension AccessibilityDriver {
             let surroundings = outline.surroundings(of: index)
             let content = try check(found, root: root, evidence: outline.evidence(of: index, withTold: false))
             references.tell(surroundings, about: ref)
-            let ancestors = found.path.dropLast()
-            let form = try ancestors.last { try calls.attributes(of: $0).subrole == "AXLandmarkForm" }
+            let path = try found.path.map { try calls.attributes(of: $0) }
+            let form = path.dropLast().lastIndex { $0.subrole == "AXLandmarkForm" }.map { found.path[$0] }
             let defaultButton = try defaultButton(around: found)
             return TargetSignals(
                 role: content.role, label: content.label, visibleText: try visibleText(of: found, content),
-                surroundings: surroundings, isInListItem: outline.isInItem(index), isSecure: content.isSecure,
+                surroundings: surroundings, isInListItem: outline.isInItem(index),
+                isInDialogOrBar: Self.isInDialogOrBar(path), isSecure: content.isSecure,
                 takesInsertedText: takesInsertedText(found, content),
                 isDefaultButton: defaultButton == found.element,
                 defaultButtonLabel: try defaultButton.flatMap(label),
@@ -94,6 +98,21 @@ extension AccessibilityDriver {
         else { return ref }
         guard let ref = references.reference(to: pressed, in: window) else { throw Problem.stale }
         return ref
+    }
+
+    /// `path` leads from the window to the target. What is around web content comes from the app and counts.
+    static func isInDialogOrBar(_ path: [AXAttributes]) -> Bool? {
+        let web = path.firstIndex { $0.role == "AXWebArea" }
+        let isProven = path[..<(web ?? path.count - 1)].contains {
+            ["AXSheet", "AXPopover", "AXToolbar"].contains($0.role)
+                || $0.role == "AXWindow" && ["AXDialog", "AXSystemDialog"].contains($0.subrole)
+        }
+        if isProven { return true }
+        guard web == nil, let target = path.last else { return nil }
+        // The buttons of the title bar are directly in the window.
+        if path.count == 2, target.role == "AXButton", target.subrole == "AXCloseButton" { return true }
+        // An element that did not tell its subrole reads as secure without one.
+        return [path[0], target].contains { $0.isSecure && $0.subrole == nil } ? nil : false
     }
 
     private func takesInsertedText(_ target: Referenced, _ content: NodeContent) -> Bool {

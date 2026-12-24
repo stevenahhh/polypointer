@@ -99,6 +99,8 @@ final class TreeOutline {
     let tree: WindowTree
     private let nodes: [Node]
     private let children: [[Int]]
+    /// Of each element alone, without what changes by itself.
+    private let ownTexts: [[Fingerprint.Text]]
     /// Of each element with everything inside it.
     private var texts: [[Fingerprint.Text]]
     /// The texts that were left out.
@@ -113,7 +115,8 @@ final class TreeOutline {
         nodes = tree.nodes
         children = tree.childIndices
         let all = nodes.map { Self.allTexts(of: $0.content) }
-        texts = all.map { $0.filter { $0.kind != .passing } }
+        ownTexts = all.map { $0.filter { $0.kind != .passing } }
+        texts = ownTexts
         passing = all.map { $0.filter { $0.kind == .passing } }
         controls = Array(repeating: [], count: nodes.count)
         isWhole = nodes.map(\.isWhole)
@@ -179,7 +182,7 @@ final class TreeOutline {
         let parts = parts(of: scope).filter { $0.index != target }
         let counted = Set(parts.filter { !$0.isInPane }.map(\.index) + [target])
         let told = (withTold ? telling(target) ?? [] : []).filter { !counted.contains($0) }.map { index in
-            Reading(element: nodes[index].element, texts: Self.texts(of: nodes[index].content), isInPane: false, children: nil)
+            Reading(element: nodes[index].element, texts: ownTexts[index], isInPane: false, children: nil)
         }
         return twins + told + parts.map(reading)
     }
@@ -189,7 +192,7 @@ final class TreeOutline {
     /// The texts that tell a person which item the target belongs to. With `withTold`, `evidence` has all of them.
     func surroundings(of target: Int) -> Surroundings {
         guard let found = telling(target) else { return .unknown }
-        var texts = found.map { Self.texts(of: nodes[$0].content).filter { $0.kind != .control }.map(\.text) }
+        var texts = found.map { ownTexts[$0].filter { $0.kind != .control }.map(\.text) }
         // The last element can be the first of the item, whose text must not be cut off.
         if texts.joined().count > Surroundings.maxTexts, let last = texts.popLast()?.last {
             texts = [Array(texts.joined().prefix(Surroundings.maxTexts - 1)), [last]] + texts
@@ -227,7 +230,7 @@ final class TreeOutline {
     }
 
     private func tells(_ index: Int) -> Bool {
-        Self.texts(of: nodes[index].content).contains { $0.kind != .control && !$0.text.allSatisfy(\.isWhitespace) }
+        ownTexts[index].contains { $0.kind != .control && !$0.text.allSatisfy(\.isWhitespace) }
     }
 
     // MARK: - Effects
@@ -338,7 +341,7 @@ final class TreeOutline {
 
     /// The value of a field that is the target does not count, because typing changes it.
     private func texts(of part: Part, target: Int) -> [Fingerprint.Text] {
-        Self.texts(of: nodes[part.index].content, isInPane: part.isInPane || part.index == target)
+        part.isInPane || part.index == target ? ownTexts[part.index].filter { $0.kind != .field } : ownTexts[part.index]
     }
 
     private func twins(of scope: Scope) -> [Fingerprint.Twins] {

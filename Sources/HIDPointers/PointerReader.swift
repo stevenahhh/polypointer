@@ -11,7 +11,7 @@ public final class PointerReader {
     }
 
     public enum Failure: Error, Hashable, Sendable {
-        /// Not a pure pointing interface, so it is never opened.
+        /// Not a mouse, or a mouse with keys that was to be seized. It is never opened.
         case notAPointer
         case gone
         /// The answer of the system.
@@ -38,7 +38,7 @@ public final class PointerReader {
         _ interfaces: [HIDInterface], seize: Bool, onEvent: @escaping @MainActor (Event) -> Void
     ) throws(Failure) {
         options = IOOptionBits(seize ? kIOHIDOptionsTypeSeizeDevice : kIOHIDOptionsTypeNone)
-        guard interfaces.allSatisfy({ $0.kind == .pointer }) else { throw .notAPointer }
+        guard interfaces.allSatisfy({ seize ? $0.kind == .pointer : $0.isMouse }) else { throw .notAPointer }
         for interface in interfaces {
             do throws(Failure) {
                 try open(interface, onEvent)

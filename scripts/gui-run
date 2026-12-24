@@ -63,7 +63,8 @@ Test hooks, which can only make a run more cautious:
   POLY_HANG_BEFORE_PID_MS=MS     passed to ProbeDriver: hang before it reports its pid
   POLY_DISABLE_TAP_AFTER=SECONDS passed to ProbeDriver: its event tap is switched off
 
-Also passed to ProbeDriver: POLY_SEIZE_DEVICE=VENDOR:PRODUCT, the mouse that seize-gate may seize.
+Also passed to ProbeDriver: POLY_SEIZE_DEVICE=VENDOR:PRODUCT, the mouse that seize-gate may seize,
+and POLY_KEEP_DEVICE=VENDOR:PRODUCT, the mouse that the person keeps.
 """
 import ctypes
 import fcntl
@@ -102,7 +103,7 @@ PERSON_CAUSES = ("humanInput", "pointerMoved", "otherPointer")  # aborts by Prob
 BLIND_CAUSES = ("tapLost", "heartbeatLost", "secureInput", "screenLocked")  # input went unseen before these
 SCREEN_FREE = {("ProbeDriver", "preflight")}
 FORWARDED_HOOKS = ("POLY_FAKE_HUMAN_AFTER", "POLY_STALL_MAIN_MS", "POLY_HANG_BEFORE_PID_MS",
-                   "POLY_DISABLE_TAP_AFTER", "POLY_SEIZE_DEVICE")
+                   "POLY_DISABLE_TAP_AFTER", "POLY_SEIZE_DEVICE", "POLY_KEEP_DEVICE")
 # The user's own temporary directory whatever TMPDIR says (confstr _CS_DARWIN_USER_TEMP_DIR), so that
 # every caller takes the same lock.
 LOCK_PATH = os.path.join(os.confstr(65537), "polypointer-gui-run.lock")

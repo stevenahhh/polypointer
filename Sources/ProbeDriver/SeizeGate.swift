@@ -2,18 +2,26 @@ import AppKit
 import HIDPointers
 
 /// Can one mouse be taken from the system, so that it no longer moves the system cursor?
-///   seize-gate                 the gate; the device is named in POLY_SEIZE_DEVICE=<vendor>:<product>.
-///                              Without a name, or for a device that must not be seized, nothing is opened
+///   seize-gate                 the gate; the mouse to seize is named in POLY_SEIZE_DEVICE=<vendor>:<product>
+///                              and the one that stays in POLY_KEEP_DEVICE. The passive run must have seen
+///                              both move. Otherwise nothing is opened and the result is untested
 ///     --unplug                 instead, whether unplugging the seized device releases it
 ///   seize-gate --listen [--seconds N]
-///                              needs gui-run --attended. Seizes nothing; says which device moved
+///                              the passive run; needs gui-run --attended. It seizes nothing. The person
+///                              moves the mouse to seize, then the one that stays, N seconds each
 ///   seize-gate --simulate-devices keyboard,only-mouse
 ///                              what the gate would do with invented devices; touches no real one
 /// The gate seizes in a child process, `--hold`, which can be killed as a crashed app would be. The child
-/// checks the device again itself, and gives it back when its parent is gone or after `holdLimit`. An alarm
-/// ends it shortly after that even if it hangs, and macOS then closes the device.
+/// checks both mice again itself, and gives the seized one back when its parent or the other mouse is gone,
+/// when the lid moves, or after `holdLimit`. An alarm ends it shortly after that even if it hangs, and macOS
+/// then closes the device.
 enum SeizeGate {
-    private static let variable = "POLY_SEIZE_DEVICE"
+    private static let variable = "POLY_SEIZE_DEVICE", keepVariable = "POLY_KEEP_DEVICE"
+    /// In the temporary directory of this user. It holds numbers of the I/O registry, which end with the boot.
+    private static var proofPath: String { NSTemporaryDirectory() + "polypointer-moved-mice.json" }
+    private static let proofLimit = 1800.0
+    /// Less than this in the passive run may be a push against the desk.
+    private static let clearMovement = 300
     fileprivate static let holdLimit = 200.0
     private static let answerTime = 5.0
     /// The system tears a killed process down on its own time.
@@ -31,8 +39,9 @@ enum SeizeGate {
         }
         if arguments.contains("--simulate-devices") { return simulate(value("--simulate-devices") ?? "") }
         if arguments.contains("--hold") {
-            guard let name = value("--hold").flatMap({ DeviceName($0) }) else { return ExitCode.usage }
-            return await hold(name, once: arguments.contains("--once"))
+            guard let name = value("--hold").flatMap({ DeviceName($0) }), let keep = value("--keep").flatMap({ DeviceName($0) })
+            else { return ExitCode.usage }
+            return await hold(Pair(seize: name, keep: keep), once: arguments.contains("--once"))
         }
         let missing = Grant.missing
         guard missing.isEmpty else {
@@ -40,7 +49,7 @@ enum SeizeGate {
             return ExitCode.missingGrant
         }
         if arguments.contains("--listen") {
-            guard let seconds = Double(value("--seconds") ?? "10"), (3...30).contains(seconds) else {
+            guard let seconds = Double(value("--seconds") ?? "8"), (3...30).contains(seconds) else {
                 Run.say("--seconds takes a number from 3 to 30")
                 return ExitCode.usage
             }
@@ -58,37 +67,67 @@ enum SeizeGate {
             return ExitCode.usage
         }
         guard await HumanSentinel.guardRun(tag: UInt64.random(in: 1...UInt64.max)) != nil else { return ExitCode.notRun }
-        let all = HIDInterface.attached()
-        var candidates: [HIDInterface] = []
-        for name in Set(all.map(\.name)).sorted(by: { "\($0)" < "\($1)" }) {
-            guard let interfaces = try? SeizePolicy.interfaces(of: name, among: all) else { continue }
-            candidates += interfaces
-            Run.say("listening to \(name)")
+        unlink(proofPath)
+        explainSounds(unplug: false)
+        for sound in [Sound.move, .stop, .done] {
+            NSSound(named: sound.rawValue)?.play()
+            try? await Task.sleep(for: .seconds(1.5))
         }
-        guard !candidates.isEmpty else {
-            Run.say("no device is attached that may be seized")
+        guard let seize = await movingMouse("the SECOND mouse, the one to be seized", seconds),
+              let keep = await movingMouse("the mouse you KEEP using", seconds)
+        else { return ExitCode.failure }
+        let all = HIDInterface.attached()
+        let moved = Set(all.filter { ($0.name == seize || $0.name == keep) && $0.isMouse }.map(\.registryID))
+        do throws(SeizeRefusal) {
+            _ = try SeizePolicy.interfaces(of: seize, staying: keep, moved: moved, among: all)
+        } catch {
+            cue(.stop, "\(seize) must not be seized while \(keep) stays: \(error.rawValue)")
             return ExitCode.failure
         }
+        guard let proof = try? JSONEncoder().encode(MovementProof(interfaces: moved)),
+              FileManager.default.createFile(atPath: proofPath, contents: proof, attributes: [.posixPermissions: 0o600])
+        else {
+            Run.say("cannot store which mice moved")
+            return ExitCode.failure
+        }
+        Run.write(["type": "mice", "seize": "\(seize)", "keep": "\(keep)"], to: STDOUT_FILENO)
+        cue(.done, "if both are right, confirm them within 30 minutes: \(variable)=\(seize) \(keepVariable)=\(keep)")
+        try? await Task.sleep(for: .seconds(1))
+        return ExitCode.ok
+    }
+
+    /// The one mouse that moves in this time. It listens to movement only.
+    @MainActor
+    private static func movingMouse(_ which: String, _ seconds: Double) async -> DeviceName? {
         var movement: [DeviceName: Int] = [:]
         let reader: PointerReader
         do {
-            reader = try PointerReader(candidates, seize: false) { event in
+            reader = try PointerReader(HIDInterface.attached().filter(\.isMouse), seize: false) { event in
                 if case .moved(let name, let distance) = event { movement[name, default: 0] += distance }
             }
         } catch {
             Run.say("cannot listen: \(error)")
-            return ExitCode.failure
+            return nil
         }
-        Run.atExit { reader.close() }
-        cue(.move, "nothing is seized. Move ONLY the second mouse for \(Int(seconds)) seconds")
+        defer { reader.close() }
+        cue(.move, "nothing is seized. Move ONLY \(which), for \(Int(seconds)) seconds")
         try? await Task.sleep(for: .seconds(seconds))
-        for (name, distance) in movement { Run.write(["type": "moved", "device": "\(name)", "movement": distance], to: STDOUT_FILENO) }
-        guard movement.count == 1, let name = movement.keys.first else {
-            Run.say(movement.isEmpty ? "no device moved; try again" : "more than one device moved; try again with one")
-            return ExitCode.failure
+        cue(.stop, "stop")
+        try? await Task.sleep(for: .seconds(2))
+        let clear = movement.filter { $0.value >= clearMovement }
+        guard clear.count == 1, let name = clear.keys.first else {
+            Run.say(clear.isEmpty ? "no mouse moved; try again" : "more than one mouse moved; try again with one")
+            return nil
         }
-        cue(.done, "\(name) moved. If that was the second mouse, confirm it with \(variable)=\(name)")
-        return ExitCode.ok
+        Run.say("\(name) moved")
+        return name
+    }
+
+    private static func movedMice(within seconds: Double) -> Set<UInt64> {
+        guard let data = FileManager.default.contents(atPath: proofPath),
+              let proof = try? JSONDecoder().decode(MovementProof.self, from: data)
+        else { return [] }
+        return proof.interfaces(within: seconds)
     }
 
     // MARK: - Simulated
@@ -96,15 +135,20 @@ enum SeizeGate {
     @MainActor
     private static func simulate(_ list: String) -> Int32 {
         typealias Usage = HIDInterface.Usage
-        let mouse: Set<Usage> = [Usage(1, 2), Usage(1, 1)], name = DeviceName(vendor: 0xFFFF, product: 1)
+        let mouse: Set<Usage> = [Usage(1, 2), Usage(1, 1)]
+        let name = DeviceName(vendor: 0xFFFF, product: 1), other = DeviceName(vendor: 0xFFFF, product: 2)
+        func device(_ usages: Set<Usage>) -> HIDInterface { HIDInterface(registryID: 1, name: name, location: 1, usages: usages) }
+        let second = HIDInterface(registryID: 2, name: other, location: 2, usages: mouse.union([Usage(12, 1)]))
         let trackpad = HIDInterface(
-            registryID: 1, name: DeviceName(vendor: 0xFFFF, product: 0), location: 1, usages: mouse.union([Usage(13, 5)]))
-        func device(_ usages: Set<Usage>) -> HIDInterface { HIDInterface(registryID: 2, name: name, location: 2, usages: usages) }
-        let known = [
-            "keyboard": [trackpad, device([Usage(1, 6)])],
-            "keyboard-mouse": [trackpad, device(mouse.union([Usage(1, 6)]))],
-            "only-mouse": [device(mouse)],
-            "second-mouse": [trackpad, device(mouse)],
+            registryID: 3, name: DeviceName(vendor: 0, product: 0), location: 3, usages: mouse.union([Usage(13, 5)]))
+        let known: [String: (all: [HIDInterface], moved: Set<UInt64>)] = [
+            "keyboard": ([second, device([Usage(1, 6)])], [1, 2]),
+            "keyboard-mouse": ([second, device(mouse.union([Usage(1, 6)]))], [1, 2]),
+            "mouse-with-keys": ([second, device(mouse.union([Usage(12, 1)]))], [1, 2]),
+            "only-mouse": ([device(mouse)], [1]),
+            "mouse-and-trackpad": ([trackpad, device(mouse)], [1, 3]),
+            "mouse-and-idle-receiver": ([second, device(mouse)], [1]),
+            "second-mouse": ([second, device(mouse)], [1, 2]),
         ]
         let wanted = list.split(separator: ",").map(String.init)
         guard !wanted.isEmpty, wanted.allSatisfy({ known[$0] != nil }) else {
@@ -115,7 +159,10 @@ enum SeizeGate {
         for item in wanted {
             var line: [String: Any] = ["type": "simulated", "device": item]
             do throws(SeizeRefusal) {
-                line["wouldSeize"] = try SeizePolicy.interfaces(of: name, among: known[item] ?? []).count
+                let attached = known[item] ?? ([], [])
+                let staying = attached.all.first { $0.name != name }?.name
+                line["wouldSeize"] = try SeizePolicy.interfaces(
+                    of: name, staying: staying, moved: attached.moved, among: attached.all).count
                 allowed += 1
             } catch { line["refused"] = error.rawValue }
             Run.write(line, to: STDOUT_FILENO)
@@ -126,13 +173,21 @@ enum SeizeGate {
 
     // MARK: - Child
 
-    private enum HoldEnd { case parentGone, removed }
+    private enum HoldEnd { case parentGone, removed, gaveUp(String) }
 
     @MainActor
-    private static func hold(_ name: DeviceName, once: Bool) async -> Int32 {
+    private static func hold(_ pair: Pair, once: Bool) async -> Int32 {
         signal(SIGALRM, SIG_DFL)
         alarm(UInt32(once ? 2 * answerTime : holdLimit + 10))
+        let moved = movedMice(within: 1.5 * proofLimit), lid = Lid.isClosed
         let ends = Inbox<HoldEnd>()
+        func trouble() -> String? {
+            if Lid.isClosed != lid { return "the lid was opened or closed" }
+            let staying = try? SeizePolicy.stayingInterfaces(of: pair.keep, moved: moved, among: HIDInterface.attached())
+            return staying == nil ? "the mouse that stays is gone" : nil
+        }
+        let changes = DeviceChanges { if let why = trouble() { ends.send(.gaveUp(why)) } }
+        defer { changes.stop() }
         var pending = 0
         func report() {
             if pending > 0 { Run.write(["ev": "moved", "by": pending], to: STDOUT_FILENO) }
@@ -141,7 +196,8 @@ enum SeizeGate {
         let reader: PointerReader
         do {
             reader = try PointerReader(
-                SeizePolicy.interfaces(of: name, among: HIDInterface.attached()), seize: true
+                SeizePolicy.interfaces(of: pair.seize, staying: pair.keep, moved: moved, among: HIDInterface.attached()),
+                seize: true
             ) { event in
                 switch event {
                 case .moved(_, let distance):
@@ -159,6 +215,11 @@ enum SeizeGate {
             Run.write(["ev": "notOpened", "why": "\(error)"], to: STDOUT_FILENO)
             return ExitCode.failure
         }
+        if let why = trouble() {  // it may have happened between the check and the seizure
+            reader.close()
+            Run.write(["ev": "notOpened", "why": why], to: STDOUT_FILENO)
+            return ExitCode.failure
+        }
         Run.write(["ev": "seized"], to: STDOUT_FILENO)
         guard !once else {
             reader.close()
@@ -168,10 +229,15 @@ enum SeizeGate {
         input.setEventHandler { MainActor.assumeIsolated { ends.send(.parentGone) } }
         input.resume()
         let end = await ends.next(within: holdLimit)
-        input.cancel()
         reader.close()
+        input.cancel()
         report()
-        if end == .removed { Run.write(["ev": "removed"], to: STDOUT_FILENO) }
+        switch end {
+        case .parentGone: break
+        case .removed: Run.write(["ev": "removed"], to: STDOUT_FILENO)
+        case .gaveUp(let why): Run.write(["ev": "gaveUp", "why": why], to: STDOUT_FILENO)
+        case nil: Run.write(["ev": "gaveUp", "why": "the time limit"], to: STDOUT_FILENO)
+        }
         return ExitCode.ok
     }
 
@@ -179,19 +245,33 @@ enum SeizeGate {
 
     @MainActor
     private static func measure(unplug: Bool) async -> Int32 {
-        let text = ProcessInfo.processInfo.environment[variable] ?? ""
-        let name = DeviceName(text)
-        guard text.isEmpty || name != nil else {
-            Run.say("\(variable) takes <vendor>:<product>, four hexadecimal digits each")
+        let texts = [variable, keepVariable].map { ProcessInfo.processInfo.environment[$0] ?? "" }
+        let names = texts.map { DeviceName($0) }
+        guard zip(texts, names).allSatisfy({ $0.isEmpty || $1 != nil }) else {
+            Run.say("\(variable) and \(keepVariable) take <vendor>:<product>, four hexadecimal digits each")
             return ExitCode.usage
         }
-        let all = HIDInterface.attached()
-        var refused: String? = name == nil ? "no device named in \(variable)" : nil
-        if let name {
-            do throws(SeizeRefusal) { _ = try SeizePolicy.interfaces(of: name, among: all) } catch {
-                refused = "\(name) must not be seized: \(error.rawValue)"
+        let all = HIDInterface.attached(), moved = movedMice(within: proofLimit)
+        let count = SeizePolicy.deviceCount(moved: moved, among: all)
+        var refused: String?, pair: Pair?, staying: [HIDInterface] = []
+        if let seize = names[0], let keep = names[1] {
+            do throws(SeizeRefusal) {
+                _ = try SeizePolicy.interfaces(of: seize, staying: keep, moved: moved, among: all)
+                staying = try SeizePolicy.stayingInterfaces(of: keep, moved: moved, among: all)
+                pair = Pair(seize: seize, keep: keep)
+                if count < 2 { refused = "\(seize) was not seen to move; repeat the passive run" }
+            } catch { refused = "\(seize) must not be seized: \(error.rawValue)" }
+        } else {
+            refused = "\(variable) and \(keepVariable) do not name two mice"
+        }
+        let excuse = PointerExcuse()
+        var listener: PointerReader?
+        if refused == nil {
+            do { listener = try PointerReader(staying, seize: false) { _ in excuse.otherMoved() } } catch {
+                refused = "cannot listen to the mouse that stays: \(error)"
             }
         }
+        defer { listener?.close() }
         if unplug, let refused {
             Run.say(refused)
             return ExitCode.usage
@@ -202,14 +282,13 @@ enum SeizeGate {
         guard let sentinel = await HumanSentinel.guardRun(tag: UInt64.random(in: 1...UInt64.max)) else {
             return ExitCode.notRun
         }
-        let excuse = PointerExcuse()
         sentinel.excusePointer { excuse.applies() }
-        let count = Double(SeizePolicy.deviceCount(all))
-        guard refused == nil, let name else {
+        guard refused == nil, let pair else {
             let why = refused ?? "no device"
             let trial = log.start(sub: "seize", preconditions: [:])
             await Task.yield()
-            trial.end(pass: false, metrics: ["deviceCount": count], notMeasured: unmeasured(["deviceCount": count], why))
+            let metrics = ["deviceCount": Double(count)]
+            trial.end(pass: false, metrics: metrics, notMeasured: unmeasured(metrics, why))
             log.finish()
             Run.say("untested: \(why); no device was opened")
             return ExitCode.failure
@@ -217,10 +296,10 @@ enum SeizeGate {
         explainSounds(unplug: unplug)
         let passed: Bool
         if unplug {
-            passed = await unplugTrial(name, log)
+            passed = await unplugTrial(pair, log)
         } else {
-            guard let exits = await exitTrial(name, log) else { return ExitCode.failure }
-            let seizes = await seizeTrial(name, count, log, excuse)
+            guard let exits = await exitTrial(pair, log) else { return ExitCode.failure }
+            let seizes = await seizeTrial(pair, Double(count), log, excuse)
             passed = exits && seizes
         }
         log.finish()
@@ -232,7 +311,7 @@ enum SeizeGate {
     /// Needs nobody. Nil when macOS does not refuse the held device to another process: then no trial can
     /// show a release, and the person is not asked to move anything.
     @MainActor
-    private static func exitTrial(_ name: DeviceName, _ log: GateLog) async -> Bool? {
+    private static func exitTrial(_ pair: Pair, _ log: GateLog) async -> Bool? {
         let trial = log.start(sub: "releaseOnExit", preconditions: [:])
         func end(_ metrics: [String: Double], _ why: String) async {
             let missing = ["refusedWhileHeld", "releasedAfterExit"].filter { metrics[$0] == nil }
@@ -240,12 +319,12 @@ enum SeizeGate {
             trial.end(pass: false, metrics: metrics, notMeasured: Dictionary(uniqueKeysWithValues: missing.map { ($0, why) }))
             Run.say(why)
         }
-        guard let holder = SeizeHolder(name, log: log), await holder.next(within: answerTime) == .seized else {
+        guard let holder = SeizeHolder(pair, log: log), await holder.next(within: answerTime) == .seized else {
             await end(["seized": 0], "the device was not seized")
             return false
         }
         var metrics = ["seized": 1.0]
-        let (refused, why) = await refusesOthers(name, log)
+        let (refused, why) = await refusesOthers(pair, log)
         metrics["refusedWhileHeld"] = refused
         holder.letGo()
         guard await holder.hasExited(within: answerTime) else {
@@ -258,7 +337,7 @@ enum SeizeGate {
             await end(metrics, why)
             return nil
         }
-        guard let released = await isReleased(name, log) else {
+        guard let released = await isReleased(pair, log) else {
             await end(metrics, "it is unknown whether the device was released")
             return false
         }
@@ -270,7 +349,7 @@ enum SeizeGate {
 
     @MainActor
     private static func seizeTrial(
-        _ name: DeviceName, _ count: Double, _ log: GateLog, _ excuse: PointerExcuse
+        _ pair: Pair, _ count: Double, _ log: GateLog, _ excuse: PointerExcuse
     ) async -> Bool {
         let trial = log.start(sub: "seize", preconditions: [:])
         let origin = NSEvent.mouseLocation
@@ -290,7 +369,7 @@ enum SeizeGate {
             if cursor == 0 { trial.fail(["systemCursorMovement": distance]) }
             cursor = distance
         }
-        let holder = SeizeHolder(name, log: log)
+        let holder = SeizeHolder(pair, log: log)
         let answer = await holder?.next(within: answerTime)
         guard let holder, answer == .seized else {
             trial.fail([:])  // the device may be seized, and macOS did not allow it
@@ -302,13 +381,13 @@ enum SeizeGate {
             holder.letGo()
             _ = await holder.hasExited(within: answerTime)
         }
-        let (refused, second) = await refusesOthers(name, log)
+        let (refused, second) = await refusesOthers(pair, log)
         metrics["refusedWhileHeld"] = refused
         guard refused == 1 else {
             await letGo()
             return await end(false, second)
         }
-        cue(.move, "\(name) is seized. Move ONLY the second mouse, in wide circles, until the second sound")
+        cue(.move, "\(pair.seize) is seized. Move ONLY the second mouse, in wide circles, until the second sound")
         var moved = 0, told = false, stopped: SeizeHolder.Event?
         var least = Deadline(leastTime)
         let limit = Deadline(personTime)
@@ -343,19 +422,19 @@ enum SeizeGate {
         }
         excuse.setHeld(false)  // from here on the mouse may rightly move the cursor
         holder.kill()
-        let released = await holder.hasExited(within: answerTime) ? await isReleased(name, log) : false
+        let released = await holder.hasExited(within: answerTime) ? await isReleased(pair, log) : false
         if released == false { trial.fail(["releasedAfterSigkill": 0]) }
         metrics["releasedAfterSigkill"] = released.map { $0 ? 1 : 0 }
         return await end(released == true && cursor == 0, released == nil ? "it is unknown whether the device was released" : "")
     }
 
     @MainActor
-    private static func unplugTrial(_ name: DeviceName, _ log: GateLog) async -> Bool {
+    private static func unplugTrial(_ pair: Pair, _ log: GateLog) async -> Bool {
         let trial = log.start(sub: "releaseOnUnplug", preconditions: [:])
         let changes = Inbox<Void>()
         let watch = DeviceChanges { changes.send(()) }
         defer { watch.stop() }
-        func isAttached() -> Bool { (try? SeizePolicy.interfaces(of: name, among: HIDInterface.attached())) != nil }
+        func isAttached() -> Bool { HIDInterface.attached().contains { $0.name == pair.seize && $0.isMouse } }
         func becomes(attached: Bool) async -> Bool {
             let limit = Deadline(personTime)
             while isAttached() != attached {
@@ -372,10 +451,10 @@ enum SeizeGate {
             trial.end(pass: pass, metrics: metrics, notMeasured: missing)
             return pass
         }
-        let holder = SeizeHolder(name, log: log)
+        let holder = SeizeHolder(pair, log: log)
         metrics["seized"] = await holder?.next(within: answerTime) == .seized ? 1 : 0
         guard let holder, metrics["seized"] == 1 else { return await end(false) }
-        cue(.move, "\(name) is seized. Unplug it now, without moving a mouse")
+        cue(.move, "\(pair.seize) is seized. Unplug it now, without moving a mouse")
         metrics["unplugged"] = await becomes(attached: false) ? 1 : 0
         guard metrics["unplugged"] == 1 else {
             holder.letGo()
@@ -391,7 +470,7 @@ enum SeizeGate {
         cue(.stop, "unplugged. Plug it in again, and then touch no mouse until the third sound")
         metrics["replugged"] = await becomes(attached: true) ? 1 : 0
         guard metrics["replugged"] == 1 else { return await end(false) }
-        let released = await isReleased(name, log)
+        let released = await isReleased(pair, log)
         metrics["releasedAfterReplug"] = released.map { $0 ? 1 : 0 }
         if released == false { trial.fail(["releasedAfterReplug": 0]) }
         return await end(childEnded && released == true)
@@ -401,8 +480,8 @@ enum SeizeGate {
 
     /// Another process tries to take the device now, and gives it back at once. No answer in time is unknown.
     @MainActor
-    private static func probe(_ name: DeviceName, _ log: GateLog) async -> Probe {
-        guard let child = SeizeHolder(name, once: true, log: log) else { return .unknown("the child did not start") }
+    private static func probe(_ pair: Pair, _ log: GateLog) async -> Probe {
+        guard let child = SeizeHolder(pair, once: true, log: log) else { return .unknown("the child did not start") }
         let answer = await child.next(within: answerTime)
         if await !child.hasExited(within: answerTime) { child.kill() }
         return switch answer {
@@ -415,8 +494,8 @@ enum SeizeGate {
 
     /// 1 when macOS refuses the device to another process, 0 when it does not, nil when that is unknown.
     @MainActor
-    private static func refusesOthers(_ name: DeviceName, _ log: GateLog) async -> (Double?, String) {
-        switch await probe(name, log) {
+    private static func refusesOthers(_ pair: Pair, _ log: GateLog) async -> (Double?, String) {
+        switch await probe(pair, log) {
         case .refused(let code): (1, "refused with " + code)
         case .seized: (0, "a second seizure is not refused, so a release cannot be shown")
         case .unknown(let why): (nil, "the second seizure was not judged: " + why)
@@ -425,11 +504,11 @@ enum SeizeGate {
 
     /// Nil when it is unknown.
     @MainActor
-    private static func isReleased(_ name: DeviceName, _ log: GateLog) async -> Bool? {
+    private static func isReleased(_ pair: Pair, _ log: GateLog) async -> Bool? {
         let limit = Deadline(releaseTime)
         var last: Probe
         repeat {
-            last = await probe(name, log)
+            last = await probe(pair, log)
             if case .seized = last { return true }
         } while limit.left > 0
         if case .refused = last { return false }
@@ -488,6 +567,12 @@ private final class PointerExcuse: @unchecked Sendable {
     }
 }
 
+private struct Pair {
+    let seize: DeviceName
+    /// The mouse that the person keeps.
+    let keep: DeviceName
+}
+
 private struct Deadline {
     private let end: Double
 
@@ -531,7 +616,8 @@ private final class Inbox<Event: Sendable> {
 @MainActor
 private final class SeizeHolder {
     /// `refused` is the answer of macOS; `notOpened` means that it was not asked.
-    enum Event: Equatable, Sendable { case seized, refused(String), notOpened(String), moved(Int), removed, ended }
+    /// `gaveUp`: the child gave the device back on its own.
+    enum Event: Equatable, Sendable { case seized, refused(String), notOpened(String), moved(Int), removed, gaveUp(String), ended }
 
     private(set) var exited = false
     private let process = Process()
@@ -542,10 +628,10 @@ private final class SeizeHolder {
     private var pending = Data()
     private var source: (any DispatchSourceRead)?
 
-    init?(_ name: DeviceName, once: Bool = false, log: GateLog) {
+    init?(_ pair: Pair, once: Bool = false, log: GateLog) {
         guard let executable = Bundle.main.executableURL else { return nil }
         process.executableURL = executable
-        process.arguments = ["seize-gate", "--hold", "\(name)"] + (once ? ["--once"] : [])
+        process.arguments = ["seize-gate", "--hold", "\(pair.seize)", "--keep", "\(pair.keep)"] + (once ? ["--once"] : [])
         // The run files belong to this process alone.
         process.environment = ProcessInfo.processInfo.environment.filter { !$0.key.hasPrefix("POLY_") }
         process.standardInput = input
@@ -598,6 +684,7 @@ private final class SeizeHolder {
             case "notOpened": events.send(.notOpened(fields["why"] as? String ?? ""))
             case "moved": events.send(.moved(fields["by"] as? Int ?? 0))
             case "removed": events.send(.removed)
+            case "gaveUp": events.send(.gaveUp(fields["why"] as? String ?? ""))
             default: break
             }
         }

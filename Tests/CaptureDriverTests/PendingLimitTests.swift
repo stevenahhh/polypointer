@@ -154,7 +154,7 @@ struct PendingLimitTests {
             // Two at once of one window need more than half of the places free.
             try await capture(Desk.neighbor, by: second) { $0 == nil }
         }
-        try await capture(Desk.window, by: first) { $0 == .overloaded }
+        try await capture(Desk.window, by: first) { $0 == .usedUp }
         _ = try await rig.result(Desk.neighbor, by: second).get()
 
         release.fire()

@@ -62,7 +62,7 @@ enum CaptureRules {
     static func isExplainedByRemoval(_ error: CaptureError?) -> Bool {
         switch error {
         case .geometryUncertain, .notOnScreen, .unavailable: true
-        case nil, .permissionMissing, .leaseLost, .borderEmpty, .busy, .overloaded, .deadline, .cancelled: false
+        case nil, .permissionMissing, .leaseLost, .borderEmpty, .busy, .overloaded, .usedUp, .deadline, .cancelled: false
         }
     }
 

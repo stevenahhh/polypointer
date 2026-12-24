@@ -25,6 +25,9 @@ public enum CaptureError: Error, Hashable, Sendable {
     case busy
     /// Too many captures of all windows together have not returned. This says nothing about this window.
     case overloaded
+    /// Too many picture calls of closed windows were never answered, for this seat or for all together. Asking
+    /// again does not help unless the system still answers some of them.
+    case usedUp
     case deadline
     /// The caller's task was cancelled.
     case cancelled
@@ -171,13 +174,13 @@ public final class WindowCapture: Sendable {
     private func begin(_ window: WindowRef, by seat: SeatID?) throws(CaptureError) -> Ticket {
         do throws(CaptureError) {
             return try state.withLock { state throws(CaptureError) in
+                let closed = state.pending.values.filter(\.isClosed)
+                guard closed.count < Self.maxClosed, closed.count(where: { $0.seat == seat }) < Self.maxClosedPerSeat
+                else { throw .usedUp }
                 let open = state.pending.filter { !$0.value.isClosed }
                 let own = open.keys.count { $0.window == window }
                 guard own == 0 || (own < Self.maxPendingPerWindow && open.count < Self.maxPendingForSecond) else { throw .busy }
-                let closed = state.pending.values.filter(\.isClosed)
-                guard open.count < Self.maxPending, closed.count < Self.maxClosed,
-                      closed.count(where: { $0.seat == seat }) < Self.maxClosedPerSeat
-                else { throw .overloaded }
+                guard open.count < Self.maxPending else { throw .overloaded }
                 let ticket = Ticket(window: window)
                 state.pending[ticket] = Pending(seat: seat)
                 return ticket

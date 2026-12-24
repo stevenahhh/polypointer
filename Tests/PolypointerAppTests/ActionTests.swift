@@ -146,23 +146,50 @@ import Testing
         await app.stop()
     }
 
-    /// Nil for the web content: the path from the window to the target was not read completely.
-    @Test(arguments: [
-        (false, false, nil, true), (false, false, "Send", true), (nil, false, nil, false), (true, false, nil, false),
-        (false, true, nil, false), (false, nil, nil, false),
-    ] as [(Bool?, Bool?, String?, Bool)])
-    func aKnownNameInANativeAppAsksOnlyBesideAPassword(
-        _ isInWebContent: Bool?, _ asksPassword: Bool?, _ defaultButton: String?, _ isSafe: Bool
-    ) async throws {
-        var facts = TargetFacts(identity: "x", role: "AXButton", label: "Search", inItem: false, isDefaultButton: false)
-        facts.setForm(isInWebContent: isInWebContent, asksPassword: asksPassword, defaultButtonLabel: defaultButton)
+    /// What a driver has to know about a button in a native app before its known name is enough.
+    enum Fact: CaseIterable {
+        case webContent, password, defaultButton, listItem, place
+
+        /// `isKnown` false stands for a driver that cannot tell; else the fact speaks against the button.
+        func spoil(_ facts: inout TargetFacts, isKnown: Bool) {
+            switch self {
+            case .webContent: facts.setForm(isInWebContent: isKnown ? true : nil, asksPassword: false, defaultButtonLabel: nil)
+            case .password: facts.setForm(isInWebContent: false, asksPassword: isKnown ? true : nil, defaultButtonLabel: nil)
+            case .defaultButton: facts.isDefaultButton = isKnown ? true : nil
+            case .listItem: facts.inItem = isKnown ? true : nil
+            case .place: facts.inDialogOrBar = isKnown ? false : nil
+            }
+        }
+    }
+
+    private static func saveButton(defaultButton: String? = nil) -> TargetFacts {
+        var facts = TargetFacts(
+            identity: "x", role: "AXButton", label: "Save", inItem: false, inDialogOrBar: true, isDefaultButton: false
+        )
+        facts.setForm(isInWebContent: false, asksPassword: false, defaultButtonLabel: defaultButton)
+        return facts
+    }
+
+    private static func rate(_ intent: Intent, _ facts: TargetFacts) async throws -> RiskAssessment {
         let classifier = TargetClassifier(drivers: Drivers(readers: [HarmlessReader(answer: .known(facts))]))
         let context = OfferContext(seat: try await TestApp().host.engine.openSeat(), window: Desk.first, proximity: .otherApp)
-        let click = await classifier.classify(.click(.element(ElementRef(token: "x"))), context: context)
-        #expect((click.level == .safe) == isSafe)
-        guard let defaultButton else { return }
-        let press = await classifier.classify(.pressKey(KeyPress(key: "return")), context: context)
-        #expect(press.level > .safe && press.label?.hasSuffix(defaultButton) == true)
+        return await classifier.classify(intent, context: context)
+    }
+
+    @Test(arguments: Fact.allCases, [true, false])
+    func aKnownNameAsksWhenOneFactIsMissingOrSpeaksAgainstIt(_ fact: Fact, _ isKnown: Bool) async throws {
+        let click = Intent.click(.element(ElementRef(token: "x")))
+        #expect(try await Self.rate(click, Self.saveButton()).level == .safe)
+        var facts = Self.saveButton()
+        fact.spoil(&facts, isKnown: isKnown)
+        #expect(try await Self.rate(click, facts).level > .safe)
+    }
+
+    @Test func thePromptForReturnNamesTheDefaultButtonOfANativeDialog() async throws {
+        let facts = Self.saveButton(defaultButton: "Send")
+        #expect(try await Self.rate(.click(.element(ElementRef(token: "x"))), facts).level == .safe)
+        let press = try await Self.rate(.pressKey(KeyPress(key: "return")), facts)
+        #expect(press.level > .safe && press.label?.hasSuffix("Send") == true)
     }
 
     /// Reading a window through accessibility takes thousands of calls into its app.

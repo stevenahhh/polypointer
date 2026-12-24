@@ -8,7 +8,13 @@ struct PromptContent: Equatable {
         let value: String
         /// The value never takes more lines than this, whatever it contains.
         var maxLines = 1
+        /// Something the program says about itself, drawn weaker than what was verified.
+        var isClaim = false
     }
+
+    /// Less than two lines of the value column. Wrapped at words, two neighboring lines are always
+    /// fuller than one line, so a path of this width never needs more than three.
+    static let pathWidth: CGFloat = 460
 
     let title: String
     let rows: [Row]
@@ -42,12 +48,28 @@ struct PromptContent: Equatable {
             approve = text(.promptAllowOnce)
         case .newApp(let app):
             title = text(.promptNewAppTitle)
-            let name = UntrustedText.clean(app.name) ?? text(.appUnknown)
-            let details = [(Message.fieldIdentifier, app.bundleIdentifier), (.fieldLocation, app.path)]
-            rows = [Row(label: text(.fieldApp), value: name, maxLines: 2)] + details.compactMap { field, value in
-                UntrustedText.clean(value).map { Row(label: text(field), value: $0, maxLines: 3) }
+            let (verified, claimed): (String?, String?) = switch app.signer {
+            case .apple(let identifier): (identifier, nil)
+            case .team(let identifier, _): (nil, identifier)
+            case .unproven: (nil, nil)
             }
-            notes = [text(.promptNewAppNote)]
+            let identifier = UntrustedText.clean(verified).map { Row(label: text(.fieldIdentifier), value: $0, maxLines: 2) }
+            let claimedIdentifier = UntrustedText.clean(claimed).map {
+                Row(label: text(.fieldClaimedIdentifier), value: $0, maxLines: 2, isClaim: true)
+            }
+            let path = UntrustedText.cleanPath(app.path, width: Self.pathWidth, font: PromptView.valueFont).map {
+                Row(label: text(.fieldLocation), value: $0, maxLines: 3)
+            }
+            let name = UntrustedText.clean(app.claimedName) ?? text(.appUnknown)
+            rows = [
+                Row(label: text(.fieldSigner), value: names.signer(app.signer)), identifier, path,
+                Row(label: text(.fieldClaimedName), value: name, isClaim: true), claimedIdentifier,
+            ].compactMap(\.self)
+            notes = [
+                text(.promptNewAppSetUp), text(.promptNewAppNote), text(.promptNewAppLasts),
+                text(app.signer == .unproven ? .promptNewAppNewBuild : .promptNewAppUpdates),
+                text(.promptNewAppCovers), text(.promptNamesNote),
+            ]
             approve = text(.promptAllowApp)
         case .resume:
             title = text(.promptResumeTitle)

@@ -106,6 +106,16 @@ final class FakeClock: EngineClock {
     }
 }
 
+/// Every deadline is over at once, for tests in which time does not matter.
+struct InstantClock: EngineClock {
+    let now = Moment(sinceOrigin: .zero)
+
+    func sleep(until deadline: Moment) async throws {
+        await Task.yield()
+        try Task.checkCancellation()
+    }
+}
+
 @MainActor
 final class FakeDirectory: SeatDirectory {
     var names: [SeatID: String] = [:]
@@ -410,6 +420,10 @@ enum Fixture {
         id: 3, frame: CGRect(x: 0, y: 0, width: 1024, height: 640), visibleFrame: CGRect(x: 0, y: 38, width: 1024, height: 512)
     )
     static let request = request(label: "Send")
+
+    static func app(_ signer: ProgramSigner, name: String? = "Tool", path: String? = nil) -> ConnectingApp {
+        ConnectingApp(signer: signer, claimedName: name, path: path)
+    }
 
     static func seat(_ slot: Int, serial: UInt64? = nil) -> SeatID { SeatID(slot: slot, serial: serial ?? UInt64(slot + 1)) }
 

@@ -45,6 +45,7 @@ final class ClickOnlyButton: NSButton {
 
 final class PromptView: NSView {
     static let width: CGFloat = 400
+    static let valueFont = NSFont.systemFont(ofSize: 13, weight: .medium)
     private static let margin: CGFloat = 20
     private static let columnSpacing: CGFloat = 12
     private static let lineHeight: CGFloat = 18
@@ -61,9 +62,13 @@ final class PromptView: NSView {
         stack.alignment = .leading
         stack.spacing = 12
         if !content.rows.isEmpty { stack.addArrangedSubview(Self.grid(content.rows)) }
-        for note in content.notes {
-            stack.addArrangedSubview(Self.label(note, font: .systemFont(ofSize: 12), color: .secondaryLabelColor))
-        }
+        let notes = NSStackView(views: content.notes.map {
+            Self.label($0, font: .systemFont(ofSize: 12), color: .secondaryLabelColor)
+        })
+        notes.orientation = .vertical
+        notes.alignment = .leading
+        notes.spacing = 5
+        stack.addArrangedSubview(notes)
         stack.addArrangedSubview(Self.label(content.hardwareOnly, font: .systemFont(ofSize: 12), color: .labelColor))
 
         func button(_ choice: PromptChoice, _ title: String) -> ClickOnlyButton {
@@ -115,7 +120,7 @@ final class PromptView: NSView {
         let nameWidth = ceil(names.map(\.intrinsicContentSize.width).max() ?? 0)
         let valueWidth = innerWidth - columnSpacing - nameWidth
         let values = rows.map { row in
-            let value = untrustedLabel(row.value, maxLines: row.maxLines, width: valueWidth)
+            let value = untrustedLabel(row, width: valueWidth)
             value.setAccessibilityLabel("\(row.label): \(row.value)")
             return value
         }
@@ -130,19 +135,21 @@ final class PromptView: NSView {
 
     /// Bounded by its layout: a fixed line height, whatever fonts the text needs, and a maximum
     /// number of lines, so the buttons below stay on the display. What does not fit ends in an ellipsis.
-    private static func untrustedLabel(_ text: String, maxLines: Int, width: CGFloat) -> NSTextField {
-        let font = NSFont.systemFont(ofSize: 13, weight: .medium)
-        let label = label("", font: font, color: .labelColor, width: width)
+    private static func untrustedLabel(_ row: PromptContent.Row, width: CGFloat) -> NSTextField {
+        let label = label("", font: valueFont, color: .labelColor, width: width)
         let paragraph = NSMutableParagraphStyle()
         paragraph.minimumLineHeight = lineHeight
         paragraph.maximumLineHeight = lineHeight
         paragraph.lineBreakStrategy = .hangulWordPriority
         label.attributedStringValue = NSAttributedString(
-            string: text, attributes: [.font: font, .foregroundColor: NSColor.labelColor, .paragraphStyle: paragraph]
+            string: row.value, attributes: [
+                .font: row.isClaim ? .systemFont(ofSize: valueFont.pointSize) : valueFont,
+                .foregroundColor: row.isClaim ? NSColor.secondaryLabelColor : .labelColor, .paragraphStyle: paragraph,
+            ]
         )
-        label.maximumNumberOfLines = maxLines
+        label.maximumNumberOfLines = row.maxLines
         label.cell?.truncatesLastVisibleLine = true
-        label.heightAnchor.constraint(lessThanOrEqualToConstant: CGFloat(maxLines) * lineHeight + 2).isActive = true
+        label.heightAnchor.constraint(lessThanOrEqualToConstant: CGFloat(row.maxLines) * lineHeight + 2).isActive = true
         return label
     }
 

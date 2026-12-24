@@ -291,8 +291,12 @@ final class CaptureCases {
                 if let start = shot.seen.pictureStart, let end = shot.seen.pictureEnd,
                    let from = changes.first?.int("beforeNs"), let to = last.int("afterNs") {
                     isHit = CaptureRules.isInside(UInt64(from), UInt64(to), start, end)
-                    isExplained = CaptureRules.explainsWrongPoints(
-                        change, UInt64(from), UInt64(to), captureStart: shot.startedNs, captureEnd: shot.endedNs)
+                    if let before = shot.seen.lookupBeforePicture, let after = shot.seen.lookupAfterPicture,
+                       let back = last.int("beforeNs") {
+                        isExplained = CaptureRules.explainsWrongPoints(
+                            change, began: UInt64(from), wayBack: UInt64(back)...UInt64(to), picture: start...end,
+                            lookups: before...after)
+                    }
                 }
                 if let next = Self.call(in: shot) { call = next }
 

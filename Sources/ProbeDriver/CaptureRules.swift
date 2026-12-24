@@ -24,12 +24,15 @@ enum CaptureRules {
         start <= from && from <= to && to <= end
     }
 
-    /// S7: the accepted limit. A resize that is taken back while the picture is made can give wrong points.
-    /// Any other change, or one outside of the capture, explains none.
+    /// S7: the accepted limit. The window changed its size and went back between the lookups right before and
+    /// right after the picture, and touched the picture call. A window that still has the other size at one of
+    /// the lookups must be refused, so nothing explains wrong points then.
     static func explainsWrongPoints(
-        _ change: String, _ from: UInt64, _ to: UInt64, captureStart: UInt64, captureEnd: UInt64
+        _ change: String, began: UInt64, wayBack: ClosedRange<UInt64>, picture: ClosedRange<UInt64>,
+        lookups: ClosedRange<UInt64>
     ) -> Bool {
-        change == "resizeBack" && from <= captureEnd && to >= captureStart
+        change == "resizeBack" && began >= lookups.lowerBound && wayBack.lowerBound <= lookups.upperBound
+            && began <= picture.upperBound && wayBack.upperBound >= picture.lowerBound
     }
 
     /// S5: the shadow must be what was refused. While normal pictures are refused too, or the refusal has
@@ -110,17 +113,21 @@ enum CaptureRules {
             return visible.contains(CGRect(
                 x: b.minX - around.left, y: b.minY - around.top, width: room.width, height: room.height))
         }
+        /// A capture from 1 to 12.
+        func isExplained(_ began: UInt64, _ wayBack: ClosedRange<UInt64>, _ change: String = "resizeBack") -> Bool {
+            explainsWrongPoints(change, began: began, wayBack: wayBack, picture: 5...9, lookups: 4...10)
+        }
         let checks: [(String, Bool)] = [
             ("B and what surrounds it fit on every display", hasRoom),
             ("a display without room", placeOfB(in: CGRect(x: 0, y: 25, width: 1024, height: 550)) == nil),
             ("inside", isInside(5, 6, 5, 6)), ("starts before", !isInside(4, 6, 5, 9)), ("ends after", !isInside(6, 10, 5, 9)),
-            ("resized and back during", explainsWrongPoints("resizeBack", 6, 8, captureStart: 5, captureEnd: 9)),
-            ("resized and back partly during", explainsWrongPoints("resizeBack", 4, 6, captureStart: 5, captureEnd: 9)),
-            ("resized and back before or after", ![(1, 4), (10, 12)].contains {
-                explainsWrongPoints("resizeBack", $0.0, $0.1, captureStart: 5, captureEnd: 9)
-            }),
-            ("another change during", !["resize", "move", "moveDisplay", "close"].contains {
-                explainsWrongPoints($0, 6, 8, captureStart: 5, captureEnd: 9)
+            ("resized and back in the picture call", isExplained(6, 7...8)),
+            ("resized and back at the edges of the call", isExplained(4, 5...6) && isExplained(8, 10...11)),
+            ("back only after the later lookup", !isExplained(6, 11...12)),
+            ("over before the first lookup", !isExplained(0, 1...2)),
+            ("in the listing or the encoding", !isExplained(2, 3...3) && !isExplained(11, 12...12)),
+            ("another change in the picture call", !["resize", "move", "moveDisplay", "close"].contains {
+                isExplained(6, 7...8, $0)
             }),
             ("refused as a shadow", isRefusedAsShadow(.border, normal: (5, 5))),
             ("refused for another reason", ![nil, .screenRect, .pictureSize].contains { isRefusedAsShadow($0, normal: (5, 5)) }),

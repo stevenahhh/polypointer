@@ -49,7 +49,8 @@ public struct ElementRiskClassifier: RiskClassifier {
                 level: presses ? .risky : found?.typingLevel(by: backend) ?? .risky,
                 label: Self.join([presses ? "↩" : nil, found?.shownName], " · "), identity: found?.approvedIdentity,
                 surroundings: found?.told(whenSending: presses && found?.sendsByReturn == true) ?? .unknown,
-                isNotProven: presses && found?.unproven != nil, isUnnamed: found?.shownName == nil
+                isNotProven: found.map { (presses || !isInserted && !$0.isText) && $0.unproven != nil } ?? false,
+                isUnnamed: found?.shownName == nil
             )
         case .pressKey(let press, _):
             let found = await resolve(nil)
@@ -59,7 +60,7 @@ public struct ElementRiskClassifier: RiskClassifier {
                 level: press.level(on: found),
                 label: Self.join([press.shownName(in: found), found?.shownName, isReturn ? found?.form?.defaultButtonLabel : nil], " · "),
                 identity: found?.approvedIdentity, surroundings: found?.told(whenSending: press.sends(found)) ?? .unknown,
-                isNotProven: found.map { press.presses($0) && $0.unproven != nil } ?? false,
+                isNotProven: found.map { (press.presses($0) || press.isCharacter && !$0.isText) && $0.unproven != nil } ?? false,
                 isUnnamed: found?.shownName == nil && !(isReturn && found?.form?.defaultButtonLabel != nil),
                 saves: press.isSaveCommand || (found.map { press.presses($0) && $0.saves } ?? false)
             )
@@ -241,10 +242,11 @@ private extension KeyPress {
     /// Whether the key presses a control instead of entering a character or moving.
     func presses(_ target: RiskTarget) -> Bool { isReturn || (name == "space" && !target.isText) }
 
+    var isCharacter: Bool { modifiers.isSubset(of: [.shift, .option]) && (name == "space" || isOneVisibleCharacter) }
+
     /// The agent writes the key, so only a known name or one character is shown.
     /// A character that may be part of a password or a code is not.
     func shownName(in target: RiskTarget?) -> String {
-        let isCharacter = modifiers.isSubset(of: [.shift, .option]) && (name == "space" || isOneVisibleCharacter)
         if let target, isCharacter, target.isSecure || target.mayBeSecret { return "•" }
         let symbols: [(KeyModifier, String)] = [(.control, "⌃"), (.option, "⌥"), (.shift, "⇧"), (.command, "⌘")]
         return symbols.filter { modifiers.contains($0.0) }.map(\.1).joined()

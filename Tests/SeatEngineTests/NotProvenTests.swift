@@ -97,6 +97,24 @@ private func control(
         #expect(await rate(click, field).level > .safe)
     }
 
+    /// Keys that go to a button can press it. Text that accessibility inserts presses nothing.
+    @Test(arguments: [Intent.typeText(" ", into: place), .typeText("abc", into: place), .pressKey(KeyPress(key: "a")), .pressKey(KeyPress(key: "Space")),
+                      .pressKey(KeyPress(key: "2", modifiers: [.shift]))])
+    func typingAtAControlThatIsNoFieldSaysThatItIsNotProven(intent: Intent) async throws {
+        let proven = control("Copy"), unproven = control("Copy", alsoActs: nil, unproven: .otherParts)
+        #expect(await rate(intent, unproven).isNotProven)
+        #expect(await rate(intent, proven).isNotProven == false)
+        if case .typeText = intent { #expect(await rate(intent, unproven, by: .accessibility).isNotProven == false) }
+
+        let backend = FakeBackend(.cdp)
+        let shown = Shown(proven)
+        let person = Person(approvals: 1) { shown.change(to: unproven) }
+        let h = try Harness([backend], classifier: ElementRiskClassifier(resolver: shown), gate: person)
+        #expect(try await h.perform(intent, try await h.seat(), risk: .risky).outcome == .denied(.risk(.risky)))
+        #expect(person.requests.map(\.isNotProven) == [false, true])
+        #expect(backend.performCount == 0)
+    }
+
     @Test(arguments: ["a\n", "\r", "a\tb"])
     func typedTextThatPressesSomethingSaysThatItIsNotProven(text: String) async throws {
         let form = RiskTarget.Form(posts: true, asksPassword: false, asksPayment: false, defaultButtonLabel: "Go")

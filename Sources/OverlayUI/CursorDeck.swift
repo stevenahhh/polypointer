@@ -3,6 +3,7 @@ import SeatCore
 
 @MainActor
 protocol CursorSurface: AnyObject {
+    var style: CursorStyle { get set }
     func show(at tip: CGPoint, placement: CursorPlacement)
     func hide()
     func close()
@@ -17,16 +18,20 @@ protocol FrameTicker: AnyObject {
 }
 
 struct CursorStyle: Equatable, Sendable {
+    /// What the person sees of the agent's work.
+    enum State: Sendable { case idle, acting, waiting, stopped }
+
     let slot: Int
     let name: String
+    var state = State.idle
 }
 
 /// Positions of all seat cursors. Frames are requested only while at least one cursor glides.
 @MainActor
 final class CursorDeck {
     private struct Cursor {
-        let style: CursorStyle
-        let tagWidth: CGFloat
+        var style: CursorStyle
+        var tagWidth: CGFloat
         let surface: any CursorSurface
         /// Nil while the cursor is hidden.
         var tip: CGPoint?
@@ -64,10 +69,11 @@ final class CursorDeck {
     func place(_ seat: SeatID, style: CursorStyle, at point: CGPoint?) {
         var cursor = cursors[seat] ?? make(style)
         if cursor.style != style {
-            cursor.surface.close()
-            let tip = cursor.tip
-            cursor = make(style)
-            cursor.tip = tip
+            cursor.style = style
+            cursor.surface.style = style
+            let width = measure(style)
+            // The old place of the tag was chosen for its old width.
+            if width != cursor.tagWidth { (cursor.tagWidth, cursor.destination) = (width, nil) }
         }
         guard let point, let place = Displays.locate(point, in: displays()) else {
             cursor.surface.hide()
@@ -76,7 +82,10 @@ final class CursorDeck {
             stopIfStill()
             return
         }
-        if cursor.destination == place.point { return }
+        if cursor.destination == place.point {
+            cursors[seat] = cursor
+            return
+        }
 
         let placement = CursorPlacement.choose(
             at: place.point, tagWidth: cursor.tagWidth, on: place.display.frame, avoiding: occupiedTags(except: seat)

@@ -21,7 +21,7 @@ final class FakeTicker: FrameTicker {
 
 @MainActor
 final class FakeCursorSurface: CursorSurface {
-    let style: CursorStyle
+    var style: CursorStyle
     private(set) var tip: CGPoint?
     private(set) var placement: CursorPlacement?
     private(set) var isClosed = false

@@ -187,6 +187,7 @@ final class FakeTicker: FrameTicker {
 
 @MainActor
 final class FakeCursorSurface: CursorSurface {
+    var style = CursorStyle(slot: 0, name: "")
     func show(at tip: CGPoint, placement: CursorPlacement) {}
     func hide() {}
     func close() {}

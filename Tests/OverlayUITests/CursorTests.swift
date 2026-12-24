@@ -80,6 +80,22 @@ struct CursorTests {
         #expect(harness.surface(slot: 0)?.tip == CGPoint(x: 700, y: 100))
     }
 
+    @Test func anotherStateChangesTheCursorInPlace() throws {
+        let measured = DeckHarness(measure: CursorView.tagWidth)
+        let point = CGPoint(x: 700, y: 100)
+        func place(_ state: CursorStyle.State) { measured.deck.place(seat, style: CursorStyle(slot: 0, name: "Agent 1", state: state), at: point) }
+        place(.acting)
+        let surface = try #require(measured.surface(slot: 0)), width = try #require(surface.tag?.width)
+        for state in [CursorStyle.State.waiting, .stopped] {
+            place(state)
+            #expect(surface.style.state == state && surface.tip == point)
+            // Room for the symbol before the name.
+            #expect(try #require(surface.tag?.width) > width)
+        }
+        place(.idle)
+        #expect(surface.tag?.width == width && measured.surfaces.count == 1 && measured.ticker.starts.isEmpty)
+    }
+
     @Test func closingOrHidingAMovingCursorStopsTheFrames() throws {
         for hide in [true, false] {
             harness.place(seat, at: CGPoint(x: 100, y: 100))
@@ -154,7 +170,7 @@ struct CursorTests {
     }
 
     @Test func nameTagsHaveReadableContrast() {
-        for color in CursorView.palette {
+        for color in CursorView.palette + [CursorView.stoppedColor] {
             func linear(_ value: CGFloat) -> Double {
                 value <= 0.03928 ? Double(value) / 12.92 : pow((Double(value) + 0.055) / 1.055, 2.4)
             }

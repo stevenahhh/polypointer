@@ -85,6 +85,7 @@ public final class SeatOverlay {
         )
         prompts.onChange = { [weak self] in
             self?.watch.refreshSoon()
+            self?.placeCursors()
             self?.updateMenu()
         }
         updateMenu()
@@ -132,7 +133,7 @@ public final class SeatOverlay {
         board = state
         if control.noteStops(epoch: state.snapshot?.stopEpoch ?? 0) { prompts.cancelAll() }
         for seat in before where board[seat.id] == nil { deck.close(seat.id) }
-        for seat in board.seats where !before.contains(seat) { place(seat) }
+        placeCursors()
         updateMenu()
     }
 
@@ -173,9 +174,20 @@ public final class SeatOverlay {
 
     var menuItems: [NSMenuItem] { menu.menu.items }
 
-    private func place(_ seat: SeatBoard.Seat) {
-        let style = CursorStyle(slot: seat.id.slot, name: names.seat(seat.id))
-        deck.place(seat.id, style: style, at: names.spot(of: seat))
+    /// Every cursor shows where its agent acts and what the agent does.
+    private func placeCursors() {
+        guard !isShutDown else { return }
+        let waiting = prompts.waitingSeats
+        for seat in board.seats {
+            let state: CursorStyle.State = switch seat.activity {
+            case _ where board.snapshot?.isStopped == true: .stopped
+            case _ where waiting.contains(seat.id): .waiting
+            case .acting: .acting
+            default: .idle
+            }
+            let style = CursorStyle(slot: seat.id.slot, name: names.seat(seat.id), state: state)
+            deck.place(seat.id, style: style, at: names.spot(of: seat))
+        }
     }
 
     private func updateMenu() {

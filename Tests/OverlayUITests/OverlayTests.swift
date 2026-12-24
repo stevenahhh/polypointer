@@ -63,6 +63,25 @@ struct OverlayTests {
         #expect(harness.cursors.surface(slot: 0)?.tip == CGPoint(x: 100, y: 50))
     }
 
+    @Test func aCursorShowsWhatItsAgentDoes() async throws {
+        func state() -> CursorStyle.State? { harness.cursors.surface(slot: 0)?.style.state }
+        harness.apply(.opened(seat))
+        harness.apply(.leased(seat, Fixture.window))
+        #expect(state() == .idle)
+        harness.apply(Fixture.acting(seat, nil))
+        #expect(state() == .acting)
+        let request = try await harness.prompt.ask()
+        #expect(state() == .waiting)
+        harness.prompt.settle()
+        harness.prompt.click(.approve)
+        #expect(state() == .acting)
+        harness.apply(.stopped(epoch: 1))
+        #expect(state() == .stopped)
+        harness.apply(.resumed)
+        #expect(state() == .acting)
+        _ = try await within { await request.value }
+    }
+
     @Test func shuttingDownDeniesPromptsAndRemovesCursors() async throws {
         harness.apply(.opened(seat))
         harness.apply(.leased(seat, Fixture.window))

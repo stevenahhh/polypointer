@@ -10,8 +10,10 @@ final class CursorView: NSView {
         NSColor(srgbRed: 0.05, green: 0.42, blue: 0.27, alpha: 1),
         NSColor(srgbRed: 0.52, green: 0.18, blue: 0.56, alpha: 1),
     ]
+    static let stoppedColor = NSColor(srgbRed: 0.33, green: 0.33, blue: 0.35, alpha: 1)
     private static let maxTagWidth: CGFloat = 180
     private static let tagPadding: CGFloat = 8
+    private static let symbolGap: CGFloat = 4
 
     private static var attributes: [NSAttributedString.Key: Any] {
         let paragraph = NSMutableParagraphStyle()
@@ -22,7 +24,7 @@ final class CursorView: NSView {
         ]
     }
 
-    private let style: CursorStyle
+    var style: CursorStyle { didSet { if style != oldValue { needsDisplay = true } } }
     var placement: CursorPlacement { didSet { if placement != oldValue { needsDisplay = true } } }
 
     init(style: CursorStyle, placement: CursorPlacement, label: String) {
@@ -40,7 +42,19 @@ final class CursorView: NSView {
 
     static func tagWidth(_ style: CursorStyle) -> CGFloat {
         let width = (style.name as NSString).size(withAttributes: attributes).width
-        return min(ceil(width) + 2 * tagPadding, maxTagWidth)
+        let symbol = symbol(style.state).map { $0.size.width + symbolGap } ?? 0
+        return min(ceil(width + symbol) + 2 * tagPadding, maxTagWidth)
+    }
+
+    private static func symbol(_ state: CursorStyle.State) -> NSImage? {
+        let name: String? = switch state {
+        case .idle, .acting: nil
+        case .waiting: "hand.raised.fill"
+        case .stopped: "stop.fill"
+        }
+        return name.flatMap { NSImage(systemSymbolName: $0, accessibilityDescription: nil) }?.withSymbolConfiguration(
+            .init(pointSize: 11, weight: .semibold).applying(.init(paletteColors: [.white]))
+        )
     }
 
     /// A plain kite whose sharp corner is the point. `point` places it, from (0, 0) to (1, 1).
@@ -75,7 +89,7 @@ final class CursorView: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         let bounds = placement.bounds
-        let color = Self.palette[style.slot % Self.palette.count]
+        let color = style.state == .stopped ? Self.stoppedColor : Self.palette[style.slot % Self.palette.count]
         let x: CGFloat = placement.left ? -1 : 1
         let y: CGFloat = placement.above ? -1 : 1
         let size = CursorPlacement.markSize
@@ -92,8 +106,14 @@ final class CursorView: NSView {
             color.setFill()
             shape.fill()
         }
+        var left = tagRect.minX
+        if let symbol = Self.symbol(style.state) {
+            let place = CGPoint(x: left + Self.tagPadding, y: tagRect.midY - symbol.size.height / 2)
+            symbol.draw(in: CGRect(origin: place, size: symbol.size), from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+            left += symbol.size.width + Self.symbolGap
+        }
         let height = (style.name as NSString).size(withAttributes: Self.attributes).height
-        let line = CGRect(x: tagRect.minX, y: tagRect.midY - height / 2, width: tagRect.width, height: height)
+        let line = CGRect(x: left, y: tagRect.midY - height / 2, width: tagRect.maxX - left, height: height)
         // A name can contain characters taller than the tag.
         NSGraphicsContext.saveGraphicsState()
         defer { NSGraphicsContext.restoreGraphicsState() }
@@ -130,7 +150,7 @@ final class OverlayPanel: NSPanel {
 
 final class CursorPanel: CursorSurface {
     let panel = OverlayPanel(level: .statusBar, clickThrough: true)
-    private let style: CursorStyle
+    var style: CursorStyle { didSet { view?.style = style } }
     private let label: String
     private var view: CursorView?
 

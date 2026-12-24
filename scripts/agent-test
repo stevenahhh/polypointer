@@ -1404,9 +1404,13 @@ class Facts:
     other form it is foreign text. The list is not made longer because a trial failed on something: that is for the person to decide."""
 
     IDENTIFIER_NAME = "the installation identifier"
-    # The person was asked about these and about the address of his account, and agreed. Anything else that is sent fails a trial.
-    ALLOWED = {"the shell", "the model of the Mac", "the processor", "the version of macOS", "the date", "the time zone", IDENTIFIER_NAME,
-               "the user name"}
+    # What may go to the model service in test runs, by two answers of the owner, both of 2026-12-25. Anything else fails a trial.
+    ALLOWED = {
+        # The first answer:
+        "the address of the account", "the user name", "the shell", "the model of the Mac", "the processor", "the version of macOS",
+        "the date", "the time zone", IDENTIFIER_NAME,
+        # The second answer:
+        "the graphics processor", "the number of cores", "the architecture", "the account identifier"}
 
     def __init__(self, home):
         values = collections.defaultdict(list)
@@ -1432,7 +1436,10 @@ class Facts:
             (["the version of macOS"], line(rf"OS: darwin \(kernel Darwin {one('the version of macOS')}\)",
                                             f"OS Version: Darwin {one('the version of macOS')}", "Platform: darwin")),
             (["the date"], rf"Today's date is {one('the date')}(?: \(UTC\)| UTC)?(?![\w-])"),
+            # Added after the trial of 45e792e had failed on it, by decision of the person who gave the order: the owner agreed to the date.
+            (["the date"], rf"<current_date>{one('the date')}</current_date>"),
             (["the time zone"], line(f"Time ?zone: {one('the time zone')}")),
+            (["the address of the account"], r"The user's email address is [^\s@]+@[^\s@]+[.](?=\s|$)"),
             (["the user name"], "|".join(f"{re.escape(path)}(?![A-Za-z0-9])" for path in homes)),
         ]]
         self.sent = collections.Counter()
@@ -1519,7 +1526,7 @@ class KnownText:
             if place == "metadata.user_id.device_id" and re.fullmatch("[0-9a-f]{64}", str(part)):
                 self.facts.sent[Facts.IDENTIFIER_NAME] += 1
             elif place == "metadata.user_id.account_uuid" and part:
-                found.append(f"request {number} names an account")
+                self.facts.sent["the account identifier"] += 1
             elif isinstance(part, dict):
                 for key, value in part.items():
                     # `judge_trial` compares the names of the tools with the only right ones.

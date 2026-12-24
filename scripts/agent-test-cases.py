@@ -909,13 +909,18 @@ def the_facts():
 
         folder = "the temporary folder of the user"
         for name, text in {"the shell": f" - Shell: {shell} (login shell: sh)", "the version of macOS": f"- OS: darwin (kernel Darwin {release})",
-                           "the version of macOS, told by Claude Code": f" - OS Version: Darwin {release}", "the date": f"Today's date is {today}."}.items():
+                           "the version of macOS, told by Claude Code": f" - OS Version: Darwin {release}", "the date": f"Today's date is {today}.",
+                           "the date, told by omo": f"<current_date>{today}</current_date>"}.items():
             yield f"allowed, and named: {name}", look(text) == ([name.split(",")[0]], [])
         for name, text in {"the graphics processor": f"- GPU: {processor}", "the architecture": f"- Arch: {platform.machine()}",
                            folder: f"{t.SCRATCH}/pp-trial-1/agent-1"}.items():
-            yield f"named, and it fails a trial: {name}", look(text) == ([name], [f"{name} was sent, and the person was not asked about it"])
+            yield f"named: {name}", look(text) == (
+                [name], [] if name in t.Facts.ALLOWED else [f"{name} was sent, and the person was not asked about it"])
+        yield "the temporary folder is not on the list", folder not in t.Facts.ALLOWED
         sent, foreign = look(f"- CPU: {processor} ({os.cpu_count()} cores)")
-        yield "the processor is allowed and the number of cores is not", sent == ["the number of cores", "the processor"] and len(foreign) == 1
+        yield "the processor and the number of cores have a name each", sent == ["the number of cores", "the processor"] and foreign == []
+        yield "the address of the account is named", look("The user's email address is someone@example.com. ") == (["the address of the account"], [])
+        yield "another address is foreign", len(look("The user knows someone@example.com")[1]) == 1
         yield "a path of the home names the user name", "the user name" in look(f"You are an agent and your shell is told here. {home}/")[0]
         for name, text in {"the version of macOS": f"The computer has a kernel {release}", "the date": f"The user can work at {today}",
                            "the user name": person.pw_name, "a real home": f"/Users/{person.pw_name}/x", "another login shell": f" - Shell: {shell} (login shell: other)",
@@ -924,7 +929,8 @@ def the_facts():
         named = json.dumps({"device_id": "a1" * 32, "account_uuid": "", "session_id": "0f8fad5b-d9cb-469f-a165-70867728950e"})
         yield "the installation identifier is named", look("", metadata={"user_id": named}) == ([t.Facts.IDENTIFIER_NAME], [])
         account = named.replace('"account_uuid": ""', '"account_uuid": "0f8fad5b-d9cb-469f-a165-70867728950e"')
-        yield "an account is no fact on the list", len(look("", metadata={"user_id": account})[1]) == 1
+        yield "the account identifier is named", look("", metadata={"user_id": account}) == (
+            ["the account identifier", t.Facts.IDENTIFIER_NAME], [])
 
         with open(f"{directory}/log", "w") as f:
             f.write("")

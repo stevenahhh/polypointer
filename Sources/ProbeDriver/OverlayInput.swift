@@ -64,6 +64,8 @@ struct ClickFact: Equatable, Sendable {
 
     let isDown: Bool
     let place: Place
+    /// Known to be an event of the harness, by its number, its time or its origin.
+    let isPosted: Bool
     let origin: Origin
     let state: Int64
     let userData: Mark
@@ -76,10 +78,21 @@ struct ClickFact: Equatable, Sendable {
     /// The event looks as if a device had sent it.
     var looksLikeHardware: Bool { origin == .device && userData == .none && (state == 0 || state == 1) }
 
+    /// Why `HardwareInputPolicy` refuses this half, by the same comparison on the values at arrival.
+    /// Empty when it accepts.
+    var refusals: [String] {
+        let isNearHardware = hardwareAge >= 0 && timestamp <= arrivedAt + 0.25 && abs(arrivedAt - hardwareAge - timestamp) <= 0.25
+        return [
+            (origin != .device, "origin"), (userData != .none, "userData"), (state != 0 && state != 1, "state"),
+            (!isNearHardware, "time"),
+        ].filter(\.0).map(\.1)
+    }
+
     var json: [String: Any] {
         [
             "half": isDown ? "down" : "up", "place": place.rawValue, "origin": origin.rawValue, "state": Int(state),
             "userData": userData.rawValue, "eventAgeMs": Self.ms(arrivedAt - timestamp), "hardwareAgeMs": Self.ms(hardwareAge),
+            "posted": isPosted, "refusedFor": refusals,
         ]
     }
 
@@ -129,7 +142,7 @@ final class ClickReceiver {
         }
         let data = source?.getIntegerValueField(.eventSourceUserData) ?? 0
         return ClickFact(
-            isDown: isDown, place: place, origin: origin, state: source?.getIntegerValueField(.eventSourceStateID) ?? -2,
+            isDown: isDown, place: place, isPosted: origin == .harness || source.map(OverlayPoster.isOwn) == true, origin: origin, state: source?.getIntegerValueField(.eventSourceStateID) ?? -2,
             userData: data == 0 ? .none : data == mark ? .harness : .other, timestamp: event.timestamp,
             arrivedAt: ProcessInfo.processInfo.systemUptime,
             hardwareAge: CGEventSource.secondsSinceLastEventType(
@@ -173,6 +186,8 @@ final class OverlayPoster {
     private let keySource = CGEventSource(stateID: .privateState)
     private var heldAt: (point: CGPoint, way: PostWay)?
     private var pointerBefore: CGPoint?
+    private static var numbers: Set<Int64> = []
+    private static var times: Set<CGEventTimestamp> = []
     /// Ways on which macOS gives a posted event another time. The sentinel cannot match an announced
     /// event there, so such a click is posted only in an attended run.
     private(set) var changedTime: Set<PostWay> = []
@@ -186,25 +201,41 @@ final class OverlayPoster {
         }
     }
 
+    /// The number and the time of an event say nothing about its origin to the product.
+    static func isOwn(_ event: CGEvent) -> Bool {
+        numbers.contains(event.getIntegerValueField(.mouseEventNumber)) || times.contains(event.timestamp)
+    }
+
     func canPost(_ style: ClickStyle, _ way: PostWay) -> Bool {
         style == .tagged || Run.attended || !way.passesSentinel || !changedTime.contains(way)
     }
 
-    /// `point` is global with the origin at the top left. False when nothing was posted.
+    /// `point` is global with the origin at the top left. False when nothing was posted. A release that ends
+    /// a posted press goes to the window of that press; every other half needs `window` on top.
     func half(
         isDown: Bool, at point: CGPoint, on window: Int, _ style: ClickStyle, _ way: PostWay, time: CGEventTimestamp? = nil
     ) -> Bool {
         if pointerBefore == nil { pointerBefore = CGEvent(source: nil)?.location }
-        guard canPost(style, way), !isDown || Self.windowOnTop(at: point) == window else { return false }
+        guard canPost(style, way), !isDown && heldAt != nil || Self.windowOnTop(at: point) == window else { return false }
         return post(isDown: isDown, at: point, style, way, window: window, time: time)
     }
 
-    /// The real release ended the press, so nothing is left to release.
-    func ownerReleased() { heldAt = nil }
+    /// After clicks between those of the owner, whose pointer stays where it is.
+    func finish(ownerReleased: Bool) {
+        if let heldAt, !ownerReleased { _ = post(isDown: false, at: heldAt.point, .tagged, heldAt.way) }
+        heldAt = nil
+        pointerBefore = nil
+    }
+
+    /// Moves the pointer without an event. The second call ends the pause in which macOS ignores the mouse.
+    static func warp(to point: CGPoint) {
+        CGWarpMouseCursorPosition(point)
+        CGAssociateMouseAndMouseCursorPosition(1)
+    }
 
     /// Puts the pointer back where it was before the first click. A warp posts no event.
     func restorePointer() {
-        if let pointerBefore { CGWarpMouseCursorPosition(pointerBefore) }
+        if let pointerBefore { Self.warp(to: pointerBefore) }
         pointerBefore = nil
     }
 
@@ -221,6 +252,9 @@ final class OverlayPoster {
             mouseButton: .left)
         else { return false }
         event.setIntegerValueField(.mouseEventClickState, value: 1)
+        let number = 0x5000_0000 + Int64(Self.numbers.count)
+        event.setIntegerValueField(.mouseEventNumber, value: number)
+        Self.numbers.insert(number)
         switch style {
         case .plain: break
         case .forged:
@@ -235,6 +269,7 @@ final class OverlayPoster {
         } else if event.timestamp == 0 {
             event.timestamp = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
         }
+        Self.times.insert(event.timestamp)
         if let tap = way.tap {
             event.post(tap: tap)
         } else {
@@ -319,8 +354,10 @@ struct PromptClicker {
             // Without its first half the second one is still posted, so that no button stays down.
             let found = await inbox.next(from: mark, timeout: 1) { $0.click?.isDown == isDown && $0.click?.place == place }
             if let fact = found.flatMap({ inbox.items[$0].click }) { facts.append(fact) } else { missing = "a half did not arrive" }
+            await OverlayStage.delivered()
+            // The highlight shows that the button itself got the press, and not only the app.
+            if isDown, missing == nil, (button as? NSButton)?.isHighlighted != true { missing = "the button did not get the press" }
         }
-        await OverlayStage.delivered()
         return (facts, missing)
     }
 }

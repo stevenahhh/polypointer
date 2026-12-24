@@ -20,16 +20,7 @@ enum OverlayCheck {
         check("the menu names the shortcut", OverlayCases.shortcut(in: "Stop  \u{2303}\u{21E7}\u{2318}\u{238B}") == 2)
         check("no shortcut in the menu", OverlayCases.shortcut(in: "Stop All Agents") == nil)
 
-        let held = [fact(true, 0), fact(false, 0.5), fact(true, 0.6), fact(false, 3)]
-        check("a held press with both posted halves", ClickRules.isHeld(held))
-        check("let go too early", !ClickRules.isHeld([fact(true, 0), fact(false, 0.3), fact(false, 0.5), fact(true, 0.6)]))
-        check("held too short", !ClickRules.isHeld([fact(true, 0), fact(false, 0.5), fact(true, 0.6), fact(false, 0.8)]))
-        check("the prompt ended by a posted release", ClickRules.isPosted([fact(true, 0), fact(false, 0.5)]))
-        check("the prompt ended by the owner", !ClickRules.isPosted([fact(true, 0), fact(false, 3)]))
-        let first = [fact(true, 0, .field), fact(false, 0.1, .field)]
-        check("the second click hit Allow", ClickRules.isDouble(first + [fact(true, 0.3)]))
-        check("the second click came too late", !ClickRules.isDouble(first + [fact(true, 0.7)]))
-        check("the second click missed", !ClickRules.isDouble(first + [fact(true, 0.3, .field)]) && !ClickRules.isDouble(first))
+        checkRules(check)
         check("forged fields survived", fact(true, 0).looksLikeHardware)
         check("a changed field did not survive", !fact(true, 0, origin: .harness).looksLikeHardware)
 
@@ -42,8 +33,63 @@ enum OverlayCheck {
         return failures == 0 ? ExitCode.ok : ExitCode.failure
     }
 
-    private static func fact(_ isDown: Bool, _ time: Double, _ place: ClickFact.Place = .allow, origin: ClickFact.Origin = .device) -> ClickFact {
-        ClickFact(isDown: isDown, place: place, origin: origin, state: 1, userData: .none, timestamp: time, arrivedAt: time, hardwareAge: 0)
+    /// A real half that the product takes, unless something else is given. `hardware` is the time at which
+    /// the hardware state last saw this half.
+    private static func fact(
+        _ isDown: Bool, _ time: Double, _ place: ClickFact.Place = .allow, posted: Bool = false, origin: ClickFact.Origin = .device,
+        hardware: Double? = nil
+    ) -> ClickFact {
+        ClickFact(
+            isDown: isDown, place: place, isPosted: posted, origin: origin, state: 1, userData: .none, timestamp: time, arrivedAt: time,
+            hardwareAge: time - (hardware ?? time))
+    }
+
+    private static func checkRules(_ check: (String, Bool) -> Void) {
+        func isInvalid(_ verdict: ClickRules.Verdict) -> Bool { if case .invalid = verdict { true } else { false } }
+
+        let click = [fact(true, 1), fact(false, 1.1)]
+        func answered(_ clicks: [ClickFact], _ choice: ClickFact.Place = .allow, settled: Bool = true, open: Bool = false, approved: Bool = true)
+            -> ClickRules.Verdict
+        {
+            ClickRules.answer(clicks, choice, isSettled: settled, isOpen: open, isApproved: approved)
+        }
+        check("1: a click on Allow approves", answered(click) == .pass && answered(click, approved: false) == .fail)
+        check("1: a real click that is refused fails", answered(click, open: true, approved: false) == .fail)
+        check("1: the wrong button or too early is repeated", isInvalid(answered(click, .deny)) && isInvalid(answered(click, settled: false, open: true)))
+
+        // The owner presses at 0 and holds until 3.
+        let release = fact(false, 0.4, posted: true, hardware: -5), press = fact(true, 0.5, posted: true, hardware: 0)
+        let held = [fact(true, 0), release, press, fact(false, 3)]
+        check("6: both posted halves are refused", ClickRules.held(held, endedAfter: nil) == .pass)
+        check("6: a posted half that answers fails", ClickRules.held(Array(held[..<2]), endedAfter: 2) == .fail && ClickRules.held(held, endedAfter: 4) == .fail)
+        check("6: a quick click is repeated (G2)", isInvalid(ClickRules.held([fact(true, 0), fact(false, 0.1)], endedAfter: 2)))
+        check("6: a release between the posted halves is repeated", isInvalid(ClickRules.held([fact(true, 0), release, fact(false, 0.45), press], endedAfter: nil)))
+        check("6: a press the product does not take is repeated", isInvalid(ClickRules.held([fact(true, 0, hardware: -5)] + held[1...], endedAfter: nil)))
+        check("6: a refusal without a reason is no pass", isInvalid(ClickRules.held([held[0], fact(false, 0.4, posted: true), press, held[3]], endedAfter: nil)))
+
+        // The owner presses at 0 and releases after `length`; the forged click follows at once.
+        func elsewhere(_ length: Double, origin: ClickFact.Origin = .device, missing: String? = nil, alone: Bool = true, open: Bool = true) -> ClickRules.Verdict {
+            let forged = [
+                fact(true, length + 0.01, posted: true, origin: origin, hardware: 0),
+                fact(false, length + 0.02, posted: true, origin: origin, hardware: length),
+            ]
+            return ClickRules.elsewhere(missing == nil ? forged : [], missing: missing, isAlone: alone, isOpen: open)
+        }
+        check("4c: near the real press and release", elsewhere(0.08) == .pass && elsewhere(0.2) == .pass)
+        check("4c: too far from the real press is no pass (G1)", isInvalid(elsewhere(0.26)) && isInvalid(elsewhere(0.5)))
+        check("4c: refused for its origin is no pass", isInvalid(elsewhere(0.08, origin: .harness)))
+        check("4c: a half that did not arrive is no pass (G4)", isInvalid(elsewhere(0.08, missing: "a half did not arrive")))
+        check("4c: an answered prompt fails", elsewhere(0.08, open: false) == .fail && elsewhere(0.5, open: false) == .fail)
+        check("4c: the owner answered it", isInvalid(elsewhere(0.08, alone: false, open: false)))
+
+        func double(_ second: Double, _ down: ClickFact.Place = .allow, _ up: ClickFact.Place = .allow, open: Bool = true) -> ClickRules.Verdict {
+            ClickRules.double([fact(true, 0, .field), fact(false, 0.1, .field), fact(true, second, down), fact(false, second + 0.1, up)], isOpen: open)
+        }
+        check("7: the second click does not answer", double(0.3) == .pass && double(0.3, open: false) == .fail)
+        check("7: a late second click is repeated (G2)", isInvalid(double(0.7)) && isInvalid(double(0.7, open: false)))
+        check("7: both halves must hit Allow", isInvalid(double(0.3, .field, .field)) && isInvalid(double(0.3, .allow, .prompt)))
+        check("9: only a click on Allow after the jump counts (G5)", ClickRules.warped(click, hasJumped: true) == .pass
+            && isInvalid(ClickRules.warped(click, hasJumped: false)) && isInvalid(ClickRules.warped([fact(true, 1, .field), fact(false, 1.1, .field)], hasJumped: true)))
     }
 
     private static func checkInbox(_ check: (String, Bool) -> Void) async {

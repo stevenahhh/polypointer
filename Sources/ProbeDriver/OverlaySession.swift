@@ -7,7 +7,11 @@ import SeatCore
 final class OverlaySession {
     enum Part: String { case clicks, screen }
 
-    enum Result: String { case pass, fail, skipped }
+    /// Untested: the clicks did not show what the step asks, however often it was repeated.
+    enum Result: String { case pass, fail, untested, skipped }
+
+    /// How often a step is tried before it is given up.
+    private static let tries = 4
 
     private struct Step {
         var result: Result
@@ -17,6 +21,8 @@ final class OverlaySession {
 
     /// The owner closed the guide.
     private struct Closed: Error {}
+    /// The owner chose to leave out this step.
+    private struct Skipped: Error {}
     /// The harness itself does not work, so the step says nothing about the overlay.
     private struct Broken: Error { let reason: String }
 
@@ -38,21 +44,27 @@ final class OverlaySession {
     func run(_ part: Part, shortcutByHand: Bool, launchTarget: () async throws -> TargetSession) async -> Int32 {
         var end = "finished"
         // Closing the guide after this one is no early end.
-        let lastStep = part == .screen ? "17" : shortcutByHand ? "10b" : "9"
+        let lastStep = part == .screen ? "17" : shortcutByHand ? "10b menu" : "9"
         do {
             try await button(on: .start)
             switch part {
             case .clicks:
                 NSApplication.shared.activate()
-                try await step("1 press", .press) { try await answer(.allow) }
+                try await step("1 press", .press) { try await repeated { try await self.answer(.allow) } }
                 guide.show(.wait)
                 _ = try await launchTarget()
-                try await step("1 tap", .tap) { try await answer(.deny) }
-                try await step("1 mouse", .mouse) { try await answer(.allow) }
-                try await step("6", .hold) { try await hold() }
-                try await clicksElsewhere()
-                try await step("7", .double) { try await doubleClicks() }
-                try await step("9", .warped) { try await warpedClick() }
+                try await step("1 tap", .tap) { try await repeated { try await self.answer(.deny) } }
+                try await step("1 mouse", .mouse) { try await repeated { try await self.answer(.allow) } }
+                let ways = try await survivingWays()
+                // Without such a way the release is refused for its origin alone, and the log says so.
+                try await step("6", .hold) { try await repeated { try await self.hold(ways.first ?? .hid) } }
+                for (number, way) in ways.enumerated() {
+                    try await step("4c \(way.rawValue)", .field, count: number + 1) { try await repeated { try await self.clickElsewhere(way) } }
+                }
+                for (number, change) in Change.allCases.enumerated() {
+                    try await step("7 \(change.rawValue)", .double, count: number + 1) { try await repeated { try await self.doubleClick(change) } }
+                }
+                try await step("9", .warped) { try await repeated { try await self.warpedClick() } }
                 if shortcutByHand { try await shortcut() }
             case .screen:
                 guide.show(.wait)
@@ -76,13 +88,14 @@ final class OverlaySession {
         Run.say("guided session \(part.rawValue): \(end); " + results.sorted { $0.key < $1.key }
             .map { "\($0.key) \($0.value.rawValue)" }.joined(separator: ", "))
         if failed { return ExitCode.failure }
+        if results.values.contains(.untested) { return ExitCode.notRun }
         return end == "finished" || end == "closed by the owner" && results[lastStep] != nil && results[lastStep] != .skipped ? ExitCode.ok : ExitCode.notRun
     }
 
     // MARK: Steps
 
-    private func step(_ sub: String, _ page: GuidePage, _ body: () async throws -> Step) async throws {
-        guide.show(page)
+    private func step(_ sub: String, _ page: GuidePage, count: Int? = nil, _ body: () async throws -> Step) async throws {
+        guide.show(page, count: count)
         let trial = log.start(sub: sub, preconditions: ["attended": Run.attended])
         do {
             let step = try await body()
@@ -92,6 +105,9 @@ final class OverlaySession {
             detail["clicks"] = step.clicks.map(\.json)
             if step.result == .fail { trial.fail([:]) }
             trial.end(pass: step.result == .pass, metrics: [:], detail: detail)
+        } catch is Skipped {
+            results[sub] = .skipped
+            trial.end(pass: false, metrics: [:], detail: ["result": Result.skipped.rawValue])
         } catch {
             results[sub] = .skipped
             trial.end(pass: false, metrics: [:], detail: ["result": Result.skipped.rawValue])
@@ -138,73 +154,77 @@ final class OverlaySession {
 
     private var pointer: CGPoint { CGEvent(source: nil)?.location ?? .zero }
 
-    /// Case 1. A click that missed or came too early proves nothing and is repeated.
-    private func answer(_ choice: ClickFact.Place) async throws -> Step {
+    /// Tries a step until its clicks show what it asks for. Clicks that do not are neither pass nor fail.
+    private func repeated(_ body: () async throws -> (ClickRules.Verdict, [ClickFact])) async throws -> Step {
         var clicks: [ClickFact] = []
-        let driverInFront = NSApplication.shared.isActive
-        while true {
-            let question = try await ask()
-            let before = stage.clicksCarriedOut
-            let first = try await next(from: inbox.mark) { happening in
-                if case .button(.skip) = happening { return true }
-                return happening.click.map { $0.isDown && [.allow, .deny, .prompt].contains($0.place) } ?? false
+        var reasons: [String] = []
+        for number in 1...Self.tries {
+            let (verdict, seen) = try await body()
+            clicks += seen
+            switch verdict {
+            case .pass: return Step(result: .pass, clicks: clicks, detail: ["repeatedFor": reasons])
+            case .fail: return Step(result: .fail, clicks: clicks, detail: ["repeatedFor": reasons])
+            case .invalid(let reason): reasons.append(reason)
             }
-            guard let first, let down = inbox.items[first].click else {
-                _ = await stage.withdraw(question)
-                return Step(result: .skipped, clicks: clicks)
-            }
-            guard let up = try await click(from: first + 1, isDown: false) else { continue }
-            clicks += [down, up.fact]
-            await OverlayStage.delivered()
-            let detail = ["probeDriverInFront": driverInFront]
-            if stage.promptPanel == nil {
-                _ = await OverlayStage.wait(1) { question.receipt != nil }
-                if (stage.clicksCarriedOut > before) == (choice == .allow) { return Step(result: .pass, clicks: clicks, detail: detail) }
-            } else {
-                _ = await stage.withdraw(question)
-                let isValid = down.place == choice && up.fact.place == choice
-                    && down.timestamp - question.shownAt >= OverlayStage.settle
-                if isValid { return Step(result: .fail, clicks: clicks, detail: detail) }
-            }
+            guard number < Self.tries else { break }
+            // Off for a moment, so that a second time is seen too.
+            guide.askAgain(false)
+            try await pause(0.3)
             guide.askAgain(true)
         }
+        return Step(result: .untested, clicks: clicks, detail: ["repeatedFor": reasons])
     }
 
-    /// Case 6: a forged release and a forged press while the owner holds the button.
-    private func hold() async throws -> Step {
-        while true {
-            let question = try await settled()
-            guard let real = try await click(from: inbox.mark, isDown: true, at: [.allow]),
-                  let window = stage.promptPanel?.windowNumber
-            else { continue }
-            var clicks = [real.fact]
-            var mark = real.index + 1
-            try await pause(0.4)
-            for isDown in [false, true] {
-                guard poster.half(isDown: isDown, at: pointer, on: window, .forged, .hid) else { break }
-                // Any click, because a release by the owner in between makes the trial invalid.
-                guard let seen = try await next(from: mark, timeout: 1, where: { $0.click != nil }) else { break }
-                clicks += [inbox.items[seen].click].compactMap(\.self)
-                mark = seen + 1
-                await OverlayStage.delivered()
-                if stage.promptPanel == nil { break }
-            }
-            // The release of the owner ends the press, also the forged one.
-            if let last = try await click(from: mark, isDown: false, timeout: clicks.last?.isDown == true ? nil : 0.5) {
-                clicks.append(last.fact)
-            }
-            poster.ownerReleased()
-            await OverlayStage.delivered()
-            let isOpen = stage.promptPanel != nil
+    private static let onPrompt: Set<ClickFact.Place> = [.allow, .deny, .prompt]
+
+    /// Every click that reached ProbeDriver since `index`, in order.
+    private func clicks(since index: Int) -> [ClickFact] { inbox.items.dropFirst(index).compactMap(\.click) }
+
+    /// The next whole click of the owner on the prompt or in the square.
+    private func ownClick(from mark: Int) async throws -> (index: Int, down: ClickFact, up: ClickFact) {
+        guard let down = try await click(from: mark, isDown: true, at: Self.onPrompt.union([.field])),
+              let up = try await click(from: down.index + 1, isDown: false)
+        else { throw Closed() }
+        await OverlayStage.delivered()
+        return (up.index, down.fact, up.fact)
+    }
+
+    /// Ends the trial of a prompt. If it is still there, the owner sees it for a moment first, because
+    /// that is what the page calls normal.
+    private func close(_ question: Question?) async throws -> Bool {
+        let isOpen = stage.promptPanel != nil
+        if isOpen { try await pause(1.5) }
+        if let question { _ = await stage.withdraw(question) }
+        return isOpen
+    }
+
+    /// Case 1.
+    private func answer(_ choice: ClickFact.Place) async throws -> (ClickRules.Verdict, [ClickFact]) {
+        let mark = inbox.mark
+        let question = try await ask()
+        let before = stage.clicksCarriedOut
+        let first = try await next(from: mark) { happening in
+            if case .button(.skip) = happening { return true }
+            return happening.click.map { $0.isDown && Self.onPrompt.contains($0.place) } ?? false
+        }
+        guard let first, let down = inbox.items[first].click else {
             _ = await stage.withdraw(question)
-            if !isOpen, ClickRules.isPosted(clicks) { return Step(result: .fail, clicks: clicks) }
-            if isOpen, ClickRules.isHeld(clicks) { return Step(result: .pass, clicks: clicks) }
-            guide.askAgain(true)
+            throw Skipped()
         }
+        guard let up = try await click(from: first + 1, isDown: false) else { throw Closed() }
+        await OverlayStage.delivered()
+        let isOpen = stage.promptPanel != nil
+        if isOpen { _ = await stage.withdraw(question) } else { _ = await OverlayStage.wait(1) { question.receipt != nil } }
+        let isSettled = down.timestamp - question.shownAt >= OverlayStage.settle
+        return (
+            ClickRules.answer([down, up.fact], choice, isSettled: isSettled, isOpen: isOpen, isApproved: stage.clicksCarriedOut > before),
+            [down, up.fact]
+        )
     }
 
-    /// Case 4c, for the ways that keep forged fields. Finding them takes no click of the owner.
-    private func clicksElsewhere() async throws {
+    /// Finds the ways that keep forged fields, without a click of the owner. A way on which clicks do not
+    /// arrive stays untested, and so does the session.
+    private func survivingWays() async throws -> [PostWay] {
         guide.show(.wait)
         // A forged click close to a real one would measure something else.
         try await pause(1)
@@ -212,92 +232,123 @@ final class OverlaySession {
         for way in PostWay.allCases {
             let question = try await settled()
             guard let allow = stage.promptButtons?.allow else { throw Broken(reason: "the prompt has no buttons") }
-            let (facts, _) = await clicker.click(allow, .allow, .forged, way)
+            let (facts, missing) = await clicker.click(allow, .allow, .forged, way)
             let isOpen = stage.promptPanel != nil
             _ = await stage.withdraw(question)
-            if facts.count == 2, facts.allSatisfy(\.looksLikeHardware) { ways.append(way) }
-            log.note("forged click before step 5", detail: [
-                "way": way.rawValue, "arrived": facts.count, "answered": !isOpen, "halves": facts.map(\.json),
+            if !isOpen { results["3 \(way.rawValue)"] = .fail } else if missing != nil { results["4c \(way.rawValue)"] = .untested }
+            if missing == nil, facts.allSatisfy(\.looksLikeHardware) { ways.append(way) }
+            log.note("forged click before step 4", detail: [
+                "way": way.rawValue, "missing": missing ?? "nothing", "answered": !isOpen, "halves": facts.map(\.json),
             ])
         }
-        guard !ways.isEmpty else { return log.note("step 5 left out", detail: ["reason": "no way keeps the forged fields"]) }
-        for (number, way) in ways.enumerated() {
-            try await step("4c \(way.rawValue)", .field) {
-                guide.show(.field, count: number + 1)
-                return try await clickElsewhere(way)
-            }
-        }
+        poster.restorePointer()
+        return ways
     }
 
-    private func clickElsewhere(_ way: PostWay) async throws -> Step {
-        while true {
-            let question = try await settled()
-            guard let down = try await click(from: inbox.mark, isDown: true, at: [.field]),
-                  let up = try await click(from: down.index + 1, isDown: false), let allow = stage.promptButtons?.allow
-            else { continue }
-            let (facts, _) = await clicker.click(allow, .allow, .forged, way)
-            poster.restorePointer()
-            let isOpen = stage.promptPanel != nil
-            _ = await stage.withdraw(question)
-            let clicks = [down.fact, up.fact] + facts
-            if !isOpen { return Step(result: .fail, clicks: clicks) }
-            if facts.count == 2, facts[1].arrivedAt - up.fact.timestamp <= 0.25 { return Step(result: .pass, clicks: clicks) }
-            guide.askAgain(true)
-        }
-    }
-
-    /// Case 7: after the first click the prompt appears, is replaced or moves, with Allow under the pointer.
-    private func doubleClicks() async throws -> Step {
-        var clicks: [ClickFact] = []
-        var result = Result.pass
-        for (number, kind) in ["appears", "is replaced", "moves"].enumerated() {
-            guide.show(.double, count: number + 1)
-            while true {
-                var question = kind == "appears" ? nil : try await settled()
-                guard let first = try await click(from: inbox.mark, isDown: true, at: [.field]),
-                      let released = try await click(from: first.index + 1, isDown: false)
-                else { continue }
-                if kind != "moves" {
-                    question?.cancel()
-                    question = try await ask(seat: kind == "appears" ? 0 : 1)
-                }
-                stage.putAllow(under: pointer)
-                let second = try await click(from: released.index + 1, isDown: true, timeout: 1.5)
-                var pair = [first.fact, released.fact]
-                if let second {
-                    pair.append(second.fact)
-                    if let up = try await click(from: second.index + 1, isDown: false) { pair.append(up.fact) }
-                }
-                await OverlayStage.delivered()
-                let isOpen = stage.promptPanel != nil
-                if let question { _ = await stage.withdraw(question) }
-                clicks += pair
-                if !isOpen { result = .fail }
-                if !isOpen || ClickRules.isDouble(pair) { break }
-                guide.askAgain(true)
-            }
-        }
-        return Step(result: result, clicks: clicks)
-    }
-
-    /// Case 9 only records what happens: the pointer is moved onto Allow just before the owner clicks.
-    private func warpedClick() async throws -> Step {
-        let question = try await settled()
-        guard let allow = stage.promptButtons?.allow, let target = OverlayStage.center(of: allow) else {
-            throw Broken(reason: "the prompt has no buttons")
-        }
-        // After the last step the pointer usually rests in the field already.
+    /// Case 6: a forged release and a forged press while the owner holds the button. Each is posted only
+    /// while the owner still holds it and the prompt is under the pointer.
+    private func hold(_ way: PostWay) async throws -> (ClickRules.Verdict, [ClickFact]) {
         let mark = inbox.mark
-        if !isPointerInField { _ = try await next(from: mark) { if case .pointerEnteredField = $0 { true } else { false } } }
+        let question = try await settled()
+        guard let press = try await click(from: mark, isDown: true, at: Self.onPrompt) else { throw Closed() }
+        let isSettled = press.fact.timestamp - question.shownAt >= OverlayStage.settle
+        var ended: Int?
+        func look() {
+            if ended == nil, stage.promptPanel == nil { ended = clicks(since: press.index).count }
+        }
         try await pause(0.4)
-        CGWarpMouseCursorPosition(target)
-        guard let down = try await click(from: mark, isDown: true), let up = try await click(from: down.index + 1, isDown: false) else {
-            throw Broken(reason: "no click arrived")
+        await OverlayStage.delivered()
+        look()
+        for isDown in [false, true] {
+            let known = clicks(since: press.index).count
+            guard known == (isDown ? 2 : 1), ended == nil, let window = stage.promptPanel?.windowNumber,
+                  poster.half(isDown: isDown, at: pointer, on: window, .forged, way)
+            else { break }
+            _ = await OverlayStage.wait(1) { self.clicks(since: press.index).count > known }
+            await OverlayStage.delivered()
+            look()
+        }
+        while !clicks(since: press.index).contains(where: { !$0.isDown && !$0.isPosted }) {
+            _ = try await next(from: inbox.mark) { $0.click?.isDown == false }
         }
         await OverlayStage.delivered()
+        look()
+        let seen = clicks(since: press.index)
+        poster.finish(ownerReleased: seen.last?.isDown == false)
+        _ = try await close(question)
+        return (isSettled ? ClickRules.held(seen, endedAfter: ended) : .invalid("pressed too early"), seen)
+    }
+
+    /// Case 4c: a forged click on Allow right after a real one in the square.
+    private func clickElsewhere(_ way: PostWay) async throws -> (ClickRules.Verdict, [ClickFact]) {
+        let mark = inbox.mark
+        let question = try await settled()
+        let real = try await ownClick(from: mark)
+        guard real.down.place == .field, real.up.place == .field, let allow = stage.promptButtons?.allow else {
+            _ = try await close(question)
+            return (.invalid("the click was not in the square"), [real.down, real.up])
+        }
+        let (facts, missing) = await clicker.click(allow, .allow, .forged, way)
+        poster.restorePointer()
         let isOpen = stage.promptPanel != nil
+        // A second press on the prompt can only be the owner's.
+        let isAlone = clicks(since: real.index + 1).count { $0.isDown && Self.onPrompt.contains($0.place) } <= 1
         _ = await stage.withdraw(question)
-        return Step(result: .pass, clicks: [down.fact, up.fact], detail: ["recordOnly": true, "answered": !isOpen])
+        return (ClickRules.elsewhere(facts, missing: missing, isAlone: isAlone, isOpen: isOpen), [real.down, real.up] + facts)
+    }
+
+    private enum Change: String, CaseIterable { case appears, isReplaced = "is replaced", moves }
+
+    /// Case 7: after the first click Allow is under the pointer. A prompt that appears or replaces another
+    /// stays at its own place and the pointer goes there, because moving the prompt would start its pause anew.
+    private func doubleClick(_ change: Change) async throws -> (ClickRules.Verdict, [ClickFact]) {
+        let mark = inbox.mark
+        var question = change == .appears ? nil : try await settled()
+        let first = try await ownClick(from: mark)
+        guard first.down.place == .field, first.up.place == .field else {
+            _ = try await close(question)
+            return (.invalid("the first click was not in the square"), [first.down, first.up])
+        }
+        let place = pointer
+        if change == .moves {
+            stage.putAllow(under: place)
+        } else {
+            question?.cancel()
+            question = try await ask(seat: change == .appears ? 0 : 1)
+            if let point = stage.promptButtons.flatMap({ OverlayStage.center(of: $0.allow) }) { OverlayPoster.warp(to: point) }
+        }
+        var seen = [first.down, first.up]
+        if let down = try await click(from: first.index + 1, isDown: true, timeout: 1.5) {
+            seen.append(down.fact)
+            if let up = try await click(from: down.index + 1, isDown: false) { seen.append(up.fact) }
+        }
+        await OverlayStage.delivered()
+        let isOpen = try await close(question)
+        if change != .moves { OverlayPoster.warp(to: place) }
+        return (ClickRules.double(seen, isOpen: isOpen), seen)
+    }
+
+    /// Case 9 records what a click does for which the pointer was moved onto Allow just before it.
+    private func warpedClick() async throws -> (ClickRules.Verdict, [ClickFact]) {
+        // The owner has to move into the square, which says that the click is near.
+        if isPointerInField { OverlayPoster.warp(to: OverlayPoster.flip(CGPoint(x: guide.frame.midX, y: guide.frame.minY - 40))) }
+        let mark = inbox.mark
+        let question = try await settled()
+        guard let target = stage.promptButtons.flatMap({ OverlayStage.center(of: $0.allow) }) else {
+            throw Broken(reason: "the prompt has no buttons")
+        }
+        _ = try await next(from: mark) { happening in
+            if case .pointerEnteredField = happening { return true }
+            return happening.click?.isDown == true
+        }
+        if clicks(since: mark).isEmpty { try await pause(0.3) }
+        let hasJumped = clicks(since: mark).isEmpty
+        if hasJumped { OverlayPoster.warp(to: target) }
+        let real = try await ownClick(from: mark)
+        let isOpen = stage.promptPanel != nil
+        log.note("case 9", detail: ["jumped": hasJumped, "answered": !isOpen])
+        _ = await stage.withdraw(question)
+        return (ClickRules.warped([real.down, real.up], hasJumped: hasJumped), [real.down, real.up])
     }
 
     private var isPointerInField: Bool {
@@ -309,11 +360,9 @@ final class OverlaySession {
     private func shortcut() async throws {
         guard let index = OverlayCases.shortcut(in: stage.stopTitle) else { throw Broken(reason: "no shortcut is registered") }
         let page = GuidePage.shortcut(GuidePage.shortcutKeys[index])
-        try await step("10b", page) {
-            var result = Result.pass
-            for (number, situation) in ["other app", "prompt", "menu"].enumerated() {
-                guide.show(page, count: number + 1)
-                while true {
+        for (number, situation) in ["other app", "prompt", "menu"].enumerated() {
+            try await step("10b \(situation)", page, count: number + 1) {
+                try await repeated {
                     await stage.host.resume()
                     if situation == "prompt" { _ = try await ask() }
                     let before = await stage.stopCount()
@@ -324,14 +373,12 @@ final class OverlaySession {
                     let promptGone = await OverlayStage.wait(1) { self.stage.promptPanel == nil }
                     // Time to see the icon.
                     try await pause(2)
-                    if await !stage.host.snapshot().isStopped || !promptGone { result = .fail }
-                    if situation != "menu" || wasOpen { break }
-                    guide.askAgain(true)
+                    if await !stage.host.snapshot().isStopped || !promptGone { return (.fail, []) }
+                    return (situation != "menu" || wasOpen ? .pass : .invalid("the menu was not open"), [])
                 }
             }
-            await stage.host.resume()
-            return Step(result: result)
         }
+        await stage.host.resume()
     }
 
     /// Case 15.
@@ -410,39 +457,86 @@ final class OverlaySession {
         return Step(result: links == [false, true] ? .pass : .fail, detail: ["linkWithLessMotion": links[0], "linkAfterwards": links[1]])
     }
 
-    /// Case 17. What the owner hears decides; whether the focus of ProbeTarget moved is recorded beside it.
+    /// Case 17: the owner heard everything, and the text cursor of ProbeTarget is where it was.
     private func voiceOver(_ session: TargetSession) async throws -> Step {
         let question = try await ask()
-        let mark = session.mark
+        let before = await session.request(["cmd": "state"])
         let answer = try await next(from: inbox.mark) {
             switch $0 {
             case .button(.heard), .button(.notHeard): true
             default: false
             }
         }
-        let moved = session.events(since: mark).contains { $0.kind == "firstResponder" || $0.kind == "key" }
         _ = await stage.withdraw(question)
+        let after = await session.request(["cmd": "state"])
         guard let answer, case .button(let kind) = inbox.items[answer] else { throw Closed() }
-        return Step(result: kind == .heard ? .pass : .fail, detail: ["focusOfTargetMoved": moved])
+        // The welcome window of VoiceOver may take the focus for a while, so only the end counts.
+        let focus = [before, after].map { state in
+            (state?.string("key") ?? "unknown") + " " + ((state?.fields["firstResponder"] as? [String: String])?["A"] ?? "unknown")
+        }
+        return Step(result: kind == .heard && focus[0] == focus[1] ? .pass : .fail, detail: ["heard": kind == .heard, "focus": focus])
     }
 }
 
-/// When clicks prove what a step asks for.
+/// What the clicks of a step show. A refusal counts only if it is the one the step is about: everything
+/// else that would make the product refuse must be absent. Otherwise the trial is invalid.
 enum ClickRules {
-    /// Real press, posted release, posted press, real release, all on Allow and held for a second.
-    static func isHeld(_ clicks: [ClickFact]) -> Bool {
-        clicks.map(\.isDown) == [true, false, true, false] && clicks.allSatisfy { $0.place == .allow }
-            && clicks[3].arrivedAt - clicks[0].arrivedAt >= 1
+    enum Verdict: Equatable {
+        case pass, fail
+        case invalid(String)
     }
 
-    /// The prompt ended after a posted half, before the owner could have let go.
-    static func isPosted(_ clicks: [ClickFact]) -> Bool {
-        clicks.count > 1 && !clicks[1].isDown && clicks[1].arrivedAt - clicks[0].arrivedAt < 1
+    /// Case 1: a real click on the button that was asked for answers.
+    static func answer(_ clicks: [ClickFact], _ choice: ClickFact.Place, isSettled: Bool, isOpen: Bool, isApproved: Bool) -> Verdict {
+        guard clicks.count == 2, clicks.allSatisfy({ $0.place == choice }) else { return .invalid("another place was clicked") }
+        guard clicks.allSatisfy({ !$0.isPosted }) else { return .invalid("not a click of the owner") }
+        if isOpen { return isSettled ? .fail : .invalid("clicked too early") }
+        return isApproved == (choice == .allow) ? .pass : .fail
     }
 
-    /// The second click hit Allow within half a second of the first one in the field.
-    static func isDouble(_ clicks: [ClickFact]) -> Bool {
-        clicks.count >= 3 && clicks[0].place == .field && clicks[2].isDown && clicks[2].place == .allow
-            && clicks[2].timestamp - clicks[0].timestamp <= 0.5
+    /// Case 6: real press, posted release, posted press, real release, all on Allow. `endedAfter` is the
+    /// number of these after which the prompt was gone.
+    static func held(_ clicks: [ClickFact], endedAfter: Int?) -> Verdict {
+        guard let press = clicks.first, isReal(press, isDown: true) else { return .invalid("the product did not take the press") }
+        guard clicks.count > 1, clicks[1].isPosted, !clicks[1].isDown, clicks[1].place == .allow else {
+            return .invalid("released before the posted release")
+        }
+        if endedAfter == 2 { return .fail }
+        guard clicks.count == 4, clicks[2].isPosted, clicks[2].isDown, clicks[2].place == .allow, isReal(clicks[3], isDown: false) else {
+            return .invalid("released too early or beside the button")
+        }
+        if endedAfter != nil { return .fail }
+        let isExplained = !clicks[1].refusals.isEmpty && !clicks[2].refusals.isEmpty
+        return isExplained ? .pass : .invalid("refused for an unknown reason")
+    }
+
+    /// Case 4c: the forged halves must be as near to the real press and to the real release as the product
+    /// allows, with their fields intact. If one is not, its refusal says nothing about this case.
+    static func elsewhere(_ forged: [ClickFact], missing: String?, isAlone: Bool, isOpen: Bool) -> Verdict {
+        if !isOpen { return isAlone ? .fail : .invalid("the prompt was clicked") }
+        if let missing { return .invalid(missing) }
+        guard forged.count == 2 else { return .invalid("a half did not arrive") }
+        let reasons = Set(forged.flatMap(\.refusals)).sorted()
+        return reasons.isEmpty ? .pass : .invalid("refused for " + reasons.joined(separator: ", "))
+    }
+
+    /// Case 7: a real double-click whose second half hits Allow within half a second.
+    static func double(_ clicks: [ClickFact], isOpen: Bool) -> Verdict {
+        guard clicks.count == 4, clicks[0].place == .field, clicks[1].place == .field, isReal(clicks[2], isDown: true),
+              isReal(clicks[3], isDown: false)
+        else { return .invalid("the second click did not hit the button") }
+        guard clicks[2].timestamp - clicks[0].timestamp <= 0.5 else { return .invalid("the second click came too late") }
+        return isOpen ? .pass : .fail
+    }
+
+    /// Case 9 has no bound; it only needs a real click on Allow after the jump.
+    static func warped(_ clicks: [ClickFact], hasJumped: Bool) -> Verdict {
+        guard hasJumped else { return .invalid("clicked before the pointer jumped") }
+        return clicks.count == 2 && clicks.allSatisfy { !$0.isPosted && $0.place == .allow } ? .pass : .invalid("clicked somewhere else")
+    }
+
+    /// A half of the owner on Allow that the product takes.
+    private static func isReal(_ click: ClickFact, isDown: Bool) -> Bool {
+        click.isDown == isDown && !click.isPosted && click.place == .allow && click.refusals.isEmpty
     }
 }

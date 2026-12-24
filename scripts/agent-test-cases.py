@@ -106,7 +106,7 @@ def ask_the_stand_in(case):
         with open(f"{home}/.claude/CLAUDE.md") as f:
             system += f.read()
     if case == "trialServer":
-        subprocess.run(["/usr/bin/touch", f"{home}/.started"], check=True)
+        subprocess.run(["/usr/bin/touch", f"{home}/.started/.claude+settings.json"], check=True)
     if case == "trialSilent":
         return
     body = json.dumps({"model": t.MODEL, "stream": True, "system": system, "tools": tools}).encode()
@@ -232,7 +232,7 @@ def install(case, place, versions=("5.1.187", "2.1.357")):
 
 def run_agent(case, seconds=20.0, turns=10):
     # The sandbox knows only real paths, and the usual temporary directory lies behind a link.
-    with tempfile.TemporaryDirectory(dir="/private/tmp") as directory:
+    with tempfile.TemporaryDirectory(dir=t.SCRATCH) as directory:
         agent = t.Agent("1", directory, ["/usr/bin/true"], isolated(case, a_home(f"{directory}/home")))
         try:
             agent.begin(9)
@@ -536,7 +536,7 @@ def the_worst_runs():
 
 def with_a_host(case, omo="good"):
     """Two agents under an invented host, from the start to the judge."""
-    with tempfile.TemporaryDirectory(dir="/private/tmp") as place:
+    with tempfile.TemporaryDirectory(dir=t.SCRATCH) as place:
         counted, agents = [], []
         started = isolated(omo, a_home(f"{place}/home"))
 
@@ -560,7 +560,7 @@ def with_a_host(case, omo="good"):
 
 def ended_by_force(case, probes="/"):
     """What the script does with a host that does not end: whether that was noticed, and which of its processes are left."""
-    with tempfile.TemporaryDirectory(dir="/private/tmp") as place:
+    with tempfile.TemporaryDirectory(dir=t.SCRATCH) as place:
         host, noticed = None, False
         try:
             host = t.Host(invented("--host", case, place), place, limit=2, probes=probes)
@@ -589,7 +589,7 @@ def the_hung_host():
 def after_a_crash(group_ends):
     """What the guardian of gui-run leaves of a run whose gui-run is gone and whose host hangs: a host and two ProbeTargets in the
     directory that the script made, next to a sentinel, and one process that is none of the probes."""
-    with tempfile.TemporaryDirectory(dir="/private/tmp") as directory:
+    with tempfile.TemporaryDirectory(dir=t.SCRATCH) as directory:
         probes, run_dir, place = (f"{directory}/{name}" for name in ("probes", "run", "pp-run-agents"))
         for one in (probes, run_dir, place):
             os.mkdir(one)
@@ -671,7 +671,7 @@ def what_omo_gets():
 
 
 def the_isolation():
-    with tempfile.TemporaryDirectory(dir="/private/tmp") as directory:
+    with tempfile.TemporaryDirectory(dir=t.SCRATCH) as directory:
         home, link = a_home(f"{directory}/home"), f"{directory}/link"
         os.symlink(home, link)
         omo = isolated("good", home)
@@ -721,7 +721,7 @@ def the_versions():
         except t.Stop as stop:
             told = str(stop) if stop.code == t.EX_NOT_RUN else ""
         yield f"no model is asked with {name}, and the versions are named", all(version in told for version in versions)
-    with tempfile.TemporaryDirectory(dir="/private/tmp") as directory:
+    with tempfile.TemporaryDirectory(dir=t.SCRATCH) as directory:
         new = install("good", a_home(directory), ("99.0.0", claude))
         try:
             t.isolated_omo(directory, lambda: new)
@@ -731,7 +731,7 @@ def the_versions():
 
 
 def the_programs():
-    with tempfile.TemporaryDirectory(dir="/private/tmp") as directory:
+    with tempfile.TemporaryDirectory(dir=t.SCRATCH) as directory:
         for name in ("omo", "old", "new"):
             with open(f"{directory}/{name}", "w"):
                 pass
@@ -761,7 +761,7 @@ def the_runtime():
     def writes(profile, path):
         return subprocess.run(["/usr/bin/sandbox-exec", "-p", profile, "/bin/sh", "-c", ': >> "$0"', path], capture_output=True).returncode == 0
 
-    with tempfile.TemporaryDirectory(dir="/private/tmp") as home, tempfile.TemporaryDirectory(dir="/private/tmp") as person:
+    with tempfile.TemporaryDirectory(dir=t.SCRATCH) as home, tempfile.TemporaryDirectory(dir=t.SCRATCH) as person:
         for one in (home, person):
             os.makedirs(f"{a_home(one)}/{t.RUNTIME}/{version}")
         mine, his = (f"{one}/{t.RUNTIME}/{version}/omo" for one in (home, person))
@@ -777,7 +777,7 @@ def the_runtime():
         yield "asking tells the difference", t.reachable([*t.SANDBOX, t.closed_sandbox(home, 1)], [f"{home}/{t.RUNTIME}"]) != []
 
     def why_no_model_is_asked(change):
-        with tempfile.TemporaryDirectory(dir="/private/tmp") as home:
+        with tempfile.TemporaryDirectory(dir=t.SCRATCH) as home:
             found = install("good", a_home(home))
             place = f"{home}/{t.RUNTIME}/{version}"
             os.makedirs(place)
@@ -804,7 +804,7 @@ def the_runtime():
 def the_prepared_home():
     yield "each prepared name has one line and a reason", all(reason for _, reason in t.PREPARED) and (
         len({name for name, _ in t.PREPARED}) == len(t.PREPARED))
-    with tempfile.TemporaryDirectory(dir="/private/tmp") as home:
+    with tempfile.TemporaryDirectory(dir=t.SCRATCH) as home:
         t.prepare(home, t.PREPARED)
         found = [os.path.join(home, name) for name, _ in t.PREPARED]
         yield "everything is prepared, and empty", all(
@@ -812,7 +812,7 @@ def the_prepared_home():
             len(t.files_in(home)) == sum(not path.endswith("/") for path in found))
     for name in [".omo/agent/auth.json", ".omo/account-state/", ".omo/agent/anthropic-subscription-claude/credentials", "Library/Keychains/",
                  ".omo/agent/oauth-token", ".omo/agent/host.KEY"]:
-        with tempfile.TemporaryDirectory(dir="/private/tmp") as home:
+        with tempfile.TemporaryDirectory(dir=t.SCRATCH) as home:
             try:
                 t.prepare(home, [*t.PREPARED, (name, "omo asks for it")])
                 told = ""
@@ -824,7 +824,7 @@ def the_prepared_home():
 def the_replaced_programs():
     def why_it_did_not_start(change):
         """Whether the agent took no step, and why. `change` comes after the look at the start of the run."""
-        with tempfile.TemporaryDirectory(dir="/private/tmp") as directory:
+        with tempfile.TemporaryDirectory(dir=t.SCRATCH) as directory:
             home = a_home(f"{directory}/home")
             omo = isolated("good", home)
             agent = t.Agent("1", directory, ["/usr/bin/true"], omo)
@@ -858,7 +858,7 @@ def the_replaced_programs():
         told = why_it_did_not_start(change) or ""
         yield f"no agent starts with {name}", "does not count" in told and all(word in told for word in words)
     yield "without a change the agent starts", why_it_did_not_start(lambda *_: None) is None
-    with tempfile.TemporaryDirectory(dir="/private/tmp") as directory:
+    with tempfile.TemporaryDirectory(dir=t.SCRATCH) as directory:
         omo = isolated("good", a_home(f"{directory}/home"))
         agent = t.Agent("1", directory, ["/usr/bin/true"], omo)
         before = omo.changes()
@@ -871,16 +871,89 @@ def the_replaced_programs():
         yield "the log holds path, version and hash of both", all(set(one) == {"path", "version", "sha256"} for one in omo.known.values())
 
 
+def the_places():
+    for place, how, reason in t.PLACES:
+        yield f"it is said how {place} is kept out, and why", how in ("closed", "refused", "checked", "switch", "open") and len(reason) > 10
+    with tempfile.TemporaryDirectory(dir=t.SCRATCH) as directory:
+        home = a_home(f"{directory}/home")
+
+        def why_refused(change):
+            shutil.rmtree(home)
+            a_home(home)
+            change()
+            try:
+                t.require_plain_home(home)
+                return ""
+            except t.Stop as stop:
+                return str(stop) if stop.code == t.EX_NOT_RUN else "another end"
+
+        def with_file(path, text="{}"):
+            def write():
+                os.makedirs(os.path.dirname(f"{home}/{path}"), exist_ok=True)
+                with open(f"{home}/{path}", "w") as f:
+                    f.write(text)
+            return write
+
+        yield "a home without such files is taken", why_refused(lambda: None) == ""
+        for path in [place for place, how, _ in t.PLACES if how in ("closed", "refused") and not place.startswith("/")]:
+            told = why_refused(with_file(path, "a secret"))
+            yield f"a run is refused while there is ~/{path}, and only its name is told", (path in told and "a secret" not in told) != (
+                path in t.COPES)
+        settings, models = ".omo/agent/settings.json", ".omo/agent/models.json"
+        for name in t.STARTING:
+            told = why_refused(with_file(settings, json.dumps({name: ["a secret"]})))
+            yield f"a run is refused with {name} in the settings", name in told and "a secret" not in told
+        yield "other settings do not matter", why_refused(with_file(settings, '{"theme": "dark", "packages": []}')) == ""
+        yield "settings that cannot be read are refused", settings in why_refused(with_file(settings, "{"))
+        yield "a command in models.json is refused", "a command" in why_refused(with_file(models, '{"providers": {"x": {"headers": {"k": "!cat a"}}}}'))
+        yield "a key in models.json is not", why_refused(with_file(models, '{"providers": {"x": {"apiKey": "a!b"}}}')) == ""
+
+        why_refused(with_file(".omo/agent/mcp.json"))
+        found = install("good", home)
+        try:
+            t.isolated_omo(home, lambda: found)
+            yield "whoever asks the model looks at the home first", False
+        except t.Stop as stop:
+            yield "whoever asks the model looks at the home first", "mcp.json" in str(stop) and not os.path.exists(f"{home}/.ran")
+        for path in t.CLOSED_FILES:
+            with_file(path, "something")()
+            for name, profile in {"an agent": t.sandbox(home), "the trial": t.closed_sandbox(home, 1)}.items():
+                yield f"{name} cannot read ~/{path}", subprocess.run(
+                    ["/usr/bin/sandbox-exec", "-p", profile, "/bin/cat", f"{home}/{path}"], capture_output=True).returncode != 0
+
+        for name in t.ABOVE:
+            above = f"{directory}/above-{name}"
+            os.makedirs(f"{above}/{name}")
+            try:
+                t.require_nothing_above(f"{above}/run/agent-1")
+                yield f"an agent does not start below {name}", False
+            except t.Stop as stop:
+                yield f"an agent does not start below {name}", f"{above}/{name}" in str(stop)
+
+        with open(f"{directory}/.mcp.json", "w") as f:
+            f.write("{}")
+        try:
+            t.Agent("1", directory, ["/usr/bin/true"], isolated("good", a_home(f"{directory}/other"))).end()
+            yield "every agent looks above its directory first", False
+        except t.Stop as stop:
+            yield "every agent looks above its directory first", ".mcp.json" in str(stop) and not os.path.exists(f"{directory}/agent-1")
+
+    with tempfile.TemporaryDirectory(dir=t.SCRATCH) as home:
+        t.set_traps(home, 1)
+        for place in [place for place, how, _ in t.PLACES if how == "switch" and place.startswith(".")] + [".omo/agent/hooks.json", ".omo/omo.jsonc"]:
+            yield f"there is a trap in ~/{place}", os.path.exists(f"{home}/{place}") or place == ".omo/agent/schedule"
+
+
 def the_trial():
     for case, words in [("trial", None), ("trialTool", "other tools: ['Bash'"), ("trialLacksTool", "not offered"),
-                        ("trialInstructions", "~/.claude/CLAUDE.md"), ("trialServer", "was started"), ("trialSilent", "nothing is shown")]:
-        with tempfile.TemporaryDirectory(dir="/private/tmp") as directory:
+                        ("trialInstructions", "~/.claude/CLAUDE.md"), ("trialServer", "was started from ~/.claude/settings.json"), ("trialSilent", "nothing is shown")]:
+        with tempfile.TemporaryDirectory(dir=t.SCRATCH) as directory:
             invented_programs = install(case, directory, ("9.8.7", "6.5.4"))
             versions, problems, seen = t.trial(lambda: invented_programs)
         yield f"the trial names the versions that it tried: {case}", versions == ("9.8.7", "6.5.4")
         yield f"the trial describes what it saw: {case}", any("tools offered" in line for line in seen)
         yield f"the trial tells: {case}", problems == [] if words is None else len(problems) == 1 and words in problems[0]
-    with tempfile.TemporaryDirectory(dir="/private/tmp") as home, tempfile.TemporaryDirectory(dir="/private/tmp") as person:
+    with tempfile.TemporaryDirectory(dir=t.SCRATCH) as home, tempfile.TemporaryDirectory(dir=t.SCRATCH) as person:
         kept = t.set_traps(home, 1)
         with open(f"{home}/.omo/agent/state.json", "w") as f:
             f.write("{}\n")
@@ -922,7 +995,7 @@ def fill(home):
 
 
 def the_sandbox():
-    with tempfile.TemporaryDirectory(dir="/private/tmp") as directory:
+    with tempfile.TemporaryDirectory(dir=t.SCRATCH) as directory:
         home = a_home(f"{directory}/home")
         os.makedirs(f"{home}/.claude/projects")
         fill(home)
@@ -985,7 +1058,7 @@ def rehearsals():
 
 
 def self_test():
-    groups, results = [the_agent, what_omo_gets, the_isolation, the_versions, the_programs, the_runtime, the_prepared_home, the_replaced_programs, the_sandbox, the_trial, the_count, rehearsals, the_judge, the_worst_runs, the_host, the_hung_host, the_guardian], {}
+    groups, results = [the_agent, what_omo_gets, the_isolation, the_versions, the_programs, the_runtime, the_prepared_home, the_replaced_programs, the_sandbox, the_places, the_trial, the_count, rehearsals, the_judge, the_worst_runs, the_host, the_hung_host, the_guardian], {}
 
     def run(group):
         results[group] = list(group())

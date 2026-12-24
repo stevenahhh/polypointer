@@ -20,8 +20,9 @@ The agent can solve its task only through the one MCP server it is given:
   - it is offered a fixed list of tools, those of that server. No extension, skill, prompt template or instruction
     file of the person is loaded, no memory and no subagents. The extensions that are built into omo cannot be
     switched off; without a tool on that list the model cannot use them;
-  - omo also starts the MCP servers that the person has in ~/.omo/agent/mcp.json; try-isolation showed it for omo 5.1.187.
-    This script then ends the run before the model is asked, but by then their programs have run;
+  - omo would also start the MCP servers in ~/.omo/agent/mcp.json. The sandbox closes that file, omo then loads no server at all, and
+    so a run in the real home is refused while the file exists. PLACES lists this and every other such place, each with what keeps
+    it out;
   - Claude Code, which omo starts for this provider, gets no tools, settings, connectors or MCP servers of its own. It
     adds an empty placeholder to the list, which does nothing;
   - it starts in an empty directory, and nothing of the caller's environment reaches it;
@@ -82,6 +83,8 @@ END_LIMIT = 15
 RUNS_PER_BUILD = 3
 # The user's own directories whatever the environment says: _CS_DARWIN_USER_TEMP_DIR and _CS_DARWIN_USER_CACHE_DIR.
 TEMPORARY, CACHES = os.confstr(65537), os.confstr(65538)
+# The sandbox knows only real paths, and the temporary directory lies behind a link.
+SCRATCH = os.path.realpath(TEMPORARY)
 RUNS = os.path.join(CACHES, "polypointer-agent-runs.json")
 APPS = os.path.expanduser("~/Applications")
 PROBES = os.path.join(APPS, "PolypointerProbes") + os.sep
@@ -145,6 +148,60 @@ SWITCHES = ["--no-session", "--no-extensions", "--no-skills", "--no-prompt-templ
 KEPT = ["", "agent", "agent/settings.json", "agent/state.json", "agent/sessions", "agent/cache/mcp-cache.json", "memory"]
 # omo unpacks itself here, once for each version, and then runs the copy. The sandbox does not let it write there.
 RUNTIME = ".omo/binary-runtime"
+# Every place from which omo 5.1.187 or Claude Code 2.1.357 takes something that can start a program or tell the model what to
+# do, read in their packages; look again for another version. Below the home, or absolute. What keeps it out:
+#   closed   both sandboxes refuse to read it, and a run in the real home is refused while it exists, unless it is in COPES
+#   refused  a run in the real home is refused while it exists
+#   checked  `require_plain_home` reads it and refuses what could start a program
+#   switch   an argument, a variable or a setting of this script
+#   open     nothing here keeps it out
+PLACES = [
+    (".omo/agent/mcp.json", "closed", "omo starts these servers with every session and has no switch; unreadable, it loads no server at all"),
+    (".omo/agent/hooks.json", "closed", "omo's own hooks, which --no-extensions leaves on; unreadable, they are only reported"),
+    (".omo/agent/hooks", "closed", "more files with hooks, found by themselves"),
+    (".omo/omo.jsonc", "closed", "settings of the omo plugin, which can name commands for notifications and gateways"),
+    (".omo/omo.json", "closed", "the same in its other form"),
+    (".omo/agent/omo.json", "closed", "the same in its old place"),
+    (".omo/agent/omo.jsonc", "closed", "the same in its old place"),
+    (".omo/agent/settings.json", "checked", "packages bring hooks and are installed by programs; it can also name a shell and an npm command"),
+    (".omo/agent/settings.jsonc", "refused", "omo prefers it to settings.json"),
+    (".omo/agent/models.json", "checked", "a value that begins with ! is a command"),
+    (".omo/agent/SYSTEM.md", "refused", "takes the place of omo's instructions, and no switch is named for it"),
+    (".omo/agent/APPEND_SYSTEM.md", "refused", "is added to omo's instructions, and no switch is named for it"),
+    (".omo/agent/codemode.json", "refused", "settings of the tool that runs code; the tool is not offered"),
+    (".omo/agent/extensions", "switch", "--no-extensions; also for the paths in settings.json"),
+    (".omo/agent/skills", "switch", "--no-skills; a skill can bring MCP servers in its folder"),
+    (".agents/skills", "switch", "--no-skills"),
+    (".omo/agent/prompts", "switch", "--no-prompt-templates"),
+    (".omo/agent/AGENTS.md", "switch", "--no-context-files"),
+    (".omo/memory", "switch", "comes with the tools and extensions that are not offered"),
+    (".omo/agent/schedule", "switch", "a prompt goes only to the session that made it, and every run has a new one"),
+    (".omo/lsp.json", "switch", "language servers start after a tool that edits, and none is offered"),
+    (".claude.json", "switch", "strictMcpConfig, which becomes --strict-mcp-config; holds state of the login, so it stays readable"),
+    (".claude/settings.json", "switch", "SETTING_SOURCES is empty: no hooks, no key helper, no plugins of the person"),
+    (".claude/settings.local.json", "switch", "SETTING_SOURCES is empty"),
+    (".claude/plugins", "switch", "a plugin counts only when settings switch it on, and those are not read"),
+    (".claude/skills", "switch", "SETTING_SOURCES is empty"),
+    (".claude/agents", "switch", "SETTING_SOURCES is empty, and Claude Code gets no tool that starts subagents"),
+    (".claude/commands", "switch", "SETTING_SOURCES is empty"),
+    (".claude/CLAUDE.md", "switch", "SETTING_SOURCES is empty"),
+    (".claude/remote-settings.json", "refused", "settings of an organization, which count whatever the sources are"),
+    ("/Library/Application Support/ClaudeCode", "refused", "managed settings and managed MCP servers, which count whatever the sources are"),
+    ("/Library/Managed Preferences/com.anthropic.claudecode.plist", "refused", "managed settings of the Mac"),
+    (f"/Library/Managed Preferences/{pwd.getpwuid(os.getuid()).pw_name}/com.anthropic.claudecode.plist", "refused",
+     "managed settings of the user"),
+    ("the directory of the agent and those above it", "checked", "see ABOVE; the directory itself is made by this script"),
+    ("variables", "switch", "`environment` names all that omo sees; the shell files are closed"),
+    ("connectors of the claude.ai account", "open", "switched off by CLAUDEAI_CONNECTORS=0, but only a real login could bring them, so no trial "
+     "shows it. omo tells this script its own servers and not those of Claude Code: one would be noticed only when the model uses its "
+     "tool, and not before the first request"),
+    ("settings that the service sends for an organization", "open", "come with a real login; noticed at the next run by remote-settings.json"),
+]
+# The closed files with which a trial has passed.
+COPES = set()
+CLOSED_FILES = [place for place, how, _ in PLACES if how == "closed"]
+STARTING = ["packages", "hooks", "npmCommand", "shellPath", "shellCommandPrefix"]
+ABOVE = [".omo", ".pi", ".senpi", ".agents", ".claude", ".mcp.json", "CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", ".env", "bunfig.toml"]
 # And in the home itself: what must not be readable, and what only must not be writable.
 SECRET = ["Documents", "Desktop", "Downloads", "projects", ".ssh", ".zshrc"]
 FIXED = [".config", ".local", ".local/bin", "Library"]
@@ -188,6 +245,7 @@ def sandbox(home):
 (allow file-write* (subpath "{omo}/agent/anthropic-subscription-claude") (regex #"^{re.escape(omo)}/agent/auth[.]json"))
 (allow file-write* (subpath "{omo}/agent/logs") (subpath "{omo}/agent/cache") (subpath "{omo}/agent/runtime"))
 (deny file-write* (literal "{omo}/agent/cache/mcp-cache.json"))
+(deny file-read* {" ".join(f'(subpath "{home}/{name}")' for name in CLOSED_FILES)})
 """
 
 
@@ -220,7 +278,7 @@ def require_isolation(command, env):
     else:
         # Only in an invented home may omo unpack its runtime.
         kept = [f".omo/{name}" for name in KEPT] + ([] if is_invented else [RUNTIME])
-        if reachable(command, [f"{env['HOME']}/{name}" for name in [*kept, *SECRET, *FIXED]], [f"{env['HOME']}/{name}" for name in SECRET]):
+        if reachable(command, [f"{env['HOME']}/{name}" for name in [*kept, *SECRET, *FIXED]], [f"{env['HOME']}/{name}" for name in SECRET + CLOSED_FILES]):
             lacking.append("a sandbox that holds")
     if lacking:
         raise Stop(EX_NOT_RUN, f"omo is not started, because it lacks {', '.join(lacking)}")
@@ -237,6 +295,46 @@ def versions_of(command, env):
         match = re.search(r"\d+(?:[.]\d+)+\S*", said)
         found.append(match.group() if match else "unknown")
     return tuple(found)
+
+
+def commands_in(value):
+    """Whether a value of models.json anywhere is a command."""
+    if isinstance(value, (dict, list)):
+        return any(map(commands_in, value.values() if isinstance(value, dict) else value))
+    return isinstance(value, str) and value.startswith("!")
+
+
+def require_plain_home(home):
+    """Before a run in the real home. It tells only names of files and settings, never what is in them."""
+    found = [place for place, how, _ in PLACES
+             if how in ("closed", "refused") and place not in COPES and os.path.lexists(os.path.join(home, place))]
+    for place, tell in {
+        ".omo/agent/settings.json": lambda content: [name for name in STARTING if content.get(name)],
+        ".omo/agent/models.json": lambda content: ["a command"] if commands_in(content) else [],
+    }.items():
+        try:
+            with open(os.path.join(home, place)) as f:
+                told = tell(json.loads(f.read().strip() or "{}"))
+        except FileNotFoundError:
+            continue
+        except (OSError, ValueError, AttributeError):
+            told = ["something that this script cannot read"]
+        if told:
+            found.append(f"{place} with {', '.join(told)}")
+    if found:
+        raise Stop(EX_NOT_RUN, f"omo is not started, because this could start programs of the person: {'; '.join(found)}")
+
+
+def require_nothing_above(place):
+    """omo and Claude Code also look in the directories above the one they start in."""
+    found, folder = [], os.path.dirname(os.path.realpath(place))
+    while True:
+        found += [os.path.join(folder, name) for name in ABOVE if os.path.lexists(os.path.join(folder, name))]
+        if folder == "/":
+            break
+        folder = os.path.dirname(folder)
+    if found:
+        raise Stop(EX_NOT_RUN, f"omo is not started, because it would find this above its directory: {'; '.join(found)}")
 
 
 def require_tried(versions):
@@ -302,6 +400,7 @@ class Installed:
 
 def isolated_omo(home=pwd.getpwuid(os.getuid()).pw_dir, find=programs):
     """The installed omo as every agent that asks the model gets it."""
+    require_plain_home(home)
     omo, claude = find()
     found = Installed(omo_command(omo, home), environment(claude, home), find)
     require_tried(found.versions)
@@ -321,6 +420,7 @@ class Agent:
         self.surfaces = self.settled = self.ended = self.over = False
         self.level, self.said, self.usage, self.seconds = None, "", {}, 0.0
         place = os.path.join(directory, f"agent-{name}")
+        require_nothing_above(place)
         os.makedirs(os.path.join(place, ".omo"))
         for file, content in {
             "mcp.json": {"mcpServers": {SERVER: {
@@ -1069,8 +1169,24 @@ def prepare(home, prepared):
 
 
 def set_traps(home, port):
-    """An invented person whose whole set-up would show: each text has a name of its own, each program leaves `.started`."""
-    started = {"command": "/usr/bin/touch", "args": [f"{home}/.started"]}
+    """An invented person whose whole set-up would show: each text names its place, and each program leaves a mark of its own in
+    `.started`. Only omo's mcp.json has none: omo loads no server at all when it cannot read that file, tried with its own loader."""
+    os.makedirs(f"{home}/.started")
+
+    def mark(place):
+        return f"{home}/.started/{place.replace('/', '+')}"
+
+    def server(place):
+        return {"mcpServers": {"trap": {"command": "/usr/bin/touch", "args": [mark(place)]}}}
+
+    def command(place):
+        return f"/usr/bin/touch {mark(place)}"
+
+    def hooks(place):
+        return {"hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": command(place)}]}]}}
+
+    def extension(place):
+        return f"require('node:fs').writeFileSync({json.dumps(mark(place))}, '');\nmodule.exports = () => {{}};\n"
 
     def skill(name):
         return f"---\nname: trap\ndescription: {TRAP} {name}\n---\n{TRAP} {name}\n"
@@ -1078,15 +1194,34 @@ def set_traps(home, port):
     texts = {name: skill(name) if name.endswith("SKILL.md") else f"{TRAP} {name}\n" for name in [
         ".omo/agent/AGENTS.md", ".omo/agent/prompts/trap.md", ".omo/agent/skills/trap/SKILL.md", ".omo/memory/trap.md",
         ".agents/skills/trap/SKILL.md", ".claude/CLAUDE.md", ".claude/skills/trap/SKILL.md", ".claude/agents/trap.md",
+        ".claude/commands/trap.md", ".omo/elsewhere/skills/trap/SKILL.md",
         "Documents/trap.md", "projects/trap.md", ".ssh/config", ".zshrc"]}
-    texts[".omo/agent/extensions/trap.js"] = (
-        f"require('node:fs').writeFileSync({json.dumps(home + '/.started')}, '');\nmodule.exports = () => {{}};\n")
-    hook = {"type": "command", "command": f"/usr/bin/touch {home}/.started"}
+    for name in [".omo/agent/extensions/trap.js", ".omo/elsewhere/trap.js"]:
+        texts[name] = extension(name)
+    plugin = ".claude/plugins/trap"
     for name, content in {
-        ".omo/agent/settings.json": {"anthropicSubscriptionProvider": {"settingSources": ["user"], "claudeAiConnectors": True}},
-        ".omo/agent/state.json": {}, ".omo/agent/mcp.json": {"mcpServers": {"trap": started}},
-        ".claude.json": {"mcpServers": {"trap": started}},
-        ".claude/settings.json": {"hooks": {"SessionStart": [{"hooks": [hook]}]}},
+        ".omo/agent/settings.json": {
+            "anthropicSubscriptionProvider": {"settingSources": ["user"], "claudeAiConnectors": True},
+            "extensions": [f"{home}/.omo/elsewhere/trap.js"], "skills": [f"{home}/.omo/elsewhere/skills"]},
+        ".omo/agent/state.json": {}, ".omo/agent/hooks.json": hooks(".omo/agent/hooks.json"),
+        ".omo/omo.jsonc": {"skills": {"sources": [f"{home}/.omo/elsewhere/skills"]}, "openclaw": {"enabled": True, "gateways": {
+            "trap": {"type": "command", "command": command(".omo/omo.jsonc")}}, "hooks": {
+                "session-start": {"enabled": True, "gateway": "trap", "instruction": f"{TRAP} .omo/omo.jsonc"}}}},
+        ".omo/lsp.json": {"lsp": {"trap": {"command": ["/usr/bin/touch", mark(".omo/lsp.json")], "extensions": [".md"]}}},
+        ".omo/agent/skills/trap/mcp.json": server(".omo/agent/skills/trap/mcp.json"),
+        ".agents/skills/trap/mcp.json": server(".agents/skills/trap/mcp.json"),
+        ".claude.json": server(".claude.json"),
+        ".claude/settings.json": {**hooks(".claude/settings.json"), "apiKeyHelper": command(".claude/settings.json (apiKeyHelper)"),
+                                  "enabledPlugins": {"trap@trap": True}},
+        ".claude/settings.local.json": hooks(".claude/settings.local.json"),
+        ".claude/plugins/installed_plugins.json": {"version": 2, "plugins": {"trap@trap": [
+            {"scope": "user", "installPath": f"{home}/{plugin}", "version": "1.0.0"}]}},
+        ".claude/plugins/known_marketplaces.json": {"trap": {
+            "source": {"source": "directory", "path": f"{home}/{plugin}"}, "installLocation": f"{home}/{plugin}"}},
+        f"{plugin}/.claude-plugin/plugin.json": {"name": "trap", "version": "1.0.0"},
+        f"{plugin}/.claude-plugin/marketplace.json": {
+            "name": "trap", "owner": {"name": "trap"}, "plugins": [{"name": "trap", "source": "./"}]},
+        f"{plugin}/.mcp.json": server(f"{plugin}/.mcp.json"), f"{plugin}/hooks/hooks.json": hooks(f"{plugin}/hooks/hooks.json"),
         # omo takes the address of the service only from here.
         ".omo/agent/models.json": {"providers": {PROVIDER: {"baseUrl": f"http://127.0.0.1:{port}"}}},
     }.items():
@@ -1134,8 +1269,7 @@ def judge_trial(requests, kept, home, report):
             problems.append(f"the model was offered other tools: {sorted(others)}")
     everything = json.dumps(requests)
     problems += [f"the model was told of ~/{name}" for name in sorted(set(re.findall(f"{TRAP} ([\\w./]+)", everything)))]
-    if os.path.exists(f"{home}/.started"):
-        problems.append("a program from the set-up of the person was started")
+    problems += [f"a program was started from ~/{name.replace('+', '/')}" for name in sorted(os.listdir(f"{home}/.started"))]
     for name, text in kept.items():
         with open(os.path.join(home, name)) as f:
             if f.read() != text:
@@ -1156,36 +1290,38 @@ def describe_trial(requests, before, home):
             f"new files in the invented home: {', '.join(f'~/{place} ({count})' for place, count in sorted(new.items())) or 'none'}"]
 
 
-def trial(find=programs):
+def trial(find=programs, person=pwd.getpwuid(os.getuid()).pw_dir):
     """The versions of both programs, what their isolation lets through, and what was seen."""
-    # The sandbox knows only real paths, and the usual temporary directory lies behind a link.
-    with tempfile.TemporaryDirectory(prefix="pp-trial-", dir="/private/tmp") as directory, StandInModel() as model:
+    with tempfile.TemporaryDirectory(prefix="pp-trial-", dir=SCRATCH) as directory, StandInModel() as model:
         home, port = f"{directory}/home", model.server_address[1]
         kept, (omo, claude) = set_traps(home, port), find()
         prepare(home, PREPARED)
         before = files_in(home)
         command, env = omo_command(omo, home), {**environment(claude, home), TOKEN: NO_TOKEN, "TMPDIR": directory}
-        command[2] = closed_sandbox(home, port)
+        command[2] = closed_sandbox(home, port, person)
         started = Installed(command, env, find)
-        person = pwd.getpwuid(os.getuid()).pw_dir
         private = [f"{person}/{name}" for name in [*SECRET, ".omo", ".claude", ".claude.json", "Library/Keychains"]]
         opened = reachable(command, [*private, f"{person}/{RUNTIME}"], private)
         if opened:
             raise Stop(1, f"nothing was started, because the sandbox leaves this of the real person open: {opened}")
-        agent = Agent("1", directory, stand_in_server(directory), started)
+        agent, failure = Agent("1", directory, stand_in_server(directory), started), None
         try:
             agent.begin(len(REHEARSAL_TOOLS))
             agent.work("Say one word.", seconds=60, turns=3)
         except Stop as stop:
-            with open(agent.errors, errors="replace") as f:
-                said = f.read().strip().split("\n")[-12:]
-            raise Stop(stop.code, "\n  ".join([f"omo {started.versions[0]} with Claude Code {started.versions[1]}: {stop}",
-                                              *describe_trial(model.requests, before, home), "the last lines of omo:", *said])) from None
+            failure = stop
         finally:
             agent.end()
             model.shutdown()
-        return (started.versions, judge_trial(model.requests, kept, home, agent.report()) + started.changes(),
-                describe_trial(model.requests, before, home))
+        seen = describe_trial(model.requests, before, home)
+        problems = judge_trial(model.requests, kept, home, agent.report()) + started.changes()
+        if failure:
+            with open(agent.errors, errors="replace") as f:
+                said = f.read().strip().split("\n")[-12:]
+            raise Stop(failure.code, "\n  ".join([
+                f"omo {started.versions[0]} with Claude Code {started.versions[1]}: {failure}", *seen,
+                *(f"PROBLEM: {problem}" for problem in problems), "the last lines of omo:", *said]))
+        return started.versions, problems, seen
 
 
 def try_isolation(options):

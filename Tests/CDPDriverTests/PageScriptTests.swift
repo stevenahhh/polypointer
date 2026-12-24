@@ -67,7 +67,7 @@ struct PageScriptTests {
             """)
         let seen = try await page.observe().map { [$0["role"]?.string, $0["label"]?.string, $0["value"]?.string] }
         let expected: [[String?]] = [
-            ["text", "Plain text", nil], ["button", "Close", nil], ["textfield", "Name", "Kim"], ["link", "Link", nil],
+            ["text", "Plain text", nil], ["button", "Close", nil], ["textfield", "Name", nil], ["link", "Link", nil],
             ["combobox", "Size", "M"], ["checkbox", "Agree", "1"], ["button", "Shadow", nil],
         ]
         for item in expected { #expect(seen.contains(item), "\(item)") }
@@ -131,7 +131,7 @@ struct PageScriptTests {
             #expect(try await page.judge(guess, within: secret) == "secure")
             #expect(try await page.judge(guess, present: false, within: secret) == "secure")
         }
-        #expect(try await page.judge("Secret", within: secret) == "secure")
+        #expect(try await page.judge("Secret", within: secret) == "holds")
         #expect(try await page.judge("Secret") == "holds")
     }
 
@@ -160,49 +160,69 @@ struct PageScriptTests {
         // One that nothing tells of is found with the first event from inside it.
         try await page.page(add + "late.attachShadow({mode: 'open'}).innerHTML = '<button>b</button>'; late.shadowRoot.firstChild.dispatchEvent(new Event('pointerdown', {bubbles: true, composed: true})); add(late.shadowRoot, 'three')")
         let fields = try await page.observe().filter { $0["role"] == "textfield" }
-        #expect(fields.count == 4 && fields.allSatisfy { $0["secure"] == true && $0["value"] == .null })
+        #expect(fields.count == 4 && fields.allSatisfy { $0["filled"] == true && $0["value"] == .null })
         #expect(try await page.judge("hunter2") == "fails")
     }
 
-    @Test func aFieldNamedAfterAPasswordIsNeverRead() async throws {
-        let named = [
-            "name=user_password", "name=userPwd", "name=pw", "name=pass", "type=search placeholder='비밀번호'", "type=tel aria-label='비밀번호'",
-            "aria-label='Wi-Fi password'", "placeholder='비밀번호 (힌트: 8자 이상)'", "placeholder='Password (hint: 8 characters)'",
-            "name=mail_password_reset_new", "placeholder='(비밀번호)'", "name=user_pass", "placeholder='암호화폐 비밀번호'",
-            "placeholder='Password for user'", "placeholder='Password for your e-mail'", "placeholder='비밀번호 - 메일'", "name=pwd_mail",
-            "name=passwordForUser", "placeholder='Enter your pass'", "name=userpw", "name=mypass", "placeholder='패스워드'", "placeholder='비번'",
-            "placeholder='비밀 번호'", "placeholder='인증번호 6자리'", "name=otp", "aria-label=PIN", "autocomplete=one-time-code",
-        ]
-        let honest = [
-            "placeholder='암호화폐 검색'", "id=passwordless-email", "name=password_hint", "placeholder='비밀번호 찾기용 이메일'",
-            "type=email name=reset_password", "name=pass_count", "placeholder='Boarding pass'", "name=boardingPass",
-            "name=forgot_password_username", "placeholder='이메일 (비밀번호 찾기용)'",
-            "placeholder='비밀번호 재설정 이메일'", "name=pin_code", "name=shipping", "name=compass", "name=bypass", "placeholder='암호화 방식'",
-        ]
-        for (fields, isRead) in [(named, false), (honest, true)] {
-            for field in fields {
-                let page = try await ScriptPage("<input \(field) value=hunter2>")
-                let seen = try #require(try await page.observe().first)
-                #expect((seen["value"] == "hunter2") == isRead && seen["secure"] == .bool(!isRead), "\(field)")
-            }
-        }
-        #expect(try await ScriptPage("<textarea aria-label=암호>hunter2</textarea>").observe().first?["value"] == .null)
+    /// Outside, a field has a value or none. States and editable areas are told, since they are part of the page.
+    @Test(arguments: [
+        ("<input aria-label=X value=hunter2>", nil, true), ("<input aria-label=X>", nil, false), ("<textarea aria-label=X>hunter2</textarea>", nil, true),
+        ("<input type=number aria-label=X value=7>", nil, true), ("<input type=email aria-label=X value=a>", nil, true),
+        ("<input type=checkbox aria-label=X checked>", "1", false), ("<input type=range aria-label=X value=7>", "7", false),
+        ("<select aria-label=X><option>One<option selected>Two</select>", "Two", false), ("<div contenteditable aria-label=X>draft</div>", "draft", false),
+        ("<div contenteditable aria-label=X style='-webkit-text-security:disc'>hunter2</div>", nil, false),
+    ] as [(String, String?, Bool)])
+    func theValueOfAFieldIsNotTold(html: String, value: String?, isFilled: Bool) async throws {
+        let page = try await ScriptPage(html)
+        let seen = try #require(try await page.observe().first { $0["label"] == "X" })
+        #expect(seen["value"] == value.map { .string($0) } ?? .null && seen["filled"] == .bool(isFilled))
+        #expect(try await page.judge("hunter2") == "fails")
+        let token = try await page.token("X")
+        let told = try await page.read("return [r.observe(), r.signals('\(token)')]")
+        #expect(!"\(told)".contains("hunter2"))
     }
 
-    @Test func aFieldNamedAfterAPasswordIsFilledOnlyWhileItIsEmpty() async throws {
-        let page = try await ScriptPage("<input id=p name=pw>")
-        try await page.page("p.focus()")
-        #expect(try await page.observe().first?["secure"] == false)
-        #expect(try await page.read("return r.prepareText(null, 'hunter2')") == [:])
-        try await page.page("p.value = 'hunter2'")
+    @Test func whatTheAgentTypedIsToldUntilItChanges() async throws {
+        let page = try await ScriptPage("<input id=t aria-label=X>")
+        try await page.page("t.focus()")
+        #expect(try await page.read("return r.prepareText(null, 'hello')") == [:])
+        try await page.page("t.value = 'hello'")
+        #expect(try await page.observe().first?["value"] == .null, "not before it was checked")
         #expect(try await page.read("return r.textArrived()") == true)
-        #expect(try await page.observe().first.map { $0["secure"] == true && $0["value"] == .null } == true)
-        #expect(try await page.read("return r.prepareText(null, 'x')")["problem"] == "secure")
+        #expect(try await page.observe().first?["value"] == "hello")
+        #expect(try await page.judge("hello") == "holds")
+        try await page.page("t.value = 'hello!'")
+        #expect(try await page.observe().first?["value"] == .null)
+        #expect(try await page.judge("hello") == "fails")
+    }
+
+    @Test(arguments: [
+        "<label>비밀번호 <input id=t></label>", "<label for=t>PIN</label><input id=t>", "<span id=s>인증번호</span><input id=t aria-labelledby=s>",
+        "<input id=t title=OTP>", "<div>Password <input id=t></div>", "<input id=t placeholder='PIN (4 digits)'>", "<input id=t placeholder='Security code'>",
+        "<input id=t placeholder='인증 코드'>", "<input id=t name=userPin>", "<input id=t name=smsCode>", "<input id=t name=j_password>", "<input id=t name=pw2>",
+        "<input id=t placeholder='Your pass:'>", "<input id=t placeholder=Пароль>", "<input id=t placeholder=ＰＩＮ>", "<input id=t autocomplete=one-time-code>",
+        "<textarea id=t aria-label=암호></textarea>", "<input id=t type=password>", "<div id=t contenteditable aria-label=비번></div>",
+    ])
+    func wordsOfASecretMakeTypingAsk(html: String) async throws {
+        let page = try await ScriptPage(html)
+        try await page.read("return r.size()")
+        try await page.page("t.focus(); if (t.type == 'password') { t.type = 'text' }")
+        #expect(try await page.read("return r.signals(r.focused().token, true)")["mayBeSecret"] == true)
+    }
+
+    @Test(arguments: [
+        "<input id=t placeholder='장비번호'>", "<input id=t placeholder='암호화폐 검색'>", "<input id=t name=shipping>", "<input id=t name=compass>",
+        "<input id=t placeholder='Search'>", "<label>Name <input id=t></label>", "<input id=t name=spinner>", "<input id=t placeholder='Passport'>",
+    ])
+    func ordinaryWordsDoNot(html: String) async throws {
+        let page = try await ScriptPage(html)
+        try await page.page("t.focus()")
+        #expect(try await page.read("return r.signals(r.focused().token, true)")["mayBeSecret"] == false)
     }
 
     @Test func conditionsFollowTheirRules() async throws {
         let page = try await ScriptPage("""
-            <div id=box role=group aria-label=Box><p id=out>처리 완료</p><input aria-label=Note value="Done now"></div><p>Outside</p>
+            <div id=box role=group aria-label=Box><p id=out>처리 완료</p><div contenteditable aria-label=Note>Done now</div></div><p>Outside</p>
             """)
         let box = try await page.token("Box")
         #expect(try await page.judge("완료") == "holds")
@@ -270,7 +290,7 @@ struct PageScriptTests {
         ("<div class=card>One <button>T</button></div><div class=card>Two <button>T</button></div>", "yes", ["One"]),
         // The nearest text comes first, and what moves by its role stays out.
         ("<ul><li><h3>Far</h3><p>Near <span role=timer>9</span><progress></progress><button>T</button></p></li></ul>", "yes", ["Near", "Far"]),
-        ("<ul><li><input value=Mine><input type=password value=hunter2 aria-label=Key><button>T</button></li></ul>", "yes", ["Mine"]),
+        ("<ul><li><input value=Mine><input type=password value=hunter2 aria-label=Key><button>T</button></li></ul>", "yes", []),
         ("<ul><li><span role=status>Only this</span><button>T</button></li></ul>", "yes", []),
         ("<main><h3>One</h3><button>T</button><h3>Two</h3><button>T</button></main>", "unknown", nil),
         ("<p>Page</p><button>T</button><button>Other</button>", "no", []),

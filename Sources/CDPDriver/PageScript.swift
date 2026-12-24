@@ -80,55 +80,47 @@ enum PageScript {
       };
       const isPassword = (el) => tagOf(el) === 'input' && get(el, 'type') === 'password';
       const masks = (style) => (style.webkitTextSecurity || 'none') !== 'none';
-      const isSecret = (el) => {
-        if (everSecure.has(el)) return true;
+      // What is a password field now or is drawn like one. No text may go in.
+      const isMasked = (el) => {
         const hint = (attribute(el, 'autocomplete') || '').toLowerCase();
         const secret = isPassword(el) || /\b(current|new)-password\b/.test(hint) || masks(styleOf(el));
         if (secret) keepSecret(el);
         return secret;
       };
-      // A field with such a name probably holds a password or a code that this reader never saw as one. Its value is not
-      // read either, but as long as it is empty there is nothing to protect, and it can be filled.
-      const SECRET_NAMES = new RegExp('passw|passcode|passphrase|kennwort|contraseñ|mot de passe|비밀 ?번호|암호|패스워드|비번|인증 ?번호|パスワード|密码|密碼'
-        + '|(?<![a-z])(?:my|new|old|user|login)?pwd?(?![a-z])|(?<![a-z])otp(?![a-z])|(?<![a-z])pin$'
-        + '|(?<!(?:boarding|season|day|travel|bus|rail|train|ski|guest|event) )(?<![a-z])(?:my|new|old|user|login)?pass$');
-      // The last word says what the field holds, and what stands in brackets only explains it. An address or a name
-      // is asked beside the word only to get the password back. In doubt a field is secret: it can still be filled.
-      const isHonest = (words) => {
-        const last = words.replace(/\([^)]*\)|\[[^\]]*\]/g, '').trim();
-        return /(?:hint|힌트)$/.test(last)
-          || (/(?:mail|mail address|메일|메일 주소|user|username|아이디)$/.test(last) && /forgot|reset|recover|찾|재설정/.test(words));
+      const hides = (el) => everSecure.has(el) || isMasked(el);
+      // Words that say what a field may hold. They only make somebody be asked before text goes in, so a false hit
+      // costs little, and the list need not be complete: values are never told anyway.
+      const SECRET_WORDS = new RegExp('passw|passcode|passphrase|passkey|kennwort|contrase|mot de passe|비밀 ?번호|암호(?!화|학)|패스워드|(?<![가-힣])비번'
+        + '|핀 ?번호|(?:인증|보안|확인) ?(?:번호|코드)|パスワード|密码|密碼|пароль|senha|wachtwoord|lösenord|passord|hasło|şifre|mật khẩu'
+        + '|(?:security|verification|one.?time|auth|sms|2fa) ?code|(?<![a-z])(?!compass|bypass|surpass|trespass)(?:[a-z]*pw|pwd|psw|pword|[a-z]{0,5}pass|otp|pin|cvc|cvv)(?![a-z])');
+      const mayBeSecret = (el) => {
+        if (!isEditable(el)) return false;
+        const parent = get(el, 'parentElement'), beside = parent && !isPage(parent) ? visibleText(parent) : '';
+        const words = [...['id', 'name', 'placeholder', 'title', 'autocomplete'].map((name) => attribute(el, name) || ''),
+          nameOf(el, roleOf(el)) || '', beside.length < 80 ? beside : ''].join(' | ');
+        return everSecure.has(el) || SECRET_WORDS.test(words.normalize('NFKC').replace(/([a-z0-9])([A-Z])/g, '$1 $2').toLowerCase()
+          .replace(/[_.\d-]+/g, ' '));
       };
-      const isSecretName = (text) => {
-        const words = text.normalize('NFC').replace(/([a-z0-9])([A-Z])/g, '$1 $2').toLowerCase().replace(/[\s_.-]+/g, ' ').trim();
-        // Cryptocurrency and a login without a password only contain the word.
-        return SECRET_NAMES.test(words.replace(/암호화|passwordless/g, '')) && !isHonest(words);
-      };
-      const everNamed = new WeakSet();
-      const isNamedSecret = (el) => {
-        if (everNamed.has(el)) return true;
-        const isPlain = tagOf(el) === 'textarea' || (tagOf(el) === 'input' && TEXT_INPUTS.has(get(el, 'type')) && get(el, 'type') !== 'email');
-        const isNamed = isPlain && (/\bone-time-code\b/i.test(attribute(el, 'autocomplete') || '')
-          || ['id', 'name', 'aria-label', 'placeholder'].some((name) => isSecretName(attribute(el, name) || '')));
-        if (isNamed) everNamed.add(el);
-        return isNamed;
-      };
-      const hides = (el) => isSecret(el) || isNamedSecret(el);
-      // Whether no text may go in.
-      const isClosed = (el) => isSecret(el) || (isNamedSecret(el) && get(el, 'value') !== '');
 
-      // The one way by which text of the page leaves this reader, for labels, values, conditions and signals
-      // alike: the text of a node, what a field or a button holds, or the words of an attribute. It alone knows
-      // what is secret, and what a secret field holds comes out nowhere, whatever the field is by now. The words
-      // that the page wrote about the field do come out. If the page itself copies a password into them, into a
-      // clone or into any other element, that is not recognised.
+      // The one way by which text of the page leaves this reader, for labels, conditions and signals alike: the text
+      // of a node, what a button shows, or the words of an attribute. What a secret field holds comes out nowhere,
+      // whatever the field is by now. If the page itself copies it into a label, a clone or any other element, that
+      // is not recognised.
       const textFrom = (node, name) => {
         if (!['data', 'value', 'text'].includes(name)) return attribute(node, name) || '';
+        for (let at = isElement(node) ? node : parentOf(node); at; at = parentOf(at)) if (isElement(at) && everSecure.has(at)) return '';
         const closest = isElement(node) ? node : parentOf(node);
-        if (closest && isElement(closest) && hides(closest)) return '';
-        for (let at = closest; at; at = parentOf(at)) if (everSecure.has(at) || everNamed.has(at)) return '';
-        return get(node, name) || '';
+        return closest && isElement(closest) && hides(closest) ? '' : get(node, name) || '';
       };
+      // What the agent itself typed into a field, as the field took it. Every other value stays here: outside, a field
+      // has a value or none. The number of its changes is enough to compare it.
+      const typed = new WeakMap(), versions = new WeakMap();
+      const versionOf = (el) => {
+        const now = JSON.stringify([get(el, 'value'), get(el, 'checked'), get(el, 'selectedIndex')]), last = versions.get(el);
+        if (last?.now !== now) versions.set(el, { now, count: (last?.count ?? 0) + 1 });
+        return versions.get(el).count;
+      };
+      const isTextField = (el) => tagOf(el) === 'textarea' || (tagOf(el) === 'input' && TEXT_INPUTS.has(get(el, 'type')));
 
       // Every document and open shadow root that was found. A change inside one of them reaches only an
       // observer of its own.
@@ -250,8 +242,8 @@ enum PageScript {
         if (role === 'checkbox' || role === 'radio') {
           return (tag === 'input' ? get(el, 'checked') : attribute(el, 'aria-checked') === 'true') ? '1' : '0';
         }
+        if (isTextField(el)) return !hides(el) && typed.has(el) && typed.get(el) === get(el, 'value') ? typed.get(el) : null;
         if (tag === 'input') return ['button', 'file'].includes(role) ? null : textFrom(el, 'value');
-        if (tag === 'textarea') return textFrom(el, 'value');
         return role === 'textfield' && get(el, 'isContentEditable') ? editedText(el) : null;
       };
 
@@ -269,15 +261,15 @@ enum PageScript {
       const describe = (el) => {
         const role = roleOf(el);
         if (!role) return null;
-        return { el, role, label: nameOf(el, role), value: hides(el) ? null : valueOf(el, role), secure: isClosed(el) };
+        return { el, role, label: nameOf(el, role), value: hides(el) ? null : valueOf(el, role), secure: isMasked(el), filled: isTextField(el) && get(el, 'value') !== '' };
       };
 
       // MARK: Description of a part of the page
 
-      // Lists elements and runs of text in document order. `secure` counts secure fields, `opaque`
+      // Lists elements and runs of text in document order. `hidden` counts fields whose value is not told, `opaque`
       // says that a visible frame could not be read, `truncated` that the page is too large.
       const scan = (root, withFrames = false) => {
-        const found = { items: [], secure: 0, opaque: false, truncated: false };
+        const found = { items: [], hidden: 0, opaque: false, truncated: false };
         let nodes = 0, run = null;
         const flush = () => {
           const label = run && squash(run.text);
@@ -298,7 +290,8 @@ enum PageScript {
           if (!inline) flush();
           const item = describe(node);
           if (item) { flush(); found.items.push(item); }
-          if (hides(node)) { found.secure += 1; flush(); return; }
+          if (hides(node) || (item?.filled && item.value === null)) found.hidden += 1;
+          if (hides(node)) { flush(); return; }
           if (isFrame(node)) {
             const inner = frameDocument(node), start = inner && get(inner, 'documentElement');
             const area = call(node, 'getBoundingClientRect');
@@ -341,7 +334,7 @@ enum PageScript {
         const el = tokens.get(token)?.ref.deref();
         return el && get(el, 'isConnected') && get(el, 'ownerDocument') === document ? el : null;
       };
-      const itemOf = (el) => describe(el) || { el, role: 'text', label: visibleText(el) || null, value: null, secure: isClosed(el) };
+      const itemOf = (el) => describe(el) || { el, role: 'text', label: visibleText(el) || null, value: null, secure: isMasked(el), filled: false };
       const resolve = (token) => {
         const el = elementOf(token), entry = tokens.get(token);
         if (!el) return null;
@@ -494,7 +487,7 @@ enum PageScript {
         const { x, y, width, height } = call(item.el, 'getBoundingClientRect');
         return {
           token: tokenFor(item), role: item.role, label: clip(item.label, MAX_LABEL), value: clip(item.value, MAX_VALUE),
-          secure: item.secure, x, y, width, height,
+          secure: item.secure, filled: item.filled === true, x, y, width, height,
         };
       };
       const other = (hit) => ({ problem: 'other', others: hit ? [recordOf(itemOf(hit.control ?? hit.node))] : [] });
@@ -531,11 +524,11 @@ enum PageScript {
         const root = condition.within === null ? get(document, 'documentElement') : elementOf(condition.within);
         if (!root) return 'gone';
         const found = scan(root, true);
-        const readable = found.items.some((item) => !item.secure && item.value !== null);
-        if (condition.within !== null && found.secure > 0 && !readable) return 'secure';
         const needle = composed(condition.text);
         const isPresent = found.items.some((item) => (item.label !== null && composed(item.label).includes(needle))
           || (item.value !== null && composed(item.value).includes(needle)));
+        // The value of a field is not told, so nobody can wait for it in there.
+        if (!isPresent && condition.within !== null && found.hidden > 0) return 'secure';
         if (condition.present) return isPresent ? 'holds' : found.truncated ? 'unknown' : 'fails';
         // A page that is still loading does not show yet what it will hold.
         const isWhole = !found.truncated && !found.opaque && get(document, 'readyState') === 'complete';
@@ -685,7 +678,9 @@ enum PageScript {
 
       // MARK: Proof
 
-      const digest = (root) => JSON.stringify(scan(root).items.map((item) => [item.role, item.label, item.value]));
+      // A change of a secret field proves nothing, or a guess could be checked against it.
+      const changesOf = (el, value) => (hides(el) ? null : isField(el) ? versionOf(el) : value);
+      const digest = (root) => JSON.stringify(scan(root).items.map((item) => [item.role, item.label, changesOf(item.el, item.value)]));
       // Whether the element is the page or a wrapper around most of it. A change in there can be anyone's.
       const isPage = (el) => ['html', 'body'].includes(tagOf(el));
       const wrapsPage = (el) => {
@@ -726,7 +721,7 @@ enum PageScript {
         return JSON.stringify([
           get(el, 'isConnected'), secure ? null : get(el, 'checked'), get(el, 'disabled'), get(el, 'open'),
           aria.map((name) => attribute(el, name)),
-          secure ? null : valueOf(el, roleOf(el)), secure ? null : visibleText(el),
+          changesOf(el, valueOf(el, roleOf(el))), secure ? null : visibleText(el),
           isEditable(el) && contains(el, deepActive()),
         ]);
       };
@@ -771,7 +766,7 @@ enum PageScript {
         return {
           facts: {
             role: item.role, origin: roleAndOrigin(el)[1], label: clip(item.label, MAX_LABEL), text: isTold ? clip(shown.text, MAX_LABEL) : null,
-            secure: item.secure, isDefault: form !== null && defaultButtonOf(form) === el, submits: isSubmit(el) && form !== null,
+            secure: item.secure, mayBeSecret: mayBeSecret(el), isDefault: form !== null && defaultButtonOf(form) === el, submits: isSubmit(el) && form !== null,
             form: form && describeForm(form, el), unproven: unprovenOf(el, node), inItem, inDialogOrBar: standsInDialog(el) ? 'yes' : 'no',
           },
           texts,
@@ -828,7 +823,7 @@ enum PageScript {
         const active = deepActive(), isSomething = active && !isBody(active);
         if (token === null ? isSomething : resolve(token)?.el !== (active && hostOf(active))) return { problem: 'stale' };
         if (active && isFrame(active)) return { problem: 'frame' };
-        if (active && !isNamedKey && isClosed(active)) return { problem: 'secure' };
+        if (active && !isNamedKey && isMasked(active)) return { problem: 'secure' };
         return steady(compared(judged, null));
       };
       const received = (el, node, kind) => {
@@ -869,7 +864,7 @@ enum PageScript {
         if (isFrame(active)) return { problem: 'frame' };
         const el = hostOf(active);
         if (token !== null && resolve(token)?.el !== el) return { problem: 'unfocused' };
-        if (isClosed(el) || isClosed(active)) return { problem: 'secure' };
+        if (isMasked(el) || isMasked(active)) return { problem: 'secure' };
         if (!isEditable(el)) return { problem: 'notEditable' };
         let before = null, after = null;
         if (get(el, 'isContentEditable')) {
@@ -892,7 +887,11 @@ enum PageScript {
         expected = { el, text: before === null ? null : plain(before + text + after) };
         return {};
       };
-      const textArrived = () => expected.text !== null && !isSecret(expected.el) && plain(held(expected.el)) === expected.text;
+      const textArrived = () => {
+        const { el, text } = expected, isThere = text !== null && !hides(el) && plain(held(el)) === text;
+        if (isThere && isTextField(el)) typed.set(el, get(el, 'value'));
+        return isThere;
+      };
 
       // MARK: Scrolling
 

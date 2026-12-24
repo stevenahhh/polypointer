@@ -267,7 +267,8 @@ struct HostilePageTests {
             _ = try await live.page("add(late.shadowRoot,'two')")
             for label in ["one", "two"] {
                 let field = try await live.element(label)
-                #expect(field.isSecure && field.value == nil, "\(label)")
+                #expect(field.hasValue && field.value == nil, "\(label)")
+                #expect(await live.driver.signals(for: .element(field.ref), in: live.window)?.mayBeSecret == true)
                 let wait = Task { try await live.driver.waitFor(Condition(.textPresent, text: "hunter-\(label)")!, in: live.window) }
                 let other = try await live.driver.waitFor(Condition(.textPresent, text: label)!, in: live.window)
                 #expect(!other.summary.contains("hunter"))
@@ -283,7 +284,8 @@ struct HostilePageTests {
             _ = try await live.page("(p.type='text',1)")
             live.driver.forget(live.window)
             let field = try await live.element("Key")
-            #expect(field.isSecure && field.value == nil)
+            #expect(field.hasValue && field.value == nil)
+            #expect(await live.driver.signals(for: .element(field.ref), in: live.window)?.mayBeSecret == true)
         }
     }
 }

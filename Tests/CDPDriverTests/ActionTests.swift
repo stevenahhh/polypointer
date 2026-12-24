@@ -45,7 +45,7 @@ struct ActionTests {
             (["by": .null, "arrived": false, "elsewhere": true, "condition": .null], "another element"),
             (["by": .null, "arrived": false, "elsewhere": false, "condition": .null], "reported no"),
             (["by": "gone", "arrived": true, "elsewhere": false, "condition": "gone"], "is gone"),
-            (["by": .null, "arrived": true, "elsewhere": false, "condition": "secure"], "secure field"),
+            (["by": .null, "arrived": true, "elsewhere": false, "condition": "secure"], "cannot be checked"),
         ]
         for (report, words) in reports {
             let harness = try await Harness()

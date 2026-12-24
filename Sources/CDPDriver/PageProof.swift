@@ -103,7 +103,7 @@ extension PageAction {
         switch report["condition"]?.string {
         case "holds": return delivery + "; the expected condition held already before"
         case "fails": return delivery + "; the expected condition does not hold"
-        case "secure": return delivery + "; a secure field cannot be checked"
+        case "secure": return delivery + "; the value of a field cannot be checked"
         case "unknown": return delivery + "; the page could not be read completely"
         default: return delivery + hint
         }

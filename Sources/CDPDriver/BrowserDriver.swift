@@ -10,11 +10,13 @@ public struct PageElement: Hashable, Sendable {
     public let ref: ElementRef
     public let role: String
     public let label: String?
-    /// Always nil for a field that holds or once held a password, or is named after one or after
-    /// a code such as a PIN. A copy that the page
-    /// itself makes of a password, in another field or in a label, is not recognised.
+    /// The state of a box, a slider or a list of choices, or the text of an editable area. For a field only what the
+    /// agent itself typed there, as long as nothing changed it. A copy that the page itself makes of a value, in a
+    /// label for example, is not recognised.
     public let value: String?
-    /// No text can go in. A field that is only named after a password takes text while it is empty.
+    /// A field that holds something, whether or not `value` tells it.
+    public let hasValue: Bool
+    /// A password field, or one that is drawn like it. No text can go in.
     public let isSecure: Bool
     /// In window points, origin at the top left of the window. Nil when the place of the page in its
     /// window is not certain, for example while a side panel is open.
@@ -94,6 +96,8 @@ public struct ElementSignals: Hashable, Sendable {
     public let inItem: InItem
     public let inDialogOrBar: InDialogOrBar
     public let isSecure: Bool
+    /// The words of the field, or what it was before, say that it may hold a password or a code.
+    public let mayBeSecret: Bool
     public let isDefaultButton: Bool
     public let submitsForm: Bool
     public let form: Form?
@@ -251,7 +255,7 @@ public final class BrowserDriver: Sendable {
         else { return nil }
         return PageElement(
             ref: ElementRef(token: token), role: role, label: item["label"]?.string,
-            value: isSecure ? nil : item["value"]?.string, isSecure: isSecure,
+            value: isSecure ? nil : item["value"]?.string, hasValue: item["filled"]?.bool ?? true, isSecure: isSecure,
             frame: layout?.windowRect(CGRect(x: x, y: y, width: width, height: height))
         )
     }
@@ -317,7 +321,7 @@ public final class BrowserDriver: Sendable {
             label: seen["label"]?.string, visibleText: seen["text"]?.string,
             surroundings: around.surroundings, inItem: around.inItem,
             inDialogOrBar: seen["inDialogOrBar"]?.string.flatMap(ElementSignals.InDialogOrBar.init) ?? .unknown,
-            isSecure: seen["secure"]?.bool ?? true, isDefaultButton: seen["isDefault"]?.bool ?? false,
+            isSecure: seen["secure"]?.bool ?? true, mayBeSecret: seen["mayBeSecret"]?.bool ?? true, isDefaultButton: seen["isDefault"]?.bool ?? false,
             submitsForm: seen["submits"]?.bool ?? false,
             form: seen["form"].flatMap { form in
                 form["method"]?.string.map { method in

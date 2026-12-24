@@ -231,10 +231,13 @@ struct HeadlessTests {
             #expect(try await live.perform(.typeText("x", into: .element(secret.ref))).error == .notDispatched(.unsupported))
             _ = try await live.page("document.querySelector('[type=password]').type='text'")
             let shown = try await live.element("secret")
-            #expect(shown.isSecure && shown.value == nil)
+            #expect(shown.hasValue && shown.value == nil)
             _ = try await live.page("document.querySelector('[aria-label=secret]').focus()")
-            #expect(try await live.perform(.pressKey(KeyPress(key: "a"))).error == .notDispatched(.unsupported))
-            #expect(try await live.page("document.querySelector('[aria-label=secret]').value") == "hunter2")
+            // It is no password field any more, so a person may allow it; nothing of what it holds is told.
+            #expect(await live.driver.signals(for: nil, in: live.window)?.mayBeSecret == true)
+            #expect(try await live.perform(.typeText("hunter2", into: nil)).isUnverified)
+            let after = try await live.element("secret")
+            #expect(after.hasValue && after.value == nil)
         }
     }
 

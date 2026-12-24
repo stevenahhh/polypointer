@@ -192,6 +192,29 @@ import Testing
         #expect(press.level > .safe && press.label?.hasSuffix("Send") == true)
     }
 
+    /// As the instructions for agents say: here closing what is in the way helps.
+    @Test func onceNothingCoversTheTargetTheRepeatedClickIsPerformed() async throws {
+        struct CoveredReader: WindowReader {
+            let isCovered: Shared<Bool>
+            func reads(_ window: WindowRef) -> Bool { true }
+            func elements(of window: WindowRef) async throws(PerceptionError) -> [ObservedElement] { [] }
+            func waitFor(_ condition: Condition, in window: WindowRef) async throws(PerceptionError) -> Observation { Observation("holds") }
+            func facts(about target: Target?, in window: WindowRef) async -> TargetAnswer {
+                isCovered.value ? .obstructed : await HarmlessReader().facts(about: target, in: window)
+            }
+        }
+        let backend = FakeBackend(), isCovered = Shared(true)
+        let app = try TestApp(drivers: Drivers(backends: [backend], readers: [CoveredReader(isCovered: isCovered)]))
+        try await app.start()
+        let agent = try await app.agent(leasing: Desk.first)
+        try await eventually("the focus is known") { await app.isFocusKnown() }
+        #expect(try await agent.click().reason == "other_control")
+        #expect(backend.performed.isEmpty)
+        isCovered.set(false)
+        #expect(try await agent.click().outcome == "done")
+        await app.stop()
+    }
+
     /// Reading a window through accessibility takes thousands of calls into its app.
     @Test func theDriverIsAskedOnceForEachRatingAndPointingAtSeveralControlsIsAllowed() async throws {
         let reader = HarmlessReader(answer: .obstructed), classifier = TargetClassifier(drivers: Drivers(readers: [reader]))

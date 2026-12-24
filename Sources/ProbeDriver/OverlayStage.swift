@@ -297,7 +297,14 @@ final class OverlayStage {
     var menu: NSMenu? { ownItem.menu }
 
     /// Stands between the status item and the first separator: status, stop, resume.
-    var stopTitle: String { menu.map { $0.items.count > 1 ? $0.items[1].title : "" } ?? "" }
+    /// With the shortcut, which the menu draws at the end of the line.
+    var stopTitle: String {
+        guard let menu, menu.items.count > 1 else { return "" }
+        let item = menu.items[1], flags = item.keyEquivalentModifierMask
+        let modifiers = [(NSEvent.ModifierFlags.control, "\u{2303}"), (.option, "\u{2325}"), (.shift, "\u{21E7}"), (.command, "\u{2318}")]
+        guard let key = ["\u{1B}": "\u{238B}", "\u{8}": "\u{232B}"][item.keyEquivalent] else { return item.title }
+        return item.title + "  " + modifiers.filter { flags.contains($0.0) }.map(\.1).joined() + key
+    }
 
     var warnings: Int { menu?.items.count { $0.image != nil && !$0.isEnabled } ?? 0 }
 

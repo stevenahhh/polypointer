@@ -28,15 +28,16 @@ final class Session: Sendable {
 
 /// What the system says about the session.
 struct SessionEdge: Sendable {
-    /// Reports that agents must stop, and why. The Mac goes to sleep only after the handler returned.
+    /// The first handler hears that agents must stop, and why. The Mac goes to sleep only after it returned. The
+    /// second one hears that the Mac woke up, the screen was unlocked or the user is back, perhaps more than once.
     /// Whoever calls it keeps the result.
-    var observe: @MainActor (@escaping @MainActor (StopCause) -> Void) -> AnyObject
+    var observe: @MainActor (@escaping @MainActor (StopCause) -> Void, @escaping @MainActor () -> Void) -> AnyObject
     var stopCause: @Sendable () -> StopCause?
     /// Since the Mac started.
     var timeAsleep: @Sendable () -> Duration
 
     static let live = SessionEdge(
-        observe: { SystemSessionObserver($0) }, stopCause: {
+        observe: { SystemSessionObserver($0, $1) }, stopCause: {
             stopCause(session: CGSessionCopyCurrentDictionary() as? [String: Any], consoleLocked: consoleLocked())
         },
         timeAsleep: {
@@ -72,17 +73,26 @@ struct SessionEdge: Sendable {
 @MainActor
 private final class SystemSessionObserver: NSObject {
     private let handler: @MainActor (StopCause) -> Void
+    private let personIsBack: @MainActor () -> Void
 
-    init(_ handler: @escaping @MainActor (StopCause) -> Void) {
+    init(_ handler: @escaping @MainActor (StopCause) -> Void, _ personIsBack: @escaping @MainActor () -> Void) {
         self.handler = handler
+        self.personIsBack = personIsBack
         super.init()
         let workspace = NSWorkspace.shared.notificationCenter
         workspace.addObserver(self, selector: #selector(willSleep), name: NSWorkspace.willSleepNotification, object: nil)
         workspace.addObserver(self, selector: #selector(userChanged), name: NSWorkspace.sessionDidResignActiveNotification, object: nil)
-        // Not documented by Apple. Without `deliverImmediately` it would wait until this app becomes active,
+        for name in [NSWorkspace.didWakeNotification, NSWorkspace.sessionDidBecomeActiveNotification] {
+            workspace.addObserver(self, selector: #selector(isBack), name: name, object: nil)
+        }
+        // Both are not documented by Apple. Without `deliverImmediately` it would wait until this app becomes active,
         // which an app without windows never does.
         DistributedNotificationCenter.default().addObserver(
             self, selector: #selector(screenLocked), name: Notification.Name("com.apple.screenIsLocked"), object: nil,
+            suspensionBehavior: .deliverImmediately
+        )
+        DistributedNotificationCenter.default().addObserver(
+            self, selector: #selector(isBack), name: Notification.Name("com.apple.screenIsUnlocked"), object: nil,
             suspensionBehavior: .deliverImmediately
         )
     }
@@ -90,4 +100,5 @@ private final class SystemSessionObserver: NSObject {
     @objc private func willSleep() { handler(.macSlept) }
     @objc private func userChanged() { handler(.otherUser) }
     @objc private func screenLocked() { handler(.screenLocked) }
+    @objc private func isBack() { personIsBack() }
 }

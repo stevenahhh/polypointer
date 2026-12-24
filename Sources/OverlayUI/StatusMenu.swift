@@ -42,6 +42,8 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         menu.delegate = self
         statusItem.isEnabled = false
         configure(stopItem, title: text(.menuStopAll), action: #selector(stopPressed))
+        // These keys are the same on every layout.
+        stopItem.allowsAutomaticKeyEquivalentLocalization = false
         configure(resumeItem, title: text(.menuResume), action: #selector(resumePressed))
         for item in [statusItem, stopItem, resumeItem] { menu.addItem(item) }
         fixedCount = menu.items.count
@@ -62,9 +64,10 @@ final class StatusMenu: NSObject, NSMenuDelegate {
 
     func show(_ model: MenuModel) {
         guard model != shown else { return }
-        // The shortcut is part of the title: a key equivalent would fire a second time while
-        // the menu is open.
-        stopItem.title = [text(.menuStopAll), model.stopShortcut].compactMap(\.self).joined(separator: "  ")
+        // An open menu takes the keys, and the global shortcut does not arrive then. AppKit finds this one
+        // there. Should both arrive, the second stop does no harm.
+        stopItem.keyEquivalent = model.stopShortcut?.menuKey ?? ""
+        stopItem.keyEquivalentModifierMask = model.stopShortcut?.menuModifiers ?? []
         resumeItem.isEnabled = model.canResume
         statusItem.title = model.status
         let old = shown
@@ -138,6 +141,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         let name = switch model.symbol {
         case .unknown: "questionmark.circle"
         case .running: "cursorarrow.motionlines"
+        case .noShortcut: "exclamationmark.circle"
         case .stopped: "stop.circle.fill"
         case .stuck: "exclamationmark.triangle.fill"
         }

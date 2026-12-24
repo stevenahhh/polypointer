@@ -39,8 +39,9 @@ extension SeatEngine {
             )
 
             // Admission: synchronous from here until the permit is minted or a prompt is shown.
+            checkSession()
             if let cause = action.interrupted { return stopped(cause) }
-            guard !isStopped, stopEpoch.current == action.validity.epoch else { return stopped(.humanStop) }
+            guard !isStopped, stopEpoch.current == action.validity.epoch else { return stopped(stopCause ?? .humanStop) }
             guard leasedWindow(for: seat) == window else { return finish(.refused(.leaseLost)) }
             let admitted = freshContext(seat: seat, window: window)
             proximity = admitted?.context.proximity

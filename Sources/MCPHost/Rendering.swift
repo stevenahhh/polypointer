@@ -100,6 +100,9 @@ private extension StopCause {
     var toolName: String {
         switch self {
         case .humanStop: "stopped_by_person"
+        case .macSlept: "mac_went_to_sleep"
+        case .screenLocked: "screen_locked"
+        case .otherUser: "other_user_active"
         case .humanTookFocus: "person_took_focus"
         case .humanFocusUnknown: "person_focus_unknown"
         case .seatClosed: "seat_closed"

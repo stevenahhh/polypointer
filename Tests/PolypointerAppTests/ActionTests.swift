@@ -146,6 +146,25 @@ import Testing
         await app.stop()
     }
 
+    /// Nil for the web content: the path from the window to the target was not read completely.
+    @Test(arguments: [
+        (false, false, nil, true), (false, false, "Send", true), (nil, false, nil, false), (true, false, nil, false),
+        (false, true, nil, false), (false, nil, nil, false),
+    ] as [(Bool?, Bool?, String?, Bool)])
+    func aKnownNameInANativeAppAsksOnlyBesideAPassword(
+        _ isInWebContent: Bool?, _ asksPassword: Bool?, _ defaultButton: String?, _ isSafe: Bool
+    ) async throws {
+        var facts = TargetFacts(identity: "x", role: "AXButton", label: "Search", inItem: false, isDefaultButton: false)
+        facts.setForm(isInWebContent: isInWebContent, asksPassword: asksPassword, defaultButtonLabel: defaultButton)
+        let classifier = TargetClassifier(drivers: Drivers(readers: [HarmlessReader(answer: .known(facts))]))
+        let context = OfferContext(seat: try await TestApp().host.engine.openSeat(), window: Desk.first, proximity: .otherApp)
+        let click = await classifier.classify(.click(.element(ElementRef(token: "x"))), context: context)
+        #expect((click.level == .safe) == isSafe)
+        guard let defaultButton else { return }
+        let press = await classifier.classify(.pressKey(KeyPress(key: "return")), context: context)
+        #expect(press.level > .safe && press.label?.hasSuffix(defaultButton) == true)
+    }
+
     /// Reading a window through accessibility takes thousands of calls into its app.
     @Test func theDriverIsAskedOnceForEachRatingAndPointingAtSeveralControlsIsAllowed() async throws {
         let reader = HarmlessReader(answer: .obstructed), classifier = TargetClassifier(drivers: Drivers(readers: [reader]))

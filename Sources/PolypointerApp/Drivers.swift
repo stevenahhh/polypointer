@@ -64,6 +64,20 @@ struct TargetFacts: Sendable {
     var form = Form.unknown
 }
 
+extension TargetFacts {
+    /// For a driver that reads through accessibility, which does not know forms. Outside of web content a
+    /// control sends no form. `isInWebContent` may be false only when every element from the window to the
+    /// target was read; nil leaves everything open, as in web content. A password that the dialog asks for
+    /// counts in any case, and the default button is named in the prompt for Return.
+    mutating func setForm(isInWebContent: Bool?, asksPassword: Bool?, defaultButtonLabel: String?) {
+        let isNative = isInWebContent == false
+        submitsForm = isNative ? false : nil
+        form = isNative && asksPassword == false && defaultButtonLabel == nil ? .none : .known(
+            posts: nil, asksPassword: asksPassword, asksPayment: isNative ? false : nil, defaultButtonLabel: defaultButtonLabel
+        )
+    }
+}
+
 extension RiskTarget {
     /// Whatever is not known takes the value that makes the action riskier.
     init(_ facts: TargetFacts) {

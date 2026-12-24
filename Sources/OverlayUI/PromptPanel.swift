@@ -77,7 +77,7 @@ final class PromptView: NSView {
 
         func button(_ choice: PromptChoice, _ title: String) -> ClickOnlyButton {
             ClickOnlyButton(
-                title: title, help: content.hardwareOnly, onDown: { onDown(choice, $0) },
+                title: title, help: content.voiceOverHelp, onDown: { onDown(choice, $0) },
                 onUp: { inside, input in onUp(inside ? choice : nil, input) }
             )
         }
@@ -202,9 +202,8 @@ final class PromptPanel: NSObject, PromptSurface, NSWindowDelegate {
         )
         reposition()
         present(panel)
-        let announcement = "\(content.title) \(content.hardwareOnly)"
-        self.announcement = announcement
-        announce(announcement)
+        announcement = content.announcement
+        announce(content.announcement)
     }
 
     private static func postAnnouncement(_ announcement: String) {

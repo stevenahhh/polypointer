@@ -50,6 +50,7 @@
 "prompt.resume.note" = "Agents can act in their windows again.";
 "prompt.namesNote" = "Names come from the app and can be misleading.";
 "prompt.hardwareOnly" = "Answer by clicking with your mouse or trackpad.";
+"prompt.voiceOver" = "This prompt accepts only a click made on a real mouse or trackpad. Move VoiceOver to a button and press Control-Option-Command-F5 to bring the pointer to it, then click. On a laptop keyboard, also hold Fn.";
 "prompt.allowOnce" = "Allow Once";
 "prompt.allowApp" = "Allow App";
 "prompt.resume" = "Resume";

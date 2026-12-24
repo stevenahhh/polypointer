@@ -34,8 +34,9 @@ enum SeatTool: String, CaseIterable {
         again. target_unknown means that Polypointer cannot tell what is at the point you named or has the \
         focus: name an element from observe instead, if the tool takes one. indistinct_element means that \
         nothing tells the element apart from others, and observing again does not change that. other_control \
-        means that a press there would set off another control than the one you named, or more than one. \
-        Repeating it does not help: choose another element that does what you want. approval_void means that \
+        means that a press there would set off another control than the one you named, or more than one, or \
+        that this cannot be told, as on web pages in other browsers. Repeating it does not help: choose \
+        another element that does what you want, or open the page in the browser of Polypointer. approval_void means that \
         the person approved, but right before the action the target or the texts around it were not the \
         approved ones any more, or could not be read. Nothing was done and the approval is used up. Observe \
         again; if the action is still right, repeat it, and the person is asked again. surroundings_unknown \
@@ -101,7 +102,7 @@ enum SeatTool: String, CaseIterable {
         case .windowLease:
             return ["window_id": Self.field("integer", "A window_id from windows_list.")]
         case .observe:
-            return ["include_image": Self.field("boolean", "Also return a picture of the window. Default false.")]
+            return ["include_image": Self.field("boolean", "Also return a picture of the window. Default false. Sheets, menus and popovers of the window are not in it. If the window changes its size and back while the picture is taken, points in it can be off, so take the targets of your actions from the elements. A window without readable elements gives only a picture: take a second one right before you act, and act only if both show the target in the same place.")]
         case .click:
             return ["target": Self.target("What to click."), "expect": expect, "risky": risky]
         case .typeText:

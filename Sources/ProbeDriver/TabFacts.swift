@@ -54,9 +54,11 @@ final class TabFacts {
     private func snapshots(_ name: String) async {
         for wait in [0, 250, 750] {
             try? await Task.sleep(for: .milliseconds(wait))
-            log.note(name, detail: ["windowServer": listed(), "accessibility": shown()])
+            log.note(name, detail: bothSides())
         }
     }
+
+    func bothSides() -> [String: Any] { ["windowServer": listed(), "accessibility": shown()] }
 
     private func listed() -> [[String: Any]] {
         let options: CGWindowListOption = [.optionAll, .excludeDesktopElements]

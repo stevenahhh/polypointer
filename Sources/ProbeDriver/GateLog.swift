@@ -12,7 +12,7 @@ import os
 final class GateLog: @unchecked Sendable {
     enum Role: String { case driver, target, app }
     enum AbortCause: String {
-        case pointerMoved, humanInput, screenLocked, secureInput, tapLost, signal, runnerGone, timeout, driverStopped
+        case pointerMoved, otherPointer, humanInput, screenLocked, secureInput, tapLost, signal, runnerGone, timeout, driverStopped
     }
 
     /// An activation by a process shown to be outside the harness; see `outsideActivation`.

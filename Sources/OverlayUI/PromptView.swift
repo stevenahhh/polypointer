@@ -29,7 +29,7 @@ final class PromptView: NSView {
         self.content = content
         self.isStrong = isStrong
         hint = .wrapping(
-            content.hint, font: content.styles.font(.subheadline), color: .secondaryLabelColor,
+            content.hint, font: content.styles.font(.subheadline), color: .quietLabelColor,
             width: PromptContent.innerWidth * content.styles.unit
         )
         super.init(frame: .zero)
@@ -61,7 +61,7 @@ final class PromptView: NSView {
     func update(_ state: PromptState) {
         for button in buttons { button.isEnabled = state.isSettled }
         hint.stringValue = state.isClickRefused ? content.refusal : content.hint
-        hint.textColor = state.isClickRefused ? .labelColor : .secondaryLabelColor
+        hint.textColor = state.isClickRefused ? .labelColor : .quietLabelColor
         waiting.stringValue = content.waiting(state.waiting)
         waiting.isHidden = state.waiting == 0
     }
@@ -86,10 +86,10 @@ final class PromptView: NSView {
         let name = NSTextField(labelWithString: "Polypointer")
         for label in [name, waiting] {
             label.font = small
-            label.textColor = .secondaryLabelColor
+            label.textColor = .quietLabelColor
         }
         let icon = SymbolView(Self.appIcon(small))
-        icon.contentTintColor = .secondaryLabelColor
+        icon.contentTintColor = .quietLabelColor
         let space = NSView()
         space.setContentHuggingPriority(.init(1), for: .horizontal)
         let header = NSStackView(views: [icon, name, space, waiting])
@@ -133,8 +133,8 @@ final class PromptView: NSView {
     private func addFacts() {
         if let signer = content.signer { add(line(signer), below: 14) }
         if let box = content.box, !box.rows.isEmpty { add(AppBoxView(box, styles: styles, isStrong: isStrong), below: 12) }
-        if !content.gaps.isEmpty { add(content.gaps.joined(separator: " "), small, .secondaryLabelColor, below: 6) }
-        if let note = content.note { add(note, small, .secondaryLabelColor, below: 6) }
+        if !content.gaps.isEmpty { add(content.gaps.joined(separator: " "), small, .quietLabelColor, below: 6) }
+        if let note = content.note { add(note, small, .quietLabelColor, below: 6) }
         if let lead = content.lead { add(lead, styles.font(.body, .semibold), below: 14) }
         for line in content.lines { add(line, styles.font(.callout), below: 4) }
         if !content.details.isEmpty { addMore() }
@@ -142,7 +142,7 @@ final class PromptView: NSView {
 
     private func line(_ signer: PromptContent.Signer) -> NSView {
         let label = NSTextField(labelWithString: signer.label), value = NSTextField(labelWithString: signer.value)
-        (label.font, label.textColor) = (styles.font(.body), .secondaryLabelColor)
+        (label.font, label.textColor) = (styles.font(.body), .quietLabelColor)
         (value.font, value.textColor) = (styles.font(.body, .medium), .labelColor)
         let line = NSStackView(views: [label, value])
         line.alignment = .firstBaseline

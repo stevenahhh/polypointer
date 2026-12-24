@@ -8,5 +8,16 @@ enum Contrast {
         return 0.2126 * linear(color.redComponent) + 0.7152 * linear(color.greenComponent) + 0.0722 * linear(color.blueComponent)
     }
 
+    /// `color` as it is seen on `ground`, in the current appearance.
+    static func over(_ color: NSColor, _ ground: NSColor) -> NSColor {
+        guard let color = color.usingColorSpace(.sRGB), let ground = ground.usingColorSpace(.sRGB) else { return .clear }
+        let alpha = color.alphaComponent
+        func mixed(_ one: CGFloat, _ other: CGFloat) -> CGFloat { one * alpha + other * (1 - alpha) }
+        return NSColor(
+            srgbRed: mixed(color.redComponent, ground.redComponent), green: mixed(color.greenComponent, ground.greenComponent),
+            blue: mixed(color.blueComponent, ground.blueComponent), alpha: 1
+        )
+    }
+
     static func ratio(_ one: CGFloat, _ other: CGFloat) -> CGFloat { (max(one, other) + 0.05) / (min(one, other) + 0.05) }
 }

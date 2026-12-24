@@ -22,7 +22,7 @@ final class Disclosure: NSStackView {
         words.title = title
         words.font = font
         words.isBordered = false
-        words.contentTintColor = .secondaryLabelColor
+        words.contentTintColor = .quietLabelColor
         // VoiceOver finds the triangle, which says the same words.
         words.cell?.setAccessibilityElement(false)
         for button in [triangle, words] {

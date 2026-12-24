@@ -45,7 +45,7 @@ final class PermissionView: NSView {
         let state: NSView
         if row.isGranted {
             let granted = NSTextField(labelWithString: text(.permissionGranted))
-            granted.textColor = .secondaryLabelColor
+            granted.textColor = .quietLabelColor
             state = granted
         } else {
             let button = RequestButton(title: text(.permissionRequest)) { onRequest(row.permission) }
@@ -57,7 +57,7 @@ final class PermissionView: NSView {
         let textWidth = innerWidth - spacing - ceil(state.fittingSize.width)
         let texts = NSStackView(views: [
             NSTextField.wrapping(text(name), font: .systemFont(ofSize: 13, weight: .semibold), color: .labelColor, width: textWidth),
-            NSTextField.wrapping(text(use), font: .systemFont(ofSize: 12), color: .secondaryLabelColor, width: textWidth),
+            NSTextField.wrapping(text(use), font: .systemFont(ofSize: 12), color: .quietLabelColor, width: textWidth),
         ])
         texts.orientation = .vertical
         texts.alignment = .leading

@@ -1,6 +1,10 @@
 import AppKit
 
 extension NSColor {
+    /// For small text of ours: at least 4.5 to 1, also in the box. The secondary label color of the system has
+    /// 3.95 to 1 on a light ground.
+    static let quietLabelColor = ink(0.62)
+
     /// For the line around the texts of an app: at least 3 to 1 on both of its sides. The separators of the system
     /// are fainter.
     static let boxBorderColor = ink(0.5)

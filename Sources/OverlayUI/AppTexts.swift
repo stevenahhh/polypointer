@@ -106,7 +106,7 @@ final class AppBoxView: NSView {
             starts.append(cells.count)
             let label = NSTextField(labelWithString: row.label)
             label.font = AppBox.labelFont(styles)
-            label.textColor = .secondaryLabelColor
+            label.textColor = .quietLabelColor
             for (index, text) in row.texts.enumerated() {
                 let field = Self.field(text, row.style, width: box.valueWidth, styles: styles)
                 cells.append([index == 0 ? label : NSGridCell.emptyContentView, field])

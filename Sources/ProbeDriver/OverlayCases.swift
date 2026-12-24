@@ -46,8 +46,8 @@ enum StopSituation: String, CaseIterable {
 
     var trials: Int {
         switch self {
-        case .otherApp, .prompt, .ownMenu: 1
-        case .otherMenu, .twice, .draggedPrompt: 3
+        case .otherApp, .prompt: 1
+        case .otherMenu, .twice, .draggedPrompt, .ownMenu: 3
         }
     }
 
@@ -476,7 +476,8 @@ final class OverlayCases {
         let holds = ["situation": isReady, "shortcutRegistered": index != nil, "targetFrontmost": targetIsFront]
         await trial("10a", "\(way.rawValue) \(situation.rawValue)", holds: holds, &tally) {
             guard let index, let tap = way.tap else { return Outcome(notMeasured: ["stopped": "no shortcut"]) }
-            let before = await stage.stopCount()
+            let before = await stage.stopCount(), uses = stage.stopItemUses
+            var wasOpen = false
             if situation == .draggedPrompt, await !dragPrompt() { return Outcome(notMeasured: ["stopped": "the prompt did not move with the pointer"]) }
             let began = ProcessInfo.processInfo.systemUptime
             guard pressShortcut(index, tap) else { return Outcome(notMeasured: ["stopped": "ProbeTarget was not in front"]) }
@@ -486,16 +487,21 @@ final class OverlayCases {
                 gap = (ProcessInfo.processInfo.systemUptime - began) * 1000
                 guard pressShortcut(index, tap) else { return Outcome(notMeasured: ["stopped": "ProbeTarget was not in front"]) }
             }
-            guard await OverlayStage.wait(1, until: { await self.stage.stopCount() > before }) else {
+            guard await OverlayStage.wait(1, until: {
+                guard await self.stage.stopCount() > before else { return false }
+                wasOpen = self.stage.menuIsOpen
+                return true
+            }) else {
                 guard situation == .ownMenu else { return Outcome(notMeasured: ["stopped": Self.lostShortcut(cameLate: nil)]) }
                 let stayedOpen = stage.menuIsOpen
                 _ = await stage.closeMenu()
                 let cameLate = await OverlayStage.wait(1) { await self.stage.stopCount() > before }
                 var outcome = Self.menuMiss(arrivedElsewhere: arrivedElsewhere, cameLate: cameLate)
                 outcome.detail = ["menuStayedOpen": stayedOpen, "stoppedAfterMenu": cameLate, "reason": Self.lostShortcut(cameLate: cameLate)]
+                if cameLate { outcome.detail["by"] = Self.stopWay(usedItem: stage.stopItemUses != uses) }
                 return outcome
             }
-            arrivedElsewhere = true
+            if situation != .ownMenu { arrivedElsewhere = true }
             let latency = (ProcessInfo.processInfo.systemUptime - began) * 1000
             let promptGone = await OverlayStage.wait(1) { self.stage.promptPanel == nil }
             // Time for anything that would resume by itself, and for a second press.
@@ -504,6 +510,11 @@ final class OverlayCases {
             var outcome = Outcome(metrics: ["stopped": 1, "promptLeft": 0, "stopMs": latency])
             if !promptGone { outcome.failed["promptLeft"] = 1 }
             if !isStopped { outcome.failed["stopped"] = 0 }
+            if situation == .ownMenu {
+                // The item closes the menu when it is used, so both moments are logged.
+                outcome.detail = ["menuOpenAtStop": wasOpen, "by": Self.stopWay(usedItem: stage.stopItemUses != uses)]
+                outcome.detail["menuClosedMs"] = stage.menuClosedAt.map { ($0 - began) * 1000 }
+            }
             if let gap {
                 let heard = await stage.stopCount() - before
                 (outcome.metrics["pressesHeard"], outcome.metrics["gapMs"]) = (Double(heard), gap)

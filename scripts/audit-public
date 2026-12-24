@@ -48,7 +48,8 @@ RESERVED_SUFFIXES = (".test", ".example", ".invalid", ".localhost")
 # /home names a person's home directory.
 ALLOWED_HOME_PATHS = ("/Users/Shared",)
 
-HOME_PATH = re.compile(rb"/(?:Users|home)/[A-Za-z0-9._-]+")
+# The slashes may be escaped as in JSON, and the name may be any UTF-8 text.
+HOME_PATH = re.compile(rb"(?:/|\\/)(?:Users|home)(?:/|\\/)[A-Za-z0-9_\x80-\xff][A-Za-z0-9._\x80-\xff-]*")
 EMAIL = re.compile(rb"[A-Za-z0-9._%+-]{1,64}@([A-Za-z0-9][A-Za-z0-9-]*(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,})")
 # Image scale suffixes such as icon@2x.png look like an address at a domain that starts with a digit.
 SCALE_SUFFIX = re.compile(r"[0-9]x\.(?:png|jpe?g|gif|heic|webp|pdf|svg|tiff?)")
@@ -206,7 +207,7 @@ def local_needles(identity_required=True):
 def findings(data, needles):
     """Yield (kind, offset) for every hit in data."""
     for match in HOME_PATH.finditer(data):
-        if match.group(0).decode() not in ALLOWED_HOME_PATHS:
+        if match.group(0).replace(b"\\/", b"/").decode("utf-8", "replace") not in ALLOWED_HOME_PATHS:
             yield "home-path", match.start()
     for match in EMAIL.finditer(data):
         domain = match.group(1).decode().lower()
@@ -613,6 +614,19 @@ def self_test():
         check("dotted names, paths and variable references are not credentials", "names.txt" not in output)
         check("no value of these credentials is printed", "Ab1!Cd2" not in output and "Ab12Cd34" not in output
               and "1234567890" not in output)
+
+        homes = repo_with("homes")
+        commit(homes, "x", {
+            "escaped.txt": '{"path": "\\/Users\\/' + person + '\\/x"}\n',
+            "korean.txt": "path = /Users/" + "홍길동" + "/x\n",
+            "linux.txt": "path = /home/" + person + "/x\n",
+            "fine.txt": "/Users/Shared/a " + "/Users/$" + "{USER}/b /Users/<" + "name>/c \\/Users\\/Shared\\/d\n",
+        })
+        code, output = audit_run("--repo", homes)
+        for name in ("escaped", "korean", "linux"):
+            check("a home path in %s.txt is found" % name, re.search(r"home-path .* %s\.txt:1" % name, output))
+        check("example paths and placeholders are not home paths", "fine.txt" not in output)
+        check("no home path name is printed", person not in output and "홍길동" not in output)
 
         fake_mac(identities=False)
         code, output = audit_run("--repo", clean)

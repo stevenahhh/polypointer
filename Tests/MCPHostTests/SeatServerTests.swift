@@ -750,7 +750,7 @@ import Testing
     @Test func aProgramOnHoldIsToldThatNobodyWasAskedAndIsNotTakenForDenied() async throws {
         let prompt = FakePrompt(.onHold)
         let host = try await Host(prompt: prompt)
-        let reason = "The person was not asked, because this program asked recently. Wait before you connect again. The person can let the next request through from the Polypointer menu."
+        let reason = "The person was not asked, because this program or others asked recently. Wait before you connect again. The person can choose this program in the Polypointer menu, under the connection requests on hold."
         for round in 1...2 {
             #expect(try await host.client().refusal() == reason)
             #expect(prompt.requests.value.count == round)

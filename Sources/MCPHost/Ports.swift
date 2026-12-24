@@ -148,8 +148,8 @@ public enum LaunchAnswer: Hashable, Sendable {
     case approved, denied
     /// Nobody answered, for example because too many questions were open.
     case unanswered
-    /// The human was not asked, because this program asked a short while ago. How long it has to wait
-    /// can depend on other programs, so no time is given.
+    /// The human was not asked, because this program or others asked a short while ago. How long it has
+    /// to wait can depend on the others, so no time is given.
     case onHold
 }
 

@@ -246,7 +246,7 @@ private enum ConnectionRefusal: Error {
         case .deniedByPerson: "The person did not allow this program to connect."
         case .noAnswer: "The person did not answer the connection request in time."
         case .onHold:
-            "The person was not asked, because this program asked recently. Wait before you connect again. The person can let the next request through from the Polypointer menu."
+            "The person was not asked, because this program or others asked recently. Wait before you connect again. The person can choose this program in the Polypointer menu, under the connection requests on hold."
         case .noFreeSeat: "All \(EngineLimits.maxSeats) seats are in use."
         case .tooManyConnections: "Too many connections are open."
         case .hostStopping: "Polypointer is closing."

@@ -60,6 +60,7 @@ public struct RiskTarget: Hashable, Sendable {
     public let takesInsertedText: Bool
     /// The name for assistive software. It can differ from what is shown.
     public let label: String?
+    /// Empty when the element shows no text. Nil when that is not known, and then its name makes nothing harmless.
     public let visibleText: String?
     public let surroundings: Surroundings
     public let inItem: InItem

@@ -31,6 +31,8 @@ public enum PerceptionError: Error, Hashable, Sendable {
     case windowNotVisible
     /// It could not be read this time; another try can succeed.
     case notReadable
+    /// It has too many elements to be read in time, and another try does not help.
+    case windowTooLarge
     /// No picture of this window can be made as long as it looks like this.
     case notCapturable
     /// Nothing here can read the elements of this window.

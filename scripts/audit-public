@@ -20,8 +20,14 @@ Exit 0: clean. Exit 1: hits. Exit 2: the scan could not run or could not finish;
 
 What is searched: ASCII, UTF-8 and UTF-16 text, in blobs, commit messages, commit and tag headers,
 file names, submodule paths and the names of the refs scanned. What is NOT searched: a value that is
-base64-encoded, compressed or otherwise encoded, and a value split across lines. A value of letters
-only after a credential name is not searched either, because an identifier looks the same. UTF-16
+base64-encoded, compressed or otherwise encoded, and a value split across lines. After a credential
+name these are not searched either: a value of letters only, because an identifier looks the same;
+a dotted value whose parts are all short and have at most one run of digits, because it looks like
+a name such as SecureEnclave.P256.Signing; and a value that is a dollar sign and a name, because it
+looks like a variable. The limits: a value shorter than 16 characters (20 after Bearer), more than
+40 characters between a credential word and its colon or equals sign, a user name or password in a
+URL of more than 4096 characters, the local part of an address over 64 characters, and a home
+name that begins with a dot. UTF-16
 without a byte order mark is recognised only when most of its text is ASCII: UTF-16 that is mostly
 Hangul or other non-Latin text and has no byte order mark, or that lies inside a binary file, is
 missed. Git notes, stashes and a detached HEAD are scanned only when named (or with --all). A clean

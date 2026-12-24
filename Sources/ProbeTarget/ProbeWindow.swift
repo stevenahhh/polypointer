@@ -69,7 +69,7 @@ final class Canvas: NSView {
 
 @MainActor
 final class ProbeWindow: NSObject, NSWindowDelegate, NSTextViewDelegate, NSTextFieldDelegate, NSTableViewDataSource,
-    NSTableViewDelegate
+    NSTableViewDelegate, NSToolbarDelegate
 {
     let name: String
     let window: RecordingWindow
@@ -80,6 +80,7 @@ final class ProbeWindow: NSObject, NSWindowDelegate, NSTextViewDelegate, NSTextF
     private let pressCount = NSTextField(labelWithString: "Presses: 0")
     private(set) var presses = 0
     private(set) var popUp: NSPopUpButton?
+    private static let toolbarCommand = NSToolbarItem.Identifier("ToolbarCommand")
     private var secure: NSSecureTextField?
     private var extras: [NSView] = []
     private let stack: NSStackView
@@ -192,6 +193,32 @@ final class ProbeWindow: NSObject, NSWindowDelegate, NSTextViewDelegate, NSTextF
                 "side": Double(place.width), "color": color,
             ]
         }
+    }
+
+    /// A toolbar with one item that has no target of its own, like the button "Command". The top edge stays.
+    func showToolbar(_ on: Bool) {
+        let top = NSPoint(x: window.frame.minX, y: window.frame.maxY)
+        let toolbar = NSToolbar(identifier: "Probe")
+        toolbar.delegate = self
+        toolbar.displayMode = .iconOnly
+        window.toolbar = on ? toolbar : nil
+        window.layoutIfNeeded()
+        window.setFrameTopLeftPoint(top)
+    }
+
+    func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { [Self.toolbarCommand] }
+    func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { [Self.toolbarCommand] }
+
+    func toolbar(
+        _ toolbar: NSToolbar, itemForItemIdentifier identifier: NSToolbarItem.Identifier, willBeInsertedIntoToolbar: Bool
+    ) -> NSToolbarItem? {
+        let item = NSToolbarItem(itemIdentifier: identifier)
+        item.label = "Toolbar Command"
+        item.image = NSImage(systemSymbolName: "circle", accessibilityDescription: "Toolbar Command")
+        item.action = #selector(RecordingWindow.probeCommand)
+        item.autovalidates = false
+        item.isEnabled = true
+        return item
     }
 
     func changeButton(_ operation: String, title: String?) -> Bool {

@@ -55,7 +55,8 @@ private final class ScriptPage: NSObject, WKNavigationDelegate {
     }
 }
 
-@MainActor
+/// One page after the other: the limit of a page must not run while others have their turn.
+@Suite(.serialized) @MainActor
 struct PageScriptTests {
     @Test func elementsAndTextAreDescribed() async throws {
         let page = try await ScriptPage("""

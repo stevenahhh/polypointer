@@ -18,6 +18,11 @@ extension HumanFocusMonitor: TakeoverFocus {}
 /// It does not start while the person presses anything, composes text or types into a secure field, or while
 /// any of that is not known. Their first input ends it: nothing more is posted, what it holds down is let
 /// go and the cursor returns to where it was. Then the action is never `done`.
+///
+/// It drags nothing. After a swipe to another Space or in Mission Control the release would drop what is dragged
+/// into whatever is under the pointer, and nothing public prevents that safely: Escape ends only some drags and goes
+/// to the window with the keyboard, which is the person's by then, and the place where the drag began is
+/// covered too. So a button stays where it was pressed until it is let go.
 public final class PointerTakeover: Sendable {
     static let answerTimeout = Duration.seconds(1)
     /// When the app is dead, macOS no longer counts its child as a part of it, and whether the watchdog may then
@@ -164,8 +169,15 @@ public final class PointerGesture: Sendable {
         var isComplete = false
     }
 
+    private struct Held {
+        let input: HeldInput
+        let id: HoldID
+        /// Where a button was pressed.
+        let place: CGPoint?
+    }
+
     private struct State {
-        var held: [(input: HeldInput, id: HoldID)] = []
+        var held: [Held] = []
         /// What the watchdog still takes for held, also while a release hangs.
         var known: Set<HoldID> = []
         var posted = 0
@@ -205,7 +217,8 @@ public final class PointerGesture: Sendable {
         (self.clock, self.releaseLimit) = (clock, releaseLimit)
     }
 
-    /// For an event that holds nothing down, such as a movement. One that presses or lets go is refused.
+    /// For an event that holds nothing down, such as a movement. One that presses or lets go is refused, and so is
+    /// one that would drag.
     public func post(_ permit: borrowing ActionPermit, _ event: CGEvent) throws(ActionError) {
         guard event.kind == .other else { throw .notDispatched(.unsupported) }
         try deliver(permit, holding: nil, event)
@@ -227,17 +240,28 @@ public final class PointerGesture: Sendable {
     /// Lets go of it. This needs no permission, and does nothing if it was let go already.
     public func letGo(_ input: HeldInput) {
         // It is let go in any case, but what is dropped in another window is no success.
-        if let cursor = hands.cursor, !target.isOnTop(window, at: cursor) { cut(.moved) }
+        let place = state.withLock { $0.held.last { $0.input == input }?.place }
+        if let place = place ?? hands.cursor, !target.isOnTop(window, at: place) { cut(.moved) }
         // If an event hangs, the end of the gesture lets go.
         guard turn.wait(timeout: .now() + releaseLimit) == .success else { return }
         defer { turn.signal() }
-        let id: HoldID? = state.withLock { state in
-            state.held.lastIndex { $0.input == input }.map { state.held.remove(at: $0).id }
+        let held = state.withLock { state in
+            state.held.lastIndex { $0.input == input }.map { state.held.remove(at: $0) }
         }
-        guard let id else { return }
-        if !person.holds(input) { hands.letGo(input) }
-        released([id])
+        guard let held else { return }
+        letGo(held)
+        released([held.id])
     }
+
+    /// Where it was pressed, because the hand of the person can have moved the pointer since.
+    private func letGo(_ held: Held) {
+        guard !person.holds(held.input) else { return }
+        if let place = held.place, let cursor = hands.cursor, !Self.isSame(place, cursor) { _ = hands.returnCursor(to: place) }
+        hands.letGo(held.input)
+    }
+
+    /// Less than any app takes for the beginning of a drag.
+    private static func isSame(_ one: CGPoint, _ other: CGPoint) -> Bool { abs(one.x - other.x) <= 1 && abs(one.y - other.y) <= 1 }
 
     func watch(with watch: any PersonWatch) { state.withLock { $0.watch = watch } }
 
@@ -309,7 +333,7 @@ public final class PointerGesture: Sendable {
             defer { state.held = [] }
             return (state.held, state.posted, state.cause ?? .released)
         }
-        for hold in held.reversed() where !person.holds(hold.input) { hands.letGo(hold.input) }
+        for hold in held.reversed() { letGo(hold) }
         let cursorReturned = posted == 0 || hands.returnCursor(to: start)
         released(held.map(\.id))
         state.withLock {
@@ -321,6 +345,9 @@ public final class PointerGesture: Sendable {
         _ permit: borrowing ActionPermit, holding: (input: HeldInput, id: HoldID)?, _ event: CGEvent
     ) throws(ActionError) {
         guard event.isFromPrivateSource else { throw .notDispatched(.unsupported) }
+        if event.movesPointer, let place = state.withLock({ $0.held.last { $0.place != nil }?.place }) {
+            guard Self.isSame(place, event.location) else { throw .notDispatched(.unsupported) }
+        }
         let isSeen = state.withLock { $0.watch?.isSeeing ?? false } && !person.isSecureInputOn
         if !isSeen { cut(.unseen) }
         if !holds.isAvailable { cut(.unguarded) }
@@ -339,7 +366,8 @@ public final class PointerGesture: Sendable {
             guard state.cause == nil, !stop.isStopped else { return false }
             state.posted += 1
             if let holding {
-                state.held.append(holding)
+                let isButton = if case .button = holding.input { true } else { false }
+                state.held.append(Held(input: holding.input, id: holding.id, place: isButton ? event.location : nil))
                 state.known.insert(holding.id)
             }
             return true

@@ -27,6 +27,14 @@ extension CGEvent {
         }
     }
 
+    /// Whether it takes the pointer to its place, and with it whatever is held.
+    var movesPointer: Bool {
+        switch type {
+        case .mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged, .leftMouseDown, .rightMouseDown, .otherMouseDown: true
+        default: false
+        }
+    }
+
     /// Otherwise the event would change what the system takes for the state of the hardware.
     var isFromPrivateSource: Bool {
         let shared = [CGEventSourceStateID.combinedSessionState, .hidSystemState].map { Int64($0.rawValue) }

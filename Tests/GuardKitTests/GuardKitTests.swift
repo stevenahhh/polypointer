@@ -407,6 +407,38 @@ import Testing
         _ = await result
     }
 
+    /// After a swipe to another Space nothing can undo a drag safely, so none begins.
+    @Test func whatIsHeldIsNotMovedToAnotherPlace() async {
+        for event in [{ .drag(at: CGPoint(x: 40, y: 0)) }, { .move(at: CGPoint(x: 40, y: 0)) }] as [@Sendable () -> CGEvent] {
+            let record = Record()
+            let hands = FakeHands(record)
+            let result = await run(takeover(holds: FakeHolds(record), hands: hands), { gesture, permit throws(ActionError) in
+                try await gesture.press(.left, permit, .leftDown)
+                try gesture.post(permit, event())
+            })
+            #expect(record.all == ["will hold button 0", "down button 0"] + undone)
+            guard case .failure(.dispatchedUnverified) = result else { return #expect(Bool(false), "\(result)") }
+        }
+        let withAModifier = await run(takeover(), { gesture, permit throws(ActionError) in
+            try await gesture.press(.shift, permit, .key(56, isDown: true))
+            try gesture.post(permit, .move(at: CGPoint(x: 40, y: 0)))
+        })
+        #expect(withAModifier == .success(.restored), "a held key drags nothing")
+    }
+
+    /// The hand of the person can have moved the pointer with our button down.
+    @Test func aButtonIsLetGoWhereItWasPressed() async {
+        let hands = FakeHands(record)
+        _ = await run(takeover(hands: hands), { [monitor] gesture, permit throws(ActionError) in
+            try await gesture.press(.left, permit, .mouse(.leftMouseDown, at: CGPoint(x: 7, y: 8)))
+            hands.personMoves(to: CGPoint(x: 300, y: 300))
+            monitor.send(.input)
+            await hands.returned.wait()
+        })
+        #expect(hands.releasedAt == [CGPoint(x: 7, y: 8)])
+        #expect(hands.cursor == FakeHands.start)
+    }
+
     @Test func thereIsOneGestureAtATime() async {
         let takeover = takeover(focus: FakeFocus(refusesASecond: false))
         let inner = Record()

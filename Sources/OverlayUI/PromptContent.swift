@@ -58,7 +58,7 @@ struct PromptContent: Equatable {
     init(_ subject: PromptSubject, names: SeatNames, styles: TextStyles = TextStyles()) {
         let text = names.text, width = Self.innerWidth * styles.unit
         self.styles = styles
-        hint = text(.promptHardwareOnly)
+        hint = text(.promptHint)
         voiceOverHelp = text(.promptVoiceOver)
         more = text(.promptNewAppMore)
         switch subject {

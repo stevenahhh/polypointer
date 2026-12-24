@@ -146,7 +146,7 @@ struct AppTextsTests {
         #expect(Array(read.prefix(11)) == [
             "Polypointer", "Agent 1 wants to click", text(.promptTextsChanged), text(.promptRisky), "From the app: Delete",
             "What the app shows around the target", "From the app: Alice Kim", "From the app: Design team",
-            "From the app: Editor, Notes", text(.promptQuoteNote), text(.promptHardwareOnly),
+            "From the app: Editor, Notes", text(.promptQuoteNote), text(.promptHint),
         ])
         let places = try cells.map { cell in
             let field = try #require(cell.controlView)

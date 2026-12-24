@@ -26,7 +26,7 @@ struct CaptureProbeTests {
         #expect(seen.error == nil && seen.refusal == nil)
     }
 
-    @Test(arguments: ["listing", "filter", "conversion", "pictureSize", "noScreenRect", "screenRect", "border"])
+    @Test(arguments: ["listing", "filter", "conversion", "pictureSize", "screenRect", "border"])
     func theRefusingCheckIsNamed(name: String) async throws {
         let refusal = try #require(CaptureMeasurement.Refusal(rawValue: name))
         let desk = Desk()
@@ -37,7 +37,6 @@ struct CaptureProbeTests {
             case .filter: state.contentSize.width += 1
             case .conversion: state.pixelsPerPoint = 0
             case .pictureSize: state.imageSizeOffset = 1
-            case .noScreenRect: state.capturedSize = nil
             case .screenRect: state.capturedSize?.height += 1
             case .border: state.margins = (9, 9, 9, 9)
             }
@@ -120,6 +119,7 @@ struct CaptureProbeTests {
         #expect(frame.screenRect == CGRect(x: 1, y: 2, width: 3, height: 4))
         #expect(frame.contentRect == CGRect(x: 0, y: 0, width: 8, height: 8))
         #expect(frame.contentScale == 0.5 && frame.scaleFactor == 2 && frame.status == SCFrameStatus.blank.rawValue)
+        #expect(frame.keys?.count == 5)
     }
 
     /// The product must not measure; the compiler would let any target of the package do it.

@@ -59,6 +59,24 @@ struct WindowCatalogTests {
         #expect(try catalog.match(Fixture.b) == .one(Fixture.shown(1, Fixture.frameA, nil)))
     }
 
+    /// As measured right after a start: while a window opens, the window server lists it a little smaller, and
+    /// the app names its final frame already.
+    @Test func windowThatIsStillOpeningIsNotYetKnown() throws {
+        harness.server.set([Fixture.info(Fixture.a, Fixture.frameA.insetBy(dx: 3, dy: 3), "A"), Fixture.infoB, Fixture.infoPage])
+        #expect(try catalog.match(Fixture.a) == .changed)
+        #expect(try catalog.match(Fixture.b) == .one(Fixture.shownB))
+        harness.server.set([Fixture.infoA, Fixture.infoB, Fixture.infoPage])
+        #expect(try catalog.match(Fixture.a) == .one(Fixture.shownA))
+    }
+
+    @Test func windowThatIsNotOnScreenOrNotListedIsNotFound() throws {
+        harness.accessibility.setWindows([Fixture.shownB], pid: Fixture.editor)
+        harness.server.set([Fixture.info(Fixture.a, Fixture.frameA, "A", onScreen: false), Fixture.infoB, Fixture.infoPage])
+        #expect(try catalog.match(Fixture.a) == .notFound)
+        harness.server.set([Fixture.infoB, Fixture.infoPage])
+        #expect(try catalog.match(Fixture.a) == .notFound)
+    }
+
     @Test func lateCloseOfAnOldWindowDoesNotCloseItsSuccessor() async throws {
         #expect(try await harness.watch(Fixture.a) == .watching)
         harness.server.set([Fixture.infoB, Fixture.infoPage])

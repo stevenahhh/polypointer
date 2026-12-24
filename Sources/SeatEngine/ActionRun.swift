@@ -44,7 +44,7 @@ extension SeatEngine {
             case .interrupted(let cause): return stopped(cause)
             }
             let assessed = RiskAssessment(
-                level: max(resolved.level, declaredRisk), label: resolved.label, identity: resolved.identity,
+                level: max(resolved.level, declaredRisk), label: resolved.label, names: resolved.names, identity: resolved.identity,
                 surroundings: resolved.surroundings
             )
 
@@ -58,7 +58,16 @@ extension SeatEngine {
             guard let (context, mark) = admitted, context.proximity != .sameWindow else {
                 return finish(.refused(.wouldDivertHumanInput))
             }
-            if let ruledOut = resolved.refusal { return finish(.refused(ruledOut)) }
+            if let ruledOut = resolved.refusal {
+                // Typing can set off what inserting the same text does not, so the one backend that would act is
+                // rated by itself. A fallback to another one is refused here again.
+                var ignored: Refusal?
+                guard ruledOut == .otherControl, mayRateForOne,
+                      let choice = chooseBackend(intent, context: context, skipping: skipped, refusal: &ignored)
+                else { return finish(.refused(ruledOut)) }
+                (rated, mayRateForOne) = (choice.kind, false)
+                continue
+            }
             if let basis = approvedRisk ?? approvedTakeover {
                 guard let identity = assessed.identity, identity == basis.identity,
                       assessed.surroundings == basis.surroundings
@@ -225,7 +234,7 @@ extension SeatEngine {
     ) async -> Confirmation {
         let request = ConfirmationRequest(
             seat: context.seat, window: context.window, intent: intent.kind, reason: reason, label: target.label,
-            surroundings: target.surroundings,
+            names: target.names, surroundings: target.surroundings,
             textsChangedAfterApproval: takeUnused(
                 UnusedApproval(window: context.window, intent: intent.kind, label: target.label), for: context.seat
             )
@@ -266,6 +275,6 @@ private extension RiskAssessment {
     /// label, at the same or a lower level. That includes a fallback to another backend, for example
     /// from inserted text to key events, because the prompt would have been the same.
     func covers(_ other: RiskAssessment) -> Bool {
-        identity != nil && identity == other.identity && label == other.label && level >= other.level
+        identity != nil && identity == other.identity && label == other.label && names == other.names && level >= other.level
     }
 }

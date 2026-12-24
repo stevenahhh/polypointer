@@ -454,6 +454,15 @@ import Testing
         guard case .failure(.dispatchedUnverified) = result else { return #expect(Bool(false), "\(result)") }
     }
 
+    /// After an approval, which every takeover has. Nobody has said yet that the texts were compared.
+    @Test func noTakeoverBeginsWhileTheTextsMustBeUnchanged() async {
+        let takeover = takeover()
+        await #expect(throws: ActionError.notDispatched(.surroundingsChanged)) {
+            _ = try await takeover.run(validity.permit(.takeOverPointer, textsMustBeUnchanged: true)) { _, _ in }
+        }
+        #expect(record.all == [] && !focus.isRunning)
+    }
+
     @Test func thereIsOneGestureAtATime() async {
         let takeover = takeover(focus: FakeFocus(refusesASecond: false))
         let inner = Record()

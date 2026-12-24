@@ -76,6 +76,8 @@ public final class PointerTakeover: Sendable {
         _ body: @Sendable (PointerGesture, borrowing ActionPermit) async throws(ActionError) -> T
     ) async throws(ActionError) -> (T, HumanGuard.Report) {
         guard permit.guardPlan == .takeOverPointer, isAvailable else { throw .notDispatched(.unsupported) }
+        // Until the driver can say here that it compared them, nobody has.
+        guard !permit.textsMustBeUnchanged else { throw .notDispatched(.surroundingsChanged) }
         guard let start = hands.cursor else { throw .notDispatched(.humanPresent) }
         let gesture = PointerGesture(
             seat: permit.seat, window: permit.window, start: start, hands: hands, person: person, holds: holds, target: target,

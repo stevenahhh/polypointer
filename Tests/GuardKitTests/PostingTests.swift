@@ -77,6 +77,14 @@ import Testing
         #expect(hands.record.all == [])
     }
 
+    /// After an approval. Nobody has said yet that the texts were compared.
+    @Test func noEventGoesOutWhileTheTextsMustBeUnchanged() {
+        #expect(throws: ActionError.notDispatched(.surroundingsChanged)) {
+            _ = try verify.authorize(validity.permit(.verifyOnly, textsMustBeUnchanged: true))
+        }
+        #expect(validity.events == 0)
+    }
+
     @Test func aPressNeedsTheWatchdogAndIsNeverTakenForAMovement() {
         let refused: [CGEvent] = [
             .leftDown, .leftUp, .key(7, isDown: true), .key(7, isDown: false), .key(56, isDown: true),

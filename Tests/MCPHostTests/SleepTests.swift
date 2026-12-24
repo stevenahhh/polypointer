@@ -48,4 +48,28 @@ import Testing
         #expect(client.receipts(for: id) == ["done"])
         try await host.stop()
     }
+
+    @Test(arguments: [false, true]) func theRelayFailsUnlessEverythingWasTold(_ isCutOff: Bool) async throws {
+        let relay = try await SignedRelay()
+        let host = try await Self.host(relay.verifier)
+        let run = try RelayRun(relay.path, host.scratch.endpoint.path, reading: false)
+        try await Self.lease(host)
+        try run.send(["jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": ["name": "observe", "arguments": ["include_image": true]]])
+        try await Self.waitUntilAnswersWait(host, 1)
+        try run.send(["jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": ["name": "click", "arguments": .object(TestClient.clickArguments)]])
+        try await Self.waitUntilAnswersWait(host, 2)
+        run.endInput()
+        try await host.awake.sleepBegan(SeatServerLimits().closeTimeout)
+        host.clock.pass(Self.sleep)
+        if isCutOff {
+            try await host.awake.expire(SeatServerLimits().closeTimeout)
+            try await host.stop()
+        }
+        run.startReading()
+        #expect(try await run.exitCode() == (isCutOff ? 1 : 0))
+        #expect(run.output.value.contains(#""outcome":"done""#) == !isCutOff)
+        #expect(run.errors.value.contains("without a receipt") == isCutOff)
+        #expect(!run.output.value.utf8.contains(RelaySocket.everythingTold))
+        try await host.stop()
+    }
 }

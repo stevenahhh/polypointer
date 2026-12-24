@@ -317,9 +317,11 @@ final class RelayRun: Sendable {
     private let outputPipe = Pipe(), errorPipe = Pipe()
     private let ended = Watched<(code: Int32?, open: Int)>((nil, 2))
 
-    convenience init(_ relay: String, _ socket: String) throws { try self.init([relay, "--socket", socket]) }
+    convenience init(_ relay: String, _ socket: String, reading: Bool = true) throws {
+        try self.init([relay, "--socket", socket], reading: reading)
+    }
 
-    init(_ command: [String]) throws {
+    init(_ command: [String], reading: Bool = true) throws {
         let process = Process()
         process.executableURL = URL(filePath: command[0])
         process.arguments = Array(command.dropFirst())
@@ -327,6 +329,11 @@ final class RelayRun: Sendable {
         process.terminationHandler = { [ended] process in ended.update { $0.code = process.terminationStatus } }
         process.standardOutput = outputPipe
         process.standardError = errorPipe
+        try process.run()
+        if reading { startReading() }
+    }
+
+    func startReading() {
         for (pipe, text) in [(outputPipe, output), (errorPipe, errors)] {
             pipe.fileHandleForReading.readabilityHandler = { [ended] handle in
                 let data = handle.availableData
@@ -338,7 +345,6 @@ final class RelayRun: Sendable {
                 }
             }
         }
-        try process.run()
     }
 
     func send(_ message: Value) throws {

@@ -193,9 +193,11 @@ public actor SeatServer {
                 await transport.sendsEnded()
                 var report = await session.undeliveredFields
                 if case .closed(let unreleased) = closure, !unreleased.isEmpty { report["unreleased_input"] = unreleased.toolValue }
-                guard !report.isEmpty else { return }
-                report["event"] = "seat_closed"
-                await transport.sendReport(report)
+                if !report.isEmpty {
+                    report["event"] = "seat_closed"
+                    guard await transport.sendReport(report) else { return }
+                }
+                if await session.undeliveredFields.isEmpty { await transport.sendEnd() }
             })
         }.value
         await server.stop()
@@ -232,6 +234,7 @@ public actor SeatServer {
     private nonisolated func refuse(_ descriptor: Int32, _ refusal: ConnectionRefusal) {
         log.notice("connection refused: \(refusal.message, privacy: .public)")
         let line = #"{"error":{"code":-32000,"message":"\#(refusal.message)"},"id":null,"jsonrpc":"2.0"}"# + "\n"
+            + String(UnicodeScalar(RelaySocket.everythingTold)) + "\n"
         _ = Array(line.utf8).withUnsafeBytes { write(descriptor, $0.baseAddress, $0.count) }
     }
 }

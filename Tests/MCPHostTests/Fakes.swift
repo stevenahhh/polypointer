@@ -438,6 +438,7 @@ final class TestClient: Sendable {
             while let newline = pending.firstIndex(of: 0x0A) {
                 let line = Data(pending[pending.startIndex..<newline])
                 pending = Data(pending[(newline + 1)...])
+                if line == Data([RelaySocket.everythingTold]) { continue }
                 received.update { state in
                     state.text += String(decoding: line, as: UTF8.self)
                     let value = try? JSONDecoder().decode(Value.self, from: line)

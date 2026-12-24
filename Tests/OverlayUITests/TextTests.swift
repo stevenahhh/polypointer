@@ -159,6 +159,14 @@ struct PromptContentTests {
         #expect(content.notes.first == "This action may send, pay for or delete something.")
     }
 
+    @Test func aPressThatSetsOffSeveralControlsNamesEachOnALineOfItsOwn() {
+        let request = Fixture.request(label: "Save + Delete", names: ["Save", "Delete"], surroundings: Surroundings(["Alice Kim"]))
+        let rows = content(.action(request)).rows
+        #expect(rows.map(\.label) == ["Agent", "Click on", "Also sets off", "App", "Window"])
+        #expect(rows[1].value == "\u{201C}\u{2068}Save\u{2069}\u{201D}" && rows[2].value == "\u{201C}\u{2068}Delete\u{2069}\u{201D}")
+        #expect(rows.map { $0.nearby?.label } == [nil, nil, "What the app shows around one or more of these", nil, nil])
+    }
+
     @Test func onlyAPromptAfterAnUnusedApprovalSaysWhyItAppearsAgain() {
         let again = content(.action(Fixture.request(label: "Delete", textsChanged: true)))
         #expect(again.repeatReason == Localizer(preferences: ["en"])(.promptTextsChanged))

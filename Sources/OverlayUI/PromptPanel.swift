@@ -147,7 +147,8 @@ final class PromptView: NSView {
         }
         let grid = NSGridView(views: cells)
         for index in wide { grid.row(at: index).mergeCells(in: NSRange(location: 0, length: 2)) }
-        grid.rowSpacing = 6
+        // Three controls take a row more than anything else, and the height is limited.
+        grid.rowSpacing = cells.count > 6 ? 4 : 6
         grid.columnSpacing = columnSpacing
         grid.rowAlignment = .firstBaseline
         grid.column(at: 0).width = nameWidth

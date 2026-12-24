@@ -71,12 +71,15 @@
 "field.window" = "창";
 "field.target" = "대상";
 "field.action" = "작업";
+"field.press" = "클릭 대상";
+"field.also" = "함께 작동";
 "field.identifier" = "식별자";
 "field.location" = "위치";
 "nearby.label" = "앱이 대상 주변에 표시한 텍스트입니다.";
 "nearby.label.drag" = "앱이 시작점이나 끝점 주변에 표시한 텍스트입니다.";
+"nearby.label.several" = "앱이 위 항목 중 하나 이상의 주변에 표시한 텍스트입니다.";
 "nearby.none" = "앱이 추가로 제공한 텍스트가 없습니다.";
-"nearby.unknown" = "대상 주변의 텍스트를 읽지 못했습니다.";
+"nearby.unknown" = "주변 텍스트를 읽지 못했습니다.";
 "nearby.unreadable" = "읽을 수 없는 텍스트";
 "nearby.spoken" = "앱 텍스트: %1$@";
 "action.click" = "클릭";

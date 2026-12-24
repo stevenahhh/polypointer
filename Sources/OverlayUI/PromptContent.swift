@@ -17,6 +17,8 @@ struct PromptContent: Equatable {
     /// Less than two lines of the value column. Wrapped at words, two neighboring lines are always
     /// fuller than one line, so a path of this width never needs more than three.
     static let pathWidth: CGFloat = 460
+    /// Less than a line of the value column, so the closing quotation mark is always visible.
+    private static let controlWidth: CGFloat = 240
 
     let title: String
     /// Why the prompt appears again; nil when it does not.
@@ -46,17 +48,20 @@ struct PromptContent: Equatable {
             title = text(request.reason == .pointerTakeover ? .promptTakeoverTitle : .promptActionTitle)
             // The reason takes three lines below the title. What the approved prompt showed as well takes one
             // line each instead; the title of the window may be new.
-            let isRepeated = request.textsChangedAfterApproval
-            rows = [
-                Row(label: text(.fieldAgent), value: names.seat(request.seat)),
+            let isRepeated = request.textsChangedAfterApproval, isOne = request.names.isEmpty
+            let nearby = AppTexts(request, text: text)
+            let target = [
                 Row(label: text(.fieldAction), value: text(request.intent.message)),
                 Row(
                     label: text(.fieldTarget), value: UntrustedText.clean(request.label) ?? text(.labelUnknown),
-                    maxLines: isRepeated ? 1 : 3, nearby: AppTexts(request, text: text)
+                    maxLines: isRepeated ? 1 : 3, nearby: nearby
                 ),
-                Row(label: text(.fieldApp), value: names.app(window), maxLines: isRepeated ? 1 : 2),
-                Row(label: text(.fieldWindow), value: names.title(window), maxLines: 2),
             ]
+            rows = [Row(label: text(.fieldAgent), value: names.seat(request.seat))]
+                + (isOne ? target : Self.controls(request.names, nearby: nearby, text: text)) + [
+                    Row(label: text(.fieldApp), value: names.app(window), maxLines: isRepeated || !isOne ? 1 : 2),
+                    Row(label: text(.fieldWindow), value: names.title(window), maxLines: isOne ? 2 : 1),
+                ]
             let reason: Message = switch request.reason {
             case .risk(.risky): .promptRisky
             case .risk(.unclassified), .risk(.safe): .promptUnclassified
@@ -94,6 +99,18 @@ struct PromptContent: Equatable {
             rows = []
             notes = [text(.promptResumeNote)]
             approve = text(.promptResume)
+        }
+    }
+
+    /// A line for every control that one press sets off, so none is hidden behind the cut of another.
+    @MainActor
+    private static func controls(_ names: [String], nearby: AppTexts, text: Localizer) -> [Row] {
+        names.enumerated().map { index, name in
+            let quote = UntrustedText.clean(name).map { UntrustedText.quoted($0, width: controlWidth, font: PromptView.valueFont) }
+            return Row(
+                label: text(index == 0 ? .fieldPress : .fieldAlso), value: quote ?? text(.nearbyUnreadable),
+                nearby: index == names.count - 1 ? nearby : nil
+            )
         }
     }
 

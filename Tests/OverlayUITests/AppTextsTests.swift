@@ -58,7 +58,7 @@ struct AppTextsTests {
     @Test func noTextUnknownTextsAndAnUnreadableTextAreToldApart() throws {
         let (none, unknown) = (try nearby(.none), try nearby(.unknown))
         #expect(none.label == "The app gives no further text." && none.lines.isEmpty)
-        #expect(unknown.label == "The texts around the target could not be read." && unknown.lines.isEmpty)
+        #expect(unknown.label == "The texts nearby could not be read." && unknown.lines.isEmpty)
         // `Surroundings` leaves such a text out. The line is for the case that the two ever clean differently.
         let lines = [Self.unreadable, "Alice"].map { AppTexts.Line($0, text: Localizer(preferences: ["en"])) }
         #expect(lines.map(\.shown) == ["Unreadable text", quoted("Alice")])
@@ -89,6 +89,22 @@ struct AppTextsTests {
             #expect(line.shown.allSatisfy { !$0.isNewline })
             #expect(line.shown.dropFirst().dropLast().unicodeScalars.allSatisfy { !$0.properties.isQuotationMark || $0 == "'" })
             #expect(line.spoken.hasPrefix("From the app: "))
+        }
+    }
+
+    /// The label holds them all in one line, and behind a long first name the others would be cut off.
+    @Test(arguments: hostile)
+    func everyControlOfAPressIsInSightWhateverTheOthersAreCalled(raw: String) throws {
+        let request = Fixture.request(label: "\(raw) + Delete + \(raw)", names: [raw, "Delete", raw])
+        let names = SeatNames(directory: FakeDirectory(), text: Localizer(preferences: ["en"]))
+        let view = PromptView(PromptContent(.action(request), names: names), onDown: { _, _ in }, onUp: { _, _ in })
+        view.layoutSubtreeIfNeeded()
+        let labels = all(view).compactMap { $0 as? NSTextField }.filter { $0.stringValue.hasPrefix("\u{201C}") }
+        #expect(labels.count == 3 && labels.contains { $0.stringValue == quoted("Delete") })
+        for label in labels {
+            #expect(label.stringValue.hasSuffix("\u{201D}"))
+            #expect(label.attributedStringValue.size().width + 4 <= label.bounds.width, "\(label.stringValue)")
+            #expect(label.bounds.height <= 20)
         }
     }
 

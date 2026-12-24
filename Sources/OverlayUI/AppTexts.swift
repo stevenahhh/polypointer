@@ -35,7 +35,7 @@ struct AppTexts: Equatable {
         label = switch texts?.isEmpty {
         case nil: text(.nearbyUnknown)
         case true?: text(.nearbyNone)
-        case false?: text(isDrag ? .nearbyDragLabel : .nearbyLabel)
+        case false?: text(isDrag ? .nearbyDragLabel : request.names.isEmpty ? .nearbyLabel : .nearbySeveralLabel)
         }
         lines = (texts ?? []).map { Line($0, text: text) }
     }

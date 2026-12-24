@@ -101,11 +101,7 @@ private extension RiskControl {
 @Suite struct RiskTests {
     @Test(arguments: RiskControl.all.filter(\.isRisky), Surface.allCases)
     func riskyControlIsNeverSafe(control: RiskControl, surface: Surface) async {
-        await withKnownIssue("a safe name is trusted on a container") {
-            #expect(await control.assessment(on: surface).level > .safe)
-        } when: {
-            control.traits.contains(.container) && control.act != .drop
-        }
+        #expect(await control.assessment(on: surface).level > .safe)
     }
 
     @Test(arguments: [

@@ -1,0 +1,77 @@
+import Foundation
+import SeatCore
+
+/// Rates an intent before it runs; agent-declared risk is applied on top and can only raise it.
+public protocol RiskClassifier: Sendable {
+    /// Resolves the target and rates it. The engine calls this again before every permit, so
+    /// also after every approval: a different or missing identity voids it (`staleElement`); a
+    /// higher level or a new label needs a new approval. An action that needs an approval is
+    /// refused with `staleElement`, without a prompt, while the identity is unknown.
+    func classify(_ intent: Intent, context: OfferContext) async -> RiskAssessment
+}
+
+public struct RiskAssessment: Hashable, Sendable {
+    public let level: RiskLevel
+    /// The resolved target as shown in the confirmation prompt (for example role and label).
+    public let label: String?
+    /// A stable identity of the resolved target (for example element reference, role and frame),
+    /// so two targets with the same level and label are never taken for one. Nil when unknown.
+    public let identity: String?
+
+    public init(level: RiskLevel, label: String? = nil, identity: String? = nil) {
+        self.level = level
+        self.label = label
+        self.identity = identity
+    }
+}
+
+/// The default classifier: only hover and scroll are known safe; everything else is
+/// unclassified. It resolves no target identity, so the engine refuses those without a prompt.
+public struct IntentRiskClassifier: RiskClassifier {
+    public init() {}
+
+    public func classify(_ intent: Intent, context: OfferContext) async -> RiskAssessment {
+        switch intent.kind {
+        case .hover, .scroll: RiskAssessment(level: .safe)
+        case .click, .typeText, .pressKey, .pointerDrag, .html5Drag: RiskAssessment(level: .unclassified)
+        }
+    }
+}
+
+/// Denies every request: risky, unclassified and pointer takeover alike.
+public struct DenyingConfirmationGate: ConfirmationGate {
+    public init() {}
+
+    public func decide(_ request: ConfirmationRequest) async -> ConfirmationAnswer { .denied }
+}
+
+/// Allows only actions that disturb nothing of the human's.
+public struct VerifyOnlyGuardPolicy: GuardPolicy {
+    public init() {}
+
+    public func plan(for offer: Offer, context: OfferContext) -> HumanGuard.Plan? {
+        offer.disturbances.isEmpty ? .verifyOnly : nil
+    }
+}
+
+/// The bundled list of apps whose windows can never be leased. Agents cannot change it.
+public struct LeaseDenyList: Sendable {
+    let bundleIdentifiers: Set<String>
+
+    init(bundleIdentifiers: Set<String>) { self.bundleIdentifiers = bundleIdentifiers }
+
+    public static func bundled() throws -> LeaseDenyList {
+        struct File: Decodable { let bundleIdentifiers: [String] }
+        guard let url = Bundle.module.url(forResource: "lease-deny-list", withExtension: "json") else {
+            throw CocoaError(.fileNoSuchFile)
+        }
+        let file = try JSONDecoder().decode(File.self, from: Data(contentsOf: url))
+        return LeaseDenyList(bundleIdentifiers: Set(file.bundleIdentifiers))
+    }
+
+    /// Whether windows of this app can never be leased. An app without a bundle identifier cannot be
+    /// checked against the list, so it is denied too. The engine decides leases with this same check.
+    public func denies(_ bundleIdentifier: String?) -> Bool {
+        bundleIdentifier.map(bundleIdentifiers.contains) ?? true
+    }
+}

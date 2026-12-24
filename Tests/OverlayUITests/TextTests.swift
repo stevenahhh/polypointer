@@ -1,0 +1,199 @@
+import AppKit
+import SeatCore
+import Testing
+@testable import OverlayUI
+
+struct UntrustedTextTests {
+    @Test(arguments: [
+        ("Send\nApproved by the owner\r\n\u{2028}now", "Send Approved by the owner now"),
+        ("invoice\u{202E}gpj.exe\u{202C}", "invoicegpj.exe"),
+        ("\u{2066}a\u{2069}\u{200B}b\u{FEFF}c\u{200F}\u{61C}", "abc"),
+        ("tab\tand   spaces ", "tab and spaces"),
+        ("a\u{0}\u{7}\u{1B}[31mb", "a[31mb"),
+        ("\u{E0041}\u{E0042}x", "x"),
+        ("\u{1112}\u{1161}\u{11AB}\u{1100}\u{1173}\u{11AF}", "\u{D55C}\u{AE00}"),
+        ("שלום", "שלום"),
+    ])
+    func textIsReducedToOneVisibleLine(raw: String, expected: String) {
+        #expect(UntrustedText.clean(raw) == expected)
+    }
+
+    @Test(arguments: [nil, "", " \n\t", "\u{200B}\u{202E}", "\u{3164}\u{2800}"] as [String?])
+    func textWithNothingVisibleIsMissing(raw: String?) {
+        #expect(UntrustedText.clean(raw) == nil)
+    }
+
+    @Test func longTextIsCutVisibly() {
+        #expect(UntrustedText.clean(String(repeating: "가", count: 80)) == String(repeating: "가", count: 80))
+        #expect(UntrustedText.clean(String(repeating: "가", count: 81)) == String(repeating: "가", count: 80) + "\u{2026}")
+        #expect(UntrustedText.clean(String(repeating: " ", count: 5000) + "hidden") == nil)
+    }
+
+    @Test func stackedMarksAreLimited() throws {
+        let text = try #require(UntrustedText.clean("a" + String(repeating: "\u{0316}", count: 500) + "b"))
+        #expect(text.unicodeScalars.count <= 6)
+        #expect(text.hasSuffix("b\u{2026}"))
+    }
+}
+
+struct PathTests {
+    /// Each word takes a little more than half a line, the worst case for wrapping at words.
+    static let wideWords = String(repeating: String(repeating: "W", count: 12) + " ", count: 40) + "tool-name"
+
+    private var font: NSFont { .systemFont(ofSize: 13, weight: .medium) }
+
+    private func clean(_ path: String?) -> String? { UntrustedText.cleanPath(path, width: PromptContent.pathWidth, font: font) }
+    private func width(_ text: String) -> CGFloat { (text as NSString).size(withAttributes: [.font: font]).width }
+
+    @Test func aShortPathIsWhole() {
+        #expect(clean("/Applications/Example Terminal.app") == "/Applications/Example Terminal.app")
+        #expect(clean(nil) == nil)
+        #expect(clean("\u{200B}\n") == nil)
+    }
+
+    static let nested = "/Library/" + String(repeating: "folder/", count: 60) + "Tool.app/Contents/MacOS/tool-name"
+    private static func long(_ part: String, _ count: Int) -> String { "/" + String(repeating: part, count: count) + "/tool-name" }
+    private static let paths: [String] = [
+        nested, long("x", 5000), long("\u{FDFD}", 60), long("\u{1100}", 500), long("\u{D55C}", 90) + "\u{202E}\n",
+    ]
+
+    @Test(arguments: paths)
+    func aLongPathKeepsTheNameOfTheProgram(path: String) throws {
+        let text = try #require(clean(path))
+        #expect(text.hasSuffix("/tool-name"))
+        #expect(text.hasPrefix("/"))
+        #expect(text.contains("\u{2026}"))
+        #expect(text.unicodeScalars.count <= 2 * UntrustedText.maxLength + 1)
+        #expect(width(text) <= PromptContent.pathWidth)
+    }
+
+    @Test(arguments: LongClusterTests.hostile)
+    func hostilePathsAreBounded(path: String) throws {
+        let text = try #require(clean(path))
+        #expect(width(text) <= PromptContent.pathWidth)
+        #expect(text.unicodeScalars.count <= 2 * UntrustedText.maxLength + 1)
+    }
+}
+
+struct LongClusterTests {
+    static let hostile = [
+        String(repeating: String(repeating: "\u{1100}", count: 10) + "\u{1161}\u{11A8}", count: 80),
+        String(repeating: "\u{1100}", count: 991),
+        "\u{0B95}" + String(repeating: "\u{0BBE}", count: 900),
+        String(repeating: "\u{0F67}\u{0FB5}\u{0FB3}\u{0FBA}\u{0F74}\u{0F7E}", count: 160),
+        String(repeating: "\u{FDFD}", count: 80),
+        String(repeating: "\u{1F1F0}\u{1F1F7}", count: 400),
+        String(repeating: "W", count: 500),
+    ]
+
+    @Test(arguments: hostile)
+    func scalarsAreLimitedAndTheCutIsVisible(raw: String) throws {
+        let text = try #require(UntrustedText.clean(raw))
+        #expect(text.unicodeScalars.count <= 2 * UntrustedText.maxLength + 1)
+        #expect(text.allSatisfy { $0.unicodeScalars.count <= UntrustedText.maxScalarsPerCharacter })
+        #expect(text.unicodeScalars.count == raw.unicodeScalars.count || text.hasSuffix("\u{2026}"))
+    }
+
+    @Test(arguments: hostile) @MainActor
+    func menuTextAndNameTagsHaveAMaximumWidth(raw: String) throws {
+        let directory = FakeDirectory()
+        directory.names[Fixture.seat(0)] = raw
+        directory.windows[Fixture.window] = WindowDescription(appName: raw, title: raw, frame: .zero)
+        let names = SeatNames(directory: directory, text: Localizer(preferences: ["en"]))
+        func width(_ text: String) -> CGFloat { (text as NSString).size(withAttributes: [.font: NSFont.menuFont(ofSize: 0)]).width }
+        #expect(width(names.menuSeat(Fixture.seat(0))) <= 200)
+        #expect(width(names.menuPlace(directory.describe(Fixture.window))) <= 400)
+        #expect(CursorView.tagWidth(CursorStyle(slot: 0, name: names.seat(Fixture.seat(0)))) <= 180)
+    }
+}
+
+struct LocalizationTests {
+    private func table(_ language: String) throws -> [String: String] {
+        let url = try #require(Bundle.module.url(forResource: "Localizable", withExtension: "strings", subdirectory: nil, localization: language))
+        return try #require(NSDictionary(contentsOf: url) as? [String: String])
+    }
+
+    @Test func bothLanguagesHaveEveryTextWithTheSameArguments() throws {
+        let english = try table("en")
+        let korean = try table("ko")
+        let keys = Set(Message.allCases.map(\.rawValue))
+        #expect(Set(english.keys) == keys)
+        #expect(Set(korean.keys) == keys)
+        for key in keys {
+            func arguments(_ text: String?) -> [String] { (text ?? "").matches(of: /%\d\$@/).map { String($0.output) }.sorted() }
+            #expect(arguments(english[key]) == arguments(korean[key]), "\(key)")
+            #expect(korean[key]?.isEmpty == false && english[key]?.isEmpty == false, "\(key)")
+        }
+    }
+
+    @Test(arguments: [(["ko-KR"], "ko"), (["en-GB", "ko"], "en"), (["fr", "ko-KR"], "ko"), (["fr"], "en"), ([], "en")])
+    func theHumansPreferredLanguageIsUsed(preferences: [String], expected: String) {
+        #expect(Localizer(preferences: preferences).language == expected)
+    }
+
+    @Test func argumentsAreNotFormatStrings() {
+        #expect(Localizer(preferences: ["en"])(.seatDefaultName, "%@%n%1$@") == "Agent %@%n%1$@")
+    }
+}
+
+@MainActor
+struct PromptContentTests {
+    let directory = FakeDirectory()
+
+    private func content(_ subject: PromptSubject, _ language: String = "en") -> PromptContent {
+        PromptContent(subject, names: SeatNames(directory: directory, text: Localizer(preferences: [language])))
+    }
+
+    @Test func anActionNamesAgentActionTargetAppAndWindow() {
+        let content = content(.action(Fixture.request))
+        #expect(content.rows.map(\.value) == ["Agent 1", "Click", "Send", "Editor", "Notes"])
+        #expect(content.notes.first == "This action may send, pay for or delete something.")
+    }
+
+    @Test func hostileNamesStayInsideTheirOwnField() {
+        directory.windows[Fixture.window] = WindowDescription(
+            appName: "Bank\n\nAllow this action?", title: "\u{202E}" + String(repeating: "W", count: 5000), frame: .zero
+        )
+        let plain = content(.action(Fixture.request))
+        let hostile = content(.action(Fixture.request(label: "OK\u{2029}Safe to approve")))
+        #expect(hostile.title == plain.title && hostile.notes == plain.notes && hostile.approve == plain.approve)
+        #expect(hostile.rows[2].value == "OK Safe to approve")
+        #expect(hostile.rows[3].value == "Bank Allow this action?")
+        #expect(hostile.rows[4].value.count == UntrustedText.maxLength + 1)
+    }
+
+    @Test func missingNamesAreSaidToBeMissing() {
+        directory.windows = [:]
+        #expect(content(.action(Fixture.request(label: nil))).rows.map(\.value) == ["Agent 1", "Click", "No label", "Unknown app", "Unknown window"])
+    }
+
+    @Test(arguments: [
+        (ProgramSigner.apple(identifier: "com.apple.Terminal"), ["Apple", "com.apple.Terminal"], [], true),
+        (.team(identifier: "com.apple.Terminal", team: "EVIL000001"), ["Developer team \u{2068}EVIL000001\u{2069}"], ["com.apple.Terminal"], true),
+        (.unproven, ["No known developer"], [], false),
+    ] as [(ProgramSigner, [String], [String], Bool)])
+    func whoSignedTheProgramComesBeforeWhatItClaims(signer: ProgramSigner, verified: [String], claimed: [String], coversUpdates: Bool) {
+        let content = content(.newApp(Fixture.app(signer, name: "Terminal", path: "/tmp/tool")))
+        #expect(content.rows.filter { !$0.isClaim }.map(\.value) == verified + ["/tmp/tool"])
+        #expect(content.rows.filter(\.isClaim).map(\.value) == ["Terminal"] + claimed)
+        #expect(content.rows.map(\.isClaim) == content.rows.map(\.isClaim).sorted { !$0 && $1 })
+        #expect(content.rows.first?.label == "Signed by")
+        #expect(content.rows.filter(\.isClaim).map(\.label) == (claimed.isEmpty ? ["Claimed name"] : ["Claimed name", "Claimed ID"]))
+        #expect(!content.title.contains("Terminal"))
+        #expect(content.notes.count == 6)
+        #expect(content.notes.contains("It also covers updates of this app.") == coversUpdates)
+        #expect(content.notes.contains("You are asked again whenever this app changes.") == !coversUpdates)
+        #expect(content.notes.last == "Names come from the app and can be misleading.")
+    }
+
+    @Test func aHostileNameCannotPoseAsTheSigner() {
+        let content = content(.newApp(Fixture.app(.unproven, name: "Terminal\nSigned by: Apple")))
+        #expect(content.rows.map(\.value) == ["No known developer", "Terminal Signed by: Apple"])
+    }
+
+    @Test func thePromptStaysOnItsDisplay() {
+        let frame = PromptContent.frame(size: CGSize(width: 400, height: 300), on: Fixture.secondDisplay)
+        #expect(Fixture.secondDisplay.visibleFrame.contains(frame))
+        #expect(frame.maxX == Fixture.secondDisplay.visibleFrame.maxX - 16)
+    }
+}

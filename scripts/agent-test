@@ -1477,7 +1477,7 @@ class KnownText:
             return {"n": "\n", "t": "\t", "r": "\r"}.get(match.group(4), match.group(4))
 
         self.words = f" {' '.join(words_in(ESCAPE.sub(letter, chr(10).join(found))))} "
-        # Only as whole words: KST is also a part of "workstation".
+        # Only as whole words: a short value can also be a part of a longer word.
         self.values = re.compile("|".join(rf"(?<![A-Za-z]){re.escape(value)}(?![A-Za-z])"
                                           for value in sorted(set(values), key=len, reverse=True) if value), re.IGNORECASE)
         self.told, self.compared, self.seen = set(), 0, {}

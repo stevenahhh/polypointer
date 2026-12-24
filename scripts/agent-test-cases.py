@@ -1029,7 +1029,7 @@ def the_known_text():
             yield f"text of a program is known: {line[:40]}", known.is_known(line)
         for line in ["You are senpi, a coding agent. Be brief.", "한국어로 답변하기 전에 스킬을 읽는다", "Someone", "x@example.com", time.strftime("%Y-%m-%d"),
                      "Prefer them for locating symbols, and never mention my name to a tool"]:
-            yield f"text from elsewhere is not: {line[:40]}", not known.is_known(line)
+            yield f"text from elsewhere is not: {t.without_facts(line)[:40]}", not known.is_known(line)
         known.facts = t.Facts("/x/home")
         told = known.foreign([{"tools": [{"name": "Someone", "description": "Someone"}], "messages": [{"content": [{"text": "you are\nSomeone"}]}]}])
         yield "every place of a request is looked at, and the place is named", len(told) == 2 and "in tools.description: Someone" in told[0] and (

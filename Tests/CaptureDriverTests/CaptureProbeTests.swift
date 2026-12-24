@@ -82,6 +82,25 @@ struct CaptureProbeTests {
         #expect(!LiveCaptureSystem().includesShadow)
     }
 
+    @Test func callsThatNeverAnswerLimitLaterRuns() async throws {
+        let (desk, clock, release) = (Desk(), FakeClock(), Signal())
+        defer { release.fire() }
+        let probe = CaptureProbe(lookup: desk, clock: clock, timeout: .seconds(5)) { _, _ in desk }
+        for _ in 0..<WindowCapture.maxPendingPerWindow {
+            let entered = Signal()
+            desk.during(.imaging) {
+                entered.fire()
+                await release.wait()
+            }
+            let hung = Task { await probe.measuredCapture(Desk.window) { true }.1.error }
+            try await within { await entered.wait() }
+            clock.advance(by: .seconds(5))
+            #expect(try await within { await hung.value } == .deadline)
+        }
+        let refused = try await within { await probe.measuredCapture(Desk.window) { true }.1 }
+        #expect(refused.error == .busy && refused.callsIntoCaptureKit == 0)
+    }
+
     private final class Asked: Sendable { let shadows = Mutex<[Bool]>([]) }
 
     @Test func theAttachmentsOfAFrameAreRead() throws {

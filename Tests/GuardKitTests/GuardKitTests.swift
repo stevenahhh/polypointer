@@ -1,4 +1,5 @@
 import CoreGraphics
+import Dispatch
 import SeatCore
 import Testing
 @testable import GuardKit
@@ -28,11 +29,12 @@ import Testing
     private let clock = FakeClock()
 
     private func takeover(
-        holds: FakeHolds? = nil, monitor: FakeMonitor? = nil, hands: FakeHands? = nil, focus: FakeFocus? = nil
+        holds: FakeHolds? = nil, monitor: FakeMonitor? = nil, hands: FakeHands? = nil, focus: FakeFocus? = nil,
+        releaseLimit: DispatchTimeInterval = .seconds(5)
     ) -> PointerTakeover {
         PointerTakeover(
             hands: hands ?? FakeHands(record), person: person, monitor: monitor ?? self.monitor, holds: holds ?? FakeHolds(record),
-            focus: focus ?? self.focus, clock: clock
+            focus: focus ?? self.focus, clock: clock, releaseLimit: releaseLimit
         )
     }
 
@@ -100,7 +102,8 @@ import Testing
         for loss in [{ $0.0.goBlind() }, { $0.1.now { $0.isSecureInputOn = true } }] as [@Sendable ((FakeMonitor, FakePerson)) -> Void] {
             let record = Record()
             let takeover = PointerTakeover(
-                hands: FakeHands(record), person: person, monitor: monitor, holds: FakeHolds(record), focus: focus, clock: clock
+                hands: FakeHands(record), person: person, monitor: monitor, holds: FakeHolds(record), focus: focus, clock: clock,
+                releaseLimit: .seconds(5)
             )
             let result = await run(takeover, { [monitor, person] gesture, permit throws(ActionError) in
                 try await gesture.press(.left, permit, .leftDown)
@@ -129,7 +132,8 @@ import Testing
             let person = FakePerson()
             person.now(change)
             let takeover = PointerTakeover(
-                hands: FakeHands(record), person: person, monitor: monitor, holds: FakeHolds(record), focus: focus, clock: clock
+                hands: FakeHands(record), person: person, monitor: monitor, holds: FakeHolds(record), focus: focus, clock: clock,
+                releaseLimit: .seconds(5)
             )
             #expect(await run(takeover, drag()) == .failure(.notDispatched(.humanPresent)))
         }
@@ -219,7 +223,8 @@ import Testing
         for refusal in [ActionError.stopped, .deadline] {
             let (record, validity) = (Record(), FakeValidity())
             let takeover = PointerTakeover(
-                hands: FakeHands(record), person: person, monitor: monitor, holds: FakeHolds(record), focus: focus, clock: clock
+                hands: FakeHands(record), person: person, monitor: monitor, holds: FakeHolds(record), focus: focus, clock: clock,
+                releaseLimit: .seconds(5)
             )
             let result: Result<Void, ActionError>
             do throws(ActionError) {
@@ -252,6 +257,22 @@ import Testing
         #expect(record.all == untilTheDrag + undone)
     }
 
+    @Test func anEventThatHangsHoldsUpNoRelease() async {
+        let hands = FakeHands(record)
+        hands.hangs.store(true, ordering: .releasing)
+        let takeover = takeover(hands: hands, releaseLimit: .milliseconds(1))
+        async let result = run(takeover, drag())
+        await hands.isHanging.wait()
+        takeover.releaseAll(seat: FakeValidity.seat)
+        #expect(record.all == untilTheDrag + ["hurry 0.5 seconds"], "the watchdog lets go, because this app cannot")
+        #expect(!focus.isRunning)
+        hands.goesOn.signal()
+        #expect(await result == .failure(.stopped))
+        await hands.returned.wait()
+        #expect(record.all.filter { $0.hasPrefix("up") } == ["up button 0"], "and the app, once it can")
+        #expect(!record.all.contains("late"))
+    }
+
     @Test func thereIsOneGestureAtATime() async {
         let takeover = takeover(focus: FakeFocus(refusesASecond: false))
         let inner = Record()
@@ -272,7 +293,8 @@ import Testing
         for _ in 0..<1000 {
             let record = Record()
             let takeover = PointerTakeover(
-                hands: FakeHands(record), person: person, monitor: monitor, holds: FakeHolds(record), focus: focus, clock: clock
+                hands: FakeHands(record), person: person, monitor: monitor, holds: FakeHolds(record), focus: focus, clock: clock,
+                releaseLimit: .seconds(5)
             )
             async let result = run(takeover, { [monitor] gesture, permit throws(ActionError) in
                 Task.detached { monitor.send(.input) }
@@ -301,7 +323,7 @@ import Testing
 
         let gesture = PointerGesture(
             seat: FakeValidity.seat, start: .zero, hands: FakeHands(Record()), person: FakePerson(), holds: FakeHolds(Record()),
-            clock: FakeClock()
+            clock: FakeClock(), releaseLimit: .seconds(5)
         )
         gesture.cut(signal == .input ? .person : .unseen)
         dump(gesture.end(.finished), to: &seen)

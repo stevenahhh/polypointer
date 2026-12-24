@@ -1,4 +1,5 @@
 import CoreGraphics
+import Dispatch
 @_spi(PermitMint) import SeatCore
 import Synchronization
 @testable import GuardKit
@@ -59,6 +60,10 @@ final class FakeHands: PointerHands {
     static let start = CGPoint(x: 100, y: 200)
     let record: Record
     let returned = Signal()
+    /// While set, a drag hangs until `goesOn`.
+    let hangs = Atomic(false)
+    let isHanging = Signal()
+    let goesOn = DispatchSemaphore(value: 0)
     private let canReturn: Bool
 
     init(_ record: Record, canReturn: Bool = true) { (self.record, self.canReturn) = (record, canReturn) }
@@ -72,7 +77,12 @@ final class FakeHands: PointerHands {
     }
 
     func letGo(_ input: HeldInput) { record.add("up \(input.name)") }
-    func post(_ event: CGEvent) { record.add(event.name) }
+    func post(_ event: CGEvent) {
+        record.add(event.name)
+        guard event.type == .leftMouseDragged, hangs.load(ordering: .acquiring) else { return }
+        isHanging.fire()
+        _ = goesOn.wait(timeout: .now() + 10)
+    }
 }
 
 final class FakeProcessHands: ProcessHands {
@@ -134,6 +144,8 @@ final class FakeHolds: HoldReporting {
     }
 
     func didRelease(_ hold: HoldID) { record.add("released \(hold.number)") }
+
+    func letGoSoon(within limit: Duration) { record.add("hurry \(limit)") }
 
     private struct Watch: HoldWatch { func stop() {} }
     private let lost = Mutex<(@Sendable () -> Void)?>(nil)

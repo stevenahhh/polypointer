@@ -149,6 +149,7 @@ public final class WatchdogLink: HoldReporting {
     }
 
     public func didRelease(_ hold: HoldID) { _ = send(.released(hold)) }
+    public func letGoSoon(within limit: Duration) { _ = send(.letGoSoon(within: min(limit, HoldMessage.longestHold))) }
 
     /// A message is smaller than what a pipe takes in one piece, so it goes whole or not at all.
     private func send(_ message: HoldMessage) -> Bool {

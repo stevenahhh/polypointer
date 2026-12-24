@@ -27,6 +27,7 @@ public final class PointerTakeover: Sendable {
     private let holds: any HoldReporting
     private let focus: any TakeoverFocus
     private let clock: any EngineClock
+    private let releaseLimit: DispatchTimeInterval
     /// There is one cursor, so there is one gesture at a time.
     private let current = Mutex<PointerGesture?>(nil)
 
@@ -34,16 +35,16 @@ public final class PointerTakeover: Sendable {
     public convenience init(tag: Int64, holds: any HoldReporting, focus: any TakeoverFocus, clock: any EngineClock) {
         self.init(
             hands: SystemPointerHands(tag: tag), person: SystemPersonInput(), monitor: TapPersonMonitor(tag: tag), holds: holds,
-            focus: focus, clock: clock
+            focus: focus, clock: clock, releaseLimit: .milliseconds(100)
         )
     }
 
     init(
         hands: any PointerHands, person: any PersonInput, monitor: any PersonMonitor, holds: any HoldReporting,
-        focus: any TakeoverFocus, clock: any EngineClock
+        focus: any TakeoverFocus, clock: any EngineClock, releaseLimit: DispatchTimeInterval
     ) {
         (self.hands, self.person, self.monitor) = (hands, person, monitor)
-        (self.holds, self.focus, self.clock) = (holds, focus, clock)
+        (self.holds, self.focus, self.clock, self.releaseLimit) = (holds, focus, clock, releaseLimit)
     }
 
     /// Whether to offer it at all. It waits for nothing.
@@ -56,7 +57,7 @@ public final class PointerTakeover: Sendable {
     ) async throws(ActionError) -> (T, HumanGuard.Report) {
         guard permit.guardPlan == .takeOverPointer, isAvailable else { throw .notDispatched(.unsupported) }
         guard let start = hands.cursor else { throw .notDispatched(.humanPresent) }
-        let gesture = PointerGesture(seat: permit.seat, start: start, hands: hands, person: person, holds: holds, clock: clock)
+        let gesture = PointerGesture(seat: permit.seat, start: start, hands: hands, person: person, holds: holds, clock: clock, releaseLimit: releaseLimit)
         guard current.withLock({ running in
             guard running == nil else { return false }
             running = gesture
@@ -93,6 +94,7 @@ public final class PointerTakeover: Sendable {
             }
             throw .dispatchedUnverified(Observation("stopped, because \(why)"))
         case .finished:
+            guard ending.isComplete else { throw .dispatchedUnverified(Observation("an event hangs, so nothing is known about its end")) }
             var left: Set<Disturbance> = ending.focusStayed ? [] : [.keyWindow]
             if !ending.cursorReturned { left.insert(.systemCursor) }
             // The engine may try another way after `notDispatched`, so it must be true of the whole gesture.
@@ -117,7 +119,8 @@ public final class PointerTakeover: Sendable {
         return nil
     }
 
-    /// For `InputBackend.releaseAll`. Returns after everything was let go and the cursor is back.
+    /// For `InputBackend.releaseAll`. Returns after everything was let go and the cursor is back, or after a
+    /// short time when an event hangs.
     public func releaseAll(seat: SeatID) {
         guard let gesture = current.withLock({ $0 }), gesture.seat == seat else { return }
         _ = gesture.end(.released)
@@ -126,18 +129,22 @@ public final class PointerTakeover: Sendable {
 
 /// One running takeover. Every event goes through `post`, `press` or `letGo`.
 public final class PointerGesture: Sendable {
-    enum Cause: UInt8, Sendable { case finished, person, unseen, unguarded, released }
+    enum Cause: Sendable { case finished, person, unseen, unguarded, released }
 
     struct Ending: Sendable {
         let cause: Cause
         let posted: Int
-        let focusStayed: Bool
-        let cursorReturned: Bool
+        var focusStayed = false
+        var cursorReturned = false
+        /// False when an event still hangs. What is held is then let go as soon as it returns.
+        var isComplete = false
     }
 
     private struct State {
         var held: [(input: HeldInput, id: HoldID)] = []
         var posted = 0
+        /// Nothing is posted once this is set, and the first cause stays.
+        var cause: Cause?
         var ending: Ending?
         var watch: (any PersonWatch)?
         var focus: (any TakeoverFocus)?
@@ -145,6 +152,8 @@ public final class PointerGesture: Sendable {
 
     /// Longer than the action may take, because the app lets go by itself first.
     private static let grace = Duration.seconds(1)
+    /// How long the watchdog leaves the release to an app that hangs in an event.
+    static let hurry = Duration.milliseconds(500)
 
     let seat: SeatID
     private let start: CGPoint
@@ -152,16 +161,18 @@ public final class PointerGesture: Sendable {
     private let person: any PersonInput
     private let holds: any HoldReporting
     private let clock: any EngineClock
+    private let releaseLimit: DispatchTimeInterval
     private let state = Mutex(State())
-    /// Why the event tap ended it. Set there, before anything else happens; `finished` until then.
-    private let cut = Atomic(Cause.finished.rawValue)
+    /// Taken while an event goes out, because an event can hang. `state` is never locked for that long.
+    private let turn = DispatchSemaphore(value: 1)
+    /// Does every release, so whoever asks for one can stop waiting.
     private let queue = DispatchQueue(label: "PointerTakeover", qos: .userInteractive)
 
     init(
         seat: SeatID, start: CGPoint, hands: any PointerHands, person: any PersonInput, holds: any HoldReporting,
-        clock: any EngineClock
+        clock: any EngineClock, releaseLimit: DispatchTimeInterval
     ) {
-        (self.seat, self.start, self.hands) = (seat, start, hands)
+        (self.seat, self.start, self.hands, self.releaseLimit) = (seat, start, hands, releaseLimit)
         (self.person, self.holds, self.clock) = (person, holds, clock)
     }
 
@@ -186,12 +197,15 @@ public final class PointerGesture: Sendable {
 
     /// Lets go of it. This needs no permission, and does nothing if it was let go already.
     public func letGo(_ input: HeldInput) {
+        // If an event hangs, the end of the gesture lets go.
+        guard turn.wait(timeout: .now() + releaseLimit) == .success else { return }
+        defer { turn.signal() }
         let id: HoldID? = state.withLock { state in
-            guard let index = state.held.lastIndex(where: { $0.input == input }) else { return nil }
-            if !person.holds(input) { hands.letGo(input) }
-            return state.held.remove(at: index).id
+            state.held.lastIndex { $0.input == input }.map { state.held.remove(at: $0).id }
         }
-        if let id { holds.didRelease(id) }
+        guard let id else { return }
+        if !person.holds(input) { hands.letGo(input) }
+        holds.didRelease(id)
     }
 
     func watch(with watch: any PersonWatch) { state.withLock { $0.watch = watch } }
@@ -199,42 +213,57 @@ public final class PointerGesture: Sendable {
     /// False when the gesture has ended already or the focus cannot be kept apart.
     func take(_ focus: any TakeoverFocus) -> Bool {
         state.withLock { state in
-            guard state.ending == nil, focus.beginTakeover() else { return false }
+            guard state.cause == nil, focus.beginTakeover() else { return false }
             state.focus = focus
             return true
         }
     }
 
-    var isOver: Bool { cutCause != .finished || state.withLock { $0.ending != nil } }
-
-    private var cutCause: Cause { Cause(rawValue: cut.load(ordering: .acquiring)) ?? .unseen }
+    var isOver: Bool { state.withLock { $0.cause != nil } }
 
     /// Called by the event tap, so it leaves the rest to another thread.
     func cut(_ cause: Cause) {
-        let (isFirst, _) = cut.compareExchange(expected: Cause.finished.rawValue, desired: cause.rawValue, ordering: .acquiringAndReleasing)
-        if isFirst { queue.async { [self] in _ = end(cause) } }
+        if close(cause) { queue.async { [self] in release() } }
     }
 
-    /// The first call lets go of everything and returns the cursor; later ones return what it found.
+    /// Lets go of everything and returns the cursor, if that did not happen yet. It waits only for a short time.
     func end(_ cause: Cause) -> Ending {
-        let (ending, released) = state.withLock { state -> (Ending, [HoldID]) in
-            if let ending = state.ending { return (ending, []) }
-            for held in state.held.reversed() where !person.holds(held.input) { hands.letGo(held.input) }
-            // Here and not when the gesture notices, because from now on the person moves the focus.
-            let focusStayed = state.focus?.endTakeover() ?? true
-            // A signal of the person can be on its way to this lock.
-            var cause = cause == .finished ? cutCause : cause
-            if cause == .finished, !holds.isAvailable { cause = .unguarded }
-            let ending = Ending(
-                cause: cause, posted: state.posted, focusStayed: focusStayed,
-                cursorReturned: state.posted == 0 || hands.returnCursor(to: start)
-            )
-            state.ending = ending
-            defer { state.held = [] }
-            return (ending, state.held.map(\.id))
+        _ = close(cause == .finished && !holds.isAvailable ? .unguarded : cause)
+        let isDone = DispatchSemaphore(value: 0)
+        queue.async { [self] in
+            release()
+            isDone.signal()
         }
-        for id in released { holds.didRelease(id) }
-        return ending
+        if isDone.wait(timeout: .now() + releaseLimit) == .timedOut { holds.letGoSoon(within: Self.hurry) }
+        return state.withLock { $0.ending ?? Ending(cause: $0.cause ?? cause, posted: $0.posted) }
+    }
+
+    private func close(_ cause: Cause) -> Bool {
+        state.withLock { state in
+            guard state.cause == nil else { return false }
+            state.cause = cause
+            return true
+        }
+    }
+
+    /// Only on `queue`, after `close`.
+    private func release() {
+        let (isDone, focus) = state.withLock { ($0.ending != nil, $0.focus) }
+        if isDone { return }
+        // Before anything that can hang, because from now on the person moves the focus.
+        let focusStayed = focus?.endTakeover() ?? true
+        turn.wait()
+        defer { turn.signal() }
+        let (held, posted, cause) = state.withLock { state in
+            defer { state.held = [] }
+            return (state.held, state.posted, state.cause ?? .released)
+        }
+        for hold in held.reversed() where !person.holds(hold.input) { hands.letGo(hold.input) }
+        let cursorReturned = posted == 0 || hands.returnCursor(to: start)
+        for hold in held { holds.didRelease(hold.id) }
+        state.withLock {
+            $0.ending = Ending(cause: cause, posted: posted, focusStayed: focusStayed, cursorReturned: cursorReturned, isComplete: true)
+        }
     }
 
     private func deliver(
@@ -245,16 +274,18 @@ public final class PointerGesture: Sendable {
         if !isSeen { cut(.unseen) }
         if !holds.isAvailable { cut(.unguarded) }
         guard !isOver else { throw .stopped }
-        // Without the lock, because the engine asks the backend from inside this call.
+        // Without any lock, because the engine asks the backend from inside this call.
         try permit.authorize()
-        // An event that was authorized before the end is posted before anything is let go, or never.
-        let isPosted = state.withLock { state in
-            guard state.ending == nil, cutCause == .finished else { return false }
+        guard turn.wait(timeout: .now() + releaseLimit) == .success else { throw .stopped }
+        defer { turn.signal() }
+        // Whoever ends it from here on waits for this turn, and lets go of what this event presses.
+        let isOpen = state.withLock { state in
+            guard state.cause == nil else { return false }
             state.posted += 1
             if let holding { state.held.append(holding) }
-            hands.post(event)
             return true
         }
-        guard isPosted else { throw .stopped }
+        guard isOpen else { throw .stopped }
+        hands.post(event)
     }
 }

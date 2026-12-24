@@ -48,7 +48,9 @@ public enum ChildProcess {
             fixed["USER"] = String(cString: user.pointee.pw_name)
         }
         var path = [CChar](repeating: 0, count: Int(MAXPATHLEN))
-        if confstr(_CS_DARWIN_USER_TEMP_DIR, &path, path.count) > 0 { fixed["TMPDIR"] = String(cString: path) }
+        if confstr(_CS_DARWIN_USER_TEMP_DIR, &path, path.count) > 0 {
+            fixed["TMPDIR"] = path.withUnsafeBufferPointer { $0.baseAddress.map { String(cString: $0) } }
+        }
         return fixed
     }()
 

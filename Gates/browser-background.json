@@ -73,6 +73,7 @@
         "p99": 0
       }
     },
+    "idleOpen": {},
     "coveredDrag": {
       "dragEnded": {
         "count": 100,
@@ -375,6 +376,20 @@
       "notMeasured": {},
       "variants": {},
       "reasons": []
+    },
+    "idleOpen": {
+      "verdict": "untested",
+      "required": false,
+      "trials": 0,
+      "passes": 0,
+      "invalid": 0,
+      "byReason": {},
+      "longestSeconds": 0,
+      "notMeasured": {},
+      "variants": {},
+      "reasons": [
+        "no valid trials"
+      ]
     },
     "coveredDrag": {
       "verdict": "go",
@@ -781,5 +796,5 @@
   },
   "verdict": "go",
   "cause": "Of the five launch methods compared on this build, only no-startup-window left the front app, its key window and the window order alone, 3 of 3. It starts Chrome without a window and then opens one in the background over the DevTools protocol. workspace took the front and the key window in 3 of 3 launches, although it asks macOS not to activate Chrome. open-g-j left the front app and its key window alone, but in 3 of 3 launches a window of Chrome was in front of at least one of the three windows of ProbeTarget, whether or not they overlapped. On an earlier build (d3827f2) open-g-j had passed 3 of 3; in between, the windows of ProbeTarget went from one shared place to three. Whether that made the difference was not measured. reuse starts like workspace and failed its first launch. restore-front takes the front by design. Why macOS lets the other methods come forward was not measured.",
-  "notes": "Measured on 2026-12-25 on macOS 27.3 (26C62), one Mac, one display of 1800 x 1169 points, scale 2, 120 Hz, with one installed build of ProbeDriver from commit 08b1c2b. Google Chrome 159.0.8154.113; the logs do not hold the version, it was read from the installed app. The comparison of the launch methods (logs 1 to 5) was made on this build, before the counted runs; its 3 launches with no-startup-window count too. Chrome ran as a separate instance with a new temporary profile; focus emulation was on. The result holds only for the method no-startup-window, the fixed environment that ProbeDriver starts Chrome with (ChildProcess.environment), and these arguments: --user-data-dir with that profile, --remote-debugging-port=0, --no-first-run, --no-default-browser-check, --use-mock-keychain, --disable-background-timer-throttling, --disable-backgrounding-occluded-windows, --disable-renderer-backgrounding, --no-startup-window. The front app was ProbeTarget, the pages were local test pages. A launch trial goes from the start of the browser, or of its first window, until that window or the browser is closed. coveredDrag, sameSiteIframe and crossOriginIframe: the window of Chrome lay completely behind a window of ProbeTarget. crossOriginIframe: the frame had a process of its own, and the drag is ended with dragCancel in the frame where it began. minimized was measured with a minimized window on the same display. Limit, found after the runs: in the set-up of each of the seven drag runs (logs 7 to 13) the front was given to ProbeTarget without a look first and without a word in the log, within 0.11 to 0.18 s each, 0.39 s for minimized. A Chrome that came forward in that time would not have been recorded. A Chrome that stays open, is not dragged in and comes forward later was never measured: in the counted launches the window or the browser was closed 0.7 to 2 s after the page had loaded. Not measured: otherSpace. In the rehearsal its set-up stopped before any drag, because the window did not get into place (windowOnOtherSpace), so it was left out of the counted runs. Also not measured: several displays, a display change during a run, another macOS or Chrome version, a person who types or clicks during a drag, and real web pages. Without focus emulation, without the anti-throttling switches and without both, 10 of 10 covered drags passed each (logs 14 to 16); that is information only, and both stayed on in the counted runs. Failure drill, outside of these logs: on a page without a drop target 0 of 3 drags passed."
+  "notes": "Measured on 2026-12-25 on macOS 27.3 (26C62), one Mac, one display of 1800 x 1169 points, scale 2, 120 Hz, with one installed build of ProbeDriver from commit 08b1c2b. Google Chrome 159.0.8154.113; the logs do not hold the version, it was read from the installed app. The comparison of the launch methods (logs 1 to 5) was made on this build, before the counted runs; its 3 launches with no-startup-window count too. Chrome ran as a separate instance with a new temporary profile; focus emulation was on. The result holds only for the method no-startup-window, the fixed environment that ProbeDriver starts Chrome with (ChildProcess.environment), and these arguments: --user-data-dir with that profile, --remote-debugging-port=0, --no-first-run, --no-default-browser-check, --use-mock-keychain, --disable-background-timer-throttling, --disable-backgrounding-occluded-windows, --disable-renderer-backgrounding, --no-startup-window. The front app was ProbeTarget, the pages were local test pages. A launch trial goes from the start of the browser, or of its first window, until that window or the browser is closed. coveredDrag, sameSiteIframe and crossOriginIframe: the window of Chrome lay completely behind a window of ProbeTarget. crossOriginIframe: the frame had a process of its own, and the drag is ended with dragCancel in the frame where it began. minimized was measured with a minimized window on the same display. Limit, found after the runs: in the set-up of each of the seven drag runs (logs 7 to 13) the front was given to ProbeTarget without a look first and without a word in the log, within 0.11 to 0.18 s each, 0.39 s for minimized. A Chrome that came forward in that time would not have been recorded. A Chrome that stays open, is not dragged in and comes forward later was never measured: in the counted launches the window or the browser was closed 0.5 to 3.4 s after the page had loaded. Not measured: otherSpace. In the rehearsal its set-up stopped before any drag, because the window did not get into place (windowOnOtherSpace), so it was left out of the counted runs. Also not measured: several displays, a display change during a run, another macOS or Chrome version, a person who types or clicks during a drag, and real web pages. Without focus emulation, without the anti-throttling switches and without both, 10 of 10 covered drags passed each (logs 14 to 16); that is information only, and both stayed on in the counted runs. Failure drill, outside of these logs: on a page without a drop target 0 of 3 drags passed."
 }

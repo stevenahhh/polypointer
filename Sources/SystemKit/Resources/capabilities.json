@@ -4,6 +4,7 @@
       "subVerdicts": {
         "coveredDrag": "go",
         "crossOriginIframe": "go",
+        "idleOpen": "untested",
         "launch": "go",
         "minimized": "go",
         "otherSpace": "untested",

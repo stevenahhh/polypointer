@@ -161,6 +161,7 @@ final class FakeValidity: PermitValidity {
     }
 
     private let state = Mutex(State())
+    let stopSignal = StopSignal()
     var currentEpoch: UInt64 { state.withLock { $0.epoch } }
 
     /// A stop, quit, sleep or lock, while the engine is stuck and releases nothing.

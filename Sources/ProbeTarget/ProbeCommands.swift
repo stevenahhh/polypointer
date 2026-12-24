@@ -35,6 +35,8 @@ import AppKit
 ///               Writes "attached" {win, what} when it opens; `detach` {} closes it
 ///   button      {win, op, title?}         replace (equal title and frame), rename, remove, restore
 ///   controls    {win, on}                 adds a table, a pop-up button and a secure field
+///   toolbar     {win, on}                 a toolbar with one item that has no target; replies like controls
+///   checkBox    {win, on}                 a check box that has no target; replies like controls
 ///   text        {win}                     texts and selections; refused once a key without the tag arrived,
 ///               because it could be the owner's. Never log what it returns
 ///   setText     {win, control, text?, location?, length?, edit?}   textView, field or secure; edit gives it the focus
@@ -159,6 +161,12 @@ extension ProbeApp {
                 ? ["ok": true] : ["error": "op is replace, rename, remove or restore"]
         case "controls":
             target.showControls(command["on"] as? Bool ?? true)
+            return place(of: window)
+        case "checkBox":
+            target.showCheckBox(command["on"] as? Bool ?? true)
+            return place(of: window)
+        case "toolbar":
+            target.showToolbar(command["on"] as? Bool ?? true)
             return place(of: window)
         case "text":
             guard recorder.untaggedKeyEvents == 0 else { return ["error": "a key without the tag arrived"] }

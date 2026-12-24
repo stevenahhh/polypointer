@@ -1,3 +1,4 @@
+import Dispatch
 import SeatCore
 import SeatEngine
 import Synchronization
@@ -48,6 +49,75 @@ import Testing
         app.accessibility.destroy(Desk.shownFirst)
         try await eventually("the lease ended") { await app.leases().isEmpty }
         withExtendedLifetime(agent) {}
+        await app.stop()
+    }
+
+    /// A browser driver lets go of the page then, so the input there has to be released before.
+    @Test func theDriversHearOfAVacatedWindowAfterItsInputWasReleased() async throws {
+        let vacated = Shared<[WindowRef]>([]), toldBeforeRelease = Shared(false)
+        let backend = HoldingBackend(onRelease: { if !vacated.value.isEmpty { toldBeforeRelease.set(true) } })
+        var drivers = Drivers(backends: [backend], readers: [HarmlessReader()])
+        drivers.windowVacated = { vacated.set(vacated.value + [$0]) }
+        let app = try TestApp(drivers: drivers)
+        try await app.start()
+        let agent = try await app.agent(leasing: Desk.first)
+        try await eventually("the focus is known") { await app.isFocusKnown() }
+        try await eventually("the window is watched") { app.accessibility.isWatching(Desk.shownFirst) }
+        async let receipt = agent.click()
+        try await eventually("input is held") { backend.posted == 1 }
+        // The window closes under the action, whose input can be released only after that.
+        app.server.set(Desk.others)
+        app.accessibility.show([Desk.shownSecond], pid: Desk.first.pid)
+        app.accessibility.destroy(Desk.shownFirst)
+        try await eventually("the driver was told") { vacated.value == [Desk.first] }
+        #expect(backend.released > 0 && !toldBeforeRelease.value)
+        #expect(try await receipt.reason == "window_gone")
+        await app.stop()
+    }
+
+    /// The stream drops its oldest events when nobody reads for a while. A window whose release still runs is
+    /// not reported early because of that.
+    @Test func lostEventsDoNotReportAWindowEarly() async throws {
+        let vacated = Shared<[WindowRef]>([]), goOn = DispatchSemaphore(value: 0)
+        let holds = Shared(false), isHeld = Shared(false), free = Shared(false)
+        let backend = FakeBackend(onRelease: {
+            guard holds.value else { return }
+            isHeld.set(true)
+            while !free.value { await Task.yield() }
+        })
+        var drivers = Drivers(backends: [backend], readers: [HarmlessReader()])
+        drivers.windowVacated = { window in
+            vacated.set(vacated.value + [window])
+            if window == Desk.first { goOn.wait() }
+        }
+        let app = try TestApp(drivers: drivers)
+        try await app.start()
+        /// The person's answer to the first agent holds for the others.
+        func another(leasing window: WindowRef) async throws -> Agent {
+            let agent = try Agent(path: app.socket)
+            try #require(try await agent.initialize() == nil)
+            let answer = try await agent.call("window_lease", ["window_id": Int(window.windowID)])
+            try #require(answer["leased_window_id"] as? Int == Int(window.windowID))
+            return agent
+        }
+        let first = try await app.agent(leasing: Desk.first), second = try await another(leasing: Desk.second)
+        first.leave()
+        try await eventually("the reader of the events is held up") { vacated.value == [Desk.first] }
+        holds.set(true)
+        second.leave()
+        try await eventually("the release runs") { isHeld.value }
+        holds.set(false)
+        for _ in 0..<200 {
+            await app.host.stopAll()
+            await app.host.resume()
+        }
+        for _ in 0..<2 { goOn.signal() }
+        let third = try await another(leasing: Desk.first)
+        third.leave()
+        try await eventually("later events were read") { vacated.value.filter { $0 == Desk.first }.count == 2 }
+        #expect(!vacated.value.contains(Desk.second))
+        free.set(true)
+        try await eventually("the driver was told") { vacated.value.last == Desk.second }
         await app.stop()
     }
 

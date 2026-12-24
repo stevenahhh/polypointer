@@ -39,6 +39,8 @@ TARGET = f"{APPS}/PolypointerProbes/ProbeTarget.app"
 # The user's own temporary directory whatever TMPDIR says, so that both steps find it.
 MEETING = os.path.join(os.confstr(65537), "polypointer-e2e")
 WINDOWS = ["A", "B"]
+# The button of ProbeTarget gets this name, because nobody is there to approve a press of an unknown one.
+HARMLESS = "Search"
 ANSWER_LIMIT = 90
 CALL_LIMIT = 30
 OPEN_LIMIT = 30 * 60
@@ -249,7 +251,11 @@ class Client:
         return found[0]
 
     def button(self):
-        return self.element(lambda e: e["role"] == "AXButton" and e.get("label") == "Press")
+        return self.element(lambda e: e["role"] == "AXButton" and e.get("label") == HARMLESS)
+
+    def press(self, button, count):
+        """The press number `count` in this window, proven by the text beside the button."""
+        return self.call("click", target={"element": button}, expect={"kind": "text_present", "text": f"Presses: {count}"})
 
     def field(self):
         return self.element(lambda e: e["role"] == "AXTextField")
@@ -349,7 +355,7 @@ def check(problems, holds, what):
 
 
 def act(client, text):
-    pressed = client.call("click", target={"element": client.button()["ref"]})
+    pressed = client.press(client.button()["ref"], 1)
     typed = client.call("type_text", text=text, target={"element": client.field()["ref"]})
     return pressed, typed, client.field().get("value")
 
@@ -374,8 +380,8 @@ def stop(target, clients, pid, problems):
 
     def until_stopped(client):
         button, first = client.button()["ref"], True
-        for _ in range(500):
-            receipt = client.call("click", target={"element": button})
+        for count in range(1, 501):
+            receipt = client.press(button, count)
             if first:
                 acting.wait(CALL_LIMIT)
                 first = False
@@ -404,6 +410,7 @@ def measure(options, tag, directory, log):
     try:
         target = Target(directory, tag)
         for client in clients:
+            target.command("button", win=client.name, op="rename", title=HARMLESS)
             answer = client.call("window_lease", window_id=target.windows[client.name])
             if "leased_window_id" not in answer:
                 raise Stop(1, f"window {client.name} could not be leased: {answer}")

@@ -24,6 +24,15 @@ struct AppText: Sendable {
     }
 
     var quit: String { pick("Quit Polypointer", "Polypointer 종료") }
+    var openBrowser: String { pick("Open Agent Browser", "에이전트 브라우저 열기") }
+
+    func problem(_ failure: AgentBrowser.Failure) -> String {
+        switch failure {
+        case .notStarted: pick("Google Chrome could not be started. Check that it is installed.", "Google Chrome을 실행하지 못했습니다. 설치되어 있는지 확인하세요.")
+        case .notReachable: pick("Google Chrome started, but Polypointer cannot connect to it.", "Google Chrome을 실행했지만 연결하지 못했습니다.")
+        }
+    }
+
     var features: String { pick("Optional features", "선택 기능") }
 
     var cannotAct: Line {
@@ -85,10 +94,12 @@ struct AppText: Sendable {
         case .keyHoldPrivate: pick("Holding your keys for a shorter moment", "키 입력을 더 짧게 보관")
         case .browserBackground: pick("Browser in the background", "백그라운드 브라우저")
         case .mouseSeize: pick("Second mouse", "두 번째 마우스")
+        case .otherAppFirstMouseClick:
+            pick("Clicking in other apps, where a view accepts the first click", "첫 클릭을 받는 다른 앱의 뷰에서 클릭")
         }
     }
 
-    private func state(_ off: Features.Off?) -> String {
+    func state(_ off: Features.Off?) -> String {
         switch off {
         case nil: pick("On", "켜짐")
         case .forcedOff: pick("Off: Polypointer was started with public features only.", "꺼짐: 공개 기능만 사용하도록 실행했습니다.")

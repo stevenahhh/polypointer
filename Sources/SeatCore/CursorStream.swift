@@ -10,6 +10,9 @@ public enum CursorEvent: Hashable, Sendable {
     /// Input in this window was not confirmed released when the window left its seat; it cannot be
     /// leased again until it closes.
     case inputStuck(WindowRef, unreleased: Set<BackendKind>)
+    /// The window left this seat, and every release of the seat's input has returned, however long that took.
+    /// Told once for each lease, and never when a release hangs.
+    case vacated(SeatID, WindowRef)
 }
 
 /// One event and its place among all events of the engine, counted from 1 without gaps. A slow
@@ -58,11 +61,14 @@ public struct EngineSnapshot: Hashable, Sendable {
     /// Windows with input that was not confirmed released, leased ones included, and the backends
     /// that may still hold it.
     public let stuckInput: [WindowRef: Set<BackendKind>]
+    /// Windows that no seat holds any more and for which `vacated` was not told yet.
+    public let leaving: Set<WindowRef>
 
     public init(
         position: UInt64, isStopped: Bool, stopCause: StopCause? = nil, stopEpoch: UInt64, seats: [Seat],
-        stuckInput: [WindowRef: Set<BackendKind>]
+        stuckInput: [WindowRef: Set<BackendKind>], leaving: Set<WindowRef> = []
     ) {
+        self.leaving = leaving
         self.position = position
         self.isStopped = isStopped
         self.stopCause = stopCause

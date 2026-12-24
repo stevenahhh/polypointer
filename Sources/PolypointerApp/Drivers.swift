@@ -55,8 +55,7 @@ struct TargetFacts: Sendable {
     var surroundings = Surroundings.unknown
     /// Whether it belongs to an item of a list.
     var inItem: Bool?
-    /// Whether it stands in a dialog, sheet, popover or toolbar, or closes the window. `RiskTarget` takes
-    /// this with todo 16.
+    /// Whether it stands in a dialog, sheet, popover or toolbar, or closes the window.
     var inDialogOrBar: Bool?
     var isSecure: Bool?
     var isDefaultButton: Bool?
@@ -92,6 +91,7 @@ extension RiskTarget {
             clickHandlers: facts.clickHandlers ?? .unknown, takesInsertedText: facts.takesInsertedText ?? false,
             label: facts.label, visibleText: facts.visibleText, surroundings: facts.surroundings,
             inItem: facts.inItem.map { $0 ? .yes : .no } ?? .unknown,
+            inDialogOrBar: facts.inDialogOrBar.map { $0 ? .yes : .no } ?? .unknown,
             isSecure: facts.isSecure ?? true, isDefaultButton: facts.isDefaultButton ?? true, submitsForm: facts.submitsForm ?? true,
             form: form
         )

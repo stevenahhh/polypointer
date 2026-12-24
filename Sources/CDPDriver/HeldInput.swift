@@ -11,10 +11,17 @@ final class HeldInput: Sendable {
         /// Drags of the page are intercepted, but no button is down.
         case interception
         case button
-        /// The button is down and a drag may have begun, whether or not the browser reported it.
-        case drag
+        /// The button is down and a drag may have begun, whether or not the browser reported it. Only the
+        /// frame where it began can end it, which is the page itself when nil.
+        case drag(from: Frame?)
         /// The parameters that let go of the key.
         case key(JSONValue)
+    }
+
+    /// A frame that runs in a process of its own, with its own session.
+    struct Frame: Hashable, Sendable {
+        let target: String
+        let session: String
     }
 
     /// One action's right to post. It ends with the first release.
@@ -80,15 +87,21 @@ final class HeldInput: Sendable {
 
     /// Queues a command. On its own it is for one that is no input event but must be undone.
     func prepare(
-        _ method: String, _ params: JSONValue, holding hold: Hold, by gesture: Gesture
+        _ method: String, _ params: JSONValue, to frame: Frame? = nil, holding hold: Hold, by gesture: Gesture
     ) throws(ActionError) -> CDPCall {
         let call: CDPCall? = state.withLock { state in
             guard state.seats[gesture.seat]?.gesture === gesture else { return nil }
             state.seats[gesture.seat]?.hold = hold
-            return gesture.page.send(method, params)
+            return gesture.page.send(method, params, to: frame)
         }
         guard let call else { throw .stopped }
         return call
+    }
+
+    /// Queues the end of a drag that a drop in another process has left open.
+    func endDrag(from frame: Frame?, by gesture: Gesture) throws(ActionError) -> CDPCall {
+        let cancel = Self.cancelDrag(from: frame)
+        return try prepare(cancel.method, cancel.params, to: frame, holding: .interception, by: gesture)
     }
 
     /// Ends the action and lets go of what it still holds. Returns at once.
@@ -113,7 +126,7 @@ final class HeldInput: Sendable {
         guard let held = state.seats.removeValue(forKey: seat), held.hold != .nothing else { return }
         let page = held.gesture.page
         let commands = Self.commands(for: held.hold)
-        let calls = commands.map { page.send($0.method, $0.params) }
+        let calls = commands.map { page.send($0.method, $0.params, to: $0.frame) }
         let id = held.gesture.id
         state.releases[seat, default: [:]][id] = Task.detached { [self] in
             await confirm(calls, commands, on: page)
@@ -127,6 +140,13 @@ final class HeldInput: Sendable {
     private struct Command {
         let method: String
         let params: JSONValue
+        var frame: Frame?
+    }
+
+    private static func cancelDrag(from frame: Frame?) -> Command {
+        Command(method: "Input.dispatchDragEvent", params: .object(
+            away.merging(["type": "dragCancel", "data": ["items": [], "dragOperationsMask": 0]]) { $1 }
+        ), frame: frame)
     }
 
     private static func commands(for hold: Hold) -> [Command] {
@@ -138,13 +158,10 @@ final class HeldInput: Sendable {
         case .nothing: return []
         case .interception: return [allowDrags]
         case .button: return [letGo]
-        case .drag:
+        case .drag(let frame):
             // Harmless when no drag began. Without it, the page would stay in the drag and get no
             // mouse events, the person's included.
-            let cancel = Command(method: "Input.dispatchDragEvent", params: .object(
-                away.merging(["type": "dragCancel", "data": ["items": [], "dragOperationsMask": 0]]) { $1 }
-            ))
-            return [cancel, letGo, allowDrags]
+            return [cancelDrag(from: frame), letGo, allowDrags]
         case .key(let up): return [Command(method: "Input.dispatchKeyEvent", params: up)]
         }
     }
@@ -173,7 +190,15 @@ final class HeldInput: Sendable {
         do {
             let session = try await BrowserLink.attach(page.target, on: connection, until: deadline)
             for command in commands {
-                _ = try await connection.call(command.method, command.params, session: session, until: deadline)
+                var receiver = session
+                if let frame = command.frame {
+                    do {
+                        receiver = try await BrowserLink.attach(frame.target, on: connection, until: deadline)
+                    } catch .invalidParameters {
+                        continue  // the frame is gone, and its drag with it
+                    }
+                }
+                _ = try await connection.call(command.method, command.params, session: receiver, until: deadline)
             }
             return true
         } catch {

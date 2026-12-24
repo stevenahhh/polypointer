@@ -156,6 +156,8 @@ struct PageAction: Sendable {
         // Bringing one end into view can move the other one out of it.
         let end = try await aim(at: to, for: .drop, document, permit)
         guard let end, start.isDraggable else { throw refused(.unsupported) }
+        let origin = try await ownFrame(start, permit), goal = try await ownFrame(end, permit)
+        let hold = HeldInput.Hold.drag(from: origin)
 
         try await arm(end.token, "drop", expect, document, permit)
         let interception = try held.prepare("Input.setInterceptDrags", ["enabled": true], holding: .interception, by: gesture)
@@ -163,25 +165,28 @@ struct PageAction: Sendable {
         let drags = page.connection.nextDrag(in: page.session)
         try await mouse("mouseMoved", start.x, start.y, holding: .interception, permit)
         try await confirm(start, document, permit)
-        try await mouse("mousePressed", start.x, start.y, holding: .drag, permit)
+        try await mouse("mousePressed", start.x, start.y, holding: hold, permit)
         // Two moves: the first passes the distance at which the browser takes it for a drag.
         let length = max(hypot(end.x - start.x, end.y - start.y), 1)
         for step in [10.0, 20.0] {
             let part = min(step / length, 1)
             try await mouse(
                 "mouseMoved", start.x + (end.x - start.x) * part, start.y + (end.y - start.y) * part,
-                isPressed: true, holding: .drag, permit
+                isPressed: true, holding: hold, permit
             )
         }
         guard let data = await page.connection.first(of: drags, in: page.session, until: limit(permit)).flatMap(Self.withoutFiles) else {
             throw .dispatchedUnverified(Observation("the button was pressed and moved, but the page started no drag"))
         }
         try await confirm(end, for: .drop, document, permit)
-        try await dragEvent("dragEnter", end, data, permit)
-        try await dragEvent("dragOver", end, data, permit)
+        try await dragEvent("dragEnter", end, data, holding: hold, permit)
+        try await dragEvent("dragOver", end, data, holding: hold, permit)
         let last = try await confirm(end, for: .drop, document, permit)
-        try await dragEvent("drop", end, data, permit)
-        try await mouse("mouseReleased", end.x, end.y, holding: .interception, permit)
+        try await dragEvent("drop", end, data, holding: hold, permit)
+        try await mouse("mouseReleased", end.x, end.y, holding: origin == goal ? .interception : hold, permit)
+        // Within one process the drop ends the drag, and a cancel would end it twice. Between two it stays
+        // open, and no other drag would begin there.
+        if origin != goal { try await answered(try held.endDrag(from: origin, by: gesture), permit) }
         return try await proof(of: "drop", expect, before: last.condition, document, permit)
     }
 
@@ -192,10 +197,20 @@ struct PageAction: Sendable {
         return .object(fields)
     }
 
-    private func dragEvent(_ type: String, _ aim: Aim, _ data: JSONValue, _ permit: borrowing ActionPermit) async throws(ActionError) {
+    private func ownFrame(_ aim: Aim, _ permit: borrowing ActionPermit) async throws(ActionError) -> HeldInput.Frame? {
+        do {
+            return try await page.ownFrame(aim.frame, until: limit(permit))
+        } catch {
+            throw failure(error)
+        }
+    }
+
+    private func dragEvent(
+        _ type: String, _ aim: Aim, _ data: JSONValue, holding hold: HeldInput.Hold, _ permit: borrowing ActionPermit
+    ) async throws(ActionError) {
         try await event(
             "Input.dispatchDragEvent", ["type": .string(type), "x": .number(aim.x), "y": .number(aim.y), "data": data],
-            holding: .drag, permit
+            holding: hold, permit
         )
     }
 }

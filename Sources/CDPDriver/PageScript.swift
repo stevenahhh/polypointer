@@ -429,7 +429,8 @@ enum PageScript {
         const hit = strike(...spot), judged = named || itemOf(hit.control ?? hit.node);
         const item = named || (use === 'drop' ? itemOf(hit.node) : judged);
         aimed = hit.node;
-        let draggable = false;
+        // What is inside a frame is not seen here. There, the browser tells whether a drag begins.
+        let draggable = hit.frame !== 'none';
         for (let node = hit.node; node && !draggable; node = parentOf(node)) draggable = get(node, 'draggable') === true;
         return {
           token: tokenFor(item), judged: tokenFor(judged), x: spot[0], y: spot[1],

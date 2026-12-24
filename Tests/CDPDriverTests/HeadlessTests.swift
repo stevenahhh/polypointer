@@ -32,7 +32,7 @@ struct HeadlessTests {
         let window: WindowRef
         private let process: Process
 
-        init(html: String) async throws {
+        init(html: String, verdicts: BrowserVerdicts = Fixture.dragOnly, switches: [String] = []) async throws {
             directory = URL.temporaryDirectory.appending(path: "polypointer-headless-\(UUID().uuidString)")
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             let page = directory.appending(path: "page.html")
@@ -42,14 +42,14 @@ struct HeadlessTests {
             self.process = process
             let launcher = FakeLauncher { arguments in
                 process.executableURL = URL(filePath: headlessShell!)
-                process.arguments = arguments + [page.absoluteString]
+                process.arguments = arguments + switches + [page.absoluteString]
                 process.standardError = FileHandle.nullDevice
                 process.standardOutput = FileHandle.nullDevice
                 try process.run()
                 return process.processIdentifier
             }
             let host = BrowserHost(
-                profile: BrowserProfile(directory: directory.appending(path: "profile"))!, verdicts: Fixture.dragOnly,
+                profile: BrowserProfile(directory: directory.appending(path: "profile"))!, verdicts: verdicts,
                 launcher: launcher, opener: LoopbackSocketOpener(clock: clock), clock: clock
             )
             self.host = host

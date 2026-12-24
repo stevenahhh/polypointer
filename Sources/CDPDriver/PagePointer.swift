@@ -12,6 +12,8 @@ struct Aim: Hashable, Sendable {
     let column: Int
     let row: Int
     let node: Int?
+    /// The browser's identifier of the frame there, if a frame gets the event.
+    let frame: String?
     let isDraggable: Bool
     let isSecure: Bool
     /// How the expected condition stood at the last look.
@@ -58,18 +60,20 @@ extension PageSession {
               let x = found["x"]?.number, let y = found["y"]?.number, let column = found["column"]?.int, let row = found["row"]?.int
         else { return .unknown }
         guard verdicts.allows(frame: frame) else { return .frame }
-        var node: Int?
+        var node: Int?, frameID: String?
         if frame == "none" {
             let seen = send("DOM.getNodeForLocation", ["x": .number(Double(column)), "y": .number(Double(row))])
             guard let handle = try await handle("aimedNode", in: document, until: deadline) else { return .unknown }
             node = try await describe(handle, until: deadline)["backendNodeId"]?.int
             guard let node, try await nodeNumber(seen, until: deadline) == node else { return .unknown }
+        } else if let handle = try await handle("aimedNode", in: document, until: deadline) {
+            frameID = try await describe(handle, until: deadline)["frameId"]?.string
         }
         if let inner = found["inner"]?.int, inner > 0 {
             if let other = try await listeningNode(before: judged, count: inner, in: document, until: deadline) { return other }
         }
         return .met(Aim(
-            token: token, judged: judged, x: x, y: y, column: column, row: row, node: node,
+            token: token, judged: judged, x: x, y: y, column: column, row: row, node: node, frame: frameID,
             isDraggable: found["draggable"]?.bool ?? false, isSecure: found["secure"]?.bool ?? true
         ))
     }

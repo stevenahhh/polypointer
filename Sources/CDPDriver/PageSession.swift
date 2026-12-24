@@ -27,6 +27,7 @@ final class PageSession: Sendable {
     let session: String
     let features: Set<Feature>
     private let current = Mutex<PageDocument?>(nil)
+    private let frames = Mutex<[String: HeldInput.Frame]>([:])
 
     private init(
         target: String, browserWindow: Int, link: BrowserLink, connection: CDPConnection, session: String,
@@ -92,8 +93,22 @@ final class PageSession: Sendable {
 
     var isLive: Bool { connection.isLive(session) }
 
-    func send(_ method: String, _ params: JSONValue = [:]) -> CDPCall {
-        connection.send(method, params, session: session)
+    func send(_ method: String, _ params: JSONValue = [:], to frame: HeldInput.Frame? = nil) -> CDPCall {
+        connection.send(method, params, session: frame?.session ?? session)
+    }
+
+    /// The frame with this identifier, if it runs in a process of its own. Otherwise it belongs to the
+    /// session of the page.
+    func ownFrame(_ id: String?, until deadline: Moment) async throws(CDPFailure) -> HeldInput.Frame? {
+        guard let id else { return nil }
+        if let known = frames.withLock({ $0[id] }), connection.isLive(known.session) { return known }
+        do {
+            let frame = HeldInput.Frame(target: id, session: try await BrowserLink.attach(id, on: connection, until: deadline))
+            frames.withLock { $0[id] = frame }
+            return frame
+        } catch .invalidParameters {
+            return nil
+        }
     }
 
     func call(_ method: String, _ params: JSONValue = [:], until deadline: Moment) async throws(CDPFailure) -> JSONValue {

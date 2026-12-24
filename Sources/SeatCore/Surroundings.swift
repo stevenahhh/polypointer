@@ -73,6 +73,8 @@ public struct Surroundings: Hashable, Sendable {
             }
             switch scalar.properties.generalCategory {
             case .control, .format, .surrogate, .privateUse, .unassigned: continue
+            // A mark shows nothing without a character that it stands on.
+            case .nonspacingMark where kept.isEmpty, .enclosingMark where kept.isEmpty: continue
             default:
                 if pendingSpace { kept.append(" ") }
                 pendingSpace = false

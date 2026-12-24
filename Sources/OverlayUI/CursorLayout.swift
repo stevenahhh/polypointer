@@ -3,7 +3,7 @@ import CoreGraphics
 /// Where a cursor's mark and name tag sit around its point. The mark always touches the point;
 /// it is mirrored and the tag is moved so that both stay on one display and tags do not overlap,
 /// as long as one of the places tried allows that.
-struct CursorPlacement: Equatable, Sendable {
+package struct CursorPlacement: Equatable, Sendable {
     static let markSize = CGSize(width: 15, height: 18)
     static let tagHeight: CGFloat = 20
     static let tagInset: CGFloat = 11
@@ -36,16 +36,19 @@ struct CursorPlacement: Equatable, Sendable {
 
     var bounds: CGRect { mark.union(tag).insetBy(dx: -Self.outline, dy: -Self.outline) }
 
+    /// Whether mark and tag of a panel with these `bounds` lie on the display. The outline may cross the edge:
+    /// the point itself can lie on it. Both rectangles are in the same coordinates.
+    package static func isComplete(_ bounds: CGRect, on display: CGRect) -> Bool {
+        display.contains(bounds.insetBy(dx: outline, dy: outline))
+    }
+
     static func choose(at tip: CGPoint, tagWidth: CGFloat, on display: CGRect, avoiding tags: [CGRect]) -> CursorPlacement {
         let candidates = (0..<4).flatMap { row in
             [(false, false), (true, false), (false, true), (true, true)].map { left, above in
                 CursorPlacement(left: left, above: above, row: row, tagWidth: tagWidth)
             }
         }
-        // The outline may cross the edge: the point itself can lie on it.
-        let fitting = candidates.filter { placement in
-            display.contains(placement.mark.union(placement.tag).offsetBy(dx: tip.x, dy: tip.y))
-        }
+        let fitting = candidates.filter { isComplete($0.bounds.offsetBy(dx: tip.x, dy: tip.y), on: display) }
         return fitting.first { placement in
             let tag = placement.tag.offsetBy(dx: tip.x, dy: tip.y)
             return !tags.contains { $0.intersects(tag) }

@@ -19,8 +19,9 @@ public struct ConfirmationRequest: Hashable, Sendable {
     public let label: String?
     /// The texts around the target, shown to the human with it.
     public let surroundings: Surroundings
-    /// The human approved this action of the agent before, but the approval was not used, because the
-    /// texts around the target had changed. The prompt can say why it appears again.
+    /// Always true when set, and no more than this: since the agent took this window, the human approved
+    /// an action of this kind on a target with this name in it, and it was not carried out, because the
+    /// texts around the target had changed. This request can be about another item. It is said once.
     public let textsChangedAfterApproval: Bool
 
     public init(
@@ -46,7 +47,7 @@ public protocol ConfirmationGate: Sendable {
     func decide(_ request: ConfirmationRequest) async -> ConfirmationAnswer
 }
 
-/// The human-facing prompt; an implementation accepts only hardware input.
+/// The human-facing prompt; an implementation refuses every input it can tell is not the human's.
 public protocol ConfirmationPrompt: Sendable {
     func ask(_ request: ConfirmationRequest) async -> ConfirmationAnswer
 }

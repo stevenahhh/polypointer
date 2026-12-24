@@ -254,7 +254,8 @@ Per gate:
   `--update` again after the required gate changed.
 - `replaysKeys`: the thing under test posts key events itself; see `humanInput` above.
 - `causeRequired`, and `causeSupport`: a `go` needs one passing and one failing variant with enough
-  trials each, in a sub-verdict that is itself `go`.
+  trials each, in a sub-verdict that is itself `go`. The two must be one of its `pairs`, which differ in
+  one factor.
 - `like`: the rules of another gate, except for the keys given here. `key-hold-private` is the
   key-hold gate of todo 19: the same rules with accelerators on, on top of same-app-focus-private.
 

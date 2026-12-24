@@ -154,5 +154,5 @@
 "permission.inputMonitoring.use" = "두 번째 마우스로 별도의 커서를 움직일 때 필요합니다. 입력한 내용은 기록하지 않습니다.";
 "permission.granted" = "허용됨";
 "permission.missing" = "허용되지 않음";
-"permission.request" = "허용…";
-"permission.request.label" = "%1$@ 허용";
+"permission.request" = "시스템 설정 열기…";
+"permission.request.label" = "%1$@ 권한 설정 열기";

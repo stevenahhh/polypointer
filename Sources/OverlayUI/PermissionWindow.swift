@@ -45,8 +45,13 @@ final class PermissionView: NSView {
         }
         let state: NSView
         if row.isGranted {
-            let granted = NSTextField(labelWithString: text(.permissionGranted))
-            granted.textColor = .quietLabelColor
+            let mark = NSImageView()
+            mark.image = NSImage(systemSymbolName: "checkmark.circle.fill", accessibilityDescription: nil)
+            mark.contentTintColor = .systemGreen
+            // The word beside it says the same.
+            mark.setAccessibilityElement(false)
+            let granted = NSStackView(views: [mark, NSTextField(labelWithString: text(.permissionGranted))])
+            granted.spacing = 4
             state = granted
         } else {
             let button = RequestButton(title: text(.permissionRequest)) { onRequest(row.permission) }

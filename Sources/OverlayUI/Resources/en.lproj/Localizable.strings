@@ -154,5 +154,5 @@
 "permission.inputMonitoring.use" = "Lets a second mouse move a cursor of its own. Your typing is not recorded.";
 "permission.granted" = "Allowed";
 "permission.missing" = "Not allowed";
-"permission.request" = "Allow…";
-"permission.request.label" = "Allow %1$@";
+"permission.request" = "Open System Settings…";
+"permission.request.label" = "Open System Settings for %1$@";

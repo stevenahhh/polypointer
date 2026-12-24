@@ -50,14 +50,12 @@ public final class PermissionCenter {
 
     var missing: [Permission] { rows.filter { !$0.isGranted }.map(\.permission) }
 
-    /// The system shows its request once; after that only System Settings can grant it.
+    /// Opens the list in System Settings, where alone it can be allowed. The first time the system also has to be
+    /// asked, because the app is not in that list before.
     func request(_ permission: Permission) {
         guard isNeeded(permission), !access.isGranted(permission) else { return }
-        if requested.insert(permission).inserted {
-            access.request(permission)
-        } else {
-            access.openSettings(permission)
-        }
+        if requested.insert(permission).inserted { access.request(permission) }
+        access.openSettings(permission)
     }
 
     private func isNeeded(_ permission: Permission) -> Bool { permission != .inputMonitoring || isSecondMouseEnabled }

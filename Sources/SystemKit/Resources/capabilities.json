@@ -23,6 +23,17 @@
         "variants": "untested"
       },
       "verdict": "go"
+    },
+    "same-app-focus": {
+      "subVerdicts": {
+        "hover": "no-go",
+        "inactiveApp": "no-go",
+        "recipe": "untested",
+        "scroll": "no-go",
+        "untargetedCommand": "no-go",
+        "variants": "go"
+      },
+      "verdict": "untested"
     }
   }
 }

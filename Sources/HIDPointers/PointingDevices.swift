@@ -36,7 +36,8 @@ public struct HIDInterface: Hashable, Sendable {
         }
     }
 
-    enum Kind { case pointer, trackpad, keyboard, other }
+    /// `keyedPointer`: a mouse interface that also sends media or sleep keys, as that of many receivers.
+    enum Kind { case pointer, keyedPointer, trackpad, keyboard, other }
 
     /// Identifies the device to a reader of the code only; a device that is plugged in again gets another.
     public let registryID: UInt64
@@ -67,8 +68,12 @@ public struct HIDInterface: Hashable, Sendable {
         if usages.contains(Usage(0x0D, 5)) || points && (isBuiltIn || usages.contains { $0.page == 0x0D }) {
             return .trackpad
         }
-        return points ? .pointer : .other
+        guard points else { return .other }
+        return usages.contains { $0.page == 0x0C || $0 == Usage(1, 0x80) } ? .keyedPointer : .pointer
     }
+
+    /// Whether its movement may be listened to. That is no permission to seize it.
+    public var isMouse: Bool { kind == .pointer || kind == .keyedPointer }
 
     /// What tells one attached device from another. Without a location, interfaces are never joined.
     fileprivate var device: [Int] {
@@ -77,31 +82,97 @@ public struct HIDInterface: Hashable, Sendable {
 }
 
 public enum SeizeRefusal: String, Error, Hashable, Sendable {
-    case notAttached, keyboard, trackpad, notAPointer, severalMatch, onlyPointingDevice
+    case notAttached, keyboard, hasKeys, trackpad, notAPointer, severalMatch
+    /// No other mouse was named, or the named one was not seen to move, or it is gone.
+    case noOtherMouse
 }
 
 /// Which interfaces may be taken from the system. Everything that opens a device asks here first.
 public enum SeizePolicy {
-    /// The pointing interfaces of the named device, or why none of them may be seized.
-    public static func interfaces(of name: DeviceName, among all: [HIDInterface]) throws(SeizeRefusal) -> [HIDInterface] {
+    /// The mouse interfaces of the named device, or why none of them may be seized. `staying` is the mouse
+    /// that the person keeps, and `moved` holds the interfaces that were seen to move. Being attached proves
+    /// nothing: a receiver may have no mouse, and a trackpad may lie under a closed lid.
+    public static func interfaces(
+        of name: DeviceName, staying: DeviceName?, moved: Set<UInt64>, among all: [HIDInterface]
+    ) throws(SeizeRefusal) -> [HIDInterface] {
         let own = all.filter { $0.name == name && !$0.isVirtual }
         guard !own.isEmpty else { throw .notAttached }
+        guard !own.contains(where: { $0.kind == .keyedPointer }) else { throw .hasKeys }
         let pointers = own.filter { $0.kind == .pointer }
         guard let first = pointers.first else {
             if own.contains(where: { $0.kind == .keyboard }) { throw .keyboard }
             throw own.contains { $0.kind == .trackpad } ? .trackpad : .notAPointer
         }
         guard pointers.allSatisfy({ $0.device == first.device }) else { throw .severalMatch }
-        guard pointingDevices(all).contains(where: { $0 != first.device }) else { throw .onlyPointingDevice }
+        guard let staying, staying != name else { throw .noOtherMouse }
+        _ = try stayingInterfaces(of: staying, moved: moved, among: all)
         return pointers
     }
 
-    /// How many devices the person can point with. A mouse interface that also sends keys may belong to
-    /// a device without a mouse, so it does not count.
-    public static func deviceCount(_ all: [HIDInterface]) -> Int { pointingDevices(all).count }
+    /// The interfaces of the mouse that stays, while it is attached and was seen to move.
+    public static func stayingInterfaces(
+        of name: DeviceName, moved: Set<UInt64>, among all: [HIDInterface]
+    ) throws(SeizeRefusal) -> [HIDInterface] {
+        let proven = all.filter { $0.name == name && $0.isMouse && !$0.isVirtual && moved.contains($0.registryID) }
+        guard !proven.isEmpty else { throw .noOtherMouse }
+        return proven
+    }
 
-    private static func pointingDevices(_ all: [HIDInterface]) -> Set<[Int]> {
-        Set(all.filter { !$0.isVirtual && ($0.kind == .pointer || $0.kind == .trackpad) }.map(\.device))
+    /// How many attached mice were seen to move.
+    public static func deviceCount(moved: Set<UInt64>, among all: [HIDInterface]) -> Int {
+        Set(all.filter { $0.isMouse && !$0.isVirtual && moved.contains($0.registryID) }.map(\.device)).count
+    }
+}
+
+/// Which interfaces were seen to move. It is worth something only for a while, and only until the Mac is
+/// started again. An interface that is plugged in again has another number, so it is not covered.
+public struct MovementProof: Codable, Sendable {
+    private let boot: String
+    private let madeAt: Double
+    private let interfaces: Set<UInt64>
+
+    public init(interfaces: Set<UInt64>) {
+        self.init(interfaces: interfaces, boot: Self.currentBoot, madeAt: Self.uptime)
+    }
+
+    init(interfaces: Set<UInt64>, boot: String, madeAt: Double) {
+        self.interfaces = interfaces
+        self.boot = boot
+        self.madeAt = madeAt
+    }
+
+    public func interfaces(within seconds: Double) -> Set<UInt64> {
+        interfaces(within: seconds, boot: Self.currentBoot, now: Self.uptime)
+    }
+
+    func interfaces(within seconds: Double, boot: String, now: Double) -> Set<UInt64> {
+        !boot.isEmpty && boot == self.boot && (madeAt...(madeAt + seconds)).contains(now) ? interfaces : []
+    }
+
+    /// Goes on while the Mac sleeps.
+    private static var uptime: Double { Double(clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW)) / 1e9 }
+
+    private static var currentBoot: String {
+        var size = 0
+        guard sysctlbyname("kern.bootsessionuuid", nil, &size, nil, 0) == 0, size > 1 else { return "" }
+        var bytes = [UInt8](repeating: 0, count: size)
+        guard sysctlbyname("kern.bootsessionuuid", &bytes, &size, nil, 0) == 0 else { return "" }
+        return String(decoding: bytes.prefix { $0 != 0 }, as: UTF8.self)
+    }
+}
+
+public enum Lid {
+    /// Nil for a Mac without a lid.
+    public static var isClosed: Bool? {
+        let service = root
+        defer { IOObjectRelease(service) }
+        return IORegistryEntryCreateCFProperty(service, "AppleClamshellState" as CFString, kCFAllocatorDefault, 0)?
+            .takeRetainedValue() as? Bool
+    }
+
+    /// Announces every change of the lid. The caller releases it.
+    fileprivate static var root: io_service_t {
+        IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IOPMrootDomain"))
     }
 }
 
@@ -142,7 +213,7 @@ extension HIDInterface {
     }
 }
 
-/// Reports that a device was attached or removed. It opens none.
+/// Reports that a device was attached or removed, or that the lid may have moved. It opens no device.
 @MainActor
 public final class DeviceChanges {
     private let port: IONotificationPortRef
@@ -167,6 +238,15 @@ public final class DeviceChanges {
             Self.drain(iterator)
             iterators.append(iterator)
         }
+        let power = Lid.root
+        defer { IOObjectRelease(power) }
+        var notifier: io_object_t = 0
+        let added = IOServiceAddInterestNotification(port, power, kIOGeneralInterest, { context, _, _, _ in
+            guard let context else { return }
+            let changes = Unmanaged<DeviceChanges>.fromOpaque(context).takeUnretainedValue()
+            MainActor.assumeIsolated { changes.onChange() }
+        }, Unmanaged.passUnretained(self).toOpaque(), &notifier)
+        if added == KERN_SUCCESS { iterators.append(notifier) }
     }
 
     /// Call it before the last reference goes.

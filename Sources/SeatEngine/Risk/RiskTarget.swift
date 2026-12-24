@@ -44,6 +44,7 @@ public struct RiskTarget: Hashable, Sendable {
     /// The name for assistive software. It can differ from what is shown.
     public let label: String?
     public let visibleText: String?
+    public let surroundings: Surroundings
     public let isSecure: Bool
     public let isDefaultButton: Bool
     public let submitsForm: Bool
@@ -51,7 +52,7 @@ public struct RiskTarget: Hashable, Sendable {
 
     public init(
         identity: String, role: String, roleOrigin: RoleOrigin, clickHandlers: ClickHandlers, takesInsertedText: Bool,
-        label: String?, visibleText: String?, isSecure: Bool,
+        label: String?, visibleText: String?, surroundings: Surroundings, isSecure: Bool,
         isDefaultButton: Bool, submitsForm: Bool, form: Form?
     ) {
         self.identity = identity
@@ -61,6 +62,7 @@ public struct RiskTarget: Hashable, Sendable {
         self.takesInsertedText = takesInsertedText
         self.label = label
         self.visibleText = visibleText
+        self.surroundings = surroundings
         self.isSecure = isSecure
         self.isDefaultButton = isDefaultButton
         self.submitsForm = submitsForm

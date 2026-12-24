@@ -4,13 +4,15 @@
 usage:
   scripts/gen-capabilities              write Sources/SystemKit/Resources/capabilities.json
   scripts/gen-capabilities --check      write nothing; fail when that file is not up to date
+  scripts/gen-capabilities --no-old-go  write nothing; fail when that file holds a go that its gate does not
+                                        give now. scripts/build-app asks this, so that no app is built with one
   scripts/gen-capabilities --self-test  run the cases below in temporary directories
   --root DIR                            directory that holds Gates/ and Sources/ (default: this repository)
 
 Every gate file must pass scripts/check-gates first; if one does not, nothing is written. The result keeps
 only verdicts: {"<os build>": {"<gate>": {"verdict": "go", "subVerdicts": {"<part>": "no-go"}}}}. Without
 any gate file it is empty, and the app then treats every gate as untested.
-Exit 0: written or up to date. Exit 1: a gate file was refused, or --check found a difference.
+Exit 0: written or up to date. Exit 1: a gate file was refused, --check found a difference, or --no-old-go found one.
 """
 import argparse
 import glob
@@ -67,6 +69,33 @@ def generate(root, check):
     return 0
 
 
+def passed(entry):
+    """What an entry of capabilities.json enables: the names of its parts with go, and None for the gate."""
+    verdicts = {None: entry["verdict"], **entry["subVerdicts"]}
+    return {name for name, verdict in verdicts.items() if verdict == "go"}
+
+
+def old_go(root):
+    """Asks only the gates that the file enables: another gate may be in the middle of its measurement."""
+    with open(output_path(root)) as f:
+        builds = json.load(f)
+    old = []
+    for build, gates in builds.items():
+        for name, entry in gates.items():
+            if not passed(entry):
+                continue
+            path = os.path.join(root, "Gates", name + ".json")
+            checked = os.path.exists(path) and subprocess.run(
+                [CHECKER, "--root", root, path], capture_output=True).returncode == 0
+            now = json.loads(reduced([path])).get(build, {}).get(name) if checked else None
+            if now is None or passed(entry) - passed(now):
+                old.append(f"{name} ({build})")
+    for name in old:
+        print(f"gen-capabilities: capabilities.json holds a go for {name} that the gate does not give. Run "
+              "scripts/gen-capabilities, or take the gate out of the file, which turns it off", file=sys.stderr)
+    return 1 if old else 0
+
+
 def self_test():
     spec = importlib.util.spec_from_file_location("cases", os.path.join(REPO, "scripts", "check-gates-cases.py"))
     cases = importlib.util.module_from_spec(spec)
@@ -117,6 +146,19 @@ def self_test():
         return seized(root) and run(root, "--check") == 1 and written(root) == "before" \
             and run(root) == 0 and run(root, "--check") == 0
 
+    def outdated(root):
+        ready = seized(root) and run(root) == 0 and run(root, "--no-old-go") == 0
+        root.record("mouse-seize", cases.seize(cases.SEIZE)(),
+                    cases.seize(cut=("seize", 3), end="pointerMoved")(number=2))
+        return ready and run(root, "--no-old-go") == 1
+
+    def other_gate(root):
+        ready = seized(root) and run(root) == 0
+        root.log(["{oops"], name="browser-background-1.jsonl")
+        return ready and run(root, "--check") == 1 and run(root, "--no-old-go") == 0
+
+    case("a go that a later run took back stops the build", outdated)
+    case("a gate that is being measured does not stop it", other_gate)
     case("each part keeps only its verdict", verdicts)
     case("gates of two builds stay apart", two_gates)
     case("a verdict that the logs do not give is refused, and nothing is written", edited)
@@ -130,9 +172,12 @@ def main(argv):
     parser = argparse.ArgumentParser(prog="gen-capabilities", description=__doc__.split("\n")[0])
     parser.add_argument("--root", default=REPO)
     parser.add_argument("--check", action="store_true")
+    parser.add_argument("--no-old-go", action="store_true")
     parser.add_argument("--self-test", action="store_true")
     args = parser.parse_args(argv)
-    return self_test() if args.self_test else generate(args.root, args.check)
+    if args.self_test:
+        return self_test()
+    return old_go(args.root) if args.no_old_go else generate(args.root, args.check)
 
 
 if __name__ == "__main__":

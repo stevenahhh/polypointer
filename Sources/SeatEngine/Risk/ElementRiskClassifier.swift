@@ -22,16 +22,17 @@ public struct ElementRiskClassifier: RiskClassifier {
         switch intent {
         case .hover(let target), .scroll(let target, _, _):
             let found = await resolve(target)
-            return RiskAssessment(level: .safe, label: found?.shownName, identity: found?.approvedIdentity)
+            return RiskAssessment(level: .safe, label: found?.shownName, identity: found?.approvedIdentity, surroundings: found?.surroundings ?? .unknown)
         case .click(let target, _):
             let found = await resolve(target)
-            return RiskAssessment(level: found?.clickLevel ?? .risky, label: found?.shownName, identity: found?.approvedIdentity)
+            return RiskAssessment(level: found?.clickLevel ?? .risky, label: found?.shownName, identity: found?.approvedIdentity, surroundings: found?.surroundings ?? .unknown)
         case .typeText(let text, let target):
             let found = await resolve(target)
             let presses = text.unicodeScalars.contains { CharacterSet.controlCharacters.union(.newlines).contains($0) }
             return RiskAssessment(
                 level: presses ? .risky : found?.typingLevel(by: backend) ?? .risky,
-                label: Self.join([presses ? "↩" : nil, found?.shownName], " · "), identity: found?.approvedIdentity
+                label: Self.join([presses ? "↩" : nil, found?.shownName], " · "), identity: found?.approvedIdentity,
+                surroundings: found?.surroundings ?? .unknown
             )
         case .pressKey(let press, _):
             let found = await resolve(nil)
@@ -39,14 +40,15 @@ public struct ElementRiskClassifier: RiskClassifier {
             return RiskAssessment(
                 level: press.level(on: found),
                 label: Self.join([press.shownName, found?.shownName, isReturn ? found?.form?.defaultButtonLabel : nil], " · "),
-                identity: found?.approvedIdentity
+                identity: found?.approvedIdentity, surroundings: found?.surroundings ?? .unknown
             )
         case .drag(let from, let to, _, _):
             guard let source = await resolve(from), let end = await resolve(to) else { return RiskAssessment(level: .risky) }
             return RiskAssessment(
                 level: source.saysRisky || end.saysRisky ? .risky : .unclassified,
                 label: Self.join([source.shownName ?? source.role, end.shownName ?? end.role], " → "),
-                identity: "\(source.approvedIdentity.utf8.count):\(source.approvedIdentity)\(end.approvedIdentity)"
+                identity: "\(source.approvedIdentity.utf8.count):\(source.approvedIdentity)\(end.approvedIdentity)",
+                surroundings: source.surroundings.joined(with: end.surroundings)
             )
         }
     }
@@ -112,7 +114,7 @@ private extension RiskTarget {
         guard isText, let form else { return .risky }
         return RiskTarget(
             identity: identity, role: "button", roleOrigin: .unknown, clickHandlers: .unknown, takesInsertedText: false,
-            label: form.defaultButtonLabel, visibleText: nil, isSecure: false,
+            label: form.defaultButtonLabel, visibleText: nil, surroundings: .none, isSecure: false,
             isDefaultButton: true, submitsForm: true, form: form
         ).clickLevel
     }

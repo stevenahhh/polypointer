@@ -17,13 +17,19 @@ public struct ConfirmationRequest: Hashable, Sendable {
     public let reason: ConfirmationReason
     /// The target as the risk classifier resolved it (for example a button label), shown to the human.
     public let label: String?
+    /// The texts around the target, shown to the human with it.
+    public let surroundings: Surroundings
 
-    public init(seat: SeatID, window: WindowRef, intent: IntentKind, reason: ConfirmationReason, label: String?) {
+    public init(
+        seat: SeatID, window: WindowRef, intent: IntentKind, reason: ConfirmationReason, label: String?,
+        surroundings: Surroundings = .unknown
+    ) {
         self.seat = seat
         self.window = window
         self.intent = intent
         self.reason = reason
         self.label = label
+        self.surroundings = surroundings
     }
 }
 

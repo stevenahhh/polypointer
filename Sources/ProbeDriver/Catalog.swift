@@ -5,7 +5,7 @@ import SystemKit
 /// Does the window catalog tell the windows of ProbeTarget apart, and refuse when nobody could?
 ///   catalog   first windows A and B, which differ in title and place: each must match its own
 ///             accessibility window. Then B gets the title and frame of A: both must be ambiguous
-/// Needs the command `arrange` of ProbeTarget. It posts no event.
+/// Needs the commands `title` and `frame` of ProbeTarget. It posts no event.
 enum Catalog {
     private static let limit = Duration.seconds(2)
     private static let pause = Duration.milliseconds(100)
@@ -48,7 +48,13 @@ enum Catalog {
             pass: isDistinct, metrics: ["distinct": isDistinct ? 1 : 0],
             detail: ["listed": apart, "A": describe(found[0]), "B": describe(found[1])])
 
-        guard let reply = await session.request(["cmd": "arrange", "win": "B", "like": "A"]), reply.bool("ok") == true else {
+        guard let frame = (try? services.catalog.windows())?.first(where: { $0.window == windows[0] })?.frame,
+              await session.request(["cmd": "title", "win": "B", "title": "A"])?.bool("ok") == true,
+              await session.request([
+                  "cmd": "frame", "win": "B", "x": Double(frame.minX), "y": Double(frame.minY),
+                  "w": Double(frame.width), "h": Double(frame.height),
+              ])?.bool("ok") == true
+        else {
             Run.say("ProbeTarget did not arrange its windows, so the second case did not run")
             return ExitCode.failure
         }

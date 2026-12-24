@@ -2,6 +2,7 @@
 """Screen safety runner: every command that shows a window or posts an event runs through it.
 
 usage: scripts/gui-run [--timeout SECONDS] [--log-dir DIR] [--attended] COMMAND [ARGS...]
+       scripts/gui-run --self-test     run the cases of gui-run-cases.py; no screen, no app
 
 COMMAND "ProbeDriver" launches the installed ~/Applications/PolypointerProbes/ProbeDriver.app
 through LaunchServices, so macOS judges the app's own permission grants rather than the
@@ -22,7 +23,9 @@ Gates/logs, and no gate accepts it.
 Rules ("Verification strategy" in the plan):
   - one run at a time: an exclusive flock, released by the kernel when a run dies, so a stale
     lock never blocks and a live run's lock is never taken;
-  - exit 75 before doing anything if the keyboard or mouse was used in the last 60 s;
+  - exit 75 before doing anything if the keyboard or mouse was used in the last 60 s, or in the last ten
+    minutes for `overlay --cases 10s`, which takes secure event input for a moment. After such a run, also
+    after a crash, it is checked that secure event input is off again;
   - abort on hardware input during the run, with no unwatched gap. The idle baseline is the same
     reading the 60 s decision used. The system idle clocks are sampled until ProbeDriver's
     tag-aware event tap reports that it is running (run file "sentinel"); then one final sample
@@ -50,8 +53,9 @@ Bounds:
   - a driver that never reports its pid: 15 s, then SIGTERM, and SIGKILL 5 s later; a command that ignores SIGTERM: 5 s.
 
 Exit codes: 75 not run (lock busy, human input before or during the run, the tap stopped), 69
-installed app missing or wrongly signed, 70 the command ended without an exit status or the
-driver never started, 77 missing permission grant, 124 timed out, 128+N stopped by signal N;
+installed app missing or wrongly signed, 70 the command ended without an exit status, the
+driver never started, or secure event input that the run itself took ended it or was still on after it (before
+every other code), 77 missing permission grant, 124 timed out, 128+N stopped by signal N;
 otherwise the command's own code. A failed front restore turns 0 into 1. Exit 75 means
 "not run", never "passed".
 
@@ -85,6 +89,7 @@ import time
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 GATE_LOGS = os.path.join(REPO, "Gates", "logs")
 IDLE_REQUIRED = 60.0
+SECURE_IDLE_REQUIRED = 600.0  # case 10s of `overlay` hides the keys of the person from the tap for a moment
 WATCH_INTERVAL = 0.1
 INPUT_TOLERANCE = 0.5
 KILL_GRACE = 5.0
@@ -166,6 +171,48 @@ def hid_idle():
 def real_idle():
     cg = _cg.CGEventSourceSecondsSinceLastEventType(_CG_HID_SYSTEM_STATE, _CG_ANY_INPUT)
     return min(hid_idle(), cg)
+
+
+def required_idle(command):
+    cases = command[3].split(",") if command[:3] == ["ProbeDriver", "overlay", "--cases"] and len(command) > 3 else []
+    return SECURE_IDLE_REQUIRED if "10s" in cases else IDLE_REQUIRED
+
+
+_carbon = ctypes.CDLL("/System/Library/Frameworks/Carbon.framework/Carbon")
+_carbon.IsSecureEventInputEnabled.restype = ctypes.c_bool
+_cg.CGSessionCopyCurrentDictionary.restype = ctypes.c_void_p
+_cf.CFDictionaryGetValue.restype = ctypes.c_void_p
+_cf.CFDictionaryGetValue.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+_SECURE_PID_KEY = _cf.CFStringCreateWithCString(None, b"kCGSSessionSecureInputPID", 0x08000100)
+
+
+def secure_input_holder():
+    """The process that macOS names as the holder of secure event input, or None."""
+    session = _cg.CGSessionCopyCurrentDictionary()
+    if not session:
+        return None
+    try:
+        number, value = _cf.CFDictionaryGetValue(session, _SECURE_PID_KEY), ctypes.c_int64()
+        if not number or not _cf.CFNumberGetValue(number, _CF_NUMBER_SINT64, ctypes.byref(value)):
+            return None
+        return value.value
+    finally:
+        _cf.CFRelease(session)
+
+
+def secure_input_left(run_dir, patience=1.0):
+    """What to say if a run that took secure event input has ended and it is still on, or None."""
+    if not os.path.exists(os.path.join(run_dir, "secure")):
+        return None
+    until = time.monotonic() + patience
+    while _carbon.IsSecureEventInputEnabled():
+        if time.monotonic() > until:
+            pid = secure_input_holder()
+            who = "macOS does not say which process holds it" if pid is None else \
+                f"process {pid} ({os.path.basename(executable_of(pid)) or 'unknown'}) holds it"
+            return f"secure event input is STILL ON: {who}"
+        time.sleep(0.05)
+    return None
 
 
 def seconds_from_env(name):
@@ -339,6 +386,9 @@ def guard(runner, group, probe_dir, run_dir):
             os.kill(pid, signal.SIGKILL)
             wait_exit(pid, GUARDIAN_GRACE)
     ended = time.monotonic()
+    left = secure_input_left(run_dir)
+    if left:
+        say(left)
     close_log(read_text(os.path.join(run_dir, "log")), "runnerGone", origin=log_origin(run_dir))
     human = read_human(run_dir)
     unseen = human is not None and human[1] in BLIND_CAUSES  # nobody noted who was in front then
@@ -490,6 +540,7 @@ class Run:
         self.unwatched = None  # seconds from the last heartbeat until the harness was gone
         self.previous_pid = None  # the app in front before the run
         self.person = False  # the idle clocks showed input of a person before the handoff
+        self.secure_left = None  # what to say when secure event input is still on after the run
         self.ended = None  # when the driver ended (monotonic)
         self.blind_since = None  # when it was noticed that input goes unseen (monotonic)
         self.front_steps = []  # [(when, who was in front)]
@@ -766,7 +817,7 @@ def launch_driver(run, arguments, env, stdout):
 
 def run_driver(arguments, run):
     restore = [] if run.previous_pid is None else [f"POLY_RESTORE_PID={run.previous_pid}"]
-    app = launch_driver(run, arguments, restore, sys.stdout.buffer)
+    app = launch_driver(run, arguments, [*restore, f"POLY_IDLE_SECONDS={run.idle:.1f}"], sys.stdout.buffer)
     if app is None:
         return None
     code, ended = app.wait()
@@ -784,6 +835,10 @@ def run_driver(arguments, run):
     if target and alive(target):
         say(f"ProbeTarget {target} outlived the driver; stopping it")
         stop_harness_process(target)
+    left = secure_input_left(run.run_dir)
+    if left:
+        say(left)
+        run.secure_left = left
     run.see_front("targetEnded")
     if code is None:
         say("ProbeDriver ended without an exit status")
@@ -875,9 +930,34 @@ def parse(argv):
     return timeout, log_dir, rest, attended
 
 
+def exit_of(code, run):
+    """The exit status of a run and its reason. If the run itself took secure event input and that is still on or ended the
+    run, this comes before everything else: it would block the person's own programs, and 75 would invite a repeat. Secure
+    event input of another program ends a run like input of the person."""
+    if os.path.exists(run.file("secure")):
+        if run.secure_left:
+            return EX_SOFTWARE, run.secure_left
+        if run.cause == "secureInput":
+            return EX_SOFTWARE, run.human or "secure event input ended the run"
+    if run.human:
+        return EX_NOT_RUN, run.human
+    if run.signal:
+        return 128 + run.signal, f"signal {run.signal}"
+    if run.timed_out:
+        return EX_TIMEOUT, "timed out"
+    if run.failure:
+        return EX_SOFTWARE, run.failure
+    if code is None:
+        return EX_SOFTWARE, "no exit status"
+    return code, "completed"
+
+
 def main(argv):
     if argv[:1] == ["--guardian"]:
         return guard(int(argv[1]), int(argv[2]), argv[3], argv[4])
+    if argv == ["--self-test"]:
+        cases = os.path.join(REPO, "scripts", "gui-run-cases.py")
+        os.execv(sys.executable, [sys.executable, "-I", "-B", cases, os.path.abspath(__file__)])
     timeout, log_dir, command, attended = parse(argv)
     is_driver = command[0] == "ProbeDriver"
     screen_free = tuple(command[:2]) in SCREEN_FREE
@@ -897,9 +977,9 @@ def main(argv):
     if attended:
         say("attended run: input of the owner does not end it")
     elif not screen_free:
-        idle = decided_idle(baseline_idle)
-        if idle < IDLE_REQUIRED:
-            say(f"not run: keyboard or mouse used {idle:.1f} s ago (needs {IDLE_REQUIRED:.0f} s idle)")
+        idle, needed = decided_idle(baseline_idle), required_idle(command)
+        if idle < needed:
+            say(f"not run: keyboard or mouse used {idle:.1f} s ago (needs {needed:.0f} s idle)")
             os.close(lock_fd)
             return EX_NOT_RUN
 
@@ -908,6 +988,7 @@ def main(argv):
     run = Run(tempfile.mkdtemp(prefix=RUN_DIR_PREFIX), log_dir)
     run.ended_at = None
     run.attended = attended
+    run.idle = decided_idle(baseline_idle)
     if attended:
         with open(run.file("attended"), "w") as f:
             f.write("1\n")
@@ -934,17 +1015,7 @@ def main(argv):
         front, left = run.give_front_back()  # a screen-free run knows no previous app
         if screen_free:
             front = "not touched"
-        reason = "completed"
-        if run.human:
-            code, reason = EX_NOT_RUN, run.human
-        elif run.signal:
-            code, reason = 128 + run.signal, f"signal {run.signal}"
-        elif run.timed_out:
-            code, reason = EX_TIMEOUT, "timed out"
-        elif run.failure:
-            code, reason = EX_SOFTWARE, run.failure
-        elif code is None:
-            code, reason = EX_SOFTWARE, "no exit status"
+        code, reason = exit_of(code, run)
         if front == "failed" and code == 0:
             code, reason = 1, "front app not restored"
         if not record_log(read_text(run.file("log"))) and code == 0:

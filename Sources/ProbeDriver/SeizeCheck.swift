@@ -47,8 +47,8 @@ enum SeizeCheck {
         let gray = CGContext(
             data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 1, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: 0)
         _ = Run.create(text, at: place + "/shot.png")
-        if let image = gray?.makeImage() { for name in ["shot", "new-shot"] { OverlayShots.save(image, name, in: place) } }
-        check("a picture of overlay replaces none", FileManager.default.contents(atPath: place + "/shot.png") == text
+        let saved = gray?.makeImage().map { image in ["shot", "new-shot"].map { OverlayShots.save(image, $0, in: place) } }
+        check("a picture of overlay replaces none and says so", saved == [false, true] && FileManager.default.contents(atPath: place + "/shot.png") == text
             && FileManager.default.fileExists(atPath: place + "/new-shot.png"))
 
         check("a run directory of gui-run is accepted", Run.isRunDirectory(place))

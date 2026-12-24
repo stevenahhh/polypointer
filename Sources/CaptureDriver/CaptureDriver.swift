@@ -28,7 +28,8 @@ public enum CaptureError: Error, Hashable, Sendable {
     case deadline
     /// The caller's task was cancelled.
     case cancelled
-    /// The system gave no window list or no image. This says nothing about the window being closed.
+    /// The system gave no window list, no image or one in which nothing was drawn. This says nothing
+    /// about the window being closed.
     case unavailable
 }
 
@@ -198,7 +199,9 @@ public final class WindowCapture: Sendable {
               let captured = frame.windowSize, CaptureGeometry.isSame(captured, start.size)
         else { throw .geometryUncertain }
         let encoded: Result<Data, CaptureError> = await offPool { [encode] in
-            if WindowBorder.isEmpty(in: frame.image) { return .failure(.borderEmpty) }
+            if WindowBorder.isEmpty(in: frame.image) {
+                return .failure(WindowBorder.isBlank(frame.image) ? .unavailable : .borderEmpty)
+            }
             return encode(frame.image).map { .success($0) } ?? .failure(.unavailable)
         }
         return (CapturedImage(data: try encoded.get(), geometry: geometry), start)

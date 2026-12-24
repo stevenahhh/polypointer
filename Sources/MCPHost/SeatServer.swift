@@ -12,7 +12,8 @@ public struct SeatServerLimits: Sendable {
     public var promptTimeout: Duration = .seconds(60)
     /// How long reading windows may take.
     public var readTimeout: Duration = .seconds(10)
-    /// How long one message may take to reach a client before the client counts as stuck.
+    /// How long one message may take to reach a client before the client counts as stuck. Like
+    /// `closeTimeout` it counts only time in which the Mac is awake, since a client cannot read while it sleeps.
     public var sendTimeout: Duration = .seconds(30)
     /// How long a closing connection may take to tell its client what is still untold. Together with
     /// the engine's release timeout it must stay below the time the relay waits for the end.
@@ -67,6 +68,7 @@ public actor SeatServer {
     private let peers: any PeerVerifying
     private let approvals: LaunchApprovals
     private let clock: any EngineClock
+    private let awakeClock: any EngineClock
     private let limits: SeatServerLimits
     private let log = os.Logger(subsystem: "local.polypointer.app", category: "mcp")
 
@@ -78,7 +80,8 @@ public actor SeatServer {
     /// change it. Windows it denies do not exist for an agent.
     public init(
         engine: SeatEngine, denyList: LeaseDenyList, windows: any WindowListing, observer: any WindowObserving, peers: any PeerVerifying,
-        prompt: any LaunchPrompt, clock: any EngineClock = SystemEngineClock(), limits: SeatServerLimits = SeatServerLimits()
+        prompt: any LaunchPrompt, clock: any EngineClock = SystemEngineClock(), awakeClock: any EngineClock = AwakeClock(),
+        limits: SeatServerLimits = SeatServerLimits()
     ) {
         self.engine = engine
         self.denyList = denyList
@@ -86,6 +89,7 @@ public actor SeatServer {
         self.observer = observer
         self.peers = peers
         self.clock = clock
+        self.awakeClock = awakeClock
         self.limits = limits
         approvals = LaunchApprovals(prompt: prompt, clock: clock, timeout: limits.promptTimeout)
     }
@@ -172,7 +176,7 @@ public actor SeatServer {
         defer { close(noInput) }
         let transport = BoundedTransport(
             StdioTransport(input: FileDescriptor(rawValue: noInput), output: FileDescriptor(rawValue: descriptor)),
-            reading: descriptor, clock: clock, limits: limits, leasedWindow: { [engine] in await engine.leasedWindow(for: seat) },
+            reading: descriptor, clock: awakeClock, limits: limits, leasedWindow: { [engine] in await engine.leasedWindow(for: seat) },
             written: { await session.delivered($0) }
         )
         let server = await Self.server(for: session, over: transport)
@@ -184,14 +188,16 @@ public actor SeatServer {
         let closure = await engine.closeSeat(seat)
         await session.finish()
         // In its own task: a cancelled one could not send, and `stop` cancels this one.
-        await Task { [clock, limits] in
-            _ = await race(until: clock.now + limits.closeTimeout, on: clock, {
+        await Task { [awakeClock, limits] in
+            _ = await race(until: awakeClock.now + limits.closeTimeout, on: awakeClock, {
                 await transport.sendsEnded()
                 var report = await session.undeliveredFields
                 if case .closed(let unreleased) = closure, !unreleased.isEmpty { report["unreleased_input"] = unreleased.toolValue }
-                guard !report.isEmpty else { return }
-                report["event"] = "seat_closed"
-                await transport.sendReport(report)
+                if !report.isEmpty {
+                    report["event"] = "seat_closed"
+                    guard await transport.sendReport(report) else { return }
+                }
+                if await session.undeliveredFields.isEmpty { await transport.sendEnd() }
             })
         }.value
         await server.stop()
@@ -228,6 +234,7 @@ public actor SeatServer {
     private nonisolated func refuse(_ descriptor: Int32, _ refusal: ConnectionRefusal) {
         log.notice("connection refused: \(refusal.message, privacy: .public)")
         let line = #"{"error":{"code":-32000,"message":"\#(refusal.message)"},"id":null,"jsonrpc":"2.0"}"# + "\n"
+            + String(UnicodeScalar(RelaySocket.everythingTold)) + "\n"
         _ = Array(line.utf8).withUnsafeBytes { write(descriptor, $0.baseAddress, $0.count) }
     }
 }
@@ -240,13 +247,14 @@ private enum ConnectionRefusal: Error {
     var message: String {
         switch self {
         case .peer(.notTheRelay): "Only the signed Polypointer relay may connect."
+        case .peer(.relayNotHardened): "Other programs could change this copy of the Polypointer relay. Install Polypointer again."
         case .peer(.launcherExited): "The program that started the relay has exited."
         case .peer(.launcherChanged): "The program that started the relay has become another program."
         case .peer(.launcherUnidentified): "The program that started the relay could not be identified."
         case .deniedByPerson: "The person did not allow this program to connect."
         case .noAnswer: "The person did not answer the connection request in time."
         case .onHold:
-            "The person was not asked, because this program asked recently. Wait before you connect again. The person can let the next request through from the Polypointer menu."
+            "The person was not asked, because this program or others asked recently. Wait before you connect again. The person can choose this program in the Polypointer menu, under the connection requests on hold."
         case .noFreeSeat: "All \(EngineLimits.maxSeats) seats are in use."
         case .tooManyConnections: "Too many connections are open."
         case .hostStopping: "Polypointer is closing."

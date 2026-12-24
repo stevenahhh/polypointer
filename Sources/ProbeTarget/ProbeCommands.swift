@@ -18,7 +18,7 @@ import AppKit
 ///   frame       {win, x, y, w, h}         no animation, may leave the screen; replies the frame really set
 ///   cover       {win, by}                 put `by` over all of `win`; replies whether it is covered
 ///   swap        {win, with}               the two windows trade frames
-///   screens     {}                        id, frame, scale, pixelWidth, nativePixelWidth, scaled (null: unknown)
+///   screens     {}                        id, frame, visible (without menu bar and Dock), scale, pixelWidth, nativePixelWidth, scaled (null: unknown)
 ///   markers     {win, on}                 plain content with five markers; replies center, size and color of each
 ///   fill        {win, color?}             plain content of one color "RRGGBB"; without color, the controls return
 ///   arm         {win, change, afterMs, backAfterMs?, dx?, dy?, dw?, dh?}   close, resize, resizeBack, move,
@@ -78,7 +78,6 @@ extension ProbeApp {
         case "arrange":
             guard let like = self.window(command["like"]) else { return ["error": "unknown window"] }
             window.title = like.window.title
-            window.mayLeaveScreen = true
             window.setFrame(like.window.frame, display: true)
             layOut()
             return ["ok": window.frame == like.window.frame]
@@ -95,12 +94,10 @@ extension ProbeApp {
             guard let x = Self.number(command["x"]), let y = Self.number(command["y"]),
                   let w = Self.number(command["w"]), let h = Self.number(command["h"]), w > 0, h > 0
             else { return ["error": "x, y, w and h are needed"] }
-            window.mayLeaveScreen = true
             window.setFrame(Self.flip(NSRect(x: x, y: y, width: w, height: h)), display: true)
             return place(of: window)
         case "cover":
             guard let cover = self.window(command["by"]), cover !== target else { return ["error": "unknown cover"] }
-            cover.window.mayLeaveScreen = true
             cover.window.setFrame(window.frame.insetBy(dx: -40, dy: -40), display: true)
             layOut()
             cover.window.order(.above, relativeTo: window.windowNumber)
@@ -197,7 +194,6 @@ extension ProbeApp {
             changed.origin.y += to.visibleFrame.maxY - from.visibleFrame.maxY
         default: return ["error": "unknown change"]
         }
-        window.mayLeaveScreen = true
         schedule(after) { [weak self] in
             self?.run(change, on: target, back: false) {
                 if change == "close" { self?.close(target) } else { window.setFrame(changed, display: true) }
@@ -276,7 +272,7 @@ extension ProbeApp {
         let current = CGDisplayCopyDisplayMode(id)?.pixelWidth
         let scaled = native.flatMap { native in current.map { $0 != native } }
         return [
-            "id": Int(id), "frame": json(flip(screen.frame)), "scale": Double(screen.backingScaleFactor),
+            "id": Int(id), "frame": json(flip(screen.frame)), "visible": json(flip(screen.visibleFrame)), "scale": Double(screen.backingScaleFactor),
             "pixelWidth": current ?? NSNull(), "nativePixelWidth": native ?? NSNull(), "scaled": scaled ?? NSNull(),
         ] as [String: Any]
     }

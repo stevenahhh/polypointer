@@ -11,7 +11,7 @@ struct StopControlTests {
         let release = Counter()
         let control = StopControl(
             stopEpoch: { 0 },
-            stopAll: {
+            stopAll: { _ in
                 calls.withLock { $0.append("stop") }
                 stopSent.add()
             },
@@ -33,7 +33,7 @@ struct StopControlTests {
 
     @Test func aResumeThatHasNotStartedIsDroppedByAStop() async throws {
         let resumed = Counter()
-        let control = StopControl(stopEpoch: { 0 }, stopAll: {}, resumeAll: { resumed.add() })
+        let control = StopControl(stopEpoch: { 0 }, stopAll: { _ in }, resumeAll: { resumed.add() })
         let resume = control.resume(decidedAfter: control.mark)
         let stop = control.stop()
         try await within { await resume.value }
@@ -43,7 +43,7 @@ struct StopControlTests {
 
     @Test func aResumeDecidedBeforeAStopIsDroppedEvenIfItIsSentLater() async throws {
         let resumed = Counter()
-        let control = StopControl(stopEpoch: { 0 }, stopAll: {}, resumeAll: { resumed.add() })
+        let control = StopControl(stopEpoch: { 0 }, stopAll: { _ in }, resumeAll: { resumed.add() })
         let mark = control.mark
         control.stop()
         try await within { await control.resume(decidedAfter: mark).value }
@@ -60,7 +60,7 @@ struct StopControlTests {
         let release = Counter()
         let control = StopControl(
             stopEpoch: { 0 },
-            stopAll: {
+            stopAll: { _ in
                 entered.add()
                 try? await release.wait()
                 calls.withLock { $0.append("stop") }

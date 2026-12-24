@@ -25,6 +25,16 @@ public enum PerceptionError: Error, Hashable, Sendable {
     case ambiguousWindow
     /// The element that limits the condition of `wait_for` can no longer be found.
     case staleElement
+    /// Nothing tells the element that limits the condition of `wait_for` apart from others.
+    case indistinctElement
+    /// Minimized, hidden or on another Space, so there is no current picture of it.
+    case windowNotVisible
+    /// It could not be read this time; another try can succeed.
+    case notReadable
+    /// No picture of this window can be made as long as it looks like this.
+    case notCapturable
+    /// Nothing here can read the elements of this window.
+    case noElements
 }
 
 /// The list of windows. The app adapts the window catalog to it and passes on every window with its
@@ -76,10 +86,11 @@ public struct ObservedImage: Hashable, Sendable {
 }
 
 public struct WindowObservation: Hashable, Sendable {
-    public let elements: [ObservedElement]
+    /// Nil when nothing here can read them. An empty list says that the window has none.
+    public let elements: [ObservedElement]?
     public let image: ObservedImage?
 
-    public init(elements: [ObservedElement], image: ObservedImage?) {
+    public init(elements: [ObservedElement]?, image: ObservedImage?) {
         self.elements = elements
         self.image = image
     }
@@ -148,8 +159,8 @@ public enum LaunchAnswer: Hashable, Sendable {
     case approved, denied
     /// Nobody answered, for example because too many questions were open.
     case unanswered
-    /// The human was not asked, because this program asked a short while ago. How long it has to wait
-    /// can depend on other programs, so no time is given.
+    /// The human was not asked, because this program or others asked a short while ago. How long it has
+    /// to wait can depend on the others, so no time is given.
     case onHold
 }
 

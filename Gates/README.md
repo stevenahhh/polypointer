@@ -121,9 +121,24 @@ log.finish()                                      // the run did what it set out
     ends after a minute without input.
   - Then both again with `--unplug` at the end of each. After that the passive run is needed again. Both
     refuse while the receiver 046d:c539 is attached, because the mouse would go on by radio.
+  - Other programs of the user: nobody can prove to ProbeDriver that gui-run started it, since a program can
+    imitate everything that gui-run passes. So no mouse is read or seized unless the window server shows the
+    page; it says how to stop, and 5 seconds pass before the first seizure. `--hold` obeys only a parent of
+    the same build over an inherited socket. The record of the passive run can be forged, and then names
+    another mouse as the one that stays; the pages say that any key ends the seizure. A run marked as attended
+    ignores keys, so nothing is seized in one. `seize-gate --self-check` tries all this with invented devices.
+  - Child processes get the grants of ProbeDriver. So they all get a fixed environment. `ChildProcess`
+    makes `/bin/sh` and `/usr/bin/open`; `OwnChild` starts this program again, suspended until its running
+    code is shown to be the same. A self-check that starts something exits 75 in the installed
+    app and wherever a grant is held, also in a terminal that has one.
   - A mouse with media or sleep keys, such as a receiver, is refused, because a seizure takes the keys too.
   - A touch of the other mouse, or of any mouse while none is seized, ends the run with `otherPointer`. Run it
-    again; the build is not lost. A key or a click still blocks it.
+    again; the build is not lost. A key or a click still blocks it. So should a touch of the trackpad, by the
+    mark that macOS gives to events of touch devices; that was never tried. Without the mark it is `no-go`.
+    After a touch, the last page and the abort line ask whether it was one. If the answer is no, or the lid is
+    closed, do not count a later run before that is explained.
+  - The lid may be open or closed, but it must stay as it is. Both mice stay connected from the passive run to
+    the last step; otherwise the passive run is needed again.
   - `releaseOnExit` and `releaseOnUnplug` do not decide the gate. The second-mouse seats (todo 17) need
     both to be `go` as well.
   - The gate's own wait for the movement must end before `maxTrialSeconds`, or "not moved" becomes

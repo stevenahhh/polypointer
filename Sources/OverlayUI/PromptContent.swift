@@ -28,13 +28,14 @@ struct PromptContent: Equatable {
     private(set) var reasons: [Reason] = []
     private(set) var signer: Signer?
     private(set) var box: AppBox?
+    /// Right below the box, if there is one.
+    private(set) var note: String?
     /// What the box does not say, because the app gives nothing for it or nobody can read it.
     private(set) var gaps: [String] = []
     /// The one thing the answer depends on.
     private(set) var lead: String?
     /// What the person has to know before answering.
     private(set) var lines: [String] = []
-    private(set) var note: String?
     /// Opened by a press on `more`.
     private(set) var details: [String] = []
     let more: String

@@ -136,6 +136,13 @@ struct AppTextsTests {
             "Around it", "From the app: Alice Kim", "From the app: Design team", "App", "From the app: Editor",
             "Window", "From the app: Notes", text(.promptBoxNote), text(.promptHint),
         ])
+        // The warning belongs to the box, so what is missing in it comes after.
+        let missing = self.view(.none), labels = all(missing).compactMap { $0 as? NSTextField }
+        func top(_ text: String) throws -> CGFloat {
+            let label = try #require(labels.first { $0.stringValue == text })
+            return label.convert(label.bounds, to: missing).maxY
+        }
+        #expect(try top(text(.promptBoxNote)) > top(text(.nearbyNone)))
         let places = try cells.map { cell in
             let field = try #require(cell.controlView)
             return field.convert(field.bounds, to: view)

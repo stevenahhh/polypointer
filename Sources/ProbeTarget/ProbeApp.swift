@@ -27,6 +27,8 @@ final class ProbeApp: NSObject, NSApplicationDelegate {
         self.recorder = recorder
         attachment = Attachment(recorder: recorder)
         super.init()
+        // With "Prefer tabs: Always" in System Settings, macOS otherwise shows all three as tabs of one window.
+        NSWindow.allowsAutomaticWindowTabbing = false
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {

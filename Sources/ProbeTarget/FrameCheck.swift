@@ -7,6 +7,7 @@ extension ProbeApp {
         RecordingWindow.isNeverShown = true
         makeWindows()
         var problems: [String] = []
+        if NSWindow.allowsAutomaticWindowTabbing { problems.append("macOS may show the windows as tabs of one window") }
 
         leaveLayoutPending()
         let early = frames()

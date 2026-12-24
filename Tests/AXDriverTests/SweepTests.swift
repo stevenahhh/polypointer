@@ -51,9 +51,9 @@ final class SteppedCalls: AccessibilityCalls, WindowLocating {
         step("children")
         return try app.children(of: element, limit: limit)
     }
-    func inside(of element: AXElement, limit: Int) throws(AXCallFailure) -> AXInside {
-        step("value", reads: element)
-        return try app.inside(of: element, limit: limit)
+    func attributesAndChildren(of element: AXElement, limit: Int) throws(AXCallFailure) -> (attributes: AXAttributes, children: AXChildren?) {
+        step("attributes", reads: element)
+        return try app.attributesAndChildren(of: element, limit: limit)
     }
     func canPress(_ element: AXElement) throws(AXCallFailure) -> Bool { step("canPress"); return try app.canPress(element) }
     func canSet(_ attribute: AXSettable, of element: AXElement) throws(AXCallFailure) -> Bool {

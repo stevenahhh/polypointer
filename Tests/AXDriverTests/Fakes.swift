@@ -219,7 +219,7 @@ final class FakeApp: AccessibilityCalls, WindowLocating {
         var refusesObservers = false
         var handlers: [ObjectIdentifier: @Sendable () -> Void] = [:]
         var counts: [Call: Int] = [:]
-        /// Values and children that were asked for with one question.
+        /// Attributes and children that were asked for with one question.
         var together = 0
         var pressed: [Int32] = []
         var sets: [Int32] = []
@@ -367,11 +367,11 @@ final class FakeApp: AccessibilityCalls, WindowLocating {
         return (children.prefix(limit).map(Self.element), children.count <= limit)
     }
 
-    func inside(of element: AXElement, limit: Int) throws(AXCallFailure) -> AXInside {
+    func attributesAndChildren(of element: AXElement, limit: Int) throws(AXCallFailure) -> (attributes: AXAttributes, children: AXChildren?) {
+        let attributes = try attributes(of: element)
+        guard !attributes.isSecure else { return (attributes, nil) }
         change { $0.together += 1 }
-        return AXInside(
-            value: Result { () throws(AXCallFailure) in try value(of: element) },
-            children: Result { () throws(AXCallFailure) in try children(of: element, limit: limit) })
+        return (attributes, Result { () throws(AXCallFailure) in try children(of: element, limit: limit) })
     }
 
     private func guarded(_ element: AXElement) throws(AXCallFailure) -> FakeElement {

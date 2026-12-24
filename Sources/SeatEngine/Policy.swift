@@ -4,10 +4,21 @@ import SeatCore
 /// Rates an intent before it runs; agent-declared risk is applied on top and can only raise it.
 public protocol RiskClassifier: Sendable {
     /// Resolves the target and rates it. The engine calls this again before every permit, so
-    /// also after every approval: a different or missing identity voids it (`staleElement`); a
-    /// higher level or a new label needs a new approval. An action that needs an approval is
-    /// refused with `staleElement`, without a prompt, while the identity is unknown.
+    /// also after every approval: a different or missing identity and other or unreadable
+    /// surroundings void it (`staleElement`); a higher level or a new label needs a new approval. An
+    /// action that needs an approval is refused with `staleElement`, without a prompt, while the
+    /// identity or the surroundings are unknown.
     func classify(_ intent: Intent, context: OfferContext) async -> RiskAssessment
+    /// The same for the case that `backend` performs the action, or any backend when it is nil. A
+    /// rating without a backend is never lower than the one for any single backend: the engine does
+    /// not look again when it is safe. A rating for one backend never lets another one act.
+    func classify(_ intent: Intent, context: OfferContext, by backend: BackendKind?) async -> RiskAssessment
+}
+
+public extension RiskClassifier {
+    func classify(_ intent: Intent, context: OfferContext, by backend: BackendKind?) async -> RiskAssessment {
+        await classify(intent, context: context)
+    }
 }
 
 public struct RiskAssessment: Hashable, Sendable {
@@ -17,11 +28,16 @@ public struct RiskAssessment: Hashable, Sendable {
     /// A stable identity of the resolved target (for example element reference, role and frame),
     /// so two targets with the same level and label are never taken for one. Nil when unknown.
     public let identity: String?
+    /// The texts around the target, shown in the prompt too.
+    public let surroundings: Surroundings
 
-    public init(level: RiskLevel, label: String? = nil, identity: String? = nil) {
+    public init(
+        level: RiskLevel, label: String? = nil, identity: String? = nil, surroundings: Surroundings = .unknown
+    ) {
         self.level = level
         self.label = label
         self.identity = identity
+        self.surroundings = surroundings
     }
 }
 

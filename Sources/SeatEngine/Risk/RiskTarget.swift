@@ -38,25 +38,31 @@ public struct RiskTarget: Hashable, Sendable {
     public let role: String
     public let roleOrigin: RoleOrigin
     public let clickHandlers: ClickHandlers
+    /// The driver vouches that text can be inserted without a key press. It says nothing about keys,
+    /// clicks and drops: a terminal and an embedded web page look like a text field too.
+    public let takesInsertedText: Bool
     /// The name for assistive software. It can differ from what is shown.
     public let label: String?
     public let visibleText: String?
+    public let surroundings: Surroundings
     public let isSecure: Bool
     public let isDefaultButton: Bool
     public let submitsForm: Bool
     public let form: Form?
 
     public init(
-        identity: String, role: String, roleOrigin: RoleOrigin, clickHandlers: ClickHandlers,
-        label: String?, visibleText: String?, isSecure: Bool,
+        identity: String, role: String, roleOrigin: RoleOrigin, clickHandlers: ClickHandlers, takesInsertedText: Bool,
+        label: String?, visibleText: String?, surroundings: Surroundings, isSecure: Bool,
         isDefaultButton: Bool, submitsForm: Bool, form: Form?
     ) {
         self.identity = identity
         self.role = role
         self.roleOrigin = roleOrigin
         self.clickHandlers = clickHandlers
+        self.takesInsertedText = takesInsertedText
         self.label = label
         self.visibleText = visibleText
+        self.surroundings = surroundings
         self.isSecure = isSecure
         self.isDefaultButton = isDefaultButton
         self.submitsForm = submitsForm

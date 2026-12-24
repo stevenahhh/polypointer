@@ -51,8 +51,12 @@
             "deliveries": {"range": [0, null], "integer": true, "bounds": {"min": {"min": 1}, "max": {"max": 1}}},
             "restoredToA": {"range": [0, 1], "integer": true, "bounds": {"min": {"min": 1}}},
             "orderChanged": {"range": [0, 1], "integer": true, "bounds": {"sum": {"max": 0}}},
-            "noKeyMs": {"range": [0, null], "bounds": {"p95": {"max": 100}}}
-          }
+            "noKeyMs": {"range": [0, null], "bounds": {"p95": {"max": 100}}},
+            "wrongWindowClicks": {"range": [0, null], "integer": true, "bounds": {"sum": {"max": 0}}},
+            "selectionChanged": {"range": [0, 1], "integer": true, "bounds": {"sum": {"max": 0}}},
+            "firstResponderChanged": {"range": [0, 1], "integer": true, "bounds": {"sum": {"max": 0}}}
+          },
+          "trialsPerVariant": {"acceptsFirstMouse": 200, "refusesFirstMouse": 700}
         },
         "variants": {
           "required": false,
@@ -67,9 +71,15 @@
             "deliveries": {"range": [0, null], "integer": true},
             "restoredToA": {"range": [0, 1], "integer": true},
             "orderChanged": {"range": [0, 1], "integer": true},
-            "noKeyMs": {"range": [0, null]}
+            "noKeyMs": {"range": [0, null]},
+            "wrongWindowClicks": {"range": [0, null], "integer": true},
+            "selectionChanged": {"range": [0, 1], "integer": true},
+            "firstResponderChanged": {"range": [0, 1], "integer": true}
           },
-          "passRequires": {"deliveries": {"min": 1, "max": 1}, "restoredToA": {"min": 1}, "orderChanged": {"max": 0}}
+          "passRequires": {
+            "deliveries": {"min": 1, "max": 1}, "restoredToA": {"min": 1}, "orderChanged": {"max": 0},
+            "wrongWindowClicks": {"max": 0}, "selectionChanged": {"max": 0}, "firstResponderChanged": {"max": 0}
+          }
         },
         "inactiveApp": {
           "required": false,
@@ -112,6 +122,23 @@
             "deliveries": {"range": [0, null], "integer": true, "bounds": {"min": {"min": 1}, "max": {"max": 1}}},
             "keyChanges": {"range": [0, null], "integer": true, "bounds": {"sum": {"max": 0}}}
           }
+        },
+        "untargetedCommand": {
+          "required": false,
+          "minValidTrials": 20,
+          "belowMinTrials": "untested",
+          "minPassRate": 1.0,
+          "maxInvalidShare": 0.05,
+          "maxTrialSeconds": 10,
+          "preconditions": ["aFront", "aKey", "targetActive", "targetFrontmost"],
+          "interference": [],
+          "untestedWhen": [{"metric": "pressed", "stat": "min", "below": 1}],
+          "metrics": {
+            "pressed": {"range": [0, 1], "integer": true},
+            "commandsInPressedWindow": {"range": [0, null], "integer": true, "bounds": {"min": {"min": 1}, "max": {"max": 1}}},
+            "commandsInKeyWindow": {"range": [0, null], "integer": true, "bounds": {"sum": {"max": 0}}},
+            "keyChanges": {"range": [0, null], "integer": true, "bounds": {"sum": {"max": 0}}}
+          }
         }
       }
     },
@@ -136,8 +163,12 @@
             "deliveries": {"range": [0, null], "integer": true, "bounds": {"min": {"min": 1}, "max": {"max": 1}}},
             "restoredToA": {"range": [0, 1], "integer": true, "bounds": {"min": {"min": 1}}},
             "orderChanged": {"range": [0, 1], "integer": true, "bounds": {"sum": {"max": 0}}},
-            "noKeyMs": {"range": [0, null], "bounds": {"p95": {"max": 100}}}
-          }
+            "noKeyMs": {"range": [0, null], "bounds": {"p95": {"max": 100}}},
+            "wrongWindowClicks": {"range": [0, null], "integer": true, "bounds": {"sum": {"max": 0}}},
+            "selectionChanged": {"range": [0, 1], "integer": true, "bounds": {"sum": {"max": 0}}},
+            "firstResponderChanged": {"range": [0, 1], "integer": true, "bounds": {"sum": {"max": 0}}}
+          },
+          "trialsPerVariant": {"acceptsFirstMouse": 200, "refusesFirstMouse": 700}
         }
       }
     },
@@ -317,7 +348,11 @@
           "interference": [],
           "metrics": {
             "frontmostChanges": {"range": [0, null], "integer": true, "bounds": {"sum": {"max": 0}}},
-            "pageLoaded": {"range": [0, 1], "integer": true, "bounds": {"min": {"min": 1}}}
+            "pageLoaded": {"range": [0, 1], "integer": true, "bounds": {"min": {"min": 1}}},
+            "keyWindowChanges": {"range": [0, null], "integer": true, "bounds": {"sum": {"max": 0}}},
+            "windowsOverFront": {"range": [0, null], "integer": true, "bounds": {"sum": {"max": 0}}},
+            "closed": {"range": [0, 1], "integer": true, "bounds": {"min": {"min": 1}}},
+            "loadSeconds": {"range": [0, null]}
           }
         },
         "coveredDrag": {
@@ -332,7 +367,11 @@
           "metrics": {
             "frontmostChanges": {"range": [0, null], "integer": true, "bounds": {"sum": {"max": 0}}},
             "trustedDrop": {"range": [0, 1], "integer": true, "bounds": {"min": {"min": 1}}},
-            "payloadIntact": {"range": [0, 1], "integer": true, "bounds": {"min": {"min": 1}}}
+            "payloadIntact": {"range": [0, 1], "integer": true, "bounds": {"min": {"min": 1}}},
+            "keyWindowChanges": {"range": [0, null], "integer": true, "bounds": {"sum": {"max": 0}}},
+            "dragEnded": {"range": [0, 1], "integer": true, "bounds": {"min": {"min": 1}}},
+            "leftPlace": {"range": [0, null], "integer": true, "bounds": {"sum": {"max": 0}}},
+            "dragSeconds": {"range": [0, null]}
           }
         },
         "sameSiteIframe": {
@@ -347,7 +386,11 @@
           "metrics": {
             "frontmostChanges": {"range": [0, null], "integer": true, "bounds": {"sum": {"max": 0}}},
             "trustedDrop": {"range": [0, 1], "integer": true, "bounds": {"min": {"min": 1}}},
-            "payloadIntact": {"range": [0, 1], "integer": true, "bounds": {"min": {"min": 1}}}
+            "payloadIntact": {"range": [0, 1], "integer": true, "bounds": {"min": {"min": 1}}},
+            "keyWindowChanges": {"range": [0, null], "integer": true, "bounds": {"sum": {"max": 0}}},
+            "dragEnded": {"range": [0, 1], "integer": true, "bounds": {"min": {"min": 1}}},
+            "leftPlace": {"range": [0, null], "integer": true, "bounds": {"sum": {"max": 0}}},
+            "dragSeconds": {"range": [0, null]}
           },
           "trialsPerVariant": {"intoFrame": 50, "outOfFrame": 50}
         },
@@ -363,7 +406,11 @@
           "metrics": {
             "frontmostChanges": {"range": [0, null], "integer": true, "bounds": {"sum": {"max": 0}}},
             "trustedDrop": {"range": [0, 1], "integer": true, "bounds": {"min": {"min": 1}}},
-            "payloadIntact": {"range": [0, 1], "integer": true, "bounds": {"min": {"min": 1}}}
+            "payloadIntact": {"range": [0, 1], "integer": true, "bounds": {"min": {"min": 1}}},
+            "keyWindowChanges": {"range": [0, null], "integer": true, "bounds": {"sum": {"max": 0}}},
+            "dragEnded": {"range": [0, 1], "integer": true, "bounds": {"min": {"min": 1}}},
+            "leftPlace": {"range": [0, null], "integer": true, "bounds": {"sum": {"max": 0}}},
+            "dragSeconds": {"range": [0, null]}
           },
           "trialsPerVariant": {"intoFrame": 50, "outOfFrame": 50}
         },
@@ -379,7 +426,11 @@
           "metrics": {
             "frontmostChanges": {"range": [0, null], "integer": true, "bounds": {"sum": {"max": 0}}},
             "trustedDrop": {"range": [0, 1], "integer": true, "bounds": {"min": {"min": 1}}},
-            "payloadIntact": {"range": [0, 1], "integer": true, "bounds": {"min": {"min": 1}}}
+            "payloadIntact": {"range": [0, 1], "integer": true, "bounds": {"min": {"min": 1}}},
+            "keyWindowChanges": {"range": [0, null], "integer": true, "bounds": {"sum": {"max": 0}}},
+            "dragEnded": {"range": [0, 1], "integer": true, "bounds": {"min": {"min": 1}}},
+            "leftPlace": {"range": [0, null], "integer": true, "bounds": {"sum": {"max": 0}}},
+            "dragSeconds": {"range": [0, null]}
           }
         },
         "otherSpace": {
@@ -394,7 +445,11 @@
           "metrics": {
             "frontmostChanges": {"range": [0, null], "integer": true, "bounds": {"sum": {"max": 0}}},
             "trustedDrop": {"range": [0, 1], "integer": true, "bounds": {"min": {"min": 1}}},
-            "payloadIntact": {"range": [0, 1], "integer": true, "bounds": {"min": {"min": 1}}}
+            "payloadIntact": {"range": [0, 1], "integer": true, "bounds": {"min": {"min": 1}}},
+            "keyWindowChanges": {"range": [0, null], "integer": true, "bounds": {"sum": {"max": 0}}},
+            "dragEnded": {"range": [0, 1], "integer": true, "bounds": {"min": {"min": 1}}},
+            "leftPlace": {"range": [0, null], "integer": true, "bounds": {"sum": {"max": 0}}},
+            "dragSeconds": {"range": [0, null]}
           }
         }
       }

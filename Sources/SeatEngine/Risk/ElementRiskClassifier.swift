@@ -9,21 +9,34 @@ public struct ElementRiskClassifier: RiskClassifier {
     public init(resolver: any RiskTargetResolving) { self.resolver = resolver }
 
     public func classify(_ intent: Intent, context: OfferContext) async -> RiskAssessment {
+        await classify(intent, context: context, by: nil)
+    }
+
+    /// Rates the action for one backend, and for no other. Without a backend any of them may perform it,
+    /// so that rating is never lower than the one for any single backend. Label and identity do not
+    /// depend on the backend: an approval also covers a fallback, for example from inserted text to key
+    /// events, when the prompt would have been the same. A higher level asks again.
+    ///
+    /// The surroundings never change the level, in either direction. A risky word in them tells what a
+    /// dialog or a row is about, not what the control does: Cancel stands beside "Delete account?" too.
+    /// Continue and OK beside it ask anyway, because their names are not known as safe.
+    public func classify(_ intent: Intent, context: OfferContext, by backend: BackendKind?) async -> RiskAssessment {
         func resolve(_ target: Target?) async -> RiskTarget? { await resolver.resolve(target, in: context.window) }
 
         switch intent {
         case .hover(let target), .scroll(let target, _, _):
             let found = await resolve(target)
-            return RiskAssessment(level: .safe, label: found?.shownName, identity: found?.approvedIdentity)
+            return RiskAssessment(level: .safe, label: found?.shownName, identity: found?.approvedIdentity, surroundings: found?.surroundings ?? .unknown)
         case .click(let target, _):
             let found = await resolve(target)
-            return RiskAssessment(level: found?.clickLevel ?? .risky, label: found?.shownName, identity: found?.approvedIdentity)
+            return RiskAssessment(level: found?.clickLevel ?? .risky, label: found?.shownName, identity: found?.approvedIdentity, surroundings: found?.surroundings ?? .unknown)
         case .typeText(let text, let target):
             let found = await resolve(target)
             let presses = text.unicodeScalars.contains { CharacterSet.controlCharacters.union(.newlines).contains($0) }
             return RiskAssessment(
-                level: presses ? .risky : found?.typingLevel ?? .risky,
-                label: Self.join([presses ? "↩" : nil, found?.shownName], " · "), identity: found?.approvedIdentity
+                level: presses ? .risky : found?.typingLevel(by: backend) ?? .risky,
+                label: Self.join([presses ? "↩" : nil, found?.shownName], " · "), identity: found?.approvedIdentity,
+                surroundings: found?.surroundings ?? .unknown
             )
         case .pressKey(let press, _):
             let found = await resolve(nil)
@@ -31,14 +44,15 @@ public struct ElementRiskClassifier: RiskClassifier {
             return RiskAssessment(
                 level: press.level(on: found),
                 label: Self.join([press.shownName, found?.shownName, isReturn ? found?.form?.defaultButtonLabel : nil], " · "),
-                identity: found?.approvedIdentity
+                identity: found?.approvedIdentity, surroundings: found?.surroundings ?? .unknown
             )
         case .drag(let from, let to, _, _):
             guard let source = await resolve(from), let end = await resolve(to) else { return RiskAssessment(level: .risky) }
             return RiskAssessment(
                 level: source.saysRisky || end.saysRisky ? .risky : .unclassified,
                 label: Self.join([source.shownName ?? source.role, end.shownName ?? end.role], " → "),
-                identity: "\(source.approvedIdentity.utf8.count):\(source.approvedIdentity)\(end.approvedIdentity)"
+                identity: "\(source.approvedIdentity.utf8.count):\(source.approvedIdentity)\(end.approvedIdentity)",
+                surroundings: source.surroundings.joined(with: end.surroundings)
             )
         }
     }
@@ -51,16 +65,22 @@ public struct ElementRiskClassifier: RiskClassifier {
 
 private extension RiskTarget {
     static let textRoles: Set<String> = ["textfield", "AXTextField", "AXTextArea", "AXSearchField", "AXSecureTextField"]
-    /// The label describes the whole, not what is under the pointer.
-    static let opaqueRoles: Set<String> = ["iframe", "canvas", "AXWebArea", "AXWindow", "AXUnknown"]
+    /// Roles that stand for one action, which the name tells. Every other role can be a container: its
+    /// name tells nothing about what lies under the pointer.
+    static let actionRoles: Set<String> = [
+        "button", "link", "menuitem", "menuitemcheckbox", "menuitemradio", "tab", "checkbox", "radio", "switch",
+        "AXButton", "AXLink", "AXMenuItem", "AXMenuBarItem", "AXMenuButton", "AXPopUpButton", "AXCheckBox", "AXRadioButton",
+    ]
 
     /// The only role that makes anything harmless, so it counts only when the driver vouches for it.
-    var isText: Bool { roleOrigin == .native && Self.textRoles.contains(role) }
+    var isText: Bool { roleOrigin == .native && hasTextRole }
 
-    /// An approval counts for the element in this role and this form only.
+    var hasTextRole: Bool { Self.textRoles.contains(role) }
+
+    /// An approval counts for the element in this role and this form, with these scripts, only.
     var approvedIdentity: String {
         let asks = form.map { "\($0.posts) \($0.asksPassword) \($0.asksPayment)" } ?? "no form"
-        return "\(role.utf8.count):\(role) \(roleOrigin) \(submitsForm) \(isDefaultButton) \(asks) \(identity)"
+        return "\(role.utf8.count):\(role) \(roleOrigin) \(clickHandlers) \(submitsForm) \(isDefaultButton) \(asks) \(identity)"
     }
 
     var texts: [String] {
@@ -76,19 +96,19 @@ private extension RiskTarget {
     }
 
     var clickLevel: RiskLevel {
-        if Self.opaqueRoles.contains(role) || saysRisky { return .risky }
+        if saysRisky { return .risky }
         // The click only places the caret.
         if isText, clickHandlers == .none, !submitsForm, !isDefaultButton { return .safe }
         if let form, form.asksPayment || form.asksPassword { return .risky }
-        guard !texts.isEmpty, texts.allSatisfy(RiskWords.isSafe) else { return .risky }
+        guard Self.actionRoles.contains(role), !texts.isEmpty, texts.allSatisfy(RiskWords.isSafe) else { return .risky }
         // What a default button agrees to stands in the dialog, not on the button.
         let hasKnownEffect = submitsForm ? form?.posts == false : !isDefaultButton
         return hasKnownEffect ? .safe : .unclassified
     }
 
     /// Outside of a text field single keys can be commands.
-    var typingLevel: RiskLevel {
-        guard isText else { return .risky }
+    func typingLevel(by backend: BackendKind?) -> RiskLevel {
+        guard isText || (takesInsertedText && hasTextRole && backend == .accessibility) else { return .risky }
         return isSecure ? .unclassified : .safe
     }
 
@@ -97,8 +117,8 @@ private extension RiskTarget {
     var returnLevel: RiskLevel {
         guard isText, let form else { return .risky }
         return RiskTarget(
-            identity: identity, role: "button", roleOrigin: .unknown, clickHandlers: .unknown,
-            label: form.defaultButtonLabel, visibleText: nil, isSecure: false,
+            identity: identity, role: "button", roleOrigin: .unknown, clickHandlers: .unknown, takesInsertedText: false,
+            label: form.defaultButtonLabel, visibleText: nil, surroundings: .none, isSecure: false,
             isDefaultButton: true, submitsForm: true, form: form
         ).clickLevel
     }
@@ -143,7 +163,7 @@ private extension KeyPress {
         case _ where modifiers == [.command] && Self.safeCommands.contains(key):
             return .safe
         case _ where modifiers.isSubset(of: [.shift]) && isInText && (name == "space" || isOneVisibleCharacter):
-            return target?.typingLevel ?? .risky
+            return target?.typingLevel(by: nil) ?? .risky
         default:
             return .unclassified
         }

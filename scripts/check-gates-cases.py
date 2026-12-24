@@ -25,11 +25,13 @@ SETTINGS = {"same-app-focus": {"recipe": "r", "stallMs": 0},
 OUTSIDER = {"kind": "otherProcessActivation", "pid": 77, "startedAt": 5.0, "ancestors": [1]}
 
 CONTROL = {"latencyMs": 3.5, "delivered": 1, "keyChanges": 0, "untaggedKeyEvents": 0, "tapSawGeneratedEvent": 1}
-RECIPE = {"deliveries": 1, "restoredToA": 1, "orderChanged": 0, "noKeyMs": 40.0}
+RECIPE = {"deliveries": 1, "restoredToA": 1, "orderChanged": 0, "noKeyMs": 40.0, "wrongWindowClicks": 0,
+          "selectionChanged": 0, "firstResponderChanged": 0}
 MISSED = dict(RECIPE, deliveries=0)
 KEYS = {"keysInB": 0, "missing": 0, "duplicated": 0, "reordered": 0}
-DRAG = {"frontmostChanges": 0, "trustedDrop": 1, "payloadIntact": 1}
-LAUNCH = {"frontmostChanges": 0, "pageLoaded": 1}
+DRAG = {"frontmostChanges": 0, "trustedDrop": 1, "payloadIntact": 1,
+        "keyWindowChanges": 0, "dragEnded": 1, "leftPlace": 0}
+LAUNCH = {"frontmostChanges": 0, "pageLoaded": 1, "keyWindowChanges": 0, "windowsOverFront": 0, "closed": 1}
 SEIZE = {"deviceCount": 2, "observedMovement": 5.0, "systemCursorMovement": 0.0, "refusedWhileHeld": 1,
          "releasedAfterSigkill": 1}
 NOT_SEIZED = ("observedMovement", "systemCursorMovement", "refusedWhileHeld", "releasedAfterSigkill")
@@ -56,7 +58,10 @@ def build(gate, groups, number=1, settings=None, build_id="b" * 16, os_build="TE
         line = {"type": kind, "sub": sub, "index": index[sub], **clock(),
                 "preconditions": {k: k not in without for k in (
                     PRECONDITIONS.get(sub, IN_A) if preconditions is None else preconditions)}, **fields}
-        lines.append({**line, "variant": extra["variant"]} if "variant" in extra else line)
+        variant = extra.get("variant")
+        if sub == "recipe" and variant is None:
+            variant = "refusesFirstMouse" if index[sub] % 5 else "acceptsFirstMouse"
+        lines.append(line if variant is None else {**line, "variant": variant})
 
     def missed(sub, extra, when):
         if "missed" in extra and extra.get("when", "before") == when:
@@ -479,7 +484,8 @@ def all_cases(checker):
         *expected[:-1], {**expected[-1], "atEnd": True}], 0, None, both(
             verdict("same-app-focus", "untested", variants="untested"),
             tally("same-app-focus", "variants", {"unclear:humanInput": 1})))
-    stuck = {"deliveries": 1, "restoredToA": 0, "orderChanged": 0}  # A never got the focus back
+    stuck = {**RECIPE, "restoredToA": 0}  # A never got the focus back
+    del stuck["noKeyMs"]
     unknown, twice = {"noKeyMs": "A never became key again"}, {**RECIPE, "restoredToA": 0, "deliveries": 2}
     first = {"variant": "first-click", "pass": False}
     for name, metrics, extra, more in (
@@ -1170,6 +1176,16 @@ def all_cases(checker):
         "cause: empty, but this go verdict needs one")
     go("same-app-focus go with a cause and both variants", "same-app-focus", focus(), "go")
     go("same-app-focus without variants", "same-app-focus", focus(variants=False), "no-go")
+    go("a recipe that never met a view that accepts the first click", "same-app-focus", focus(count=0, extra=[
+        ("recipe", 1000, RECIPE, {"variant": "refusesFirstMouse"})]), "no-go", recipe="no-go")
+    failed_call = "the accessibility call failed"
+    go("a variant that could not be tried does not support the cause", "same-app-focus", focus(variants=False, extra=[
+        ("variants", 20, RECIPE, {"variant": "one"}),
+        ("variants", 20, {k: v for k, v in RECIPE.items() if k != "deliveries"},
+         {"variant": "two", "pass": False, "notMeasured": {"deliveries": failed_call}})]), "untested", variants="untested")
+    go("a button that could not be pressed", "same-app-focus", focus(extra=[
+        ("untargetedCommand", 20, {"pressed": 0, "keyChanges": 0}, {"pass": False, "notMeasured": {
+            "commandsInPressedWindow": failed_call, "commandsInKeyWindow": failed_call}})]), "go", untargetedCommand="untested")
     go("same-app-focus with only passing variants", "same-app-focus", focus(variants=False, extra=[
         ("variants", 20, RECIPE, {"variant": v}) for v in ("one", "two")]), "no-go")
     go("a trial that took too long does not make a passing variant", "same-app-focus", focus(variants=False, extra=[

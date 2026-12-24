@@ -7,17 +7,25 @@ import AppKit
 ///                                 window numbers, frontmost pid, untagged key count
 ///   focus      {win}              make that window key and activate the app
 ///   stall      {ms}               block the main thread for ms (injected stall)
-///   set        {stallOnKeyChangeMs}  stall that long whenever a window becomes key
+///   set        {stallOnKeyChangeMs?, acceptsFirstMouse?}  stall that long whenever a window becomes key;
+///                                 what every canvas answers to acceptsFirstMouse(for:)
 ///   shutdown   {restorePid?}      if still active, activate restorePid, then quit
+/// Every other command is in ProbeCommands.swift.
 @MainActor
 final class ProbeApp: NSObject, NSApplicationDelegate {
-    private let recorder: Recorder
-    private var windows: [ProbeWindow] = []
+    let recorder: Recorder
+    let attachment: Attachment
+    private(set) var windows: [ProbeWindow] = []
+    var armed: [any DispatchSourceTimer] = []
+    /// Windows that `arm` closed. They are gone for good, as the closed window of an ordinary app is.
+    private(set) var closed: Set<String> = []
     private var stallOnKeyChangeMs = 0
+    private var acceptsFirstMouse = false
     private var eventMonitor: Any?
 
     init(recorder: Recorder) {
         self.recorder = recorder
+        attachment = Attachment(recorder: recorder)
         super.init()
     }
 
@@ -25,13 +33,7 @@ final class ProbeApp: NSObject, NSApplicationDelegate {
         channel?.onLine = { [weak self] line in self?.handle(line) }
         channel?.onClose = { NSApp.terminate(nil) }
 
-        windows = ["A", "B", "C"].enumerated().map { index, name in
-            let offset = CGFloat(index) * 60
-            let window = ProbeWindow(
-                name: name, origin: NSPoint(x: 160 + offset, y: 220 + offset), recorder: recorder)
-            window.onKeyChange = { [weak self] in self?.stallIfRequested() }
-            return window
-        }
+        makeWindows()
         let mask: NSEvent.EventTypeMask = [
             .keyDown, .keyUp, .flagsChanged, .leftMouseDown, .leftMouseUp, .leftMouseDragged,
             .rightMouseDown, .rightMouseUp, .otherMouseDown, .otherMouseUp, .mouseMoved, .scrollWheel,
@@ -56,6 +58,30 @@ final class ProbeApp: NSObject, NSApplicationDelegate {
         ])
     }
 
+    private static let names = ["A", "B", "C"]
+
+    func makeWindows() { windows = Self.names.map(makeWindow) }
+
+    private func makeWindow(_ name: String) -> ProbeWindow {
+        let offset = CGFloat(Self.names.firstIndex(of: name) ?? 0) * 60
+        let window = ProbeWindow(name: name, origin: NSPoint(x: 160 + offset, y: 220 + offset), recorder: recorder)
+        window.onKeyChange = { [weak self] in self?.stallIfRequested() }
+        window.canvas.acceptsFirstMouse = acceptsFirstMouse
+        return window
+    }
+
+    func close(_ target: ProbeWindow) {
+        target.window.close()
+        windows.removeAll { $0 === target }
+        closed.insert(target.name)
+    }
+
+    func reopen(_ name: String) {
+        closed.remove(name)
+        windows.append(makeWindow(name))
+        windows.sort { $0.name < $1.name }
+    }
+
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 
     func applicationDidBecomeActive(_ notification: Notification) {
@@ -66,15 +92,16 @@ final class ProbeApp: NSObject, NSApplicationDelegate {
         recorder.emit("active", ["isActive": false, "order": order()])
     }
 
+    func applicationDidHide(_ notification: Notification) { recorder.emit("app", ["change": "hidden"]) }
+    func applicationDidUnhide(_ notification: Notification) { recorder.emit("app", ["change": "shown"]) }
+
     @objc private func otherAppActivated(_ notification: Notification) {
         let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
         guard let pid = app?.processIdentifier, pid != getpid() else { return }
         recorder.emit("otherActivation", ["pid": Int(pid)])
     }
 
-    private func order() -> [String] {
-        NSApp.orderedWindows.compactMap { $0.identifier?.rawValue }
-    }
+    private func order() -> [String] { recorder.order }
 
     private func stallIfRequested() {
         guard stallOnKeyChangeMs > 0 else { return }
@@ -82,8 +109,9 @@ final class ProbeApp: NSObject, NSApplicationDelegate {
         recorder.emit("stalled", ["ms": stallOnKeyChangeMs, "reason": "keyChange"])
     }
 
-    private func state() -> [String: Any] {
-        [
+    func state() -> [String: Any] {
+        layOut()
+        return [
             "active": NSApp.isActive,
             "key": recorder.windowName(NSApp.keyWindow),
             "main": recorder.windowName(NSApp.mainWindow),
@@ -93,6 +121,13 @@ final class ProbeApp: NSObject, NSApplicationDelegate {
             "pid": Int(getpid()),
             "frontmostPid": Int(NSWorkspace.shared.frontmostApplication?.processIdentifier ?? -1),
             "untaggedKeyEvents": recorder.untaggedKeyEvents,
+            "frames": Dictionary(uniqueKeysWithValues: windows.map { ($0.name, Self.json(Self.flip($0.window.frame))) }),
+            "visible": windows.filter { $0.window.isVisible && !NSApp.isHidden }.map(\.name),
+            "presses": Dictionary(uniqueKeysWithValues: windows.map { ($0.name, $0.presses) }),
+            "selection": Dictionary(uniqueKeysWithValues: windows.map { target in
+                let range = target.textView.selectedRange()
+                return (target.name, [range.location, range.length])
+            }),
         ]
     }
 
@@ -120,7 +155,11 @@ final class ProbeApp: NSObject, NSApplicationDelegate {
             reply(id, ["ok": true, "ms": ms])
         case "set":
             stallOnKeyChangeMs = command["stallOnKeyChangeMs"] as? Int ?? stallOnKeyChangeMs
-            reply(id, ["ok": true, "stallOnKeyChangeMs": stallOnKeyChangeMs])
+            acceptsFirstMouse = command["acceptsFirstMouse"] as? Bool ?? acceptsFirstMouse
+            windows.forEach { $0.canvas.acceptsFirstMouse = acceptsFirstMouse }
+            reply(id, [
+                "ok": true, "stallOnKeyChangeMs": stallOnKeyChangeMs, "acceptsFirstMouse": acceptsFirstMouse,
+            ])
         case "shutdown":
             var restored = false
             if NSApp.isActive, let pid = command["restorePid"] as? Int,
@@ -131,7 +170,7 @@ final class ProbeApp: NSObject, NSApplicationDelegate {
             reply(id, ["ok": true, "restoreRequested": restored])
             NSApp.terminate(nil)
         default:
-            reply(id, ["error": "unknown command"])
+            reply(id, perform(name, command))
         }
     }
 

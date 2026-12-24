@@ -1,126 +1,6 @@
 import SeatCore
 import Synchronization
-import Testing
 @testable import SeatEngine
-
-final class FakeClock: EngineClock {
-    private struct State {
-        var now = Moment(sinceOrigin: .zero)
-        var sleepers: [UInt64: (deadline: Moment, continuation: CheckedContinuation<Void, any Error>)] = [:]
-        var cancelled: Set<UInt64> = []
-        var next: UInt64 = 0
-        var countWaiters: [(count: Int, continuation: CheckedContinuation<Void, Never>)] = []
-    }
-
-    private let state = Mutex(State())
-
-    var now: Moment { state.withLock { $0.now } }
-
-    func sleep(until deadline: Moment) async throws {
-        let id = state.withLock { state in
-            state.next += 1
-            return state.next
-        }
-        try await withTaskCancellationHandler {
-            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
-                let immediate: Result<Void, any Error>? = state.withLock { state in
-                    if state.cancelled.remove(id) != nil { return .failure(CancellationError()) }
-                    if deadline <= state.now { return .success(()) }
-                    state.sleepers[id] = (deadline, continuation)
-                    return nil
-                }
-                if let immediate { continuation.resume(with: immediate) } else { resumeCountWaiters() }
-            }
-        } onCancel: {
-            let sleeper = state.withLock { state in
-                guard let sleeper = state.sleepers.removeValue(forKey: id) else {
-                    state.cancelled.insert(id)
-                    return CheckedContinuation<Void, any Error>?.none
-                }
-                return sleeper.continuation
-            }
-            sleeper?.resume(throwing: CancellationError())
-        }
-    }
-
-    /// Returns once at least `count` sleepers are waiting on this clock.
-    func waitForSleepers(_ count: Int) async {
-        await withCheckedContinuation { continuation in
-            let ready = state.withLock { state in
-                if state.sleepers.count >= count { return true }
-                state.countWaiters.append((count, continuation))
-                return false
-            }
-            if ready { continuation.resume() }
-        }
-    }
-
-    private func resumeCountWaiters() {
-        let ready = state.withLock { state in
-            let ready = state.countWaiters.filter { $0.count <= state.sleepers.count }
-            state.countWaiters.removeAll { $0.count <= state.sleepers.count }
-            return ready.map(\.continuation)
-        }
-        for continuation in ready { continuation.resume() }
-    }
-
-    /// Moves time forward; a sleeper that registers later with an earlier deadline returns at once.
-    func advance(by duration: Duration) {
-        let due = state.withLock { state in
-            state.now = state.now + duration
-            let due = state.sleepers.filter { $0.value.deadline <= state.now }
-            for id in due.keys { state.sleepers[id] = nil }
-            return due.values.map(\.continuation)
-        }
-        for continuation in due { continuation.resume() }
-    }
-}
-
-/// A one-shot event that any number of tasks can await.
-final class Signal: Sendable {
-    private let state = Mutex<(fired: Bool, waiters: [CheckedContinuation<Void, Never>])>((false, []))
-
-    func fire() {
-        let waiters = state.withLock { state in
-            state.fired = true
-            defer { state.waiters = [] }
-            return state.waiters
-        }
-        for waiter in waiters { waiter.resume() }
-    }
-
-    func wait() async {
-        await withCheckedContinuation { continuation in
-            let fired = state.withLock { state in
-                if !state.fired { state.waiters.append(continuation) }
-                return state.fired
-            }
-            if fired { continuation.resume() }
-        }
-    }
-}
-
-struct TimedOut: Error {}
-
-/// Bounds a test await, even when the operation ignores cancellation: the operation runs in its
-/// own task and is abandoned at the limit, and `TimedOut` fails the test. Real time is only the
-/// safety limit; no test relies on it passing.
-func within<T: Sendable>(
-    _ seconds: Int = 10, _ operation: @escaping @Sendable () async throws -> T
-) async throws -> T {
-    let arbiter = Arbiter<Result<T, any Error>>()
-    let work = Task {
-        do { arbiter.settle(.success(try await operation())) } catch { arbiter.settle(.failure(error)) }
-    }
-    let timer = Task {
-        guard (try? await Task.sleep(for: .seconds(seconds))) != nil else { return }
-        arbiter.settle(.failure(TimedOut()))
-    }
-    let result = await arbiter.wait()
-    timer.cancel()
-    if case .failure(let error) = result, error is TimedOut { work.cancel() }
-    return try result.get()
-}
 
 typealias Script = @Sendable (Intent, borrowing ActionPermit) async throws(ActionError) -> Delivery
 
@@ -260,7 +140,7 @@ struct FixedRisk: RiskClassifier {
     let level: RiskLevel
 
     func classify(_ intent: Intent, context: OfferContext) async -> RiskAssessment {
-        RiskAssessment(level: level, identity: "fixed-target")
+        RiskAssessment(level: level, identity: "fixed-target", surroundings: .none)
     }
 }
 
@@ -278,7 +158,7 @@ final class ScriptedClassifier: RiskClassifier {
 
     /// Each label is its own target identity.
     convenience init(level: RiskLevel, labels: [String], onCall: @escaping @Sendable () -> Void = {}) {
-        self.init(labels.map { RiskAssessment(level: level, label: $0, identity: $0) }, onCall: onCall)
+        self.init(labels.map { RiskAssessment(level: level, label: $0, identity: $0, surroundings: .none) }, onCall: onCall)
     }
 
     func classify(_ intent: Intent, context: OfferContext) async -> RiskAssessment {
@@ -290,29 +170,24 @@ final class ScriptedClassifier: RiskClassifier {
     var calls: Int { count.withLock { $0 } }
 }
 
-/// Approves every request, records what was asked, and runs `onDecide` first.
+/// Gives every request the same answer, records what was asked, and runs `onDecide` first.
 final class RecordingGate: ConfirmationGate {
     private let asked = Mutex<[ConfirmationReason]>([])
+    private let answer: ConfirmationAnswer
     private let onDecide: @Sendable () -> Void
 
-    init(onDecide: @escaping @Sendable () -> Void = {}) { self.onDecide = onDecide }
+    init(_ answer: ConfirmationAnswer = .approved, onDecide: @escaping @Sendable () -> Void = {}) {
+        self.answer = answer
+        self.onDecide = onDecide
+    }
 
     func decide(_ request: ConfirmationRequest) async -> ConfirmationAnswer {
         onDecide()
         asked.withLock { $0.append(request.reason) }
-        return .approved
+        return answer
     }
 
     var reasons: [ConfirmationReason] { asked.withLock { $0 } }
-}
-
-struct ApprovingGate: ConfirmationGate {
-    var onDecide: @Sendable () -> Void = {}
-
-    func decide(_ request: ConfirmationRequest) async -> ConfirmationAnswer {
-        onDecide()
-        return .approved
-    }
 }
 
 /// Never answers; `entered` fires when it is asked.
@@ -343,78 +218,4 @@ final class RecordingPolicy: GuardPolicy {
     }
 
     var proximities: [Proximity] { seen.withLock { $0 } }
-}
-
-enum Fixture {
-    static let humanWindow = WindowRef(pid: 100, windowID: 1)
-    static let humanSecondWindow = WindowRef(pid: 100, windowID: 2)
-    static let agentWindow = WindowRef(pid: 200, windowID: 10)
-    static let otherAgentWindow = WindowRef(pid: 200, windowID: 11)
-    static let limits = EngineLimits(actionTimeout: .seconds(5), confirmationTimeout: .seconds(30), releaseTimeout: .seconds(1))
-    static let click = Intent.click(.point(WindowPoint(x: 10, y: 20)))
-
-    static func candidate(_ window: WindowRef, _ bundle: String? = "com.example.editor") -> LeaseCandidate {
-        LeaseCandidate(window: window, bundleIdentifier: bundle)
-    }
-}
-
-/// The engine under test. Every call is bounded by `within`, so a regression fails instead of hanging.
-struct Harness: Sendable {
-    let host: SeatHost
-    let focus: FakeFocus
-    let clock: FakeClock
-
-    init(
-        _ backends: [any InputBackend],
-        focus: FakeFocus = FakeFocus(Fixture.humanWindow),
-        classifier: any RiskClassifier = FixedRisk(level: .safe),
-        gate: any ConfirmationGate = DenyingConfirmationGate(),
-        guardPolicy: any GuardPolicy = VerifyOnlyGuardPolicy(),
-        clock: FakeClock = FakeClock()
-    ) throws {
-        self.focus = focus
-        self.clock = clock
-        host = SeatHost(
-            backends: backends, humanFocus: self.focus, denyList: try LeaseDenyList.bundled(), clock: clock,
-            classifier: classifier, gate: gate, guardPolicy: guardPolicy, limits: Fixture.limits
-        )
-    }
-
-    var engine: SeatEngine { host.engine }
-
-    func open() async throws -> SeatID { try await within { try await engine.openSeat() } }
-
-    func lease(_ window: WindowRef, _ bundle: String? = "com.example.editor", for seat: SeatID) async throws {
-        try await within { try await engine.lease(Fixture.candidate(window, bundle), for: seat) }
-    }
-
-    func seat(leasing window: WindowRef = Fixture.agentWindow) async throws -> SeatID {
-        let seat = try await open()
-        try await lease(window, for: seat)
-        return seat
-    }
-
-    func perform(_ intent: Intent = Fixture.click, _ seat: SeatID, risk: RiskLevel = .safe) async throws -> ActionReceipt {
-        try await within { await engine.perform(intent, seat: seat, declaredRisk: risk) }
-    }
-
-    func start(_ intent: Intent = Fixture.click, _ seat: SeatID) -> Task<ActionReceipt, any Error> {
-        Task { try await perform(intent, seat) }
-    }
-
-    func close(_ seat: SeatID) async throws -> SeatClosure { try await within { await engine.closeSeat(seat) } }
-
-    func stop() async throws { try await within { await host.stopAll() } }
-
-    func resume() async throws { try await within { await host.resume() } }
-
-    func windowClosed(_ window: WindowRef) async throws { try await within { await engine.windowClosed(window) } }
-
-    func leased(_ seat: SeatID) async throws -> WindowRef? { try await within { await engine.leasedWindow(for: seat) } }
-}
-
-func wait(_ signal: Signal) async throws { try await within { await signal.wait() } }
-
-func value(_ task: Task<ActionReceipt, any Error>) async throws -> ActionReceipt {
-    try await within { try await task.value }
 }

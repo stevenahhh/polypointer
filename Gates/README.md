@@ -347,8 +347,8 @@ is never a child of ProbeDriver, because it would get the grants.
   no trial has passed with them closed; skills, prompts, memory, extensions, Claude Code's settings, plugins and agents by
   switches; names and tools of the person's MCP servers and connectors by `--strict-mcp-config` and the connector switch, where
   the connectors were never tried with a real login. Still sent: **the email address of the account**, for which the tried Claude
-  Code has no switch; the kind of Mac, its processor and macOS version; the path of the temporary directory, which holds no user
-  name; the date and time zone; an identifier of the installation. And what the test itself is about: the task, the titles and
+  Code has no switch; **the user name**, in the path of omo's built-in skill, which `--no-skills` leaves on; the name of the
+  login shell; the kind of Mac, its processor and macOS version; the date and time zone; an identifier of the installation. And what the test itself is about: the task, the titles and
   elements of the ProbeTarget windows.
 - **How it ends:** the script gives the host 15 s, then it kills ProbeDriver and every ProbeTarget of the run, and the run has failed.
 - **What it does not prove:** the prompts of the installed app with their texts and limits, a connection that is held or not

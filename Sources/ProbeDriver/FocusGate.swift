@@ -47,6 +47,21 @@ enum FocusGate {
         }
 
         var needsInactiveTarget: Bool { sub == "inactiveApp" }
+
+        /// The checker takes a variant only where it judges variants. Elsewhere the detail names it.
+        var loggedVariant: String? { ["variants", "recipe"].contains(sub) ? variant : nil }
+
+        @MainActor
+        func perform(_ trial: FocusTrial) async -> FocusOutcome {
+            var outcome = switch self {
+            case .click(_, let variant): await trial.click(variant)
+            case .inactive(_, let shape): await trial.inactive(shape)
+            case .pointer(_, _, let type, _): await trial.pointer(type)
+            case .command: await trial.command()
+            }
+            if let variant { outcome.detail["variant"] = variant }
+            return outcome
+        }
     }
 
     struct Options {
@@ -212,7 +227,7 @@ enum FocusGate {
                 let interference = session.interference(since: previousEnd)
                 if valid > 0 && interference.isEmpty { lostState = true }
                 log.skip(sub: next.sub, preconditions: preconditions,
-                         interference: next.sub == "recipe" ? interference : [], variant: next.variant)
+                         interference: next.sub == "recipe" ? interference : [], variant: next.loggedVariant)
                 _ = await session.request(["cmd": "focus", "win": "A"])
                 _ = await session.waitFor(from: session.mark, timeout: 2) { $0.kind == "active" && $0.bool("isActive") == true }
                 previousEnd = session.mark
@@ -220,19 +235,14 @@ enum FocusGate {
             }
 
             let mark = session.mark
-            let trial = log.start(sub: next.sub, preconditions: preconditions, variant: next.variant)
+            let trial = log.start(sub: next.sub, preconditions: preconditions, variant: next.loggedVariant)
             let mustPass = next.sub != "variants" || options.passing.contains(next.variant ?? "")
             var spot = next.shape.exposed ? spots.exposed : spots.covered
             if next.sub == "hover" { spot = spot.moved(by: attempts.isMultiple(of: 2) ? 3 : -3) }  // a move must move
             let focus = FocusTrial(
                 stage: session, hands: hands, before: before, spot: spot,
                 miss: mustPass ? { trial.fail($0) } : nil)
-            let outcome = switch next {
-            case .click(_, let variant): await focus.click(variant)
-            case .inactive(_, let shape): await focus.inactive(shape)
-            case .pointer(_, _, let type, _): await focus.pointer(type)
-            case .command: await focus.command()
-            }
+            let outcome = await next.perform(focus)
             if let fate = outcome.detail["fate"] as? String { fates["\(next.sub) \(next.variant ?? "")", default: [:]][fate, default: 0] += 1 }
             let counted = trial.end(
                 pass: outcome.pass, metrics: outcome.metrics, notMeasured: outcome.notMeasured,

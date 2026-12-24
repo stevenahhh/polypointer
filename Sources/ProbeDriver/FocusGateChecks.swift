@@ -217,6 +217,30 @@ enum FocusGateChecks {
             check("keeps what the first look lacked, after \(name)", search.first?.description == "look 1")
         }
 
+        // One line that the checker refuses stops every update of the gate, so each case is held against its rules.
+        let subs = ((rules?["gates"] as? [String: Any])?["same-app-focus"] as? [String: Any])?["subs"] as? [String: [String: Any]]
+        var tried: [FocusGate.Case] = []
+        for one in (survey?.cases ?? []) + (series?.cases ?? []) where !tried.contains(one) {
+            tried.append(one)
+            let rule = subs?[one.sub] ?? [:], name = "\(one.sub) \(one.variant ?? "")"
+            let named = (rule["trialsPerVariant"] as? [String: Int]).map { $0.keys.contains(one.variant ?? "") }
+            check("\(name): a variant only where the checker wants one",
+                  named ?? ((one.loggedVariant != nil) == (one.sub == support?["sub"] as? String)))
+            let target = SimulatedTarget()
+            target.active = !one.needsInactiveTarget
+            target.acceptsFirstMouse = one.shape.acceptsFirstMouse
+            let state = target.state()
+            check("\(name): the preconditions of the checker",
+                  Set(FocusGate.preconditions(one, state, pid: 1).keys) == Set(rule["preconditions"] as? [String] ?? []))
+            let outcome = await one.perform(
+                FocusTrial(stage: target, hands: target, before: state, spot: target.spot, miss: nil))
+            let metrics = rule["metrics"] as? [String: [String: Any]] ?? [:]
+            let needed = Set(metrics.filter { $0.value["bounds"] != nil }.keys)
+                .union((rule["passRequires"] as? [String: Any] ?? [:]).keys)
+            let written = Set(outcome.metrics.keys).union(outcome.notMeasured.keys)
+            check("\(name): the metrics of the checker", !metrics.isEmpty && written.isSubset(of: metrics.keys) && needed.isSubset(of: written))
+        }
+
         Run.say("focus-gate self-test: \(count - failed) of \(count) checks passed")
         return failed == 0 ? ExitCode.ok : ExitCode.failure
     }

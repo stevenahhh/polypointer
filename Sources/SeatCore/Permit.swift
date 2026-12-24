@@ -21,9 +21,32 @@ public protocol EngineClock: Sendable {
 public protocol PermitValidity: Sendable {
     /// The engine's stop epoch now; "stop all" advances it.
     var currentEpoch: UInt64 { get }
+    /// Raised when the action ends before its time or is over, for whatever reason.
+    var stopSignal: StopSignal { get }
     /// Called only after the epoch matched. Throws when the action was revoked, its deadline
     /// passed or the human's focus no longer allows it; otherwise counts one posted event.
     func authorizeEvent(deadline: Moment) throws(ActionError)
+}
+
+/// Whether a permit is void: because of a stop, quit, sleep, lock or another user, because the lease or the seat
+/// ended, or because the action is over. It gives no authority. It never waits for the engine, so ask it
+/// directly before an event that was authorized some time ago.
+public struct StopCheck: Sendable {
+    fileprivate let epoch: UInt64
+    fileprivate let validity: any PermitValidity
+
+    /// Never becomes false again.
+    public var isStopped: Bool { validity.stopSignal.isRaised || validity.currentEpoch != epoch }
+
+    /// For whoever holds input. Calls `tell` once when the permit becomes void, on the thread that ends it and
+    /// before the engine hears of it; at once, on this thread, if it is void already. `tell` must return at once
+    /// and wait for nothing, not even for a lock that is held while an event is posted: the other seats are told
+    /// after it.
+    public func whenStopped(_ tell: @escaping @Sendable () -> Void) -> StopWatch {
+        let watch = StopWatch(validity.stopSignal, tell)
+        if isStopped, watch.withdraw() { tell() }
+        return watch
+    }
 }
 
 /// Authority for one action of one seat in one window. Only the engine mints permits; a
@@ -47,6 +70,10 @@ public struct ActionPermit: ~Copyable, Sendable {
         self.deadline = deadline
         self.validity = validity
     }
+
+    /// For a backend that has to look again between `authorize()` and its event. Unlike the permit it can be
+    /// kept for the call that posts the event.
+    public var stopCheck: StopCheck { StopCheck(epoch: epoch, validity: validity) }
 
     /// Call before every posted event. The stop epoch is compared first.
     public func authorize() throws(ActionError) {

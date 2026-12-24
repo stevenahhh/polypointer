@@ -3,6 +3,7 @@ import Testing
 @_spi(PermitMint) @testable import SeatCore
 
 private final class ScriptedValidity: PermitValidity {
+    let stopSignal = StopSignal()
     private let epoch = Mutex<UInt64>(0)
     private let checks = Mutex(0)
     private let failure: ActionError?
@@ -34,6 +35,40 @@ private func permit(_ validity: ScriptedValidity) -> ActionPermit {
     validity.advanceEpoch()
     #expect(throws: ActionError.stopped) { try stale.authorize() }
     #expect(validity.eventChecks == 0)
+}
+
+@Test func aStopCheckOutlivesItsPermitAndAuthorizesNothing() {
+    let validity = ScriptedValidity(), check = permit(validity).stopCheck
+    #expect(!check.isStopped)
+    validity.advanceEpoch()
+    #expect(check.isStopped)
+    #expect(validity.eventChecks == 0)
+}
+
+@Test func aStopIsAnnouncedOnceAndOnlyToWhoeverStillWatches() {
+    let validity = ScriptedValidity(), check = permit(validity).stopCheck, told = Mutex<[String]>([])
+    func watch(_ name: String) -> StopWatch { check.whenStopped { told.withLock { $0.append(name) } } }
+    let kept = watch("kept"), ended = watch("ended")
+    _ = watch("let go")
+    ended.end()
+    validity.stopSignal.raise()
+    #expect(check.isStopped)
+    #expect(told.withLock { $0 } == ["kept"])
+    validity.stopSignal.raise()
+    let late = watch("late")
+    #expect(told.withLock { $0 } == ["kept", "late"])
+    withExtendedLifetime((kept, late)) {}
+}
+
+/// The epoch moves before the signal is raised, and somebody can begin to watch in between.
+@Test func aStopThatWasNotAnnouncedYetIsToldAtOnceAndNotAgain() {
+    let validity = ScriptedValidity(), check = permit(validity).stopCheck, told = Mutex(0)
+    validity.advanceEpoch()
+    let watch = check.whenStopped { told.withLock { $0 += 1 } }
+    #expect(told.withLock { $0 } == 1)
+    validity.stopSignal.raise()
+    #expect(told.withLock { $0 } == 1)
+    withExtendedLifetime(watch) {}
 }
 
 @Test func permitForwardsTheEnginesVerdict() throws {

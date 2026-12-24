@@ -10,8 +10,8 @@ public struct TargetSignals: Hashable, Sendable {
     public let role: String
     /// Nil when the element has no name, such as a button with only an icon.
     public let label: String?
-    /// The static text shown inside the element. Nil when none was found, which does not mean that
-    /// nothing is shown: many controls draw their label without saying so.
+    /// The static text shown inside the element. Empty when there is none, which does not mean that nothing
+    /// is shown: many controls draw their label without saying so. Nil when not all of it was read.
     public let visibleText: String?
     /// The texts that tell a person which item the target belongs to. They are part of what is compared
     /// before an action: it is not performed when they are not the ones last given here.
@@ -19,10 +19,12 @@ public struct TargetSignals: Hashable, Sendable {
     /// Whether the target is, or belongs to, an item of a list. Nil when that cannot be told.
     public let isInListItem: Bool?
     /// Whether the target stands in a dialog, sheet, popover or toolbar, or is the button that closes the
-    /// window. Nil when that cannot be told, as in web content: a page can claim any role.
+    /// window. Nil when that cannot be told, and always unless `isInWebContent` is false: a page can claim
+    /// any role.
     public let isInDialogOrBar: Bool?
     /// Whether web content is around the target. False only when every element from the target up to the
-    /// window was read, and nil when that did not succeed. It is compared before an action too.
+    /// window was read, and nil when that did not succeed. It is compared before an action too. An app that
+    /// shows a page without any `AXWebArea` cannot be told from a native one here.
     public let isInWebContent: Bool?
     public let isSecure: Bool
     /// Text can be inserted here without a key press: the text can be set, the element offers no press
@@ -64,6 +66,7 @@ extension AccessibilityDriver {
             let (outline, index) = try checkFingerprint(found, in: readTree(root))
             let surroundings = outline.surroundings(of: index)
             let content = try check(found, root: root, evidence: outline.evidence(of: index, withTold: false))
+            try requireOutsideOfTabBar(found)
             let isInWebContent = isInWebContent(found)
             references.tell(Told(surroundings: surroundings, isInWebContent: isInWebContent), about: ref)
             let path = try found.path.map { try calls.attributes(of: $0) }
@@ -71,8 +74,10 @@ extension AccessibilityDriver {
             let defaultButton = try defaultButton(around: found)
             return TargetSignals(
                 role: content.role, label: content.label, visibleText: try visibleText(of: found, content),
-                surroundings: surroundings, isInListItem: outline.isInItem(index),
-                isInDialogOrBar: Self.isInDialogOrBar(path) { outline.index(of: found.path[$0]).flatMap(outline.isInItem) == false },
+                surroundings: surroundings, isInListItem: outline.isInItem(index, isOutsideOfWeb: isInWebContent == false),
+                isInDialogOrBar: isInWebContent != false ? nil : Self.isInDialogOrBar(path) { level in
+                    outline.index(of: found.path[level]).flatMap { outline.isInItem($0, isOutsideOfWeb: true) } == false
+                },
                 isInWebContent: isInWebContent, isSecure: content.isSecure,
                 takesInsertedText: isInWebContent == false && takesInsertedText(found, content),
                 isDefaultButton: defaultButton == found.element,
@@ -105,11 +110,10 @@ extension AccessibilityDriver {
         return ref
     }
 
-    /// `path` leads from the window to the target. What is around web content comes from the app and counts.
-    /// A toolbar counts when `isOutsideOfItems` is true for its place in the path: a card can have one too.
+    /// `path` leads from the window to the target, outside of web content. A toolbar counts when
+    /// `isOutsideOfItems` is true for its place in the path: a card can have one too.
     static func isInDialogOrBar(_ path: [AXAttributes], isOutsideOfItems: (Int) -> Bool) -> Bool? {
-        let web = path.firstIndex { $0.role == "AXWebArea" }
-        let isProven = path.indices.prefix(web ?? path.count - 1).contains { index in
+        let isProven = path.indices.dropLast().contains { index in
             switch path[index].role {
             case "AXSheet", "AXPopover": true
             case "AXToolbar": isOutsideOfItems(index)
@@ -118,7 +122,7 @@ extension AccessibilityDriver {
             }
         }
         if isProven { return true }
-        guard web == nil, let target = path.last else { return nil }
+        guard let target = path.last else { return nil }
         // The buttons of the title bar are directly in the window.
         if path.count == 2, target.role == "AXButton", target.subrole == "AXCloseButton" { return true }
         // An element that did not tell its subrole reads as secure without one.
@@ -166,12 +170,12 @@ extension AccessibilityDriver {
 
     /// What a text field shows was typed into it and does not name it.
     private func visibleText(of target: Referenced, _ content: NodeContent) throws -> String? {
-        guard !content.isSecure, !Self.textRoles.contains(content.role) else { return nil }
+        guard !content.isSecure, !Self.textRoles.contains(content.role) else { return "" }
         let tree = try readTree(target.element, limits: WindowTree.Limits(elements: 50))
         guard tree.end == .complete, tree.contents.allSatisfy({ $0.unread.isDisjoint(with: [.label, .value]) }) else { return nil }
         let texts = tree.readingOrder.map { tree.nodes[$0].content }.filter { $0.role == "AXStaticText" }
             .compactMap { $0.value?.string ?? $0.label }.filter { !$0.isEmpty }
-        return texts.isEmpty ? nil : texts.joined(separator: " ")
+        return texts.joined(separator: " ")
     }
 
     private func isBesideField(_ target: Referenced) throws -> Bool {

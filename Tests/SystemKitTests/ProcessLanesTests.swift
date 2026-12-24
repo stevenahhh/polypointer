@@ -206,6 +206,7 @@ struct ProcessLanesTests {
 }
 
 private final class StoppableValidity: PermitValidity {
+    let stopSignal = StopSignal()
     private let epoch = Mutex<UInt64>(0)
 
     var currentEpoch: UInt64 { epoch.withLock { $0 } }

@@ -1,15 +1,35 @@
 import SeatCore
 import Synchronization
 
-/// The engine's stop counter. "Stop all" advances it, which invalidates every live permit.
+/// The engine's stop counter. "Stop all" advances it, which invalidates every live permit, on any thread
+/// and whatever the engine is doing.
 final class StopEpoch: Sendable {
+    let running = RunningActions()
     private let value = Atomic<UInt64>(0)
+    /// Stops that have advanced the counter and have not reached the engine yet, by their epoch.
+    private let waiting = Mutex<[UInt64: StopCause]>([:])
 
     var current: UInt64 { value.load(ordering: .acquiring) }
 
     @discardableResult func advance() -> UInt64 {
         value.add(1, ordering: .acquiringAndReleasing).newValue
     }
+
+    /// Advances for a stop that the engine hears of later. Whoever sees the new epoch finds the cause here.
+    func request(_ cause: StopCause) -> UInt64 {
+        let epoch = waiting.withLock { waiting in
+            let epoch = advance()
+            waiting[epoch] = cause
+            return epoch
+        }
+        running.endAll(for: cause)
+        return epoch
+    }
+
+    func arrived(_ epoch: UInt64) { waiting.withLock { _ = $0.removeValue(forKey: epoch) } }
+
+    /// The cause of the first stop that is on its way.
+    var requested: StopCause? { waiting.withLock { waiting in waiting.min { $0.key < $1.key }?.value } }
 }
 
 /// What one action's permit checks before each event: whether the action was sealed, the
@@ -24,6 +44,7 @@ final class ActionValidity: PermitValidity {
 
     private struct State {
         var sealed: ActionError?
+        var cause: StopCause?
         var admission: Admission?
         var focusLoss: StopCause?
         /// Why the first event since the admission was refused. Every later event is refused too.
@@ -32,6 +53,7 @@ final class ActionValidity: PermitValidity {
     }
 
     let epoch: UInt64
+    let stopSignal = StopSignal()
     private let stop: StopEpoch
     private let clock: any EngineClock
     private let focus: any HumanFocusSource
@@ -89,11 +111,23 @@ final class ActionValidity: PermitValidity {
     }
 
     /// Refuses every later event with `error`; the first seal wins.
-    func seal(_ error: ActionError) {
-        state.withLock { state in
-            if state.sealed == nil { state.sealed = error }
-        }
+    func seal(_ error: ActionError) { for tell in seal(error, cause: nil) { tell() } }
+
+    /// Ends the action before its time and returns who has to be told. The first cause counts.
+    func end(for cause: StopCause) -> [@Sendable () -> Void] {
+        seal(cause.isForEveryone ? .stopped : .deadline, cause: cause)
     }
+
+    private func seal(_ error: ActionError, cause: StopCause?) -> [@Sendable () -> Void] {
+        state.withLock { state in
+            state.sealed = state.sealed ?? error
+            state.cause = state.cause ?? cause
+        }
+        return stopSignal.raiseSilently()
+    }
+
+    /// Set on any thread, also before the engine hears of it.
+    var cause: StopCause? { state.withLock { $0.cause } }
 
     var focusLoss: StopCause? { state.withLock { $0.focusLoss } }
 

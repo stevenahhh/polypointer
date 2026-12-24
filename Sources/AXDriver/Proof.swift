@@ -77,35 +77,43 @@ extension AccessibilityDriver {
             func change() throws -> String? {
                 try self.change(after: acted, elementBefore, vicinityBefore, openingsBefore, in: window)
             }
-            guard let expect else {
-                guard let change = try change() else { return .nothing("no change was seen at the element or around it") }
-                return .proven(change)
-            }
-            do {
-                if try judge(expect, in: window, root: acted.root) == .holds, expectFailed {
-                    return .proven("the expected condition holds")
-                }
-            } catch Problem.stale {
-                return .hopeless("the element that limits the expected condition is gone")
-            } catch let failure as AXCallFailure where failure == .invalidElement {
-                // The window is gone, which `change` reports.
-            }
-            guard let change = try change() else {
-                return .nothing("the expected condition was not met by the action, and no change was seen at the element or around it")
-            }
-            return .otherChange(change + ", but the expected condition was not met by the action")
+            let seen = Result { try look(for: change, expect: expect, expectFailed, root: acted.root, in: window) }
+            // Asked last, because the person can switch the tab while the rest is read.
+            guard let shown = try? calls.windows(pid: window.pid) else { return .nothing("the app did not name its windows after the action") }
+            guard !shown.contains(acted.root) else { return try seen.get() }
+            if windows.isListed(window) { return .nothing("the window is not shown any more, maybe because another tab was selected") }
+            let closed = "the window closed"
+            return expect == nil ? .proven(closed) : .otherChange(closed + ", but the expected condition was not met by the action")
         }
+    }
+
+    private func look(
+        for change: () throws -> String?, expect: Condition?, _ expectFailed: Bool, root: AXElement, in window: WindowRef
+    ) throws -> Look {
+        guard let expect else {
+            guard let change = try change() else { return .nothing("no change that proves the action was seen; name the text it should lead to in expect") }
+            return .proven(change)
+        }
+        do {
+            if try judge(expect, in: window, root: root) == .holds, expectFailed { return .proven("the expected condition holds") }
+        } catch Problem.stale {
+            return .hopeless("the element that limits the expected condition is gone")
+        }
+        guard let change = try change() else {
+            return .nothing("the expected condition was not met by the action, and no change was seen at the element or around it")
+        }
+        return .otherChange(change + ", but the expected condition was not met by the action")
     }
 
     /// The changes that prove an action without a condition: of the element, of the row or group it is
     /// in, or a window, sheet or menu of the app that opened or closed. A change elsewhere in the
-    /// window proves nothing, and neither does a text that changes by itself, such as a clock, or the
-    /// value of a progress indicator. Only what was read counts; an error is no change.
+    /// window proves nothing, and neither does a text that changes by itself or only in its numbers, unless
+    /// it is the value of the target. Only what was read counts; an error is no change.
     /// When the app refused the action, only the element itself and the end of its window count.
     private func change(
-        after acted: Acted, _ element: NodeContent?, _ vicinity: [NodeContent]?, _ openings: Set<AXElement>?, in window: WindowRef
+        after acted: Acted, _ element: NodeContent?, _ vicinity: [NodeContent]?, _ openings: Openings?, in window: WindowRef
     ) throws -> String? {
-        if let element, let now = try calls.contentUnlessGone(of: acted.element), now.withoutPassingTexts.differs(from: element.withoutPassingTexts) {
+        if let element, let now = try calls.contentUnlessGone(of: acted.element), now.asProof(isTarget: true).differs(from: element.asProof(isTarget: true)) {
             return "the element changed"
         }
         do {
@@ -117,9 +125,8 @@ extension AccessibilityDriver {
             if let openings, let opened, opened != openings { return "a window, sheet or menu opened or closed" }
             return nil
         } catch where error == .invalidElement {
-            // Neither the window server nor the app may list it any more. An app that quit does not answer.
-            guard case .notFound = try windows.match(window) else { return nil }
-            return "the window closed"
+            // It is closing. The next look finds out whether it did.
+            return nil
         }
     }
 }

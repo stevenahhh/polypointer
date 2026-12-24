@@ -148,6 +148,7 @@ extension SeatEngine {
             }
 
             if case .value(let result) = raced {
+                takeRequestedStop()
                 let believed = Self.believed(result, refusal: validity.refusal)
                 if let cause = Self.cutCause(believed, interrupted: action.interrupted, focusLoss: validity.focusLoss) {
                     return stopped(cause, kind, unreleased: await endAndRelease(kind, seat: seat, window: window, action: action))
@@ -253,6 +254,11 @@ extension SeatEngine {
         switch reason {
         case .unsupported: nil
         case .staleElement, .surroundingsChanged: .staleElement
+        case .commandGoesElsewhere: .commandGoesElsewhere
+        case .windowTooLarge: .windowTooLarge
+        case .tabNotSelected: .tabNotSelected
+        case .tabBar: .tabBar
+        case .ambiguousWindow: .ambiguousWindow
         case .permissionMissing: .permissionMissing
         case .humanPresent: .humanPresent
         case .leaseLost: .leaseLost

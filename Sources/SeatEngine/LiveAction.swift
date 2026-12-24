@@ -4,7 +4,7 @@ import SeatCore
 final class LiveAction {
     let intent: IntentKind
     let validity: ActionValidity
-    var interrupted: StopCause?
+    var interrupted: StopCause? { validity.cause }
     var onInterrupt: (@Sendable (StopCause) -> Void)?
     /// Settled when the action has released its input and left the seat; it has one waiter at most.
     let ended = Arbiter<Void>()
@@ -17,8 +17,7 @@ final class LiveAction {
     /// Seals the permit first: no event is authorized after an interruption, and the receipt's
     /// event count is final when it is read.
     func interrupt(_ cause: StopCause) {
-        validity.seal(cause.isForEveryone ? .stopped : .deadline)
-        if interrupted == nil { interrupted = cause }
+        for tell in validity.end(for: cause) { tell() }
         onInterrupt?(cause)
     }
 }

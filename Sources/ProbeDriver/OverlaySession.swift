@@ -57,10 +57,10 @@ final class OverlaySession {
                 NSApplication.shared.activate()
                 try await step("1 press", .press) { try await repeated { try await self.answer(.allow) } }
                 guide.show(.wait)
-                _ = try await launchTarget()
+                let session = try await launchTarget()
                 try await step("1 tap", .tap) { try await repeated { try await self.answer(.deny) } }
                 try await step("1 mouse", .mouse) { try await repeated { try await self.answer(.allow) } }
-                let ways = try await survivingWays()
+                let ways = try await survivingWays(session)
                 // Without such a way the release is refused for its origin alone, and the log says so.
                 try await step("6", .hold) { try await repeated { try await self.hold(ways.first ?? .hid) } }
                 for (number, way) in ways.enumerated() {
@@ -258,7 +258,8 @@ final class OverlaySession {
 
     /// Finds the ways that keep forged fields, without a click of the owner. A way on which clicks do not
     /// arrive stays untested, and so does the session.
-    private func survivingWays() async throws -> [PostWay] {
+    private func survivingWays(_ session: TargetSession) async throws -> [PostWay] {
+        await poster.prepare()
         guide.show(.wait)
         // A forged click close to a real one would measure something else.
         try await pause(1)
@@ -266,19 +267,21 @@ final class OverlaySession {
         for way in PostWay.allCases {
             let question = try await settled()
             guard let allow = stage.promptButtons?.allow else { throw Broken(reason: "the prompt has no buttons") }
-            let (facts, missing) = await clicker.click(allow, .allow, .forged, way)
+            let click = await clicker.click(allow, .allow, .forged, way)
             let isOpen = stage.promptPanel != nil
             _ = await stage.withdraw(question)
             if !isOpen {
                 results["3 \(way.rawValue)"] = .fail
                 reasons["3 \(way.rawValue)"] = "a forged click answered the prompt"
-            } else if let missing {
+            } else if let missing = click.missing {
                 (results["4c \(way.rawValue)"], reasons["4c \(way.rawValue)"]) = (.untested, missing)
             }
-            if missing == nil, facts.allSatisfy(\.looksLikeHardware) { ways.append(way) }
-            log.note("forged click before step 4", detail: [
-                "way": way.rawValue, "missing": missing ?? "nothing", "answered": !isOpen, "halves": facts.map(\.json),
-            ])
+            if click.missing == nil, click.facts.allSatisfy(\.looksLikeHardware) { ways.append(way) }
+            var detail: [String: Any] = [
+                "way": way.rawValue, "ended": click.ends.map(\.rawValue), "answered": !isOpen, "halves": click.facts.map(\.json),
+            ]
+            if click.ends.contains(.neverArrived) { detail["inProbeTarget"] = await session.reach(by: way, from: poster) }
+            log.note("forged click before step 4", detail: detail)
         }
         poster.restorePointer()
         if ways.isEmpty { reasons["4c"] = "no way was seen to keep the forged fields" }
@@ -328,13 +331,13 @@ final class OverlaySession {
             _ = try await close(question)
             return (.invalid("the click was not in the square"), [real.down, real.up])
         }
-        let (facts, missing) = await clicker.click(allow, .allow, .forged, way)
+        let click = await clicker.click(allow, .allow, .forged, way)
         poster.restorePointer()
         let isOpen = stage.promptPanel != nil
         // A second press on the prompt can only be the owner's.
         let isAlone = clicks(since: real.index + 1).count { $0.isDown && Self.onPrompt.contains($0.place) } <= 1
         _ = await stage.withdraw(question)
-        return (ClickRules.elsewhere(facts, missing: missing, isAlone: isAlone, isOpen: isOpen), [real.down, real.up] + facts)
+        return (ClickRules.elsewhere(click.facts, missing: click.missing, isAlone: isAlone, isOpen: isOpen), [real.down, real.up] + click.facts)
     }
 
     private enum Change: String, CaseIterable { case appears, isReplaced = "is replaced", moves }

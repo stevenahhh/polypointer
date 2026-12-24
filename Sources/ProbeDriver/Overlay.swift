@@ -16,9 +16,10 @@ enum Overlay {
     @MainActor
     static func run(_ arguments: [String]) async -> Int32 {
         if arguments == ["--hold-shortcut"] { return await OverlayCases.holdShortcut() }
+        if arguments == ["--post-clicks"] { return await OverlayHelper.postClicks() }
         if arguments.first == "--self-check" { return await OverlayCheck.run(imagesIn: arguments.dropFirst().first) }
         guard let mode = mode(arguments) else {
-            Run.say("usage: overlay --cases N[,N] (at most 50 trials, 4a and 4b only with 3) | --seats 4 | --guide clicks|screen [--shortcut-by-hand]")
+            Run.say("usage: overlay --cases N[,N] (at most 50 trials, 4a and 4b only with 3 or 3w) | --seats 4 | --guide clicks|screen [--shortcut-by-hand]")
             return ExitCode.usage
         }
         guard let directory = ProcessInfo.processInfo.environment["POLY_LOG_DIR"], !directory.hasSuffix("/Gates/logs") else {
@@ -76,7 +77,7 @@ enum Overlay {
         let field = ClickField()
         let receiver = ClickReceiver(tag: tag, inbox: inbox) { place(of: $0, stage, [field.field]) }
         defer { withExtendedLifetime(receiver) {} }
-        let poster = OverlayPoster(tag: tag, sentinel: sentinel)
+        let poster = OverlayPoster(tag: tag, sentinel: sentinel, log: log)
         if cases.contains(where: { [.plainClick, .forgedClick].contains($0) }) {
             field.show(beside: .zero)
             _ = await OverlayStage.wait(1) { OverlayStage.center(of: field.field).map { OverlayPoster.windowOnTop(at: $0) } == field.windowNumber }
@@ -113,14 +114,15 @@ enum Overlay {
             withExtendedLifetime(receiver) {}
         }
         let session = OverlaySession(
-            log: log, stage: stage, poster: OverlayPoster(tag: tag, sentinel: sentinel), inbox: inbox, guide: guide)
+            log: log, stage: stage, poster: OverlayPoster(tag: tag, sentinel: sentinel, log: log), inbox: inbox, guide: guide)
         return await session.run(part, shortcutByHand: byHand) { try await TargetSession.launch(tag: tag, log: log) }
     }
 
     /// Over which control an event of ProbeDriver lies.
     @MainActor
     private static func place(of event: NSEvent, _ stage: OverlayStage, _ fields: [NSView]) -> ClickFact.Place {
-        guard let window = event.window, let content = window.contentView else { return .other }
+        guard let window = event.window else { return .nowhere }
+        guard let content = window.contentView else { return .other }
         let hit = content.hitTest(content.superview?.convert(event.locationInWindow, from: nil) ?? event.locationInWindow)
         if let hit, fields.contains(where: { $0 === hit }) { return .field }
         guard window === stage.promptPanel else { return .other }

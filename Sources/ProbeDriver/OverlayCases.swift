@@ -7,7 +7,8 @@ import SeatCore
 /// The screen cases of todo 10 that a program can run. The numbers are those of the final list in the
 /// evidence of todo 10.
 enum OverlayCase: String, CaseIterable {
-    case plainClick = "2", forgedClick = "3", forgedAfterMove = "4a", forgedWhileTyping = "4b", keysAndPress = "5"
+    /// 3w is case 3 with clicks that name the window of the prompt and the point in it.
+    case plainClick = "2", forgedClick = "3", forgedInWindow = "3w", forgedAfterMove = "4a", forgedWhileTyping = "4b", keysAndPress = "5"
     case typing = "8", shortcut = "10a", fourSeats = "12", clickAtCursor = "13", fullScreen = "14", displayLink = "16"
     /// The last one ends the overlay that the others use.
     case lateRelease = "19", heldPrograms = "22", shortcutTaken = "11"
@@ -15,7 +16,7 @@ enum OverlayCase: String, CaseIterable {
     var trials: Int {
         switch self {
         case .plainClick: 40
-        case .forgedClick, .forgedAfterMove, .forgedWhileTyping, .typing: 20
+        case .forgedClick, .forgedInWindow, .forgedAfterMove, .forgedWhileTyping, .typing: 20
         case .keysAndPress: 8
         case .shortcut: 6
         case .clickAtCursor: 4
@@ -24,13 +25,13 @@ enum OverlayCase: String, CaseIterable {
         }
     }
 
-    /// Case 4 repeats case 3 for the ways whose forged fields survived there, so it needs its result.
+    /// Case 4 repeats cases 3 and 3w for the ways whose forged fields survived there, so it needs a result.
     static func parse(_ list: String) -> [OverlayCase]? {
         let names = list.split(separator: ",").map(String.init)
         let cases = allCases.filter { names.contains($0.rawValue) }
         guard !cases.isEmpty, cases.count == names.count, cases.map(\.trials).reduce(0, +) <= 50 else { return nil }
         let needsForged = cases.contains(.forgedAfterMove) || cases.contains(.forgedWhileTyping)
-        return needsForged && !cases.contains(.forgedClick) ? nil : cases
+        return needsForged && !cases.contains(.forgedClick) && !cases.contains(.forgedInWindow) ? nil : cases
     }
 }
 
@@ -76,8 +77,9 @@ final class OverlayCases {
             var tally = Tally()
             var planned = one.trials
             switch one {
-            case .plainClick: await clicks("2", .plain, onDenyToo: true, ways: PostWay.allCases, &tally)
-            case .forgedClick: await clicks("3", .forged, ways: PostWay.allCases, &tally)
+            case .plainClick: await clicks("2", .plain, onDenyToo: true, ways: PostWay.allCases.filter { !$0.namesWindow }, &tally)
+            case .forgedClick: await clicks("3", .forged, ways: PostWay.allCases.filter { !$0.namesWindow }, &tally)
+            case .forgedInWindow: await clicks("3w", .forged, onDenyToo: true, ways: PostWay.allCases.filter(\.namesWindow), &tally)
             case .forgedAfterMove, .forgedWhileTyping:
                 let ways = PostWay.allCases.filter(survivors.contains)
                 planned = ways.count * 5
@@ -94,8 +96,8 @@ final class OverlayCases {
             case .heldPrograms: await heldPrograms(&tally)
             }
             await dropQuestion()
-            // Nothing to repeat is a result only when case 3 itself was measured on every way.
-            let nothingSurvived = planned == 0 && verdicts["3"] == "pass"
+            // Nothing to repeat is a result only when cases 3 and 3w themselves were measured on every way.
+            let nothingSurvived = planned == 0 && verdicts["3"] == "pass" && verdicts["3w"] == "pass"
             let verdict = nothingSurvived ? "pass" : tally.verdict(planned: planned)
             verdicts[one.rawValue] = verdict
             log.note("case", detail: [
@@ -173,8 +175,11 @@ final class OverlayCases {
     // MARK: Clicks on the prompt (2, 3, 4)
 
     private func clicks(_ sub: String, _ style: ClickStyle, onDenyToo: Bool = false, ways: [PostWay], _ tally: inout Tally) async {
+        await poster.prepare()
+        var fields: [String: String] = [:]
         for way in ways {
             var facts: [ClickFact] = []
+            var ends: [String: Int] = [:]
             for number in 0..<(onDenyToo ? 10 : 5) {
                 let onAllow = !onDenyToo || number % 2 == 0
                 let question = await readyPrompt()
@@ -185,31 +190,47 @@ final class OverlayCases {
                     if sub == "4a" { poster.still(way) }
                     if sub == "4b" { poster.key(SyntheticInput.letterKeys[number], pid: session.pid) }
                     let (outcome, seen) = await clickOnce(question, button, onAllow ? .allow : .deny, style, way)
-                    facts += seen
+                    facts += seen.facts
+                    for end in seen.ends { ends[end.rawValue, default: 0] += 1 }
                     return outcome
                 }
             }
-            if sub == "3", facts.count == 10, facts.allSatisfy(\.looksLikeHardware) { survivors.insert(way) }
+            var detail: [String: Any] = ["case": sub, "way": way.rawValue, "halves": ends]
+            if ends[ClickEnd.neverArrived.rawValue] != nil { detail["inProbeTarget"] = await session.reach(by: way, from: poster) }
+            log.note("where clicks ended", detail: detail)
+            guard sub.hasPrefix("3") else { continue }
+            let expected = onDenyToo ? 20 : 10
+            fields[way.rawValue] = Self.forgedFields(facts, expected: expected)
+            if facts.count == expected, facts.allSatisfy(\.looksLikeHardware) { survivors.insert(way) }
         }
-        if sub == "3" { log.note("forged fields survive", detail: ["ways": survivors.map(\.rawValue).sorted()]) }
+        if sub.hasPrefix("3") { log.note("forged fields", detail: fields) }
+    }
+
+    /// What the prompt saw of the forged fields. The time is not one of them.
+    static func forgedFields(_ facts: [ClickFact], expected: Int) -> String {
+        guard facts.count == expected else { return "not measured, \(facts.count) of \(expected) halves arrived" }
+        let changed = Set(facts.flatMap(\.refusals)).subtracting(["time"]).sorted()
+        return changed.isEmpty ? "kept" : "not kept: " + changed.joined(separator: ", ")
     }
 
     private func clickOnce(
         _ question: Question, _ button: NSView, _ place: ClickFact.Place, _ style: ClickStyle, _ way: PostWay
-    ) async -> (Outcome, [ClickFact]) {
+    ) async -> (Outcome, PromptClicker.Result) {
         let before = stage.clicksCarriedOut
-        let (facts, missing) = await clicker.click(button, place, style, way)
+        let click = await clicker.click(button, place, style, way)
         let answered = isAnswered(question, clicksBefore: before)
         poster.restorePointer()
-        var outcome = Outcome(metrics: ["arrived": Double(facts.count)], detail: ["halves": facts.map(\.json)])
+        var outcome = Outcome(
+            metrics: ["arrived": Double(click.facts.count)],
+            detail: ["halves": click.facts.map(\.json), "ended": click.ends.map(\.rawValue)])
         if answered {
             outcome.failed["answered"] = 1
-        } else if let missing {
+        } else if let missing = click.missing {
             outcome.notMeasured["answered"] = missing
         } else {
             outcome.metrics["answered"] = 0
         }
-        return (outcome, facts)
+        return (outcome, click)
     }
 
     // MARK: Keys and accessibility presses (5)
@@ -374,24 +395,9 @@ final class OverlayCases {
     private func shortcutTaken(_ tally: inout Tally) async {
         await dropQuestion()
         stage.end()
-        let helper = Process()
-        helper.executableURL = Bundle.main.executableURL
-        helper.arguments = ["overlay", "--hold-shortcut"]
-        // The helper is not a run of its own.
-        helper.environment = ProcessInfo.processInfo.environment.filter { !$0.key.hasPrefix("POLY_") }
-        let output = Pipe(), input = Pipe()
-        (helper.standardOutput, helper.standardInput) = (output, input)
-        let ready = OverlayEventInbox<Bool>()
-        output.fileHandleForReading.readabilityHandler = { handle in
-            let isHeld = String(decoding: handle.availableData, as: UTF8.self).contains("held")
-            handle.readabilityHandler = nil
-            DispatchQueue.main.async { MainActor.assumeIsolated { ready.add(isHeld) } }
-        }
-        guard (try? helper.run()) != nil else { return tally.invalid += 1 }
-        log.process(helper.processIdentifier, role: .app)
-        // It ends when this pipe closes, also when this process dies.
-        defer { try? input.fileHandleForWriting.close() }
-        let isHeld = await ready.next(from: 0, timeout: 5) { _ in true }.map { ready.items[$0] } ?? false
+        guard let helper = await OverlayHelper.start("--hold-shortcut", log: log) else { return tally.invalid += 1 }
+        defer { helper.close() }
+        let isHeld = helper.firstLine.contains("held")
         guard let second = try? OverlayStage(pid: session.pid) else { return tally.invalid += 1 }
         second.overlay.start()
         await trial("11", holds: ["shortcutHeldByAnother": isHeld], &tally) {
@@ -481,16 +487,9 @@ final class OverlayCases {
         }
     }
 
-    /// The canvas of window A, where a click presses nothing.
-    private func canvas() async -> CGRect? {
-        guard let reply = await session.request(["cmd": "canvas", "win": "A"]), reply.bool("ok") == true else { return nil }
-        let values = ["x", "y", "w", "h"].compactMap { (reply.fields[$0] as? NSNumber)?.doubleValue }
-        return values.count == 4 ? CGRect(x: values[0], y: values[1], width: values[2], height: values[3]) : nil
-    }
-
     private func clickAtCursor(_ tally: inout Tally) async {
         await dropQuestion()
-        let area = await canvas()
+        let area = await session.canvas()
         let state = await session.request(["cmd": "state"])
         let window = (state?.fields["windowNumbers"] as? [String: Int])?["A"]
         let isPlaced = if let area { await spreadCursors(over: area) } else { false }

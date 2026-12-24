@@ -12,11 +12,30 @@ enum OverlayCheck {
         check("a batch has at most 50 trials", OverlayCase.parse("2,3") == nil && OverlayCase.parse("3,4a") == [.forgedClick, .forgedAfterMove])
         check("case 4 needs case 3", OverlayCase.parse("4a") == nil && OverlayCase.parse("4b,5") == nil)
         check("unknown and repeated cases are refused", OverlayCase.parse("5,99") == nil && OverlayCase.parse("5,5") == nil)
+        check("case 4 can follow case 3w", OverlayCase.parse("3w,4b") == [.forgedInWindow, .forgedWhileTyping])
         check("case 11 comes last", OverlayCase.parse("11,12")?.last == .shortcutTaken)
         check("one failure fails", Tally(passed: 5, failed: 1).verdict(planned: 5) == "fail")
         check("a missing trial is not a pass", Tally(passed: 4, invalid: 1).verdict(planned: 5) == "untested")
         check("nothing planned is not a pass", Tally().verdict(planned: 0) == "untested")
         check("all passed", Tally(passed: 5, invalid: 1).verdict(planned: 5) == "pass")
+        check("a way that does not reach the prompt keeps the case untested", Tally(passed: 10, invalid: 10).verdict(planned: 20) == "untested")
+        func end(_ facts: ClickFact...) -> ClickEnd { ClickEnd(facts, button: .allow) }
+        check("only a click that nobody saw never arrived", end() == .neverArrived)
+        check("a click without a window is not lost", end(fact(true, 0, .nowhere, posted: true)) == .withoutWindow)
+        check("a click in another window, beside and over the button", end(fact(true, 0, .other, posted: true)) == .otherWindow
+            && end(fact(true, 0, .prompt, posted: true)) == .overPrompt && end(fact(true, 0, .allow, posted: true)) == .overButton)
+        check("a click that may be the owner's is no lost click", end(fact(true, 0, .other)) == .unrecognized)
+        check("a click counts only when the button got both halves",
+            PromptClicker.Result(ends: [.inButton, .overButton]).missing == nil
+                && PromptClicker.Result(ends: [.overButton, .overButton]).missing != nil
+                && PromptClicker.Result(ends: [.inButton, .neverArrived]).missing == "never arrived"
+                && PromptClicker.Result(ends: [.withoutWindow, .neverArrived]).missing == "arrived without a window"
+                && PromptClicker.Result(ends: [.notPosted]).missing == "not posted" && PromptClicker.Result().missing != nil)
+        check("lost fields are named and missing halves are not measured",
+            OverlayCases.forgedFields([fact(true, 0, origin: .harness), fact(false, 0, origin: .harness)], expected: 2) == "not kept: origin"
+                && OverlayCases.forgedFields([fact(true, 0)], expected: 1) == "kept"
+                && OverlayCases.forgedFields([], expected: 2).hasPrefix("not measured"))
+        checkEvents(check)
         check("the menu names the shortcut", OverlayCases.shortcut(in: "Stop  \u{2303}\u{21E7}\u{2318}\u{238B}") == 2)
         check("no shortcut in the menu", OverlayCases.shortcut(in: "Stop All Agents") == nil)
 
@@ -116,6 +135,24 @@ enum OverlayCheck {
         check("17: nothing to hear is no pass", isInvalid(voice(on: false)) && isInvalid(voice(menu: false)) && isInvalid(voice(prompt: false)))
         check("9: only a click on Allow after the jump counts (G5)", ClickRules.warped(click, hasJumped: true) == .pass
             && isInvalid(ClickRules.warped(click, hasJumped: false)) && isInvalid(ClickRules.warped([fact(true, 1, .field), fact(false, 1.1, .field)], hasJumped: true)))
+    }
+
+    /// The events are made and read, not posted.
+    private static func checkEvents(_ check: (String, Bool) -> Void) {
+        for way in PostWay.allCases where !way.passesSentinel {
+            let half = ClickHalfOrder(
+                isDown: true, point: CGPoint(x: 530, y: 440), window: 4321, inWindow: CGPoint(x: 30, y: 40), style: .forged, way: way,
+                pid: 77, tag: 5, time: 9_000_000)
+            let sent = (try? JSONEncoder().encode(half)).flatMap { try? JSONDecoder().decode(ClickHalfOrder.self, from: $0) }
+            guard let event = sent?.event(), let read = NSEvent(cgEvent: event) else { return check("\(way.rawValue): an event", false) }
+            check("\(way.rawValue): \(way.namesWindow ? "names its window and the point in it" : "names no window")",
+                way.namesWindow
+                    ? read.windowNumber == 4321 && abs(event.location.x - 30) <= 1 && abs(event.location.y - 40) <= 1
+                    : read.windowNumber == 0 && event.location == half.point)
+            check("\(way.rawValue): target, time and forged fields are set", event.timestamp == half.time
+                && event.getIntegerValueField(.eventTargetUnixProcessID) == 77 && event.getIntegerValueField(.eventSourceUnixProcessID) == 0
+                && event.getIntegerValueField(.eventSourceStateID) == 1)
+        }
     }
 
     private static func checkInbox(_ check: (String, Bool) -> Void) async {

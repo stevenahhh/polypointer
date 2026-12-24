@@ -58,13 +58,14 @@ final class OverlayEventInbox<Element> {
 /// Half a left click as a window of ProbeDriver received it. It holds nothing about the person but
 /// the origin and the times of the event.
 struct ClickFact: Equatable, Sendable {
-    enum Place: String, Sendable { case allow, deny, prompt, field, other }
+    /// Nowhere: the event reached ProbeDriver, but AppKit found no window for it.
+    enum Place: String, Sendable { case allow, deny, prompt, field, other, nowhere }
     enum Origin: String, Sendable { case device, harness, other, unknown }
     enum Mark: String, Sendable { case none, harness, other }
 
     let isDown: Bool
     let place: Place
-    /// Known to be an event of the harness, by its number, its time or its origin.
+    /// Known to be an event of the harness, by its time or its origin.
     let isPosted: Bool
     let origin: Origin
     let state: Int64
@@ -137,7 +138,7 @@ final class ClickReceiver {
         let origin: ClickFact.Origin = switch source?.getIntegerValueField(.eventSourceUnixProcessID) {
         case nil: .unknown
         case 0?: .device
-        case Int64(getpid())?: .harness
+        case let pid? where OverlayPoster.pids.contains(pid): .harness
         default: .other
         }
         let data = source?.getIntegerValueField(.eventSourceUserData) ?? 0
@@ -152,15 +153,20 @@ final class ClickReceiver {
 }
 
 /// Where a program can hand an event to the system.
-enum PostWay: String, CaseIterable, Sendable {
+enum PostWay: String, CaseIterable, Codable, Sendable {
     case hid, session, annotated, process
+    /// The same two, with the number of the window and the point in it, as an attacker would do it. AppKit
+    /// finds no window for the events of the other two.
+    case annotatedWindow = "annotated window", processWindow = "process window"
+
+    var namesWindow: Bool { self == .annotatedWindow || self == .processWindow }
 
     var tap: CGEventTapLocation? {
         switch self {
         case .hid: .cghidEventTap
         case .session: .cgSessionEventTap
-        case .annotated: .cgAnnotatedSessionEventTap
-        case .process: nil
+        case .annotated, .annotatedWindow: .cgAnnotatedSessionEventTap
+        case .process, .processWindow: nil
         }
     }
 
@@ -168,7 +174,7 @@ enum PostWay: String, CaseIterable, Sendable {
     var passesSentinel: Bool { self == .hid || self == .session }
 }
 
-enum ClickStyle: String, Sendable {
+enum ClickStyle: String, Codable, Sendable {
     /// Nothing about the origin is set.
     case plain
     /// The fields say that a device sent it.
@@ -178,32 +184,44 @@ enum ClickStyle: String, Sendable {
 }
 
 /// Posts left clicks, one half at a time, and keys. A click goes only to a window of ProbeDriver or
-/// ProbeTarget that is on top at that point, checked directly before posting.
+/// ProbeTarget that is on top at that point, checked directly before posting. What skips the window server
+/// is posted by a helper, because an attacker would not be the process that shows the prompt.
 @MainActor
 final class OverlayPoster {
     private let tag: Int64
     private let sentinel: HumanSentinel
     private let keySource = CGEventSource(stateID: .privateState)
-    private var heldAt: (point: CGPoint, way: PostWay)?
+    private let log: GateLog
+    private var helper: OverlayHelper?
+    /// The press that was posted and not released yet.
+    private var held: ClickHalfOrder?
     private var pointerBefore: CGPoint?
-    private static var numbers: Set<Int64> = []
+    /// The processes that post for the harness.
+    private(set) static var pids: Set<Int64> = [Int64(getpid())]
     private static var times: Set<CGEventTimestamp> = []
     /// Ways on which macOS gives a posted event another time. The sentinel cannot match an announced
     /// event there, so such a click is posted only in an attended run.
     private(set) var changedTime: Set<PostWay> = []
 
-    init(tag: UInt64, sentinel: HumanSentinel) {
+    init(tag: UInt64, sentinel: HumanSentinel, log: GateLog) {
         self.tag = Int64(bitPattern: tag)
         self.sentinel = sentinel
+        self.log = log
         Run.atExit { [self] in
-            if let heldAt { _ = post(isDown: false, at: heldAt.point, .tagged, heldAt.way) }
+            releaseHeld()
             restorePointer()
+            helper?.close()
         }
     }
 
-    /// The number and the time of an event say nothing about its origin to the product.
-    static func isOwn(_ event: CGEvent) -> Bool {
-        numbers.contains(event.getIntegerValueField(.mouseEventNumber)) || times.contains(event.timestamp)
+    /// The time of an event says nothing about its origin to the product.
+    static func isOwn(_ event: CGEvent) -> Bool { times.contains(event.timestamp) }
+
+    /// Starts the helper. Without it nothing is posted on the ways that need it.
+    func prepare() async {
+        guard helper == nil else { return }
+        helper = await OverlayHelper.start("--post-clicks", log: log)
+        if let helper { Self.pids.insert(Int64(helper.pid)) }
     }
 
     func canPost(_ style: ClickStyle, _ way: PostWay) -> Bool {
@@ -211,20 +229,33 @@ final class OverlayPoster {
     }
 
     /// `point` is global with the origin at the top left. False when nothing was posted. A release that ends
-    /// a posted press goes to the window of that press; every other half needs `window` on top.
+    /// a posted press goes to the window of that press; every other half needs `window` on top. `owner` is
+    /// needed for a window of another process: the process and the upper left corner of the window.
     func half(
-        isDown: Bool, at point: CGPoint, on window: Int, _ style: ClickStyle, _ way: PostWay, time: CGEventTimestamp? = nil
+        isDown: Bool, at point: CGPoint, on window: Int, _ style: ClickStyle, _ way: PostWay,
+        owner: (pid: pid_t, corner: CGPoint)? = nil, time: CGEventTimestamp? = nil
     ) -> Bool {
         if pointerBefore == nil { pointerBefore = CGEvent(source: nil)?.location }
-        guard canPost(style, way), !isDown && heldAt != nil || Self.windowOnTop(at: point) == window else { return false }
-        return post(isDown: isDown, at: point, style, way, window: window, time: time)
+        guard canPost(style, way), !isDown && held != nil || Self.windowOnTop(at: point) == window else { return false }
+        guard let corner = owner?.corner ?? NSApp?.window(withWindowNumber: window).map({ Self.flip(CGPoint(x: $0.frame.minX, y: $0.frame.maxY)) })
+        else { return false }
+        return post(ClickHalfOrder(
+            isDown: isDown, point: point, window: window, inWindow: CGPoint(x: point.x - corner.x, y: point.y - corner.y), style: style,
+            way: way, pid: owner?.pid ?? getpid(), tag: tag,
+            time: time ?? clock_gettime_nsec_np(CLOCK_UPTIME_RAW)))
     }
 
     /// After clicks between those of the owner, whose pointer stays where it is.
     func finish(ownerReleased: Bool) {
-        if let heldAt, !ownerReleased { _ = post(isDown: false, at: heldAt.point, .tagged, heldAt.way) }
-        heldAt = nil
+        if !ownerReleased { releaseHeld() }
+        held = nil
         pointerBefore = nil
+    }
+
+    private func releaseHeld() {
+        guard var half = held else { return }
+        (half.isDown, half.style, half.time) = (false, .tagged, clock_gettime_nsec_np(CLOCK_UPTIME_RAW))
+        _ = post(half)
     }
 
     /// Moves the pointer without an event. The second call ends the pause in which macOS ignores the mouse.
@@ -239,46 +270,16 @@ final class OverlayPoster {
         pointerBefore = nil
     }
 
-    private func post(isDown: Bool, at point: CGPoint, _ style: ClickStyle, _ way: PostWay, window: Int = 0, time: CGEventTimestamp? = nil)
-        -> Bool
-    {
-        let source = switch style {
-        case .plain: nil as CGEventSource?
-        case .forged: CGEventSource(stateID: .hidSystemState)
-        case .tagged: keySource
-        }
-        guard let event = CGEvent(
-            mouseEventSource: source, mouseType: isDown ? .leftMouseDown : .leftMouseUp, mouseCursorPosition: point,
-            mouseButton: .left)
-        else { return false }
-        event.setIntegerValueField(.mouseEventClickState, value: 1)
-        let number = 0x5000_0000 + Int64(Self.numbers.count)
-        event.setIntegerValueField(.mouseEventNumber, value: number)
-        Self.numbers.insert(number)
-        switch style {
-        case .plain: break
-        case .forged:
-            event.setIntegerValueField(.eventSourceUnixProcessID, value: 0)
-            event.setIntegerValueField(.eventSourceStateID, value: Int64(CGEventSourceStateID.hidSystemState.rawValue))
-            event.setIntegerValueField(.eventSourceUserData, value: 0)
-        case .tagged: event.setIntegerValueField(.eventSourceUserData, value: tag)
-        }
-        if let time { event.timestamp = time }
-        if style != .tagged, way.passesSentinel, !Run.attended {
-            guard sentinel.announce(event) else { return false }
-        } else if event.timestamp == 0 {
-            event.timestamp = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
-        }
-        Self.times.insert(event.timestamp)
-        if let tap = way.tap {
-            event.post(tap: tap)
+    private func post(_ half: ClickHalfOrder) -> Bool {
+        Self.times.insert(half.time)
+        if half.way.passesSentinel {
+            guard let event = half.event() else { return false }
+            if half.style != .tagged, !Run.attended, !sentinel.announce(event) { return false }
+            half.post(event)
         } else {
-            // Nobody looks for the window of an event that skips the window server.
-            event.setIntegerValueField(.mouseEventWindowUnderMousePointer, value: Int64(window))
-            event.setIntegerValueField(.mouseEventWindowUnderMousePointerThatCanHandleThisEvent, value: Int64(window))
-            event.postToPid(getpid())
+            guard let helper, let line = try? JSONEncoder().encode(half), helper.send(line) else { return false }
         }
-        heldAt = isDown ? (point, way) : nil
+        held = half.isDown ? half : nil
         return true
     }
 
@@ -329,36 +330,67 @@ final class OverlayPoster {
     }
 }
 
-/// Clicks a button of the prompt and says which halves arrived over it.
+/// Where half a posted click ended.
+enum ClickEnd: String, Sendable {
+    case notPosted = "not posted", neverArrived = "never arrived", withoutWindow = "arrived without a window"
+    case otherWindow = "arrived in another window", overPrompt = "arrived over the prompt, beside the button"
+    case overButton = "arrived over the button", inButton = "pressed the button"
+    /// Something arrived that cannot be told from a click of the owner.
+    case unrecognized = "arrived, but not recognized"
+
+    /// `seen` is every such half that reached ProbeDriver since the posting.
+    init(_ seen: [ClickFact], button: ClickFact.Place) {
+        guard let own = seen.first(where: { $0.place == button }) ?? seen.first(where: \.isPosted) else {
+            self = seen.isEmpty ? .neverArrived : .unrecognized
+            return
+        }
+        self = switch own.place {
+        case button: .overButton
+        case .nowhere: .withoutWindow
+        case .field, .other: .otherWindow
+        case .allow, .deny, .prompt: .overPrompt
+        }
+    }
+}
+
+/// Clicks a button of the prompt and says where both halves ended.
 @MainActor
 struct PromptClicker {
+    struct Result {
+        var facts: [ClickFact] = []
+        var ends: [ClickEnd] = []
+
+        /// Nil only when the button got both halves. Otherwise the first thing that went wrong.
+        var missing: String? {
+            guard ends.count == 2 else { return ClickEnd.notPosted.rawValue }
+            if ends == [.inButton, .overButton] { return nil }
+            return (ends[0] == .inButton ? ends[1] : ends[0]).rawValue
+        }
+    }
+
     let stage: OverlayStage
     let poster: OverlayPoster
     let inbox: OverlayEventInbox<Happening>
 
-    /// `missing` is nil only when both halves arrived.
-    func click(_ button: NSView, _ place: ClickFact.Place, _ style: ClickStyle, _ way: PostWay) async
-        -> (facts: [ClickFact], missing: String?)
-    {
-        guard let point = OverlayStage.center(of: button), let window = button.window?.windowNumber else {
-            return ([], "the button has no place")
-        }
-        var facts: [ClickFact] = []
-        var missing: String?
+    func click(_ button: NSView, _ place: ClickFact.Place, _ style: ClickStyle, _ way: PostWay) async -> Result {
+        var result = Result()
+        guard let point = OverlayStage.center(of: button), let window = button.window?.windowNumber else { return result }
         for isDown in [true, false] {
             let mark = inbox.mark
             guard poster.half(isDown: isDown, at: point, on: window, style, way) else {
-                missing = "a half was not posted"
+                result.ends.append(.notPosted)
                 break
             }
             // Without its first half the second one is still posted, so that no button stays down.
             let found = await inbox.next(from: mark, timeout: 1) { $0.click?.isDown == isDown && $0.click?.place == place }
-            if let fact = found.flatMap({ inbox.items[$0].click }) { facts.append(fact) } else { missing = "a half did not arrive" }
+            if let fact = found.flatMap({ inbox.items[$0].click }) { result.facts.append(fact) }
             await OverlayStage.delivered()
+            var end = ClickEnd(inbox.items.dropFirst(mark).compactMap(\.click).filter { $0.isDown == isDown }, button: place)
             // The highlight shows that the button itself got the press, and not only the app.
-            if isDown, missing == nil, (button as? NSButton)?.isHighlighted != true { missing = "the button did not get the press" }
+            if isDown, end == .overButton, (button as? NSButton)?.isHighlighted == true { end = .inButton }
+            result.ends.append(end)
         }
-        return (facts, missing)
+        return result
     }
 }
 

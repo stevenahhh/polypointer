@@ -11,7 +11,8 @@ The agent can solve its task only through the one MCP server it is given:
   - it is offered a fixed list of tools, those of that server. No extension, skill, prompt template or instruction
     file of the person is loaded, no memory, no other MCP server and no subagents. The extensions that are built
     into omo cannot be switched off; without a tool on that list the model cannot use them;
-  - Claude Code, which omo starts for this provider, gets no tools, settings or connectors of its own;
+  - Claude Code, which omo starts for this provider, gets no tools, settings, connectors or MCP servers of its own. It
+    adds an empty placeholder to the list, which does nothing;
   - it starts in an empty directory, and nothing of the caller's environment reaches it;
   - no other model answers in its place: falling back to one, or to another account, is off, and a run in which
     another model is named does not count.
@@ -130,7 +131,7 @@ def omo_command(omo, home):
     return ["/usr/bin/sandbox-exec", "-p", sandbox(home), omo, "--mode", "rpc", "--no-session",
             "--provider", PROVIDER, "--model", MODEL,
             "--no-extensions", "--no-skills", "--no-prompt-templates", "--no-themes", "--no-context-files",
-            # Trusts the empty directory for this one run, because the server is named in a file there.
+            # Trusts the empty directory for this one run, because the files of `Agent` are there.
             "--approve", "--no-builtin-tools", "--tools", ",".join(f"mcp_{SERVER}_{name}" for name in TOOLS)]
 
 
@@ -146,9 +147,14 @@ class Agent:
         self.level, self.said, self.usage, self.seconds = None, "", {}, 0.0
         place = os.path.join(directory, f"agent-{name}")
         os.makedirs(os.path.join(place, ".omo"))
-        with open(os.path.join(place, ".omo", "mcp.json"), "w") as f:
-            json.dump({"mcpServers": {SERVER: {
-                "command": server[0], "args": server[1:], "exposure": "direct", "lifecycle": "eager"}}}, f)
+        for file, content in {
+            "mcp.json": {"mcpServers": {SERVER: {
+                "command": server[0], "args": server[1:], "exposure": "direct", "lifecycle": "eager"}}},
+            # Without this, Claude Code may load MCP servers that the person has set up for it.
+            "settings.json": {"anthropicSubscriptionProvider": {"strictMcpConfig": True}},
+        }.items():
+            with open(os.path.join(place, ".omo", file), "w") as f:
+                json.dump(content, f)
         self.errors = os.path.join(directory, f"agent-{name}.err")
         with open(self.errors, "wb") as errors:
             self.process = subprocess.Popen(

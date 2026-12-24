@@ -4,11 +4,13 @@
 # one by atomically swapping it into place.
 #   POLY_SIGN_IDENTITY  identity name or SHA-1 to sign with (default: the single
 #                       valid "Apple Development" identity in the keychain)
+#   POLY_INSTALL_ROOT   directory the apps are installed into (default: ~/Applications)
+# Every app carries the third-party license notices from notices/ in Contents/Resources/Notices.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 BUILD="$ROOT/build"
-INSTALL_ROOT="$HOME/Applications"
+INSTALL_ROOT="${POLY_INSTALL_ROOT:-$HOME/Applications}"
 PROBE_DIR="$INSTALL_ROOT/PolypointerProbes"
 MIN_MACOS="15.0"
 EXPIRY_WARN_SECONDS=$((30 * 24 * 3600))
@@ -76,6 +78,7 @@ assemble_app() { # bundle-name product identifier is_accessory
   mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
   cp "$BIN/$2" "$app/Contents/MacOS/$1"
   write_info_plist "$app/Contents/Info.plist" "$1" "$3" "$4"
+  ditto "$ROOT/notices" "$app/Contents/Resources/Notices"
   local bundle
   for bundle in "$BIN"/Polypointer_*.bundle; do
     if [[ -d "$bundle" ]]; then ditto "$bundle" "$app/Contents/Resources/$(basename "$bundle")"; fi

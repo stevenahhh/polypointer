@@ -1,0 +1,53 @@
+import AppKit
+import Testing
+@testable import OverlayUI
+
+@MainActor
+struct PromptButtonTests {
+    @Test func onlyMouseEventsReachTheHandlers() throws {
+        var downs = 0
+        var ups: [Bool] = []
+        let button = ClickOnlyButton(title: "Allow", help: "Click", onDown: { _ in downs += 1 }, onUp: { inside, _ in ups.append(inside) })
+        button.frame = CGRect(x: 0, y: 0, width: 100, height: 30)
+        let returnKey = try #require(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil,
+            characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36
+        ))
+        button.performClick(nil)
+        button.cell?.performClick(nil)
+        _ = button.accessibilityPerformPress()
+        #expect(button.action == nil)
+        #expect(!button.performKeyEquivalent(with: returnKey))
+        #expect(!button.acceptsFirstResponder)
+        #expect(button.acceptsFirstMouse(for: nil))
+        #expect(button.keyEquivalent.isEmpty)
+        #expect(downs == 0 && ups.isEmpty)
+
+        func mouse(_ type: NSEvent.EventType, _ x: CGFloat) throws -> NSEvent {
+            try #require(NSEvent.mouseEvent(
+                with: type, location: CGPoint(x: x, y: 10), modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil,
+                eventNumber: 0, clickCount: 1, pressure: 1
+            ))
+        }
+        button.mouseDown(with: try mouse(.leftMouseDown, 10))
+        button.mouseUp(with: try mouse(.leftMouseUp, 10))
+        button.mouseUp(with: try mouse(.leftMouseUp, 500))
+        #expect(downs == 1)
+        #expect(ups == [true, false])
+    }
+
+    @Test func overlayPanelsNeverTakeFocusAndStayVisible() {
+        let cursor = CursorPanel(style: CursorStyle(slot: 0, name: "Agent 1"), label: "Cursor of Agent 1").panel
+        let prompt = PromptPanel(names: SeatNames(directory: FakeDirectory(), text: Localizer(preferences: ["en"]))).panel
+        for panel in [cursor, prompt] {
+            #expect(!panel.canBecomeKey)
+            #expect(!panel.canBecomeMain)
+            #expect(!panel.hidesOnDeactivate)
+            #expect(panel.styleMask.contains(.nonactivatingPanel))
+            #expect(!panel.isVisible)
+        }
+        #expect(cursor.ignoresMouseEvents)
+        #expect(!prompt.ignoresMouseEvents)
+        #expect(prompt.level > cursor.level)
+    }
+}

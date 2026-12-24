@@ -1,0 +1,1032 @@
+#!/usr/bin/python3 -I
+"""Recomputes gate results from their JSONL logs and fails on anything it does not expect.
+
+usage:
+  scripts/check-gates [GATE_FILE...]       check gate files (default: every Gates/*.json)
+  scripts/check-gates --update GATE_FILE [--chosen LOG] [--why LOG TEXT]...
+                                           write GATE_FILE from every log of its gate. scripts/gui-run
+                                           does this after each run. --chosen counts the logs with the
+                                           settings of LOG; --why explains why the logs with the build
+                                           and settings of LOG are not counted
+  scripts/check-gates --self-test [--checker PATH]
+                                           run the cases of check-gates-cases.py against this checker
+                                           (or PATH)
+  --root DIR                               directory that holds Gates/ (default: this repository)
+
+A go needs positive proof: every setting, precondition, interference cause and metric is declared
+in this repository's Gates/thresholds.json, every log and every started trial is accounted for, and
+anything else is refused. Formats and rules: Gates/README.md. Exit 0 when every file matches, 1 when
+one does not, 2 when there was no gate file to check.
+"""
+import argparse
+import glob
+import hashlib
+import json
+import math
+import os
+import re
+import sys
+import tempfile
+
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+THRESHOLDS = os.path.join(REPO, "Gates", "thresholds.json")
+WRITTEN_KEYS = ("cause", "notes")  # by a person, who also chooses the settings; the rest is computed
+GATE_KEYS = ["gate", "osBuild", "build", "settings", "trials", "passes", "metrics", "subVerdicts", "logs", "verdict",
+             *WRITTEN_KEYS]
+META_KEYS = {"type", "gate", "number", "osBuild", "build", "settings", "startedAt", "planned"}
+PROCESS_KEYS = {"type", "pid", "role"}
+PROCESS_ROLES = ("driver", "target", "app")
+CLOCK_KEYS = {"t", "awake", "asleep"}  # wall clock; seconds this Mac was awake and asleep since the run began
+START_KEYS = {"type", "sub", "index", "preconditions"} | CLOCK_KEYS
+END_KEYS = {"type", "sub", "index", "interference", "pass", "metrics"} | CLOCK_KEYS
+FAIL_KEYS = {"type", "sub", "index", "metrics"} | CLOCK_KEYS
+SKIP_KEYS = START_KEYS | {"interference"}
+NOTE_KEYS = {"type", "text", "detail"}
+SUMMARY_KEYS = {"type", "trials", "passes"} | CLOCK_KEYS
+ABORT_KEYS = {"type", "cause"} | CLOCK_KEYS
+# What a log without one complete line counts as: its run ended before it began.
+NEVER_BEGAN = {"osBuild": "", "build": "", "settings": {}, "planned": 0}
+SLEEP_SECONDS = 0.5  # as in GateLog.swift
+# Causes outside the thing under test: they excuse the trial they cut off.
+OUTSIDE_CAUSES = ("pointerMoved", "humanInput", "screenLocked", "tapLost", "heartbeatLost", "signal", "runnerGone")
+# Causes that may hide a failure even between two trials.
+SUSPECT_CAUSES = ("timeout", "driverDied", "driverStopped")
+ABORT_CAUSES = (*OUTSIDE_CAUSES, "secureInput", *SUSPECT_CAUSES)
+INTERFERENCE_KEYS = {"otherProcessActivation": {"kind", "pid", "startedAt", "ancestors"}}
+COUNTED_STATES = ("clean", "lost", "overlong", "unfinished", "failed")
+FAILED_STATES = ("lost", "overlong", "unfinished", "failed")
+LOG_NAME = re.compile(r"(.+)-([1-9][0-9]*)\.jsonl")
+IGNORED_FILES = {".gitkeep", ".DS_Store"}
+STATS = ("count", "sum", "min", "max", "mean", "p50", "p95", "p99")
+GATE_SPEC_KEYS = {"subs", "settings", "optionalFailuresDecide", "requiresGates", "causeRequired", "causeSupport",
+                  "replaysKeys"}
+SUB_KEYS = {"required", "minValidTrials", "belowMinTrials", "minPassRate", "maxInvalidShare", "maxTrialSeconds",
+            "measuresCursor", "preconditions", "interference", "metrics", "passRequires", "trialsPerVariant", "requires",
+            "untestedWhen"}
+DEPENDENCY_PREFIX = "gate:"
+
+
+class GateError(Exception):
+    pass
+
+
+class OpenLog(GateError):
+    """A log that can still be closed or restored, so it is never set aside."""
+
+
+def shown(path):
+    """A path for messages: never absolute, because output may be committed."""
+    full = os.path.abspath(path)
+    for base in (REPO, tempfile.gettempdir()):
+        if full.startswith(base + os.sep):
+            return os.path.relpath(full, base)
+    return os.path.basename(full)
+
+
+def reject_constant(name):
+    raise ValueError(f"{name} is not allowed")
+
+
+def unique_keys(pairs):
+    found = dict(pairs)
+    if len(found) != len(pairs):
+        raise ValueError("an object repeats a key")
+    return found
+
+
+def parse_json(text, where):
+    try:
+        return json.loads(text, parse_constant=reject_constant, object_pairs_hook=unique_keys)
+    except (ValueError, RecursionError) as error:
+        raise GateError(f"{where}: not valid JSON ({error})")
+
+
+def load_json(path, what):
+    if os.path.islink(path):
+        raise GateError(f"{what} {shown(path)} is a symlink")
+    try:
+        with open(path, encoding="utf-8") as f:
+            return parse_json(f.read(), shown(path))
+    except FileNotFoundError:
+        raise GateError(f"{what} {shown(path)} is missing")
+    except UnicodeDecodeError:
+        raise GateError(f"{shown(path)}: not UTF-8")
+
+
+def is_number(value):
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def is_int(value):
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def is_text(value):
+    return isinstance(value, str) and bool(value.strip())
+
+
+def is_pid(value):
+    return is_int(value) and value > 1
+
+
+# --- thresholds -------------------------------------------------------------------------------
+
+def load_thresholds():
+    data = load_json(THRESHOLDS, "thresholds file")
+    gates = data.get("gates") if isinstance(data, dict) else None
+    if not isinstance(gates, dict):
+        raise GateError("thresholds.json: needs a 'gates' object")
+    for gate, spec in gates.items():
+        if isinstance(spec, dict) and "like" in spec:  # the rules of another gate, with some replaced
+            base = gates.get(spec["like"]) if isinstance(spec["like"], str) else None
+            if not isinstance(base, dict) or "like" in base:
+                raise GateError(f"thresholds.json: {gate}: 'like' must name a gate with its own rules")
+            gates[gate] = {**base, **{key: value for key, value in spec.items() if key != "like"}}
+    for gate, spec in gates.items():
+        where = f"thresholds.json: {gate}"
+        if not isinstance(spec, dict) or set(spec) - GATE_SPEC_KEYS:
+            raise GateError(f"{where}: unknown gate keys")
+        subs = spec.get("subs")
+        if not isinstance(subs, dict) or not subs:
+            raise GateError(f"{where}: needs a non-empty 'subs' object")
+        if not isinstance(spec.get("optionalFailuresDecide"), bool):
+            raise GateError(f"{where}: 'optionalFailuresDecide' must be true or false")
+        if not isinstance(spec.get("replaysKeys", False), bool):
+            raise GateError(f"{where}: 'replaysKeys' must be true or false")
+        if not isinstance(spec.get("settings"), dict):
+            raise GateError(f"{where}: 'settings' must be an object")
+        for other in spec.get("requiresGates", []):
+            if other not in gates or other == gate:
+                raise GateError(f"{where}: requiresGates names unknown gate {other}")
+            if gates[other].get("requiresGates"):
+                raise GateError(f"{where}: requires {other}, which itself requires a gate")
+        if spec.get("causeRequired", "unlessGo") not in ("unlessGo", "always"):
+            raise GateError(f"{where}: causeRequired must be 'unlessGo' or 'always'")
+        support = spec.get("causeSupport")
+        if support is not None and (support.get("sub") not in subs or not is_int(support.get("minTrialsPerVariant"))):
+            raise GateError(f"{where}: causeSupport needs a known 'sub' and 'minTrialsPerVariant'")
+        for sub, rule in subs.items():
+            check_sub_rule(f"{where}.{sub}", rule, subs)
+    return gates
+
+
+def is_limit(limit):
+    return isinstance(limit, dict) and bool(limit) and not set(limit) - {"min", "max"} \
+        and all(is_number(v) for v in limit.values())
+
+
+def check_sub_rule(where, rule, subs):
+    if not isinstance(rule, dict) or set(rule) - SUB_KEYS:
+        raise GateError(f"{where}: unknown keys")
+    if not isinstance(rule.get("required"), bool):
+        raise GateError(f"{where}: 'required' must be true or false")
+    if not is_int(rule.get("minValidTrials")) or rule["minValidTrials"] < 1:
+        raise GateError(f"{where}: 'minValidTrials' must be a positive integer")
+    if rule.get("belowMinTrials") not in ("untested", "no-go"):
+        raise GateError(f"{where}: 'belowMinTrials' must be 'untested' or 'no-go'")
+    for key in ("minPassRate", "maxInvalidShare"):
+        if not is_number(rule.get(key)) or not 0 <= rule[key] <= 1:
+            raise GateError(f"{where}: '{key}' must be within 0 and 1")
+    if not is_number(rule.get("maxTrialSeconds")) or rule["maxTrialSeconds"] <= 0:
+        raise GateError(f"{where}: 'maxTrialSeconds' must be a positive number")
+    if not isinstance(rule.get("measuresCursor", False), bool):
+        raise GateError(f"{where}: 'measuresCursor' must be true or false")
+    metrics = rule.get("metrics")
+    if not isinstance(metrics, dict) or not metrics:
+        raise GateError(f"{where}: needs at least one metric; a bare pass flag proves nothing")
+    for name, declared in metrics.items():
+        limits = declared.get("range") if isinstance(declared, dict) else None
+        if not isinstance(limits, list) or len(limits) != 2 or set(declared) - {"range", "integer", "bounds"} \
+                or not is_number(limits[0]) or limits[0] < 0 or not (limits[1] is None or is_number(limits[1])):
+            raise GateError(f"{where}: metric {name} needs a 'range' [min >= 0, max or null]")
+        for stat, bound in declared.get("bounds", {}).items():
+            if stat not in STATS or not is_limit(bound):
+                raise GateError(f"{where}: bad bound {name}.{stat}")
+    for name in rule.get("preconditions", []) + rule.get("interference", []):
+        if not is_text(name):
+            raise GateError(f"{where}: preconditions and interference are lists of names")
+    if set(rule.get("interference", [])) - set(INTERFERENCE_KEYS):
+        raise GateError(f"{where}: unknown interference cause")
+    if rule.get("interference") and not trial_limits(rule):
+        raise GateError(f"{where}: accepts interference but bounds no metric, so a failure could be excused")
+    if not required_metrics(rule):
+        raise GateError(f"{where}: no metric is bounded or decides the verdict")
+    for name, limit in rule.get("passRequires", {}).items():
+        if name not in metrics or not is_limit(limit):
+            raise GateError(f"{where}: bad passRequires {name}")
+    for variant, least in rule.get("trialsPerVariant", {}).items():
+        if not is_text(variant) or not is_int(least) or least < 1:
+            raise GateError(f"{where}: bad trialsPerVariant")
+    for condition in rule.get("untestedWhen", []):
+        if condition.get("metric") not in metrics or condition.get("stat") not in STATS \
+                or set(condition) != {"metric", "stat", "below"} or not is_number(condition["below"]):
+            raise GateError(f"{where}: bad untestedWhen")
+    for needed in rule.get("requires", []):
+        if needed not in subs:
+            raise GateError(f"{where}: requires unknown sub-verdict {needed}")
+
+
+def required_metrics(rule):
+    """Metrics every trial that acted must measure, or list as not measured: the bounded ones, those
+    a pass requires, and those that decide untested."""
+    names = {name for name, declared in rule["metrics"].items() if declared.get("bounds")}
+    return names | set(rule.get("passRequires", {})) | {c["metric"] for c in rule.get("untestedWhen", [])}
+
+
+def trial_limits(rule):
+    """[(metric, 'min' or 'max', limit)] that every single passing trial must meet: passRequires, and
+    the bounds that no trial can miss without breaking them (metrics are never negative)."""
+    limits = [(name, side, limit[side]) for name, limit in rule.get("passRequires", {}).items() for side in limit]
+    for name, declared in rule["metrics"].items():
+        for stat, side in (("min", "min"), ("sum", "max"), ("max", "max")):
+            bound = declared.get("bounds", {}).get(stat, {})
+            if side in bound:
+                limits.append((name, side, bound[side]))
+    return limits
+
+
+def missed_limits(rule, metrics):
+    """The metrics that miss a limit of `trial_limits`."""
+    return [name for name, side, limit in trial_limits(rule) if name in metrics
+            and (metrics[name] < limit if side == "min" else metrics[name] > limit)]
+
+
+def missed_bounds(rule, metrics):
+    """The metrics that show a failure. Missing what only a pass requires is none."""
+    return set(missed_limits({**rule, "passRequires": {}}, metrics))
+
+
+def judge_end(rule, metrics, unmeasured, late=None):
+    """What an end without a pass says about a trial that something cut off: "failed" when it missed a bound
+    or had to pass; "unclear" in a sub-verdict where a trial may be expected to fail, because the log does
+    not say whether this one was; None when no limit of a passing trial is known to be missed and something
+    was not measured, or when the failure came later. A fail line is
+    always a failure, so it is not judged here. late: the bounds whose failure was shown to come after a
+    sleep, a lock or the abort, or None. They excuse only themselves."""
+    missed = set(missed_limits(rule, metrics))
+    known = missed - (late or set())
+    if not known and (missed or late is not None or unmeasured or any(
+            metrics.get(c["metric"], c["below"]) < c["below"] for c in rule.get("untestedWhen", []))):
+        return None
+    return "failed" if rule["minPassRate"] > 0 or known & missed_bounds(rule, metrics) else "unclear"
+
+
+# --- logs ---------------------------------------------------------------------------------------
+
+class Log:
+    """One parsed log. trials: [(trial, state)], see `trial_state`. suspect: why it may hide a failure
+    that no trial shows, or ''. unfinished: the trial that was cut off, or None. acted: whether any trial
+    acted, or None when the log cannot tell because it never began. own: the causes that the thing under
+    test may produce itself."""
+
+    def __init__(self, path, digest, meta, trials, notes, end, unfinished, own=()):
+        self.path, self.digest, self.meta, self.trials, self.notes = path, digest, meta, trials, notes
+        self.stop, self.unfinished, self.began = end["t"], unfinished, meta is not NEVER_BEGAN
+        self.settings = json.dumps(meta["settings"], sort_keys=True)
+        self.key = (meta["osBuild"], meta["build"], self.settings)
+        self.valid = sum(state in COUNTED_STATES for _, state in trials)
+        self.passes = sum(trial["pass"] for trial, state in trials if state == "clean")
+        cause = end.get("cause")
+        short = cause is None and self.valid < meta["planned"]
+        self.ending = f"aborted: {cause}" if cause else \
+            f"stopped after {self.valid} of {meta['planned']} planned valid trials" if short else "complete"
+        self.acted = any(state not in ("setup", "explained") for _, state in trials) if self.began else None
+        self.suspect = self.ending if self.acted and (short or cause in (*SUSPECT_CAUSES, *own)) else ""
+        self.refused = False
+
+
+def refused_log(root, path, error):
+    """A log that the checker refuses, set aside with a written reason. Nothing in it is judged."""
+    with open(os.path.join(root, path), "rb") as f:
+        data = f.read()
+    log = Log(path, hashlib.sha256(data).hexdigest(), NEVER_BEGAN, [], 0, {"t": None, "cause": ""}, None)
+    build = re.search(rb'"build": ?"([^"]+)"', data.split(b"\n")[0])
+    log.build = build[1].decode(errors="replace") if build else ""
+    log.key, log.ending, log.refused = (path,), f"refused: {error}", True
+    return log
+
+
+def blocks(log, logs, counted):
+    """Whether a refused log keeps the gate from go. It may hold a failure, so it does until a build that was
+    measured only after it counts. A log that names no build is taken for one of the next build."""
+    position = logs.index(log)
+    build = log.build or next((other.meta["build"] for other in logs[position + 1:] if other.began), "")
+    return logs.index(counted[0]) < position or build == counted[0].meta["build"]
+
+
+def check_keys(record, needed, optional, where):
+    keys = set(record)
+    if needed - keys or keys - needed - optional:
+        raise GateError(f"{where}: a {record['type']} line has {sorted(needed)} and optionally {sorted(optional)}; "
+                        f"got {sorted(keys)}")
+
+
+def check_meta(record, where, gate, number, spec):
+    if record["gate"] != gate or record["number"] != number:
+        raise OpenLog(f"{where}: the file name does not match the gate and number in the log; was it renamed or copied?")
+    if not (is_text(record["osBuild"]) and isinstance(record["build"], str) and isinstance(record["settings"], dict)
+            and is_number(record["startedAt"]) and is_int(record["planned"]) and record["planned"] >= 1):
+        raise GateError(f"{where}: meta field types are wrong")
+    if not re.fullmatch(r"[0-9a-f]{16}", record["build"]):
+        raise GateError(f"{where}: build must be 16 hex digits of the executable's hash")
+    if set(record["settings"]) != set(spec["settings"]) \
+            or not all(isinstance(v, (str, bool)) or is_number(v) for v in record["settings"].values()):
+        raise GateError(f"{where}: settings must be exactly {sorted(spec['settings'])} with plain values")
+
+
+def check_interference(trial, where, rule, meta, harness):
+    if not isinstance(trial["interference"], list):
+        raise GateError(f"{where}: interference must be a list")
+    for item in trial["interference"]:
+        kind = item.get("kind") if isinstance(item, dict) else None
+        if kind not in rule.get("interference", []):
+            raise GateError(f"{where}: interference is not declared for {trial['sub']}; what happened is an outcome")
+        if set(item) != INTERFERENCE_KEYS[kind]:
+            raise GateError(f"{where}: {kind} needs exactly {sorted(INTERFERENCE_KEYS[kind])}")
+        pid, ancestors = item["pid"], item["ancestors"]
+        if not (is_pid(pid) and is_number(item["startedAt"]) and isinstance(ancestors, list) and ancestors
+                and all(is_pid(other) for other in ancestors[:-1]) and ancestors[-1] == 1):
+            raise GateError(f"{where}: {kind} must attribute a process and its ancestors up to pid 1")
+        if {pid, *ancestors} & harness:
+            raise GateError(f"{where}: pid {pid} belongs to the harness, so its effect is an outcome")
+        if item["startedAt"] >= meta["startedAt"]:
+            raise GateError(f"{where}: pid {pid} started during the run, so it is not shown to be outside it")
+
+
+def check_start(record, where, spec, last_index):
+    """A start or skip line: the trial's name, number, variant and preconditions. Returns its rule."""
+    sub, preconditions = record["sub"], record["preconditions"]
+    rule = spec["subs"].get(sub) if isinstance(sub, str) else None
+    if rule is None:
+        raise GateError(f"{where}: sub-verdict {sub!r} is not in the thresholds")
+    if not is_int(record["index"]) or record["index"] != last_index.get(sub, 0) + 1:
+        raise GateError(f"{where}: {sub} index is {record['index']}, expected {last_index.get(sub, 0) + 1}")
+    if not isinstance(preconditions, dict) or set(preconditions) != set(rule.get("preconditions", [])) \
+            or not all(isinstance(v, bool) for v in preconditions.values()):
+        raise GateError(f"{where}: preconditions of {sub} must be exactly {sorted(rule.get('preconditions', []))}")
+    if all(preconditions.values()) != (record["type"] == "start"):
+        raise GateError(f"{where}: a trial starts when every precondition holds and is skipped when one does not")
+    if "trialsPerVariant" in rule:
+        if record.get("variant") not in rule["trialsPerVariant"]:
+            raise GateError(f"{where}: {sub} needs a variant from {sorted(rule['trialsPerVariant'])}")
+    elif spec.get("causeSupport", {}).get("sub") == sub:
+        if not is_text(record.get("variant")):
+            raise GateError(f"{where}: {sub} needs a variant")
+    elif "variant" in record:
+        raise GateError(f"{where}: {sub} declares no variants")
+    return rule
+
+
+def check_metrics(trial, where, rule):
+    metrics, unmeasured = trial["metrics"], trial["notMeasured"]
+    if not (isinstance(trial["pass"], bool) and isinstance(metrics, dict) and isinstance(unmeasured, dict)):
+        raise GateError(f"{where}: trial field types are wrong")
+    for name, value in metrics.items():
+        declared = rule["metrics"].get(name)
+        if declared is None:
+            raise GateError(f"{where}: metric {name} is not declared for {trial['sub']}")
+        if not is_number(value):
+            raise GateError(f"{where}: metric {name} must be a finite number")
+        low, high = declared["range"]
+        if value < low or (high is not None and value > high):
+            raise GateError(f"{where}: metric {name} = {value} is outside its declared range {declared['range']}")
+        if declared.get("integer") and value != int(value):
+            raise GateError(f"{where}: metric {name} = {value} must be an integer")
+    for name, why in unmeasured.items():
+        if name not in rule["metrics"] or name in metrics or not is_text(why):
+            raise GateError(f"{where}: notMeasured {name} needs a declared, unmeasured metric and a reason")
+
+
+def check_end(trial, where, rule):
+    check_metrics(trial, where, rule)
+    metrics, unmeasured = trial["metrics"], trial["notMeasured"]
+    lacking = sorted(required_metrics(rule) - set(metrics) - set(unmeasured))
+    if lacking:
+        raise GateError(f"{where}: trial lacks required metric {', '.join(lacking)}")
+    if trial["pass"]:
+        if trial["reported"]:
+            raise GateError(f"{where}: pass contradicts the fail line of this trial")
+        missed = [f"{name} = {metrics[name]}" for name in missed_limits(rule, metrics)]
+        missed += sorted(f"{name} not measured" for name in required_metrics(rule) & set(unmeasured))
+        if missed:
+            raise GateError(f"{where}: pass contradicts the metrics: {', '.join(missed)}")
+
+
+def outside_state(record, asleep_before):
+    """What the clocks and the screen lock prove about a fail, end or skip line: a cause outside the test, or None."""
+    if record.get("locked"):
+        return "screenLocked"
+    return "sleep" if record["asleep"] - asleep_before >= SLEEP_SECONDS else None
+
+
+def trial_state(trial, rule, acted_before):
+    """The one validity rule for every gate. trial["cause"] is what cut the trial off, if anything did;
+    trial["outside"] is the sleep or screen lock that the log proves. trial["seconds"] leaves out sleep, so a
+    hang cannot hide behind one. trial["failed"]: a failure is on record that the log does not show to be later
+    than a sleep, a lock or the abort; nothing else in the log can excuse it, so it decides first.
+    trial["own"]: the thing under test may have caused the abort itself. trial["unclear"]: see `judge_end`.
+    A measurement:
+      clean       it ended in time
+      interfered  so did it, but an accepted, attributed cause from outside interfered: not counted as a
+                  trial, but its metrics still count against every bound
+    A failure:
+      overlong    it took longer than maxTrialSeconds, whatever ended it
+      unfinished  it was cut off by something that is not shown to be outside the thing under test
+      failed      a failure is on record, whatever else happened
+      lost        a precondition failed after an earlier trial acted, without an accepted cause: a late
+                  effect of that trial looks exactly like this
+    Not counted:
+      cut         a cause from outside cut it off, or the Mac slept or was locked before it ended
+      unclear     the same, where the thing under test can cause such input itself, or where the trial
+                  ended without a pass and may have failed before: blocks a go
+      setup       a precondition failed before any trial of the log acted
+      explained   a precondition failed later, with an accepted, attributed cause, a sleep or a lock"""
+    if trial["failed"]:
+        return "failed"
+    if not all(trial["preconditions"].values()):
+        return "explained" if trial["interference"] or trial["outside"] else "lost" if acted_before else "setup"
+    if trial["seconds"] > rule["maxTrialSeconds"]:
+        return "overlong"
+    cause, cursor = trial.get("cause"), rule.get("measuresCursor")
+    if cause is None and not trial["outside"]:
+        return "interfered" if trial["interference"] else "clean"
+    # A sleep or lock excuses no crash: what cut the trial off comes first.
+    if cause and cause not in OUTSIDE_CAUSES or (cursor and cause == "pointerMoved"):
+        return "unfinished"
+    return "unclear" if cursor or trial.get("own") or trial["unclear"] else "cut"
+
+
+def read_lines(root, path):
+    """The records of a log with their places, and its SHA-256. No records: the run ended before its first
+    line was written, which happens before anything is measured."""
+    try:
+        with open(os.path.join(root, path), "rb") as f:
+            data = f.read()
+    except OSError as error:
+        raise OpenLog(f"log {path} is unreadable ({error.strerror})")
+    digest = hashlib.sha256(data).hexdigest()
+    if b"\n" not in data:
+        return [], digest
+    try:
+        lines = data.decode("utf-8").split("\n")
+    except UnicodeDecodeError:
+        raise GateError(f"{path}: not UTF-8")
+    if lines.pop() != "":
+        raise OpenLog(f"{path}: its last line is cut off")
+    records = [(f"{path}:{n}", parse_json(line, f"{path}:{n}")) for n, line in enumerate(lines, 1)]
+    for where, record in records:
+        if not isinstance(record, dict) or not isinstance(record.get("type"), str):
+            raise GateError(f"{where}: every line must be a JSON object with a type")
+    if records[0][1]["type"] != "meta":
+        raise GateError(f"{path}:1: the first line must be the meta line")
+    return records, digest
+
+
+def read_log(root, gate, number, spec):
+    path = f"Gates/logs/{gate}-{number}.jsonl"
+    records, digest = read_lines(root, path)
+    if not records:
+        return Log(path, digest, NEVER_BEGAN, [], 0, {"t": None, "cause": "before its first line was written"}, None)
+    where, meta = records[0]
+    if "attended" in meta:
+        raise GateError(f"{where}: a person took part in this run (gui-run --attended), so it proves nothing for a gate")
+    check_keys(meta, META_KEYS, set(), where)
+    check_meta(meta, where, gate, number, spec)
+
+    trials, harness, roles, last_index, notes = [], set(), set(), {}, 0
+    last_t, running, rule, end, unfinished, clock = meta["startedAt"], None, None, None, None, None
+    own = ("humanInput",) if spec.get("replaysKeys") else ()
+    for where, record in records[1:]:
+        kind = record["type"]
+        if kind == "announced":
+            raise GateError(f"{where}: this run posted an event without the harness tag, which no gate may do")
+        if end is not None and not (running and kind == "fail"):
+            raise GateError(f"{where}: nothing may follow the summary or abort line but the failure of the trial it cut off")
+        if "t" in record:
+            if not is_number(record["t"]) or record["t"] <= last_t:
+                raise GateError(f"{where}: times t must increase within a log")
+            last_t = record["t"]
+        if kind in ("start", "skip", "fail", "end", "summary", "abort"):
+            before, clock = clock, [record.get("awake"), record.get("asleep")]
+            if not all(is_number(value) for value in clock) or (before and (clock[0] < before[0] or clock[1] < before[1])):
+                raise GateError(f"{where}: awake and asleep must be numbers that never decrease")
+            if record.get("locked", True) is not True:
+                raise GateError(f"{where}: 'locked' is true or left out")
+        if running and kind in ("start", "skip", "summary"):
+            raise GateError(f"{where}: {running['sub']} {running['index']} has not ended")
+        acted_before = any(all(trial["preconditions"].values()) for trial, _ in trials)
+        if kind == "process":
+            check_keys(record, PROCESS_KEYS, set(), where)
+            if not is_pid(record["pid"]) or record["role"] not in PROCESS_ROLES:
+                raise GateError(f"{where}: a process line needs a pid and a role from {PROCESS_ROLES}")
+            harness.add(record["pid"])
+            roles.add(record["role"])
+        elif kind in ("start", "skip"):
+            check_keys(record, START_KEYS if kind == "start" else SKIP_KEYS,
+                       {"variant"} if kind == "start" else {"variant", "locked"}, where)
+            rule = check_start(record, where, spec, last_index)
+            last_index[record["sub"]] = record["index"]
+            trial = {"interference": [], "pass": False, "metrics": {}, "notMeasured": {}, "outside": None,
+                     "reported": False, "failed": False, "unclear": False, "late": None, **record}
+            if kind == "start":
+                running = trial
+            else:
+                trial["outside"] = outside_state(record, before[1] if before else record["asleep"])
+                check_interference(trial, where, rule, meta, harness)
+                trials.append((trial, trial_state(trial, rule, acted_before)))
+        elif kind in ("fail", "end"):
+            check_keys(record, FAIL_KEYS if kind == "fail" else END_KEYS,
+                       {"notMeasured", "detail", "locked"} | ({"late", "atEnd"} if end is not None else set()), where)
+            if not running or (record["sub"], record["index"]) != (running["sub"], running["index"]):
+                raise GateError(f"{where}: this trial has not started")
+            outside = outside_state(record, running["asleep"])
+            if kind == "fail":
+                check_metrics({**running, "notMeasured": {}, **record}, where, rule)
+                late, at_end = running["late"], "atEnd" in record  # atEnd: written by an end after the abort
+                if record.get("atEnd", True) is not True or "late" in record and not at_end:
+                    raise GateError(f"{where}: 'atEnd' is true or left out, and 'late' needs it")
+                if "late" in record:
+                    check_metrics({**running, "metrics": record["late"], "notMeasured": {}}, where, rule)
+                    late = (late or set()) | set(missed_limits(rule, record["late"]))
+                shown = judge_end(rule, record["metrics"], record.get("notMeasured"), late) if at_end else "failed"
+                running["unclear"] = shown == "unclear"
+                if shown == "failed":
+                    running["reported"], missed = True, missed_bounds(rule, record["metrics"])
+                    if end is not None or not outside:
+                        running["failed"] = True
+                        running["metrics"] = {**running["metrics"], **{name: record["metrics"][name] for name in missed}}
+                    else:
+                        running["late"] = (running["late"] or set()) | set(missed_limits(rule, record["metrics"]))
+                continue
+            known = running["metrics"]
+            trial, running = {**running, **record, "seconds": record["awake"] - running["awake"], "outside": outside}, None
+            check_interference(trial, where, rule, meta, harness)
+            check_end(trial, where, rule)
+            if outside and not trial["pass"]:  # unless a fail line shows that the sleep or lock came first
+                shown = judge_end(rule, trial["metrics"], trial["notMeasured"], trial["late"])
+                trial["failed"], trial["unclear"] = trial["failed"] or shown == "failed", shown == "unclear"
+            missed = missed_bounds(rule, trial["metrics"])
+            trial["metrics"].update({name: value for name, value in known.items() if name not in missed})
+            trials.append((trial, trial_state(trial, rule, acted_before)))
+        elif kind == "note":
+            if set(record) - NOTE_KEYS or not is_text(record.get("text")):
+                raise GateError(f"{where}: a note has only text and detail")
+            notes += 1
+        elif kind == "summary":
+            check_keys(record, SUMMARY_KEYS, {"detail"}, where)
+            passes = sum(trial["pass"] for trial, _ in trials)
+            if (record["trials"], record["passes"]) != (len(trials), passes):
+                raise GateError(f"{where}: summary says {record['passes']}/{record['trials']}, "
+                                f"the log has {passes}/{len(trials)}")
+            end = record
+        elif kind == "abort":
+            check_keys(record, ABORT_KEYS, {"detail"}, where)
+            if record["cause"] not in ABORT_CAUSES:
+                raise GateError(f"{where}: an abort needs a cause from {ABORT_CAUSES}")
+            end = record
+        else:
+            raise GateError(f"{where}: unknown line type {kind!r}")
+    if "driver" not in roles:
+        raise GateError(f"{path}: no process line names the driver")
+    if end is None:
+        raise OpenLog(f"{path}: it has no closing line. If no run is in progress, "
+                        "`scripts/gui-run ProbeDriver preflight` closes it")
+    if running:  # the abort cut it off; a fail line may have followed
+        trial = {**running, "seconds": end["awake"] - running["awake"], "cause": end["cause"], "own": end["cause"] in own}
+        trials.append((trial, trial_state(trial, rule, True)))
+        unfinished = {"sub": trial["sub"], "index": trial["index"], "seconds": round(trial["seconds"], 3),
+                      "judged": trials[-1][1]}
+    return Log(path, digest, meta, trials, notes, {**end, "t": last_t}, unfinished, own)
+
+
+def inventory(root, gates):
+    """{gate: [number]} from the file names in Gates/logs. Refuses anything that is not named like a log
+    of a known gate, and gaps in the numbers, so that no log can be overlooked."""
+    base, found = os.path.join(root, "Gates", "logs"), {}
+    if os.path.islink(base):
+        raise GateError("Gates/logs is a symlink")
+    for name in sorted(os.listdir(base)) if os.path.isdir(base) else []:
+        if name in IGNORED_FILES:
+            continue
+        match, full = LOG_NAME.fullmatch(name), os.path.join(base, name)
+        if not match or match[1] not in gates or os.path.islink(full) or not os.path.isfile(full):
+            raise GateError(f"Gates/logs/{name} is not a log of a known gate")
+        found.setdefault(match[1], []).append(int(match[2]))
+    for gate, numbers in found.items():
+        numbers.sort()
+        missing = sorted(set(range(1, numbers[-1])) - set(numbers))
+        if missing:
+            raise GateError(f"logs of {gate} are missing: numbers {missing}. A measured batch is never deleted")
+    return found
+
+
+def load_logs(root, gate, gates, whys):
+    """All logs of a gate in order. One that is refused stops here, unless whys gives a reason to set it aside."""
+    logs, last = [], None
+    for number in inventory(root, gates).get(gate, []):
+        path = f"Gates/logs/{gate}-{number}.jsonl"
+        try:
+            log = read_log(root, gate, number, gates[gate])
+            if log.began and last and log.meta["startedAt"] <= last.stop:
+                raise GateError(f"{path} does not start after {last.path} ended, but only one run exists at a time")
+        except OpenLog:
+            raise
+        except GateError as error:
+            if not is_text(whys.get(path)):
+                raise GateError(f"{error}. If the log cannot be used, set it aside with --why (Gates/README.md)")
+            log = refused_log(root, path, error)
+        logs.append(log)
+        last = log if log.began else last
+    if not logs:
+        raise GateError(f"there is no log of {gate} in Gates/logs")
+    if not last:
+        raise GateError(f"every log of {gate} is empty or refused. Restore any that held a result; an empty log comes "
+                        "from a run that could not write its first line, so otherwise run the gate again")
+    return logs
+
+
+# --- verdicts -----------------------------------------------------------------------------------
+
+def statistics(values):
+    ordered = sorted(values)
+    n = len(ordered)
+
+    def rank(p):
+        return ordered[max(0, math.ceil(p * n) - 1)]
+
+    return {"count": n, "sum": sum(ordered), "min": ordered[0], "max": ordered[-1], "mean": sum(ordered) / n,
+            "p50": rank(0.50), "p95": rank(0.95), "p99": rank(0.99)}
+
+
+def reasons_of(trial, state):
+    """What the gate file tallies for a trial that is not clean."""
+    if state in ("interfered", "explained"):
+        kinds = {item["kind"] for item in trial["interference"]} | ({trial["outside"]} - {None})
+        return sorted(f"{state}:{kind}" for kind in kinds)
+    if state in ("setup", "lost"):
+        return [f"{state}:{name}" for name, held in sorted(trial["preconditions"].items()) if not held]
+    return [] if state == "clean" else [f"{state}:{trial.get('cause') or trial['outside'] or 'ended'}"]
+
+
+def judge(rule, records):
+    """(sub-verdict entry, metrics, failed) from [(trial, state)]. The order: trials that failed as a
+    whole and exceeded maximums, nothing recorded, untestedWhen, other failures, then every missing
+    proof. Only what is left is a go."""
+    acted = [t for t, state in records if state in ("clean", "interfered", "overlong", "failed")]
+    counted = [(t, state) for t, state in records if state in COUNTED_STATES]
+    trials, invalid = len(counted), len(records) - len(counted)
+    passes = sum(t["pass"] and state == "clean" for t, state in counted)
+    by_reason, unmeasured, variants = {}, {}, {}
+    for trial, state in records:
+        for name in reasons_of(trial, state):
+            by_reason[name] = by_reason.get(name, 0) + 1
+    for trial in acted:
+        for name, why in trial["notMeasured"].items():
+            unmeasured.setdefault(name, set()).add(why)
+    for trial, state in counted:
+        if "variant" in trial:
+            group = variants.setdefault(trial["variant"], {"trials": 0, "passes": 0})
+            group["trials"] += 1
+            group["passes"] += trial["pass"] and state == "clean"
+    names = sorted({name for t in acted for name in t["metrics"]})
+    metrics = {name: statistics([t["metrics"][name] for t in acted if name in t["metrics"]]) for name in names}
+
+    harm, untested, failures, missing = [], [], [], []
+    for state in FAILED_STATES:
+        count = sum(other == state for _, other in records)
+        if count:
+            harm.append(f"{state} trials: {count}")
+    for metric, declared in rule["metrics"].items():
+        for stat, bound in declared.get("bounds", {}).items():
+            if metric not in metrics:
+                continue
+            value = metrics[metric][stat]
+            if "max" in bound and value > bound["max"]:
+                harm.append(f"{metric}.{stat} = {value} exceeds {bound['max']}")
+            if "min" in bound and value < bound["min"]:
+                failures.append(f"{metric}.{stat} = {value} is below {bound['min']}")
+    if passes < rule["minPassRate"] * trials:
+        failures.append(f"{passes}/{trials} passed, needs a pass rate of {rule['minPassRate']}")
+    for condition in rule.get("untestedWhen", []):
+        name, stat = condition["metric"], condition["stat"]
+        if name not in metrics:
+            untested.append(f"{name} was not measured")
+        elif metrics[name][stat] < condition["below"]:
+            untested.append(f"{name}.{stat} = {metrics[name][stat]} makes this untested")
+    if any(state == "unclear" for _, state in records):
+        missing.append("a trial was cut off, and it may have failed before or caused that itself")
+    if trials < rule["minValidTrials"]:
+        missing.append(f"{trials} valid trials, needs {rule['minValidTrials']}")
+    missing += [f"{name} was not measured in every trial" for name in sorted(required_metrics(rule) & set(unmeasured))]
+    for variant, least in rule.get("trialsPerVariant", {}).items():
+        have = variants.get(variant, {"trials": 0})["trials"]
+        if have < least:
+            missing.append(f"{have} trials of variant {variant}, needs {least}")
+    if records and invalid / len(records) > rule["maxInvalidShare"]:
+        missing.append(f"invalid share {invalid / len(records):.3f} exceeds {rule['maxInvalidShare']}")
+
+    failed = False
+    if harm:
+        verdict, reasons, failed = "no-go", harm + failures, True
+    elif not acted:
+        verdict, reasons = "untested", ["no valid trials"]
+    elif untested:
+        verdict, reasons = "untested", untested
+    elif failures:
+        verdict, reasons, failed = "no-go", failures, True
+    elif missing:
+        verdict, reasons = rule["belowMinTrials"], missing
+    else:
+        verdict, reasons = "go", []
+    entry = {"verdict": verdict, "required": rule["required"], "trials": trials, "passes": passes, "invalid": invalid,
+             "byReason": by_reason, "longestSeconds": round(max((t.get("seconds", 0) for t, _ in records), default=0), 3),
+             "notMeasured": {name: sorted(why) for name, why in unmeasured.items()},
+             "variants": variants, "reasons": reasons}
+    return entry, metrics, failed
+
+
+def judge_all(spec, logs):
+    return {sub: judge(rule, [(t, state) for log in logs for t, state in log.trials if t["sub"] == sub])
+            for sub, rule in spec["subs"].items()}
+
+
+def unfit(spec, settings):
+    """The settings that differ from the values the thresholds require."""
+    return [f"settings.{key} is {settings[key]!r}, the thresholds require {value!r}"
+            for key, value in spec["settings"].items() if value is not None
+            and (settings[key] != value or isinstance(settings[key], bool) != isinstance(value, bool))]
+
+
+def decide(spec, logs, dependencies):
+    """Metrics, sub-verdicts and verdict of the counted logs. dependencies: {gate: verdict or why there is none}."""
+    judged = judge_all(spec, logs)
+    metrics = {sub: stats for sub, (_, stats, _) in judged.items()}
+    verdicts = {sub: entry for sub, (entry, _, _) in judged.items()}
+    for sub, rule in spec["subs"].items():
+        for log in logs:
+            if log.suspect and verdicts[sub]["verdict"] == "go":
+                verdicts[sub]["verdict"] = rule["belowMinTrials"]
+                verdicts[sub]["reasons"].append(f"{log.path} may hide a failure: {log.suspect}")
+    for sub, rule in spec["subs"].items():
+        blocked = [n for n in rule.get("requires", []) if verdicts[n]["verdict"] != "go"]
+        if blocked and verdicts[sub]["verdict"] != "no-go":
+            verdicts[sub]["verdict"] = "untested"
+            verdicts[sub]["reasons"].append(f"requires a go from {', '.join(blocked)}")
+
+    subs = spec["subs"]
+    deciding = [s for s in subs if subs[s]["required"] or spec["optionalFailuresDecide"]]
+    if any(verdicts[s]["verdict"] == "no-go" for s in deciding):
+        verdict = "no-go"
+    elif any(verdicts[s]["verdict"] != "go" for s in subs if subs[s]["required"]):
+        verdict = "untested"
+    else:
+        verdict = "go"
+    support = spec.get("causeSupport")
+    if support and verdict == "go":
+        enough = [g for g in verdicts[support["sub"]]["variants"].values() if g["trials"] >= support["minTrialsPerVariant"]]
+        if not (any(g["passes"] == g["trials"] for g in enough) and any(g["passes"] < g["trials"] for g in enough)):
+            verdict = "no-go"
+            verdicts[support["sub"]]["reasons"].append(
+                "the cause needs a passing and a failing variant with enough trials each")
+        elif verdicts[support["sub"]]["verdict"] != "go":  # what may hide a failure supports nothing
+            verdict = verdicts[support["sub"]]["verdict"]
+    for other, other_verdict in dependencies.items():
+        verdicts[DEPENDENCY_PREFIX + other] = {"verdict": other_verdict}
+        if other_verdict == "no-go":
+            verdict = "no-go"
+        elif other_verdict != "go" and verdict == "go":
+            verdict = "untested"
+    return {"metrics": metrics, "subVerdicts": verdicts, "verdict": verdict}
+
+
+# --- gate files ---------------------------------------------------------------------------------
+
+def evaluate(root, gate, gates, logs, settings, whys):
+    """The gate file without what a person writes. Counted are all logs with the chosen settings and the
+    newest build that was measured with them, which takes a trial that acted; every other log is listed
+    with its own result.
+    whys: {log path: why it is not counted}."""
+    spec, wanted = gates[gate], json.dumps(settings, sort_keys=True)
+    chosen = [log for log in logs if log.began and log.settings == wanted]
+    if not chosen:
+        raise GateError("no log has the settings that this gate file chose")
+    if unfit(spec, settings):
+        raise GateError("; ".join(unfit(spec, settings)))
+    newest = ([log for log in chosen if log.acted] or chosen)[-1]
+    counted = [log for log in chosen if log.key == newest.key]
+    os_build, build, _ = newest.key
+    refused = [log for log in logs if log.refused]
+    for log in refused:
+        log.suspect = log.ending if blocks(log, logs, counted) else ""
+    result = {"gate": gate, "osBuild": os_build, "build": build, "settings": settings,
+              "trials": sum(log.valid for log in counted), "passes": sum(log.passes for log in counted),
+              **decide(spec, counted + refused, dependency_verdicts(root, spec, gates, os_build)), "logs": {}}
+    for log in logs:
+        result["logs"][log.path] = {
+            "sha256": log.digest, "counted": log in counted, "why": "" if log in counted else whys.get(log.path, ""),
+            "osBuild": log.meta["osBuild"], "build": log.build if log.refused else log.meta["build"], "settings": log.meta["settings"],
+            "acted": log.acted, "trials": log.valid, "passes": log.passes, "ending": log.ending, "unfinished": log.unfinished,
+            "failed": None if log.refused else any(failed for _, _, failed in judge_all(spec, [log]).values()), "notes": log.notes}
+    return result
+
+
+def to_do(spec, gate):
+    """What a person still has to write into a computed gate file. A run that a cause from outside ended
+    before any trial acted needs no explanation; an empty log does, because it cannot show that."""
+    harmless = [f"aborted: {cause}" for cause in OUTSIDE_CAUSES]
+    found = [f"why: {path} is " + ("empty" if entry["acted"] is None else "not counted") + "; say why with --why"
+             for path, entry in gate["logs"].items()
+             if not entry["counted"] and not (entry["acted"] is False and entry["ending"] in harmless)
+             and not is_text(entry["why"])]
+    if not is_text(gate["cause"]) and (gate["verdict"] != "go" or spec.get("causeRequired") == "always"):
+        found.append(f"cause: empty, but this {gate['verdict']} verdict needs one")
+    return found
+
+
+def differences(recorded, computed, path=""):
+    if isinstance(computed, dict) and isinstance(recorded, dict):
+        found = []
+        for key in sorted(set(recorded) | set(computed)):
+            where = f"{path}.{key}" if path else key
+            if key not in recorded:
+                found.append(f"{where}: missing from the gate file (logs give {json.dumps(computed[key])})")
+            elif key not in computed:
+                found.append(f"{where}: in the gate file but not computed from the logs")
+            else:
+                found += differences(recorded[key], computed[key], where)
+        return found
+    if recorded == computed and type(recorded) is type(computed):
+        return []
+    return [f"{path}: gate file says {json.dumps(recorded)}, logs give {json.dumps(computed)}"]
+
+
+def dependency_verdicts(root, spec, gates, os_build):
+    verdicts = {}
+    for other in spec.get("requiresGates", []):
+        path = os.path.join(root, "Gates", other + ".json")
+        if not os.path.lexists(path):
+            verdicts[other] = "missing"
+            continue
+        try:
+            problems = check(root, path, gates)
+        except GateError as error:
+            problems = [str(error)]
+        if problems:
+            verdicts[other] = "fails its own check"
+            continue
+        recorded = load_json(path, "gate file")
+        verdicts[other] = recorded["verdict"]
+        if recorded["verdict"] == "go" and recorded["osBuild"] != os_build:
+            verdicts[other] = "go on another OS build"
+    return verdicts
+
+
+def gate_name(root, path, gates):
+    name = os.path.splitext(os.path.basename(path))[0]
+    if os.path.realpath(os.path.dirname(os.path.abspath(path))) != os.path.realpath(os.path.join(root, "Gates")):
+        raise GateError("a gate file must lie in Gates/")
+    if name not in gates:
+        raise GateError(f"gate {name!r} has no thresholds in Gates/thresholds.json")
+    return name
+
+
+def load_gate(path, name):
+    gate = load_json(path, "gate file")
+    if not isinstance(gate, dict):
+        raise GateError("a gate file must be a JSON object")
+    if set(gate) != set(GATE_KEYS):
+        raise GateError(f"keys must be exactly {GATE_KEYS}; extra {sorted(set(gate) - set(GATE_KEYS))}, "
+                        f"missing {sorted(set(GATE_KEYS) - set(gate))}")
+    if gate["gate"] != name:
+        raise GateError(f"gate {gate['gate']!r} does not match the file name")
+    if not all(isinstance(gate[key], str) for key in WRITTEN_KEYS):
+        raise GateError("cause and notes must be strings")
+    if not isinstance(gate["logs"], dict) or not all(
+            isinstance(entry, dict) and isinstance(entry.get("sha256"), str) and isinstance(entry.get("why"), str)
+            for entry in gate["logs"].values()):
+        raise GateError("'logs' must hold one object per log, with its sha256 and why")
+    return gate
+
+
+def whys_in(gate):
+    return {path: entry["why"] for path, entry in gate["logs"].items()}
+
+
+def check(root, path, gates):
+    name = gate_name(root, path, gates)
+    gate = load_gate(path, name)
+    computed = evaluate(root, name, gates, load_logs(root, name, gates, whys_in(gate)), gate["settings"], whys_in(gate))
+    problems = [problem for key in computed for problem in differences(gate[key], computed[key], key)]
+    return problems + to_do(gates[name], {**computed, "cause": gate["cause"]})
+
+
+def update(root, path, chosen, explanations, gates):
+    name = gate_name(root, path, gates)
+    spec, old = gates[name], load_gate(path, name) if os.path.lexists(path) else None
+    whys = whys_in(old) if old else {}
+    logs = load_logs(root, name, gates, {**whys, **{"Gates/logs/" + os.path.basename(log): text for log, text in explanations}})
+    by_path = {log.path: log for log in logs}
+    for listed, entry in old["logs"].items() if old else ():
+        if listed not in by_path:
+            raise GateError(f"{listed} is listed in the gate file but is gone. A measured batch is never deleted")
+        if by_path[listed].digest != entry["sha256"]:
+            raise GateError(f"{listed} has changed since it was listed. A log is never replaced; restore it")
+
+    def named(log):
+        found = by_path.get("Gates/logs/" + os.path.basename(log))
+        if found is None:
+            raise GateError(f"{os.path.basename(log)} is not a log of {name}")
+        return found
+
+    if chosen:
+        settings = named(chosen).meta["settings"]
+    elif old:
+        settings = old["settings"]
+    else:
+        began = [log for log in logs if log.began]
+        settings = [log for log in began if not unfit(spec, log.meta["settings"])] or began
+        settings = settings[-1].meta["settings"]
+    for log, text in explanations:
+        whys.update({other.path: text for other in logs if other.key == named(log).key})
+    gate = evaluate(root, name, gates, logs, settings, whys)
+    gate["cause"] = old["cause"] if old and old["verdict"] == gate["verdict"] else ""
+    gate["notes"] = old["notes"] if old else ""
+    with open(path + ".new", "w", encoding="utf-8") as f:
+        json.dump({key: gate[key] for key in GATE_KEYS}, f, indent=2)
+        f.write("\n")
+    os.replace(path + ".new", path)
+    print(f"check-gates: wrote {shown(path)}: {gate['verdict']} ({gate['passes']}/{gate['trials']})")
+    for problem in to_do(spec, gate):
+        print(f"check-gates: {shown(path)}: to do: {problem}")
+
+
+def main(argv):
+    parser = argparse.ArgumentParser(prog="check-gates", description=__doc__.split("\n")[0])
+    parser.add_argument("gate_files", nargs="*")
+    parser.add_argument("--root", default=REPO)
+    parser.add_argument("--update")
+    parser.add_argument("--chosen", metavar="LOG")
+    parser.add_argument("--why", action="append", default=[], nargs=2, metavar=("LOG", "TEXT"))
+    parser.add_argument("--self-test", action="store_true")
+    parser.add_argument("--checker", default=os.path.abspath(__file__))
+    args = parser.parse_args(argv)
+    if args.self_test:
+        cases = os.path.join(REPO, "scripts", "check-gates-cases.py")
+        os.execv(sys.executable, [sys.executable, "-I", "-B", cases, os.path.abspath(args.checker)])
+    if (args.chosen or args.why) and not args.update:
+        parser.error("--chosen and --why belong to --update")
+
+    def attempt(action):
+        """Problems found by action; anything unexpected is a refusal, not a crash with a path in it."""
+        try:
+            return action() or []
+        except GateError as error:
+            return [str(error)]
+        except OSError as error:
+            return [f"cannot read or write a file ({error.strerror})"]
+        except (ArithmeticError, AttributeError, LookupError, TypeError, ValueError) as error:
+            return [f"malformed data ({type(error).__name__})"]
+
+    gates = {}
+    problems = attempt(lambda: gates.update(load_thresholds()))
+    if not problems and args.update:
+        problems = attempt(lambda: update(args.root, args.update, args.chosen, args.why, gates))
+    if problems or args.update:
+        for problem in problems:
+            print(f"check-gates: {problem}", file=sys.stderr)
+        return 1 if problems else 0
+
+    files = args.gate_files or sorted(
+        p for p in glob.glob(os.path.join(args.root, "Gates", "*.json")) if os.path.basename(p) != "thresholds.json")
+    failed = 0
+    if not args.gate_files:
+        recorded = {os.path.splitext(os.path.basename(p))[0] for p in files}
+
+        def orphans():
+            return [f"there are logs of {gate}, but no gate file" for gate in sorted(inventory(args.root, gates))
+                    if gate not in recorded]
+
+        problems = attempt(orphans)
+        failed += bool(problems)
+        for problem in problems:
+            print(f"check-gates: FAIL {problem}", file=sys.stderr)
+        print(f"check-gates: no gate file for: {', '.join(sorted(set(gates) - recorded)) or 'none'}")
+    for path in files:
+        problems = attempt(lambda: check(args.root, path, gates))
+        if problems:
+            failed += 1
+            print(f"check-gates: FAIL {shown(path)}", file=sys.stderr)
+            for problem in problems:
+                print(f"  {problem}", file=sys.stderr)
+        else:
+            print(f"check-gates: ok {shown(path)}: {load_json(path, 'gate file')['verdict']}")
+    if failed:
+        return 1
+    if not files:
+        print("check-gates: NOTHING CHECKED: there is no gate file", file=sys.stderr)
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

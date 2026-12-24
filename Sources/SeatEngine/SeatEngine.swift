@@ -158,6 +158,20 @@ public actor SeatEngine: CursorStream {
         hub.emit(.resumed)
     }
 
+    /// Acts only in `window`: if the seat holds another one by now, the action is refused as
+    /// `leaseLost` and nothing is posted. For a caller that awaited something since it read the lease.
+    public func perform(
+        _ intent: Intent, seat id: SeatID, in window: WindowRef?, declaredRisk: RiskLevel = .safe
+    ) async -> ActionReceipt {
+        guard latched || seats[id]?.lease == window else {
+            let refused = receipt(id, intent, .refused(.leaseLost))
+            hub.emit(.finished(refused))
+            return refused
+        }
+        // The same actor, so nothing runs between the check and the start of the action.
+        return await perform(intent, seat: id, declaredRisk: declaredRisk)
+    }
+
     public func perform(_ intent: Intent, seat id: SeatID, declaredRisk: RiskLevel = .safe) async -> ActionReceipt {
         let result: ActionReceipt
         if latched {

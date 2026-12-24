@@ -1,0 +1,155 @@
+import SeatCore
+import SeatEngine
+import Testing
+@testable import OverlayUI
+
+@MainActor
+struct StopTests {
+    private let harness = OverlayHarness()
+    private var overlay: SeatOverlay { harness.overlay }
+
+    @Test func aSecondStopFromHereDoesNotUndoALaterResume() async throws {
+        try await within { await overlay.stopAll().value }
+        harness.showEngine()
+        let second = overlay.stopAll()
+        let resume = try #require(overlay.askToResume())
+        try await harness.prompt.surface.shown.wait()
+        try await within { await second.value }
+        harness.showEngine()
+        #expect(harness.control.truth.stopEpoch == 2)
+        #expect(harness.prompt.surface.isVisible)
+        harness.prompt.settle()
+        harness.prompt.click(.approve)
+        try await within { await resume.value }
+        #expect(harness.control.calls == ["stop", "stop", "resume"])
+    }
+
+    @Test func aForeignStopTheOverlayHasNotSeenStillWins() async throws {
+        try await within { await overlay.stopAll().value }
+        harness.showEngine()
+        let resume = try #require(overlay.askToResume())
+        try await harness.prompt.surface.shown.wait()
+        _ = harness.control.change(.stopped(epoch: 2))
+        harness.prompt.settle()
+        harness.prompt.click(.approve)
+        try await within { await resume.value }
+        #expect(harness.control.calls == ["stop"])
+
+        let later = try #require(overlay.askToResume())
+        try await harness.prompt.surface.shown.wait(for: 2)
+        harness.showEngine()
+        #expect(!harness.prompt.surface.isVisible)
+        try await within { await later.value }
+    }
+
+    @Test func stopFromTheMenuStopsAndClosesPrompts() async throws {
+        let task = try await harness.prompt.ask()
+        harness.press(1)
+        #expect(!harness.prompt.surface.isVisible)
+        #expect(try await within { await task.value } == .unanswered)
+        try await harness.control.stopped.wait()
+        #expect(harness.control.calls == ["stop"])
+    }
+
+    @Test func aStopFromElsewhereClosesPromptsToo() async throws {
+        let task = try await harness.prompt.ask()
+        harness.apply(.stopped(epoch: 1))
+        #expect(try await within { await task.value } == .unanswered)
+    }
+
+    @Test func resumeNeedsAStoppedEngineAndAHardwareClick() async throws {
+        #expect(overlay.askToResume() == nil)
+        harness.apply(.stopped(epoch: 1))
+        harness.press(2)
+        try await harness.prompt.surface.shown.wait()
+        #expect(harness.prompt.surface.history.last?.subject == .resume)
+        harness.prompt.settle()
+        harness.prompt.click(.approve, input: harness.prompt.hardware.postedClick())
+        #expect(harness.prompt.surface.isVisible)
+        #expect(harness.control.resumed.count == 0)
+        harness.prompt.click(.approve)
+        try await harness.control.resumed.wait()
+        #expect(harness.control.calls == ["resume"])
+    }
+
+    @Test func aStopWhileTheResumePromptIsOpenWins() async throws {
+        harness.apply(.stopped(epoch: 1))
+        let resume = try #require(overlay.askToResume())
+        try await harness.prompt.surface.shown.wait()
+        harness.registrar.press()
+        overlay.follow()
+        harness.press(1)
+        let stop = overlay.stopAll()
+        try await within { await stop.value }
+        try await within { await resume.value }
+        #expect(harness.control.resumed.count == 0)
+    }
+
+    @Test func aStopFromElsewhereRightAfterTheApprovingClickWins() async throws {
+        harness.apply(.stopped(epoch: 1))
+        let resume = try #require(overlay.askToResume())
+        try await harness.prompt.surface.shown.wait()
+        harness.prompt.settle()
+        harness.prompt.click(.approve)
+        harness.apply(.stopped(epoch: 2))
+        try await within { await resume.value }
+        #expect(harness.control.resumed.count == 0)
+    }
+
+    @Test func theShortcutStopsAndNeverResumes() async throws {
+        overlay.follow()
+        #expect(overlay.menuItems[1].title.hasSuffix(KeyCombination.stopCandidates[0].symbols))
+        harness.registrar.press()
+        try await harness.control.stopped.wait()
+        harness.apply(.stopped(epoch: 1))
+        harness.registrar.press()
+        try await harness.control.stopped.wait(for: 2)
+        #expect(harness.control.calls == ["stop", "stop"])
+        #expect(harness.prompt.surface.history.isEmpty)
+        overlay.shutDown()
+        #expect(harness.registrar.registered == nil)
+    }
+}
+
+@MainActor
+struct RealEngineStopTests {
+    @Test func aForeignStopRightBeforeTheResumeIsNotLost() async throws {
+        let host = SeatHost(backends: [], humanFocus: NoFocus(), denyList: try .bundled(), clock: FakeClock())
+        let control = StopControl(
+            stopEpoch: { await host.snapshot().stopEpoch }, stopAll: { await host.stopAll() },
+            resumeAll: {
+                await host.stopAll()
+                await host.resume()
+            }
+        )
+        try await within { await control.stop().value }
+        try await within { await control.resume(decidedAfter: control.mark).value }
+        #expect(await host.snapshot().isStopped)
+    }
+
+    @Test func aResumeWithoutAForeignStopResumes() async throws {
+        let host = SeatHost(backends: [], humanFocus: NoFocus(), denyList: try .bundled(), clock: FakeClock())
+        let control = StopControl(
+            stopEpoch: { await host.snapshot().stopEpoch }, stopAll: { await host.stopAll() }, resumeAll: { await host.resume() }
+        )
+        try await within { await control.stop().value }
+        try await within { await control.stop().value }
+        try await within { await control.resume(decidedAfter: control.mark).value }
+        #expect(await !host.snapshot().isStopped)
+    }
+
+    @Test func aStopRightAfterTheApprovingClickWins() async throws {
+        let host = SeatHost(backends: [], humanFocus: NoFocus(), denyList: try .bundled(), clock: FakeClock())
+        let harness = OverlayHarness(engine: host)
+        await host.stopAll()
+        harness.apply(.stopped(epoch: 1))
+        let resume = try #require(harness.overlay.askToResume())
+        try await harness.prompt.surface.shown.wait()
+        harness.prompt.settle()
+        harness.prompt.click(.approve)
+        let stop = harness.overlay.stopAll()
+        try await within { await stop.value }
+        try await within { await resume.value }
+        #expect(await host.snapshot().isStopped)
+    }
+}

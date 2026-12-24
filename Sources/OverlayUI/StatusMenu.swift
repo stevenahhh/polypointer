@@ -17,6 +17,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     private let resume: @MainActor () -> Void
     private let openPermissions: @MainActor () -> Void
     private let openConnect: @MainActor () -> Void
+    private let takeBack: @MainActor (AnsweredApp) -> Void
     private let choose: @MainActor (ConnectingApp) -> Void
     /// Items the app adds at the end, for example "Quit".
     private let appItems: @MainActor () -> [NSMenuItem]
@@ -34,7 +35,8 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     init(
         text: Localizer, stop: @escaping @MainActor () -> Void = {}, resume: @escaping @MainActor () -> Void = {},
         openPermissions: @escaping @MainActor () -> Void = {}, openConnect: @escaping @MainActor () -> Void = {},
-        choose: @escaping @MainActor (ConnectingApp) -> Void = { _ in }, appItems: @escaping @MainActor () -> [NSMenuItem] = { [] },
+        choose: @escaping @MainActor (ConnectingApp) -> Void = { _ in }, takeBack: @escaping @MainActor (AnsweredApp) -> Void = { _ in },
+        appItems: @escaping @MainActor () -> [NSMenuItem] = { [] },
         refresh: @escaping @MainActor () -> Void = {}
     ) {
         self.text = text
@@ -42,6 +44,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         self.resume = resume
         self.openPermissions = openPermissions
         self.openConnect = openConnect
+        self.takeBack = takeBack
         self.choose = choose
         self.appItems = appItems
         self.refresh = refresh
@@ -80,7 +83,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         let old = shown
         shown = model
         if old?.warnings != model.warnings || old?.seats != model.seats || old?.notice != model.notice || old?.held != model.held
-            || old?.hasMoreHeld != model.hasMoreHeld {
+            || old?.hasMoreHeld != model.hasMoreHeld || old?.answered != model.answered {
             rebuildVariablePart(model)
         }
         drawIcon()
@@ -105,6 +108,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         configure(connect, title: text(.menuConnect), action: #selector(connectPressed))
         if model.seats.isEmpty { connect.subtitle = text(.menuConnectDetail) }
         menu.addItem(connect)
+        if !model.answered.isEmpty { menu.addItem(answeredItem(model.answered)) }
         let permissions = NSMenuItem()
         configure(permissions, title: text(.menuPermissions), action: #selector(permissionsPressed))
         menu.addItem(permissions)
@@ -122,8 +126,8 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         for row in rows {
             let now = model.held.first { $0.app == row.app }
             let item = NSMenuItem()
-            configure(item, title: row.title, action: #selector(heldPressed))
-            item.subtitle = row.detail
+            configure(item, title: row.lines.title, action: #selector(heldPressed))
+            item.subtitle = row.lines.detail
             item.representedObject = row.app
             item.state = now?.isChosen == true ? .on : .off
             item.isEnabled = now?.isChosen == false
@@ -198,10 +202,32 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         return item
     }
 
+    /// Below each app stands what the person can take back. A checkmark means that it may connect.
+    private func answeredItem(_ rows: [MenuModel.AnsweredRow]) -> NSMenuItem {
+        let item = NSMenuItem(title: text(.menuAnswered), action: nil, keyEquivalent: ""), list = NSMenu()
+        list.autoenablesItems = false
+        for row in rows {
+            if !list.items.isEmpty { list.addItem(.separator()) }
+            let app = NSMenuItem(title: row.lines.title, action: nil, keyEquivalent: ""), action = NSMenuItem()
+            app.subtitle = row.lines.detail
+            app.state = row.answered.isAllowed ? .on : .off
+            configure(action, title: text(row.answered.isAllowed ? .menuStopAllowing : .menuAskAgain), action: #selector(takeBackPressed))
+            action.indentationLevel = 1
+            action.representedObject = row.answered
+            for line in [app, action] { list.addItem(line) }
+        }
+        item.submenu = list
+        return item
+    }
+
     @objc private func stopPressed() { stop() }
     @objc private func resumePressed() { resume() }
     @objc private func heldPressed(_ item: NSMenuItem) {
         if let app = item.representedObject as? ConnectingApp { choose(app) }
+    }
+
+    @objc private func takeBackPressed(_ item: NSMenuItem) {
+        if let answered = item.representedObject as? AnsweredApp { takeBack(answered) }
     }
 
     @objc private func permissionsPressed() { openPermissions() }

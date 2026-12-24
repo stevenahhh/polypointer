@@ -21,6 +21,9 @@
 "menu.stopAll" = "Stop All Agents";
 "menu.resume" = "Resume Agents…";
 "menu.permissions" = "Permissions…";
+"menu.answered" = "Apps That Asked to Connect";
+"menu.answered.stop" = "Stop Allowing";
+"menu.answered.askAgain" = "Ask Again Next Time";
 "menu.connect" = "How to Connect an Agent…";
 "menu.connect.detail" = "Add Polypointer to your agent app.";
 "hotKey.alternate" = "%1$@ is already in use. The stop shortcut is %2$@.";

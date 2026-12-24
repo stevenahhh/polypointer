@@ -147,6 +147,27 @@ struct MenuTests {
         #expect(try await connect(tool) == .onHold)
     }
 
+    @Test func theMenuListsAnsweredAppsAndOffersOnlyToTakeAnAnswerBack() throws {
+        let allowed = AnsweredApp(app: Fixture.app(.apple(identifier: "com.apple.Terminal"), name: "Terminal", path: "/bin/zsh"), isAllowed: true)
+        let denied = AnsweredApp(app: Fixture.app(.unproven, name: "Tool\nApple", path: "/tmp/tool"), isAllowed: false)
+        var taken: [AnsweredApp] = []
+        let names = SeatNames(directory: harness.directory, text: Localizer(preferences: ["en"]))
+        let menu = StatusMenu(text: names.text, takeBack: { taken.append($0) })
+        func list(_ answered: [AnsweredApp]) -> [NSMenuItem]? {
+            menu.show(MenuModel(
+                board: SeatBoard(snapshot: harness.control.truth), waiting: [], heldBack: [], names: names, hotKey: .off, answered: answered
+            ))
+            return menu.menu.items.first { $0.title == "Apps That Asked to Connect" }?.submenu?.items
+        }
+        #expect(list([]) == nil)
+        let items = try #require(list([allowed, denied]))
+        #expect(items.map(\.title) == ["Apple", "Stop Allowing", "", "No known developer", "Ask Again Next Time"])
+        #expect(items.map(\.state) == [.on, .off, .off, .off, .off])
+        #expect(items[0].subtitle == "\u{2068}Terminal\u{2069}, \u{2068}/bin/zsh\u{2069}" && items[3].subtitle?.contains("Tool Apple") == true)
+        for item in items where item.action != nil { _ = item.target?.perform(item.action, with: item) }
+        #expect(taken == [allowed, denied])
+    }
+
     @Test func heldRowsStayInPlaceWhileTheMenuIsOpen() async throws {
         let apps = (0..<4).map { Fixture.app(.apple(identifier: "com.apple.tool\($0)"), name: "Tool \($0)") }
         for app in apps { try await deny(app) }

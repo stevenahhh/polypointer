@@ -84,6 +84,7 @@ final class Composition {
         // Not through the overlay, which needs the main thread. It takes this as a stop from elsewhere.
         watch = MainThreadWatch(wait: edges.waitForEnd) { _ = control.beginStop(for: .notResponding) }
 
+        let decisions = Decisions()
         let menu = AppMenu(
             features: features, canAct: !drivers.backends.isEmpty, browser: drivers.browser,
             text: edges.text, quit: quit
@@ -92,7 +93,7 @@ final class Composition {
             control, OverlayWindows(listings: listings), engineLimits, serverLimits.promptTimeout, AppPart(
                 problem: { menu.problem },
                 command: Bundle.main.bundleURL.appending(path: "Contents/Helpers/SeatRelay").path(percentEncoded: false),
-                pageClosed: edges.firstStart.end, items: { menu.items() }
+                pageClosed: edges.firstStart.end, takeBack: { decisions.takeBack($0) }, items: { menu.items() }
             )
         )
         menu.onChange = { [weak overlay] in overlay?.refresh() }
@@ -111,6 +112,7 @@ final class Composition {
                 clock: edges.clock, awakeClock: edges.awakeClock, limits: serverLimits
             )
         }
+        if let server { decisions.follow(server, on: overlay) }
         (self.edges, self.host, self.control, self.overlay) = (edges, host, control, overlay)
         (self.menu, self.keeper, self.session) = (menu, keeper, session)
         if features.isOn(.mouseSeize) { overlay.permissions.setSecondMouseEnabled(true) }

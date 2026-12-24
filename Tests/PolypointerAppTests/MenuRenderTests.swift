@@ -26,6 +26,7 @@ struct MenuRenderTests {
         var unanswered: Set<SeatID> = []
         var waiting: Set<SeatID> = []
         var held: [ConnectionPace.Held] = []
+        var answered: [AnsweredApp] = []
         var hotKey = StopHotKey.Status.registered(KeyCombination.stopCandidates[0], wanted: KeyCombination.stopCandidates[0])
         var connections = AppMenu.Connections.open
         var missing: [OverlayUI.Permission] = []
@@ -80,6 +81,9 @@ struct MenuRenderTests {
             State(caption: "Two connection requests on hold, one chosen", held: [
                 ConnectionPace.Held(app: app, isChosen: true), ConnectionPace.Held(app: tool, isChosen: false),
             ]),
+            State(caption: "Two apps asked to connect, one is allowed", snapshot: engine([idle]), answered: [
+                AnsweredApp(app: app, isAllowed: true), AnsweredApp(app: tool, isAllowed: false),
+            ]),
             State(caption: "A key may be stuck", snapshot: engine([idle], stuck: [editor: [.cdp]])),
             State(caption: "The stop shortcut was taken, another is used", hotKey: .registered(second, wanted: KeyCombination.stopCandidates[0])),
             State(caption: "No stop shortcut is free", hotKey: .unavailable),
@@ -106,7 +110,8 @@ struct MenuRenderTests {
         }
         let model = MenuModel(
             board: SeatBoard(snapshot: state.snapshot, traces: traces), waiting: state.waiting, heldBack: state.held, names: names, hotKey: state.hotKey,
-            isAsking: !state.waiting.isEmpty, unanswered: state.unanswered, missing: state.missing, problem: app.problem
+            isAsking: !state.waiting.isEmpty, unanswered: state.unanswered, missing: state.missing, problem: app.problem,
+            answered: state.answered
         )
         menu.show(model)
         let button = NSButton()

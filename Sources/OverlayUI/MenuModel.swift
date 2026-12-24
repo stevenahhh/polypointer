@@ -25,6 +25,11 @@ struct MenuModel: Equatable {
         var place: String?
     }
 
+    struct AnsweredRow: Equatable {
+        let answered: AnsweredApp
+        let lines: AppLines
+    }
+
     /// Something the person has to put right.
     struct Warning: Equatable {
         /// The menu leads to the permissions. A window the person closes without it.
@@ -36,11 +41,24 @@ struct MenuModel: Equatable {
 
     static let maxHeldRows = 4
 
-    /// A program whose requests are held back. Choosing it shows the next one.
-    struct HeldRow: Equatable {
-        let app: ConnectingApp
+    /// An app that asked to connect: who signed it, then what it says about itself.
+    struct AppLines: Equatable {
         let title: String
         let detail: String
+
+        @MainActor
+        init(_ app: ConnectingApp, names: SeatNames) {
+            let name = UntrustedText.fit(UntrustedText.clean(app.claimedName) ?? names.text(.appUnknown), width: 140)
+            let path = UntrustedText.cleanPath(app.path, width: 240, font: .menuFont(ofSize: 0))
+            title = UntrustedText.fit(names.signer(app.signer), width: 300)
+            detail = [name, path].compactMap(\.self).map(UntrustedText.isolated).joined(separator: ", ")
+        }
+    }
+
+    /// An app whose requests are held back. Choosing it shows the next one.
+    struct HeldRow: Equatable {
+        let app: ConnectingApp
+        let lines: AppLines
         /// Shown with a checkmark; it cannot be chosen again.
         let isChosen: Bool
     }
@@ -54,11 +72,13 @@ struct MenuModel: Equatable {
     let seats: [Row]
     let held: [HeldRow]
     let hasMoreHeld: Bool
+    let answered: [AnsweredRow]
 
     @MainActor
     init(
         board: SeatBoard, waiting: Set<SeatID>, heldBack: [ConnectionPace.Held], names: SeatNames, hotKey: StopHotKey.Status,
-        isAsking: Bool = false, unanswered: Set<SeatID> = [], missing: [Permission] = [], problem: AppProblem? = nil
+        isAsking: Bool = false, unanswered: Set<SeatID> = [], missing: [Permission] = [], problem: AppProblem? = nil,
+        answered: [AnsweredApp] = []
     ) {
         let text = names.text
         let stuck: [Warning] = (board.snapshot?.stuckInput ?? [:]).keys.sorted { ($0.pid, $0.windowID) < ($1.pid, $1.windowID) }.compactMap { window in
@@ -83,15 +103,8 @@ struct MenuModel: Equatable {
             }
             return Row(slot: slot, title: title, detail: text(.seatDetail, text(activity), text(reason)), place: place)
         }
-        held = heldBack.prefix(Self.maxHeldRows).map { item in
-            let name = UntrustedText.fit(UntrustedText.clean(item.app.claimedName) ?? text(.appUnknown), width: 140)
-            let path = UntrustedText.cleanPath(item.app.path, width: 240, font: .menuFont(ofSize: 0))
-            return HeldRow(
-                app: item.app, title: UntrustedText.fit(names.signer(item.app.signer), width: 300),
-                detail: ([name, path].compactMap(\.self)).map(UntrustedText.isolated).joined(separator: ", "),
-                isChosen: item.isChosen
-            )
-        }
+        held = heldBack.prefix(Self.maxHeldRows).map { HeldRow(app: $0.app, lines: AppLines($0.app, names: names), isChosen: $0.isChosen) }
+        self.answered = answered.map { AnsweredRow(answered: $0, lines: AppLines($0.app, names: names)) }
         hasMoreHeld = heldBack.count > Self.maxHeldRows
         // The first that holds. One further down can hold too, but would hide what the person has to know.
         status = if !stuck.isEmpty {

@@ -14,6 +14,8 @@ public struct OverlayActivity: Equatable, Sendable {
 public final class SeatOverlay {
     public let prompts: PromptCenter
     public let permissions: PermissionCenter
+    /// The apps that asked to connect, in the order of the person's answers.
+    public var answeredApps: [AnsweredApp] = [] { didSet { updateMenu() } }
 
     private let names: SeatNames
     private let deck: CursorDeck
@@ -84,7 +86,13 @@ public final class SeatOverlay {
             text: names.text, stop: { [weak self] in self?.stopAll() }, resume: { [weak self] in self?.askToResume() },
             openPermissions: { [weak self] in self?.openStartPage() },
             openConnect: { [weak self] in self?.openConnectWindow() },
-            choose: { [weak self] in self?.prompts.choose($0) }, appItems: app.items,
+            choose: { [weak self] in self?.prompts.choose($0) },
+            takeBack: { [weak self] in
+                // Its next question is shown in spite of the pause after a denial.
+                if !$0.isAllowed { self?.prompts.choose($0.app) }
+                app.takeBack($0)
+            },
+            appItems: app.items,
             refresh: { [weak self] in
                 self?.watch.refresh()
                 self?.renewStopShortcut()
@@ -250,7 +258,8 @@ public final class SeatOverlay {
     private func updateMenu() {
         menu.show(MenuModel(
             board: board, waiting: prompts.waitingSeats, heldBack: prompts.heldBack, names: names, hotKey: hotKey.status,
-            isAsking: prompts.openRequests > 0, unanswered: prompts.unansweredSeats, missing: permissions.missing, problem: app.problem()
+            isAsking: prompts.openRequests > 0, unanswered: prompts.unansweredSeats, missing: permissions.missing, problem: app.problem(),
+            answered: answeredApps
         ))
         startPage?.update()
     }

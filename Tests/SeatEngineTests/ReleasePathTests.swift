@@ -24,7 +24,7 @@ private let pointerDrag = Fixture.pointerDrag
     }
 
     @Test func leaseSwitchAwayFromUnreleasedInputQuarantinesTheWindow() async throws {
-        let backend = GestureBackend(releaseGate: Signal())
+        let gate = Signal(), backend = GestureBackend(releaseGate: gate)
         let h = try Harness([backend])
         let events = h.engine.cursorEvents()
         let seat = try await h.seat()
@@ -43,6 +43,9 @@ private let pointerDrag = Fixture.pointerDrag
         let stuck = try await within { await events.first { if case .inputStuck = $0.event { true } else { false } }?.event }
         #expect(stuck == .inputStuck(Fixture.agentWindow, unreleased: [.cdp]))
         try await h.windowClosed(Fixture.agentWindow)
+        await #expect(throws: LeaseError.inputNotReleased) { try await h.lease(Fixture.agentWindow, for: other) }
+        gate.fire()
+        #expect(try await h.vacated(events) == .vacated(seat, Fixture.agentWindow))
         try await h.lease(Fixture.agentWindow, for: other)
     }
 
@@ -124,19 +127,20 @@ private let pointerDrag = Fixture.pointerDrag
         #expect(hung.events == ["down"])
     }
 
-    @Test func lateReleaseDoesNotLiftTheQuarantineOfAWindowThatLeftTheSeat() async throws {
+    @Test func lateReleaseLiftsTheQuarantineOfAWindowThatLeftTheSeat() async throws {
         let gate = Signal()
         let hung = GestureBackend(.cdp, releaseGate: gate)
         let h = try Harness([hung])
+        let events = h.engine.cursorEvents()
         let seat = try await h.seat()
         try await hangRelease(of: hung, h, seat)
         try await h.lease(Fixture.otherAgentWindow, for: seat)
 
-        gate.fire()
-        #expect(try await h.close(seat) == .closed(unreleased: []))
         let other = try await h.open()
         await #expect(throws: LeaseError.inputNotReleased) { try await h.lease(Fixture.agentWindow, for: other) }
-        try await h.lease(Fixture.otherAgentWindow, for: other)
+        gate.fire()
+        #expect(try await h.vacated(events) == .vacated(seat, Fixture.agentWindow))
+        try await h.lease(Fixture.agentWindow, for: other)
     }
 
     @Test func releasesOfOneBackendForOneSeatNeverOverlap() async throws {

@@ -76,13 +76,13 @@ import Testing
         backend.resume.fire()
     }
 
-    /// An app can keep a window that was closed, and then another agent can lease it again.
+    /// The second one is another window with the same number.
     @Test func aWindowThatLeavesTwiceIsLeavingUntilBothReleasesReturn() async throws {
         let backend = SeatwiseBackend(), h = try Harness([backend]), window = Fixture.agentWindow
-        let first = try await h.seat(), second = try await h.open()
+        let first = try await h.seat(identity: 1), second = try await h.open()
         defer { for seat in [first, second] { backend[seat].goOn.fire() } }
         for seat in [first, second] {
-            if seat == second { try await h.lease(window, for: seat) }
+            if seat == second { try await h.lease(window, identity: 2, for: seat) }
             let closing = Task { try await h.close(seat) }
             try await wait(backend[seat].entered)
             h.clock.advance(by: Fixture.limits.releaseTimeout)
@@ -93,10 +93,60 @@ import Testing
         let events = h.engine.cursorEvents()
         for seat in [first, second] {
             backend[seat].goOn.fire()
-            let told = try await within { await events.first { if case .vacated = $0.event { true } else { false } }?.event }
-            #expect(told == .vacated(seat, window))
+            #expect(try await h.vacated(events) == .vacated(seat, window))
             #expect(try await within { await h.host.snapshot().leaving } == (seat == first ? [window] : []))
         }
+    }
+
+    /// The window closes under an action, before anybody knows that its release hangs. The app keeps the window.
+    @Test(arguments: [true, false]) func aClosedWindowIsShownAndRefusedUntilItsReleaseReturns(toSameAgent: Bool) async throws {
+        let gate = Signal(), backend = GestureBackend(releaseGate: gate), h = try Harness([backend]), window = Fixture.agentWindow
+        defer {
+            gate.fire()
+            backend.resume.fire()
+        }
+        let events = h.engine.cursorEvents(), seat = try await h.seat(identity: 1)
+        let action = h.start(Fixture.click, seat)
+        try await wait(backend.started)
+        try await h.windowClosed(window)
+        try await wait(backend.releaseEntered)
+        h.clock.advance(by: Fixture.limits.releaseTimeout)
+        _ = try await value(action)
+        #expect(try await within { await h.host.snapshot().stuckInput } == [window: [backend.kind]])
+        let told = try await within { await events.first { if case .inputStuck = $0.event { true } else { false } }?.event }
+        #expect(told == .inputStuck(window, unreleased: [backend.kind]))
+
+        let next = toSameAgent ? seat : try await h.open()
+        for identity in [1, nil] as [UInt64?] {
+            await #expect(throws: LeaseError.inputNotReleased) { try await h.lease(window, identity: identity, for: next) }
+        }
+        gate.fire()
+        #expect(try await h.vacated(events) == .vacated(seat, window))
+        #expect(try await within { await h.host.snapshot().stuckInput } == [:])
+        try await h.lease(window, identity: 1, for: next)
+    }
+
+    /// Time stands still, except for the limit that a seat gives its own release.
+    @Test func nothingWaitsForAWindowWhoseReleaseHangs() async throws {
+        let backend = SeatwiseBackend(), h = try Harness([backend]), window = Fixture.agentWindow
+        let seat = try await h.seat(), other = try await h.seat(leasing: Fixture.otherAgentWindow)
+        defer { backend[seat].goOn.fire() }
+        let ending = Task { await h.host.endLeaseIfDenied(Fixture.candidate(window, nil)) }
+        try await wait(backend[seat].entered)
+        h.clock.advance(by: Fixture.limits.releaseTimeout)
+        #expect(try await within { await ending.value })
+        try await h.windowClosed(window)
+        #expect(try await within { await h.host.snapshot().stuckInput } == [window: [backend.kind]])
+
+        try await h.stop()
+        try await h.resume()
+        backend[other].goOn.fire()
+        #expect(try await h.close(other) == .closed(unreleased: []))
+        let closing = Task { try await h.close(seat) }
+        try await within { await h.clock.waitForSleepers(1) }
+        h.clock.advance(by: Fixture.limits.releaseTimeout)
+        #expect(try await within { try await closing.value } == .closed(unreleased: [backend.kind]))
+        #expect(try await within { await h.host.snapshot().leaving } == [window])
     }
 }
 

@@ -155,7 +155,7 @@ extension ToolProblem {
         case .inputNotReleased:
             self.init(
                 code: "input_not_released",
-                message: "A key or button may still be held in this window from an earlier action. It can be leased again after it closes."
+                message: "Input of an earlier action has not ended in this window, so no agent can use it now. Other windows can be used. Trying this one again later can help, but it is not certain to."
             )
         }
     }

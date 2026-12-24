@@ -7,8 +7,12 @@ public struct LeaseCandidate: Hashable, Sendable {
     /// Windows that are tabs of the same window. Only one of them is ever selected, so two agents with
     /// two of them could act only in turns that the person's hand decides.
     public let otherTabs: Set<WindowRef>
+    /// Tells this window from an earlier one with the same number, which is gone. Nil when that is not known; it
+    /// then counts as the same window.
+    public let identity: UInt64?
 
-    public init(window: WindowRef, bundleIdentifier: String?, otherTabs: Set<WindowRef> = []) {
+    public init(window: WindowRef, bundleIdentifier: String?, otherTabs: Set<WindowRef> = [], identity: UInt64? = nil) {
+        self.identity = identity
         self.window = window
         self.bundleIdentifier = bundleIdentifier
         self.otherTabs = otherTabs
@@ -25,7 +29,8 @@ public enum LeaseError: Error, Hashable, Sendable {
     case otherTabHeld
     /// The window has no bundle identifier, so it cannot be checked against the deny list.
     case unidentifiedApp
-    /// Input in this window could not be confirmed released; it stays out of leasing until it closes.
+    /// A release of an earlier action in this window has not returned. It ends when that returns or the window is
+    /// gone, as when its process ends. A closed window is not gone while its app keeps it.
     case inputNotReleased
 }
 

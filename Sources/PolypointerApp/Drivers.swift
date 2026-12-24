@@ -63,6 +63,8 @@ struct TargetFacts: Sendable {
     var isDefaultButton: Bool?
     var submitsForm: Bool?
     var form = Form.unknown
+    /// The other controls that the same press sets off, all of them.
+    var alsoActs: [TargetFacts] = []
 }
 
 extension TargetFacts {
@@ -95,7 +97,7 @@ extension RiskTarget {
             inItem: facts.inItem.map { $0 ? .yes : .no } ?? .unknown,
             inDialogOrBar: facts.inDialogOrBar.map { $0 ? .yes : .no } ?? .unknown,
             isSecure: facts.isSecure ?? true, isDefaultButton: facts.isDefaultButton ?? true, submitsForm: facts.submitsForm ?? true,
-            form: form
+            form: form, alsoActs: facts.alsoActs.map { RiskTarget($0) }
         )
     }
 }

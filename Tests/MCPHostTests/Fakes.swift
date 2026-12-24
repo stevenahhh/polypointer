@@ -264,6 +264,17 @@ final class FakeObserver: WindowObserving {
     }
 }
 
+/// The first two windows are tabs of one window, and the first one is selected.
+final class FakeTabs: TabSource {
+    private let selected = Mutex(FakeCatalog.first)
+
+    func select(_ window: WindowRef) { selected.withLock { $0 = window } }
+    func isUnselectedTab(_ window: WindowRef) async -> Bool { window != selected.withLock { $0 } }
+    func otherTabs(of window: WindowRef) async -> Set<WindowRef> {
+        Set([FakeCatalog.first, FakeCatalog.second]).subtracting([window])
+    }
+}
+
 /// Answers from a list, one per call; the last one repeats.
 final class FakePeers: PeerVerifying {
     static let app = LaunchingApp(
@@ -328,12 +339,12 @@ struct Host: Sendable {
     init(
         backend: FakeBackend = FakeBackend(), observer: FakeObserver = FakeObserver(), risk: RiskLevel = .safe,
         peers: any PeerVerifying = FakePeers(.success(FakePeers.app)), prompt: FakePrompt = FakePrompt(),
-        limits: SeatServerLimits = SeatServerLimits()
+        limits: SeatServerLimits = SeatServerLimits(), tabs: (any TabSource)? = nil
     ) async throws {
         scratch = try Scratch()
         app = SeatHost(
             backends: [backend], humanFocus: focus, denyList: try LeaseDenyList.bundled(), clock: clock,
-            classifier: FixedRisk(level: risk)
+            classifier: FixedRisk(level: risk), tabs: tabs
         )
         server = SeatServer(
             engine: app.engine, denyList: try LeaseDenyList.bundled(), windows: catalog, observer: observer, peers: peers,

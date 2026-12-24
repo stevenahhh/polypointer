@@ -94,6 +94,9 @@ import Testing
         ))
         #expect(partly.form == RiskTarget.Form(posts: false, asksPassword: true, asksPayment: true, defaultButtonLabel: "Go"))
         #expect(RiskTarget(TargetFacts(identity: "x", role: "button", form: .none)).form == nil)
+        let card = RiskTarget(TargetFacts(identity: "x", role: "button", alsoActs: [TargetFacts(identity: "y", role: "link")]))
+        #expect(card.alsoActs == [RiskTarget(TargetFacts(identity: "y", role: "link"))])
+        #expect(target.alsoActs.isEmpty)
     }
 
     /// As the instructions for agents say: here observing again and repeating the action helps.

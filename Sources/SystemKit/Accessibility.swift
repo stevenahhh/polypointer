@@ -41,6 +41,8 @@ protocol AccessibilitySystem: Sendable {
     func focusedWindow(pid: Int32) throws -> AXWindow?
     /// Whether the window is minimized or its app hidden, as far as the app says.
     func isPutAway(_ window: AXWindow, pid: Int32) -> Bool
+    /// Every tab bar right inside the window.
+    func tabBars(of window: AXWindow) throws -> [[AXTab]]
     func observeFocus(pid: Int32, _ onChange: @escaping @Sendable () -> Void) throws -> any AXObservation
     /// Reports that a window of the app appeared, moved, or changed its size or title.
     func observeLayout(pid: Int32, _ onChange: @escaping @Sendable () -> Void) throws -> any AXObservation
@@ -78,6 +80,27 @@ final class LiveAccessibility: AccessibilitySystem {
             (try? copy(name, of: element)) as? Bool == true
         }
     }
+
+    func tabBars(of window: AXWindow) throws -> [[AXTab]] {
+        try elements(kAXChildrenAttribute, of: window.element.raw).filter { role(of: $0) == kAXTabGroupRole }.map { bar in
+            let tabs = try (try? elements(kAXTabsAttribute, of: bar)) ?? elements(kAXChildrenAttribute, of: bar)
+            return tabs.filter { role(of: $0) == kAXRadioButtonRole }.map { tab in
+                AXTab(
+                    title: (try? copy(kAXTitleAttribute, of: tab)) as? String,
+                    isSelected: ((try? copy(kAXValueAttribute, of: tab)) as? NSNumber)?.boolValue == true)
+            }
+        }
+    }
+
+    private func elements(_ attribute: String, of element: AXUIElement) throws -> [AXUIElement] {
+        guard let found = try copy(attribute, of: element) as? [AXUIElement] else {
+            throw AXFailure(code: AXError.illegalArgument.rawValue)
+        }
+        for element in found { AXUIElementSetMessagingTimeout(element, Self.messagingTimeout) }
+        return found
+    }
+
+    private func role(of element: AXUIElement) -> String? { (try? copy(kAXRoleAttribute, of: element)) as? String }
 
     func observeFocus(pid: Int32, _ onChange: @escaping @Sendable () -> Void) throws -> any AXObservation {
         try LiveObservation(

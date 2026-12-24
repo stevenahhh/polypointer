@@ -12,6 +12,9 @@ public enum WindowWatch: Hashable, Sendable {
     case closed
     /// The window cannot be told apart from another one of its process.
     case ambiguous
+    /// The window is open, but a tab that is not selected, so accessibility does not show it. Watch it
+    /// again once it is on screen.
+    case unselectedTab
     /// Accessibility did not answer, does not show the window, or the window kept changing. The
     /// close is reported only by a later `windows()` call or when the process exits.
     case unavailable
@@ -78,8 +81,8 @@ public final class WindowCatalog: Sendable {
     private let lost: AsyncStream<WindowRef>.Continuation
     private let server: any WindowServer
     let accessibility: any AccessibilitySystem
-    private let lanes: ProcessLanes
-    private let clock: any EngineClock
+    let lanes: ProcessLanes
+    let clock: any EngineClock
     private let state = Mutex(State())
 
     init(server: any WindowServer, accessibility: any AccessibilitySystem, lanes: ProcessLanes, clock: any EngineClock) {
@@ -118,7 +121,13 @@ public final class WindowCatalog: Sendable {
     /// run it inside a turn on the lane of that process. Throws when the app or the window server
     /// gives no answer. A match counts only if the app says the same before and after the listing,
     /// and a window that is not on screen matches only one that is minimized or whose app is hidden.
-    /// For a watched window the answer is `changed` while it is rechecked whether it closed.
+    /// For a watched window the answer is `changed` while it is rechecked whether it closed. It is
+    /// `changed` too when the window is on screen and no window of the app fits, as while it opens; for a
+    /// window that its app never names this does not end.
+    /// `notFound` does not say that the window closed: an unselected tab, of which `isUnselectedTab`
+    /// knows, and a window on another Space give it too. Tabs with one title and frame are
+    /// ambiguous: which of them is on screen does not tell, because app and window server can disagree
+    /// about that right after a switch.
     ///
     /// What stays open: app and window server disagree about frames for as long as the match takes,
     /// because one of them reports a move late. Then the element can belong to another window that
@@ -164,10 +173,13 @@ public final class WindowCatalog: Sendable {
             found = await subscribe(to: window, incarnation: incarnation, until: deadline)
         }
         try windows()
+        let isWatched = if case .one = found { true } else { false }
+        let isTab = isWatched ? false : await isUnselectedTab(window)
         return state.withLock { state in
             guard state.entries[window]?.incarnation == incarnation else { return .closed }
             switch found {
             case .one: return .watching
+            case _ where isTab: return .unselectedTab
             case .ambiguous: return .ambiguous
             case .notFound, .changed: return .unavailable
             }
@@ -235,7 +247,8 @@ public final class WindowCatalog: Sendable {
 
     /// The close is believed at once only if no other followed element is left and the window is not on
     /// screen, or there is no listing. Otherwise the element may have belonged to another window, or
-    /// the window server is late.
+    /// the window server is late. A window that may be an unselected tab is looked at first, because
+    /// it is not on screen either.
     private func elementDestroyed(_ element: AXElement, followedAs window: WindowRef, incarnation: UInt64) {
         let isListed = (try? windows()) != nil
         // Removed and marked in one step, or a match in between would trust a successor.
@@ -244,7 +257,8 @@ public final class WindowCatalog: Sendable {
                   let index = entry.followed.firstIndex(where: { $0.element == element })
             else { return false }
             entry.followed.remove(at: index)
-            if entry.followed.isEmpty, !isListed || !entry.info.isOnScreen {
+            if entry.followed.isEmpty, !isListed || !entry.info.isOnScreen,
+               !(isListed && Self.mayBeTab(entry.info, among: state.entries.values.lazy.map(\.info))) {
                 close(window, in: &state)
                 return false
             }
@@ -261,18 +275,19 @@ public final class WindowCatalog: Sendable {
             repeat {
                 for delay in Self.watchRetryDelays {
                     guard (try? await clock.sleep(until: clock.now + delay)) != nil, let self,
-                          isStillOpen(window, incarnation: incarnation)
+                          await isStillOpen(window, incarnation: incarnation)
                     else { return }
                 }
             } while await self?.watchAgain(window, incarnation: incarnation) == false
         }
     }
 
-    private func isStillOpen(_ window: WindowRef, incarnation: UInt64) -> Bool {
+    private func isStillOpen(_ window: WindowRef, incarnation: UInt64) async -> Bool {
+        let isTab = await isUnselectedTab(window)
         let isListed = (try? windows()) != nil
         return state.withLock { state in
             guard let entry = state.entries[window], entry.incarnation == incarnation else { return false }
-            guard entry.followed.isEmpty, !isListed || !entry.info.isOnScreen else { return true }
+            guard entry.followed.isEmpty, !isListed || !entry.info.isOnScreen && !isTab else { return true }
             close(window, in: &state)
             return false
         }

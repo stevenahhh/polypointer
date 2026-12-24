@@ -277,6 +277,20 @@ struct PageScriptTests {
         #expect(around["texts"]?.array?.compactMap(\.string) == texts, "\(around)")
     }
 
+    @Test(arguments: [
+        ("<dialog id=box>Sure? <button>T</button></dialog><script>box.showModal()</script>", "yes"),
+        ("<dialog open>Sure? <button>T</button></dialog>", "yes"),
+        ("<div popover id=box><p><button>T</button></p></div><script>box.showPopover()</script>", "yes"),
+        ("<dialog id=box>Sure? <div id=host></div></dialog><script>box.show();host.attachShadow({mode:'open'}).innerHTML='<button>T</button>'</script>", "yes"),
+        ("<button>T</button>", "no"), ("<div role=dialog aria-modal=true>Sure? <button>T</button></div>", "no"),
+        ("<div role=toolbar><button>T</button></div>", "no"),
+        ("<dialog id=box style='width:100vw;height:100vh;max-width:none;max-height:none'><button>T</button></dialog><script>box.showModal()</script>", "no"),
+    ])
+    func onlyARealDialogCounts(html: String, answer: String) async throws {
+        let page = try await ScriptPage(html)
+        #expect(try await page.read("return r.signals('\(try await page.token("T"))').around")["inDialogOrBar"]?.string == answer)
+    }
+
     @Test func signalsNameTheFormAndItsDefaultButton() async throws {
         let page = try await ScriptPage("""
             <form method=post><input aria-label=Card autocomplete="billing cc-number"><input type=password aria-label=Pin>

@@ -579,6 +579,17 @@ enum PageScript {
         return { inItem: 'no', texts: isOwn ? textsAround(el, scope) : [] };
       };
 
+      // Whether the element stands in something that lies over the page and that the page cannot merely claim: an
+      // open dialog element or the top layer. A role proves nothing, and neither does a dialog around most of
+      // the page.
+      const standsInDialog = (el) => {
+        for (let at = parentOf(el); at; at = parentOf(at)) {
+          if (isElement(at) && call(at, 'matches', 'dialog[open], :modal, :popover-open') && !wrapsPage(at)) return true;
+        }
+        return false;
+      };
+      const aroundOf = (el) => ({ ...surroundingsOf(el), inDialogOrBar: standsInDialog(el) ? 'yes' : 'no' });
+
       // MARK: Waiting for changes
 
       const waiting = new Map();
@@ -698,7 +709,7 @@ enum PageScript {
       // element that an approval may have been given for.
       const confirm = (token, x, y, use, judged) => {
         const answer = {}, about = judged ? elementOf(judged) : null;
-        if (about) answer.around = surroundingsOf(about);
+        if (about) answer.around = aroundOf(about);
         if (token !== null) {
           const item = resolve(token), hit = strike(x, y);
           if (!item) return { problem: 'stale' };
@@ -843,7 +854,7 @@ enum PageScript {
             token: tokenFor(item), role: item.role, origin: roleAndOrigin(el)[1], label: clip(item.label, MAX_LABEL),
             text: clip(item.role === 'textfield' || item.secure ? null : visibleText(el) || null, MAX_LABEL),
             secure: item.secure, isDefault: form !== null && defaultButtonOf(form) === el, submits: isSubmit(el) && form !== null,
-            form: form && describeForm(form, el), around: surroundingsOf(el),
+            form: form && describeForm(form, el), around: aroundOf(el),
           };
         },
         size: () => ({ width: innerWidth, height: innerHeight }),
@@ -863,7 +874,7 @@ enum PageScript {
         },
         around(token) {
           const el = elementOf(token);
-          return el ? surroundingsOf(el) : {};
+          return el ? aroundOf(el) : {};
         },
         path(token) {
           const { nodes, own, deep, events } = pathOf(token);

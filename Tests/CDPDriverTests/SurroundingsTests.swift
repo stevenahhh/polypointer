@@ -4,7 +4,7 @@ import Testing
 @testable import CDPDriver
 
 struct SurroundingsTests {
-    private static let item: JSONValue = ["inItem": "yes", "texts": ["Order 12", "3 min ago"]]
+    private static let item: JSONValue = ["inItem": "yes", "texts": ["Order 12", "3 min ago"], "inDialogOrBar": "yes"]
 
     @Test(arguments: [
         (["inItem": "yes", "texts": ["Order 12", "3 min ago", "2 days ago"]], .yes, Surroundings(["Order 12", "2 days ago"])),
@@ -18,6 +18,11 @@ struct SurroundingsTests {
     func whatCannotBeReadIsUnknown(answer: JSONValue?, inItem: ElementSignals.InItem, surroundings: Surroundings) {
         let around = Around(answer)
         #expect(around.inItem == inItem && around.surroundings == surroundings)
+    }
+
+    @Test func aDialogThatCouldNotBeReadIsUnknown() {
+        #expect(Around(["inItem": "no", "texts": [], "inDialogOrBar": "yes"]).inDialogOrBar == .yes)
+        #expect(Around(["inItem": "no", "texts": []]).inDialogOrBar == .unknown && Around(nil).inDialogOrBar == .unknown)
     }
 
     private static func judged(_ target: Target?, now: JSONValue) async throws -> Harness {
@@ -39,8 +44,8 @@ struct SurroundingsTests {
     }
 
     @Test(arguments: [
-        (["inItem": "yes", "texts": ["Order 13", "3 min ago"]], true), (["inItem": "yes", "texts": .null], true), ([:], true),
-        (["inItem": "yes", "texts": ["Order 12", "4 min ago"]], false),
+        (["inItem": "yes", "texts": ["Order 13", "3 min ago"], "inDialogOrBar": "yes"], true), (["inItem": "yes", "texts": ["Order 12"], "inDialogOrBar": "no"], true), (["inItem": "yes", "texts": .null], true), ([:], true),
+        (["inItem": "yes", "texts": ["Order 12", "4 min ago"], "inDialogOrBar": "yes"], false),
     ] as [(JSONValue, Bool)])
     func nothingIsPressedOnceTheTextsChanged(now: JSONValue, isChanged: Bool) async throws {
         let click = try await Self.judged(Fixture.point, now: now)

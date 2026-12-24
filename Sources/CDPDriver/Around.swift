@@ -3,12 +3,14 @@ import SeatCore
 /// What the reader found around an element.
 struct Around: Hashable, Sendable {
     let inItem: ElementSignals.InItem
+    let inDialogOrBar: ElementSignals.InDialogOrBar
     let surroundings: Surroundings
 
     /// Anything that could not be read is unknown, never empty. The reader leaves out what changes by its
     /// element or role, and here goes what changes by its wording. An item that nothing else names is unknown.
     init(_ answer: JSONValue?) {
         inItem = answer?["inItem"]?.string.flatMap(ElementSignals.InItem.init) ?? .unknown
+        inDialogOrBar = answer?["inDialogOrBar"]?.string.flatMap(ElementSignals.InDialogOrBar.init) ?? .unknown
         guard inItem != .unknown, let given = answer?["texts"]?.array else {
             surroundings = .unknown
             return

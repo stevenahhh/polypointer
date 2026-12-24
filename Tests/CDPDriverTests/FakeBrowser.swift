@@ -258,7 +258,7 @@ final class FakeBrowser: CDPSocketOpening {
 
     /// A page with one element, "card", on which every action works.
     private static func readerAnswer(_ name: String, _ arguments: JSONValue, _ nonce: String) -> JSONValue {
-        let token = JSONValue.string(nonce + "-1"), around: JSONValue = ["inItem": "no", "texts": []]
+        let token = JSONValue.string(nonce + "-1"), around: JSONValue = ["inItem": "no", "texts": [], "inDialogOrBar": "no"]
         switch name {
         case "size": return ["width": 800, "height": 600]
         case "observe":

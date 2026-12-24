@@ -61,6 +61,14 @@ public struct ElementSignals: Hashable, Sendable {
         case unknown
     }
 
+    /// Whether the element stands in an open dialog element or in the top layer. What only a role claims,
+    /// such as a toolbar, and a dialog that covers most of the page count as no.
+    public enum InDialogOrBar: String, Hashable, Sendable {
+        case yes, no
+        /// It could not be read.
+        case unknown
+    }
+
     /// The same for the same element with the same role, label and text, and for nothing else.
     public let identity: String
     public let role: String
@@ -74,6 +82,7 @@ public struct ElementSignals: Hashable, Sendable {
     /// completed when they changed.
     public let surroundings: Surroundings
     public let inItem: InItem
+    public let inDialogOrBar: InDialogOrBar
     public let isSecure: Bool
     public let isDefaultButton: Bool
     public let submitsForm: Bool
@@ -293,7 +302,7 @@ public final class BrowserDriver: Sendable {
         return ElementSignals(
             identity: identity, role: role, roleOrigin: seen["origin"]?.string.flatMap(ElementSignals.RoleOrigin.init) ?? .unknown,
             clickHandlers: clickHandlers, label: seen["label"]?.string, visibleText: seen["text"]?.string,
-            surroundings: around.surroundings, inItem: around.inItem, isSecure: seen["secure"]?.bool ?? true, isDefaultButton: seen["isDefault"]?.bool ?? false,
+            surroundings: around.surroundings, inItem: around.inItem, inDialogOrBar: around.inDialogOrBar, isSecure: seen["secure"]?.bool ?? true, isDefaultButton: seen["isDefault"]?.bool ?? false,
             submitsForm: seen["submits"]?.bool ?? false,
             form: seen["form"].flatMap { form in
                 form["method"]?.string.map { method in

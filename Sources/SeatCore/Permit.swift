@@ -22,7 +22,7 @@ public protocol PermitValidity: Sendable {
     /// The engine's stop epoch now; "stop all" advances it.
     var currentEpoch: UInt64 { get }
     /// Called only after the epoch matched. Throws when the action was revoked, its deadline
-    /// passed or its target became the human's key window; otherwise counts one posted event.
+    /// passed or the human's focus no longer allows it; otherwise counts one posted event.
     func authorizeEvent(deadline: Moment) throws(ActionError)
 }
 

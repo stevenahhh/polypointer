@@ -164,7 +164,7 @@ private let pointerDrag = Intent.drag(from: .point(WindowPoint(x: 1, y: 1)), to:
         #expect(try await within { try await closing.value } == .closed(unreleased: [.cdp]))
         await #expect(throws: LeaseError.inputNotReleased) { try await h.lease(Fixture.agentWindow, for: other) }
         let stuck = try await within { () -> CursorEvent? in
-            for await event in events { if case .inputStuck = event { return event } }
+            for await event in events.map(\.event) { if case .inputStuck = event { return event } }
             return nil
         }
         #expect(stuck == .inputStuck(Fixture.agentWindow, unreleased: [.cdp]))
@@ -574,7 +574,7 @@ private let pointerDrag = Intent.drag(from: .point(WindowPoint(x: 1, y: 1)), to:
 
         let seen = try await within {
             var seen: [CursorEvent] = []
-            for await event in events {
+            for await event in events.map(\.event) {
                 seen.append(event)
                 if case .finished = event { break }
             }
@@ -720,7 +720,7 @@ private let pointerDrag = Intent.drag(from: .point(WindowPoint(x: 1, y: 1)), to:
         #expect(gate.reasons.isEmpty)
         #expect(backend.performCount == 0)
         let finished = try await within { () -> CursorEvent? in
-            for await event in events { if case .finished = event { return event } }
+            for await event in events.map(\.event) { if case .finished = event { return event } }
             return nil
         }
         #expect(finished == .finished(receipt))
@@ -746,7 +746,7 @@ private let pointerDrag = Intent.drag(from: .point(WindowPoint(x: 1, y: 1)), to:
         try await h.lease(Fixture.otherAgentWindow, for: seat)
         await #expect(throws: LeaseError.inputNotReleased) { try await h.lease(Fixture.agentWindow, for: other) }
         let stuck = try await within { () -> CursorEvent? in
-            for await event in events { if case .inputStuck = event { return event } }
+            for await event in events.map(\.event) { if case .inputStuck = event { return event } }
             return nil
         }
         #expect(stuck == .inputStuck(Fixture.agentWindow, unreleased: [.cdp]))

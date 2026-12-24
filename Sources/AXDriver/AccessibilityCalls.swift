@@ -59,6 +59,9 @@ protocol AccessibilityCalls: Sendable {
     func canSet(_ attribute: AXSettable, of element: AXElement) throws(AXCallFailure) -> Bool
     func element(_ link: AXLink, of element: AXElement) throws(AXCallFailure) -> AXElement?
     func focusedWindow(pid: Int32) throws(AXCallFailure) -> AXElement?
+    func focusedElement(pid: Int32) throws(AXCallFailure) -> AXElement?
+    /// The element of the app at a global point. A window of the same app that lies in front hides what is behind it.
+    func element(at point: CGPoint, pid: Int32) throws(AXCallFailure) -> AXElement?
     func isFrontmost(pid: Int32) throws(AXCallFailure) -> Bool
     func press(_ element: AXElement) throws(AXCallFailure)
     func set(_ attribute: AXSettable, to content: AXContent, of element: AXElement) throws(AXCallFailure)
@@ -168,6 +171,16 @@ struct LiveAccessibilityCalls: AccessibilityCalls {
 
     func focusedWindow(pid: Int32) throws(AXCallFailure) -> AXElement? {
         Self.element(try copy(kAXFocusedWindowAttribute, of: application(pid)))
+    }
+
+    func focusedElement(pid: Int32) throws(AXCallFailure) -> AXElement? {
+        Self.element(try copy(kAXFocusedUIElementAttribute, of: application(pid)))
+    }
+
+    func element(at point: CGPoint, pid: Int32) throws(AXCallFailure) -> AXElement? {
+        var found: AXUIElement?
+        let error = AXUIElementCopyElementAtPosition(ready(application(pid)), Float(point.x), Float(point.y), &found)
+        return try answers(error) ? found.map(AXElement.init) : nil
     }
 
     func isFrontmost(pid: Int32) throws(AXCallFailure) -> Bool {

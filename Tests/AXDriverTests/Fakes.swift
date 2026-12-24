@@ -195,6 +195,10 @@ final class FakeApp: AccessibilityCalls, WindowLocating {
     struct State: Sendable {
         var elements: [Int32: FakeElement] = [:]
         var focused: Int32?
+        var focusedElement: Int32?
+        /// The element at every point, and the last point asked for.
+        var hit: Int32?
+        var askedPoint: CGPoint?
         var isFrontmost = true
         var isTrusted = true
         var hasQuit = false
@@ -374,6 +378,13 @@ final class FakeApp: AccessibilityCalls, WindowLocating {
         try enter(.focusedWindow)
         return change { $0.focused }.map(Self.element)
     }
+    func focusedElement(pid: Int32) throws(AXCallFailure) -> AXElement? { change { $0.focusedElement }.map(Self.element) }
+    func element(at point: CGPoint, pid: Int32) throws(AXCallFailure) -> AXElement? {
+        change { state in
+            state.askedPoint = point
+            return state.hit
+        }.map(Self.element)
+    }
     func isFrontmost(pid: Int32) throws(AXCallFailure) -> Bool {
         guard !change({ $0.hasQuit }) else { throw .invalidElement }
         return change { $0.isFrontmost }
@@ -499,8 +510,10 @@ struct Harness: Sendable {
         try await within { await task.value }
     }
 
-    func signals(_ ref: ElementRef) async throws -> TargetSignals {
-        try await within { [driver] in try await driver.signals(for: ref, in: FakeApp.leased) }
+    func signals(_ ref: ElementRef) async throws -> TargetSignals { try await signals(for: .element(ref)) }
+
+    func signals(for target: Target?) async throws -> TargetSignals {
+        try await within { [driver] in try await driver.signals(for: target, in: FakeApp.leased) }
     }
 
     /// Returns once a release waits for a step. One that does not wait never gets here.

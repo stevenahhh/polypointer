@@ -35,27 +35,12 @@ public struct WindowContent: Hashable, Sendable {
     public let isComplete: Bool
 }
 
-/// What the risk classifier needs to know about the target of an action.
-public struct TargetSignals: Hashable, Sendable {
-    public let role: String
-    /// Nil when the element has no text of its own, such as a button with only an icon.
-    public let label: String?
-    /// Return would press it.
-    public let isDefaultButton: Bool
-    /// It is inside a form, or beside a field for text.
-    public let isInForm: Bool
-    public let isSecure: Bool
-    /// The same for as long as the element is the same one, in the same place, with the same role
-    /// and label. It contains no content of the window.
-    public let identity: String
-}
-
 public enum AXPerceptionError: Error, Hashable, Sendable {
     case permissionMissing
     /// The app quit, or it shows no such window.
     case windowGone
     case ambiguousWindow
-    /// The element was replaced or changed what it is.
+    /// The element was replaced or changed what it is, or it is not known which one is meant.
     case staleElement
     /// The app did not answer, or its windows kept changing.
     case notReadable
@@ -166,33 +151,12 @@ public final class AccessibilityDriver: Sendable {
         }
     }
 
-    /// What `ref` names now. The classifier asks before each prompt and again after it.
-    public func signals(for ref: ElementRef, in window: WindowRef) async throws(AXPerceptionError) -> TargetSignals {
-        guard let target = references.find(ref, in: window) else { throw .staleElement }
-        return try await perceive(window) { [self] root in
-            let content = try check(target, root: root)
-            let ancestors = target.path.dropLast()
-            let isInForm = try ancestors.contains { try calls.attributes(of: $0).subrole == "AXLandmarkForm" }
-            let isBesideField = try ancestors.last.map { parent in
-                try calls.children(of: parent, limit: limits.childrenPerElement).elements.contains { sibling in
-                    guard sibling != target.element, let found = try calls.attributesUnlessGone(of: sibling) else { return false }
-                    return found.isSecure || Self.textRoles.contains(found.role)
-                }
-            }
-            return TargetSignals(
-                role: content.role, label: content.label,
-                isDefaultButton: try calls.element(.defaultButton, of: root) == target.element,
-                isInForm: isInForm || isBesideField == true, isSecure: content.isSecure, identity: ref.token
-            )
-        }
-    }
-
     static let textRoles: Set<String> = ["AXTextField", "AXTextArea", "AXComboBox", "AXSearchField"]
 
     // MARK: - Used on the lane
 
-    func readTree(_ root: AXElement) throws(AXCallFailure) -> WindowTree {
-        try WindowTree(below: root, calls: calls, limits: limits, until: clock.now + Self.treeTimeout, clock: clock)
+    func readTree(_ root: AXElement, limits: WindowTree.Limits? = nil) throws(AXCallFailure) -> WindowTree {
+        try WindowTree(below: root, calls: calls, limits: limits ?? self.limits, until: clock.now + Self.treeTimeout, clock: clock)
     }
 
     /// Finds the element again, starting at the window, and returns what it is now.
@@ -236,7 +200,7 @@ public final class AccessibilityDriver: Sendable {
     // MARK: - Turns
 
     /// Runs `body` with the accessibility window of `window` in one call on the lane.
-    private func perceive<T: Sendable>(
+    func perceive<T: Sendable>(
         _ window: WindowRef, _ body: @escaping @Sendable (AXElement) throws -> T
     ) async throws(AXPerceptionError) -> T {
         do {

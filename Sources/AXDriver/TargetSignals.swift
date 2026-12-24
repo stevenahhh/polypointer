@@ -1,0 +1,116 @@
+import CoreGraphics
+import SeatCore
+import struct SeatCore.WindowRef // QuickDraw declares a type of the same name.
+import SystemKit
+
+/// What the risk classifier needs to know about the target of an action, as far as accessibility
+/// says it. It never says whether a control submits a form, whether a form sends or only searches, or
+/// whether it is about a payment; treat those as unknown.
+public struct TargetSignals: Hashable, Sendable {
+    public let role: String
+    /// Nil when the element has no name, such as a button with only an icon.
+    public let label: String?
+    /// The static text shown inside the element. Nil when none was found, which does not mean that
+    /// nothing is shown: many controls draw their label without saying so.
+    public let visibleText: String?
+    public let isSecure: Bool
+    /// Return would press it.
+    public let isDefaultButton: Bool
+    /// Of the sheet or window the element is in. Nil when there is no such button or it has no name.
+    public let defaultButtonLabel: String?
+    /// It is inside a form, or beside a field for text.
+    public let isInForm: Bool
+    /// Whether there is a secure text field in the marked form around the element or, without one, in
+    /// its window. Nil when not everything could be read.
+    public let asksPassword: Bool?
+    /// The same for as long as the element is the same one, in the same place, with the same role
+    /// and label. It contains no content of the window.
+    public let identity: String
+}
+
+/// Labels and texts are the user's content. Descriptions and mirrors leave them out.
+extension TargetSignals: CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable {
+    public var customMirror: Mirror { Mirror(self, children: ["role": role, "identity": identity], displayStyle: .struct) }
+    public var description: String { "\(role)(\(identity))" }
+    public var debugDescription: String { description }
+}
+
+extension AccessibilityDriver {
+    /// What an action on `target` would reach now, or the focused element when `target` is nil. The
+    /// classifier asks before each prompt and again after it.
+    ///
+    /// For a point and for the focus the app is asked, and its answer counts only when the latest
+    /// observation shows that element and it is still the same. Everything else throws
+    /// `staleElement`: another window of the app that covers the point, an element that was not
+    /// observed, and a focus in another window, which is the rule for a window behind the human's.
+    public func signals(for target: Target?, in window: WindowRef) async throws(AXPerceptionError) -> TargetSignals {
+        try await perceive(window) { [self] root in
+            let ref = try reference(for: target, in: window, root: root)
+            guard let found = references.find(ref, in: window) else { throw Problem.stale }
+            let content = try check(found, root: root)
+            let ancestors = found.path.dropLast()
+            let form = try ancestors.last { try calls.attributes(of: $0).subrole == "AXLandmarkForm" }
+            let defaultButton = try defaultButton(around: found)
+            return TargetSignals(
+                role: content.role, label: content.label, visibleText: try visibleText(of: found, content),
+                isSecure: content.isSecure, isDefaultButton: defaultButton == found.element,
+                defaultButtonLabel: try defaultButton.flatMap { try calls.attributesUnlessGone(of: $0)?.label },
+                isInForm: try form != nil || isBesideField(found), asksPassword: try asksPassword(form ?? root),
+                identity: ref.token
+            )
+        }
+    }
+
+    private func reference(for target: Target?, in window: WindowRef, root: AXElement) throws -> ElementRef {
+        let element: AXElement?
+        switch target {
+        case .element(let ref): return ref
+        case .point(let point):
+            guard let origin = try calls.attributes(of: root).frame?.origin else { throw Problem.stale }
+            element = try calls.element(at: CGPoint(x: origin.x + point.x, y: origin.y + point.y), pid: window.pid)
+        case nil: element = try calls.focusedElement(pid: window.pid)
+        }
+        guard let element, let ref = references.reference(to: element, in: window), let found = references.find(ref, in: window) else {
+            throw Problem.stale
+        }
+        guard case .point = target else { return ref }
+        let content = try check(found, root: root)
+        // A click on the text or the icon in a button presses the button.
+        guard !content.isSecure, !Self.textRoles.contains(content.role),
+              let pressed = try found.path.last(where: { try calls.canPress($0) })
+        else { return ref }
+        guard let ref = references.reference(to: pressed, in: window) else { throw Problem.stale }
+        return ref
+    }
+
+    private func defaultButton(around target: Referenced) throws -> AXElement? {
+        for element in target.path.reversed() {
+            if let button = try calls.element(.defaultButton, of: element) { return button }
+        }
+        return nil
+    }
+
+    /// What a text field shows was typed into it and does not name it.
+    private func visibleText(of target: Referenced, _ content: NodeContent) throws -> String? {
+        guard !content.isSecure, !Self.textRoles.contains(content.role) else { return nil }
+        let tree = try readTree(target.element, limits: WindowTree.Limits(elements: 50))
+        guard tree.end == .complete else { return nil }
+        let texts = tree.readingOrder.map { tree.nodes[$0].content }.filter { $0.role == "AXStaticText" }
+            .compactMap { $0.value?.string ?? $0.label }.filter { !$0.isEmpty }
+        return texts.isEmpty ? nil : texts.joined(separator: " ")
+    }
+
+    private func isBesideField(_ target: Referenced) throws -> Bool {
+        guard let parent = target.path.dropLast().last else { return false }
+        return try calls.children(of: parent, limit: limits.childrenPerElement).elements.contains { sibling in
+            guard sibling != target.element, let found = try calls.attributesUnlessGone(of: sibling) else { return false }
+            return found.isSecure || Self.textRoles.contains(found.role)
+        }
+    }
+
+    private func asksPassword(_ scope: AXElement) throws -> Bool? {
+        let tree = try readTree(scope)
+        if tree.contents.contains(where: \.isSecure) { return true }
+        return tree.end == .complete ? false : nil
+    }
+}

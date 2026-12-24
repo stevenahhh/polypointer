@@ -1,0 +1,160 @@
+import CoreGraphics
+import SeatCore
+import Testing
+@testable import AXDriver
+
+@Suite struct TargetSignalsTests {
+    let harness = Harness()
+    var app: FakeApp { harness.app }
+    private let point = Target.point(WindowPoint(x: 15, y: 25))
+
+    private func isUnknown(_ target: Target?) async throws -> Bool {
+        do {
+            _ = try await harness.signals(for: target)
+            return false
+        } catch AXPerceptionError.staleElement {
+            return true
+        }
+    }
+
+    private func signalsError(_ ref: ElementRef) async throws -> AXPerceptionError? {
+        do {
+            _ = try await harness.signals(ref)
+            return nil
+        } catch let error as AXPerceptionError {
+            return error
+        }
+    }
+
+    @Test func signalsDescribeWhatTheClassifierNeeds() async throws {
+        app.add(10, "AXGroup")
+        app.add(11, "AXTextField", value: .text("me"), to: 10)
+        app.addButton(12, "결제", to: 10)
+        app.addButton(13, nil)
+        app.addSecureField(14, "secret")
+        app.change { $0.elements[FakeApp.root]!.links[.defaultButton] = 12 }
+        let refs = try await harness.observe().elements
+        let pay = try await harness.signals(#require(refs.first { $0.label == "결제" }).ref)
+        #expect(pay.role == "AXButton")
+        #expect(pay.label == "결제")
+        #expect(pay.isDefaultButton)
+        #expect(pay.isInForm)
+        let icon = try await harness.signals(#require(refs.first { $0.role == "AXButton" && $0.label == nil }).ref)
+        #expect(icon.label == nil)
+        #expect(!icon.isDefaultButton)
+        #expect(icon.identity != pay.identity)
+        let password = try await harness.signals(#require(refs.first { $0.label == "Password" }).ref)
+        #expect(password.isSecure)
+        #expect(app.change { $0.secretReads } == 0)
+    }
+
+    @Test func theIdentityStaysUntilTheTargetChanges() async throws {
+        app.addButton(10, "저장")
+        let ref = try await harness.ref("저장")
+        let first = try await harness.signals(ref)
+        app.addButton(11, "Other")
+        _ = try await harness.observe()
+        #expect(try await harness.signals(ref) == first)
+        app.change { state in state.change(10) { $0.attributes.label = "삭제" } }
+        #expect(try await signalsError(ref) == .staleElement)
+        let renamed = try await harness.ref("삭제")
+        #expect(try await harness.signals(renamed).identity != first.identity)
+    }
+
+    @Test func aMarkedFormCountsAsAForm() async throws {
+        app.add(10, "AXGroup") { $0.attributes.subrole = "AXLandmarkForm" }
+        app.add(11, "AXGroup", to: 10)
+        app.addButton(12, "Go", to: 11)
+        app.addButton(13, "Elsewhere")
+        #expect(try await harness.signals(harness.ref("Go")).isInForm)
+        #expect(try await !harness.signals(harness.ref("Elsewhere")).isInForm)
+    }
+
+    @Test func aPointOnTheTextOfAButtonMeansTheButton() async throws {
+        app.addButton(10, "Remove")
+        app.add(11, "AXStaticText", value: .text("삭제"), to: 10)
+        app.change { $0.hit = 11 }
+        let ref = try await harness.ref("Remove")
+        let found = try await harness.signals(for: point)
+        #expect(found.identity == ref.token)
+        #expect(found.role == "AXButton")
+        #expect(found.visibleText == "삭제")
+        #expect(app.change { $0.askedPoint } == CGPoint(x: FakeApp.origin.x + 15, y: FakeApp.origin.y + 25))
+    }
+
+    @Test func aPointInAFieldMeansTheFieldWhateverIsAroundIt() async throws {
+        app.addButton(10, "Row")
+        app.add(11, "AXTextField", label: "Name", value: .text("typed"), to: 10)
+        app.change { $0.hit = 11 }
+        let ref = try await harness.ref("Name")
+        let found = try await harness.signals(for: point)
+        #expect(found.identity == ref.token)
+        #expect(found.visibleText == nil)
+    }
+
+    @Test func aPointIsUnknownUnlessTheObservedElementIsStillThere() async throws {
+        app.addButton(10, "저장")
+        app.change { $0.hit = 10 }
+        #expect(try await isUnknown(point))
+        _ = try await harness.observe()
+        #expect(try await !isUnknown(point))
+        app.change { state in state.change(10) { $0.attributes.label = "삭제" } }
+        #expect(try await isUnknown(point))
+        _ = try await harness.observe()
+        app.change { $0.hit = FakeApp.humanWindow }
+        #expect(try await isUnknown(point))
+        app.change { $0.hit = nil }
+        #expect(try await isUnknown(point))
+    }
+
+    @Test func theFocusCountsOnlyInTheLeasedWindow() async throws {
+        app.addField(10, "text", caret: nil)
+        let ref = try await harness.ref("text")
+        #expect(try await isUnknown(nil))
+        app.change { $0.focusedElement = FakeApp.humanWindow }
+        #expect(try await isUnknown(nil))
+        app.change { $0.focusedElement = 10 }
+        #expect(try await harness.signals(for: nil).identity == ref.token)
+    }
+
+    @Test func theDefaultButtonOfASheetComesBeforeTheOneOfItsWindow() async throws {
+        app.addButton(10, "Save")
+        app.add(20, "AXSheet") { $0.links[.defaultButton] = 21 }
+        app.addButton(21, "Delete", to: 20)
+        app.add(22, "AXTextField", label: "Name", to: 20)
+        app.change { $0.elements[FakeApp.root]!.links[.defaultButton] = 10 }
+        let inSheet = try await harness.signals(harness.ref("Name"))
+        #expect(inSheet.defaultButtonLabel == "Delete")
+        #expect(!inSheet.isDefaultButton)
+        #expect(try await harness.signals(harness.ref("Delete")).isDefaultButton)
+        #expect(try await harness.signals(harness.ref("Save")).isDefaultButton)
+    }
+
+    @Test func aPasswordIsLookedForInTheFormOrElseInTheWindow() async throws {
+        app.add(10, "AXGroup") { $0.attributes.subrole = "AXLandmarkForm" }
+        app.addButton(11, "Search", to: 10)
+        app.addButton(12, "Elsewhere")
+        #expect(try await harness.signals(harness.ref("Elsewhere")).asksPassword == false)
+        app.addSecureField(13, "secret")
+        #expect(try await harness.signals(harness.ref("Elsewhere")).asksPassword == true)
+        #expect(try await harness.signals(harness.ref("Search")).asksPassword == false)
+        #expect(app.change { $0.secretReads } == 0)
+    }
+
+    @Test func whatWasNotReadCompletelyIsUnknown() async throws {
+        let harness = Harness(limits: WindowTree.Limits(elements: 2, depth: 64, childrenPerElement: 10))
+        harness.app.addButton(10, "Go")
+        harness.app.addSecureField(11, "secret")
+        let found = try await harness.signals(harness.ref("Go"))
+        #expect(found.asksPassword == nil)
+        #expect(found.visibleText == nil)
+    }
+
+    @Test func descriptionsContainNoContent() async throws {
+        app.addButton(10, "private")
+        let found = try await harness.signals(harness.ref("private"))
+        var dumped = ""
+        dump(found, to: &dumped)
+        for text in ["\(found)", String(reflecting: found), dumped] { #expect(!text.contains("private")) }
+    }
+}

@@ -193,48 +193,4 @@ import Testing
         }
         #expect(try await observeError() == .permissionMissing)
     }
-
-    @Test func signalsDescribeWhatTheClassifierNeeds() async throws {
-        app.add(10, "AXGroup")
-        app.add(11, "AXTextField", value: .text("me"), to: 10)
-        app.addButton(12, "결제", to: 10)
-        app.addButton(13, nil)
-        app.addSecureField(14, "secret")
-        app.change { $0.elements[FakeApp.root]!.links[.defaultButton] = 12 }
-        let refs = try await harness.observe().elements
-        let pay = try await harness.signals(#require(refs.first { $0.label == "결제" }).ref)
-        #expect(pay.role == "AXButton")
-        #expect(pay.label == "결제")
-        #expect(pay.isDefaultButton)
-        #expect(pay.isInForm)
-        let icon = try await harness.signals(#require(refs.first { $0.role == "AXButton" && $0.label == nil }).ref)
-        #expect(icon.label == nil)
-        #expect(!icon.isDefaultButton)
-        #expect(icon.identity != pay.identity)
-        let password = try await harness.signals(#require(refs.first { $0.label == "Password" }).ref)
-        #expect(password.isSecure)
-        #expect(app.change { $0.secretReads } == 0)
-    }
-
-    @Test func theIdentityStaysUntilTheTargetChanges() async throws {
-        app.addButton(10, "저장")
-        let ref = try await harness.ref("저장")
-        let first = try await harness.signals(ref)
-        app.addButton(11, "Other")
-        _ = try await harness.observe()
-        #expect(try await harness.signals(ref) == first)
-        app.change { state in state.change(10) { $0.attributes.label = "삭제" } }
-        #expect(try await signalsError(ref) == .staleElement)
-        let renamed = try await harness.ref("삭제")
-        #expect(try await harness.signals(renamed).identity != first.identity)
-    }
-
-    @Test func aMarkedFormCountsAsAForm() async throws {
-        app.add(10, "AXGroup") { $0.attributes.subrole = "AXLandmarkForm" }
-        app.add(11, "AXGroup", to: 10)
-        app.addButton(12, "Go", to: 11)
-        app.addButton(13, "Elsewhere")
-        #expect(try await harness.signals(harness.ref("Go")).isInForm)
-        #expect(try await !harness.signals(harness.ref("Elsewhere")).isInForm)
-    }
 }

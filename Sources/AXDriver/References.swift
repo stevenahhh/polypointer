@@ -69,6 +69,16 @@ final class References: Sendable {
             return Referenced(path: observed.tree.path(to: index), content: observed.tree.nodes[index].content)
         }
     }
+
+    /// Nil when the latest observation did not show the element.
+    func reference(to element: AXElement, in window: WindowRef) -> ElementRef? {
+        state.withLock { state in
+            guard let observed = state.windows.first(where: { $0.window == window })?.observed,
+                  let index = observed.tree.nodes.firstIndex(where: { $0.element == element })
+            else { return nil }
+            return ElementRef(token: observed.tokens[index])
+        }
+    }
 }
 
 /// Pressing such an element opens a menu that takes the keyboard while it is open. The reference

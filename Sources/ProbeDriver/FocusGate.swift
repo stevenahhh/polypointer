@@ -7,7 +7,8 @@ import Foundation
 ///                 restore   the shape of the recipe with each way of restoring
 ///                 recipe    the recipe itself (default)
 ///                 inactive, scroll, hover, command
-///     --recipe    a shape of FocusShape.causes and a restore, such as keyPrimer+axMain (the default)
+///     --recipe    a shape of FocusShape.causes and a restore, such as keyAXMain+axMain (the default).
+///                 It must click once on every view, so keyPrimer and clickState2 are refused
 ///     --trials    1...1000; one run does at most 50, so repeat it until the series is complete
 ///     --variants  only these cases of the part, in turn
 ///     --passing   variants of the parts cause and restore that must pass; a miss counts as a failure
@@ -50,7 +51,7 @@ enum FocusGate {
 
     struct Options {
         static let batch = 50
-        var recipe = "keyPrimer+axMain"
+        var recipe = "keyAXMain+axMain"
         var stallMs = 0
         var passing: Set<String> = []
         var cases: [Case] = []
@@ -82,8 +83,8 @@ enum FocusGate {
             let halves = options.recipe.split(separator: "+").map(String.init)
             guard halves.count == 2, let restore = FocusRestore(rawValue: halves[1]),
                   let shape = FocusShape.causes.first(where: { $0.name == halves[0] })?.shape,
-                  !shape.acceptsFirstMouse, !shape.exposed  // properties of the target, not of a recipe
-            else { return refuse("unknown recipe \(options.recipe)") }
+                  shape.canBeRecipe
+            else { return refuse("not a recipe: \(options.recipe)") }
             guard var chosen = cases(part, shape, restore, options.recipe) else { return refuse("unknown part \(part)") }
             if let names {
                 let known = chosen

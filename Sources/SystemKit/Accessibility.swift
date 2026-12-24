@@ -47,6 +47,7 @@ protocol AccessibilitySystem: Sendable {
     /// Reports that a window of the app appeared, moved, or changed its size or title.
     func observeLayout(pid: Int32, _ onChange: @escaping @Sendable () -> Void) throws -> any AXObservation
     func observeClose(of window: AXWindow, pid: Int32, _ onClose: @escaping @Sendable () -> Void) throws -> any AXObservation
+    func observeResize(of window: AXWindow, pid: Int32, _ onResize: @escaping @Sendable () -> Void) throws -> any AXObservation
 }
 
 final class LiveAccessibility: AccessibilitySystem {
@@ -114,6 +115,13 @@ final class LiveAccessibility: AccessibilitySystem {
         try LiveObservation(
             pid: pid, element: window.element.raw, notifications: [kAXUIElementDestroyedNotification],
             thread: thread, handler: onClose
+        )
+    }
+
+    func observeResize(of window: AXWindow, pid: Int32, _ onResize: @escaping @Sendable () -> Void) throws -> any AXObservation {
+        try LiveObservation(
+            pid: pid, element: window.element.raw, notifications: [kAXWindowResizedNotification],
+            thread: thread, handler: onResize
         )
     }
 

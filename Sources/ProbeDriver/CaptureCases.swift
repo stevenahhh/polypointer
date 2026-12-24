@@ -60,6 +60,7 @@ final class CaptureCases {
     private let log: GateLog
     private let input: SyntheticInput
     private let clock = SystemEngineClock()
+    private let catalog: WindowCatalog
     private let probe: CaptureProbe
 
     private var valid = 0, passed = 0, failed = 0
@@ -83,7 +84,8 @@ final class CaptureCases {
         self.session = session
         self.log = log
         self.input = input
-        probe = CaptureProbe(catalog: SystemServices(clock: clock).catalog, clock: clock)
+        catalog = SystemServices(clock: clock).catalog
+        probe = CaptureProbe(catalog: catalog, clock: clock)
     }
 
     func run(change: String?, state: String?, copy: String?) async throws {
@@ -273,6 +275,8 @@ final class CaptureCases {
         for index in 0..<(limit ?? 50) {
             if change == "close", index > 0 { try await ask("restore", ["win": "B"]) }
             scene = try await place(base)
+            // As the app does with a leased window.
+            let isWatched = try await catalog.watch(scene.window) == .watching
             let share = Double(index % 9 + 1) / 10
             try await repeated(1, variant: change, key: "A") { trial in
                 let back = max(2, call.length * 0.3)
@@ -330,6 +334,8 @@ final class CaptureCases {
                     }
                 }
                 outcome.metrics["hit"] = isHit ? 1 : 0
+                outcome.metrics["watched"] = isWatched ? 1 : 0
+                if isWatched { outcome.tally["watched"] = 1 }
                 return outcome
             }
         }

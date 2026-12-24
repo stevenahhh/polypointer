@@ -83,6 +83,7 @@ import Testing
         #expect(target.roleOrigin == .page)
         #expect(target.clickHandlers == .unknown)
         #expect(!target.takesInsertedText)
+        #expect(target.surroundings == .unknown && target.inItem == .unknown)
         #expect(target.isSecure && target.isDefaultButton && target.submitsForm)
         #expect(target.form == RiskTarget.Form(posts: true, asksPassword: true, asksPayment: true, defaultButtonLabel: nil))
 
@@ -91,6 +92,43 @@ import Testing
         ))
         #expect(partly.form == RiskTarget.Form(posts: false, asksPassword: true, asksPayment: true, defaultButtonLabel: "Go"))
         #expect(RiskTarget(TargetFacts(identity: "x", role: "button", form: .none)).form == nil)
+    }
+
+    /// As the instructions for agents say: here observing again and repeating the action helps.
+    @Test func afterAVoidApprovalARepeatedActionAsksAboutWhatIsThereNow() async throws {
+        let backend = FakeBackend(), row = Shared(Surroundings(["Invoice"]))
+        let app = try TestApp(drivers: Drivers(backends: [backend], readers: [FakeReader(surroundings: row)]))
+        try await app.start()
+        let agent = try await app.agent(leasing: Desk.first)
+        async let void = agent.click()
+        try await eventually("the person is asked") { app.surface.current != nil }
+        row.set(Surroundings(["Photos"]))
+        _ = try await app.answer(.approve)
+        #expect(try await void.reason == "approval_void")
+        #expect(backend.performed.isEmpty)
+
+        async let repeated = agent.click()
+        guard case .action(let request) = try await app.answer(.approve) else {
+            Issue.record("another prompt was shown")
+            return
+        }
+        #expect(request.surroundings == Surroundings(["Photos"]))
+        #expect(request.textsChangedAfterApproval)
+        #expect(try await repeated.outcome == "done")
+        await app.stop()
+    }
+
+    /// And here it does not.
+    @Test func withUnreadableSurroundingsNobodyIsAskedHoweverOftenTheAgentTries() async throws {
+        let backend = FakeBackend()
+        let app = try TestApp(drivers: Drivers(backends: [backend], readers: [FakeReader(surroundings: Shared(.unknown))]))
+        try await app.start()
+        let agent = try await app.agent(leasing: Desk.first)
+        try await eventually("the focus is known") { await app.isFocusKnown() }
+        for _ in 0..<2 { #expect(try await agent.click().reason == "surroundings_unknown") }
+        #expect(app.surface.current == nil)
+        #expect(backend.performed.isEmpty)
+        await app.stop()
     }
 
     @Test func anElementThatNothingTellsApartIsRefusedWithItsOwnAnswer() async throws {

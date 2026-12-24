@@ -133,6 +133,7 @@ final class FakeBackend: InputBackend {
 /// Knows one element, a button, in every window.
 struct FakeReader: WindowReader {
     var label = "Delete"
+    var surroundings = Shared(Surroundings.none)
 
     func reads(_ window: WindowRef) -> Bool { true }
     func elements(of window: WindowRef) async throws(PerceptionError) -> [ObservedElement] {
@@ -140,7 +141,7 @@ struct FakeReader: WindowReader {
     }
     func waitFor(_ condition: Condition, in window: WindowRef) async throws(PerceptionError) -> Observation { Observation("holds") }
     func facts(about target: Target?, in window: WindowRef) async -> TargetAnswer {
-        .known(TargetFacts(identity: "e1", role: "button", label: label, surroundings: .none))
+        .known(TargetFacts(identity: "e1", role: "button", label: label, surroundings: surroundings.value))
     }
 }
 

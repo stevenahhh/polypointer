@@ -33,7 +33,12 @@ enum SeatTool: String, CaseIterable {
         again does not help. stale_element means that the element you named changed or is gone, so observe \
         again. target_unknown means that Polypointer cannot tell what is at the point you named or has the \
         focus: name an element from observe instead, if the tool takes one. indistinct_element means that \
-        nothing tells the element apart from others, and observing again does not change that.
+        nothing tells the element apart from others, and observing again does not change that. approval_void \
+        means that the person approved, but the target or the texts around it had changed by then, so nothing \
+        was done and the approval is used up. Observe again; if the action is still right, repeat it, and \
+        the person is asked again. surroundings_unknown means that the action needs an approval, but the \
+        texts that would tell the person which item it is about cannot be read, so nobody was asked. \
+        Observing or trying again does not help.
         All agents stop when the person stops them (stopped_by_person), when the Mac goes to sleep \
         (mac_went_to_sleep), when its screen is locked (screen_locked) and when another user takes over \
         (other_user_active). They stay stopped until the person resumes them; trying again or reconnecting \

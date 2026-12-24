@@ -163,8 +163,10 @@ struct FocusFacts {
     var wrongWindowClicks = 0
     var misplacedClicks = 0
     var arrivedUps = 0
-    /// The window of every press that ProbeTarget got, "none" for a press that names no window.
-    var pressedIn: [String] = []
+    /// Every press with the tag that ProbeTarget got: its window, "none" if it names none, and its point there.
+    var presses: [(window: String, x: Double, y: Double, isAtSpot: Bool)] = []
+    /// The canvas of B got the press, at the point.
+    var canvasPresses = 0
     var untaggedPresses = 0
     var keyChanges = 0
     var activations = 0
@@ -205,7 +207,12 @@ struct FocusFacts {
                 guard type == "leftMouseDown" || type == "leftMouseUp" else { continue }
                 if event.string("at") == "app" {
                     let window = event.string("win") ?? "none"
-                    if type == "leftMouseUp" { arrivedUps += 1 } else { pressedIn.append(window) }
+                    if type == "leftMouseUp" {
+                        arrivedUps += 1
+                    } else {
+                        presses.append((window, event.fields["x"] as? Double ?? -1, event.fields["y"] as? Double ?? -1,
+                                        Self.isAt(spot, event)))
+                    }
                     if type == "leftMouseDown", window != "B", window != "none" { wrongWindowClicks += 1 }
                 } else if event.string("win") == "B" {
                     if !Self.isAt(spot, event) { misplacedClicks += 1 } else if type == "leftMouseDown" { downs += 1 } else { ups += 1 }
@@ -214,20 +221,28 @@ struct FocusFacts {
             }
         }
         if let lostAt { noKeyMs += max(0, now - lostAt) * 1000 }
+        canvasPresses = downs
         // Half a click is no delivery, but a second half is already one too many.
         deliveries = downs == ups ? downs : max(downs, ups) > 1 ? max(downs, ups) : 0
     }
 
-    /// Where the press ended. Only a swallowed click shows that window B itself refused it.
-    enum Fate: String { case neverArrived, arrivedWithoutTag, arrivedWithoutWindow, arrivedInOtherWindow, swallowed, misplaced, delivered }
+    /// Where the press ended. Swallowed: it reached window B at the point, and the canvas got no press.
+    /// Half delivered: the canvas got the press and no release.
+    enum Fate: String {
+        case neverArrived, arrivedWithoutTag, arrivedWithoutWindow, arrivedInOtherWindow, misplaced, halfDelivered, swallowed,
+             delivered
+    }
 
     var fate: Fate {
-        if pressedIn.isEmpty { return untaggedPresses > 0 ? .arrivedWithoutTag : .neverArrived }
+        if presses.isEmpty { return untaggedPresses > 0 ? .arrivedWithoutTag : .neverArrived }
         if deliveries > 0 { return .delivered }
-        if misplacedClicks > 0 { return .misplaced }
-        if pressedIn.contains("B") { return .swallowed }
+        if canvasPresses > 0 { return .halfDelivered }
+        let inB = presses.filter { $0.window == "B" }
+        if !inB.isEmpty { return misplacedClicks == 0 && inB.allSatisfy(\.isAtSpot) ? .swallowed : .misplaced }
         return wrongWindowClicks > 0 ? .arrivedInOtherWindow : .arrivedWithoutWindow
     }
+
+    var pressDetail: [[String: Any]] { presses.map { ["win": $0.window, "x": $0.x, "y": $0.y] } }
 
     static func ofA(_ key: String, _ state: ProbeEvent) -> Any? { (state.fields[key] as? [String: Any])?["A"] }
 
@@ -359,6 +374,7 @@ struct FocusTrial {
         if !pass { await Task.yield() }
         return FocusOutcome(pass: pass, metrics: metrics, notMeasured: notMeasured, detail: [
             "acquireError": Int(acquireError), "restoreError": Int(restoreError), "posted": posted, "fate": fate.rawValue,
+            "presses": facts.pressDetail,
             "arrivedUps": facts.arrivedUps, "misplacedClicks": facts.misplacedClicks, "keyChanges": facts.keyChanges,
             "restoredLate": isBack && facts.noKeyMs > Self.leaseMs,
         ])
@@ -394,7 +410,8 @@ struct FocusTrial {
         return judge(
             ["deliveries": Double(facts.deliveries), "activations": Double(max(facts.activations, isActive ? 1 : 0))],
             wanted: ["deliveries": 1, "activations": 0],
-            detail: ["posted": posted, "arrivedUps": facts.arrivedUps, "fate": facts.fate.rawValue])
+            detail: ["posted": posted, "arrivedUps": facts.arrivedUps, "fate": facts.fate.rawValue,
+                     "presses": facts.pressDetail])
     }
 
     /// Presses, through accessibility, a button of B that has no target of its own.

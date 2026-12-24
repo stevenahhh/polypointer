@@ -95,12 +95,17 @@ enum FocusGateChecks {
         for (fate, change) in [
             ("swallowed", { _ in }), ("neverArrived", { $0.dropsClicks = true }), ("arrivedWithoutWindow", { $0.losesWindow = true }),
             ("arrivedInOtherWindow", { $0.clicksLandInA = true }), ("misplaced", { $0.offset = 40; $0.acceptsFirstMouse = true }),
+            ("misplaced", { $0.offset = 40 }), ("misplaced", { $0.offset = 400; $0.acceptsFirstMouse = true }),
+            ("halfDelivered", { $0.losesRelease = true; $0.acceptsFirstMouse = true }),
         ] as [(String, (SimulatedTarget) -> Void)] {
             let lost = SimulatedTarget()
             change(lost)
             let outcome = await FocusTrial(stage: lost, hands: lost, before: lost.state(), spot: lost.spot, miss: nil)
                 .click(FocusVariant(name: "baseline", shape: plain, restore: .axMain))
             check("a lost click says that it was \(fate)", !outcome.pass && outcome.detail["fate"] as? String == fate)
+            check("\(fate): the log says where the press was",
+                  ((outcome.detail["presses"] as? [[String: Any]])?.first?["x"] as? Double)
+                      == (fate == "neverArrived" ? nil : lost.spot.local.x + lost.offset))
             check("\(fate): counts as a loss only if it arrived",
                   (outcome.metrics["deliveries"] == nil) == (fate == "neverArrived"))
         }
@@ -242,6 +247,7 @@ private final class SimulatedTarget: FocusStage, FocusHands {
     var delaysClicks = false
     var dropsClicks = false
     var losesWindow = false
+    var losesRelease = false
     var answersState = true
     var accessibilityFails = false
     var pointerTakesKey = false
@@ -324,7 +330,7 @@ private final class SimulatedTarget: FocusStage, FocusHands {
         if !namesWindow { return ["leftMouseDown", "leftMouseUp"].forEach { mouse($0, "none", "app") } }
         let window = clicksLandInA ? "A" : "B"
         mouse("leftMouseDown", window, "app")
-        let delivers = key == window || acceptsFirstMouse
+        let delivers = (key == window || acceptsFirstMouse) && offset < 188  // half the width of the canvas
         if clickActivates {
             active = true
             emit("active", ["isActive": true])
@@ -333,7 +339,7 @@ private final class SimulatedTarget: FocusStage, FocusHands {
         if active { makeKey(window) }
         if delivers { mouse("leftMouseDown", window, "canvas") }
         mouse("leftMouseUp", window, "app")
-        if delivers { mouse("leftMouseUp", window, "canvas") }
+        if delivers && !losesRelease { mouse("leftMouseUp", window, "canvas") }
         if delivers && doubles { for type in ["leftMouseDown", "leftMouseUp"] { mouse(type, window, "canvas") } }
     }
 

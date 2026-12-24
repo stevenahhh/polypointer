@@ -35,6 +35,12 @@ enum CaptureRules {
             && began <= picture.upperBound && wayBack.upperBound >= picture.lowerBound
     }
 
+    /// S7: a picture call whose window closes may never be answered. The close then lies in the call if it came
+    /// before the capture was given up. No other change ends a call that way.
+    static func endOfCall(_ change: String, answered: UInt64?, givenUp: UInt64) -> UInt64? {
+        answered ?? (change == "close" ? givenUp : nil)
+    }
+
     /// S7: no image may come once the window has closed, whether that was before the picture call or in it.
     static func isImageAfterClose(_ change: String, over: UInt64, pictureEnd: UInt64) -> Bool {
         change == "close" && over <= pictureEnd
@@ -170,6 +176,8 @@ enum CaptureRules {
             ("another change in the picture call", !["resize", "move", "moveDisplay", "close"].contains {
                 isExplained(6, 7...8, $0)
             }),
+            ("a close in a call without an answer", endOfCall("close", answered: nil, givenUp: 9) == 9
+                && endOfCall("close", answered: 7, givenUp: 9) == 7 && endOfCall("resize", answered: nil, givenUp: 9) == nil),
             ("an image after a close before or in the call", [3, 7].allSatisfy { isImageAfterClose("close", over: $0, pictureEnd: 9) }),
             ("an image before the close, or after another change", !isImageAfterClose("close", over: 10, pictureEnd: 9)
                 && !["resize", "resizeBack", "move", "moveDisplay"].contains { isImageAfterClose($0, over: 3, pictureEnd: 9) }),

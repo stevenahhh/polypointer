@@ -2,6 +2,8 @@ import CoreGraphics
 import Darwin
 import SeatCore
 import struct SeatCore.WindowRef // QuickDraw declares a type of the same name.
+import Synchronization
+import ApplicationServices
 import Testing
 @testable import CaptureDriver
 @testable import SystemKit
@@ -22,9 +24,46 @@ private struct NoAccessibility: AccessibilitySystem {
     func observeClose(of window: AXWindow, pid: Int32, _ onClose: @escaping @Sendable () -> Void) throws -> any AXObservation {
         throw AXFailure(code: -1)
     }
+    func observeResize(of window: AXWindow, pid: Int32, _ onResize: @escaping @Sendable () -> Void) throws -> any AXObservation {
+        throw AXFailure(code: -1)
+    }
+}
+
+private final class OneWindow: AccessibilitySystem {
+    private final class Observation: AXObservation {}
+    static let shown = AXWindow(
+        element: AXElement(AXUIElementCreateApplication(1)), title: "A", frame: CGRect(x: 0, y: 25, width: 640, height: 480))
+    let resized = Mutex<(@Sendable () -> Void)?>(nil)
+
+    func windows(pid: Int32) throws -> [AXWindow] { [Self.shown] }
+    func focusedWindow(pid: Int32) throws -> AXWindow? { Self.shown }
+    func isPutAway(_ window: AXWindow, pid: Int32) -> Bool { false }
+    func tabBars(of window: AXWindow) throws -> [[AXTab]] { [] }
+    func observeFocus(pid: Int32, _ onChange: @escaping @Sendable () -> Void) throws -> any AXObservation { Observation() }
+    func observeLayout(pid: Int32, _ onChange: @escaping @Sendable () -> Void) throws -> any AXObservation { Observation() }
+    func observeClose(of window: AXWindow, pid: Int32, _ onClose: @escaping @Sendable () -> Void) throws -> any AXObservation {
+        Observation()
+    }
+    func observeResize(of window: AXWindow, pid: Int32, _ onResize: @escaping @Sendable () -> Void) throws -> any AXObservation {
+        resized.withLock { $0 = onResize }
+        return Observation()
+    }
 }
 
 struct WindowLookupTests {
+    @Test func aReportedResizeOfAWatchedWindowShowsInTheFacts() async throws {
+        let accessibility = OneWindow()
+        let listed = WindowInfo(window: own, frame: OneWindow.shown.frame, title: "A")
+        let catalog = SystemServices(clock: FakeClock(), server: ListedWindows(listed: [listed]), accessibility: accessibility).catalog
+        #expect(try await within { try await catalog.watch(own) } == .watching)
+        let lookup = LiveWindowLookup(catalog: catalog)
+        let before = try #require(try lookup.facts(of: own))
+        let report = try #require(accessibility.resized.withLock { $0 })
+        report()
+        let after = try #require(try lookup.facts(of: own))
+        #expect(after.size == before.size && after.resizes != before.resizes)
+    }
+
     private let own = WindowRef(pid: getpid(), windowID: 7)
 
     private func lookup(_ listed: [WindowInfo]?) -> LiveWindowLookup {

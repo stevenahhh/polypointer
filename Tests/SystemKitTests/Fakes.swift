@@ -68,6 +68,8 @@ final class FakeAccessibility: AccessibilitySystem {
         var focusHandlers: [Int32: @Sendable () -> Void] = [:]
         var layoutHandlers: [Int32: @Sendable () -> Void] = [:]
         var closeObservations: [CloseObservation] = []
+        var resizeObservations: [CloseObservation] = []
+        var refusesResizeObservers = false
         var onFocusRead: (@Sendable () -> Void)?
         var reads = 0
         var closesOnObserve = false
@@ -119,6 +121,7 @@ final class FakeAccessibility: AccessibilitySystem {
         return observed
     }
 
+    func refuseResizeObservers() { state.withLock { $0.refusesResizeObservers = true } }
     func refuseObservers() { state.withLock { $0.refusesObservers = true } }
 
     /// Runs `hook` during every read and close subscription, after its result was taken.
@@ -166,6 +169,18 @@ final class FakeAccessibility: AccessibilitySystem {
     func observeLayout(pid: Int32, _ onChange: @escaping @Sendable () -> Void) throws -> any AXObservation {
         state.withLock { $0.layoutHandlers[pid] = onChange }
         return FakeObservation()
+    }
+
+    func notifyResize(_ window: AXWindow) {
+        let live = state.withLock { $0.resizeObservations.filter { $0.window == window && $0.observation != nil } }
+        for observer in live { observer.handler() }
+    }
+
+    func observeResize(of window: AXWindow, pid: Int32, _ onResize: @escaping @Sendable () -> Void) throws -> any AXObservation {
+        if state.withLock({ $0.refusesResizeObservers }) { throw AXFailure(code: -1) }
+        let observation = FakeObservation()
+        state.withLock { $0.resizeObservations.append(CloseObservation(window: window, handler: onResize, observation: observation)) }
+        return observation
     }
 
     func observeClose(of window: AXWindow, pid: Int32, _ onClose: @escaping @Sendable () -> Void) throws -> any AXObservation {

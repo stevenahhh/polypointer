@@ -35,6 +35,7 @@ public final class WindowCatalog: Sendable {
         /// Every element that a match took for the watched window, the latest last. An earlier one is
         /// kept, because the later match can be the wrong one.
         var followed: [Followed] = []
+        var resizes = 0
         /// Set while it is open whether the window still exists.
         var recheck: Recheck?
 
@@ -50,6 +51,7 @@ public final class WindowCatalog: Sendable {
         let element: AXElement
         /// Nil until the subscription is made.
         var observation: (any AXObservation)?
+        var resizeObservation: (any AXObservation)?
     }
 
     private struct Recheck {
@@ -125,7 +127,7 @@ public final class WindowCatalog: Sendable {
     /// `changed` too when the window is on screen and no window of the app fits, as while it opens; for a
     /// window that its app never names this does not end.
     /// `notFound` does not say that the window closed: an unselected tab, of which `isUnselectedTab`
-    /// knows, and a window on another Space give it too. Tabs with one title and frame are
+    /// knows, and a window on another Space give it too. Tabs that may have one title are
     /// ambiguous: which of them is on screen does not tell, because app and window server can disagree
     /// about that right after a switch.
     ///
@@ -186,6 +188,10 @@ public final class WindowCatalog: Sendable {
         }
     }
 
+    /// How often the app has reported a new size of `window` since it is watched. Always 0 for a window that is
+    /// not watched or whose app does not report it, and a report can come late, so an equal count proves nothing.
+    public func resizes(of window: WindowRef) -> Int { state.withLock { $0.entries[window]?.resizes ?? 0 } }
+
     private func subscribe(
         to window: WindowRef, incarnation: UInt64, until deadline: Moment
     ) async -> WindowMatch<Void> {
@@ -224,9 +230,14 @@ public final class WindowCatalog: Sendable {
             let observation = try accessibility.observeClose(of: shown, pid: window.pid) { [weak self] in
                 self?.elementDestroyed(element, followedAs: window, incarnation: incarnation)
             }
+            // An app that does not report resizes is watched all the same.
+            let resizeObservation = try? accessibility.observeResize(of: shown, pid: window.pid) { [weak self] in
+                self?.change(window, incarnation) { $0.resizes += 1 }
+            }
             change(window, incarnation) { entry in
                 guard let index = entry.followed.firstIndex(where: { $0.element == element }) else { return }
                 entry.followed[index].observation = observation
+                entry.followed[index].resizeObservation = resizeObservation
             }
         } catch {
             change(window, incarnation) { entry in entry.followed.removeAll { $0.element == element } }

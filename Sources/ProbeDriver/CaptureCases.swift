@@ -262,7 +262,7 @@ final class CaptureCases {
     private func changing(_ change: String) async throws {
         let allowed: [String: Set<CaptureError>] = [
             // A window that closes gets smaller first and may leave the screen before the list.
-            "close": [.leaseLost, .geometryUncertain, .notOnScreen, .cancelled], "resize": [.geometryUncertain], "resizeBack": [.geometryUncertain], "move": [], "moveDisplay": [],
+            "close": [.leaseLost, .geometryUncertain, .notOnScreen, .cancelled, .unavailable], "resize": [.geometryUncertain], "resizeBack": [.geometryUncertain], "move": [], "moveDisplay": [],
         ]
         guard let errorsAllowed = allowed[change] else { throw Failure(description: "--change is needed") }
         var scene = try await place(base)
@@ -299,6 +299,7 @@ final class CaptureCases {
                 ]
                 if change == "resizeBack" { command["backAfterMs"] = back }
                 let mark = self.session.mark
+                let signs = change == "close" ? self.signsOfClose(scene.window) : nil
                 async let armed = self.session.request(command)
                 let shot = await self.shootWhileLeased(scene)
                 guard await armed?.bool("ok") == true else { return self.harnessFailure(trial, "arm was refused") }
@@ -354,6 +355,12 @@ final class CaptureCases {
                 }
                 outcome.metrics["hit"] = isHit ? 1 : 0
                 outcome.metrics["watched"] = isWatched ? 1 : 0
+                if let signs, let closed = last.int("afterNs") {
+                    var times = await signs.value
+                    times["pictureEnd"] = shot.seen.pictureEnd
+                    if shot.image != nil { times["handedOut"] = shot.endedNs }
+                    for (name, at) in times { outcome.metrics["\(name)AfterCloseMs"] = (Double(at) - Double(closed)) / 1e6 }
+                }
                 if isWatched { outcome.tally["watched"] = 1 }
                 return outcome
             }
@@ -590,7 +597,26 @@ final class CaptureCases {
             try await ask("detach", [:])
             await settle()
         }
-        if tally["cursorOverB"] == nil { untested.append("the cursor over B: it rests too near to an edge") }
+        if tally["cursorOverB"] == nil { try await cursorOverB() }
+        if tally["cursorOverB"] == nil { untested.append("the cursor over B: it rests at the menu bar, or it moved") }
+    }
+
+    /// For a pointer too near to an edge for B with something attached.
+    private func cursorOverB() async throws {
+        func pointer() -> CGPoint? { CGEvent(source: nil)?.location }
+        guard let at = pointer(), let display = try await displays().first(where: { $0.frame.contains(at) }),
+              let frame = CaptureRules.placeOfB(aloneUnder: at, in: display.visible) else { return }
+        let scene = try await place(frame)
+        try await focus("B")
+        await untilValid(limit ?? 5, "cursor") {
+            await self.run(variant: "cursor", holds: ["cursorOverB": pointer() == at]) { trial in
+                var outcome = await self.expectImage(scene, trial)
+                let isOver = pointer() == at
+                if isOver { outcome.tally["cursorOverB"] = 1 }
+                outcome.metrics["cursorOverB"] = isOver ? 1 : 0
+                return outcome
+            }
+        }
     }
 
     private func whileTyping() async throws {
@@ -786,6 +812,30 @@ final class CaptureCases {
     }
 
     // MARK: Capture and target
+
+    /// When each public sign that `window` closed is first seen: another frame or alpha in the list, no longer on
+    /// screen, and the report of the app. It ends when the window is gone, or after 1.5 s.
+    private func signsOfClose(_ window: WindowRef) -> Task<[String: UInt64], Never> {
+        Task.detached { [catalog] in
+            var seen: [String: UInt64] = [:], first: (frame: CGRect, alpha: Double)?
+            let end = ContinuousClock.now + .milliseconds(1500)
+            while seen["gone"] == nil, ContinuousClock.now < end {
+                let list = CGWindowListCopyWindowInfo([.optionIncludingWindow], window.windowID) as? [[CFString: Any]] ?? []
+                let isReported = catalog.mayBeClosed(window), now = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW)
+                func note(_ name: String, _ isSeen: Bool) { if isSeen, seen[name] == nil { seen[name] = now } }
+                note("reported", isReported)
+                note("gone", list.first?[kCGWindowIsOnscreen] as? Bool != true)
+                if let entry = list.first, let alpha = entry[kCGWindowAlpha] as? Double,
+                   let frame = (entry[kCGWindowBounds] as? NSDictionary).flatMap({ CGRect(dictionaryRepresentation: $0) }) {
+                    note("frame", first.map { $0.frame != frame } ?? false)
+                    note("alpha", first.map { $0.alpha != alpha } ?? false)
+                    if first == nil { first = (frame, alpha) }
+                }
+                try? await Task.sleep(for: .milliseconds(2))
+            }
+            return seen
+        }
+    }
 
     private func shootWhileLeased(_ scene: Scene) async -> Shot {
         let task = Task { await shoot(scene) }

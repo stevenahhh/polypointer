@@ -68,6 +68,9 @@ public struct Delivery: Hashable, Sendable {
 
 public enum NotDispatchedReason: Hashable, Sendable {
     case unsupported, staleElement, permissionMissing, humanPresent, leaseLost
+    /// The element is there, but the texts that tell which item it is about are not the ones the driver
+    /// last gave for it, or could not be read.
+    case surroundingsChanged
 }
 
 public enum ActionError: Error, Hashable, Sendable {

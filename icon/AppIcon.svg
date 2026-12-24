@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  The app icon of Polypointer: three pointers in step, the person's in front and two agents' behind it.
+
+  Every pointer is the kite that the app draws for a cursor (Sources/OverlayUI/CursorPanel.swift):
+  (0,0) (1,0.55) (0.62,0.68) (0.42,1) on a box of 15 by 18 points, here 26 pixels to the point.
+  Each one is a step of (192, -66) from the next. White is the person. Blue and orange are lighter
+  tints of the first two seat colours of CursorView.palette, so that they stand out on the dark
+  ground. There is no text and no symbol of the system in it.
+
+  The picture is the icon as a bitmap has to hold it on macOS: a rounded square of 824 pixels in a
+  canvas of 1024, without a shadow. Inside it lies the square layout of 1024 that the Human Interface
+  Guidelines ask for, a ground and a few large shapes, scaled by 824/1024. For a layered Icon Composer
+  icon, take the three pointers as layers and the two colours of the ground as its background.
+
+  scripts/make-icon turns this file into the .icns of Polypointer.app. Change the picture here.
+-->
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <!-- In user space, so that the rings below continue the ground without a seam. -->
+    <linearGradient id="ground" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="0" y2="1024">
+      <stop offset="0" stop-color="#394285"/>
+      <stop offset="1" stop-color="#1B2152"/>
+    </linearGradient>
+    <clipPath id="tile">
+      <rect x="100" y="100" width="824" height="824" rx="185.4"/>
+    </clipPath>
+    <path id="person" d="M125 344 L515 601.4 L366.8 662.24 L288.8 812 Z"/>
+    <path id="agent-1" d="M317 278 L707 535.4 L558.8 596.24 L480.8 746 Z"/>
+    <path id="agent-2" d="M509 212 L899 469.4 L750.8 530.24 L672.8 680 Z"/>
+  </defs>
+  <g clip-path="url(#tile)">
+    <g transform="translate(100 100) scale(0.8046875)" stroke-linejoin="round">
+      <rect width="1024" height="1024" fill="url(#ground)"/>
+      <!-- A stroke of 52 rounds the corners of a pointer. The wider stroke in the paint of the
+           ground, drawn first, leaves a ring between it and the pointer behind. -->
+      <use href="#agent-2" fill="#FF9642" stroke="#FF9642" stroke-width="52"/>
+      <use href="#agent-1" fill="url(#ground)" stroke="url(#ground)" stroke-width="84"/>
+      <use href="#agent-1" fill="#4D9BFF" stroke="#4D9BFF" stroke-width="52"/>
+      <use href="#person" fill="url(#ground)" stroke="url(#ground)" stroke-width="84"/>
+      <use href="#person" fill="#FFFFFF" stroke="#FFFFFF" stroke-width="52"/>
+    </g>
+  </g>
+</svg>

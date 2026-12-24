@@ -16,6 +16,7 @@ private struct NoAccessibility: AccessibilitySystem {
     func windows(pid: Int32) throws -> [AXWindow] { [] }
     func focusedWindow(pid: Int32) throws -> AXWindow? { nil }
     func isPutAway(_ window: AXWindow, pid: Int32) -> Bool { false }
+    func tabBars(of window: AXWindow) throws -> [[AXTab]] { [] }
     func observeFocus(pid: Int32, _ onChange: @escaping @Sendable () -> Void) throws -> any AXObservation { throw AXFailure(code: -1) }
     func observeLayout(pid: Int32, _ onChange: @escaping @Sendable () -> Void) throws -> any AXObservation { throw AXFailure(code: -1) }
     func observeClose(of window: AXWindow, pid: Int32, _ onClose: @escaping @Sendable () -> Void) throws -> any AXObservation {

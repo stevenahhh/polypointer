@@ -64,13 +64,15 @@ enum WindowMatching {
     }
 
     /// A missing or empty title is unknown and fits any title, which can only add ambiguity.
-    private static func fits(_ candidate: AXWindow, _ info: WindowInfo) -> Bool {
-        let a = candidate.frame, b = info.frame
-        guard abs(a.minX - b.minX) < tolerance, abs(a.minY - b.minY) < tolerance,
-              abs(a.width - b.width) < tolerance, abs(a.height - b.height) < tolerance
-        else { return false }
+    static func fits(_ candidate: AXWindow, _ info: WindowInfo) -> Bool {
+        guard isSame(candidate.frame, info.frame) else { return false }
         guard let left = candidate.title, let right = info.title, !left.isEmpty, !right.isEmpty else { return true }
         return left == right
+    }
+
+    static func isSame(_ a: CGRect, _ b: CGRect) -> Bool {
+        abs(a.minX - b.minX) < tolerance && abs(a.minY - b.minY) < tolerance
+            && abs(a.width - b.width) < tolerance && abs(a.height - b.height) < tolerance
     }
 }
 

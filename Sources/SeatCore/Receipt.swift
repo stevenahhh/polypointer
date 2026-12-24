@@ -1,6 +1,9 @@
 public enum Refusal: Hashable, Sendable {
     case humanPresent, wouldDivertHumanInput, needsPointerTakeover, noBackend, busy
     case permissionMissing, staleElement, leaseLost
+    /// The window is a tab that is not selected. Only the person can select it or move it into a window
+    /// of its own, because an agent that did it would change what the person sees. The lease stays.
+    case tabNotSelected
     /// Nothing tells the element apart from others, and observing it again does not change that.
     case indistinctElement
     /// A press there would set off another control than the named one, or more than a person could judge, or

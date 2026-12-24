@@ -167,14 +167,15 @@ public actor SeatServer {
         let session = SeatSession(
             seat: seat, engine: engine, denyList: denyList, windows: windows, observer: observer, clock: clock, limits: limits
         )
-        let server = await Self.server(for: session)
         // The SDK's transport only writes here; `BoundedTransport` reads.
         let noInput = open("/dev/null", O_RDONLY | O_CLOEXEC)
         defer { close(noInput) }
         let transport = BoundedTransport(
             StdioTransport(input: FileDescriptor(rawValue: noInput), output: FileDescriptor(rawValue: descriptor)),
-            reading: descriptor, clock: clock, limits: limits, written: { await session.delivered($0) }
+            reading: descriptor, clock: clock, limits: limits, leasedWindow: { [engine] in await engine.leasedWindow(for: seat) },
+            written: { await session.delivered($0) }
         )
+        let server = await Self.server(for: session, over: transport)
         if (try? await server.start(transport: transport)) != nil {
             // Ends with the client's input, a broken connection or the cancellation by `stop`.
             _ = await race(until: nil, on: clock, { try? await server.waitUntilFinished() })
@@ -208,14 +209,16 @@ public actor SeatServer {
         }
     }
 
-    private static func server(for session: SeatSession) async -> Server {
+    private static func server(for session: SeatSession, over transport: BoundedTransport) async -> Server {
         let server = Server(
             info: Implementation(name: "polypointer", version: "0.1.0"), instructions: SeatTool.instructions,
             capabilities: Server.Capabilities(logging: .init(), tools: .init(listChanged: false)),
             configuration: Server.Configuration(maximumSubscriptionStreams: SeatServerLimits.subscriptionStreams)
         )
         for tool in SeatTool.allCases {
-            await server.addTool(tool.definition) { arguments, _ in try await session.call(tool, arguments) }
+            await server.addTool(tool.definition) { arguments, context in
+                try await session.call(tool, arguments, in: transport.window(of: context.requestID))
+            }
         }
         return server
     }

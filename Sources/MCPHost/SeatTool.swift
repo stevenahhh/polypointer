@@ -15,7 +15,8 @@ enum SeatTool: String, CaseIterable {
 
     static let instructions = """
         You work in one window at a time while a person keeps using the same Mac. Call windows_list, \
-        take a window with window_lease, look at it with observe, then act. Only one agent can hold a \
+        take a window with window_lease, look at it with observe, then act. A call is for the window you \
+        held when it arrived, so wait for the answer of window_lease before you send the next one. Only one agent can hold a \
         window, and you lose yours when you disconnect.
         Every action returns a receipt. "done" means the effect was checked. "uncertain" means input was \
         sent but the effect is unknown. A "stopped" receipt with events_posted above zero means that input \

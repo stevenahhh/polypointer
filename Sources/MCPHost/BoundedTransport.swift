@@ -25,6 +25,13 @@ actor BoundedTransport: TransportWrapper {
         var cost: Int { message.count + 256 }
     }
 
+    /// A message whose answer has not begun to be written. A batch is one message with one answer.
+    private struct Open {
+        var requests: Set<ID>
+        /// The window that was leased when the message started.
+        let window: WindowRef?
+    }
+
     /// Longer ids are refused: the SDK drops error answers that are too large, and this connection
     /// would then wait for them forever.
     static let longestID = 1024
@@ -36,15 +43,14 @@ actor BoundedTransport: TransportWrapper {
     private let backlog: Int
     private let unansweredLimit: Int
     private let heldLimit: Int
+    private let leasedWindow: @Sendable () async -> WindowRef?
     private let written: @Sendable (Data) async -> Void
 
     private var unsent = 0
     private var sending = 0
     private var refusing = 0
     private var waitingForSends: [CheckedContinuation<Void, Never>] = []
-    /// The ids of the requests in every message whose answer has not begun to be written. A batch is
-    /// one message with one answer.
-    private var unanswered: [Set<ID>] = []
+    private var unanswered: [Open] = []
     private var held: [Held] = []
     private var heldCost = 0
     /// Cancellations of open requests. They overtake everything that is held.
@@ -60,7 +66,7 @@ actor BoundedTransport: TransportWrapper {
 
     init(
         _ wrapped: any Transport, reading descriptor: Int32, clock: any EngineClock, limits: SeatServerLimits,
-        written: @escaping @Sendable (Data) async -> Void
+        leasedWindow: @escaping @Sendable () async -> WindowRef?, written: @escaping @Sendable (Data) async -> Void
     ) {
         self.wrapped = wrapped
         socket = SocketLines(descriptor, limit: limits.messageBytes)
@@ -69,6 +75,7 @@ actor BoundedTransport: TransportWrapper {
         backlog = limits.backlogBytes
         unansweredLimit = limits.unansweredRequests
         heldLimit = limits.heldBytes
+        self.leasedWindow = leasedWindow
         self.written = written
     }
 
@@ -121,7 +128,8 @@ actor BoundedTransport: TransportWrapper {
     private func next() async throws -> Data? {
         while true {
             if !urgent.isEmpty { return urgent.removeFirst() }
-            if let message = startHeld() { return message }
+            let window = held.isEmpty || isFull ? nil : await leasedWindow()
+            if let message = startHeld(in: window) { return message }
             if inputEnded {
                 if let failure { throw failure }
                 return nil
@@ -130,15 +138,20 @@ actor BoundedTransport: TransportWrapper {
         }
     }
 
-    private var isFull: Bool { unanswered.reduce(sending + refusing) { $0 + $1.count } >= unansweredLimit }
+    private var isFull: Bool { unanswered.reduce(sending + refusing) { $0 + $1.requests.count } >= unansweredLimit }
 
-    private func startHeld() -> Data? {
+    /// The window that was leased when this open request started. Messages start in the order the
+    /// client sent them, but the server runs each request in a task of its own, so a later one can
+    /// overtake it. What the seat holds when a call runs says nothing about what the call is for.
+    func window(of request: ID) -> WindowRef? { unanswered.first { $0.requests.contains(request) }?.window }
+
+    private func startHeld(in window: WindowRef?) -> Data? {
         while !isFull, !held.isEmpty {
             let first = removeHeld(at: 0)
             if first.isRefusal {
                 refuse(with: first.message)
             } else {
-                if !first.requests.isEmpty { unanswered.append(first.requests) }
+                if !first.requests.isEmpty { unanswered.append(Open(requests: first.requests, window: window)) }
                 return first.message
             }
         }
@@ -182,10 +195,10 @@ actor BoundedTransport: TransportWrapper {
     /// An open request is cancelled by the server. One that has not started never starts. The SDK
     /// ignores a cancellation of any other request, so it goes no further.
     private func cancel(_ id: ID) {
-        if let index = unanswered.firstIndex(where: { $0.contains(id) }) {
+        if let index = unanswered.firstIndex(where: { $0.requests.contains(id) }) {
             // The SDK sends no answer to a cancelled request, unless it is already being written.
-            unanswered[index].remove(id)
-            if unanswered[index].isEmpty { unanswered.remove(at: index) }
+            unanswered[index].requests.remove(id)
+            if unanswered[index].requests.isEmpty { unanswered.remove(at: index) }
             let message: Value = [
                 "jsonrpc": "2.0", "method": .string(CancelledNotification.name), "params": ["requestId": id.value],
             ]
@@ -239,7 +252,7 @@ actor BoundedTransport: TransportWrapper {
             throw MCPError.connectionClosed
         }
         let answered = Set(Envelope.parts(of: data).compactMap(\.answer))
-        if let index = unanswered.firstIndex(where: { !$0.isDisjoint(with: answered) }) { unanswered.remove(at: index) }
+        if let index = unanswered.firstIndex(where: { !$0.requests.isDisjoint(with: answered) }) { unanswered.remove(at: index) }
         unsent += data.count
         sending += 1
         defer { sendEnded(data.count) }

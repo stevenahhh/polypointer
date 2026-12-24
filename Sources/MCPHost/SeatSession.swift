@@ -72,7 +72,8 @@ actor SeatSession {
         }
     }
 
-    func call(_ tool: SeatTool, _ values: [String: Value]) async throws -> CallTool.Result {
+    /// `window` is the one the request is for. If the seat holds another by now, nothing is done.
+    func call(_ tool: SeatTool, _ values: [String: Value], in window: WindowRef? = nil) async throws -> CallTool.Result {
         var outcome: Outcome
         do throws(ToolProblem) {
             guard !closed else { throw ToolProblem(.unknownSeat) }
@@ -81,7 +82,7 @@ actor SeatSession {
             }
             running += 1
             defer { running -= 1 }
-            outcome = try await run(tool, ToolArguments(values, allowed: tool.allowedArguments))
+            outcome = try await run(tool, ToolArguments(values, allowed: tool.allowedArguments), in: window)
         } catch {
             guard error.code != ToolProblem.invalidArguments else { throw MCPError.invalidParams(error.message) }
             outcome = Outcome(fields: ["error": .string(error.code), "message": .string(error.message)], isError: true)
@@ -100,45 +101,44 @@ actor SeatSession {
         receipt.fields.merging(["receipt": .int(number)]) { own, _ in own }
     }
 
-    private func run(_ tool: SeatTool, _ arguments: ToolArguments) async throws(ToolProblem) -> Outcome {
+    private func run(_ tool: SeatTool, _ arguments: ToolArguments, in window: WindowRef?) async throws(ToolProblem) -> Outcome {
         switch tool {
         case .windowsList:
             return try await listWindows()
         case .windowLease:
             return try await lease(arguments.windowID())
         case .observe:
-            return try await observe(includeImage: arguments.bool("include_image"))
+            return try await observe(window, includeImage: arguments.bool("include_image"))
         case .waitFor:
-            return try await waitFor(arguments)
+            return try await waitFor(arguments, in: window)
         case .click:
             return try await perform(
-                .click(arguments.requiredTarget("target"), expect: arguments.condition("expect")), arguments)
+                .click(arguments.requiredTarget("target"), expect: arguments.condition("expect")), arguments, in: window)
         case .typeText:
             return try await perform(
-                .typeText(arguments.requiredString("text"), into: arguments.target("target")), arguments)
+                .typeText(arguments.requiredString("text"), into: arguments.target("target")), arguments, in: window)
         case .pressKey:
             let key = KeyPress(key: try arguments.requiredString("key"), modifiers: try arguments.modifiers())
-            return try await perform(.pressKey(key, expect: arguments.condition("expect")), arguments)
+            return try await perform(.pressKey(key, expect: arguments.condition("expect")), arguments, in: window)
         case .scroll:
             return try await perform(
                 .scroll(
                     arguments.requiredTarget("target"), dx: arguments.number("dx") ?? 0, dy: arguments.number("dy") ?? 0
-                ), arguments)
+                ), arguments, in: window)
         case .drag:
             return try await perform(
                 .drag(
                     from: arguments.requiredTarget("from"), to: arguments.requiredTarget("to"),
                     kind: arguments.dragKind(), expect: arguments.condition("expect")
-                ), arguments)
+                ), arguments, in: window)
         }
     }
 
-    private func perform(_ intent: Intent, _ arguments: ToolArguments) async throws(ToolProblem) -> Outcome {
+    private func perform(_ intent: Intent, _ arguments: ToolArguments, in window: WindowRef?) async throws(ToolProblem) -> Outcome {
         let risk = try arguments.declaredRisk()
-        // The action is for this window. The lease can move during the check, so the engine compares
-        // the two again in the step that starts the action.
-        let window = await engine.leasedWindow(for: seat)
-        if let window { try await requireKnown(window) }
+        // The lease can move at any time until the engine compares it with `window`, in the same step
+        // that starts the action.
+        if let window, await engine.leasedWindow(for: seat) == window { try await requireKnown(window) }
         // From here to the engine nothing else runs in this session. An action that got there after
         // `finish` would have a receipt that nobody is told of.
         guard !closed else { throw ToolProblem(.unknownSeat) }
@@ -204,8 +204,8 @@ actor SeatSession {
         return Outcome(fields: ["leased_window_id": .int(Int(id))])
     }
 
-    private func observe(includeImage: Bool) async throws(ToolProblem) -> Outcome {
-        let raced = try await whileLeased(for: limits.readTimeout) { [observer] window in
+    private func observe(_ window: WindowRef?, includeImage: Bool) async throws(ToolProblem) -> Outcome {
+        let raced = try await whileLeased(window, for: limits.readTimeout) { [observer] window in
             await Result { () async throws(PerceptionError) in
                 try await observer.observe(window, includeImage: includeImage)
             }
@@ -216,25 +216,25 @@ actor SeatSession {
         return Outcome(fields: fields, image: seen.image)
     }
 
-    private func waitFor(_ arguments: ToolArguments) async throws(ToolProblem) -> Outcome {
+    private func waitFor(_ arguments: ToolArguments, in window: WindowRef?) async throws(ToolProblem) -> Outcome {
         guard let condition = try arguments.condition("condition") else { throw .invalid("'condition' is required.") }
         let seconds = try arguments.number("timeout_seconds") ?? 10
         guard seconds > 0, seconds <= 60 else { throw .invalid("'timeout_seconds' must be above 0 and at most 60.") }
-        let raced = try await whileLeased(for: .seconds(seconds)) { [observer] window in
+        let raced = try await whileLeased(window, for: .seconds(seconds)) { [observer] window in
             await Result { () async throws(PerceptionError) in try await observer.waitFor(condition, in: window) }
         }
         if case .timedOut = raced { return Outcome(fields: ["met": false, "reason": "timed_out"]) }
         return Outcome(fields: ["met": true, "observed": .string(try Self.value(raced).summary)])
     }
 
-    /// Reads the leased window for at most `duration`, and only while the seat keeps it: a lease
+    /// Reads `window` for at most `duration`, and only while the seat holds it: a lease
     /// that ends or moves ends the read, and nothing read from the window is returned. The same
     /// holds when the agent may no longer know of the window after the read.
     private func whileLeased<T: Sendable>(
-        for duration: Duration, _ read: @escaping @Sendable (WindowRef) async -> Result<T, PerceptionError>
+        _ window: WindowRef?, for duration: Duration, _ read: @escaping @Sendable (WindowRef) async -> Result<T, PerceptionError>
     ) async throws(ToolProblem) -> Raced<Result<T, PerceptionError>> {
         let events = engine.cursorEvents()
-        guard let window = await engine.leasedWindow(for: seat) else { throw .noLease }
+        guard let window, await engine.leasedWindow(for: seat) == window else { throw .noLease }
         try await requireKnown(window)
         let raced = await race(
             until: clock.now + duration, on: clock,

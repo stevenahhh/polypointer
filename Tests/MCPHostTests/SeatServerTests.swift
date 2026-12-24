@@ -206,7 +206,7 @@ import Testing
             observer: FakeObserver(), clock: host.clock, limits: SeatServerLimits()
         )
         _ = try await session.call(.windowLease, ["window_id": 10])
-        let action = Task { try await session.call(.click, TestClient.clickArguments) }
+        let action = Task { try await session.call(.click, TestClient.clickArguments, in: FakeCatalog.first) }
         try await started.wait()
         action.cancel()
         _ = try await within { try await action.value }
@@ -259,6 +259,28 @@ import Testing
         try await host.stop()
     }
 
+    /// The later request overtook the earlier one before the session saw either.
+    @Test(arguments: [SeatTool.click, .observe, .waitFor])
+    func aCallThatWasOvertakenByALeaseIsRefused(_ tool: SeatTool) async throws {
+        let backend = FakeBackend(), observer = FakeObserver(), host = try await Host(backend: backend)
+        let engine = host.app.engine
+        let session = SeatSession(
+            seat: try await engine.openSeat(), engine: engine, denyList: try LeaseDenyList.bundled(), windows: host.catalog,
+            observer: observer, clock: host.clock, limits: SeatServerLimits()
+        )
+        _ = try await session.call(.windowLease, ["window_id": 11])
+        let arguments: [String: Value] = switch tool {
+        case .click: TestClient.clickArguments
+        case .waitFor: ["condition": ["kind": "text_present", "text": "Saved"]]
+        default: [:]
+        }
+        let answer = try await session.call(tool, arguments, in: FakeCatalog.first).structuredContent?.objectValue
+        #expect(answer?["reason"] ?? answer?["error"] == "lease_lost")
+        #expect(backend.seen.value.isEmpty)
+        #expect(!observer.started.value)
+        try await host.stop()
+    }
+
     /// An action that is still being checked when the session ends must not reach the engine: its
     /// receipt would come after the last report, and nobody would be told.
     @Test func anActionThatHasNotReachedTheEngineWhenTheSessionEndsNeverDoes() async throws {
@@ -274,7 +296,7 @@ import Testing
             checking.fire()
             await resume.hold()
         }
-        let action = Task { try await session.call(.click, TestClient.clickArguments) }
+        let action = Task { try await session.call(.click, TestClient.clickArguments, in: FakeCatalog.first) }
         try await checking.wait()
         await engine.closeSeat(seat)
         try await within { await session.finish() }
@@ -294,7 +316,7 @@ import Testing
             observer: FakeObserver(), clock: host.clock, limits: SeatServerLimits()
         )
         _ = try await session.call(.windowLease, ["window_id": 10])
-        let action = Task { try await session.call(.click, TestClient.clickArguments) }
+        let action = Task { try await session.call(.click, TestClient.clickArguments, in: FakeCatalog.first) }
         try await started.wait()
         let ending = Task {
             await session.finish()
@@ -319,8 +341,8 @@ import Testing
             observer: FakeObserver(), clock: host.clock, limits: SeatServerLimits()
         )
         _ = try await session.call(.windowLease, ["window_id": 10])
-        for _ in 0..<SeatSession.keptReceipts { _ = try await session.call(.click, TestClient.clickArguments) }
-        let refused = try await session.call(.click, TestClient.clickArguments).structuredContent?.objectValue
+        for _ in 0..<SeatSession.keptReceipts { _ = try await session.call(.click, TestClient.clickArguments, in: FakeCatalog.first) }
+        let refused = try await session.call(.click, TestClient.clickArguments, in: FakeCatalog.first).structuredContent?.objectValue
         #expect(refused?["error"] == "receipts_pending")
         #expect(refused?["earlier_receipts"]?.arrayValue?.count == SeatSession.keptReceipts)
         #expect(backend.seen.value.count == SeatSession.keptReceipts)

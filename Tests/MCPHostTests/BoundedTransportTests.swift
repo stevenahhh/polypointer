@@ -35,6 +35,7 @@ private actor FakeWriter: Transport {
 private final class Line: Sendable {
     let transport: BoundedTransport
     let messages: AsyncThrowingStream<Data, any Error>
+    let leased = Watched<WindowRef?>(nil)
     let read = Watched<[String]>([])
     let ended = Signal()
     let failed = Signal()
@@ -55,7 +56,7 @@ private final class Line: Sendable {
         limits.unansweredRequests = limit
         limits.messageBytes = messageBytes
         limits.heldBytes = heldBytes
-        transport = BoundedTransport(writer, reading: own, clock: ManualClock(), limits: limits, written: { [written] data in
+        transport = BoundedTransport(writer, reading: own, clock: ManualClock(), limits: limits, leasedWindow: { [leased] in leased.value }, written: { [written] data in
             written.update { $0.append(data) }
         })
         messages = await transport.receive()
@@ -168,6 +169,21 @@ private final class Line: Sendable {
         try await line.answer(2, 3)
         try await line.read.wait { $0.count == 5 }
         #expect(line.read.value.suffix(2) == [Line.request(8), Line.request(10)])
+        try await line.finish()
+    }
+
+    @Test func aRequestIsForTheWindowThatWasLeasedWhenItStarted() async throws {
+        let line = try await Line(limit: 2)
+        line.leased.update { $0 = FakeCatalog.first }
+        line.send(Line.request(1), Line.request(2), Line.request(3))
+        try await line.holds(after: 2)
+        line.leased.update { $0 = FakeCatalog.second }
+        #expect(await line.transport.window(of: 1) == FakeCatalog.first)
+        try await line.answer(1)
+        try await line.read.wait { $0.count == 3 }
+        #expect(await line.transport.window(of: 1) == nil)
+        #expect(await line.transport.window(of: 2) == FakeCatalog.first)
+        #expect(await line.transport.window(of: 3) == FakeCatalog.second)
         try await line.finish()
     }
 

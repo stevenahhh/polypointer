@@ -101,16 +101,16 @@ final class PromptView: NSView {
             icon.size = CGSize(width: 1.4 * font.pointSize, height: 1.4 * font.pointSize)
             return icon
         }
-        return symbol("cursorarrow.motionlines", font) ?? NSImage()
+        return symbol("cursorarrow.motionlines", .init(pointSize: font.pointSize, weight: .regular)) ?? NSImage()
     }
 
-    private static func symbol(_ name: String, _ font: NSFont) -> NSImage? {
-        NSImage(systemSymbolName: name, accessibilityDescription: nil)?
-            .withSymbolConfiguration(.init(pointSize: font.pointSize, weight: .regular))
-    }
-
+    /// A second configuration would replace the first one, so size and colors come together.
     private static func caution(_ font: NSFont) -> NSImage? {
-        symbol("exclamationmark.triangle.fill", font)?.withSymbolConfiguration(.preferringMulticolor())
+        symbol("exclamationmark.triangle.fill", .init(pointSize: font.pointSize, weight: .regular).applying(.preferringMulticolor()))
+    }
+
+    private static func symbol(_ name: String, _ configuration: NSImage.SymbolConfiguration) -> NSImage? {
+        NSImage(systemSymbolName: name, accessibilityDescription: nil)?.withSymbolConfiguration(configuration)
     }
 
     /// In prompts about an agent symbols stand in a column of their own, so title and reasons begin at one edge.

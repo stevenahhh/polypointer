@@ -5,12 +5,13 @@ import Testing
 /// The panel is never shown here.
 @MainActor
 struct PromptPanelTests {
+    private let names = SeatNames(directory: FakeDirectory(), text: Localizer(preferences: ["en"]))
     private let app = PromptSubject.newApp(Fixture.app(.team(identifier: "com.example.tool", team: "ABCDE12345"), path: "/tmp/tool"))
 
     private func panel(on display: Display = Fixture.display) -> PromptPanel {
         PromptPanel(
-            names: SeatNames(directory: FakeDirectory(), text: Localizer(preferences: ["en"])), displays: { [display] },
-            activeDisplay: { nil }, present: { _ in }, announce: { _ in }, voiceOver: VoiceOverWatch(isOn: false)
+            names: names, displays: { [display] }, activeDisplay: { nil }, present: { _ in }, announce: { _ in },
+            voiceOver: VoiceOverWatch(isOn: false)
         )
     }
 
@@ -62,6 +63,14 @@ struct PromptPanelTests {
         view.toggleDetails()
         #expect(panel.panel.frame.width == width)
         #expect(try places() == before)
+    }
+
+    @Test func symbolsGrowWithTheText() {
+        let heights = [CGFloat(1), 1.3].map { scale in
+            let content = PromptContent(.action(Fixture.request), names: names, styles: TextStyles(scale: scale))
+            return all(PromptView(content, onDown: { _, _ in }, onUp: { _, _ in })).compactMap { ($0 as? NSImageView)?.image?.size.height }
+        }
+        #expect(heights[0].count == 3 && zip(heights[0], heights[1]).allSatisfy { $0 < $1 })
     }
 
     @Test func aDisplayWithoutRoomGetsASmallerPrompt() throws {

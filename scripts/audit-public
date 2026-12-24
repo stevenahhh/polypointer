@@ -62,7 +62,10 @@ def has_letter_and_digit(value):
 SECRET_PATTERNS = [
     ("secret:github-token", re.compile(rb"\b(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{50,})"), 0, None),
     ("secret:aws-access-key", re.compile(rb"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b"), 0, None),
-    ("secret:private-key", re.compile(rb"-----BEGIN (?:[A-Z]+ )*PRIVATE KEY-----"), 0, None),
+    ("secret:private-key", re.compile(rb"-----BEGIN (?:[A-Z]+ )*PRIVATE KEY(?: BLOCK)?-----"), 0, None),
+    ("secret:gitlab-token", re.compile(rb"\bgl(?:pat|dt|ptt|rt|soat|agent)-[A-Za-z0-9_-]{20,}"), 0, None),
+    ("secret:stripe-key", re.compile(rb"\b(?:[sr]k_(?:live|test)|whsec)_[A-Za-z0-9]{16,}"), 0, None),
+    ("secret:npm-token", re.compile(rb"\bnpm_[A-Za-z0-9]{36}\b"), 0, None),
     ("secret:slack-token", re.compile(rb"\bxox[abprs]-[A-Za-z0-9-]{10,}"), 0, None),
     ("secret:google-api-key", re.compile(rb"\bAIza[0-9A-Za-z_-]{35}\b"), 0, None),
     ("secret:api-secret-key", re.compile(rb"\bsk-(?:ant-|proj-)?[A-Za-z0-9_-]{32,}"), 0, None),
@@ -71,8 +74,14 @@ SECRET_PATTERNS = [
     (
         "secret:assigned-credential",
         re.compile(
-            rb"(?i)\b(?:api[_-]?key|secret|token|passw(?:or)?d|credential)[A-Za-z0-9_]*[\"']?\s*[:=]\s*[\"']([A-Za-z0-9+/=_-]{20,})[\"']"
+            rb"(?i)(?:api[_-]?key|secret|token|passw(?:or)?d|credential)[A-Za-z0-9_]*[\"']?\s*[:=]\s*[\"']([A-Za-z0-9+/=_-]{20,})[\"']"
         ),
+        1,
+        has_letter_and_digit,
+    ),
+    (
+        "secret:assigned-credential",
+        re.compile(rb"(?i)(?:api[_-]?key|secret|token|passw(?:or)?d|credential)[A-Za-z0-9_]*\s*[:=]\s*(?![\"'])([A-Za-z0-9+/=_.~-]{16,})"),
         1,
         has_letter_and_digit,
     ),
@@ -554,6 +563,28 @@ def self_test():
                            "nobom-be.txt": text16.encode("utf-16-be")})
         code, output = audit_run("--repo", wide)
         check("a token in UTF-16 text is found", all(name + ":1" in output for name in ("bom.txt", "nobom-le.txt", "nobom-be.txt")))
+
+        value = "Ab12Cd34Ef56Gh78Ij90Kl"
+        kinds = repo_with("kinds")
+        commit(kinds, "x", {
+            "env.txt": "API_KEY=" + value + "\n",
+            "yaml.txt": "password: " + value + "\n",
+            "quoted-env.txt": "GITHUB_TOKEN=\"" + value + "\"\n",
+            "npmrc.txt": "//registry.example.test/:_auth" + "Token=" + value + "\n",
+            "pgp.txt": "-----BEGIN PGP " + "PRIVATE KEY BLOCK-----\n",
+            "gitlab.txt": "glpat-" + "Ab1" * 8 + "\n",
+            "stripe.txt": "sk_" + "live_" + "Zq3" * 7 + "\n",
+            "npm.txt": "npm_" + "Ab1" * 12 + "\n",
+            "placeholders.txt": "password: ${PASSWORD}\ntoken = <your token>\nsecret: String\nlet token = makeToken()\n",
+        })
+        code, output = audit_run("--repo", kinds)
+        for name in ("env", "yaml", "quoted-env", "npmrc"):
+            check("a credential assigned in %s.txt is found" % name,
+                  re.search(r"secret:assigned-credential .* %s\.txt:1" % name, output))
+        for name, kind in (("pgp", "private-key"), ("gitlab", "gitlab-token"), ("stripe", "stripe-key"), ("npm", "npm-token")):
+            check("a %s secret is found" % name, re.search(r"secret:%s .* %s\.txt:1" % (kind, name), output))
+        check("placeholders are not credentials", "placeholders.txt" not in output)
+        check("no credential value is printed", value not in output and "Ab1Ab1" not in output and "Zq3Zq3" not in output)
 
         fake_mac(identities=False)
         code, output = audit_run("--repo", clean)

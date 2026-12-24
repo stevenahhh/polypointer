@@ -78,8 +78,11 @@ struct GuidePage: Sendable {
 
         이제 "동작 줄이기"를 끄고 "계속"을 다시 누르세요. 이번에는 에이전트 커서가 미끄러지듯 움직이면 정상입니다.
 
+        "다시"가 보이면 설정이 아직 바뀌지 않은 것입니다. 설정을 확인하고 "계속"을 다시 누르세요. 그래도 그대로이거나 커서가 움직이지 \
+        않으면 "건너뛰기"를 누르세요.
+
         평소에 켜 두셨다면 시험이 끝난 뒤 다시 켜세요. 중간에 그만두실 때도 원래대로 돌려놓으세요.
-        """, buttons: [.goOn], clicks: 2...2)
+        """, buttons: [.skip, .goOn], clicks: 2...2)
     static let voice = GuidePage(
         title: "11단계", text: """
         Command와 F5를 함께 눌러 VoiceOver를 켜세요. 노트북 키보드에서는 Fn도 함께 누르세요. 환영 창이 열리면 Return 키를 누르세요. \
@@ -100,8 +103,9 @@ struct GuidePage: Sendable {
 
             누를 때마다 메뉴 막대 아이콘이 동그라미 안에 네모가 있는 모양으로 바뀌면 정상입니다.
 
-            "응용 프로그램 강제 종료" 창이 열리면 Control이 빠진 것입니다. 그 창을 닫고 다시 누르세요.
-            """, clicks: 0...1)
+            "응용 프로그램 강제 종료" 창이 열리면 Control이 빠진 것입니다. 그 창을 닫고 다시 누르세요. \
+            몇 번 눌러도 아이콘이 바뀌지 않으면 "건너뛰기"를 누르세요.
+            """, buttons: [.skip], clicks: 0...1)
     }
 
     static let shortcutKeys = ["Control, Option, Command, Esc", "Control, Option, Command, Delete", "Control, Shift, Command, Esc"]

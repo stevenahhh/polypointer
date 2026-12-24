@@ -23,6 +23,8 @@ final class OverlaySession {
     private struct Closed: Error {}
     /// The owner chose to leave out this step.
     private struct Skipped: Error {}
+    /// The owner saw that nothing happens, or it was tried often enough.
+    private struct NoEffect: Error { let reason: String }
     /// The harness itself does not work, so the step says nothing about the overlay.
     private struct Broken: Error { let reason: String }
 
@@ -119,6 +121,10 @@ final class OverlaySession {
             if step.result != .pass { reasons[sub] = detail["reason"] as? String ?? (detail["repeatedFor"] as? [String])?.last }
             if step.result == .fail { trial.fail([:]) }
             trial.end(pass: step.result == .pass, metrics: [:], detail: detail)
+        } catch let nothing as NoEffect {
+            results[sub] = .untested
+            reasons[sub] = nothing.reason
+            trial.end(pass: false, metrics: [:], detail: ["result": Result.untested.rawValue, "reason": nothing.reason])
         } catch is Skipped {
             results[sub] = .skipped
             reasons[sub] = "by the owner"
@@ -397,6 +403,10 @@ final class OverlaySession {
                     let before = await stage.stopCount()
                     while await !OverlayStage.wait(0.5, until: { await self.stage.stopCount() > before }) {
                         if inbox.isClosed { throw Closed() }
+                        if wasSkipped(since: mark) {
+                            if let question { _ = await stage.withdraw(question) }
+                            throw NoEffect(reason: "the shortcut had no effect")
+                        }
                     }
                     let wasOpen = stage.menuIsOpen, otherInFront = !NSApplication.shared.isActive
                     let promptGone = await OverlayStage.wait(1) { self.stage.promptPanel == nil }
@@ -414,6 +424,10 @@ final class OverlaySession {
             }
         }
         await stage.host.resume()
+    }
+
+    private func wasSkipped(since mark: Int) -> Bool {
+        inbox.items.dropFirst(mark).contains { if case .button(.skip) = $0 { true } else { false } }
     }
 
     /// Case 15.
@@ -487,9 +501,19 @@ final class OverlaySession {
         var links: [Bool] = []
         var isMeasured = true
         for isReduced in [true, false] {
-            while true {
-                _ = try await next(from: inbox.mark) { if case .button(.goOn) = $0 { true } else { false } }
+            for number in 1...Self.tries {
+                let mark = inbox.mark
+                _ = try await next(from: mark) {
+                    switch $0 {
+                    case .button(.goOn), .button(.skip): true
+                    default: false
+                    }
+                }
+                if wasSkipped(since: mark) { throw NoEffect(reason: "the setting or the cursor did not change") }
                 if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion == isReduced { break }
+                guard number < Self.tries else { throw NoEffect(reason: "the setting did not change") }
+                guide.askAgain(false)
+                try await pause(0.3)
                 guide.askAgain(true)
             }
             guide.askAgain(false)

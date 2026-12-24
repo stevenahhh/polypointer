@@ -2,6 +2,12 @@ import SeatCore
 import SystemKit
 import Synchronization
 
+/// What the classifier was last told about a target, and so what an approval is for.
+struct Told: Hashable, Sendable {
+    let surroundings: Surroundings
+    let isInWebContent: Bool?
+}
+
 /// The element a reference named when it was last observed.
 struct Referenced: Sendable {
     /// From the window down to the element. Accessibility references compare by identity, so another
@@ -9,8 +15,7 @@ struct Referenced: Sendable {
     let path: [AXElement]
     let content: NodeContent
     let fingerprint: Fingerprint
-    /// What the classifier was last told about the item, and so what an approval is for.
-    let told: Surroundings?
+    let told: Told?
 
     var window: AXElement { path[0] }
     var element: AXElement { path[path.count - 1] }
@@ -31,7 +36,7 @@ final class References: Sendable {
     private struct State {
         var windows: [(window: WindowRef, observed: Observed)] = []
         var issued: UInt64 = 0
-        var told: [String: Surroundings] = [:]
+        var told: [String: Told] = [:]
     }
 
     private let state = Mutex(State())
@@ -89,8 +94,8 @@ final class References: Sendable {
             fingerprint: TreeOutline(observed.tree).fingerprint(of: index), told: told)
     }
 
-    func tell(_ surroundings: Surroundings, about reference: ElementRef) {
-        state.withLock { $0.told[reference.token] = surroundings }
+    func tell(_ told: Told, about reference: ElementRef) {
+        state.withLock { $0.told[reference.token] = told }
     }
 
     /// Nil when the latest observation did not show the element.

@@ -22,6 +22,7 @@ extension AccessibilityDriver {
             let gathered = Result { try facts(operation, target, expect, in: window, after: first?.basis) }
             if case .failure(let failure as AXCallFailure) = gathered, failure != .invalidElement { throw failure }
             let root = try locate(window)
+            if let told = target.told, told.isInWebContent != isInWebContent(target) { throw Problem.stale }
             // An element that is another one by now is stale, whatever else was wrong with it.
             let content = try check(target, root: root, evidence: (try? gathered.get())?.basis.evidence ?? [])
             guard let facts = try gathered.get() else { return nil }

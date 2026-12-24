@@ -217,7 +217,7 @@ public final class AccessibilityDriver: Sendable {
     func checkItem(_ target: Referenced, in tree: WindowTree) throws -> (outline: TreeOutline, index: Int) {
         let outline = TreeOutline(tree)
         guard let index = outline.index(of: target.element) else { throw Problem.stale }
-        guard target.told == nil || target.told == outline.surroundings(of: index) else { throw Problem.textsChanged }
+        guard target.told == nil || target.told?.surroundings == outline.surroundings(of: index) else { throw Problem.textsChanged }
         try checkFingerprint(target, at: index, in: outline)
         return (outline, index)
     }

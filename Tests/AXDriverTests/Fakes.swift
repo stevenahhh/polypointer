@@ -390,7 +390,7 @@ final class FakeApp: AccessibilityCalls, WindowLocating {
     }
     func element(_ link: AXLink, of element: AXElement) throws(AXCallFailure) -> AXElement? {
         let found = try find(element)
-        guard link == .parent else { return found.links[link].map(Self.element) }
+        guard link == .parent, found.links[link] == nil else { return found.links[link].map(Self.element) }
         let id = Self.id(element)
         return change { $0.elements.first { $0.value.children.contains(id) }?.key }.map(Self.element)
     }

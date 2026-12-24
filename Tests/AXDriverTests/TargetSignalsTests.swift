@@ -428,4 +428,29 @@ import Testing
         #expect(AccessibilityDriver.isInDialogOrBar([AXAttributes(role: "AXWindow", isSecure: true), button]) { _ in false } == nil)
         #expect(AccessibilityDriver.isInDialogOrBar([AXAttributes(role: "AXWindow"), button]) { _ in false } == false)
     }
+
+    // MARK: - Web content
+
+    /// A button in a group. The parent of the group is what contains it, or what it says itself.
+    @Test(arguments: [("AXGroup", nil, false), ("AXWebArea", nil, true), ("AXGroup", 20, true), ("AXGroup", 99, nil)] as [(String, Int32?, Bool?)])
+    func webContentIsRuledOutOnlyByTheWholePath(role: String, parent: Int32?, expected: Bool?) async throws {
+        app.add(8, role)
+        app.add(9, "AXGroup", to: 8) { $0.links[.parent] = parent }
+        app.addButton(10, "Save", to: 9)
+        // Listed nowhere, and there is no element 99.
+        app.change { $0.elements[20] = FakeElement(attributes: AXAttributes(role: "AXWebArea")) }
+        #expect(try await harness.signals(harness.ref("Save")).isInWebContent == expected)
+    }
+
+    @Test(arguments: [true, false]) func aTargetThatIsInWebContentByNowIsNotPressed(isLate: Bool) async throws {
+        app.add(9, "AXGroup")
+        app.addButton(10, "Save", to: 9)
+        app.change { $0.elements[20] = FakeElement(attributes: AXAttributes(role: "AXWebArea")) }
+        let ref = try await harness.ref("Save")
+        #expect(try await harness.signals(ref).isInWebContent == false)
+        let change: @Sendable () -> Void = { [app] in app.change { state in state.change(9) { $0.links[.parent] = 20 } } }
+        if isLate { harness.validity.during(1, change) } else { change() }
+        #expect(try await harness.perform(.click(.element(ref))).error == .notDispatched(.staleElement))
+        #expect(app.pressed.isEmpty)
+    }
 }

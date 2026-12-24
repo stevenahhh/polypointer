@@ -21,6 +21,9 @@ public struct TargetSignals: Hashable, Sendable {
     /// Whether the target stands in a dialog, sheet, popover or toolbar, or is the button that closes the
     /// window. Nil when that cannot be told, as in web content: a page can claim any role.
     public let isInDialogOrBar: Bool?
+    /// Whether web content is around the target. False only when every element from the target up to the
+    /// window was read, and nil when that did not succeed. It is compared before an action too.
+    public let isInWebContent: Bool?
     public let isSecure: Bool
     /// Text can be inserted here without a key press: the text can be set, the element offers no press
     /// action, and no web content is around it. False also when any of this is not known.
@@ -61,15 +64,17 @@ extension AccessibilityDriver {
             let (outline, index) = try checkFingerprint(found, in: readTree(root))
             let surroundings = outline.surroundings(of: index)
             let content = try check(found, root: root, evidence: outline.evidence(of: index, withTold: false))
-            references.tell(surroundings, about: ref)
+            let isInWebContent = isInWebContent(found)
+            references.tell(Told(surroundings: surroundings, isInWebContent: isInWebContent), about: ref)
             let path = try found.path.map { try calls.attributes(of: $0) }
             let form = path.dropLast().lastIndex { $0.subrole == "AXLandmarkForm" }.flatMap { outline.index(of: found.path[$0]) }
             let defaultButton = try defaultButton(around: found)
             return TargetSignals(
                 role: content.role, label: content.label, visibleText: try visibleText(of: found, content),
                 surroundings: surroundings, isInListItem: outline.isInItem(index),
-                isInDialogOrBar: Self.isInDialogOrBar(path) { outline.index(of: found.path[$0]).flatMap(outline.isInItem) == false }, isSecure: content.isSecure,
-                takesInsertedText: takesInsertedText(found, content),
+                isInDialogOrBar: Self.isInDialogOrBar(path) { outline.index(of: found.path[$0]).flatMap(outline.isInItem) == false },
+                isInWebContent: isInWebContent, isSecure: content.isSecure,
+                takesInsertedText: isInWebContent == false && takesInsertedText(found, content),
                 isDefaultButton: defaultButton == found.element,
                 defaultButtonLabel: try defaultButton.flatMap(label),
                 isInForm: try form != nil || isBesideField(found), asksPassword: outline.asksPassword(form ?? 0),
@@ -120,11 +125,22 @@ extension AccessibilityDriver {
         return [path[0], target].contains { $0.isSecure && $0.subrole == nil } ? nil : false
     }
 
+    /// Goes up by the parents, because an app can leave the web area out of the children it lists.
+    func isInWebContent(_ target: Referenced) -> Bool? {
+        var next: AXElement? = target.element
+        for _ in 0...limits.depth {
+            guard let element = next, let found = try? calls.attributes(of: element) else { return nil }
+            if found.role == "AXWebArea" { return true }
+            if element == target.window { return false }
+            next = try? calls.element(.parent, of: element)
+        }
+        return nil
+    }
+
     private func takesInsertedText(_ target: Referenced, _ content: NodeContent) -> Bool {
         guard Self.textRoles.contains(content.role), content.isEnabled, !content.unread.contains(.isEnabled) else { return false }
         do {
             return try calls.canSet(.value, of: target.element) && !calls.canPress(target.element)
-                && !target.path.contains { try calls.attributes(of: $0).role == "AXWebArea" }
         } catch {
             return false
         }

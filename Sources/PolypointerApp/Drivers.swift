@@ -24,8 +24,15 @@ protocol WindowReader: Sendable {
     func reads(_ window: WindowRef) -> Bool
     func elements(of window: WindowRef) async throws(PerceptionError) -> [ObservedElement]
     func waitFor(_ condition: Condition, in window: WindowRef) async throws(PerceptionError) -> Observation
-    /// Nil when the target is not known.
-    func facts(about target: Target?, in window: WindowRef) async -> TargetFacts?
+    /// The focused element when `target` is nil.
+    func facts(about target: Target?, in window: WindowRef) async -> TargetAnswer
+}
+
+enum TargetAnswer: Sendable {
+    case known(TargetFacts)
+    case unknown
+    /// Nothing tells the element apart from others, however often it is observed.
+    case indistinct
 }
 
 /// What a driver found out about a target. Nil always means "not known".
@@ -70,13 +77,32 @@ struct RiskTargets: RiskTargetResolving {
     let drivers: Drivers
 
     func resolve(_ target: Target?, in window: WindowRef) async -> RiskTarget? {
-        await drivers.reader(of: window)?.facts(about: target, in: window).map { RiskTarget($0) }
+        guard case .known(let facts) = await drivers.reader(of: window)?.facts(about: target, in: window) else { return nil }
+        return RiskTarget(facts)
     }
 }
 
-/// For a build without any backend. The engine asks for a rating before it looks for a backend, and
-/// refuses a target that nobody knows as `staleElement`, which tells an agent to look again. Rated
-/// safe, the action reaches the true answer: there is no backend. None can act on the rating.
-struct NothingCanAct: RiskClassifier {
-    func classify(_ intent: Intent, context: OfferContext) async -> RiskAssessment { RiskAssessment(level: .safe) }
+/// Rates an action by its targets, and refuses it when one of them cannot be told apart from others.
+struct TargetClassifier: RiskClassifier {
+    private let drivers: Drivers
+    private let rater: ElementRiskClassifier
+
+    init(drivers: Drivers) {
+        self.drivers = drivers
+        rater = ElementRiskClassifier(resolver: RiskTargets(drivers: drivers))
+    }
+
+    func classify(_ intent: Intent, context: OfferContext) async -> RiskAssessment {
+        await classify(intent, context: context, by: nil)
+    }
+
+    func classify(_ intent: Intent, context: OfferContext, by backend: BackendKind?) async -> RiskAssessment {
+        if let reader = drivers.reader(of: context.window) {
+            for target in intent.allTargets {
+                guard case .indistinct = await reader.facts(about: target, in: context.window) else { continue }
+                return RiskAssessment(level: .risky, refusal: .indistinctElement)
+            }
+        }
+        return await rater.classify(intent, context: context, by: backend)
+    }
 }

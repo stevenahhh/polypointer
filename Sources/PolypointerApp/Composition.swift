@@ -57,11 +57,9 @@ final class Composition {
         let prompts = Prompts(connectionLimit: serverLimits.promptTimeout)
         let listings = Listings(catalog: edges.services.catalog)
 
-        let classifier: any RiskClassifier =
-            drivers.backends.isEmpty ? NothingCanAct() : ElementRiskClassifier(resolver: RiskTargets(drivers: drivers))
         let host = SeatHost(
             backends: drivers.backends, humanFocus: edges.services.focus, denyList: denyList, clock: edges.clock,
-            classifier: classifier, gate: prompts, guardPolicy: drivers.guardPolicy, limits: engineLimits
+            classifier: TargetClassifier(drivers: drivers), gate: prompts, guardPolicy: drivers.guardPolicy, limits: engineLimits
         )
 
         let menu = AppMenu(

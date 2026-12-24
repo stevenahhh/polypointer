@@ -53,6 +53,7 @@ final class TestApp {
     let access = FakePermissionAccess()
     let granted = Shared(Set(SystemKit.Permission.allCases))
     let directory: String
+    private var edges: AppEdges!
     private let uptime = Shared<TimeInterval>(1000)
     private(set) var composition: Composition!
     private(set) var quits = 0
@@ -98,6 +99,7 @@ final class TestApp {
         edges.startServices = { $0.focus.appActivated(Desk.person.pid) }
         // The rest of `start` shows the menu bar item.
         edges.startOverlay = { $0.follow() }
+        self.edges = edges
         composition = try Composition(edges, quit: { [unowned self] in quits += 1 })
     }
 
@@ -135,6 +137,12 @@ final class TestApp {
             #expect(answer["leased_window_id"] as? Int == Int(window.windowID))
         }
         return agent
+    }
+
+    /// The engine refuses every action until then.
+    func isFocusKnown() async -> Bool {
+        let trail = edges.services.focus.trail(since: nil)
+        return trail.current == .window(Desk.person)
     }
 
     func leases() async -> [WindowRef] { await host.snapshot().seats.compactMap(\.lease) }

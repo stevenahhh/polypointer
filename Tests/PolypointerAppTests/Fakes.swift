@@ -104,22 +104,22 @@ final class FakePeers: PeerVerifying {
     }
 }
 
-/// Clicks every element it is asked to, and can be told to hang.
+/// Clicks every element it is asked to.
 final class FakeBackend: InputBackend {
     let kind = BackendKind.accessibility
-    private let state = Mutex<(performed: [WindowRef], hangs: Bool)>(([], false))
+    private let state = Mutex<[WindowRef]>([])
     private let onRelease: @Sendable () async -> Void
 
     init(onRelease: @escaping @Sendable () async -> Void = {}) { self.onRelease = onRelease }
 
-    var performed: [WindowRef] { state.withLock { $0.performed } }
+    var performed: [WindowRef] { state.withLock { $0 } }
 
     func offer(_ intent: Intent, context: OfferContext) -> Offer? { Offer() }
 
     func perform(_ intent: Intent, permit: borrowing ActionPermit) async throws(ActionError) -> Delivery {
         try permit.authorize()
         let window = permit.window
-        state.withLock { $0.performed.append(window) }
+        state.withLock { $0.append(window) }
         return Delivery(proof: .verified(Observation("pressed")), guardReport: .clean)
     }
 
@@ -135,8 +135,23 @@ struct FakeReader: WindowReader {
         [ObservedElement(ref: ElementRef(token: "e1"), role: "button", label: label, value: nil, frame: nil)]
     }
     func waitFor(_ condition: Condition, in window: WindowRef) async throws(PerceptionError) -> Observation { Observation("holds") }
-    func facts(about target: Target?, in window: WindowRef) async -> TargetFacts? {
-        TargetFacts(identity: "e1", role: "button", label: label)
+    func facts(about target: Target?, in window: WindowRef) async -> TargetAnswer {
+        .known(TargetFacts(identity: "e1", role: "button", label: label))
+    }
+}
+
+/// Knows one button whose click needs no prompt, or one that nothing tells apart from others.
+struct HarmlessReader: WindowReader {
+    var isIndistinct = false
+
+    func reads(_ window: WindowRef) -> Bool { true }
+    func elements(of window: WindowRef) async throws(PerceptionError) -> [ObservedElement] { [] }
+    func waitFor(_ condition: Condition, in window: WindowRef) async throws(PerceptionError) -> Observation { Observation("holds") }
+    func facts(about target: Target?, in window: WindowRef) async -> TargetAnswer {
+        isIndistinct ? .indistinct : .known(TargetFacts(
+            identity: "e1", role: "AXButton", roleOrigin: .native, clickHandlers: RiskTarget.ClickHandlers.none, label: "Search",
+            visibleText: "Search", isSecure: false, isDefaultButton: false, submitsForm: false, form: .none
+        ))
     }
 }
 

@@ -46,9 +46,11 @@ import Testing
         let app = try TestApp()
         try await app.start()
         let agent = try await app.agent(leasing: Desk.first)
-        try await eventually("the focus is known") {
-            try await agent.click().reason == "no_backend"
-        }
+        try await eventually("the focus is known") { await app.isFocusKnown() }
+        #expect(try await agent.click().reason == "no_backend")
+        // Declared risky by the agent, it would need the person, who is not asked for nothing.
+        #expect(try await agent.call("click", ["target": ["element": "e1"], "risky": true])["reason"] as? String == "no_backend")
+        #expect(app.surface.current == nil)
         #expect(try await agent.call("observe")["error"] as? String == "no_elements")
         let condition = ["kind": "text_present", "text": "x"]
         #expect(try await agent.call("wait_for", ["condition": condition])["error"] as? String == "no_elements")
@@ -91,6 +93,18 @@ import Testing
         ))
         #expect(partly.form == RiskTarget.Form(posts: false, asksPassword: true, asksPayment: true, defaultButtonLabel: "Go"))
         #expect(RiskTarget(TargetFacts(identity: "x", role: "button", form: .none)).form == nil)
+    }
+
+    @Test func anElementThatNothingTellsApartIsRefusedWithItsOwnAnswer() async throws {
+        let backend = FakeBackend()
+        let app = try TestApp(drivers: Drivers(backends: [backend], readers: [HarmlessReader(isIndistinct: true)]))
+        try await app.start()
+        let agent = try await app.agent(leasing: Desk.first)
+        try await eventually("the focus is known") { await app.isFocusKnown() }
+        #expect(try await agent.click().reason == "indistinct_element")
+        #expect(app.surface.current == nil)
+        #expect(backend.performed.isEmpty)
+        await app.stop()
     }
 
     /// The overlay denies open prompts at once; the engine alone would leave them on the screen.

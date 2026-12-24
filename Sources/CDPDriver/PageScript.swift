@@ -8,7 +8,7 @@ enum PageScript {
     (nonce) => {
       'use strict';
       const MAX_NODES = 30000, MAX_ELEMENTS = 1500, MAX_LABEL = 500, MAX_VALUE = 2000, MAX_TOKENS = 20000;
-      const SKIPPED = new Set(['script', 'style', 'noscript', 'template', 'head', 'meta', 'link']);
+      const SKIPPED = new Set(['script', 'style', 'noscript', 'template', 'head', 'meta', 'link', 'svg:script', 'svg:style']);
       const FRAMES = new Set(['iframe', 'frame', 'object', 'embed', 'fencedframe']);
       const TEXT_INPUTS = new Set(['text', 'search', 'url', 'tel', 'email', 'number', 'password', 'date', 'time',
         'datetime-local', 'month', 'week', 'color']);
@@ -45,7 +45,10 @@ enum PageScript {
       const has = (el, name) => call(el, 'hasAttribute', name);
       const isElement = (node) => get(node, 'nodeType') === 1;
       const isText = (node) => get(node, 'nodeType') === 3;
-      const tagOf = (el) => get(el, 'localName');
+      // Only an element of HTML does what its name says. One of SVG or MathML can bear the same name, as in
+      // <math><input>, so it goes by another one here.
+      const SPACES = { 'http://www.w3.org/1999/xhtml': '', 'http://www.w3.org/2000/svg': 'svg:' };
+      const tagOf = (el) => (SPACES[get(el, 'namespaceURI')] ?? 'other:') + get(el, 'localName');
       const isFrame = (el) => FRAMES.has(tagOf(el));
 
       const parentOf = (node) => get(node, 'assignedSlot') || get(node, 'parentNode')
@@ -375,7 +378,8 @@ enum PageScript {
         }
         return el;
       };
-      const isLink = (el) => ['a', 'area'].includes(tagOf(el)) && (has(el, 'href') || has(el, 'xlink:href'));
+      const isLink = (el) => (tagOf(el) === 'svg:a' && has(el, 'xlink:href'))
+        || (['a', 'area', 'svg:a'].includes(tagOf(el)) && has(el, 'href'));
       // Whether the element does something by itself when it is clicked.
       const actsItself = (el) => (tagOf(el) === 'input' ? get(el, 'type') !== 'hidden'
         : ['button', 'summary', 'textarea', 'select'].includes(tagOf(el)) || isLink(el) || isEditingHost(el));
@@ -549,7 +553,7 @@ enum PageScript {
         const known = path.findIndex((shared, level) => level > 0 && isElement(path[level - 1])
           && ((level > 1 && itemsSeen.has(path[level - 1])) || listsSeen.get(shared)?.has(kindOf(path[level - 1], shared))));
         let closest = known > 0 ? known : path.length;
-        for (const other of [...followed].flatMap((root) => list(call(root, 'querySelectorAll', tagOf(el))))) {
+        for (const other of [...followed].flatMap((root) => list(call(root, 'querySelectorAll', get(el, 'localName'))))) {
           if (contains(el, other) || contains(other, el)) continue;
           if (++asked > MAX_ELEMENTS) return undefined;
           if (roleOf(other) !== role || nameOf(other, role) !== name || !get(call(other, 'getClientRects'), 'length')) continue;

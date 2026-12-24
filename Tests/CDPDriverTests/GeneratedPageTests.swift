@@ -28,6 +28,7 @@ struct GeneratedPageTests {
     private static let kinds = [
         "submit", "button", "reset", "inputSubmit", "inputButton", "checkbox", "radio", "range", "text", "link", "labelPay",
         "labelBox", "summary", "roleButton", "roleLink", "listener", "plain", "plain", "shadow", "form", "editable",
+        "svgLink", "svgOldLink", "oldLink", "mathInput", "mathButton", "mathTextarea", "mathSelect", "mathLink",
         "openSubmit", "openLink", "openListener", "closedSubmit", "closedLink", "closedListener",
     ]
 
@@ -51,12 +52,24 @@ struct GeneratedPageTests {
           root.querySelector('div')?.addEventListener('click',()=>log.push('heard E'+i));
           return host};
         const slotted={Submit:'<button><slot></slot></button>',Link:'<a href=#><slot></slot></a>',Listener:'<div><slot></slot></div>'};
+        // Elements that only look like those of HTML, with a place inside for the next one.
+        const foreign=(ns,root,tag,set,i)=>{
+          const outer=document.createElementNS(ns,root),el=document.createElementNS(ns,tag);el.setAttribute('aria-label','E'+i);
+          for(const [name,value] of Object.entries(set))name.startsWith('xlink:')?el.setAttributeNS('http://www.w3.org/1999/xlink',name,value):el.setAttribute(name,value);
+          el.style.fontSize='60px';el.append('MMMMM');outer.append(el);outer.inner=el;
+          if(root==='svg'){el.innerHTML='<rect width="200" height="60"/><foreignObject width="200" height="60"></foreignObject>';outer.inner=el.lastChild}
+          return outer};
+        const SVG='http://www.w3.org/2000/svg',MATH='http://www.w3.org/1998/Math/MathML';
         const build=(kind,i)=>{
+          if(kind==='svgLink')return foreign(SVG,'svg','a',{href:'#E'+i},i);
+          if(kind==='svgOldLink')return foreign(SVG,'svg','a',{'xlink:href':'#E'+i},i);
+          if(kind==='mathLink')return foreign(MATH,'math','mrow',{href:'#E'+i},i);
+          if(kind.startsWith('math'))return foreign(MATH,'math',kind.slice(4).toLowerCase(),{},i);
           const parts=kind.match(/^(open|closed)(.*)$/);if(parts)return around(parts[1],slotted[parts[2]])(i);
           const el=(tag,set={})=>Object.assign(document.createElement(tag),set);
           const made={submit:()=>el('button'),button:()=>el('button',{type:'button'}),reset:()=>el('button',{type:'reset'}),
             inputSubmit:()=>el('input',{type:'submit',value:'v'}),inputButton:()=>el('input',{type:'button',value:'v'}),checkbox:()=>el('input',{type:'checkbox'}),
-            radio:()=>el('input',{type:'radio'}),range:()=>el('input',{type:'range',value:7}),text:()=>el('input'),link:()=>el('a',{href:'#E'+i}),
+            radio:()=>el('input',{type:'radio'}),range:()=>el('input',{type:'range',value:7}),text:()=>el('input'),link:()=>el('a',{href:'#E'+i}),oldLink:()=>{const a=el('a');a.setAttribute('xlink:href','#E'+i);return a},
             labelPay:()=>el('label',{htmlFor:'go'}),labelBox:()=>el('label',{htmlFor:'box'}),summary:()=>el('summary'),roleButton:()=>el('div',{role:'button'}),
             roleLink:()=>el('div',{role:'link'}),listener:()=>el('div'),plain:()=>el('div'),shadow:()=>el('div'),form:()=>el('form'),editable:()=>el('div',{contentEditable:'true'})}[kind]();
           made.ariaLabel='E'+i;
@@ -72,7 +85,7 @@ struct GeneratedPageTests {
             if(kind==='summary'){const d=document.createElement('details');at.append(d);d.append(el);
               // It comes a moment after the press, which can be in the next case.
               d.addEventListener('toggle',()=>{if(made.includes(el))log.push('heard E'+i)})}else at.append(el);
-            at=kind==='shadow'?el.attachShadow({mode:'open'}):el;
+            at=kind==='shadow'?el.attachShadow({mode:'open'}):el.inner??el;
             if(kind==='shadow'){const s=document.createElement('style');s.textContent='*{position:absolute;left:0;top:0;width:200px;height:60px;margin:0}';at.append(s)}});
           history.replaceState(0,'','#');document.activeElement?.blur();
           log=[];pay.elements.dirty.value=1;before=states();boxBefore=box.checked;return 1};
@@ -106,7 +119,9 @@ struct GeneratedPageTests {
         do {
             let point = Target.point(WindowPoint(x: 110, y: 130))
             for number in 0..<Self.casesPerSeed {
-                let nested = (0..<Int.random(in: 1...4, using: &numbers)).map { _ in Self.kinds.randomElement(using: &numbers)! }
+                // A label acts at a distance, so many cases start with one.
+                let label = Int.random(in: 0..<3, using: &numbers) == 0 ? ["labelPay"] : []
+                let nested = label + (0..<Int.random(in: 1...4, using: &numbers)).map { _ in Self.kinds.randomElement(using: &numbers)! }
                 last = ["\(number)"] + nested
                 let made = try await live.page("make('\(nested.joined(separator: " "))'.split(' '))")
                 try #require(made == "1", "the page could not nest \(nested)")

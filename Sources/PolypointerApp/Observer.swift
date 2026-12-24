@@ -15,9 +15,10 @@ struct Observer: WindowObserving {
             guard let elements else { throw .noElements }
             return WindowObservation(elements: elements, image: nil)
         }
+        guard let seat = await host.snapshot().seats.first(where: { $0.lease == window })?.id else { throw .windowGone }
         let image: CapturedImage
         do throws(CaptureError) {
-            image = try await capture.capture(window) { [host] in
+            image = try await capture.capture(window, by: seat) { [host] in
                 await host.snapshot().seats.contains { $0.lease == window }
             }
         } catch {

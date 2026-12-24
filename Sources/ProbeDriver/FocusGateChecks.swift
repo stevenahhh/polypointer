@@ -142,11 +142,24 @@ enum FocusGateChecks {
             "B": ["number": 6, "frame": ["x": 160.0, "y": 40.0, "w": 400.0, "h": 300.0],
                   "canvas": ["x": 172.0, "y": 240.0, "w": 376.0, "h": 90.0]],
         ]])
-        let spots = FocusSpot.find(in: layout)
+        let spots = try? FocusSpot.find(in: layout)
         check("the covered point lies under A", spots?.covered.global == CGPoint(x: 336, y: 285))
         check("the exposed point lies beside A", spots?.exposed.global == CGPoint(x: 524, y: 285))
         check("the point in the window counts from its lower left", spots?.covered.local == CGPoint(x: 176, y: 55))
 
+        // What the real command answered on windows that were never shown, so that JSON numbers are tried too.
+        let real = #"{"windows":{"A":{"number":1,"frame":{"x":160,"y":872,"w":420,"h":377},"canvas":{"x":172,"y":1147,"w":396,"h":90}},"B":{"number":2,"frame":{"x":220,"y":812,"w":420,"h":377},"canvas":{"x":232,"y":1087,"w":396,"h":90}}}}"#
+        func answered(_ json: String) -> ProbeEvent {
+            ProbeEvent(index: 0, fields: (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Any] ?? [:])
+        }
+        check("the layout of ProbeTarget has both points",
+              (try? FocusSpot.find(in: answered(real)))?.exposed.global == CGPoint(x: 604, y: 1132))
+        do {
+            _ = try FocusSpot.find(in: answered(real.replacingOccurrences(of: #""x":160,"y":872,"w":420"#, with: #""x":160,"y":872,"w":500"#)))
+            check("a canvas that A covers completely is refused", false)
+        } catch {
+            check("the refusal names both frames", error.description.contains("500.0") && error.description.contains("1087.0"))
+        }
         Run.say("focus-gate self-test: \(count - failed) of \(count) checks passed")
         return failed == 0 ? ExitCode.ok : ExitCode.failure
     }

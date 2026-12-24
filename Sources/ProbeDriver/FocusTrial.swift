@@ -62,14 +62,19 @@ struct FocusSpot: Equatable {
     }
 
     /// The middle of the part of B's canvas that A covers, and of the part to the right of A.
-    static func find(in layout: ProbeEvent) -> (covered: FocusSpot, exposed: FocusSpot)? {
+    static func find(in layout: ProbeEvent) throws(FocusMissing) -> (covered: FocusSpot, exposed: FocusSpot) {
         guard let windows = layout.fields["windows"] as? [String: [String: Any]],
               let a = windows["A"].flatMap({ rect($0["frame"]) }), let b = windows["B"],
               let number = b["number"] as? Int, let frame = rect(b["frame"]), let canvas = rect(b["canvas"])
-        else { return nil }
+        else {
+            throw FocusMissing("layout: \(layout.string("error") ?? "the frame of A, or number, frame or canvas of B, is missing")")
+        }
         let covered = canvas.intersection(a)
         let exposed = CGRect(x: a.maxX, y: canvas.minY, width: canvas.maxX - a.maxX, height: canvas.height)
-        guard !covered.isNull, covered.width > 20, covered.height > 20, canvas.maxX - a.maxX > 20 else { return nil }
+        guard !covered.isNull, covered.width > 20, covered.height > 20, canvas.maxX - a.maxX > 20 else {
+            throw FocusMissing(
+                "layout: more than 20 points of B's canvas \(canvas) must lie under A \(a) and more than 20 to its right")
+        }
         func spot(_ r: CGRect) -> FocusSpot {
             let point = CGPoint(x: r.midX.rounded(), y: r.midY.rounded())
             return FocusSpot(window: number, global: point,
@@ -83,6 +88,13 @@ struct FocusSpot: Equatable {
         else { return nil }
         return CGRect(x: x, y: y, width: w, height: h)
     }
+}
+
+/// The condition that kept the gate from measuring.
+struct FocusMissing: Error, CustomStringConvertible {
+    let description: String
+
+    init(_ description: String) { self.description = description }
 }
 
 /// What a trial needs from ProbeTarget. `TargetSession` is the real one.

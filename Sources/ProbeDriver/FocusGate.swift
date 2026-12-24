@@ -172,11 +172,15 @@ enum FocusGate {
             Run.say("\(error)")
             return ExitCode.failure
         }
-        guard let layout = await session.request(["cmd": "layout"]), let spots = FocusSpot.find(in: layout),
-              let hands = await LiveFocusHands(pid: session.pid, tag: tag)
-        else {
-            Run.say("ProbeTarget does not offer the layout, the windows or the button this gate needs")
-            return ExitCode.failure
+        let spots: (covered: FocusSpot, exposed: FocusSpot)
+        let hands: LiveFocusHands
+        do {
+            let layout = try await answer(["cmd": "layout"], session)
+            log.note("layout", detail: ["windows": layout.fields["windows"] ?? "none"])
+            spots = try FocusSpot.find(in: layout)
+            hands = try await LiveFocusHands.find(pid: session.pid, tag: tag).get()
+        } catch {
+            return stop(error, log)
         }
 
         var valid = 0, passes = 0, attempts = 0, reportedLate = 0, lostState = false
@@ -184,9 +188,11 @@ enum FocusGate {
         while valid < options.planned && attempts < options.planned + max(2, options.planned / 10) {
             attempts += 1
             let next = options.cases[valid % options.cases.count]
-            guard let before = await prepare(next, options, session, comingBack: wasInactive) else {
-                Run.say("ProbeTarget did not get ready for a trial")
-                return ExitCode.failure
+            let before: ProbeEvent
+            do {
+                before = try await prepare(next, options, session, comingBack: wasInactive)
+            } catch {
+                return stop(error, log)
             }
             wasInactive = next.needsInactiveTarget
             let preconditions = Self.preconditions(next, before, pid: session.pid)
@@ -239,32 +245,46 @@ enum FocusGate {
     @MainActor
     private static func prepare(
         _ next: Case, _ options: Options, _ session: TargetSession, comingBack: Bool
-    ) async -> ProbeEvent? {
-        func ok(_ command: [String: Any]) async -> Bool {
-            await session.request(command)?.bool("ok") == true
-        }
-        guard await ok([
+    ) async throws -> ProbeEvent {
+        _ = try await answer([
             "cmd": "set", "acceptsFirstMouse": next.shape.acceptsFirstMouse, "stallOnKeyChangeMs": options.stallMs,
-        ]), await ok(["cmd": "prepare", "win": "A", "text": "probe text", "selection": [2, 3]])
-        else { return nil }
-        guard var state = await session.request(["cmd": "state"]) else { return nil }
+        ], session)
+        _ = try await answer(["cmd": "prepare", "win": "A", "text": "probe text", "selection": [2, 3]], session)
+        let state = try await answer(["cmd": "state"], session)
         let isActive = state.bool("active") == true
         let mark = session.mark
         if next.needsInactiveTarget, isActive, let pid = Run.restorePid {
-            guard await ok(["cmd": "yield", "pid": Int(pid)]) else { return nil }
+            _ = try await answer(["cmd": "yield", "pid": Int(pid)], session)
             _ = await session.waitFor(from: mark, timeout: 2) { $0.kind == "active" && $0.bool("isActive") == false }
         } else if comingBack && !next.needsInactiveTarget {
-            guard await ok(["cmd": "focus", "win": "A"]) else { return nil }
+            _ = try await answer(["cmd": "focus", "win": "A"], session)
             if !isActive {
                 _ = await session.waitFor(from: mark, timeout: 2) { $0.kind == "active" && $0.bool("isActive") == true }
             }
         } else {
             return state
         }
-        guard let changed = await session.request(["cmd": "state"]) else { return nil }
-        state = changed
-        return state
+        return try await answer(["cmd": "state"], session)
     }
+
+    /// The reply of ProbeTarget, or an error that names the command it did not carry out.
+    @MainActor
+    private static func answer(_ command: [String: Any], _ session: TargetSession) async throws(FocusMissing) -> ProbeEvent {
+        let name = command["cmd"] as? String ?? ""
+        guard let reply = await session.request(command) else { throw FocusMissing("ProbeTarget did not answer \(name)") }
+        guard reply.string("error") == nil, reply.bool("ok") != false else {
+            throw FocusMissing("ProbeTarget refused \(name): \(reply.string("error") ?? "it answered ok false")")
+        }
+        return reply
+    }
+
+    @MainActor
+    private static func stop(_ missing: any Error, _ log: GateLog) -> Int32 {
+        log.note("stopped", detail: ["missing": "\(missing)"])
+        Run.say("focus-gate stopped, \(missing)")
+        return ExitCode.failure
+    }
+
 
     static func preconditions(_ next: Case, _ state: ProbeEvent, pid: pid_t) -> [String: Bool] {
         if next.needsInactiveTarget {

@@ -7,6 +7,12 @@ import ApplicationServices
 final class LiveFocusHands: FocusHands {
     private struct Element: @unchecked Sendable { let ref: AXUIElement }
 
+    private struct Found: Sendable {
+        let app: Element
+        let windows: [String: Element]
+        let commandButton: Element
+    }
+
     private static let queue = DispatchQueue(label: "focus-gate.accessibility", qos: .userInteractive)
     private let pid: pid_t
     private let tag: UInt64
@@ -14,15 +20,19 @@ final class LiveFocusHands: FocusHands {
     private let windows: [String: Element]
     private let commandButton: Element
 
-    /// Nil when ProbeTarget does not show its windows or the button without a target.
-    init?(pid: pid_t, tag: UInt64) async {
-        let found = await withCheckedContinuation { continuation in
-            Self.queue.async { continuation.resume(returning: Self.find(pid)) }
-        }
-        guard let found else { return nil }
+    private init(pid: pid_t, tag: UInt64, _ found: Found) {
         self.pid = pid
         self.tag = tag
-        (app, windows, commandButton) = found
+        (app, windows, commandButton) = (found.app, found.windows, found.commandButton)
+    }
+
+    /// Finds the windows and the button without a target.
+    static func find(pid: pid_t, tag: UInt64) async -> Result<LiveFocusHands, FocusMissing> {
+        await onQueue { look(pid) }.map { LiveFocusHands(pid: pid, tag: tag, $0) }
+    }
+
+    private static func onQueue<T: Sendable>(_ work: @escaping @Sendable () -> T) async -> T {
+        await withCheckedContinuation { continuation in queue.async { continuation.resume(returning: work()) } }
     }
 
     var now: Double { ProcessInfo.processInfo.systemUptime }
@@ -124,27 +134,38 @@ final class LiveFocusHands: FocusHands {
         event.setIntegerValueField(.mouseEventWindowUnderMousePointerThatCanHandleThisEvent, value: Int64(spot.window))
     }
 
-    private nonisolated static func find(_ pid: pid_t) -> (Element, [String: Element], Element)? {
+    private nonisolated static func look(_ pid: pid_t) -> Result<Found, FocusMissing> {
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, 0.25)
         var windows: [String: Element] = [:]
-        for window in elements(app, kAXWindowsAttribute) {
+        let shown = elements(app, kAXWindowsAttribute)
+        for window in shown.found {
             AXUIElementSetMessagingTimeout(window, 0.25)
             if let title = string(window, kAXTitleAttribute) { windows[title] = Element(ref: window) }
         }
-        guard windows["A"] != nil, let b = windows["B"],
-              let button = elements(b.ref, kAXChildrenAttribute).first(where: {
-                  string($0, kAXRoleAttribute) == kAXButtonRole && string($0, kAXTitleAttribute) == "Command"
-              })
-        else { return nil }
+        guard windows["A"] != nil, let b = windows["B"] else {
+            return .failure(FocusMissing(
+                "accessibility: windows A and B are needed, it shows \(shown.found.count) with the titles "
+                    + "\(windows.keys.sorted()) (error \(shown.error))"))
+        }
+        let content = elements(b.ref, kAXChildrenAttribute)
+        let seen = content.found.map { (string($0, kAXRoleAttribute) ?? "no role", string($0, kAXTitleAttribute) ?? "") }
+        guard let index = seen.firstIndex(where: { $0 == (kAXButtonRole, "Command") }) else {
+            return .failure(FocusMissing(
+                "accessibility: window B needs a button Command, it shows "
+                    + "\(seen.map { "\($0.0) \($0.1)" }) (error \(content.error))"))
+        }
+        let button = content.found[index]
         AXUIElementSetMessagingTimeout(button, 0.25)
-        return (Element(ref: app), windows, Element(ref: button))
+        return .success(Found(app: Element(ref: app), windows: windows, commandButton: Element(ref: button)))
     }
 
-    private nonisolated static func elements(_ element: AXUIElement, _ attribute: String) -> [AXUIElement] {
+    private nonisolated static func elements(
+        _ element: AXUIElement, _ attribute: String
+    ) -> (found: [AXUIElement], error: Int32) {
         var value: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(element, attribute as CFString, &value) == .success else { return [] }
-        return value as? [AXUIElement] ?? []
+        let error = AXUIElementCopyAttributeValue(element, attribute as CFString, &value)
+        return (value as? [AXUIElement] ?? [], error.rawValue)
     }
 
     private nonisolated static func string(_ element: AXUIElement, _ attribute: String) -> String? {

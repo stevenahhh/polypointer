@@ -95,13 +95,17 @@ private extension RiskTarget {
         return first == last ? first : "\(first) / \(last)"
     }
 
+    func isHarmlessHere(_ name: String) -> Bool {
+        guard inItem == .no else { return RiskWords.onlyShows(name) }
+        return RiskWords.isSafe(name) && (inDialogOrBar == .yes || !RiskWords.closesOrSaves(name))
+    }
+
     var clickLevel: RiskLevel {
         if saysRisky { return .risky }
         // The click only places the caret.
         if isText, clickHandlers == .none, !submitsForm, !isDefaultButton { return .safe }
         if let form, form.asksPayment || form.asksPassword { return .risky }
-        let isHarmless = inItem == .no ? RiskWords.isSafe : RiskWords.onlyShows
-        guard Self.actionRoles.contains(role), !texts.isEmpty, texts.allSatisfy(isHarmless) else { return .risky }
+        guard Self.actionRoles.contains(role), !texts.isEmpty, texts.allSatisfy(isHarmlessHere) else { return .risky }
         // What a default button agrees to stands in the dialog, not on the button.
         let hasKnownEffect = submitsForm ? form?.posts == false : !isDefaultButton
         return hasKnownEffect ? .safe : .unclassified

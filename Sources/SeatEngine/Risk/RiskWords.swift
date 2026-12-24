@@ -4,12 +4,15 @@ import Foundation
 /// or longer one never does. Any other label counts as risky when a part of it is, after undoing disguises.
 enum RiskWords {
     private static let safeLabels: Set<String> = [
-        "저장", "취소", "닫기", "검색", "찾기", "복사", "새로고침", "뒤로", "도움말", "편집", "미리보기", "확대", "축소",
+        "검색", "찾기", "복사", "새로고침", "뒤로", "도움말", "편집", "미리보기", "확대", "축소",
         "펼치기", "접기", "정렬", "필터", "홈", "메뉴", "재생", "일시 정지", "보낸 편지함", "받은 편지함", "보낸 메일함", "받은 메일함",
-        "save", "cancel", "close", "search", "find", "copy", "refresh", "reload", "back", "previous", "help", "settings", "edit",
+        "search", "find", "copy", "refresh", "reload", "back", "previous", "help", "settings", "edit",
         "preview", "zoom in", "zoom out", "expand", "collapse", "sort", "filter", "home", "menu", "play", "pause",
         "inbox", "sent folder", "sent items", "sent mail",
     ]
+
+    /// Safe only in a dialog or toolbar. Elsewhere they cancel an order, close an account or save a payment.
+    private static let closing: Set<String> = ["저장", "취소", "닫기", "save", "cancel", "close"]
 
     /// Names that change nothing but what is on the screen, whatever item they stand in.
     private static let showing: Set<String> = ["미리보기", "펼치기", "접기", "preview", "expand", "collapse"]
@@ -41,7 +44,25 @@ enum RiskWords {
 
     static func isSafe(_ text: String) -> Bool {
         let words = words(of: text)
-        return safeLabels.contains(words.joined(separator: " ")) || isView(words)
+        return safeLabels.contains(words.joined(separator: " ")) || isView(words) || closesOrSaves(text)
+    }
+
+    /// One of the words of `closing` alone. It may have 하기 at its end and punctuation or math signs around
+    /// it, as in 취소하기, "Cancel…" or "× Close". With another word or sign it is a name nobody knows, such as
+    /// "Save as", "Cancel order" or one with an emoji, and asks everywhere.
+    static func closesOrSaves(_ text: String) -> Bool {
+        let plain = text.precomposedStringWithCanonicalMapping.lowercased()
+        let word = plain.unicodeScalars.drop(while: isMark).reversed().drop(while: isMark).reversed()
+        let name = String(String.UnicodeScalarView(word))
+        return closing.contains(name) || (name.hasSuffix("하기") && closing.contains(String(name.dropLast(2))))
+    }
+
+    private static func isMark(_ scalar: Unicode.Scalar) -> Bool {
+        switch scalar.properties.generalCategory {
+        case .connectorPunctuation, .dashPunctuation, .openPunctuation, .closePunctuation, .initialPunctuation,
+             .finalPunctuation, .otherPunctuation, .mathSymbol, .spaceSeparator: true
+        default: false
+        }
     }
 
     /// Safe in an item too. A bare Show or View is not: it can publish the item.

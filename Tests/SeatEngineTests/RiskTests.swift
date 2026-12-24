@@ -122,11 +122,7 @@ private extension RiskControl {
 @Suite struct RiskTests {
     @Test(arguments: RiskControl.all.filter(\.isRisky), Surface.allCases)
     func riskyControlIsNeverSafe(control: RiskControl, surface: Surface) async {
-        await withKnownIssue("Cancel, Close and Save are trusted outside of dialogs and toolbars") {
-            #expect(await control.assessment(on: surface).level > .safe)
-        } when: {
-            control.traits.contains(.outsideOfDialog)
-        }
+        #expect(await control.assessment(on: surface).level > .safe)
     }
 
     @Test(arguments: [
@@ -162,6 +158,30 @@ private extension RiskControl {
         let control = RiskControl(label: label, isRisky: false, inItem: inItem)
         #expect(await control.assessment(on: .nativeApp).level == .safe)
         #expect(await RiskControl(label: label, shown: "Cancel", isRisky: true, inItem: .yes).assessment(on: .page).level == .risky)
+    }
+
+    @Test(arguments: [
+        "취소", "닫기", "저장", "Cancel", "Close", "Save", "취소하기", "저장하기", "Cancel…", "Save...", "× Close", "(취소)", "Cancel ×",
+    ], Surface.allCases)
+    func closingNameIsSafeOnlyInADialogOrBar(label: String, surface: Surface) async {
+        func level(_ stand: RiskControl.Stand) async -> RiskLevel {
+            await RiskControl(label: label, isRisky: false, stand: stand).assessment(on: surface).level
+        }
+        #expect(await level(.dialogOrBar) == .safe)
+        #expect(await level(.neither) == .risky)
+        #expect(await level(.unknown) == .risky)
+    }
+
+    @Test(arguments: [
+        "Save as…", "Save changes", "Cancel order", "Close account", "저장 후 닫기", "주문 취소하기", "🗑 Cancel", "✕ Cancel", "Sa\u{200B}ve", "하기", "×",
+    ])
+    func closingNameWithAnythingElseAsksInADialogToo(label: String) async {
+        #expect(await RiskControl(label: label, isRisky: true).assessment(on: .nativeApp).level > .safe)
+    }
+
+    @Test(arguments: ["검색", "Pause", "Copy", "Sent folder", "Preview"], [RiskControl.Stand.neither, .unknown])
+    func otherSafeNamesDoNotNeedADialog(label: String, stand: RiskControl.Stand) async {
+        #expect(await RiskControl(label: label, isRisky: false, stand: stand).assessment(on: .page).level == .safe)
     }
 
     @Test(arguments: Surface.allCases, [true, false])

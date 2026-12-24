@@ -1,0 +1,16 @@
+{
+  "bundleIdentifiers": [
+    "local.polypointer.app",
+    "com.apple.loginwindow",
+    "com.apple.SecurityAgent",
+    "com.apple.LocalAuthentication.UIAgent",
+    "com.apple.systempreferences",
+    "com.apple.keychainaccess",
+    "com.apple.Passwords",
+    "com.1password.1password",
+    "com.agilebits.onepassword7",
+    "com.bitwarden.desktop",
+    "org.keepassxc.keepassxc",
+    "com.lastpass.LastPass"
+  ]
+}

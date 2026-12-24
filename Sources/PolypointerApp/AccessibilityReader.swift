@@ -32,7 +32,14 @@ struct AccessibilityReader: WindowReader {
         do throws(AXPerceptionError) {
             return .known(TargetFacts(try await driver.signals(for: target, in: window)))
         } catch {
-            return error == .indistinctElement ? .indistinct : .unknown
+            return switch error {
+            case .indistinctElement: .indistinct
+            case .windowTooLarge: .tooLarge
+            case .ambiguousWindow: .ambiguousWindow
+            case .tabNotSelected: .tabNotSelected
+            case .tabBar: .tabBar
+            case .permissionMissing, .windowGone, .staleElement, .notReadable: .unknown
+            }
         }
     }
 }
@@ -63,8 +70,9 @@ extension PerceptionError {
         case .ambiguousWindow: .ambiguousWindow
         case .staleElement: .staleElement
         case .indistinctElement: .indistinctElement
+        case .windowTooLarge: .windowTooLarge
         // The server asks about the tab itself after every read, and a read of the window never names the tab bar.
-        case .notReadable, .tabNotSelected, .tabBar, .windowTooLarge: .notReadable
+        case .notReadable, .tabNotSelected, .tabBar: .notReadable
         }
     }
 }

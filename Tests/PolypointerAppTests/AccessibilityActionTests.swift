@@ -69,6 +69,19 @@ import Testing
         await app.stop()
     }
 
+    /// The app would carry out the button in its main window. As the instructions for agents say, typing goes on.
+    @Test func aButtonThatCouldActInAnotherWindowIsRefusedAndTypingIsNot() async throws {
+        let window = Self.app(), (app, agent) = try await Self.start(window)
+        window.setMain(99)
+        let search = try #require(try await Self.refs("Search", agent).first)
+        let pressed = try await agent.call("click", ["target": ["element": search]])
+        #expect(pressed["outcome"] as? String == "refused" && pressed["reason"] as? String == "command_goes_elsewhere", "\(pressed)")
+        #expect(window.pressed.isEmpty && app.surface.current == nil)
+        let name = try #require(try await Self.refs("Name", agent).first)
+        #expect(try await agent.call("type_text", ["text": "hello", "target": ["element": name]])["outcome"] as? String == "done")
+        await app.stop()
+    }
+
     /// Nobody knows what a press sets off in a page that is read through accessibility. Inserting text presses
     /// nothing, so the person is asked and can allow it.
     @Test func inWebContentTextIsInsertedAfterAnApprovalAndNothingIsPressed() async throws {

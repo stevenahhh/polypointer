@@ -1,9 +1,11 @@
+import ApplicationServices
 import SeatCore
 import SeatEngine
 import Testing
 @testable import AXDriver
 @testable import MCPHost
 @testable import PolypointerApp
+@testable import SystemKit
 
 /// The adapter over the real driver and an app that is a fake.
 @MainActor
@@ -106,6 +108,30 @@ import Testing
         #expect(target.form == RiskTarget.Form(posts: true, asksPassword: true, asksPayment: true, defaultButtonLabel: nil))
     }
 
+    enum Trouble: CaseIterable { case tooLarge, ambiguousWindow, tabNotSelected, tabBar }
+
+    @Test(arguments: Trouble.allCases) func whyNothingCanBeDoneThereArrives(_ trouble: Trouble) async throws {
+        let app = Self.app(), desk = try TestApp(), clock = SkippingClock(desk.clock)
+        app.add(50, .init(role: "AXTabGroup"))
+        app.add(51, .init(role: "AXRadioButton", label: "Other", canPress: true), to: 50)
+        let reader = AccessibilityReader(driver: app.driver(desk.services, clock))
+        if trouble == .tabNotSelected { desk.selectTab(Desk.first) }
+        let target = try await Self.ref(trouble == .tabBar ? "Other" : "Search", reader)
+        switch trouble {
+        case .tooLarge: clock.step.set(.seconds(3))
+        case .ambiguousWindow:
+            let twin = AXWindow(element: AXElement(AXUIElementCreateApplication(9)), title: "A", frame: Desk.frame(1))
+            desk.accessibility.show([Desk.shownFirst, twin], pid: Desk.first.pid)
+        case .tabNotSelected: desk.selectTab(Desk.second)
+        case .tabBar: break
+        }
+        let answer = await reader.facts(about: target, in: Desk.first)
+        switch (trouble, answer) {
+        case (.tooLarge, .tooLarge), (.ambiguousWindow, .ambiguousWindow), (.tabNotSelected, .tabNotSelected), (.tabBar, .tabBar): break
+        default: Issue.record("the driver says \(answer)")
+        }
+    }
+
     @Test func buttonsInRowsThatNothingTellsApartAreIndistinct() async throws {
         let app = FakeAccessibleApp()
         app.add(40, .init(role: "AXTable"))
@@ -132,4 +158,20 @@ import Testing
     func everyFailedReadHasItsAnswer(_ error: AXPerceptionError, _ answer: PerceptionError) {
         #expect(PerceptionError(error) == answer)
     }
+}
+
+/// Goes on by `step` whenever somebody asks for the time.
+private final class SkippingClock: EngineClock {
+    let step = Shared(Duration.zero)
+    private let ahead = Shared(Duration.zero)
+    private let clock: any EngineClock
+
+    init(_ clock: any EngineClock) { self.clock = clock }
+
+    var now: Moment {
+        ahead.set(ahead.value + step.value)
+        return clock.now + ahead.value
+    }
+
+    func sleep(until deadline: Moment) async throws { try await clock.sleep(until: Moment(sinceOrigin: deadline.sinceOrigin - ahead.value)) }
 }

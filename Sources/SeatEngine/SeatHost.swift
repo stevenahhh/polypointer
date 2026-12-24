@@ -58,6 +58,10 @@ public final class SeatHost: Sendable {
 
     public func stopAll() async { await stopAll(for: .humanStop) }
 
+    /// For showing a stop before the engine tells of it: why agents were stopped last, if a snapshot with this
+    /// `stopEpoch` is older than that stop. Answers at once, on any thread, also while the engine is stuck.
+    public func unseenStop(since epoch: UInt64) -> StopCause? { engine.stopEpoch.latest(since: epoch) }
+
     public func resume() async { await engine.resume() }
 
     /// Only for a process that ends while the engine does not answer, for example because a backend blocks

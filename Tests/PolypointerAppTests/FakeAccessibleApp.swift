@@ -28,8 +28,8 @@ final class FakeAccessibleApp: AccessibilityCalls {
     private struct State {
         var elements: [Int32: Element] = [FakeAccessibleApp.window: Element(role: "AXWindow", subrole: "AXStandardWindow", label: "A")]
         var defaultButton: Int32?
+        var main = FakeAccessibleApp.window
         var pressed: [Int32] = []
-        var beforePress: @Sendable (FakeAccessibleApp) -> Void = { _ in }
     }
 
     private let state = Mutex(State())
@@ -49,6 +49,7 @@ final class FakeAccessibleApp: AccessibilityCalls {
 
     func change(_ id: Int32, _ change: (inout Element) -> Void) { state.withLock { change(&$0.elements[id]!) } }
     func setDefaultButton(_ id: Int32) { state.withLock { $0.defaultButton = id } }
+    func setMain(_ id: Int32) { state.withLock { $0.main = id } }
     func text(of id: Int32) -> String? { state.withLock { $0.elements[id]?.value?.string } }
 
     func driver(_ services: SystemServices, _ clock: any EngineClock) -> AccessibilityDriver {
@@ -112,7 +113,7 @@ final class FakeAccessibleApp: AccessibilityCalls {
 
     func windows(pid: Int32) throws(AXCallFailure) -> [AXElement] { [Self.reference(Self.window)] }
     func focusedWindow(pid: Int32) throws(AXCallFailure) -> AXElement? { nil }
-    func mainWindow(pid: Int32) throws(AXCallFailure) -> AXElement? { Self.reference(Self.window) }
+    func mainWindow(pid: Int32) throws(AXCallFailure) -> AXElement? { Self.reference(state.withLock { $0.main }) }
     func focusedElement(pid: Int32) throws(AXCallFailure) -> AXElement? { nil }
     func element(at point: CGPoint, pid: Int32) throws(AXCallFailure) -> AXElement? { nil }
     /// The person is in another app.

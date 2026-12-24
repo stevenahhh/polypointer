@@ -66,12 +66,18 @@ final class FakeControl: SeatControl {
 
     var truth: EngineSnapshot { state.withLock { $0.truth.snapshot } }
 
-    func stopAll(for cause: StopCause) async {
+    func beginStop(for cause: StopCause) -> Task<Void, Never> {
         state.withLock {
             $0.calls.append("stop")
             $0.truth.stop(for: cause)
         }
         stopped.add()
+        return Task {}
+    }
+
+    func unseenStop(since epoch: UInt64) -> StopCause? {
+        let truth = truth
+        return truth.stopEpoch > epoch ? truth.stopCause : nil
     }
 
     func resume() async {

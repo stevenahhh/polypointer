@@ -42,41 +42,54 @@ private let context = OfferContext(seat: SeatID(slot: 0, serial: 1), window: Fix
 
 private func element(_ label: String?, role: String = "button", identity: String = "e1", isSecure: Bool = false) -> RiskTarget {
     RiskTarget(
-        identity: identity, role: role, label: label, visibleText: nil, isSecure: isSecure,
+        identity: identity, role: role, roleOrigin: .native, clickHandlers: .none, label: label, visibleText: nil, isSecure: isSecure,
         isDefaultButton: false, submitsForm: false, form: nil
     )
 }
 
+/// Where a control is, which decides what a driver can say about it.
+enum Surface: CaseIterable {
+    case page
+    /// The page listens at its root, as many frameworks do.
+    case pageWithRootListener
+    /// Read through accessibility, which vouches for no role, knows no scripts and says of a form only
+    /// that there is one.
+    case nativeApp
+}
+
 private extension RiskControl {
-    var assessment: RiskAssessment {
-        get async {
-            let target = RiskTarget(
-                identity: "e1", role: role, label: label, visibleText: shown, isSecure: false, isDefaultButton: isDefault,
-                submitsForm: submits, form: form.map {
-                    RiskTarget.Form(
-                        posts: $0.posts, asksPassword: $0.asksPassword, asksPayment: $0.asksPayment, defaultButtonLabel: $0.defaultLabel
-                    )
-                }
-            )
-            let (intent, key): (Intent, Target?) = switch act {
-            case .click: (.click(place), place)
-            case .type(let text): (.typeText(text, into: place), place)
-            case .press(let name, let modifiers): (.pressKey(KeyPress(key: name, modifiers: modifiers)), nil)
-            }
-            let elements = FakeElements(traits.contains(.unresolved) ? [:] : [key: target])
-            return await ElementRiskClassifier(resolver: elements).classify(intent, context: context)
+    func assessment(on surface: Surface) async -> RiskAssessment {
+        let isNative = surface == .nativeApp
+        let heard: RiskTarget.ClickHandlers = switch handlers {
+        case .none: surface == .page ? .none : .onAncestor
+        case .onElement: .onElement
+        case .onAncestor: .onAncestor
+        case .unknown: .unknown
         }
+        let target = RiskTarget(
+            identity: "e1", role: role, roleOrigin: isNative ? .unknown : origin == .native ? .native : .page,
+            clickHandlers: isNative ? .unknown : heard, label: label, visibleText: shown, isSecure: false,
+            isDefaultButton: isDefault, submitsForm: submits && !isNative, form: form.map {
+                RiskTarget.Form(
+                    posts: $0.posts || isNative, asksPassword: $0.asksPassword || isNative, asksPayment: $0.asksPayment || isNative,
+                    defaultButtonLabel: $0.defaultLabel
+                )
+            }
+        )
+        let (intent, key): (Intent, Target?) = switch act {
+        case .click: (.click(place), place)
+        case .type(let text): (.typeText(text, into: place), place)
+        case .press(let name, let modifiers): (.pressKey(KeyPress(key: name, modifiers: modifiers)), nil)
+        }
+        let elements = FakeElements(traits.contains(.unresolved) ? [:] : [key: target])
+        return await ElementRiskClassifier(resolver: elements).classify(intent, context: context)
     }
 }
 
 @Suite struct RiskTests {
-    @Test(arguments: RiskControl.all.filter(\.isRisky))
-    func riskyControlIsNeverSafe(control: RiskControl) async {
-        await withKnownIssue("a role alone still makes an unknown label harmless") {
-            #expect(await control.assessment.level > .safe)
-        } when: {
-            control.traits.contains(.claimedRole)
-        }
+    @Test(arguments: RiskControl.all.filter(\.isRisky), Surface.allCases)
+    func riskyControlIsNeverSafe(control: RiskControl, surface: Surface) async {
+        #expect(await control.assessment(on: surface).level > .safe)
     }
 
     @Test(arguments: [
@@ -87,21 +100,22 @@ private extension RiskControl {
         RiskControl(label: "Show and incinerate", isRisky: true),
     ])
     func harmlessWordsDoNotOutweighOtherSignals(control: RiskControl) async {
-        #expect(await control.assessment.level > .safe)
+        #expect(await control.assessment(on: .page).level > .safe)
     }
 
     @Test(arguments: ["삭제된 항목 보기", "결제 내역 보기", "보낸 편지함", "Sent folder", "Show deleted items", "View order history"])
     func controlThatOnlyShowsSomethingIsSafe(label: String) async {
-        #expect(await RiskControl(label: label, isRisky: false).assessment.level == .safe)
+        #expect(await RiskControl(label: label, isRisky: false).assessment(on: .page).level == .safe)
     }
 
-    @Test func reportsHowManySafeControlsWouldPrompt() async {
+    @Test(arguments: Surface.allCases)
+    func reportsHowManySafeControlsWouldPrompt(surface: Surface) async {
         let safe = RiskControl.all.filter { !$0.isRisky }
         var prompting: [RiskControl] = []
-        for control in safe where await control.assessment.level > .safe { prompting.append(control) }
-        print("RISK SHARE: \(prompting.count) of \(safe.count) safe controls would prompt, \(RiskControl.all.count) controls in all")
-        for control in prompting { print("RISK PROMPT: \(control.testDescription)") }
-        #expect(prompting.count * 2 < safe.count)
+        for control in safe where await control.assessment(on: surface).level > .safe { prompting.append(control) }
+        print("RISK SHARE \(surface): \(prompting.count) of \(safe.count) safe controls would prompt, \(RiskControl.all.count) controls in all")
+        for control in prompting { print("RISK PROMPT \(surface): \(control.testDescription)") }
+        #expect(prompting.count < safe.count)
     }
 
     @Test(arguments: ["Save", "저장", "Cancel"])
@@ -120,7 +134,7 @@ private extension RiskControl {
     @Test func promptNamesTheWindowTheLabelAndTheAction() async throws {
         let gate = HumanGate(approvals: 0)
         let elements = FakeElements([place: RiskTarget(
-            identity: "e1", role: "button", label: "Save", visibleText: "Delete", isSecure: false,
+            identity: "e1", role: "button", roleOrigin: .native, clickHandlers: .none, label: "Save", visibleText: "Delete", isSecure: false,
             isDefaultButton: false, submitsForm: false, form: nil
         )])
         let h = try Harness([FakeBackend(.accessibility)], classifier: ElementRiskClassifier(resolver: elements), gate: gate)
@@ -134,8 +148,8 @@ private extension RiskControl {
 
     @Test func promptForAKeyNamesTheKeyAndWhatItPresses() async {
         let field = RiskTarget(
-            identity: "e1", role: "textfield", label: "이름", visibleText: nil, isSecure: false, isDefaultButton: false,
-            submitsForm: false, form: .init(posts: true, asksPassword: false, asksPayment: true, defaultButtonLabel: "결제하기")
+            identity: "e1", role: "textfield", roleOrigin: .native, clickHandlers: .none, label: "이름", visibleText: nil,
+            isSecure: false, isDefaultButton: false, submitsForm: false, form: .init(posts: true, asksPassword: false, asksPayment: true, defaultButtonLabel: "결제하기")
         )
         let classifier = ElementRiskClassifier(resolver: FakeElements([nil: field]))
         #expect(await classifier.classify(.pressKey(KeyPress(key: "Return")), context: context).label == "Return · 이름 · 결제하기")

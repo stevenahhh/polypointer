@@ -19,10 +19,25 @@ public struct RiskTarget: Hashable, Sendable {
         }
     }
 
+    /// Who says that the element has its role. Pages and apps can claim any role.
+    public enum RoleOrigin: Hashable, Sendable {
+        /// The driver has proof that the element has this role by itself.
+        case native
+        case page
+        case unknown
+    }
+
+    /// Scripts that hear a click on the element.
+    public enum ClickHandlers: Hashable, Sendable {
+        case none, onElement, onAncestor, unknown
+    }
+
     /// The same for the same element and for nothing else.
     public let identity: String
     /// As the driver names it: an accessibility role such as `AXButton`, or a page role such as `button`.
     public let role: String
+    public let roleOrigin: RoleOrigin
+    public let clickHandlers: ClickHandlers
     /// The name for assistive software. It can differ from what is shown.
     public let label: String?
     public let visibleText: String?
@@ -32,11 +47,14 @@ public struct RiskTarget: Hashable, Sendable {
     public let form: Form?
 
     public init(
-        identity: String, role: String, label: String?, visibleText: String?, isSecure: Bool,
+        identity: String, role: String, roleOrigin: RoleOrigin, clickHandlers: ClickHandlers,
+        label: String?, visibleText: String?, isSecure: Bool,
         isDefaultButton: Bool, submitsForm: Bool, form: Form?
     ) {
         self.identity = identity
         self.role = role
+        self.roleOrigin = roleOrigin
+        self.clickHandlers = clickHandlers
         self.label = label
         self.visibleText = visibleText
         self.isSecure = isSecure

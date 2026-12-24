@@ -50,18 +50,12 @@ public struct ElementRiskClassifier: RiskClassifier {
 }
 
 private extension RiskTarget {
-    static let textRoles: Set<String> = [
-        "textfield", "AXTextField", "AXTextArea", "AXComboBox", "AXSearchField", "AXSecureTextField",
-    ]
-    /// A click only places the caret, opens a list or menu whose entries are rated themselves, or
-    /// unfolds something.
-    static let harmlessRoles = textRoles.union([
-        "combobox", "AXPopUpButton", "AXMenuButton", "AXMenuBarItem", "AXDisclosureTriangle", "AXScrollBar",
-    ])
+    static let textRoles: Set<String> = ["textfield", "AXTextField", "AXTextArea", "AXSearchField", "AXSecureTextField"]
     /// The label describes the whole, not what is under the pointer.
     static let opaqueRoles: Set<String> = ["iframe", "canvas", "AXWebArea", "AXWindow", "AXUnknown"]
 
-    var isText: Bool { Self.textRoles.contains(role) }
+    /// The only role that makes anything harmless, so it counts only when the driver vouches for it.
+    var isText: Bool { roleOrigin == .native && Self.textRoles.contains(role) }
 
     var texts: [String] {
         [visibleText, label].compactMap { $0 }.filter { !$0.allSatisfy(\.isWhitespace) }
@@ -77,7 +71,8 @@ private extension RiskTarget {
 
     var clickLevel: RiskLevel {
         if Self.opaqueRoles.contains(role) || saysRisky { return .risky }
-        if Self.harmlessRoles.contains(role), !submitsForm, !isDefaultButton { return .safe }
+        // The click only places the caret.
+        if isText, clickHandlers == .none, !submitsForm, !isDefaultButton { return .safe }
         if let form, form.asksPayment || form.asksPassword { return .risky }
         guard !texts.isEmpty, texts.allSatisfy(RiskWords.isSafe) else { return .risky }
         // What a default button agrees to stands in the dialog, not on the button.
@@ -96,7 +91,8 @@ private extension RiskTarget {
     var returnLevel: RiskLevel {
         guard isText, let form else { return .risky }
         return RiskTarget(
-            identity: identity, role: "button", label: form.defaultButtonLabel, visibleText: nil, isSecure: false,
+            identity: identity, role: "button", roleOrigin: .unknown, clickHandlers: .unknown,
+            label: form.defaultButtonLabel, visibleText: nil, isSecure: false,
             isDefaultButton: true, submitsForm: true, form: form
         ).clickLevel
     }

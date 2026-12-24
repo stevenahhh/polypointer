@@ -8,6 +8,26 @@ struct CursorTests {
     let harness = DeckHarness()
     let seat = Fixture.seat(0)
 
+    @Test func aCursorOfARemovedDisplayIsCompleteOnTheRemainingOne() throws {
+        let main = Fixture.display.frame
+        for (dx, dy) in [(main.width, 0), (-main.width, 0), (0, main.height), (0, -main.height)] {
+            let harness = DeckHarness()
+            let gone = main.offsetBy(dx: dx, dy: dy)
+            harness.displays.append(Display(id: 9, frame: gone, visibleFrame: gone))
+            let spot = CGPoint(x: gone.midX, y: gone.midY)
+            harness.place(seat, at: spot)
+            harness.displays.removeLast()
+            harness.deck.displaysChanged { _ in spot }
+            let surface = try #require(harness.surface(slot: 0))
+            let tip = try #require(surface.tip)
+            let bounds = try #require(surface.placement).bounds.offsetBy(dx: tip.x, dy: tip.y)
+            #expect(CursorPlacement.isComplete(bounds, on: main))
+            // Only the outline crosses the edge.
+            #expect(!main.contains(bounds))
+            #expect(!CursorPlacement.isComplete(bounds.offsetBy(dx: dx.sign == .minus ? -3 : dx > 0 ? 3 : 0, dy: dy.sign == .minus ? -3 : dy > 0 ? 3 : 0), on: main))
+        }
+    }
+
     @Test func framesRunOnlyWhileACursorMoves() throws {
         harness.place(seat, at: CGPoint(x: 100, y: 100))
         #expect(!harness.ticker.isRunning)

@@ -1,4 +1,5 @@
 import AppKit
+import OverlayUI
 import SeatCore
 
 /// The cases that need the hand of the owner, one step of the script at a time. For each step the log
@@ -485,12 +486,13 @@ final class OverlaySession {
 
     private var everythingIsOnADisplay: Bool {
         guard let prompt = stage.promptPanel, let cursor = stage.cursorPanels.first else { return false }
-        return [prompt, cursor].allSatisfy { panel in NSScreen.screens.contains { $0.frame.contains(panel.frame) } }
+        return NSScreen.screens.contains { $0.frame.contains(prompt.frame) }
+            && NSScreen.screens.contains { CursorPlacement.isComplete(cursor.frame, on: $0.frame) }
     }
 
     private func isShown(on screen: NSScreen) -> Bool {
         guard let prompt = stage.promptPanel, let cursor = stage.cursorPanels.first else { return false }
-        return screen.frame.contains(prompt.frame) && screen.frame.contains(cursor.frame)
+        return screen.frame.contains(prompt.frame) && CursorPlacement.isComplete(cursor.frame, on: screen.frame)
     }
 
     /// Case 20: with less motion the cursor jumps without a display link, and afterwards it glides again.

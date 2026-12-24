@@ -4,6 +4,9 @@ public enum Refusal: Hashable, Sendable {
     /// The window is a tab that is not selected. Only the person can select it or move it into a window
     /// of its own, because an agent that did it would change what the person sees. The lease stays.
     case tabNotSelected
+    /// The element is in the tab bar of the window, or it may be. Selecting or closing a tab changes what the
+    /// person sees, so only the person does it.
+    case tabBar
     /// The window cannot be told apart from another one of its app, as tabs with equal titles cannot. Observing
     /// again does not help until one of them has another title or place.
     case ambiguousWindow

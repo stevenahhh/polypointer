@@ -42,6 +42,8 @@ enum TargetAnswer: Sendable {
     case ambiguousWindow
     /// The window is a tab that is not selected.
     case tabNotSelected
+    /// The element is in the tab bar of the window.
+    case tabBar
 }
 
 /// What a driver found out about a target. Nil always means "not known".
@@ -125,6 +127,7 @@ private final class AskedTargets: RiskTargetResolving {
         case .tooLarge?: found.withLock { $0 = $0 ?? .windowTooLarge }
         case .ambiguousWindow?: found.withLock { $0 = $0 ?? .ambiguousWindow }
         case .tabNotSelected?: found.withLock { $0 = $0 ?? .tabNotSelected }
+        case .tabBar?: found.withLock { $0 = $0 ?? .tabBar }
         case .unknown?, nil: break
         }
         return nil

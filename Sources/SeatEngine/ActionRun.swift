@@ -247,6 +247,7 @@ extension SeatEngine {
         case .commandGoesElsewhere: .commandGoesElsewhere
         case .windowTooLarge: .windowTooLarge
         case .tabNotSelected: .tabNotSelected
+        case .tabBar: .tabBar
         case .ambiguousWindow: .ambiguousWindow
         case .permissionMissing: .permissionMissing
         case .humanPresent: .humanPresent

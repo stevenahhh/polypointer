@@ -66,6 +66,7 @@ extension AccessibilityDriver {
             let (outline, index) = try checkFingerprint(found, in: readTree(root))
             let surroundings = outline.surroundings(of: index)
             let content = try check(found, root: root, evidence: outline.evidence(of: index, withTold: false))
+            try requireOutsideOfTabBar(found)
             let isInWebContent = isInWebContent(found)
             references.tell(Told(surroundings: surroundings, isInWebContent: isInWebContent), about: ref)
             let path = try found.path.map { try calls.attributes(of: $0) }

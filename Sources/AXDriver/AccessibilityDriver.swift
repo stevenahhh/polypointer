@@ -44,6 +44,8 @@ public enum AXPerceptionError: Error, Hashable, Sendable {
     case windowGone
     /// It is a tab that is not selected. Only the person can select it.
     case tabNotSelected
+    /// The element is in the tab bar of the window. Only the person changes tabs.
+    case tabBar
     /// Another window of the app has the same frame and title, as tabs with equal titles do.
     case ambiguousWindow
     /// The element was replaced or changed what it is, or it is not known which one is meant.
@@ -90,7 +92,8 @@ extension WindowCatalog: WindowLocating {
 /// overlapping elements is on top, and what is focused in a window
 /// that is not key cannot be relied on.
 ///
-/// A tab that is not selected is neither read nor operated, and nothing proves an action once its window is
+/// Nothing in the tab bar of the window is operated, because only the person changes tabs; see
+/// `requireOutsideOfTabBar`. A tab that is not selected is neither read nor operated, and nothing proves an action once its window is
 /// no longer shown, because the person may have selected another tab.
 ///
 /// A click is done when its expected condition came true, or when the element, the row or group it is in,
@@ -336,7 +339,7 @@ public final class AccessibilityDriver: Sendable {
 
 /// Why something could not be read, or why an action did not begin.
 enum Problem: Error, Hashable {
-    case permissionMissing, gone, notShown, tabNotSelected, ambiguous, changing, stale, textsChanged, indistinct, tooLarge, humanPresent, commandGoesElsewhere, unsupported, noAnswer, cancelled
+    case permissionMissing, gone, notShown, tabNotSelected, tabBar, ambiguous, changing, stale, textsChanged, indistinct, tooLarge, humanPresent, commandGoesElsewhere, unsupported, noAnswer, cancelled
 
     init(_ error: any Error, isTrusted: Bool) {
         switch error {
@@ -353,6 +356,7 @@ enum Problem: Error, Hashable {
         case .permissionMissing: .permissionMissing
         case .gone: .windowGone
         case .tabNotSelected: .tabNotSelected
+        case .tabBar: .tabBar
         case .ambiguous: .ambiguousWindow
         case .stale, .textsChanged: .staleElement
         case .indistinct: .indistinctElement

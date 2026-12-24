@@ -50,7 +50,9 @@ enum SeatTool: String, CaseIterable {
         means that the window is too large to read in time, so the element cannot be checked. Nothing was \
         done, and observing or trying again does not help while the window shows this much. tab_not_selected \
         means that your window is a tab behind another one. You keep it, but only the person can select it \
-        or move it into a window of its own, and until then nothing can be read or done in it.
+        or move it into a window of its own, and until then nothing can be read or done in it. tab_bar means \
+        that the element is in the tab bar of the window. Only the person selects, opens and closes tabs. \
+        Nothing was done, and trying again does not help.
         All agents stop when the person stops them (stopped_by_person), when the Mac goes to sleep \
         (mac_went_to_sleep), when its screen is locked (screen_locked), when Polypointer cannot tell whether \
         it is locked (screen_lock_unknown) and when another user takes over (other_user_active). They stay stopped until the person resumes them; trying again or reconnecting \

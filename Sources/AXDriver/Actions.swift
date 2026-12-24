@@ -58,6 +58,7 @@ extension AccessibilityDriver: InputBackend {
             case .permissionMissing: .notDispatched(.permissionMissing)
             case .gone, .notShown, .changing, .stale: .notDispatched(.staleElement)
             case .tabNotSelected: .notDispatched(.tabNotSelected)
+            case .tabBar: .notDispatched(.tabBar)
             case .ambiguous: .notDispatched(.ambiguousWindow)
             case .textsChanged: .notDispatched(.surroundingsChanged)
             case .tooLarge: .notDispatched(.windowTooLarge)

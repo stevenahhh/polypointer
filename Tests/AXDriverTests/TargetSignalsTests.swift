@@ -358,8 +358,9 @@ import Testing
     /// Lists and tables side by side can be items, and whether scroll areas are is not known.
     @Test(arguments: [("AXList", true), ("AXTable", true), ("AXScrollArea", nil), ("AXTabGroup", nil), ("AXWebArea", nil)] as [(String, Bool?)])
     func aContainerBesideAnotherWithTheSameButton(role: String, expected: Bool?) async throws {
+        app.add(9, "AXGroup")
         for id in [Int32(10), 30] {
-            app.add(id, role)
+            app.add(id, role, to: 9)
             app.add(id + 1, "AXStaticText", value: .text("Order \(id)"), to: id)
             app.addButton(id + 2, "Cancel", to: id)
         }

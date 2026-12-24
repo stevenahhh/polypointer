@@ -23,6 +23,7 @@ extension AccessibilityDriver {
             if case .failure(let failure as AXCallFailure) = gathered, failure != .invalidElement { throw failure }
             let root = try locate(window)
             if let told = target.told, told.isInWebContent != isInWebContent(target) { throw Problem.stale }
+            try requireOutsideOfTabBar(target)
             // Before the last read of the element, so that nothing is asked between that and the person.
             var needsCommands = false
             if case .press? = (try? gathered.get())?.act { needsCommands = maySendCommand(target) }

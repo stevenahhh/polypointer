@@ -82,6 +82,24 @@ extension AccessibilityDriver {
         return isInWebContent(target) != true
     }
 
+    /// Selecting or closing a tab changes what the person sees and can hide the leased window, so nothing in
+    /// the tab bar of the window is operated.
+    ///
+    /// The bar is a tab group directly in the window, where the tab view of an app can be too. That one is
+    /// told by both of these: its selected tab has another title than the window, and it holds something
+    /// else than tabs and buttons, its page. A tab can have a title of its own, so the title alone does not
+    /// tell. In doubt it is the bar. A tab group deeper in the window is always one of the app.
+    func requireOutsideOfTabBar(_ target: Referenced) throws {
+        guard target.path.count > 1, try calls.attributes(of: target.path[1]).role == "AXTabGroup" else { return }
+        guard let parts = try? calls.children(of: target.path[1], limit: limits.childrenPerElement).elements
+            .map({ (element: $0, attributes: try calls.attributes(of: $0)) }),
+            parts.contains(where: { !["AXRadioButton", "AXButton"].contains($0.attributes.role) }),
+            let selected = try? parts.filter({ try $0.attributes.role == "AXRadioButton" && calls.value(of: $0.element)?.number == 1 }),
+            selected.count == 1, let shown = selected[0].attributes.label, !shown.isEmpty,
+            let title = try? calls.attributes(of: target.window).label, !title.isEmpty, title != shown
+        else { throw Problem.tabBar }
+    }
+
     private func isInside(_ window: AXElement, _ root: AXElement) throws -> Bool {
         var element = window
         for _ in 0..<limits.depth {

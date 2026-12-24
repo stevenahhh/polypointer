@@ -224,7 +224,7 @@ private extension KeyPress {
     /// The agent writes the key, so only a known name or one character is shown.
     /// A character that may be part of a password or a code is not.
     func shownName(in target: RiskTarget?) -> String {
-        let isCharacter = modifiers.isSubset(of: [.shift]) && (name == "space" || isOneVisibleCharacter)
+        let isCharacter = modifiers.isSubset(of: [.shift, .option]) && (name == "space" || isOneVisibleCharacter)
         if let target, isCharacter, target.isSecure || target.mayBeSecret { return "•" }
         let symbols: [(KeyModifier, String)] = [(.control, "⌃"), (.option, "⌥"), (.shift, "⇧"), (.command, "⌘")]
         return symbols.filter { modifiers.contains($0.0) }.map(\.1).joined()

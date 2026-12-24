@@ -194,6 +194,17 @@ private func control(
         #expect(person.requests.map(\.label) == ["Code", "• · Code", "• · Code", "• · Code"])
     }
 
+    @Test(arguments: [[.option], [.option, .shift]] as [Set<KeyModifier>])
+    func characterTypedWithOptionIsHiddenToo(modifiers: Set<KeyModifier>) async {
+        for key in ["l", "2", " "] {
+            for field in [Self.code, control("Code", role: "textfield", isSecure: true)] {
+                #expect(await rate(.pressKey(KeyPress(key: key, modifiers: modifiers)), field).label == "• · Code")
+            }
+        }
+        #expect(await rate(.pressKey(KeyPress(key: "l", modifiers: [.option])), control("Name", role: "textfield")).label == "⌥l · Name")
+        #expect(await rate(.pressKey(KeyPress(key: "ArrowLeft", modifiers: [.option])), Self.code).label == "⌥ArrowLeft · Code")
+    }
+
     @Test func characterIsHiddenOnlyWhereItMayBeSecret() async {
         func label(_ press: KeyPress, _ field: RiskTarget) async -> String? { await rate(.pressKey(press), field).label }
         #expect(await label(KeyPress(key: "7"), control("Password", role: "textfield", isSecure: true)) == "• · Password")

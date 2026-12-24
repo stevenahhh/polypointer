@@ -39,6 +39,8 @@ protocol AccessibilitySystem: Sendable {
     func windows(pid: Int32) throws -> [AXWindow]
     /// Nil when the app answers that it has none.
     func focusedWindow(pid: Int32) throws -> AXWindow?
+    /// Whether the window is minimized or its app hidden, as far as the app says.
+    func isPutAway(_ window: AXWindow, pid: Int32) -> Bool
     func observeFocus(pid: Int32, _ onChange: @escaping @Sendable () -> Void) throws -> any AXObservation
     /// Reports that a window of the app appeared, moved, or changed its size or title.
     func observeLayout(pid: Int32, _ onChange: @escaping @Sendable () -> Void) throws -> any AXObservation
@@ -69,6 +71,12 @@ final class LiveAccessibility: AccessibilitySystem {
             throw AXFailure(code: AXError.illegalArgument.rawValue)
         }
         return try describe(value as! AXUIElement)
+    }
+
+    func isPutAway(_ window: AXWindow, pid: Int32) -> Bool {
+        [(window.element.raw, kAXMinimizedAttribute), (application(pid), kAXHiddenAttribute)].contains { element, name in
+            (try? copy(name, of: element)) as? Bool == true
+        }
     }
 
     func observeFocus(pid: Int32, _ onChange: @escaping @Sendable () -> Void) throws -> any AXObservation {

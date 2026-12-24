@@ -166,8 +166,7 @@ enum BrowserGate {
         let mark = stage.session.mark
         let trial = stage.log.start(sub: "launch", preconditions: holds)
         var watch = Watch(trial: trial, session: stage.session, mark: mark)
-        var metrics: [String: Double] = [:]
-        let notMeasured: [String: String] = [:]
+        var metrics: [String: Double] = [:], notMeasured: [String: String] = [:]
         var problem = "none", browser = running, page: GateBrowser.Page?, kept: GateBrowser?
         let begin = ProcessInfo.processInfo.systemUptime
         do {
@@ -182,7 +181,7 @@ enum BrowserGate {
         } catch {
             problem = "\(error)"
             trial.fail(["pageLoaded": 0])
-            metrics["loadSeconds"] = 0
+            notMeasured["loadSeconds"] = "the page did not load"
         }
         metrics["pageLoaded"] = page == nil ? 0 : 1
         watch.look()
@@ -206,19 +205,20 @@ enum BrowserGate {
             metrics["closed"] = isClosed ? 1 : 0
             if !isClosed { trial.fail(["closed": 0]) }
         } else {
-            metrics["windowsOverFront"] = 0
-            metrics["closed"] = 1
+            for name in ["windowsOverFront", "closed"] { notMeasured[name] = "the browser did not start" }
         }
         // The end of a browser must not move the front either.
         let isInFront = await stage.isTargetInFront()
         watch.look()
-        if !isInFront { trial.fail([:]) }
+        if !isInFront {
+            trial.fail([:])
+            await stage.bringTargetToFront()
+        }
         let passed = page != nil && metrics["closed"] == 1 && metrics["windowsOverFront"] == 0 && isInFront && watch.isClean
         metrics.merge(watch.metrics) { $1 }
         let counted = trial.end(
             pass: passed, metrics: metrics, notMeasured: notMeasured,
             detail: ["problem": problem, "opened": running == nil ? "browser" : "window"])
-        if !isInFront { await stage.bringTargetToFront() }
         return Launch(counted: counted, passed: passed, metrics: metrics, notMeasured: notMeasured, kept: kept)
     }
 
@@ -271,15 +271,24 @@ enum BrowserGate {
             let isInFront = await stage.isTargetInFront()
             watch.look()
             if !isInFront { trial.fail([:]) }
-            let isPlaced = (try? await stage.isPlaced(browser, page, for: dragCase)) ?? false
-            if !isPlaced { trial.fail(["leftPlace": 1]) }
-            let passed = outcome.isClean && isInFront && isPlaced && watch.isClean
+            var metrics: [String: Double] = [
+                "trustedDrop": outcome.isTrusted ? 1 : 0, "payloadIntact": outcome.isIntact ? 1 : 0,
+                "dragEnded": outcome.isEnded ? 1 : 0, "dragSeconds": outcome.seconds,
+            ]
+            var notMeasured: [String: String] = [:]
+            let isPlaced = try? await stage.isPlaced(browser, page, for: dragCase)
+            if let isPlaced {
+                metrics["leftPlace"] = isPlaced ? 0 : 1
+                if !isPlaced { trial.fail(["leftPlace": 1]) }
+            } else {
+                notMeasured["leftPlace"] = "the browser did not say where its window is"
+                trial.fail([:])
+            }
+            watch.look()
+            if !isInFront { await stage.bringTargetToFront() }
+            let passed = outcome.isClean && isInFront && isPlaced == true && watch.isClean
             let counted = trial.end(
-                pass: passed,
-                metrics: watch.metrics.merging([
-                    "trustedDrop": outcome.isTrusted ? 1 : 0, "payloadIntact": outcome.isIntact ? 1 : 0,
-                    "dragEnded": outcome.isEnded ? 1 : 0, "leftPlace": isPlaced ? 0 : 1, "dragSeconds": outcome.seconds,
-                ]) { $1 },
+                pass: passed, metrics: metrics.merging(watch.metrics) { $1 }, notMeasured: notMeasured,
                 detail: ["problem": outcome.problem])
             return (counted, passed)
         }

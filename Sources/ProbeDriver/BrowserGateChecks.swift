@@ -39,6 +39,10 @@ extension BrowserGate {
                Stage(session: quiet, log: log, windows: { apart }).windowsOverTarget(of: 5) == 1)
         expect("a window behind does not count",
                Stage(session: quiet, log: log, windows: { apart.reversed() }).windowsOverTarget(of: 5) == 0)
+        stage = Stage(session: SimulatedFront(), log: log, windows: { [] })
+        let unstarted = try await launches(1, keeps: false, broken, pages, stage).trials.first
+        expect("nothing is invented about a browser that did not start",
+               unstarted?.passed == false && unstarted.map { Set($0.notMeasured.keys) } == ["closed", "loadSeconds", "windowsOverFront"])
         log.finish()
         Run.write(["type": "selfCheck", "case": "rules", "failed": failed], to: STDOUT_FILENO)
         return failed.isEmpty

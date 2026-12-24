@@ -33,6 +33,8 @@ final class OverlaySession {
     private let inbox: Inbox<Happening>
     private let guide: GuideWindow
     private var results: [String: Result] = [:]
+    /// Why a step has no pass.
+    private var reasons: [String: String] = [:]
 
     init(log: GateLog, stage: OverlayStage, poster: OverlayPoster, inbox: Inbox<Happening>, guide: GuideWindow) {
         (self.log, self.stage, self.poster, self.inbox, self.guide) = (log, stage, poster, inbox, guide)
@@ -83,13 +85,24 @@ final class OverlaySession {
             end = "\(error)"
         }
         guide.close()
-        let failed = results.values.contains(.fail)
-        log.finish(detail: ["end": end, "results": results.mapValues(\.rawValue)])
-        Run.say("guided session \(part.rawValue): \(end); " + results.sorted { $0.key < $1.key }
-            .map { "\($0.key) \($0.value.rawValue)" }.joined(separator: ", "))
-        if failed { return ExitCode.failure }
-        if results.values.contains(.untested) { return ExitCode.notRun }
-        return end == "finished" || end == "closed by the owner" && results[lastStep] != nil && results[lastStep] != .skipped ? ExitCode.ok : ExitCode.notRun
+        log.finish(detail: ["end": end, "results": results.mapValues(\.rawValue), "reasons": reasons])
+        let report = Self.report(part, end: end, results, reasons, isComplete: results[lastStep] != nil)
+        Run.say(report.line)
+        return report.code
+    }
+
+    /// The last line of the output. Exit 0 means that every step passed; one that was skipped did not.
+    static func report(_ part: Part, end: String, _ results: [String: Result], _ reasons: [String: String], isComplete: Bool)
+        -> (line: String, code: Int32)
+    {
+        let isPassed = isComplete && results.values.allSatisfy { $0 == .pass }
+        let code = results.values.contains(.fail) ? ExitCode.failure : isPassed ? ExitCode.ok : ExitCode.notRun
+        let word = code == ExitCode.failure ? "FAILED" : isPassed ? "passed" : "NOT ALL TESTED"
+        let steps = results.sorted { $0.key < $1.key }.map { name, result in
+            "\(name) \(result.rawValue)" + (reasons[name].map { " (\($0))" } ?? "")
+        }
+        let left = reasons.keys.filter { results[$0] == nil }.sorted().map { "\($0) left out (\(reasons[$0]!))" }
+        return ("guided session \(part.rawValue) \(word), \(end): " + (steps + left).joined(separator: "; "), code)
     }
 
     // MARK: Steps
@@ -103,13 +116,16 @@ final class OverlaySession {
             var detail = step.detail
             detail["result"] = step.result.rawValue
             detail["clicks"] = step.clicks.map(\.json)
+            if step.result != .pass { reasons[sub] = detail["reason"] as? String ?? (detail["repeatedFor"] as? [String])?.last }
             if step.result == .fail { trial.fail([:]) }
             trial.end(pass: step.result == .pass, metrics: [:], detail: detail)
         } catch is Skipped {
             results[sub] = .skipped
+            reasons[sub] = "by the owner"
             trial.end(pass: false, metrics: [:], detail: ["result": Result.skipped.rawValue])
         } catch {
             results[sub] = .skipped
+            reasons[sub] = (error as? Broken)?.reason ?? "the guide was closed"
             trial.end(pass: false, metrics: [:], detail: ["result": Result.skipped.rawValue])
             throw error
         }
@@ -241,13 +257,19 @@ final class OverlaySession {
             let (facts, missing) = await clicker.click(allow, .allow, .forged, way)
             let isOpen = stage.promptPanel != nil
             _ = await stage.withdraw(question)
-            if !isOpen { results["3 \(way.rawValue)"] = .fail } else if missing != nil { results["4c \(way.rawValue)"] = .untested }
+            if !isOpen {
+                results["3 \(way.rawValue)"] = .fail
+                reasons["3 \(way.rawValue)"] = "a forged click answered the prompt"
+            } else if let missing {
+                (results["4c \(way.rawValue)"], reasons["4c \(way.rawValue)"]) = (.untested, missing)
+            }
             if missing == nil, facts.allSatisfy(\.looksLikeHardware) { ways.append(way) }
             log.note("forged click before step 4", detail: [
                 "way": way.rawValue, "missing": missing ?? "nothing", "answered": !isOpen, "halves": facts.map(\.json),
             ])
         }
         poster.restorePointer()
+        if ways.isEmpty { reasons["4c"] = "no way was seen to keep the forged fields" }
         return ways
     }
 
@@ -401,7 +423,7 @@ final class OverlaySession {
               let id = Self.displayID(external), NSScreen.screens.count > 1
         else {
             _ = try await next(from: inbox.mark) { if case .button(.skip) = $0 { true } else { false } }
-            return Step(result: .skipped, detail: ["displays": NSScreen.screens.count])
+            return Step(result: .skipped, detail: ["displays": NSScreen.screens.count, "reason": "no external display"])
         }
         let area = external.visibleFrame
         let corner = OverlayPoster.flip(CGPoint(x: area.minX, y: area.maxY))
@@ -428,7 +450,7 @@ final class OverlaySession {
                 }) else { break }
                 if case .button = inbox.items[change] {
                     _ = await stage.withdraw(question)
-                    return Step(result: .skipped)
+                    throw Skipped()
                 }
             }
             // macOS moves windows by itself for a moment after a change.

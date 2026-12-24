@@ -21,6 +21,14 @@ enum OverlayCheck {
         check("no shortcut in the menu", OverlayCases.shortcut(in: "Stop All Agents") == nil)
 
         checkRules(check)
+        func code(_ results: [String: OverlaySession.Result], complete: Bool = true) -> Int32 {
+            OverlaySession.report(.clicks, end: "finished", results, [:], isComplete: complete).code
+        }
+        check("only a session in which every step passed is exit 0", code(["9": .pass]) == ExitCode.ok
+            && code(["9": .pass, "1 mouse": .skipped]) == ExitCode.notRun && code(["9": .untested]) == ExitCode.notRun
+            && code(["1 press": .pass], complete: false) == ExitCode.notRun && code(["9": .pass, "6": .fail]) == ExitCode.failure)
+        check("the last line says why", OverlaySession.report(.clicks, end: "finished", ["1 mouse": .skipped], ["1 mouse": "by the owner"], isComplete: true)
+            .line.contains("1 mouse skipped (by the owner)"))
         check("forged fields survived", fact(true, 0).looksLikeHardware)
         check("a changed field did not survive", !fact(true, 0, origin: .harness).looksLikeHardware)
 

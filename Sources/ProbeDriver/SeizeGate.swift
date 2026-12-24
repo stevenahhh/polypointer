@@ -10,7 +10,8 @@ import HIDPointers
 ///   seize-gate --simulate-devices keyboard,only-mouse
 ///                              what the gate would do with invented devices; touches no real one
 /// The gate seizes in a child process, `--hold`, which can be killed as a crashed app would be. The child
-/// checks the device again itself, and gives it back when its parent is gone or after `holdLimit`.
+/// checks the device again itself, and gives it back when its parent is gone or after `holdLimit`. An alarm
+/// ends it shortly after that even if it hangs, and macOS then closes the device.
 enum SeizeGate {
     private static let variable = "POLY_SEIZE_DEVICE"
     fileprivate static let holdLimit = 200.0
@@ -128,6 +129,8 @@ enum SeizeGate {
 
     @MainActor
     private static func hold(_ name: DeviceName, once: Bool) async -> Int32 {
+        signal(SIGALRM, SIG_DFL)
+        alarm(UInt32(once ? 2 * answerTime : holdLimit + 10))
         let ends = Inbox<HoldEnd>()
         var pending = 0
         func report() {

@@ -1,0 +1,246 @@
+import CoreGraphics
+import Foundation
+
+/// `focus-gate --self-test`: the trials of this gate against a simulated ProbeTarget with its own clock.
+@MainActor
+enum FocusGateChecks {
+    static func run() async -> Int32 {
+        var failed = 0, count = 0
+        func check(_ name: String, _ holds: Bool) {
+            count += 1
+            if !holds {
+                failed += 1
+                Run.say("FAILED: \(name)")
+            }
+        }
+        func click(
+            _ shape: String = "keyPrimer", restore: FocusRestore = .axMain, _ change: (SimulatedTarget) -> Void = { _ in }
+        ) async -> (FocusOutcome, missed: [String], SimulatedTarget) {
+            let target = SimulatedTarget()
+            change(target)
+            let found = FocusShape.causes.first { $0.name == shape }!.shape
+            target.acceptsFirstMouse = found.acceptsFirstMouse
+            var missed: [String] = []
+            let trial = FocusTrial(
+                stage: target, hands: target, before: target.state(), spot: target.spot) { missed += $0.keys }
+            let outcome = await trial.click(FocusVariant(name: shape, shape: found, restore: restore))
+            return (outcome, missed, target)
+        }
+
+        // The diagnosis: the simulated target swallows the first click on a window that is not key.
+        let baseline = await click("baseline")
+        check("a swallowed click is no delivery", baseline.0.metrics["deliveries"] == 0 && !baseline.0.pass)
+        check("a swallowed click still restores A", baseline.0.metrics["restoredToA"] == 1)
+        check("a swallowed click is reported", baseline.missed == ["deliveries"])
+        for name in ["firstMouse", "keyPrimer", "keyAXMain", "keyAXFocusedWindow"] {
+            let passing = await click(name)
+            check("\(name) delivers once", passing.0.pass && passing.missed.isEmpty)
+        }
+        let plain = FocusShape.causes[0].shape
+        for (name, shape) in FocusShape.causes.dropFirst() {
+            check("\(name) differs from the baseline in one factor", factors(shape, plain) == 1)
+        }
+
+        // What must never count as a success.
+        let late = await click { $0.stallMs = 400 }
+        check("a late restore fails", !late.0.pass && late.0.metrics["restoredToA"] == 0)
+        check("a late restore is reported", late.missed.contains("restoredToA") && late.0.detail["restoredLate"] as? Bool == true)
+        check("the time without focus is that of the target", (late.0.metrics["noKeyMs"] ?? 0) >= 400)
+        let stuck = await click { $0.restoreWorks = false }
+        check("a restore without effect fails", !stuck.0.pass && stuck.missed == ["restoredToA"])
+        check("A has the focus again after a failed restore", stuck.2.key == "A")
+        let twice = await click { $0.doubles = true }
+        check("a click delivered twice fails", !twice.0.pass && twice.missed.contains("deliveries"))
+        let raised = await click { $0.clickRaisesB = true }
+        check("an order that changed for a moment fails",
+              !raised.0.pass && raised.missed == ["orderChanged"] && raised.2.order == ["A", "B", "C"])
+        let selection = await click { $0.restoreSelects = true }
+        check("a changed selection fails", !selection.0.pass && selection.missed == ["selectionChanged"])
+        let responder = await click { $0.restoreMovesResponder = true }
+        check("a changed first responder fails", !responder.0.pass && responder.missed == ["firstResponderChanged"])
+        let wrong = await click { $0.clicksLandInA = true }
+        check("a click into the window of the person fails", !wrong.0.pass && wrong.missed.contains("wrongWindowClicks"))
+        let misplaced = await click { $0.offset = 40 }
+        check("a click at another point is no delivery", misplaced.0.metrics["deliveries"] == 0)
+        let delayed = await click("baseline") { $0.delaysClicks = true }
+        check("a click that arrives after the restore counts in its own trial",
+              delayed.0.metrics["restoredToA"] == 0 && delayed.missed.contains("restoredToA") && delayed.2.key == "A")
+        let silent = await click { $0.answersState = false }
+        check("a target that stops answering is not a success",
+              !silent.0.pass && silent.0.metrics["restoredToA"] == 0 && silent.0.notMeasured["selectionChanged"] != nil)
+
+        func trial(_ target: SimulatedTarget) -> FocusTrial {
+            FocusTrial(stage: target, hands: target, before: target.state(), spot: target.spot, miss: nil)
+        }
+        for type in ["scrollWheel", "mouseMoved"] {
+            check("\(type) arrives once", await trial(SimulatedTarget()).pointer(type).pass)
+            let stealing = SimulatedTarget()
+            stealing.pointerTakesKey = true
+            check("\(type) that moves the focus fails", await !trial(stealing).pointer(type).pass)
+        }
+        let sent = SimulatedTarget()
+        check("a command that goes to the person's window fails", await !trial(sent).command().pass)
+        sent.commandStaysInB = true
+        check("a command that stays in its window passes", await trial(sent).command().pass)
+        for activates in [true, false] {
+            let away = SimulatedTarget()
+            away.active = false
+            away.acceptsFirstMouse = true
+            away.clickActivates = activates
+            let outcome = await trial(away).inactive(FocusShape())
+            check("a click to an inactive app, activates \(activates)", outcome.pass == !activates)
+        }
+
+        let survey = FocusGate.Options.parse(["--part", "survey"])
+        check("a survey fits one batch and runs every case twice",
+              survey.map { $0.planned == $0.cases.count * 2 && $0.planned <= 50 && $0.recipe == "survey" } == true)
+        let series = FocusGate.Options.parse(["--trials", "1000"])
+        check("one run is one batch", series?.planned == 50 && series?.cases.count == 1 && series?.cases.first?.sub == "recipe")
+        for bad in [["--recipe", "firstMouse+axMain"], ["--recipe", "keyPrimer"], ["--trials", "0"], ["--stall-ms", "200"],
+                    ["--part", "cause", "--variants", "nothing"], ["--part", "cause", "--passing", "nothing"], ["--part"]]
+        {
+            check("refuses \(bad.joined(separator: " "))", FocusGate.Options.parse(bad) == nil)
+        }
+        let layout = ProbeEvent(index: 0, fields: ["windows": [
+            "A": ["number": 5, "frame": ["x": 100.0, "y": 100.0, "w": 400.0, "h": 300.0]],
+            "B": ["number": 6, "frame": ["x": 160.0, "y": 40.0, "w": 400.0, "h": 300.0],
+                  "canvas": ["x": 172.0, "y": 240.0, "w": 376.0, "h": 90.0]],
+        ]])
+        let spots = FocusSpot.find(in: layout)
+        check("the covered point lies under A", spots?.covered.global == CGPoint(x: 336, y: 285))
+        check("the exposed point lies beside A", spots?.exposed.global == CGPoint(x: 524, y: 285))
+        check("the point in the window counts from its lower left", spots?.covered.local == CGPoint(x: 176, y: 55))
+
+        Run.say("focus-gate self-test: \(count - failed) of \(count) checks passed")
+        return failed == 0 ? ExitCode.ok : ExitCode.failure
+    }
+
+    private static func factors(_ a: FocusShape, _ b: FocusShape) -> Int {
+        [a.acquire != b.acquire, a.acceptsFirstMouse != b.acceptsFirstMouse, a.clickState != b.clickState,
+         a.windowBound != b.windowBound, a.source != b.source, a.holdMs != b.holdMs, a.movedFirst != b.movedFirst,
+         a.exposed != b.exposed].filter { $0 }.count
+    }
+}
+
+/// Three windows as in ProbeTarget. A wait that finds nothing moves the clock on by its timeout.
+@MainActor
+private final class SimulatedTarget: FocusStage, FocusHands {
+    let spot = FocusSpot(window: 6, global: CGPoint(x: 336, y: 285), local: CGPoint(x: 176, y: 55))
+    var acceptsFirstMouse = false
+    var stallMs = 0
+    var restoreWorks = true
+    var doubles = false
+    var clickRaisesB = false
+    var restoreSelects = false
+    var restoreMovesResponder = false
+    var clicksLandInA = false
+    var offset = 0.0
+    var delaysClicks = false
+    var answersState = true
+    var pointerTakesKey = false
+    var commandStaysInB = false
+    var clickActivates = false
+    var active = true
+    private(set) var key = "A"
+    private(set) var order = ["A", "B", "C"]
+    private var selection = [2, 3]
+    private var responder = "textView"
+    private var log: [ProbeEvent] = []
+    private var delayed: [() -> Void] = []
+    private(set) var now = 1000.0
+
+    var mark: Int { log.count }
+    func events(since mark: Int) -> ArraySlice<ProbeEvent> { log[min(mark, log.count)...] }
+
+    func waitFor(from: Int, timeout: Double, _ predicate: @escaping (ProbeEvent) -> Bool) async -> ProbeEvent? {
+        if let found = events(since: from).first(where: predicate) { return found }
+        now += timeout
+        if timeout >= 1 {  // a delayed click arrives while the trial waits for it
+            let due = delayed
+            delayed = []
+            due.forEach { $0() }
+        }
+        return events(since: from).first(where: predicate)
+    }
+
+    func request(_ command: [String: Any], timeout: Double) async -> ProbeEvent? {
+        if command["cmd"] as? String == "focus" {
+            makeKey("A")
+            return emit("reply", ["ok": true])
+        }
+        return answersState ? state() : nil
+    }
+
+    func state() -> ProbeEvent {
+        emit("reply", [
+            "active": active, "key": key, "order": order, "selection": ["A": selection], "firstResponder": ["A": responder],
+        ])
+    }
+
+    func click(_ shape: FocusShape, at spot: FocusSpot) async -> Bool {
+        if delaysClicks { delayed.append { self.land() } } else { land() }
+        return true
+    }
+
+    func scroll(at spot: FocusSpot) -> Bool { point("scrollWheel") }
+    func hover(at spot: FocusSpot) -> Bool { point("mouseMoved") }
+
+    func ax(_ step: FocusAX) async -> Int32 {
+        switch step {
+        case .main("B"), .focusedWindow("B"): makeKey("B")
+        case .pressCommandButton: emit("command", ["win": commandStaysInB ? "B" : key])
+        default:
+            guard restoreWorks else { break }
+            order = ["A", "B", "C"]
+            if restoreSelects { selection = [0, 0] }
+            if restoreMovesResponder {
+                responder = "window"
+                emit("firstResponder", ["win": "A", "role": responder])
+            }
+            makeKey("A")
+        }
+        return 0
+    }
+
+    private func point(_ type: String) -> Bool {
+        if pointerTakesKey { makeKey("B") }
+        for at in ["app", "canvas"] { mouse(type, "B", at) }
+        return true
+    }
+
+    private func land() {
+        now += 0.005
+        let window = clicksLandInA ? "A" : "B"
+        mouse("leftMouseDown", window, "app")
+        let delivers = key == window || acceptsFirstMouse
+        if clickActivates {
+            active = true
+            emit("active", ["isActive": true])
+        }
+        if clickRaisesB { order = ["B", "A", "C"] }
+        if active { makeKey(window) }
+        if delivers { mouse("leftMouseDown", window, "canvas") }
+        mouse("leftMouseUp", window, "app")
+        if delivers { mouse("leftMouseUp", window, "canvas") }
+        if delivers && doubles { for type in ["leftMouseDown", "leftMouseUp"] { mouse(type, window, "canvas") } }
+    }
+
+    private func makeKey(_ window: String) {
+        guard key != window else { return }
+        emit("key", ["win": key, "isKey": false, "order": order])
+        key = window
+        emit("key", ["win": window, "isKey": true, "order": order])
+        now += Double(stallMs) / 1000
+    }
+
+    private func mouse(_ type: String, _ window: String, _ at: String) {
+        emit("event", ["type": type, "win": window, "at": at, "tagged": true, "x": spot.local.x + offset, "y": Double(spot.local.y)])
+    }
+
+    @discardableResult
+    private func emit(_ kind: String, _ fields: [String: Any]) -> ProbeEvent {
+        let event = ProbeEvent(index: log.count, fields: fields.merging(["ev": kind, "t": now]) { $1 })
+        log.append(event)
+        return event
+    }
+}

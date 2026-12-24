@@ -12,6 +12,11 @@ struct ReleaseKey: Hashable {
 final class InputReleases: Sendable {
     private let running = Mutex<[ReleaseKey: Task<Void, Never>]>([:])
 
+    /// Every release of this seat that has not returned.
+    func running(for seat: SeatID) -> [Task<Void, Never>] {
+        running.withLock { $0.filter { $0.key.seat == seat }.map(\.value) }
+    }
+
     /// The release cannot be cancelled by whoever waits for it.
     func release(_ seat: SeatID, by backend: any InputBackend) -> Task<Void, Never> {
         let key = ReleaseKey(seat: seat, kind: backend.kind)

@@ -74,10 +74,10 @@ final class LeaseKeeper: Sendable {
         for await update in events {
             // The stream drops its oldest events when this falls behind; a lease may be among them.
             if update.position != position + 1 {
-                let leased = await leasedWindows()
+                let snapshot = await host.snapshot(), leased = Set(snapshot.seats.compactMap(\.lease))
                 for window in leased { Task { await self.lookAfterLeasing(window) } }
-                for window in held.subtracting(leased) { windowVacated(window) }
-                held = leased
+                for window in held.subtracting(leased).subtracting(snapshot.leaving) { windowVacated(window) }
+                held = leased.union(snapshot.leaving)
             }
             position = update.position
             switch update.event {

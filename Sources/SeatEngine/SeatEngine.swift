@@ -26,6 +26,8 @@ public actor SeatEngine: CursorStream {
     /// While one runs, that backend gets no new action from that seat.
     private var releasing: [ReleaseKey: [ReleaseWait]] = [:]
     private let releases = InputReleases()
+    /// Windows that left their seat, until `vacated` was told.
+    private var leaving: Set<WindowRef> = []
     private(set) var stopCause: StopCause?
     /// Why nobody may act right now, whatever was reported before.
     private let session: @Sendable () -> StopCause?
@@ -61,7 +63,8 @@ public actor SeatEngine: CursorStream {
             seats: seats.sorted { $0.key.slot < $1.key.slot }.map { id, seat in
                 EngineSnapshot.Seat(id: id, lease: seat.lease, runningAction: seat.action?.intent)
             },
-            stuckInput: stuckInput
+            stuckInput: stuckInput,
+            leaving: leaving.union(leaseHolders.filter { seats[$0.value] == nil }.keys)
         )
     }
 
@@ -166,7 +169,24 @@ public actor SeatEngine: CursorStream {
             seats[id]?.approvalWithOldTexts = nil
             hub.emit(.leased(id, nil))
         }
-        if let action = seats[id]?.action { action.lostWindow = true } else { hub.emit(.vacated(id, window)) }
+        leaving.insert(window)
+        if let action = seats[id]?.action { action.lostWindow = true } else { tellVacated(window, by: id) }
+    }
+
+    /// The wait for a release is bounded, but the release goes on after it, and until it returns a backend may
+    /// still work in the window.
+    private func tellVacated(_ window: WindowRef, by id: SeatID) {
+        let running = releases.running(for: id)
+        guard !running.isEmpty else { return endLeaving(window, by: id) }
+        Task.detached { [weak self] in
+            for release in running { await release.value }
+            await self?.endLeaving(window, by: id)
+        }
+    }
+
+    private func endLeaving(_ window: WindowRef, by id: SeatID) {
+        leaving.remove(window)
+        hub.emit(.vacated(id, window))
     }
 
     /// Does not wait for the engine. No permit authorizes an event any more, so nothing is posted after the
@@ -246,7 +266,7 @@ public actor SeatEngine: CursorStream {
                 action.validity.seal(.deadline)
                 if seats[id]?.action === action { seats[id]?.action = nil }
                 action.ended.settle(())
-                if action.lostWindow { hub.emit(.vacated(id, window)) }
+                if action.lostWindow { tellVacated(window, by: id) }
             }
         } else {
             result = receipt(id, intent, .refused(.leaseLost))

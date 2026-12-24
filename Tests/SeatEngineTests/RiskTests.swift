@@ -275,6 +275,47 @@ private extension RiskControl {
         #expect(backend.performCount == 1)
     }
 
+    /// The drivers may give the element a new identity together with its new texts.
+    @Test(arguments: ["e1", "e2"])
+    func nextPromptSaysOnceThatTheTextsChanged(identity: String) async throws {
+        let bob = element("Delete", identity: identity, surroundings: Surroundings(["Bob"]))
+        let elements = FakeElements([place: element("Delete", surroundings: Surroundings(["Alice"]))])
+        let gate = HumanGate { number in if number == 1 { elements.set(place, to: bob) } }
+        let h = try Harness([FakeBackend(.accessibility)], classifier: ElementRiskClassifier(resolver: elements), gate: gate)
+        let seat = try await h.seat()
+
+        for _ in 0..<3 { _ = try await h.perform(.click(place), seat) }
+        #expect(gate.requests.map(\.textsChangedAfterApproval) == [false, true, false])
+    }
+
+    @Test func promptForAnotherActionDoesNotSayThatTheTextsChanged() async throws {
+        let other = Target.element(ElementRef(token: "other"))
+        let elements = FakeElements([
+            place: element("Delete", surroundings: Surroundings(["Alice"])), other: element("Send", identity: "e2"), nil: element("Delete"),
+        ])
+        let gate = HumanGate { number in
+            if number == 1 { elements.set(place, to: element("Delete", surroundings: Surroundings(["Bob"]))) }
+        }
+        let h = try Harness([FakeBackend(.accessibility)], classifier: ElementRiskClassifier(resolver: elements), gate: gate)
+        let seat = try await h.seat()
+        let secondSeat = try await h.seat(leasing: Fixture.otherAgentWindow)
+
+        for (intent, seat) in [(Intent.click(place), seat), (.click(other), seat), (.pressKey(KeyPress(key: "Delete")), seat), (.click(place), secondSeat)] {
+            _ = try await h.perform(intent, seat)
+        }
+        #expect(gate.requests.map(\.textsChangedAfterApproval) == [false, false, false, false])
+    }
+
+    @Test func approvalVoidForAnotherReasonDoesNotSayThatTheTextsChanged() async throws {
+        let elements = FakeElements([place: element("Delete")])
+        let gate = HumanGate { _ in elements.set(place, to: element("Delete", role: "link")) }
+        let h = try Harness([FakeBackend(.accessibility)], classifier: ElementRiskClassifier(resolver: elements), gate: gate)
+        let seat = try await h.seat()
+
+        for _ in 0..<2 { _ = try await h.perform(.click(place), seat) }
+        #expect(gate.requests.map(\.textsChangedAfterApproval) == [false, false])
+    }
+
     @Test func surroundingsThatCannotBeReadEndAnApprovalAndPreventTheNext() async throws {
         let backend = FakeBackend(.accessibility)
         let elements = FakeElements([place: element("Delete", surroundings: Surroundings(["Alice"]))])

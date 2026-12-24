@@ -351,8 +351,10 @@ final class Attachment: NSObject, NSPopoverDelegate, NSMenuDelegate {
             sheet.contentView = plate
             let parent = target.window
             close = { parent.endSheet(sheet) }
+            NotificationCenter.default.addObserver(
+                self, selector: #selector(sheetChanged), name: NSWindow.didChangeOcclusionStateNotification, object: sheet)
             parent.beginSheet(sheet) { _ in sheet.orderOut(nil) }
-            opened()
+            reportShown(sheet)
         case "popover":
             let popover = NSPopover()
             let controller = NSViewController()
@@ -404,6 +406,17 @@ final class Attachment: NSObject, NSPopoverDelegate, NSMenuDelegate {
         pendingMenu?()
         pendingMenu = nil
         close = nil
+    }
+
+    @objc private func sheetChanged(_ notification: Notification) {
+        if let sheet = notification.object as? NSWindow { reportShown(sheet) }
+    }
+
+    /// Once, as soon as the sheet can be seen.
+    private func reportShown(_ sheet: NSWindow) {
+        guard sheet.isVisible, sheet.occlusionState.contains(.visible) else { return }
+        NotificationCenter.default.removeObserver(self, name: NSWindow.didChangeOcclusionStateNotification, object: sheet)
+        opened()
     }
 
     private func opened() { recorder.emit("attached", ["win": target, "what": what]) }

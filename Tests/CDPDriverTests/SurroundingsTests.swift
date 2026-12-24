@@ -43,12 +43,18 @@ struct SurroundingsTests {
         return harness
     }
 
-    @Test func outsideOfAnItemAHintMayAppear() {
+    @Test func onlyWhileTypingAHintMayAppear() {
         let before = Around(["inItem": "no", "texts": ["Name"], "inDialogOrBar": "no"])
-        #expect(Around(["inItem": "no", "texts": ["Name", "At least 2 letters"], "inDialogOrBar": "no"]).stillFits(before))
-        #expect(!Around(["inItem": "yes", "texts": ["Name"], "inDialogOrBar": "no"]).stillFits(before))
-        #expect(!Around(["inItem": "no", "texts": ["Name"], "inDialogOrBar": "yes"]).stillFits(before))
-        #expect(!Around(nil).stillFits(before) && Around(nil).stillFits(Around(nil)))
+        let hinted = Around(["inItem": "no", "texts": ["Name", "At least 2 letters"], "inDialogOrBar": "no"])
+        #expect(hinted.stillFits(before, isTyping: true) && !hinted.stillFits(before, isTyping: false))
+        for isTyping in [true, false] {
+            #expect(before.stillFits(before, isTyping: isTyping))
+            #expect(!Around(["inItem": "yes", "texts": ["Name"], "inDialogOrBar": "no"]).stillFits(before, isTyping: isTyping))
+            #expect(!Around(["inItem": "no", "texts": ["Name"], "inDialogOrBar": "yes"]).stillFits(before, isTyping: isTyping))
+            let item = Around(["inItem": "yes", "texts": ["One"], "inDialogOrBar": "no"])
+            #expect(!Around(["inItem": "yes", "texts": ["Two"], "inDialogOrBar": "no"]).stillFits(item, isTyping: isTyping))
+            #expect(!Around(nil).stillFits(before, isTyping: isTyping) && Around(nil).stillFits(Around(nil), isTyping: isTyping))
+        }
     }
 
     @Test(arguments: [

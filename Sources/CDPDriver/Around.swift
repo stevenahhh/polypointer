@@ -6,11 +6,11 @@ struct Around: Hashable, Sendable {
     let inDialogOrBar: ElementSignals.InDialogOrBar
     let surroundings: Surroundings
 
-    /// Whether an approval for `before` still holds. The texts count only where they tell items apart: outside of
-    /// one, a form may show a hint when its field gets the focus. In an item every change counts, so one with a
-    /// price that keeps changing cannot be pressed.
-    func stillFits(_ before: Around) -> Bool {
-        if before.inItem == .no, inItem == .no { return inDialogOrBar == before.inDialogOrBar }
+    /// Whether an approval for `before` still holds. Every change of the texts counts, so an item with a price
+    /// that keeps changing cannot be pressed. Only while text goes into a field outside of an item they may
+    /// change: many forms show a hint when their field gets the focus.
+    func stillFits(_ before: Around, isTyping: Bool) -> Bool {
+        if isTyping, before.inItem == .no, inItem == .no { return inDialogOrBar == before.inDialogOrBar }
         return self == before
     }
 

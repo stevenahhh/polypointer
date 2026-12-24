@@ -79,7 +79,8 @@ public struct ElementSignals: Hashable, Sendable {
     /// The text a person sees in the element.
     public let visibleText: String?
     /// The texts of its item, or else of the dialog or form around it. The next action on the target is not
-    /// completed when it belongs to an item and they changed.
+    /// completed when they changed, except for typing outside of an item. Outside of any item, dialog and form
+    /// there are none, and then nothing tells that the page is about something else by now.
     public let surroundings: Surroundings
     public let inItem: InItem
     public let inDialogOrBar: InDialogOrBar

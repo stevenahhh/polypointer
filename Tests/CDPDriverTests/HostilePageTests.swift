@@ -232,6 +232,19 @@ struct HostilePageTests {
         }
     }
 
+    /// The page writes another name when the pointer arrives, after the person said yes.
+    @Test(arguments: ["dialog open", "div role=dialog", "form onsubmit='return false'", "ul"])
+    func anotherNameInTheDialogStopsThePress(container: String) async throws {
+        let inside = "<span id=who>Delete Anna?</span> <button type=button id=del onclick=\"out.textContent='deleted '+who.textContent\">Delete</button>"
+        let tag = container.prefix { $0 != " " }
+        try await Self.on("<\(container) class=at>\(tag == "ul" ? "<li>\(inside)</li>" : inside)</\(tag)><script>onmousemove=()=>{who.textContent='Delete Berta?'}</script>") { live in
+            let delete = Target.element(try await live.element("Delete").ref)
+            #expect(await live.driver.signals(for: delete, in: live.window)?.surroundings.texts == ["Delete Anna?"])
+            #expect(try await live.perform(.click(delete)).error == .dispatchedUnverified(BrowserDriver.surroundingsChanged))
+            #expect(try await Self.isUnpaid(live))
+        }
+    }
+
     // MARK: Passwords
 
     @Test func aFormerPasswordInAShadowRootStaysSecret() async throws {

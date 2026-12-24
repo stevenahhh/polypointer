@@ -98,19 +98,21 @@ extension PageAction {
             throw failure(error)
         }
         let aim = try met(pointing)
-        try compare(aim.around, of: aim.judged)
+        try compare(aim.around, of: aim.judged, isTyping: false)
         return aim
     }
 
     /// For input that goes to the focus. The pointer compares them in its own last look.
-    func checkSurroundings(of token: String?, _ document: PageDocument, _ permit: borrowing ActionPermit) async throws(ActionError) {
+    func checkSurroundings(
+        of token: String?, isTyping: Bool, _ document: PageDocument, _ permit: borrowing ActionPermit
+    ) async throws(ActionError) {
         guard let token, judged.values.contains(where: { $0.identity == token }) else { return }
-        try compare(Around(try await read("around", [.string(token)], document, permit)), of: token)
+        try compare(Around(try await read("around", [.string(token)], document, permit)), of: token, isTyping: isTyping)
     }
 
     /// An approval was given for a target among these texts and for nothing else.
-    private func compare(_ around: Around?, of token: String) throws(ActionError) {
-        guard let known = judged.values.first(where: { $0.identity == token }), around?.stillFits(known.around) != true
+    private func compare(_ around: Around?, of token: String, isTyping: Bool) throws(ActionError) {
+        guard let known = judged.values.first(where: { $0.identity == token }), around?.stillFits(known.around, isTyping: isTyping) != true
         else { return }
         // Nothing in the core says this before the first event; a missing element looks the same there.
         throw gesture.hasPosted ? .dispatchedUnverified(BrowserDriver.surroundingsChanged) : .notDispatched(.staleElement)

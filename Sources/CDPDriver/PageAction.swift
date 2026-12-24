@@ -87,7 +87,7 @@ struct PageAction: Sendable {
             token = try await focused(document, permit)
         }
         try await checkBinding(document, permit)
-        try await checkSurroundings(of: token, document, permit)
+        try await checkSurroundings(of: token, isTyping: true, document, permit)
         let prepared = try await read("prepareText", [token.map { .string($0) } ?? .null, .string(text)], document, permit)
         switch prepared["problem"]?.string {
         case nil: break
@@ -113,7 +113,7 @@ struct PageAction: Sendable {
         try await arm(nil, "keydown", expect, document, permit)
         try await checkBinding(document, permit)
         let last = try await read("confirm", [.null], document, permit)
-        try await checkSurroundings(of: token, document, permit)
+        try await checkSurroundings(of: token, isTyping: false, document, permit)
         guard try await focused(document, permit) == token else { throw refused(.staleElement) }
         // Asked last: the page can move the focus to a button or into a password field at any time.
         let focus = try await read(

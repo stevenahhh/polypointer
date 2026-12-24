@@ -216,14 +216,17 @@ final class OverlayCases {
     private func clickOnce(
         _ question: Question, _ button: NSView, _ place: ClickFact.Place, _ style: ClickStyle, _ way: PostWay
     ) async -> (Outcome, PromptClicker.Result) {
-        let before = stage.clicksCarriedOut
+        let before = stage.clicksCarriedOut, stops = await stage.stopCount()
         let click = await clicker.click(button, place, style, way)
         let answered = isAnswered(question, clicksBefore: before)
         poster.restorePointer()
         var outcome = Outcome(
             metrics: ["arrived": Double(click.facts.count)],
             detail: ["halves": click.facts.map(\.json), "ended": click.ends.map(\.rawValue)])
-        switch ClickRules.posted(click, isOpen: !answered) {
+        // The receipt comes a moment after the end of the prompt.
+        if answered { _ = await OverlayStage.wait(1) { question.receipt != nil } }
+        let isApproved = stage.clicksCarriedOut != before, wasStopped = await stage.stopCount() != stops
+        switch ClickRules.posted(click, isOpen: !answered, isApproved: isApproved, wasStopped: wasStopped) {
         case .pass: outcome.metrics["answered"] = 0
         case .fail: outcome.failed[answered ? "answered" : "fieldsKept"] = 1
         case .invalid(let reason): outcome.notMeasured["answered"] = reason

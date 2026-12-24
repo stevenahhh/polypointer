@@ -1,5 +1,311 @@
+import CoreGraphics
+import SeatCore
 import Testing
 @testable import GuardKit
 
-@Test(.disabled("GuardKit has no behavior until plan todo 12"))
-func behaviorArrivesWithItsTodo() {}
+@Suite struct GuardPolicyTests {
+    private let context = OfferContext(
+        seat: FakeValidity.seat, window: WindowRef(pid: 200, windowID: 10), proximity: .otherApp
+    )
+
+    @Test func onlyWhatDisturbsNothingOrTakesTheCursorGetsAPlan() {
+        let policy = HumanGuardPolicy()
+        #expect(policy.plan(for: Offer(), context: context) == .verifyOnly)
+        #expect(policy.plan(for: Offer(disturbances: [.systemCursor]), context: context) == .takeOverPointer)
+        #expect(policy.plan(for: Offer(disturbances: Set(Disturbance.allCases)), context: context) == .takeOverPointer)
+        for disturbance in Disturbance.allCases where disturbance != .systemCursor {
+            #expect(policy.plan(for: Offer(disturbances: [disturbance]), context: context) == nil)
+        }
+    }
+}
+
+@Suite struct VerifyOnlyTests {
+    private let person = FakePerson()
+    private let validity = FakeValidity()
+
+    private func authorize(_ plan: HumanGuard.Plan = .verifyOnly) throws(ActionError) {
+        try VerifyOnlyGuard(person: person).authorize(validity.permit(plan))
+    }
+
+    @Test func handsThatPressSomethingOrAreNotKnownRefuse() throws {
+        try authorize()
+        #expect(validity.events == 1)
+        for pressing in [true, nil] {
+            person.now { $0.isPressing = pressing }
+            #expect(throws: ActionError.notDispatched(.humanPresent)) { try authorize() }
+        }
+        #expect(validity.events == 1, "the engine was not even asked")
+        person.now { $0.isPressing = false }
+        try authorize()
+        #expect(validity.events == 2)
+    }
+
+    @Test func theEngineStillDecides() {
+        validity.refuse(with: .deadline)
+        #expect(throws: ActionError.deadline) { try authorize() }
+        validity.stop()
+        #expect(throws: ActionError.stopped) { try authorize() }
+    }
+
+    @Test(arguments: [
+        HumanGuard.Plan.takeOverPointer, .holdKeys(budget: .seconds(1)),
+        .borrowFocus(WindowRef(pid: 1, windowID: 1), budget: .seconds(1)),
+    ])
+    func noOtherPlanPassesHere(_ plan: HumanGuard.Plan) {
+        #expect(throws: ActionError.notDispatched(.unsupported)) { try authorize(plan) }
+        #expect(validity.events == 0)
+    }
+}
+
+@Suite(.timeLimit(.minutes(1))) struct PointerTakeoverTests {
+    private let record = Record()
+    private let person = FakePerson()
+    private let validity = FakeValidity()
+    private let monitor = FakeMonitor()
+    private let focus = FakeFocus()
+    private let clock = FakeClock()
+
+    private func takeover(
+        holds: FakeHolds? = nil, monitor: FakeMonitor? = nil, hands: FakeHands? = nil, focus: FakeFocus? = nil
+    ) -> PointerTakeover {
+        PointerTakeover(
+            hands: hands ?? FakeHands(record), person: person, monitor: monitor ?? self.monitor, holds: holds ?? FakeHolds(record),
+            focus: focus ?? self.focus, clock: clock
+        )
+    }
+
+    private typealias Body = @Sendable (PointerGesture, borrowing ActionPermit) async throws(ActionError) -> Void
+
+    /// Moves, presses, moves, does `middle`, moves and lets go.
+    private func drag(_ middle: @escaping Body = { _, _ in }) -> Body {
+        { [record] gesture, permit throws(ActionError) in
+            try gesture.post(permit) { record.add("move") }
+            try await gesture.press(.left, permit) { record.add("down button 0") }
+            try gesture.post(permit) { record.add("drag") }
+            try await middle(gesture, permit)
+            try gesture.post(permit) { record.add("late") }
+            gesture.letGo(.left)
+        }
+    }
+
+    private func run(
+        _ takeover: PointerTakeover, _ body: @escaping Body, plan: HumanGuard.Plan = .takeOverPointer
+    ) async -> Result<HumanGuard.Report, ActionError> {
+        do throws(ActionError) { return .success(try await takeover.run(validity.permit(plan), body).1) } catch { return .failure(error) }
+    }
+
+    private let untilTheDrag = ["move", "will hold button 0", "down button 0", "drag"]
+    private let undone = ["up button 0", "cursor 100,200", "released 1"]
+
+    @Test func aGestureTellsTheWatchdogFirstAndReturnsTheCursor() async {
+        let holds = FakeHolds(record)
+        #expect(await run(takeover(holds: holds), drag()) == .success(.restored))
+        #expect(record.all == untilTheDrag + ["late", "up button 0", "released 1", "cursor 100,200"])
+        #expect(holds.limits == [.seconds(11)], "a little longer than the action may take")
+        #expect(!focus.isRunning && !monitor.isWatching)
+    }
+
+    @Test func whatStaysChangedIsReported() async {
+        let left = await run(takeover(hands: FakeHands(record, canReturn: false), focus: FakeFocus(stays: false)), drag())
+        #expect(left == .success(.violated([.systemCursor, .keyWindow])))
+    }
+
+    @Test(arguments: [PersonSignal.input, .lost])
+    func inputOfThePersonEndsItAtOnce(_ signal: PersonSignal) async throws {
+        let hands = FakeHands(record)
+        let result = await run(takeover(hands: hands), drag { [monitor, focus, record, untilTheDrag, undone] _, _ in
+            monitor.send(signal)
+            // Everything is undone while the gesture still runs and has not noticed.
+            await hands.returned.wait()
+            #expect(!focus.isRunning, "where the person goes now is seen")
+            #expect(record.all.starts(with: untilTheDrag + undone.dropLast()))
+        })
+        #expect(record.all == untilTheDrag + undone)
+        guard case .failure(.dispatchedUnverified) = result else { return #expect(Bool(false), "\(result)") }
+        #expect(!focus.isRunning && !monitor.isWatching)
+    }
+
+    @Test func aGestureThatClaimsSuccessAfterInputOfThePersonIsNotBelieved() async {
+        let result = await run(takeover(), { [monitor, record] gesture, permit throws(ActionError) in
+            try gesture.post(permit) { record.add("move") }
+            monitor.send(.input)
+        })
+        guard case .failure(.dispatchedUnverified) = result else { return #expect(Bool(false), "\(result)") }
+        #expect(record.all == ["move", "cursor 100,200"])
+    }
+
+    @Test func aTapThatDiedSilentlyAndSecureInputEndIt() async {
+        for loss in [{ $0.0.goBlind() }, { $0.1.now { $0.isSecureInputOn = true } }] as [@Sendable ((FakeMonitor, FakePerson)) -> Void] {
+            let record = Record()
+            let takeover = PointerTakeover(
+                hands: FakeHands(record), person: person, monitor: monitor, holds: FakeHolds(record), focus: focus, clock: clock
+            )
+            let result = await run(takeover, { [monitor, person] gesture, permit throws(ActionError) in
+                try await gesture.press(.left, permit) { record.add("down") }
+                loss((monitor, person))
+                try gesture.post(permit) { record.add("late") }
+            })
+            #expect(record.all == ["will hold button 0", "down"] + undone)
+            guard case .failure(.dispatchedUnverified) = result else { return #expect(Bool(false), "\(result)") }
+            person.now { $0.isSecureInputOn = false }
+        }
+    }
+
+    @Test func theButtonThatThePersonPressesIsLeftToThem() async {
+        _ = await run(takeover(), drag { [monitor, person] _, _ in
+            person.now { $0.held = [.left] }
+            monitor.send(.input)
+        })
+        #expect(record.all == untilTheDrag + ["cursor 100,200", "released 1"])
+    }
+
+    @Test func itDoesNotStartWhileThePersonIsBusyOrThatIsNotKnown() async {
+        let busy: [(inout FakePerson.Doing) -> Void] = [
+            { $0.isPressing = true }, { $0.isPressing = nil }, { $0.isComposing = true }, { $0.isComposing = nil },
+        ]
+        for change in busy {
+            let person = FakePerson()
+            person.now(change)
+            let takeover = PointerTakeover(
+                hands: FakeHands(record), person: person, monitor: monitor, holds: FakeHolds(record), focus: focus, clock: clock
+            )
+            #expect(await run(takeover, drag()) == .failure(.notDispatched(.humanPresent)))
+        }
+        #expect(await run(takeover(monitor: FakeMonitor(canSee: false)), drag()) == .failure(.notDispatched(.permissionMissing)))
+        #expect(await run(takeover(holds: FakeHolds(record, isAvailable: false)), drag()) == .failure(.notDispatched(.unsupported)))
+        for plan in [HumanGuard.Plan.verifyOnly, .holdKeys(budget: .seconds(1))] {
+            #expect(await run(takeover(), drag(), plan: plan) == .failure(.notDispatched(.unsupported)))
+        }
+        #expect(record.all == [] && validity.events == 0 && !focus.isRunning && !monitor.isWatching)
+    }
+
+    @Test func aMainThreadThatHangsMeansNoTakeover() async {
+        let wakesUp = Signal()
+        person.now { $0.answersAfter = wakesUp }
+        async let result = run(takeover(), drag())
+        await clock.slept.wait()
+        clock.advance(by: PointerTakeover.answerTimeout)
+        #expect(await result == .failure(.notDispatched(.humanPresent)))
+        #expect(record.all == [] && !focus.isRunning && !monitor.isWatching)
+        wakesUp.fire()
+    }
+
+    @Test func withoutTheWatchdogNothingIsPressed() async {
+        let result = await run(takeover(holds: FakeHolds(record, answers: false)), drag())
+        guard case .failure(.dispatchedUnverified) = result else { return #expect(Bool(false), "the move was posted: \(result)") }
+        #expect(record.all == ["move", "will hold button 0", "cursor 100,200"])
+    }
+
+    @Test func inputWhileTheWatchdogAnswersMeansNothingIsPressed() async {
+        let holds = FakeHolds(record)
+        holds.whileWaiting.withLock { [monitor] in $0 = { monitor.send(.input) } }
+        let result = await run(takeover(holds: holds), { [record] gesture, permit throws(ActionError) in
+            try await gesture.press(.left, permit) { record.add("down") }
+        })
+        #expect(result == .failure(.notDispatched(.humanPresent)))
+        #expect(record.all == ["will hold button 0", "released 1"])
+    }
+
+    @Test func aStopAndADeadlineLetGoAndAreReported() async {
+        for refusal in [ActionError.stopped, .deadline] {
+            let (record, validity) = (Record(), FakeValidity())
+            let takeover = PointerTakeover(
+                hands: FakeHands(record), person: person, monitor: monitor, holds: FakeHolds(record), focus: focus, clock: clock
+            )
+            let result: Result<Void, ActionError>
+            do throws(ActionError) {
+                _ = try await takeover.run(validity.permit(.takeOverPointer)) { gesture, permit throws(ActionError) in
+                    try await gesture.press(.left, permit) { record.add("down") }
+                    if refusal == .stopped { validity.stop() } else { validity.refuse(with: .deadline) }
+                    try gesture.post(permit) { record.add("late") }
+                }
+                result = .success(())
+            } catch { result = .failure(error) }
+            #expect(throws: refusal) { try result.get() }
+            #expect(record.all == ["will hold button 0", "down"] + undone)
+        }
+    }
+
+    @Test func releaseAllLetsGoOfAGestureThatHangs() async {
+        let (takeover, isHanging, wakeUp) = (takeover(), Signal(), Signal())
+        async let result = run(takeover, drag { _, _ in
+            isHanging.fire()
+            await wakeUp.wait()
+        })
+        await isHanging.wait()
+        takeover.releaseAll(seat: FakeValidity.otherSeat)
+        #expect(record.all == untilTheDrag)
+        takeover.releaseAll(seat: FakeValidity.seat)
+        takeover.releaseAll(seat: FakeValidity.seat)
+        #expect(record.all == untilTheDrag + undone, "it returns only after everything was let go")
+        wakeUp.fire()
+        #expect(await result == .failure(.stopped))
+        #expect(record.all == untilTheDrag + undone)
+    }
+
+    @Test func thereIsOneGestureAtATime() async {
+        let takeover = takeover()
+        let inner = Record()
+        let outer = await run(takeover, { [validity] _, _ throws(ActionError) in
+            do throws(ActionError) {
+                _ = try await takeover.run(validity.permit(.takeOverPointer)) { _, _ in }
+                inner.add("ran")
+            } catch {
+                inner.add(error == .notDispatched(.unsupported) ? "refused" : "\(error)")
+            }
+        })
+        #expect(outer == .success(.restored))
+        #expect(inner.all == ["refused"])
+    }
+
+    /// Whatever the order, nothing is pressed after the end and every press is let go of.
+    @Test func inputOfThePersonAtAnyMomentLeavesNothingPressed() async {
+        for _ in 0..<1000 {
+            let record = Record()
+            let takeover = PointerTakeover(
+                hands: FakeHands(record), person: person, monitor: monitor, holds: FakeHolds(record), focus: focus, clock: clock
+            )
+            async let result = run(takeover, { [monitor] gesture, permit throws(ActionError) in
+                Task.detached { monitor.send(.input) }
+                try await gesture.press(.left, permit) { record.add("down") }
+                try gesture.post(permit) { record.add("move") }
+            })
+            _ = await result
+            let all = record.all
+            #expect(all.filter { $0 == "down" }.count == all.filter { $0 == "up button 0" }.count)
+            if let up = all.firstIndex(of: "up button 0") { #expect(!all[up...].contains("down") && !all[up...].contains("move")) }
+        }
+    }
+}
+
+@Suite struct PersonPrivacyTests {
+    /// The text of a key of the person goes into the monitor, and nothing of it comes out.
+    @Test func nothingThatThePersonTypesIsKept() throws {
+        let marker = "비밀-marker-7731"
+        let key = try #require(CGEvent(keyboardEventSource: nil, virtualKey: 7, keyDown: true))
+        let characters = Array(marker.utf16)
+        key.keyboardSetUnicodeString(stringLength: characters.count, unicodeString: characters)
+        let signal = try #require(TapPersonMonitor.signal(.keyDown, key, tag: 42))
+        var seen = ""
+        dump(signal, to: &seen)
+        #expect(!seen.contains(marker) && !seen.contains("7"))
+
+        let gesture = PointerGesture(
+            seat: FakeValidity.seat, start: .zero, hands: FakeHands(Record()), person: FakePerson(), holds: FakeHolds(Record()),
+            clock: FakeClock()
+        )
+        gesture.saw(signal)
+        dump(gesture.end(.finished), to: &seen)
+        dump(gesture, to: &seen)
+        #expect(!seen.contains(marker))
+    }
+
+    @Test func onlyTheTagOfThisAppIsNotThePerson() throws {
+        let key = try #require(CGEvent(keyboardEventSource: nil, virtualKey: 7, keyDown: true))
+        #expect(TapPersonMonitor.signal(.keyDown, key, tag: 42) == .input)
+        key.setIntegerValueField(.eventSourceUserData, value: 42)
+        #expect(TapPersonMonitor.signal(.keyDown, key, tag: 42) == nil)
+        #expect(TapPersonMonitor.signal(.keyDown, key, tag: 43) == .input)
+        #expect(TapPersonMonitor.signal(.tapDisabledByTimeout, key, tag: 42) == .lost)
+    }
+}

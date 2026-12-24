@@ -1,0 +1,153 @@
+import CoreGraphics
+@_spi(PermitMint) import SeatCore
+import Synchronization
+@testable import GuardKit
+
+final class FakePerson: PersonInput {
+    struct Doing {
+        var isPressing: Bool? = false
+        var isComposing: Bool? = false
+        var isSecureInputOn = false
+        var held: Set<HeldInput> = []
+        /// Set when the answer about the composition comes only after this.
+        var answersAfter: Signal?
+    }
+
+    private let doing: Mutex<Doing>
+
+    init(_ doing: Doing = Doing()) { self.doing = Mutex(doing) }
+
+    func now(_ change: (inout Doing) -> Void) { doing.withLock { change(&$0) } }
+
+    var isPressing: Bool? { doing.withLock { $0.isPressing } }
+    var isSecureInputOn: Bool { doing.withLock { $0.isSecureInputOn } }
+    func holds(_ input: HeldInput) -> Bool { doing.withLock { $0.held.contains(input) } }
+    func isComposing() async -> Bool? {
+        await doing.withLock { $0.answersAfter }?.wait()
+        return doing.withLock { $0.isComposing }
+    }
+}
+
+final class FakeMonitor: PersonMonitor {
+    private final class Watch: PersonWatch {
+        let isOn = Atomic(true)
+        var isSeeing: Bool { isOn.load(ordering: .acquiring) }
+        func stop() { isOn.store(false, ordering: .releasing) }
+    }
+
+    private let canSee: Bool
+    private let state = Mutex<(report: (@Sendable (PersonSignal) -> Void)?, watch: Watch?)>((nil, nil))
+
+    init(canSee: Bool = true) { self.canSee = canSee }
+
+    func watch(_ report: @escaping @Sendable (PersonSignal) -> Void) -> (any PersonWatch)? {
+        guard canSee else { return nil }
+        let watch = Watch()
+        state.withLock { $0 = (report, watch) }
+        return watch
+    }
+
+    func send(_ signal: PersonSignal) { state.withLock { $0.report }?(signal) }
+
+    /// The tap is gone, and nobody says so.
+    func goBlind() { state.withLock { $0.watch }?.stop() }
+
+    var isWatching: Bool { state.withLock { $0.watch }?.isSeeing ?? false }
+}
+
+final class FakeHands: PointerHands {
+    static let start = CGPoint(x: 100, y: 200)
+    let record: Record
+    let returned = Signal()
+    private let canReturn: Bool
+
+    init(_ record: Record, canReturn: Bool = true) { (self.record, self.canReturn) = (record, canReturn) }
+
+    var cursor: CGPoint? { Self.start }
+
+    func returnCursor(to point: CGPoint) -> Bool {
+        record.add("cursor \(Int(point.x)),\(Int(point.y))")
+        returned.fire()
+        return canReturn
+    }
+
+    func letGo(_ input: HeldInput) { record.add("up \(input.name)") }
+}
+
+final class FakeHolds: HoldReporting {
+    let record: Record
+    private let state: Mutex<(isAvailable: Bool, answers: Bool, last: UInt64, limits: [Duration])>
+    /// Runs while the takeover waits for the answer.
+    let whileWaiting = Mutex<(@Sendable () -> Void)?>(nil)
+
+    init(_ record: Record, isAvailable: Bool = true, answers: Bool = true) {
+        self.record = record
+        state = Mutex((isAvailable, answers, 0, []))
+    }
+
+    var isAvailable: Bool { state.withLock { $0.isAvailable } }
+    var limits: [Duration] { state.withLock { $0.limits } }
+
+    func willHold(_ input: HeldInput, in sink: InputSink, for limit: Duration) async -> HoldID? {
+        record.add("will hold \(input.name)")
+        whileWaiting.withLock { $0 }?()
+        return state.withLock { state in
+            state.limits.append(limit)
+            guard state.answers else { return nil }
+            state.last += 1
+            return HoldID(number: state.last)
+        }
+    }
+
+    func didRelease(_ hold: HoldID) { record.add("released \(hold.number)") }
+}
+
+final class FakeFocus: TakeoverFocus {
+    private let stays: Bool
+    private let state = Mutex((isRunning: false, begun: 0))
+
+    init(stays: Bool = true) { self.stays = stays }
+
+    var isRunning: Bool { state.withLock { $0.isRunning } }
+
+    func beginTakeover() -> Bool {
+        state.withLock { state in
+            guard !state.isRunning else { return false }
+            state = (true, state.begun + 1)
+            return true
+        }
+    }
+
+    func endTakeover() -> Bool {
+        state.withLock { $0.isRunning = false }
+        return stays
+    }
+}
+
+/// What the engine answers to each event.
+final class FakeValidity: PermitValidity {
+    private let state = Mutex<(epoch: UInt64, refusal: ActionError?, events: Int)>((1, nil, 0))
+
+    var currentEpoch: UInt64 { state.withLock { $0.epoch } }
+    var events: Int { state.withLock { $0.events } }
+
+    func stop() { state.withLock { $0.epoch += 1 } }
+    func refuse(with error: ActionError) { state.withLock { $0.refusal = error } }
+
+    func authorizeEvent(deadline: Moment) throws(ActionError) {
+        try state.withLock { state throws(ActionError) in
+            if let refusal = state.refusal { throw refusal }
+            state.events += 1
+        }
+    }
+
+    func permit(_ plan: HumanGuard.Plan, deadline: Duration = .seconds(10)) -> ActionPermit {
+        ActionPermit(
+            seat: Self.seat, window: WindowRef(pid: 200, windowID: 10), guardPlan: plan, epoch: 1,
+            deadline: Moment(sinceOrigin: deadline), validity: self
+        )
+    }
+
+    static let seat = SeatID(slot: 0, serial: 1)
+    static let otherSeat = SeatID(slot: 1, serial: 2)
+}

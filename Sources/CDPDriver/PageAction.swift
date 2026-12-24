@@ -114,6 +114,7 @@ struct PageAction: Sendable {
         try await checkBinding(document, permit)
         let last = try await read("confirm", [.null], document, permit)
         try await checkSurroundings(of: token, document, permit)
+        guard try await focused(document, permit) == token else { throw refused(.staleElement) }
         // Asked last: the page can move the focus to a button or into a password field at any time.
         let focus = try await read(
             "focusProblem", [token.map { .string($0) } ?? .null, .bool(!stroke.entersText)], document, permit

@@ -385,6 +385,12 @@ enum PageScript {
         starts.forEach(walk);
         return [...reached];
       };
+      // Elements that can have a shadow root. A closed one cannot be seen from here: with a slot in it, a press
+      // on a child of its host goes through it, past anything that waits there. Only the browser can tell.
+      const HOSTS = new Set(['article', 'aside', 'blockquote', 'body', 'div', 'footer', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6',
+        'header', 'main', 'nav', 'p', 'section', 'span']);
+      const hostsFrom = (node) => reachOf(node).filter((at) => isElement(at) && !get(at, 'shadowRoot')
+        && (HOSTS.has(tagOf(at)) || tagOf(at).includes('-')));
       const actingAt = (node) => reachOf(node).filter((at) => isElement(at) && actsItself(at));
       // The one place that decides what a press on a node sets off. `acting` are all controls on its way that do
       // something by themselves. Which of several the browser picks is not predicted: then nothing is pressed.
@@ -446,7 +452,7 @@ enum PageScript {
         return { problem: 'other', others: others.map((el) => recordOf(itemOf(el))) };
       };
 
-      let aimed = null;
+      let aimed = null, aimedHosts = [], hosts = [];
       // The elements between what the pointer is over and the target.
       const innerNodes = (el) => {
         const path = [];
@@ -469,13 +475,14 @@ enum PageScript {
         const hit = strike(...spot), judged = named || itemOf(hit.control ?? hit.node);
         const item = named || (use === 'drop' ? itemOf(hit.node) : judged);
         aimed = hit.node;
+        hosts = aimedHosts = use === 'press' ? hostsFrom(aimed) : [];
         // What is inside a frame is not seen here. There, the browser tells whether a drag begins.
         let draggable = hit.frame !== 'none';
         for (let node = hit.node; node && !draggable; node = parentOf(node)) draggable = get(node, 'draggable') === true;
         return {
           token: tokenFor(item), judged: tokenFor(judged), x: spot[0], y: spot[1],
           column: Math.round(spot[0] + scrollX), row: Math.round(spot[1] + scrollY), frame: hit.frame, draggable,
-          secure: item.secure, inner: use === 'press' && !actsItself(judged.el) ? innerNodes(judged.el).length : 0,
+          secure: item.secure, hosts: hosts.length, inner: use === 'press' && !actsItself(judged.el) ? innerNodes(judged.el).length : 0,
         };
       };
 
@@ -715,7 +722,8 @@ enum PageScript {
           if (!item) return { problem: 'stale' };
           if (!hit || !belongsTo(item.el, hit, use)) return other(hit);
           answer.frame = hit.frame;
-          answer.moved = hit.node !== aimed;
+          const now = use === 'press' ? hostsFrom(hit.node) : [];
+          answer.moved = hit.node !== aimed || now.length !== aimedHosts.length || now.some((at, index) => at !== aimedHosts[index]);
         }
         if (!armed) return answer;
         const now = baseline(armed.el, armed.condition);
@@ -866,11 +874,17 @@ enum PageScript {
         aimedNode: () => aimed,
         innerNode: (token, index) => innerNodes(elementOf(token))[index],
         innerRecord: (token, index) => recordOf(itemOf(innerNodes(elementOf(token))[index])),
-        activeNode: () => deepActive(),
+        hosts(token) {
+          const el = elementOf(token);
+          hosts = el ? hostsFrom(el) : [];
+          return hosts.length;
+        },
+        hostNode: (index) => hosts[index],
         focused() {
           const active = deepActive();
           const isSomething = active && !isBody(active);
-          return { token: isSomething ? tokenFor(itemOf(hostOf(active))) : null, isClear: !isSomething || actingAt(active).length < 2 };
+          hosts = isSomething ? hostsFrom(active) : [];
+          return { token: isSomething ? tokenFor(itemOf(hostOf(active))) : null, isClear: !isSomething || actingAt(active).length < 2, hosts: hosts.length };
         },
         around(token) {
           const el = elementOf(token);

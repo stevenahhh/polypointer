@@ -32,7 +32,7 @@ struct SurroundingsTests {
             switch name {
             case "signals": .result(["token": "t", "role": "button", "around": before])
             case "aim": .result(FakeBrowser.aim("t"))
-            case "focused": .result(["token": "t", "isClear": true])
+            case "focused": .result(["token": "t", "isClear": true, "hosts": 0])
             case "confirm": .result(["frame": "none", "moved": false, "around": now])
             case "around": .result(now)
             default: nil

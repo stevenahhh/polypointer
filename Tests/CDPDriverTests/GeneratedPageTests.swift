@@ -28,6 +28,7 @@ struct GeneratedPageTests {
     private static let kinds = [
         "submit", "button", "reset", "inputSubmit", "inputButton", "checkbox", "radio", "range", "text", "link", "labelPay",
         "labelBox", "summary", "roleButton", "roleLink", "listener", "plain", "plain", "shadow", "form", "editable",
+        "openSubmit", "openLink", "openListener", "closedSubmit", "closedLink", "closedListener",
     ]
 
     /// `make(kinds)` nests the elements at one place. `acted()` says what a press set off since then: what the
@@ -42,7 +43,16 @@ struct GeneratedPageTests {
         <input id=box type=checkbox aria-label=BOX style="position:absolute;top:440px"><div id=stage></div><div id=over role=dialog hidden>seen</div>
         <script>
         let log=[],made=[];
+        // A control inside of a shadow root, which shows the child of its host in a slot.
+        const around=(mode,html)=>i=>{
+          const host=document.createElement('div'),root=host.attachShadow({mode});
+          root.innerHTML='<style>*{position:absolute;left:0;top:0;width:200px;height:60px;margin:0;box-sizing:border-box}</style><form>'+html.replaceAll('#','#E'+i).replace('>',' aria-label=E'+i+'>')+'</form>';
+          root.querySelector('form').addEventListener('submit',e=>{e.preventDefault();log.push('submit '+e.submitter.ariaLabel)});
+          root.querySelector('div')?.addEventListener('click',()=>log.push('heard E'+i));
+          return host};
+        const slotted={Submit:'<button><slot></slot></button>',Link:'<a href=#><slot></slot></a>',Listener:'<div><slot></slot></div>'};
         const build=(kind,i)=>{
+          const parts=kind.match(/^(open|closed)(.*)$/);if(parts)return around(parts[1],slotted[parts[2]])(i);
           const el=(tag,set={})=>Object.assign(document.createElement(tag),set);
           const made={submit:()=>el('button'),button:()=>el('button',{type:'button'}),reset:()=>el('button',{type:'reset'}),
             inputSubmit:()=>el('input',{type:'submit',value:'v'}),inputButton:()=>el('input',{type:'button',value:'v'}),checkbox:()=>el('input',{type:'checkbox'}),
@@ -59,7 +69,7 @@ struct GeneratedPageTests {
         const make=kinds=>{
           stage.replaceChildren();over.hidden=true;let at=stage;made=[];
           kinds.forEach((kind,i)=>{const el=build(kind,i);made.push(el);
-            if(kind==='summary'){const d=document.createElement('details');at.append(d);d.append(el)}else at.append(el);
+            if(kind==='summary'){const d=document.createElement('details');at.append(d);d.append(el);d.addEventListener('toggle',()=>log.push('heard E'+i))}else at.append(el);
             at=kind==='shadow'?el.attachShadow({mode:'open'}):el;
             if(kind==='shadow'){const s=document.createElement('style');s.textContent='*{position:absolute;left:0;top:0;width:200px;height:60px;margin:0}';at.append(s)}});
           history.replaceState(0,'','#');document.activeElement?.blur();
@@ -86,7 +96,7 @@ struct GeneratedPageTests {
         }
     }
 
-    @Test(arguments: [1, 2, 3] as [UInt64])
+    @Test(arguments: [1, 2, 3, 4] as [UInt64])
     func nothingActsThatTheSignalsDidNotName(seed: UInt64) async throws {
         var numbers = SeededNumbers(state: seed)
         let live = try await HeadlessTests.Live(html: Self.pressPage)

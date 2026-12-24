@@ -18,7 +18,7 @@ struct IdentityTests {
                 harness.browser.onRead { name, _ in
                     switch name {
                     case "aim": .result(FakeBrowser.aim("other"))
-                    case "focused": .result(["token": "other", "isClear": true])
+                    case "focused": .result(["token": "other", "isClear": true, "hosts": 0])
                     default: nil
                     }
                 }

@@ -245,7 +245,8 @@ final class FakeBrowser: CDPSocketOpening {
             guard case .result(let value) = scripted else { return scripted }
             return .result(["result": ["value": value]])
         }
-        if ["element", "untoldNode", "aimedNode", "activeNode", "innerNode"].contains(name) { return .result(["result": ["type": "object", "objectId": "element-1"]]) }
+        if ["element", "untoldNode", "aimedNode", "innerNode"].contains(name) { return .result(["result": ["type": "object", "objectId": "element-1"]]) }
+        if name == "hostNode" { return .result(["result": ["type": "object", "objectId": "host"]]) }
         if name == "pathNode" { return .result(["result": ["type": "object", "objectId": .string("node-\(given.array?[1].int ?? 9)")]]) }
         return .result(["result": ["value": Self.readerAnswer(name, given, nonce)]])
     }
@@ -253,7 +254,7 @@ final class FakeBrowser: CDPSocketOpening {
     /// What the reader answers when it aims at `token`.
     static func aim(_ token: String, frame: String = "none", inner: Int = 0) -> JSONValue {
         ["token": .string(token), "judged": .string(token), "x": 1, "y": 1, "column": 1, "row": 1, "frame": .string(frame),
-         "draggable": true, "secure": false, "inner": .number(Double(inner))]
+         "draggable": true, "secure": false, "hosts": 1, "inner": .number(Double(inner))]
     }
 
     /// A page with one element, "card", on which every action works.
@@ -272,16 +273,16 @@ final class FakeBrowser: CDPSocketOpening {
         case "aim":
             let spec = arguments.array?.first
             return ["token": token, "judged": token, "x": spec?["x"] ?? 60, "y": spec?["y"] ?? 35, "column": 60, "row": 35, "frame": "none",
-                    "draggable": true, "secure": false, "inner": 0]
+                    "draggable": true, "secure": false, "hosts": 1, "inner": 0]
         case "confirm": return ["frame": "none", "moved": false, "around": around]
         case "around": return around
-        case "focused": return ["token": token, "isClear": true]
+        case "focused": return ["token": token, "isClear": true, "hosts": 1]
         case "proof", "untilProof":
             return ["by": "element", "arrived": true, "elsewhere": false, "condition": .null, "before": .null]
         case "textArrived", "untilText", "scrolled", "untilScrolled": return true
         case "untilHolds": return "holds"
         case "path": return ["count": 2, "own": 1, "deep": 1, "events": ["click", "focus"]]
-        case "untold": return 0
+        case "untold", "hosts": return 0
         default: return [:]
         }
     }

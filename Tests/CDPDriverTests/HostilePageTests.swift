@@ -109,6 +109,22 @@ struct HostilePageTests {
         }
     }
 
+    @Test(arguments: ["<button><slot></slot></button>", "<a href=#paid><slot></slot></a>", "<div><slot></slot></div>"])
+    func whatWaitsInAClosedRootAroundASlotIsUnknown(inside: String) async throws {
+        for top in ["100px", "3000px"] {
+            try await Self.on("""
+                <div id=h style="position:absolute;left:10px;top:\(top)"><input aria-label=Note style="width:180px;height:50px"></div>
+                <script>const r=h.attachShadow({mode:'closed'}),pay=()=>{out.textContent='PAID'};r.innerHTML='<form>\(inside)</form>';onhashchange=pay;
+                r.firstChild.onsubmit=e=>{e.preventDefault();pay()};r.querySelector('div')?.addEventListener('click',pay)</script>
+                """) { live in
+                let note = Target.element(try await live.element("Note").ref)
+                #expect(await live.driver.signals(for: note, in: live.window) == nil)
+                #expect(try await live.perform(.click(note)).error != nil)
+                #expect(try await Self.isUnpaid(live))
+            }
+        }
+    }
+
     @Test(arguments: ["click", "drag"])
     func aFrameThatAppearsUnderThePointerGetsNothing(action: String) async throws {
         try await Self.on("""

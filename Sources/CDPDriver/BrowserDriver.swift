@@ -353,7 +353,10 @@ public final class BrowserDriver: Sendable {
         switch try await page.point(at: spec, for: .press, host.verdicts, in: document, until: deadline) {
         case .met(let aim): return aim.judged
         // It is scrolled into view first, and then the press must reach exactly this element.
-        case .offscreen: return spec["token"]?.string
+        case .offscreen:
+            guard let token = spec["token"]?.string, try await page.hidesNothing(around: token, in: document, until: deadline)
+            else { return nil }
+            return token
         case .other, .unknown, .frame: return nil
         }
     }

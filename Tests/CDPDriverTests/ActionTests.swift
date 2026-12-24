@@ -153,6 +153,24 @@ struct ActionTests {
         }
     }
 
+    /// Something can wait in a closed shadow root around the target, and only the browser knows of the root.
+    @Test(arguments: [0, 1])
+    func aClosedRootOnTheWayMakesTheTargetUnknown(seenAfter: Int) async throws {
+        for (target, intent) in [(Fixture.point, Intent.click(Fixture.point)), (nil, .pressKey(KeyPress(key: "Return")))] {
+            let harness = try await Harness(), asked = Mutex(0)
+            harness.browser.on { command in
+                guard command.method == "DOM.describeNode", command.params["objectId"] == "host",
+                      asked.withLock({ $0 += 1; return $0 }) > seenAfter
+                else { return nil }
+                return .result(["node": ["backendNodeId": 7, "shadowRoots": [["shadowRootType": "closed"]]]])
+            }
+            let result = try await harness.perform(intent)
+            #expect(target != nil && seenAfter == 1 ? result.isUncertain : result.error == .notDispatched(.staleElement), "\(result.text)")
+            #expect(harness.browser.input == (target != nil && seenAfter == 1 ? ["mouseMoved"] : []))
+            #expect(await harness.driver.signals(for: target, in: Fixture.window) == nil)
+        }
+    }
+
     @Test func whatThePointerRevealsIsNotPressed() async throws {
         for (name, arguments) in [("other", ["problem": "other", "others": [["token": "t-9"]]]), ("frame", ["frame": "crossOrigin", "moved": true])]
             as [(String, JSONValue)] {

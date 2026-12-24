@@ -12,6 +12,8 @@ struct Aim: Hashable, Sendable {
     let column: Int
     let row: Int
     let node: Int?
+    /// Handles of the elements on the way of the press that could have a closed shadow root.
+    let hosts: [String]
     /// The browser's identifier of the frame there, if a frame gets the event.
     let frame: String?
     let isDraggable: Bool
@@ -49,7 +51,7 @@ extension BrowserVerdicts {
 /// Decides what a point hits, for signals, for the first look and for the last one before a press. The
 /// reader names the element, and the browser, which also sees what is hidden from scripts, must agree.
 extension PageSession {
-    private static let maxInnerNodes = 20
+    private static let maxInnerNodes = 20, maxHosts = 100
 
     func point(
         at spec: [String: JSONValue], for use: PointerUse, _ verdicts: BrowserVerdicts, in document: PageDocument,
@@ -61,6 +63,9 @@ extension PageSession {
               let x = found["x"]?.number, let y = found["y"]?.number, let column = found["column"]?.int, let row = found["row"]?.int
         else { return .unknown }
         guard verdicts.allows(frame: frame) else { return .frame }
+        guard let hosts = try await hosts(found["hosts"], in: document, until: deadline),
+              try await hideNothing(askAbout(hosts), until: deadline)
+        else { return .unknown }
         var node: Int?, frameID: String?
         if frame == "none" {
             let seen = send("DOM.getNodeForLocation", ["x": .number(Double(column)), "y": .number(Double(row))])
@@ -74,7 +79,7 @@ extension PageSession {
             if let other = try await listeningNode(before: judged, count: inner, in: document, until: deadline) { return other }
         }
         return .met(Aim(
-            token: token, judged: judged, x: x, y: y, column: column, row: row, node: node, frame: frameID,
+            token: token, judged: judged, x: x, y: y, column: column, row: row, node: node, hosts: hosts, frame: frameID,
             isDraggable: found["draggable"]?.bool ?? false, isSecure: found["secure"]?.bool ?? true
         ))
     }
@@ -89,6 +94,7 @@ extension PageSession {
             let seen = aim.node.map { _ in
                 send("DOM.getNodeForLocation", ["x": .number(Double(aim.column)), "y": .number(Double(aim.row))])
             }
+            let roots = askAbout(aim.hosts)
             let now = try await read(
                 "confirm", [.string(aim.token), .number(aim.x), .number(aim.y), .string(use.rawValue), .string(aim.judged)],
                 in: document, until: deadline
@@ -98,6 +104,7 @@ extension PageSession {
             guard verdicts.allows(frame: frame) else { return .frame }
             var node: Int?
             if let seen { node = try await nodeNumber(seen, until: deadline) }
+            guard try await hideNothing(roots, until: deadline) else { return .unknown }
             if now["moved"]?.bool == false, node == aim.node {
                 aim.condition = now["condition"]?.string
                 aim.around = Around(now["around"])
@@ -121,6 +128,40 @@ extension PageSession {
             return others.isEmpty ? .unknown : .other(others)
         default: return .unknown
         }
+    }
+
+    // MARK: Closed shadow roots
+
+    /// Handles of the possible hosts that the reader listed last. Nil when there are too many or none can be had.
+    func hosts(_ count: JSONValue?, in document: PageDocument, until deadline: Moment) async throws(CDPFailure) -> [String]? {
+        guard let count = count?.int, count <= Self.maxHosts else { return nil }
+        let calls = (0..<count).map { index in
+            send("Runtime.callFunctionOn", Self.invocation("hostNode", [.number(Double(index))], document, byValue: false))
+        }
+        var handles: [String] = []
+        for call in calls {
+            guard let handle = try await connection.answer(to: call, until: deadline)["result"]?["objectId"]?.string else { return nil }
+            handles.append(handle)
+        }
+        return handles
+    }
+
+    private func askAbout(_ hosts: [String]) -> [CDPCall] { hosts.map { send("DOM.describeNode", ["objectId": .string($0)]) } }
+
+    /// Whether none of the hosts has a closed shadow root. What waits in one cannot be judged.
+    private func hideNothing(_ questions: [CDPCall], until deadline: Moment) async throws(CDPFailure) -> Bool {
+        for question in questions {
+            guard let node = try await connection.answer(to: question, until: deadline)["node"] else { return false }
+            if node["shadowRoots"]?.array?.contains(where: { $0["shadowRootType"] == "closed" }) == true { return false }
+        }
+        return true
+    }
+
+    /// The same for an element that the pointer cannot reach yet.
+    func hidesNothing(around token: String, in document: PageDocument, until deadline: Moment) async throws(CDPFailure) -> Bool {
+        let count = try await read("hosts", [.string(token)], in: document, until: deadline)
+        guard let hosts = try await hosts(count, in: document, until: deadline) else { return false }
+        return try await hideNothing(askAbout(hosts), until: deadline)
     }
 
     /// Nil when the browser finds nothing there.
@@ -149,14 +190,13 @@ extension PageSession {
 
     // MARK: Focus
 
-    /// The focused element. `isKnown` is false when it hides what is focused inside it, or when a key could
-    /// set off another control around it.
+    /// The focused element. `isKnown` is false when a closed shadow root hides what is focused or what is
+    /// around it, or when a key could set off another control around it.
     func focus(in document: PageDocument, until deadline: Moment) async throws(CDPFailure) -> (token: String?, isKnown: Bool) {
         let focused = try await read("focused", in: document, until: deadline)
         guard let token = focused["token"]?.string else { return (nil, true) }
         guard focused["isClear"]?.bool == true else { return (token, false) }
-        guard let handle = try await handle("activeNode", in: document, until: deadline) else { return (token, false) }
-        let roots = try await describe(handle, until: deadline)["shadowRoots"]?.array ?? []
-        return (token, !roots.contains { $0["shadowRootType"] == "closed" })
+        guard let hosts = try await hosts(focused["hosts"], in: document, until: deadline) else { return (token, false) }
+        return (token, try await hideNothing(askAbout(hosts), until: deadline))
     }
 }

@@ -1,5 +1,6 @@
 import AppKit
 import Darwin
+import MCPHost
 
 /// Google Chrome with a temporary profile of its own, started by one of the methods under test.
 ///
@@ -90,32 +91,29 @@ final class GateBrowser {
     /// The process, if the method tells it.
     private static func launch(_ method: Method, _ arguments: [String], executable: String?) async throws -> pid_t? {
         if let executable {
-            return try spawn(executable, arguments)
+            return try spawn(.unchecked(executable, SelfCheck.now()), arguments)
         }
         guard let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleIdentifier) else {
             throw BrowserProbeError.launch("Google Chrome is not installed")
         }
         if method == .openHidden {
-            _ = try spawn("/usr/bin/open", ["-g", "-j", "-n", "-a", app.path, "--args"] + arguments)
+            do { try AppLaunch.check(app, AppLaunch.chrome) } catch { throw BrowserProbeError.launch("\(error)") }
+            _ = try spawn(.open, ["-g", "-j", "-n", "-a", app.path, "--args"] + arguments)
             return nil
         }
-        let configuration = NSWorkspace.OpenConfiguration()
-        configuration.arguments = arguments
-        // The other methods must not take the front; this one takes it and gives it back.
-        configuration.activates = method == .restoreFront
-        configuration.createsNewApplicationInstance = true
-        configuration.addsToRecentItems = false
         do {
-            return try await NSWorkspace.shared.openApplication(at: app, configuration: configuration).processIdentifier
+            // The other methods must not take the front; this one takes it and gives it back.
+            return try await AppLaunch.open(
+                app, as: AppLaunch.chrome, arguments: arguments, activates: method == .restoreFront).processIdentifier
+        } catch let error as ProbeError {
+            throw BrowserProbeError.launch("\(error)")
         } catch {
             throw BrowserProbeError.launch((error as NSError).domain + " \((error as NSError).code)")
         }
     }
 
-    private static func spawn(_ path: String, _ arguments: [String]) throws -> pid_t {
-        let process = Process()
-        process.executableURL = URL(filePath: path)
-        process.arguments = arguments
+    private static func spawn(_ program: ChildProgram, _ arguments: [String]) throws -> pid_t {
+        let process = try ChildProcess.make(program, arguments)
         process.standardInput = FileHandle.nullDevice
         process.standardOutput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice
@@ -230,7 +228,8 @@ final class GateBrowser {
 }
 
 /// Outlives this process and cleans up after it. It waits on a pipe that the kernel closes when this
-/// process ends in any way.
+/// process ends in any way. It is a shell and not ProbeDriver itself, because gui-run stops every
+/// ProbeDriver that a run leaves behind.
 @MainActor
 private final class Standby {
     private static let script = """
@@ -239,23 +238,21 @@ private final class Standby {
         [ "$word" = done ] && exit 0
         waited=0
         while [ ! -s "$profile/browser-pid" ] && [ ! -L "$profile/SingletonLock" ] && [ $waited -lt 600 ]; do
-          sleep 0.1; waited=$((waited + 1))
+          /bin/sleep 0.1; waited=$((waited + 1))
         done
-        pid=$(cat "$profile/browser-pid" || readlink "$profile/SingletonLock"); pid=${pid##*-}
+        pid=$(/bin/cat "$profile/browser-pid" || /usr/bin/readlink "$profile/SingletonLock"); pid=${pid##*-}
         case $pid in ''|*[!0-9]*) pid=0;; esac
-        runs() { [ $pid -gt 1 ] && ps -ww -o args= -p $pid | grep -qF -- "--user-data-dir=$profile"; }
-        ends() { waited=0; while runs && [ $waited -lt $1 ]; do sleep 0.1; waited=$((waited + 1)); done; ! runs; }
+        runs() { [ $pid -gt 1 ] && /bin/ps -ww -o args= -p $pid | /usr/bin/grep -qF -- "--user-data-dir=$profile"; }
+        ends() { waited=0; while runs && [ $waited -lt $1 ]; do /bin/sleep 0.1; waited=$((waited + 1)); done; ! runs; }
         ends 20 || { kill -TERM $pid; ends 50; } || { kill -KILL $pid; ends 20; }
-        runs || { rm -rf "$profile"; sleep 1; rm -rf "$profile"; }
+        runs || { /bin/rm -rf "$profile"; /bin/sleep 1; /bin/rm -rf "$profile"; }
         """
     private let input = Pipe()
     private let known: URL
 
     init(profile: URL) throws {
         known = profile.appending(path: "browser-pid")
-        let process = Process()
-        process.executableURL = URL(filePath: "/bin/sh")
-        process.arguments = ["-c", Self.script, "sh", profile.path]
+        let process = try ChildProcess.make(.shell, ["-c", Self.script, "sh", profile.path])
         process.standardInput = input
         process.standardOutput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice

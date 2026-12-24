@@ -12,6 +12,9 @@ public struct ElementRiskClassifier: RiskClassifier {
         await classify(intent, context: context, by: nil)
     }
 
+    /// A click is rated as the riskiest of all controls it sets off. Typing, keys and pointer drags that would
+    /// set off several are refused, and so is a click that nobody could judge.
+    ///
     /// Rates the action for one backend, and for no other. Without a backend any of them may perform it,
     /// so that rating is never lower than the one for any single backend. Label and identity do not
     /// depend on the backend: an approval also covers a fallback, for example from inserted text to key
@@ -28,10 +31,16 @@ public struct ElementRiskClassifier: RiskClassifier {
             let found = await resolve(target)
             return RiskAssessment(level: .safe, label: found?.shownName, identity: found?.approvedIdentity, surroundings: found?.surroundings ?? .unknown)
         case .click(let target, _):
-            let found = await resolve(target)
-            return RiskAssessment(level: found?.clickLevel ?? .risky, label: found?.shownName, identity: found?.approvedIdentity, surroundings: found?.surroundings ?? .unknown)
+            guard let found = await resolve(target) else { return RiskAssessment(level: .risky) }
+            guard found.canBeJudged else { return Self.setsOffOthers }
+            return RiskAssessment(
+                level: found.pressed.map(\.clickLevel).max() ?? .risky, label: Self.join(found.pressed.map(\.shownName), " + "),
+                names: found.alsoActs.isEmpty ? [] : found.pressed.compactMap(\.shownName),
+                identity: found.pressedIdentity, surroundings: found.surroundings
+            )
         case .typeText(let text, let target):
             let found = await resolve(target)
+            if found?.alsoActs.isEmpty == false { return Self.setsOffOthers }
             let presses = text.unicodeScalars.contains { CharacterSet.controlCharacters.union(.newlines).contains($0) }
             return RiskAssessment(
                 level: presses ? .risky : found?.typingLevel(by: backend) ?? .risky,
@@ -40,14 +49,17 @@ public struct ElementRiskClassifier: RiskClassifier {
             )
         case .pressKey(let press, _):
             let found = await resolve(nil)
+            if found?.alsoActs.isEmpty == false { return Self.setsOffOthers }
             let isReturn = press.isReturn
             return RiskAssessment(
                 level: press.level(on: found),
                 label: Self.join([press.shownName, found?.shownName, isReturn ? found?.form?.defaultButtonLabel : nil], " · "),
                 identity: found?.approvedIdentity, surroundings: found?.surroundings ?? .unknown
             )
-        case .drag(let from, let to, _, _):
+        case .drag(let from, let to, let kind, _):
             guard let source = await resolve(from), let end = await resolve(to) else { return RiskAssessment(level: .risky) }
+            // A pointer that is released where it was pressed clicks.
+            if kind == .pointer, !(source.alsoActs + end.alsoActs).isEmpty { return Self.setsOffOthers }
             return RiskAssessment(
                 level: source.saysRisky || end.saysRisky ? .risky : .unclassified,
                 label: Self.join([source.shownName ?? source.role, end.shownName ?? end.role], " → "),
@@ -56,6 +68,9 @@ public struct ElementRiskClassifier: RiskClassifier {
             )
         }
     }
+
+    /// Nobody is asked about it, however harmless it looks.
+    private static let setsOffOthers = RiskAssessment(level: .risky, refusal: .otherControl)
 
     private static func join(_ parts: [String?], _ separator: String) -> String? {
         let known = parts.compactMap(\.self)
@@ -72,6 +87,11 @@ private extension RiskTarget {
         "AXButton", "AXLink", "AXMenuItem", "AXMenuBarItem", "AXMenuButton", "AXPopUpButton", "AXCheckBox", "AXRadioButton",
     ]
 
+    /// Roles whose press changes a setting. "Show order history" on one of them can publish the item.
+    static let settingRoles: Set<String> = [
+        "menuitemcheckbox", "menuitemradio", "checkbox", "radio", "switch", "AXCheckBox", "AXRadioButton",
+    ]
+
     /// The only role that makes anything harmless, so it counts only when the driver vouches for it.
     var isText: Bool { roleOrigin == .native && hasTextRole }
 
@@ -81,6 +101,23 @@ private extension RiskTarget {
     var approvedIdentity: String {
         let asks = form.map { "\($0.posts) \($0.asksPassword) \($0.asksPayment)" } ?? "no form"
         return "\(role.utf8.count):\(role) \(roleOrigin) \(clickHandlers) \(submitsForm) \(isDefaultButton) \(asks) \(identity)"
+    }
+
+    /// Everything a press sets off, the target first.
+    var pressed: [RiskTarget] { [self] + alsoActs }
+
+    /// Whether a person could judge the press: at most three controls, each with a name that shows, and none
+    /// that brings further ones.
+    var canBeJudged: Bool {
+        alsoActs.isEmpty || (alsoActs.count <= 2 && alsoActs.allSatisfy(\.alsoActs.isEmpty) && pressed.allSatisfy {
+            Surroundings($0.texts) != .none
+        })
+    }
+
+    /// Of all controls of the press, so an approval of one set never holds for another.
+    var pressedIdentity: String {
+        guard !alsoActs.isEmpty else { return approvedIdentity }
+        return pressed.map { "\($0.approvedIdentity.utf8.count):\($0.approvedIdentity)" }.joined()
     }
 
     var texts: [String] {
@@ -95,13 +132,25 @@ private extension RiskTarget {
         return first == last ? first : "\(first) / \(last)"
     }
 
+    func isHarmlessHere(_ name: String) -> Bool {
+        guard inItem == .no else { return RiskWords.onlyShows(name) && !Self.settingRoles.contains(role) }
+        return RiskWords.isSafe(name) && (inDialogOrBar == .yes || !RiskWords.closesOrSaves(name))
+    }
+
+    /// Cancel and Close leave the dialog they stand in and send nothing, so neither the fields of the dialog
+    /// nor being its default button count against them. A submit button sends the form whatever its name is.
+    var onlyLeavesDialog: Bool {
+        Self.actionRoles.contains(role) && inDialogOrBar == .yes && inItem == .no && !submitsForm
+            && !texts.isEmpty && texts.allSatisfy(RiskWords.onlyCloses)
+    }
+
     var clickLevel: RiskLevel {
-        if saysRisky { return .risky }
-        // The click only places the caret.
+        // The click only places the caret. The name tells what to write there, not what the click does.
         if isText, clickHandlers == .none, !submitsForm, !isDefaultButton { return .safe }
+        if saysRisky { return .risky }
+        if onlyLeavesDialog { return .safe }
         if let form, form.asksPayment || form.asksPassword { return .risky }
-        let isHarmless = inItem == .no ? RiskWords.isSafe : RiskWords.onlyShows
-        guard Self.actionRoles.contains(role), !texts.isEmpty, texts.allSatisfy(isHarmless) else { return .risky }
+        guard Self.actionRoles.contains(role), !texts.isEmpty, texts.allSatisfy(isHarmlessHere) else { return .risky }
         // What a default button agrees to stands in the dialog, not on the button.
         let hasKnownEffect = submitsForm ? form?.posts == false : !isDefaultButton
         return hasKnownEffect ? .safe : .unclassified
@@ -119,7 +168,8 @@ private extension RiskTarget {
         guard isText, let form else { return .risky }
         return RiskTarget(
             identity: identity, role: "button", roleOrigin: .unknown, clickHandlers: .unknown, takesInsertedText: false,
-            label: form.defaultButtonLabel, visibleText: nil, surroundings: .none, inItem: inItem, isSecure: false,
+            label: form.defaultButtonLabel, visibleText: nil, surroundings: .none, inItem: inItem,
+            inDialogOrBar: inDialogOrBar, isSecure: false,
             isDefaultButton: true, submitsForm: true, form: form
         ).clickLevel
     }

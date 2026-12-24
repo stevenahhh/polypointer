@@ -39,7 +39,7 @@ extension SeatEngine {
             case .interrupted(let cause): return stopped(cause)
             }
             let assessed = RiskAssessment(
-                level: max(resolved.level, declaredRisk), label: resolved.label, identity: resolved.identity,
+                level: max(resolved.level, declaredRisk), label: resolved.label, names: resolved.names, identity: resolved.identity,
                 surroundings: resolved.surroundings
             )
 
@@ -219,7 +219,7 @@ extension SeatEngine {
     ) async -> Confirmation {
         let request = ConfirmationRequest(
             seat: context.seat, window: context.window, intent: intent.kind, reason: reason, label: target.label,
-            surroundings: target.surroundings,
+            names: target.names, surroundings: target.surroundings,
             textsChangedAfterApproval: takeUnused(
                 UnusedApproval(window: context.window, intent: intent.kind, label: target.label), for: context.seat
             )
@@ -260,6 +260,6 @@ private extension RiskAssessment {
     /// label, at the same or a lower level. That includes a fallback to another backend, for example
     /// from inserted text to key events, because the prompt would have been the same.
     func covers(_ other: RiskAssessment) -> Bool {
-        identity != nil && identity == other.identity && label == other.label && level >= other.level
+        identity != nil && identity == other.identity && label == other.label && names == other.names && level >= other.level
     }
 }

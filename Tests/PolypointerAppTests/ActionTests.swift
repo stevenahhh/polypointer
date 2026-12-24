@@ -54,7 +54,7 @@ import Testing
         let condition = ["kind": "text_present", "text": "x"]
         #expect(try await agent.call("wait_for", ["condition": condition])["error"] as? String == "no_elements")
         #expect(app.menuTitles.contains("Agents can only look"))
-        #expect(Drivers.included.backends.isEmpty)
+        #expect(Drivers().backends.isEmpty)
         await app.stop()
     }
 
@@ -84,6 +84,8 @@ import Testing
         #expect(target.clickHandlers == .unknown)
         #expect(!target.takesInsertedText)
         #expect(target.surroundings == .unknown && target.inItem == .unknown)
+        #expect(RiskTarget(TargetFacts(identity: "x", role: "button", inItem: true)).inItem == .yes)
+        #expect(RiskTarget(TargetFacts(identity: "x", role: "button", inItem: false)).inItem == .no)
         #expect(target.isSecure && target.isDefaultButton && target.submitsForm)
         #expect(target.form == RiskTarget.Form(posts: true, asksPassword: true, asksPayment: true, defaultButtonLabel: nil))
 
@@ -92,6 +94,9 @@ import Testing
         ))
         #expect(partly.form == RiskTarget.Form(posts: false, asksPassword: true, asksPayment: true, defaultButtonLabel: "Go"))
         #expect(RiskTarget(TargetFacts(identity: "x", role: "button", form: .none)).form == nil)
+        let card = RiskTarget(TargetFacts(identity: "x", role: "button", alsoActs: [TargetFacts(identity: "y", role: "link")]))
+        #expect(card.alsoActs == [RiskTarget(TargetFacts(identity: "y", role: "link"))])
+        #expect(target.alsoActs.isEmpty)
     }
 
     /// As the instructions for agents say: here observing again and repeating the action helps.
@@ -131,15 +136,86 @@ import Testing
         await app.stop()
     }
 
-    @Test func anElementThatNothingTellsApartIsRefusedWithItsOwnAnswer() async throws {
+    @Test(arguments: [(.indistinct, "indistinct_element"), (.obstructed, "other_control"), (.unknown, "stale_element")] as [(TargetAnswer, String)])
+    func anElementThatCannotBePressedIsRefusedWithItsOwnAnswer(_ answer: TargetAnswer, _ reason: String) async throws {
         let backend = FakeBackend()
-        let app = try TestApp(drivers: Drivers(backends: [backend], readers: [HarmlessReader(isIndistinct: true)]))
+        let app = try TestApp(drivers: Drivers(backends: [backend], readers: [HarmlessReader(answer: answer)]))
         try await app.start()
         let agent = try await app.agent(leasing: Desk.first)
         try await eventually("the focus is known") { await app.isFocusKnown() }
-        #expect(try await agent.click().reason == "indistinct_element")
+        #expect(try await agent.click().reason == reason)
         #expect(app.surface.current == nil)
         #expect(backend.performed.isEmpty)
+        await app.stop()
+    }
+
+    /// What a driver has to know about a button in a native app before its known name is enough.
+    enum Fact: CaseIterable {
+        case webContent, password, defaultButton, listItem, place
+
+        /// `isKnown` false stands for a driver that cannot tell; else the fact speaks against the button.
+        func spoil(_ facts: inout TargetFacts, isKnown: Bool) {
+            switch self {
+            case .webContent: facts.setForm(isInWebContent: isKnown ? true : nil, asksPassword: false, defaultButtonLabel: nil)
+            case .password: facts.setForm(isInWebContent: false, asksPassword: isKnown ? true : nil, defaultButtonLabel: nil)
+            case .defaultButton: facts.isDefaultButton = isKnown ? true : nil
+            case .listItem: facts.inItem = isKnown ? true : nil
+            case .place: facts.inDialogOrBar = isKnown ? false : nil
+            }
+        }
+    }
+
+    private static func saveButton(defaultButton: String? = nil) -> TargetFacts {
+        var facts = TargetFacts(
+            identity: "x", role: "AXButton", label: "Save", inItem: false, inDialogOrBar: true, isDefaultButton: false
+        )
+        facts.setForm(isInWebContent: false, asksPassword: false, defaultButtonLabel: defaultButton)
+        return facts
+    }
+
+    private static func rate(_ intent: Intent, _ facts: TargetFacts) async throws -> RiskAssessment {
+        let classifier = TargetClassifier(drivers: Drivers(readers: [HarmlessReader(answer: .known(facts))]))
+        let context = OfferContext(seat: try await TestApp().host.engine.openSeat(), window: Desk.first, proximity: .otherApp)
+        return await classifier.classify(intent, context: context)
+    }
+
+    @Test(arguments: Fact.allCases, [true, false])
+    func aKnownNameAsksWhenOneFactIsMissingOrSpeaksAgainstIt(_ fact: Fact, _ isKnown: Bool) async throws {
+        let click = Intent.click(.element(ElementRef(token: "x")))
+        #expect(try await Self.rate(click, Self.saveButton()).level == .safe)
+        var facts = Self.saveButton()
+        fact.spoil(&facts, isKnown: isKnown)
+        #expect(try await Self.rate(click, facts).level > .safe)
+    }
+
+    @Test func thePromptForReturnNamesTheDefaultButtonOfANativeDialog() async throws {
+        let facts = Self.saveButton(defaultButton: "Send")
+        #expect(try await Self.rate(.click(.element(ElementRef(token: "x"))), facts).level == .safe)
+        let press = try await Self.rate(.pressKey(KeyPress(key: "return")), facts)
+        #expect(press.level > .safe && press.label?.hasSuffix("Send") == true)
+    }
+
+    /// Reading a window through accessibility takes thousands of calls into its app.
+    @Test func theDriverIsAskedOnceForEachRatingAndPointingAtSeveralControlsIsAllowed() async throws {
+        let reader = HarmlessReader(answer: .obstructed), classifier = TargetClassifier(drivers: Drivers(readers: [reader]))
+        let context = OfferContext(seat: try await TestApp().host.engine.openSeat(), window: Desk.first, proximity: .otherApp)
+        let place = Target.point(WindowPoint(x: 1, y: 1))
+        #expect(await classifier.classify(.hover(place), context: context).refusal == nil)
+        #expect(reader.asked.value == 1)
+        #expect(await classifier.classify(.click(place), context: context).refusal == .otherControl)
+        #expect(reader.asked.value == 2)
+    }
+
+    /// What wakes by itself costs battery, so an app that waits has no limit and no display link running.
+    @Test func anAppThatWaitsHasNoTimerAndNoDisplayLink() async throws {
+        let app = try TestApp(drivers: Drivers(backends: [FakeBackend()], readers: [HarmlessReader()]))
+        try await app.start()
+        let agent = try await app.agent(leasing: Desk.first)
+        try await eventually("a click works") { try await agent.click().outcome == "done" }
+        try await eventually("nothing runs") {
+            app.clock.isIdle && app.overlay.activity == OverlayActivity(displayLinks: 0, timers: 0)
+        }
+        withExtendedLifetime(agent) {}
         await app.stop()
     }
 

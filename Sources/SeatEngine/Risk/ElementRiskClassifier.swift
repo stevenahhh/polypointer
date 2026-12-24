@@ -12,6 +12,9 @@ public struct ElementRiskClassifier: RiskClassifier {
         await classify(intent, context: context, by: nil)
     }
 
+    /// A click is rated as the riskiest of all controls it sets off. Typing, keys and pointer drags that would
+    /// set off several are refused, and so is a click that nobody could judge.
+    ///
     /// Rates the action for one backend, and for no other. Without a backend any of them may perform it,
     /// so that rating is never lower than the one for any single backend. Label and identity do not
     /// depend on the backend: an approval also covers a fallback, for example from inserted text to key
@@ -28,10 +31,16 @@ public struct ElementRiskClassifier: RiskClassifier {
             let found = await resolve(target)
             return RiskAssessment(level: .safe, label: found?.shownName, identity: found?.approvedIdentity, surroundings: found?.surroundings ?? .unknown)
         case .click(let target, _):
-            let found = await resolve(target)
-            return RiskAssessment(level: found?.clickLevel ?? .risky, label: found?.shownName, identity: found?.approvedIdentity, surroundings: found?.surroundings ?? .unknown)
+            guard let found = await resolve(target) else { return RiskAssessment(level: .risky) }
+            guard found.canBeJudged else { return Self.setsOffOthers }
+            return RiskAssessment(
+                level: found.pressed.map(\.clickLevel).max() ?? .risky, label: Self.join(found.pressed.map(\.shownName), " + "),
+                names: found.alsoActs.isEmpty ? [] : found.pressed.compactMap(\.shownName),
+                identity: found.pressedIdentity, surroundings: found.surroundings
+            )
         case .typeText(let text, let target):
             let found = await resolve(target)
+            if found?.alsoActs.isEmpty == false { return Self.setsOffOthers }
             let presses = text.unicodeScalars.contains { CharacterSet.controlCharacters.union(.newlines).contains($0) }
             return RiskAssessment(
                 level: presses ? .risky : found?.typingLevel(by: backend) ?? .risky,
@@ -40,14 +49,17 @@ public struct ElementRiskClassifier: RiskClassifier {
             )
         case .pressKey(let press, _):
             let found = await resolve(nil)
+            if found?.alsoActs.isEmpty == false { return Self.setsOffOthers }
             let isReturn = press.isReturn
             return RiskAssessment(
                 level: press.level(on: found),
                 label: Self.join([press.shownName, found?.shownName, isReturn ? found?.form?.defaultButtonLabel : nil], " · "),
                 identity: found?.approvedIdentity, surroundings: found?.surroundings ?? .unknown
             )
-        case .drag(let from, let to, _, _):
+        case .drag(let from, let to, let kind, _):
             guard let source = await resolve(from), let end = await resolve(to) else { return RiskAssessment(level: .risky) }
+            // A pointer that is released where it was pressed clicks.
+            if kind == .pointer, !(source.alsoActs + end.alsoActs).isEmpty { return Self.setsOffOthers }
             return RiskAssessment(
                 level: source.saysRisky || end.saysRisky ? .risky : .unclassified,
                 label: Self.join([source.shownName ?? source.role, end.shownName ?? end.role], " → "),
@@ -56,6 +68,9 @@ public struct ElementRiskClassifier: RiskClassifier {
             )
         }
     }
+
+    /// Nobody is asked about it, however harmless it looks.
+    private static let setsOffOthers = RiskAssessment(level: .risky, refusal: .otherControl)
 
     private static func join(_ parts: [String?], _ separator: String) -> String? {
         let known = parts.compactMap(\.self)
@@ -86,6 +101,23 @@ private extension RiskTarget {
     var approvedIdentity: String {
         let asks = form.map { "\($0.posts) \($0.asksPassword) \($0.asksPayment)" } ?? "no form"
         return "\(role.utf8.count):\(role) \(roleOrigin) \(clickHandlers) \(submitsForm) \(isDefaultButton) \(asks) \(identity)"
+    }
+
+    /// Everything a press sets off, the target first.
+    var pressed: [RiskTarget] { [self] + alsoActs }
+
+    /// Whether a person could judge the press: at most three controls, each with a name that shows, and none
+    /// that brings further ones.
+    var canBeJudged: Bool {
+        alsoActs.isEmpty || (alsoActs.count <= 2 && alsoActs.allSatisfy(\.alsoActs.isEmpty) && pressed.allSatisfy {
+            Surroundings($0.texts) != .none
+        })
+    }
+
+    /// Of all controls of the press, so an approval of one set never holds for another.
+    var pressedIdentity: String {
+        guard !alsoActs.isEmpty else { return approvedIdentity }
+        return pressed.map { "\($0.approvedIdentity.utf8.count):\($0.approvedIdentity)" }.joined()
     }
 
     var texts: [String] {

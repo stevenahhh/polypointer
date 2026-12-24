@@ -100,3 +100,11 @@ let package = Package(
     targets: libraries + executables + tests,
     swiftLanguageModes: [.v6]
 )
+
+// The driver starts one compiler process for each file of a small target, and each of them repeats what all of them
+// need. With two for each target a clean build takes a fifth less CPU time, but an edit after which a whole target
+// compiles again up to a second more. AXDriver and its tests keep one for each file, because they end the longest
+// chain of the build.
+for target in package.targets where !["AXDriver", "AXDriverTests"].contains(target.name) {
+    target.swiftSettings = (target.swiftSettings ?? []) + [.unsafeFlags(["-driver-batch-count", "2"], .when(configuration: .debug))]
+}

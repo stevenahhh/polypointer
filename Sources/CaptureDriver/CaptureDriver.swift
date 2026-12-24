@@ -17,8 +17,14 @@ public enum CaptureError: Error, Hashable, Sendable {
     /// The window was resized meanwhile, or its size is not certain, so pixels could not be
     /// converted to window points. Ask again.
     case geometryUncertain
-    /// Earlier captures of this window have not returned.
+    /// Nothing solid touches the border of the picture. It may contain a shadow, which would shift
+    /// every point, or the window draws its own shape inside a transparent margin. Asking again does
+    /// not help while the window looks like this.
+    case borderEmpty
+    /// An earlier capture of this window has not returned.
     case busy
+    /// Too many captures of all windows together have not returned. This says nothing about this window.
+    case overloaded
     case deadline
     /// The caller's task was cancelled.
     case cancelled
@@ -28,8 +34,13 @@ public enum CaptureError: Error, Hashable, Sendable {
 
 /// Takes pictures of one leased window at a time, covered or not, and keeps them in memory only.
 public final class WindowCapture: Sendable {
-    /// Bounds what captures that never return can pile up, for each window on its own.
+    /// Bounds the captures that never return, each of which can hold a thread, for each window and
+    /// for all together. Dispatch gives out several times as many threads.
     static let maxPendingPerWindow = 2
+    static let maxPending = 16
+    /// From here on a window gets no second capture, so that a few windows that hang again and again
+    /// leave places for others. Four seats with two captures each stay below it.
+    static let maxPendingForSecond = 8
     /// How old the last answers about window and lease may be when an image is returned.
     static let maxAnswerAge = Duration.milliseconds(100)
 
@@ -80,7 +91,7 @@ public final class WindowCapture: Sendable {
         _ window: WindowRef, isLeased: @escaping @Sendable () async -> Bool
     ) async throws(CaptureError) -> CapturedImage {
         guard window.pid != ownPID else { throw .leaseLost }
-        guard let ticket = begin(window) else { throw .busy }
+        let ticket = try begin(window)
         defer { endPart(of: ticket) }
         let deadline = clock.now + timeout
         let (image, start) = try await bounded(ticket, until: deadline) { [self] () async throws(CaptureError) in
@@ -131,9 +142,12 @@ public final class WindowCapture: Sendable {
         return try first.get()
     }
 
-    private func begin(_ window: WindowRef) -> Ticket? {
-        pending.withLock { pending in
-            guard pending.parts[window, default: [:]].count < Self.maxPendingPerWindow else { return nil }
+    private func begin(_ window: WindowRef) throws(CaptureError) -> Ticket {
+        try pending.withLock { pending throws(CaptureError) in
+            let own = pending.parts[window, default: [:]].count
+            let all = pending.parts.values.reduce(0) { $0 + $1.count }
+            guard own == 0 || (own < Self.maxPendingPerWindow && all < Self.maxPendingForSecond) else { throw .busy }
+            guard all < Self.maxPending else { throw .overloaded }
             pending.nextID += 1
             pending.parts[window, default: [:]][pending.nextID] = 1
             return Ticket(window: window, id: pending.nextID)
@@ -184,12 +198,13 @@ public final class WindowCapture: Sendable {
         let taken = await answer { found.filter.frame(width: geometry.width, height: geometry.height, $0) }
         _ = try await check(window, against: start, until: deadline, isLeased: isLeased)
         let frame = try taken.get()
-        // The lookups cannot see a window that was resized for the picture and is back; the frame can.
+        // The lookups cannot see a window that was resized for the picture and is back. The frame can,
+        // if its rectangle belongs to the moment of the picture.
         guard frame.image.width == geometry.width, frame.image.height == geometry.height,
               let captured = frame.windowSize, CaptureGeometry.isSame(captured, start.size)
         else { throw .geometryUncertain }
         let encoded: Result<Data, CaptureError> = await offPool { [encode] in
-            if WindowBorder.isEmpty(in: frame.image) { return .failure(.geometryUncertain) }
+            if WindowBorder.isEmpty(in: frame.image) { return .failure(.borderEmpty) }
             return encode(frame.image).map { .success($0) } ?? .failure(.unavailable)
         }
         return (CapturedImage(data: try encoded.get(), geometry: geometry), start)
@@ -206,7 +221,11 @@ public final class WindowCapture: Sendable {
         guard clock.now < deadline else { throw .deadline }
         guard leased else { throw .leaseLost }
         guard case .success(let answer) = found else { throw .unavailable }
-        guard let facts = answer, start == nil || start?.process == facts.process else { throw .leaseLost }
+        guard let facts = answer else { throw .leaseLost }
+        if let start, start.process != facts.process {
+            // Missing on one side only, it is no evidence of another process.
+            throw start.process == nil || facts.process == nil ? .unavailable : .leaseLost
+        }
         guard facts.isOnScreen else { throw .notOnScreen }
         if let start, !CaptureGeometry.isSame(start.size, facts.size) { throw .geometryUncertain }
         return facts
@@ -235,8 +254,7 @@ public final class WindowCapture: Sendable {
 struct WindowFacts: Equatable, Sendable {
     let size: CGSize
     let isOnScreen: Bool
-    /// When the owning process started, in microseconds; tells a reused process identifier apart.
-    let process: UInt64?
+    let process: ProcessStart?
 }
 
 protocol WindowLookup: Sendable {
@@ -249,13 +267,6 @@ struct LiveWindowLookup: WindowLookup {
 
     func facts(of window: WindowRef) throws -> WindowFacts? {
         guard let info = try catalog.windows().first(where: { $0.window == window }) else { return nil }
-        return WindowFacts(size: info.frame.size, isOnScreen: info.isOnScreen, process: Self.processStart(window.pid))
-    }
-
-    private static func processStart(_ pid: Int32) -> UInt64? {
-        var info = proc_bsdinfo()
-        let size = Int32(MemoryLayout<proc_bsdinfo>.size)
-        guard proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size else { return nil }
-        return info.pbi_start_tvsec * 1_000_000 + info.pbi_start_tvusec
+        return WindowFacts(size: info.frame.size, isOnScreen: info.isOnScreen, process: info.processStart)
     }
 }

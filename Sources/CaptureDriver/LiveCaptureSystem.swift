@@ -71,8 +71,9 @@ struct LiveCaptureSystem: CaptureSystem {
     }
 
     /// Nil when the buffer holds no picture. `screenRect` is documented only as the "onscreen
-    /// location of the captured content". If it is missing or means something else, its size
-    /// differs from the window's and the capture is refused.
+    /// location of the captured content". A capture is refused when it is missing or its size is not
+    /// the window's. A rectangle that always has the window's size, whatever the picture shows, would
+    /// not be noticed: then a resize that is taken back during the picture gives wrong points.
     static func frame(from buffer: CMSampleBuffer) -> CapturedFrame? {
         guard let pixels = buffer.imageBuffer, let image = image(from: pixels) else { return nil }
         let attachments = CMSampleBufferGetSampleAttachmentsArray(buffer, createIfNecessary: false)

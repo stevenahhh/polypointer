@@ -2,8 +2,10 @@ import CoreGraphics
 import Foundation
 import ImageIO
 import SeatCore
+import struct SeatCore.WindowRef // QuickDraw declares a type of the same name.
 import Synchronization
 @testable import CaptureDriver
+@testable import SystemKit
 
 struct TimedOut: Error {}
 
@@ -119,6 +121,7 @@ final class Desk: Sendable {
     static let window = WindowRef(pid: 100, windowID: 7)
     static let neighbor = WindowRef(pid: 100, windowID: 8)
     static let namesake = WindowRef(pid: 200, windowID: 7)
+    static let process = ProcessStart(seconds: 1, microseconds: 0)
     static let marker = CGRect(x: 300, y: 200, width: 12, height: 8)
 
     struct State {
@@ -156,7 +159,7 @@ final class Desk: Sendable {
     init(size: CGSize = CGSize(width: 800, height: 600), pixelsPerPoint: Double = 2) {
         var state = State(sharedSize: size, contentSize: size, capturedSize: size, pixelsPerPoint: pixelsPerPoint)
         for window in [Self.window, Self.neighbor, Self.namesake] {
-            state.facts[window] = WindowFacts(size: size, isOnScreen: true, process: 1)
+            state.facts[window] = WindowFacts(size: size, isOnScreen: true, process: Self.process)
         }
         self.state = Mutex(state)
     }

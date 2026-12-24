@@ -131,6 +131,26 @@ import Testing
         #expect(try await harness.signals(harness.ref("Save")).isDefaultButton)
     }
 
+    /// Return presses it, whatever its name for assistive software is.
+    @Test func theDefaultButtonIsNamedByWhatItShows() async throws {
+        app.add(20, "AXTextField", label: "Name")
+        app.addButton(10, "Search")
+        app.change { $0.elements[FakeApp.root]!.links[.defaultButton] = 10 }
+        func name() async throws -> String? { try await harness.signals(harness.ref("Name")).defaultButtonLabel }
+        #expect(try await name() == "Search")
+        app.add(11, "AXStaticText", value: .text("Search"), to: 10)
+        #expect(try await name() == "Search")
+        app.change { state in state.change(11) { $0.value = .text("Delete account") } }
+        #expect(try await name() == "Delete account / Search")
+        app.change { state in state.change(10) { $0.attributes.label = nil } }
+        #expect(try await name() == "Delete account")
+        // Behind more parts than are read.
+        app.change { state in state.change(10) { ($0.attributes.label, $0.children) = ("Search", []) } }
+        for id in Int32(100)..<160 { app.add(id, "AXImage", to: 10) }
+        app.change { state in state.change(10) { $0.children.append(11) } }
+        #expect(try await name() == nil)
+    }
+
     @Test func aPasswordIsLookedForInTheFormOrElseInTheWindow() async throws {
         app.add(10, "AXGroup") { $0.attributes.subrole = "AXLandmarkForm" }
         app.addButton(11, "Search", to: 10)

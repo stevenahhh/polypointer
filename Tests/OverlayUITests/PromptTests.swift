@@ -276,24 +276,15 @@ struct HardwareInputTests {
     @Test func onlyEventsWithADeviceOriginAndDeviceActivityAreAccepted() {
         let real = hardware.click()
         #expect(hardware.policy.accepts(real, .down))
-        var changed = real
-        changed.sourcePID = 4242
-        #expect(!hardware.policy.accepts(changed, .down))
-        changed = real
-        changed.sourcePID = nil
-        #expect(!hardware.policy.accepts(changed, .down))
-        changed = real
-        changed.sourceStateID = -1
-        #expect(!hardware.policy.accepts(changed, .down))
-        changed = real
-        changed.sourceStateID = 77
-        #expect(!hardware.policy.accepts(changed, .down))
-        changed = real
-        changed.userData = 1
-        #expect(!hardware.policy.accepts(changed, .down))
-        changed = real
-        changed.timestamp += 5
-        #expect(!hardware.policy.accepts(changed, .down))
+        let changes: [(inout InputFacts) -> Void] = [
+            { $0.sourcePID = 4242 }, { $0.sourcePID = nil }, { $0.sourceStateID = -1 }, { $0.sourceStateID = 77 },
+            { $0.userData = 1 }, { $0.timestamp += 5 },
+        ]
+        for change in changes {
+            var changed = real
+            change(&changed)
+            #expect(!hardware.policy.accepts(changed, .down), "\(changed)")
+        }
     }
 
     @Test func forgedFieldsFailWhenTheHardwareStateSawNoClickThen() {

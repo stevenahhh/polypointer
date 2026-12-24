@@ -197,10 +197,7 @@ private let pointerDrag = Fixture.pointerDrag
         #expect(classifier.calls == 0)
         #expect(gate.reasons.isEmpty)
         #expect(backend.performCount == 0)
-        let finished = try await within { () -> CursorEvent? in
-            for await event in events.map(\.event) { if case .finished = event { return event } }
-            return nil
-        }
+        let finished = try await within { await events.first { if case .finished = $0.event { true } else { false } }?.event }
         #expect(finished == .finished(receipt))
     }
 }

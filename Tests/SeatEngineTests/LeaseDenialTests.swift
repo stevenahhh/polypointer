@@ -115,10 +115,7 @@ private let window = Fixture.agentWindow
         }
         #expect(backend.releaseCalls == 1)
         await #expect(throws: LeaseError.inputNotReleased) { try await h.lease(window, for: other) }
-        let stuck = try await within { () -> CursorEvent? in
-            for await event in events.map(\.event) { if case .inputStuck = event { return event } }
-            return nil
-        }
+        let stuck = try await within { await events.first { if case .inputStuck = $0.event { true } else { false } }?.event }
         #expect(stuck == .inputStuck(window, unreleased: [.cdp]))
         try await h.windowClosed(window)
         try await h.lease(window, for: other)

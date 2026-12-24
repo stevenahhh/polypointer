@@ -23,10 +23,7 @@ private let pointerDrag = Fixture.pointerDrag
 
         try await h.lease(Fixture.otherAgentWindow, for: seat)
         await #expect(throws: LeaseError.inputNotReleased) { try await h.lease(Fixture.agentWindow, for: other) }
-        let stuck = try await within { () -> CursorEvent? in
-            for await event in events.map(\.event) { if case .inputStuck = event { return event } }
-            return nil
-        }
+        let stuck = try await within { await events.first { if case .inputStuck = $0.event { true } else { false } }?.event }
         #expect(stuck == .inputStuck(Fixture.agentWindow, unreleased: [.cdp]))
         try await h.windowClosed(Fixture.agentWindow)
         try await h.lease(Fixture.agentWindow, for: other)

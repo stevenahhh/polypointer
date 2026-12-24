@@ -149,6 +149,9 @@ struct FocusFacts {
     var wrongWindowClicks = 0
     var misplacedClicks = 0
     var arrivedUps = 0
+    /// The window of every press that ProbeTarget got, "none" for a press that names no window.
+    var pressedIn: [String] = []
+    var untaggedPresses = 0
     var keyChanges = 0
     var activations = 0
     var orderChanged = false
@@ -181,11 +184,15 @@ struct FocusFacts {
                 if event.bool("isActive") == true { activations += 1 }
             case "firstResponder":
                 if event.string("win") == "A", event.string("role") != responder { firstResponderChanged = true }
-            case "event" where event.bool("tagged") == true:
+            case "event" where event.bool("tagged") == false:
+                if event.string("at") == "app", event.string("type") == "leftMouseDown" { untaggedPresses += 1 }
+            case "event":
                 let type = event.string("type")
                 guard type == "leftMouseDown" || type == "leftMouseUp" else { continue }
                 if event.string("at") == "app" {
-                    if type == "leftMouseUp" { arrivedUps += 1 } else if event.string("win") != "B" { wrongWindowClicks += 1 }
+                    let window = event.string("win") ?? "none"
+                    if type == "leftMouseUp" { arrivedUps += 1 } else { pressedIn.append(window) }
+                    if type == "leftMouseDown", window != "B", window != "none" { wrongWindowClicks += 1 }
                 } else if event.string("win") == "B" {
                     if !Self.isAt(spot, event) { misplacedClicks += 1 } else if type == "leftMouseDown" { downs += 1 } else { ups += 1 }
                 }
@@ -195,6 +202,17 @@ struct FocusFacts {
         if let lostAt { noKeyMs += max(0, now - lostAt) * 1000 }
         // Half a click is no delivery, but a second half is already one too many.
         deliveries = downs == ups ? downs : max(downs, ups) > 1 ? max(downs, ups) : 0
+    }
+
+    /// Where the press ended. Only a swallowed click shows that window B itself refused it.
+    enum Fate: String { case neverArrived, arrivedWithoutTag, arrivedWithoutWindow, arrivedInOtherWindow, swallowed, misplaced, delivered }
+
+    var fate: Fate {
+        if pressedIn.isEmpty { return untaggedPresses > 0 ? .arrivedWithoutTag : .neverArrived }
+        if deliveries > 0 { return .delivered }
+        if misplacedClicks > 0 { return .misplaced }
+        if pressedIn.contains("B") { return .swallowed }
+        return wrongWindowClicks > 0 ? .arrivedInOtherWindow : .arrivedWithoutWindow
     }
 
     static func ofA(_ key: String, _ state: ProbeEvent) -> Any? { (state.fields[key] as? [String: Any])?["A"] }
@@ -284,6 +302,7 @@ struct FocusTrial {
             let end = after.fields["t"] as? Double ?? hands.now
             facts = FocusFacts(stage.events(since: start), before: before, spot: spot, now: end)
         }
+        let fate = FocusFacts(stage.events(since: clicked), before: before, spot: spot, now: hands.now).fate
         let isBack = after?.string("key") == "A" && after?.bool("active") == true && facts.aIsKey
         var metrics: [String: Double] = [
             "deliveries": Double(facts.deliveries),
@@ -310,7 +329,11 @@ struct FocusTrial {
                     notMeasured[name] = why
                 }
             }
-            if !posted { untried(["deliveries"], "the click could not be created") }
+            if !posted {
+                untried(["deliveries"], "the click could not be created")
+            } else if [.neverArrived, .arrivedWithoutTag].contains(fate) {
+                untried(["deliveries"], "no press with the tag reached ProbeTarget (\(fate.rawValue))")
+            }
             if acquireError != 0 { untried(["deliveries"], "the accessibility call on B failed (\(acquireError))") }
             if restoreError != 0 {
                 untried(["restoredToA", "noKeyMs"], "the accessibility call on A failed (\(restoreError))")
@@ -321,7 +344,7 @@ struct FocusTrial {
         await giveBack(after)
         if !pass { await Task.yield() }
         return FocusOutcome(pass: pass, metrics: metrics, notMeasured: notMeasured, detail: [
-            "acquireError": Int(acquireError), "restoreError": Int(restoreError), "posted": posted,
+            "acquireError": Int(acquireError), "restoreError": Int(restoreError), "posted": posted, "fate": fate.rawValue,
             "arrivedUps": facts.arrivedUps, "misplacedClicks": facts.misplacedClicks, "keyChanges": facts.keyChanges,
             "restoredLate": isBack && facts.noKeyMs > Self.leaseMs,
         ])
@@ -357,7 +380,7 @@ struct FocusTrial {
         return judge(
             ["deliveries": Double(facts.deliveries), "activations": Double(max(facts.activations, isActive ? 1 : 0))],
             wanted: ["deliveries": 1, "activations": 0],
-            detail: ["posted": posted, "arrivedUps": facts.arrivedUps, "wrongWindowClicks": facts.wrongWindowClicks])
+            detail: ["posted": posted, "arrivedUps": facts.arrivedUps, "fate": facts.fate.rawValue])
     }
 
     /// Presses, through accessibility, a button of B that has no target of its own.

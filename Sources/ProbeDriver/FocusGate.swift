@@ -189,6 +189,7 @@ enum FocusGate {
 
         var valid = 0, passes = 0, attempts = 0, reportedLate = 0, lostState = false
         var previousEnd = session.mark, wasInactive = false
+        var fates: [String: [String: Int]] = [:]
         while valid < options.planned && attempts < options.planned + max(2, options.planned / 10) {
             attempts += 1
             let next = options.cases[valid % options.cases.count]
@@ -225,6 +226,7 @@ enum FocusGate {
             case .pointer(_, _, let type, _): await focus.pointer(type)
             case .command: await focus.command()
             }
+            if let fate = outcome.detail["fate"] as? String { fates["\(next.sub) \(next.variant ?? "")", default: [:]][fate, default: 0] += 1 }
             let counted = trial.end(
                 pass: outcome.pass, metrics: outcome.metrics, notMeasured: outcome.notMeasured,
                 interference: next.sub == "recipe" ? session.interference(since: mark) : [], detail: outcome.detail)
@@ -236,7 +238,7 @@ enum FocusGate {
             previousEnd = mark
         }
 
-        log.finish()
+        log.finish(detail: ["fates": fates])
         Run.say("focus-gate: \(valid)/\(options.planned) valid, \(passes) passed, \(reportedLate) restored late")
         guard valid == options.planned, !lostState else { return ExitCode.failure }
         if options.stallMs > 0 { return passes == 0 && reportedLate == valid ? ExitCode.ok : ExitCode.failure }

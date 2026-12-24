@@ -83,6 +83,18 @@ enum FocusGateChecks {
         check("a target that stops answering is not a success",
               !silent.0.pass && silent.0.metrics["restoredToA"] == 0 && silent.0.notMeasured["selectionChanged"] != nil)
 
+        for (fate, change) in [
+            ("swallowed", { _ in }), ("neverArrived", { $0.dropsClicks = true }), ("arrivedWithoutWindow", { $0.losesWindow = true }),
+            ("arrivedInOtherWindow", { $0.clicksLandInA = true }), ("misplaced", { $0.offset = 40; $0.acceptsFirstMouse = true }),
+        ] as [(String, (SimulatedTarget) -> Void)] {
+            let lost = SimulatedTarget()
+            change(lost)
+            let outcome = await FocusTrial(stage: lost, hands: lost, before: lost.state(), spot: lost.spot, miss: nil)
+                .click(FocusVariant(name: "baseline", shape: plain, restore: .axMain))
+            check("a lost click says that it was \(fate)", !outcome.pass && outcome.detail["fate"] as? String == fate)
+            check("\(fate): counts as a loss only if it arrived",
+                  (outcome.metrics["deliveries"] == nil) == (fate == "neverArrived"))
+        }
         let untried = await click("keyAXMain", mustPass: false) { $0.accessibilityFails = true }
         check("a variant whose accessibility calls failed was not measured",
               !untried.0.pass && untried.0.metrics["deliveries"] == nil && untried.0.metrics["restoredToA"] == nil
@@ -216,6 +228,8 @@ private final class SimulatedTarget: FocusStage, FocusHands {
     var clicksLandInA = false
     var offset = 0.0
     var delaysClicks = false
+    var dropsClicks = false
+    var losesWindow = false
     var answersState = true
     var accessibilityFails = false
     var pointerTakesKey = false
@@ -260,6 +274,7 @@ private final class SimulatedTarget: FocusStage, FocusHands {
     }
 
     func click(_ shape: FocusShape, at spot: FocusSpot) async -> Bool {
+        if dropsClicks { return true }
         if delaysClicks { delayed.append { self.land() } } else { land() }
         return true
     }
@@ -293,6 +308,7 @@ private final class SimulatedTarget: FocusStage, FocusHands {
 
     private func land() {
         now += 0.005
+        if losesWindow { return ["leftMouseDown", "leftMouseUp"].forEach { mouse($0, "none", "app") } }
         let window = clicksLandInA ? "A" : "B"
         mouse("leftMouseDown", window, "app")
         let delivers = key == window || acceptsFirstMouse

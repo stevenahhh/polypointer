@@ -13,8 +13,13 @@ let nonDriverLibraries: [Target.Dependency] = [
     "SeatCore", "SeatEngine", "SystemKit", "GuardKit", "OverlayUI", "MCPHost",
 ]
 
+// The random lists of AXDriverTests run mostly in these two targets and need four times the CPU time when
+// nothing is optimised. Only debug builds change. -assert-config Debug keeps the assertions, and
+// RuntimeChecksTests prove for both targets that the checks still stop a wrong program.
+let optimizedInDebug: [SwiftSetting] = [.unsafeFlags(["-O", "-assert-config", "Debug"], .when(configuration: .debug))]
+
 let libraries: [Target] = [
-    .target(name: "SeatCore"),
+    .target(name: "SeatCore", swiftSettings: optimizedInDebug),
     .target(
         name: "SeatEngine",
         dependencies: ["SeatCore"],
@@ -38,7 +43,7 @@ let libraries: [Target] = [
         resources: [.process("Resources")]
     ),
     .target(name: "GuardKit", dependencies: ["SeatCore", "SystemKit"]),
-    .target(name: "AXDriver", dependencies: ["SeatCore", "SystemKit"]),
+    .target(name: "AXDriver", dependencies: ["SeatCore", "SystemKit"], swiftSettings: optimizedInDebug),
     .target(name: "CaptureDriver", dependencies: ["SeatCore", "SystemKit"]),
     .target(name: "CDPDriver", dependencies: ["SeatCore", "SystemKit"]),
     .target(name: "EventDriver", dependencies: ["SeatCore", "SystemKit", "GuardKit"]),
@@ -95,3 +100,11 @@ let package = Package(
     targets: libraries + executables + tests,
     swiftLanguageModes: [.v6]
 )
+
+// The driver starts one compiler process for each file of a small target, and each of them repeats what all of them
+// need. With two for each target a clean build takes a fifth less CPU time, but an edit after which a whole target
+// compiles again up to a second more. AXDriver and its tests keep one for each file, because they end the longest
+// chain of the build.
+for target in package.targets where !["AXDriver", "AXDriverTests"].contains(target.name) {
+    target.swiftSettings = (target.swiftSettings ?? []) + [.unsafeFlags(["-driver-batch-count", "2"], .when(configuration: .debug))]
+}

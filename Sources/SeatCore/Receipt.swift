@@ -4,6 +4,12 @@ public enum Refusal: Hashable, Sendable {
     /// The window is a tab that is not selected. Only the person can select it or move it into a window
     /// of its own, because an agent that did it would change what the person sees. The lease stays.
     case tabNotSelected
+    /// The element is in the tab bar of the window, or it may be. Selecting or closing a tab changes what the
+    /// person sees, so only the person does it.
+    case tabBar
+    /// The window cannot be told apart from another one of its app, as tabs with equal titles cannot. Observing
+    /// again does not help until one of them has another title or place.
+    case ambiguousWindow
     /// Nothing tells the element apart from others, and observing it again does not change that.
     case indistinctElement
     /// A press there would set off another control than the named one, or more than a person could judge:
@@ -19,6 +25,13 @@ public enum Refusal: Hashable, Sendable {
     /// be read, so it could not be approved and was not performed. The human may have allowed the use of
     /// the pointer before. The target was found, and observing it again does not help.
     case surroundingsUnknown
+    /// A native button without a target of its own sends its command to the key or main window of its app.
+    /// That is another window than the leased one, or it is not known, and nobody can see which buttons
+    /// have a target. It works again when the leased window is the main one of its app.
+    case commandGoesElsewhere
+    /// The app needs too long to tell all elements of the window, so nothing in it can be checked before an
+    /// action. Observing again does not help.
+    case windowTooLarge
 }
 
 public enum StopCause: Hashable, Sendable {

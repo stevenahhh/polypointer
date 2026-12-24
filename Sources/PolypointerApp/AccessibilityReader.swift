@@ -63,7 +63,8 @@ extension PerceptionError {
         case .ambiguousWindow: .ambiguousWindow
         case .staleElement: .staleElement
         case .indistinctElement: .indistinctElement
-        case .notReadable: .notReadable
+        case .windowTooLarge: .windowTooLarge
+        case .notReadable, .tabNotSelected, .tabBar: .notReadable
         }
     }
 }

@@ -48,6 +48,13 @@ enum PictureCheck {
         let centers: [Color]
         /// Pixels inside the content that are neither background nor marker: a sheet, a menu, a cursor.
         let foreign: Int
+        /// The most common color inside the content.
+        let background: Color
+        /// Those of the foreign pixels that are not a marker in the wrong place either. Nothing that the window
+        /// draws explains them.
+        let alien: Int
+        /// The box around the foreign pixels, from the top left in pixels.
+        let foreignBox: (left: Int, top: Int, right: Int, bottom: Int)?
     }
 
     /// Pixels near one forbidden color: how many, the box around them from the top left in pixels, and their
@@ -133,7 +140,7 @@ enum PictureCheck {
             // the rounded corners.
             let xs = markers.map(\.center.x), ys = markers.map(\.center.y)
             guard let left = xs.min(), let right = xs.max(), let top = ys.min(), let bottom = ys.max() else {
-                return Reading(distances: distances, strangers: strangers, centers: centers, foreign: 0)
+                return Reading(distances: distances, strangers: strangers, centers: centers, foreign: 0, background: Color(0, 0, 0), alien: 0, foreignBox: nil)
             }
             let area = (x: columns(left - 12, right + 12), y: rows(top - 12, bottom + 12))
             var counts: [Int: Int] = [:]
@@ -145,17 +152,32 @@ enum PictureCheck {
             }
             let common = counts.max { $0.value < $1.value }?.key ?? 0
             let background = Color((common >> 10) << 3 + 4, (common >> 5 & 31) << 3 + 4, (common & 31) << 3 + 4)
-            var foreign = 0
+            /// A scaled picture mixes a marker with the background at its edges.
+            func isOfMarker(_ c: Color) -> Bool {
+                markers.contains { marker in
+                    stride(from: 0.0, through: 1, by: 0.05).contains { share in
+                        func mix(_ a: Int, _ b: Int) -> Int { a + Int(Double(b - a) * share) }
+                        return c.isNear(Color(
+                            mix(background.red, marker.color.red), mix(background.green, marker.color.green),
+                            mix(background.blue, marker.color.blue)), 24)
+                    }
+                }
+            }
+            var foreign = 0, alien = 0, box = (left: Int.max, top: Int.max, right: 0, bottom: 0)
             for y in area.y {
                 for x in area.x where !color(x, y).isNear(background, 24) {
                     let (px, py) = ((Double(x) + 0.5) / scale, (Double(y) + 0.5) / scale)
                     let isMarker = markers.contains {
                         abs(px - $0.center.x) <= $0.side / 2 + 3 && abs(py - $0.center.y) <= $0.side / 2 + 3
                     }
-                    if !isMarker { foreign += 1 }
+                    guard !isMarker else { continue }
+                    foreign += 1
+                    box = (min(box.left, x), min(box.top, y), max(box.right, x), max(box.bottom, y))
+                    if !isOfMarker(color(x, y)) { alien += 1 }
                 }
             }
-            return Reading(distances: distances, strangers: strangers, centers: centers, foreign: foreign)
+            return Reading(distances: distances, strangers: strangers, centers: centers, foreign: foreign, background: background, alien: alien,
+                foreignBox: foreign > 0 ? box : nil)
         }
     }
 
@@ -212,6 +234,11 @@ enum PictureCheck {
                 .map { $0.strangers.count == 1 && $0.strangers[0].box == (200, 40, 219, 49) } ?? false),
             ("a missing marker", worst(picture(2, extra: (CGRect(x: 20, y: 40, width: 40, height: 50), orange))) == .infinity),
             ("the covering window", (picture(2, extra: (CGRect(x: 0, y: 0, width: 10, height: 10), orange))?.forbidden ?? 0) == 400),
+            ("a marker in the wrong place", picture(2, extra: (CGRect(x: 308, y: 144, width: 24, height: 24), colors[4]))
+                .map { $0.foreign == 2304 && $0.alien == 0 && $0.foreignBox.map { $0 == (616, 288, 663, 335) } == true } ?? false),
+            ("a part of something else", picture(2, extra: (CGRect(x: 308, y: 144, width: 24, height: 24), Color(40, 60, 90)))
+                .map { $0.foreign == 2304 && $0.alien == 2304 } ?? false),
+            ("the background", picture(2).map { $0.background.isNear(Color(191, 191, 191), 8) } ?? false),
             ("a cursor", (picture(2, extra: (CGRect(x: 150, y: 150, width: 8, height: 12), Color(0, 0, 0)))?.foreign ?? 0) > 300),
         ]
         for (name, passed) in checks where !passed { Run.say("picture check failed: \(name)") }

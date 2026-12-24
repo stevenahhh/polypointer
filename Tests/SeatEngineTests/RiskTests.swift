@@ -125,7 +125,7 @@ private extension RiskControl {
         for control in safe where await control.assessment(on: surface).level > .safe { prompting.append(control) }
         print("RISK SHARE \(surface): \(prompting.count) of \(safe.count) safe controls would prompt, \(RiskControl.all.count) controls in all")
         for control in prompting { print("RISK PROMPT \(surface): \(control.testDescription)") }
-        #expect(prompting.count < safe.count)
+        #expect(prompting.count * 2 < safe.count)
     }
 
     @Test(arguments: ["Save", "저장", "Cancel"])

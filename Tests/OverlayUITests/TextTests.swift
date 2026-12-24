@@ -221,10 +221,9 @@ struct PromptContentTests {
         #expect(content.rows.first?.label == "Signed by")
         #expect(content.rows.filter(\.isClaim).map(\.label) == (claimed.isEmpty ? ["Claimed name"] : ["Claimed name", "Claimed ID"]))
         #expect(!content.title.contains("Terminal"))
-        #expect(content.lines.count == 6)
-        #expect(content.lines.contains("It also covers updates of this app.") == coversUpdates)
-        #expect(content.lines.contains("You are asked again whenever this app changes.") == !coversUpdates)
-        #expect(content.lines.last == "Names come from the app and can be misleading.")
+        #expect(content.lines.count == 3 && content.details.count == 4)
+        #expect(content.details.contains("Your answer also covers updates of this app.") == coversUpdates)
+        #expect(content.details.contains("You are asked again whenever this app changes.") == !coversUpdates)
     }
 
     @Test func aHostileNameCannotPoseAsTheSigner() {

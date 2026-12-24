@@ -3,9 +3,15 @@ import AppKit
 /// One column: who asks for what and why, which item, where, and how to answer.
 final class PromptView: NSView {
     private static let margin: CGFloat = 20
+    private static let detailsWidth: CGFloat = 240
 
     let content: PromptContent
     private let column = NSStackView()
+    private let more = DetailsButton()
+    /// Left of the column, so no button moves when it opens.
+    private var details: NSView?
+    private var width: NSLayoutConstraint!
+    var onResize: (@MainActor () -> Void)?
 
     private var styles: TextStyles { content.styles }
     private var small: NSFont { styles.font(.subheadline) }
@@ -24,12 +30,13 @@ final class PromptView: NSView {
         addHeading()
         addFacts()
         addAnswer(onDown: onDown, onUp: onUp)
+        width = widthAnchor.constraint(equalToConstant: innerWidth + 2 * Self.margin)
         NSLayoutConstraint.activate([
-            widthAnchor.constraint(equalToConstant: innerWidth + 2 * Self.margin),
-            column.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Self.margin),
+            width,
+            column.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Self.margin),
             column.widthAnchor.constraint(equalToConstant: innerWidth),
             column.topAnchor.constraint(equalTo: topAnchor, constant: Self.margin - 4),
-            column.bottomAnchor.constraint(equalTo: bottomAnchor, constant: 4 - Self.margin),
+            column.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor, constant: 4 - Self.margin),
         ])
         setAccessibilityElement(true)
         setAccessibilityRole(.group)
@@ -109,8 +116,10 @@ final class PromptView: NSView {
         }
         if let place = content.place { add(place.label(font: styles.font(.callout), width: innerWidth), below: 8) }
         if !content.rows.isEmpty { add(grid(content.rows), below: 14) }
-        for line in content.lines { add(line, styles.font(.callout), .secondaryLabelColor, below: 5) }
+        if let lead = content.lead { add(lead, styles.font(.body, .semibold), below: 14) }
+        for line in content.lines { add(line, styles.font(.callout), below: 4) }
         if let note = content.note { add(note, small, .secondaryLabelColor, below: 4) }
+        if !content.details.isEmpty { addMore() }
     }
 
     private func grid(_ rows: [PromptContent.Row]) -> NSView {
@@ -167,6 +176,71 @@ final class PromptView: NSView {
         shape.fill()
         NSColor.separatorColor.setStroke()
         shape.stroke()
+        guard let details else { return }
+        NSColor.separatorColor.setFill()
+        CGRect(x: details.frame.maxX + Self.margin / 2, y: Self.margin, width: 1, height: bounds.height - 2 * Self.margin).fill()
+    }
+}
+
+/// What few people need to read before they answer.
+extension PromptView {
+    private func addMore() {
+        more.title = content.more
+        more.font = small
+        more.target = self
+        more.action = #selector(toggleDetails)
+        more.setAccessibilityHelp(content.details.joined(separator: " "))
+        more.point(left: true)
+        add(more, below: 8)
+    }
+
+    @objc func toggleDetails() {
+        let extra = Self.detailsWidth * styles.unit
+        if let details {
+            details.removeFromSuperview()
+            self.details = nil
+            width.constant -= extra + Self.margin
+        } else {
+            let texts = [(content.more, styles.font(.subheadline, .semibold))] + content.details.map { ($0, small) }
+            let stack = NSStackView(views: texts.map { NSTextField.wrapping($0, font: $1, color: .labelColor, width: extra) })
+            stack.orientation = .vertical
+            stack.alignment = .leading
+            stack.spacing = 8 * styles.unit
+            stack.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(stack, positioned: .below, relativeTo: nil)
+            NSLayoutConstraint.activate([
+                stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Self.margin),
+                stack.widthAnchor.constraint(equalToConstant: extra),
+                stack.topAnchor.constraint(equalTo: column.topAnchor),
+                stack.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor, constant: -Self.margin),
+            ])
+            details = stack
+            width.constant += extra + Self.margin
+        }
+        more.point(left: details == nil)
+        setFrameSize(fittingSize)
+        needsDisplay = true
+        onResize?()
+    }
+}
+
+/// The details answer nothing, so any press opens them, also one by VoiceOver.
+private final class DetailsButton: NSButton {
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        isBordered = false
+        contentTintColor = .secondaryLabelColor
+        imagePosition = .imageLeading
+        refusesFirstResponder = true
+    }
+
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError("not used") }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    /// To the side on which the details open, or back.
+    func point(left: Bool) {
+        image = NSImage(systemSymbolName: left ? "chevron.left" : "chevron.right", accessibilityDescription: nil)
     }
 }
 

@@ -76,6 +76,11 @@ struct RenderTests {
         let team = connection(.team(identifier: "com.example.terminal", team: "ABCDE12345"))
         try Picture.sheet("connection", rows: [
             Picture.row("Signed by a developer", "connection-team") { prompt(team, $0) },
+            Picture.row("The same with its details", "connection-details") {
+                let view = prompt(team, $0)
+                view.toggleDetails()
+                return view
+            },
             Picture.row("The same with larger text", "connection-larger") { prompt(team, $0, scale: 1.3) },
             Picture.row("Signed by Apple", "connection-apple") { prompt(connection(.apple(identifier: "com.apple.Terminal")), $0) },
             Picture.row("No known developer", "connection-unproven") { prompt(connection(.unproven), $0) },
@@ -96,8 +101,16 @@ struct RenderTests {
         let app = PromptSubject.newApp(Fixture.app(.team(identifier: raw, team: raw), name: raw, path: raw))
         for (kind, subject) in [("action", takeover(again: false)), ("again", takeover(again: true)), ("app", app)] {
             let view = PromptView(PromptContent(subject, names: names), onDown: { _, _ in }, onUp: { _, _ in })
-            let frame = PromptContent.frame(size: view.fittingSize, on: Fixture.smallestDisplay)
-            #expect(Fixture.smallestDisplay.promptArea.contains(frame), "\(frame)")
+            func fits() {
+                let frame = PromptContent.frame(size: view.fittingSize, on: Fixture.smallestDisplay)
+                #expect(Fixture.smallestDisplay.promptArea.contains(frame), "\(frame)")
+            }
+            fits()
+            if kind == "app" {
+                view.toggleDetails()
+                fits()
+                view.toggleDetails()
+            }
             let index = try #require(LongClusterTests.hostile.firstIndex(of: raw))
             try check(view, "prompt-hostile\(index)-\(kind)-\(language)", .aqua)
         }

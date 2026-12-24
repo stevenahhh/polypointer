@@ -84,10 +84,18 @@ final class PromptPanel: NSObject, PromptSurface, NSWindowDelegate {
             onDown: { [weak self] in self?.center?.mouseDown($0, prompt: id, input: $1) },
             onUp: { [weak self] in self?.center?.mouseUp($0, prompt: id, input: $1) }
         )
+        view.onResize = { [weak self] in self?.follow() }
         panel.contentView = view
         reposition()
         present(panel)
         announce(view.content.announcement)
+    }
+
+    /// The view grew or shrank on its left side. What is on the right stays where it is.
+    private func follow() {
+        guard let view else { return }
+        let frame = panel.frame, size = view.frame.size
+        panel.setFrame(CGRect(x: frame.maxX - size.width, y: frame.maxY - size.height, width: size.width, height: size.height), display: true)
     }
 
     private static func postAnnouncement(_ announcement: String) {

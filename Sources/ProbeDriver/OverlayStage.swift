@@ -189,10 +189,11 @@ final class OverlayStage {
         }
     }
 
-    /// Deny is the left button and Allow the right one, in every language.
+    /// Deny is the left button and Allow the right one, in every language. Neither has an action, unlike the
+    /// button for the details.
     var promptButtons: (deny: NSView, allow: NSView)? {
         guard let content = promptPanel?.contentView else { return nil }
-        let buttons = Self.buttons(in: content).sorted { $0.convert($0.bounds, to: nil).minX < $1.convert($1.bounds, to: nil).minX }
+        let buttons = Self.buttons(in: content).filter { $0.action == nil }.sorted { $0.convert($0.bounds, to: nil).minX < $1.convert($1.bounds, to: nil).minX }
         return buttons.count == 2 ? (buttons[0], buttons[1]) : nil
     }
 

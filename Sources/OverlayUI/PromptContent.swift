@@ -39,9 +39,14 @@ struct PromptContent: Equatable {
     private(set) var nearby: AppTexts?
     private(set) var place: AppText?
     private(set) var rows: [Row] = []
+    /// The one thing the answer depends on.
+    private(set) var lead: String?
     /// What the person has to know before answering.
     private(set) var lines: [String] = []
     private(set) var note: String?
+    /// Opened by a press on `more`.
+    private(set) var details: [String] = []
+    let more: String
     let hint: String
     let approve: String
     let deny: String
@@ -55,6 +60,7 @@ struct PromptContent: Equatable {
         self.styles = styles
         hint = text(.promptHardwareOnly)
         voiceOverHelp = text(.promptVoiceOver)
+        more = text(.promptNewAppMore)
         switch subject {
         case .action(let request):
             title = text(request.intent.title, names.subject(request.seat))
@@ -75,9 +81,10 @@ struct PromptContent: Equatable {
         case .newApp(let app):
             title = text(.promptNewAppTitle)
             rows = Self.rows(app, names: names, styles: styles)
-            lines = [
-                text(.promptNewAppSetUp), text(.promptNewAppNote), text(.promptNewAppLasts),
-                text(app.signer == .unproven ? .promptNewAppNewBuild : .promptNewAppUpdates),
+            lead = text(.promptNewAppSetUp)
+            lines = [text(.promptNewAppBehind), text(.promptNewAppReach), text(.promptNewAppLasts)]
+            details = [
+                text(.promptNewAppNote), text(app.signer == .unproven ? .promptNewAppNewBuild : .promptNewAppUpdates),
                 text(.promptNewAppCovers), text(.promptNamesNote),
             ]
             (deny, approve) = (text(.promptDeny), text(.promptAllowApp))

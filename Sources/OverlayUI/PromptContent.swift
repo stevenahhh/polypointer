@@ -10,6 +10,8 @@ struct PromptContent: Equatable {
         var maxLines = 1
         /// Something the program says about itself, drawn weaker than what was verified.
         var isClaim = false
+        /// Drawn below the value.
+        var nearby: AppTexts?
     }
 
     /// Less than two lines of the value column. Wrapped at words, two neighboring lines are always
@@ -35,7 +37,10 @@ struct PromptContent: Equatable {
             rows = [
                 Row(label: text(.fieldAgent), value: names.seat(request.seat)),
                 Row(label: text(.fieldAction), value: text(request.intent.message)),
-                Row(label: text(.fieldTarget), value: UntrustedText.clean(request.label) ?? text(.labelUnknown), maxLines: 3),
+                Row(
+                    label: text(.fieldTarget), value: UntrustedText.clean(request.label) ?? text(.labelUnknown), maxLines: 3,
+                    nearby: AppTexts(request, text: text)
+                ),
                 Row(label: text(.fieldApp), value: names.app(window), maxLines: 2),
                 Row(label: text(.fieldWindow), value: names.title(window), maxLines: 2),
             ]

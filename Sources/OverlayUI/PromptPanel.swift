@@ -130,7 +130,17 @@ final class PromptView: NSView {
             value.setAccessibilityLabel("\(row.label): \(row.value)")
             return value
         }
-        let grid = NSGridView(views: zip(names, values).map { [$0, $1] })
+        // Added in the order in which they are seen, so that the accessibility tree has it too.
+        var cells: [[NSView]] = []
+        var wide: [Int] = []
+        for (index, row) in rows.enumerated() {
+            cells.append([names[index], values[index]])
+            guard let nearby = row.nearby else { continue }
+            wide.append(cells.count)
+            cells.append([nearby.view(width: innerWidth), NSGridCell.emptyContentView])
+        }
+        let grid = NSGridView(views: cells)
+        for index in wide { grid.row(at: index).mergeCells(in: NSRange(location: 0, length: 2)) }
         grid.rowSpacing = 6
         grid.columnSpacing = columnSpacing
         grid.rowAlignment = .firstBaseline

@@ -29,6 +29,15 @@ struct UntrustedTextTests {
         #expect(UntrustedText.clean(String(repeating: " ", count: 5000) + "hidden") == nil)
     }
 
+    @Test(arguments: [
+        ("Alice\u{2019}s \u{201C}Plan\u{201D}", "Alice's 'Plan'"), ("\u{201D}\u{201D} Safe. \"\u{201C}", "' Safe. '"),
+        ("\u{300C}\u{D55C}\u{AE00}\u{300D}", "'\u{D55C}\u{AE00}'"), (String(repeating: "W", count: 80), "WWWWWWWW\u{2026}"),
+    ])
+    func aQuotedTextCannotEndItsQuote(text: String, inner: String) {
+        let quoted = UntrustedText.quoted(text, width: 120, font: .systemFont(ofSize: 13))
+        #expect(quoted == "\u{201C}\u{2068}\(inner)\u{2069}\u{201D}")
+    }
+
     @Test func stackedMarksAreLimited() throws {
         let text = try #require(UntrustedText.clean("a" + String(repeating: "\u{0316}", count: 500) + "b"))
         #expect(text.unicodeScalars.count <= 6)

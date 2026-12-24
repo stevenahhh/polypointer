@@ -85,7 +85,7 @@ SECRET_PATTERNS = [
     ("secret:google-api-key", re.compile(rb"\bAIza[0-9A-Za-z_-]{35}\b"), 0, None),
     ("secret:api-secret-key", re.compile(rb"\bsk-(?:ant-|proj-)?[A-Za-z0-9_-]{32,}"), 0, None),
     ("secret:jwt", re.compile(rb"\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}"), 0, None),
-    ("secret:url-credentials", re.compile(rb"[A-Za-z][A-Za-z0-9+.-]*://[^/\s:@\"']+:[^/\s:@\"']+@"), 0, None),
+    ("secret:url-credentials", re.compile(rb"[A-Za-z][A-Za-z0-9+.-]{0,31}://[^/\s:@\"']{1,200}:[^/\s:@\"']{1,200}@"), 0, None),
     ("secret:assigned-credential",
      re.compile(CREDENTIAL_NAME + rb"[\"']?\s*(?:[:=]|=>)\s*[\"'](" + VALUE_BYTES + rb"{16,})[\"']"), 1, looks_like_secret),
     ("secret:assigned-credential",
@@ -474,9 +474,13 @@ def self_test():
                 with open(path + "." + suffix, "w") as handle:
                     handle.write("\n".join(lines) + "\n")
 
-    def audit_run(*args):
+    def audit_run(*args, timeout=None):
         environment = dict(os.environ, PATH=tools + os.pathsep + os.environ["PATH"], LOGNAME=fake["account"])
-        done = subprocess.run([script] + list(args), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=environment)
+        try:
+            done = subprocess.run([script] + list(args), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                  env=environment, timeout=timeout)
+        except subprocess.TimeoutExpired:
+            return None, "timed out"
         return done.returncode, done.stdout.decode()
 
     try:
@@ -549,6 +553,14 @@ def self_test():
         check("a file name with a line break is found by its content", code == EXIT_HITS and "home-path" in output)
         check("a file name with a line break is never printed, in whole or in part",
               token[:20] not in output and token[20:] not in output and output.count("\n") == 2)
+
+        # Each of these lines took minutes with an unbounded scheme or name pattern; the bound is a
+        # generous ceiling for a failure to be noticed, not a measurement.
+        lines = repo_with("long-lines")
+        commit(lines, "x", {"letters.txt": "a" * 100000 + "\n", "token.txt": "token" * 20000 + "\n",
+                            "dots.txt": "a." * 50000 + "\n", "dashes.txt": "a-" * 50000 + "\n"})
+        code, output = audit_run("--repo", lines, timeout=20)
+        check("long lines without spaces are scanned in bounded time", code == EXIT_CLEAN)
 
         digits = repo_with("digits")
         digit_commit = commit(digits, "x", {"a.txt": "mail a" + "@163.com\nicon" + "@2x.png\n"})

@@ -147,7 +147,7 @@ final class FakeFocus: HumanFocusSource {
 struct FixedRisk: RiskClassifier {
     let level: RiskLevel
     func classify(_ intent: Intent, context: OfferContext) async -> RiskAssessment {
-        RiskAssessment(level: level, label: "Button", identity: "button")
+        RiskAssessment(level: level, label: "Button", identity: "button", surroundings: .none)
     }
 }
 

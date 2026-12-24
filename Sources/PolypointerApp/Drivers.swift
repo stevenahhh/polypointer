@@ -49,6 +49,8 @@ struct TargetFacts: Sendable {
     var takesInsertedText: Bool?
     var label: String?
     var visibleText: String?
+    var surroundings = Surroundings.unknown
+    var inItem = RiskTarget.InItem.unknown
     var isSecure: Bool?
     var isDefaultButton: Bool?
     var submitsForm: Bool?
@@ -67,8 +69,9 @@ extension RiskTarget {
         self.init(
             identity: facts.identity, role: facts.role, roleOrigin: facts.roleOrigin ?? .page,
             clickHandlers: facts.clickHandlers ?? .unknown, takesInsertedText: facts.takesInsertedText ?? false,
-            label: facts.label, visibleText: facts.visibleText, isSecure: facts.isSecure ?? true,
-            isDefaultButton: facts.isDefaultButton ?? true, submitsForm: facts.submitsForm ?? true, form: form
+            label: facts.label, visibleText: facts.visibleText, surroundings: facts.surroundings, inItem: facts.inItem,
+            isSecure: facts.isSecure ?? true, isDefaultButton: facts.isDefaultButton ?? true, submitsForm: facts.submitsForm ?? true,
+            form: form
         )
     }
 }

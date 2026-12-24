@@ -25,13 +25,16 @@ SETTINGS = {"same-app-focus": {"recipe": "r", "stallMs": 0},
 OUTSIDER = {"kind": "otherProcessActivation", "pid": 77, "startedAt": 5.0, "ancestors": [1]}
 
 CONTROL = {"latencyMs": 3.5, "delivered": 1, "keyChanges": 0, "untaggedKeyEvents": 0, "tapSawGeneratedEvent": 1}
-RECIPE = {"deliveries": 1, "restoredToA": 1, "orderChanged": 0, "noKeyMs": 40.0}
+RECIPE = {"deliveries": 1, "restoredToA": 1, "orderChanged": 0, "noKeyMs": 40.0, "wrongWindowClicks": 0,
+          "selectionChanged": 0, "firstResponderChanged": 0}
 MISSED = dict(RECIPE, deliveries=0)
 KEYS = {"keysInB": 0, "missing": 0, "duplicated": 0, "reordered": 0}
-DRAG = {"frontmostChanges": 0, "trustedDrop": 1, "payloadIntact": 1}
-LAUNCH = {"frontmostChanges": 0, "pageLoaded": 1}
-SEIZE = {"deviceCount": 2, "observedMovement": 5.0, "systemCursorMovement": 0.0, "releasedAfterSigkill": 1}
-NOT_SEIZED = ("observedMovement", "systemCursorMovement", "releasedAfterSigkill")
+DRAG = {"frontmostChanges": 0, "trustedDrop": 1, "payloadIntact": 1,
+        "keyWindowChanges": 0, "dragEnded": 1, "leftPlace": 0}
+LAUNCH = {"frontmostChanges": 0, "pageLoaded": 1, "keyWindowChanges": 0, "windowsOverFront": 0, "closed": 1}
+SEIZE = {"deviceCount": 2, "observedMovement": 5.0, "systemCursorMovement": 0.0, "refusedWhileHeld": 1,
+         "releasedAfterSigkill": 1}
+NOT_SEIZED = ("observedMovement", "systemCursorMovement", "refusedWhileHeld", "releasedAfterSigkill")
 
 
 def build(gate, groups, number=1, settings=None, build_id="b" * 16, os_build="TEST", end="summary", planned=None,
@@ -55,7 +58,10 @@ def build(gate, groups, number=1, settings=None, build_id="b" * 16, os_build="TE
         line = {"type": kind, "sub": sub, "index": index[sub], **clock(),
                 "preconditions": {k: k not in without for k in (
                     PRECONDITIONS.get(sub, IN_A) if preconditions is None else preconditions)}, **fields}
-        lines.append({**line, "variant": extra["variant"]} if "variant" in extra else line)
+        variant = extra.get("variant")
+        if sub == "recipe" and variant is None:
+            variant = "refusesFirstMouse" if index[sub] % 5 else "acceptsFirstMouse"
+        lines.append(line if variant is None else {**line, "variant": variant})
 
     def missed(sub, extra, when):
         if "missed" in extra and extra.get("when", "before") == when:
@@ -112,8 +118,8 @@ def control(*extra_groups, first=20, **options):
 def focus(count=1000, variants=True, fail=(), passing=RECIPE, extra=(), gate="same-app-focus", **options):
     groups = [("recipe", count, RECIPE, {"fail": fail})]
     if variants:
-        groups += [("variants", 20, passing, {"variant": "first-click"}),
-                   ("variants", 20, MISSED, {"variant": "no-move", "fail": range(20)})]
+        groups += [("variants", 20, passing, {"variant": "firstMouse"}),
+                   ("variants", 20, MISSED, {"variant": "baseline", "fail": range(20)})]
     return build(gate, [*groups, *extra], **options)
 
 
@@ -377,7 +383,7 @@ def all_cases(checker):
         ("launch", 20, LAUNCH, {}), ("launch", 1, LAUNCH, {"without": ["otherAppFrontmost"]})]), "no-go", launch="no-go")
 
     # --- trials that did not end, and trials that took too long
-    outside = ("pointerMoved", "humanInput", "screenLocked", "tapLost", "heartbeatLost", "signal", "runnerGone")
+    outside = ("pointerMoved", "otherPointer", "humanInput", "screenLocked", "tapLost", "heartbeatLost", "signal", "runnerGone")
     inside = ("secureInput", "timeout", "driverDied", "driverStopped")
     for cause in outside:
         one(f"a short trial cut off by {cause} is excused, not counted, and visible", "selftest",
@@ -447,7 +453,7 @@ def all_cases(checker):
             k: v for k, v in CONTROL.items() if k != "keyChanges"}, {
                 **extra, "pass": False, "notMeasured": {"keyChanges": "x"}})), "go")
         go(f"{name} does not excuse a variant that ended without a pass", "same-app-focus", focus(
-            extra=[("variants", 1, MISSED, {**extra, "variant": "no-move", "pass": False})]), "untested")
+            extra=[("variants", 1, MISSED, {**extra, "variant": "baseline", "pass": False})]), "untested")
         go(f"mouse seize: {name} without movement stays untested", "mouse-seize", seize(
             dict(SEIZE, observedMovement=0), **extra, **{"pass": False})(planned=1), "untested")
         go(f"mouse seize: the cursor moved, and {name} during the trial", "mouse-seize", seize(
@@ -469,18 +475,19 @@ def all_cases(checker):
     one("a failure known before a lock and written while locked counts", "selftest", late, 0, None, both(
         verdict("selftest", "no-go"), tally("selftest", "control", {"failed:screenLocked": 1})))
     go("a failure without a metric counts", "selftest", control(cut=("control", 1, {"missed": {}}), end="humanInput"), "no-go")
-    expected = focus(cut=("variants", 1, {"variant": "no-move", "missed": MISSED, "when": "late"}), end="humanInput")
+    expected = focus(cut=("variants", 1, {"variant": "baseline", "missed": MISSED, "when": "late"}), end="humanInput")
     go("a recorded failure in a losing variant fails the variants", "same-app-focus", expected, "no-go", variants="no-go")
     for cause in outside:
         go(f"a recorded failure in the passing variant, then {cause}", "same-app-focus", focus(cut=(
-            "variants", 1, {"variant": "first-click", "missed": {"restoredToA": 0}}), end=cause), "no-go", variants="no-go")
+            "variants", 1, {"variant": "firstMouse", "missed": {"restoredToA": 0}}), end=cause), "no-go", variants="no-go")
     one("a variant that ended without a pass after the abort may have failed before it", "same-app-focus", [
         *expected[:-1], {**expected[-1], "atEnd": True}], 0, None, both(
             verdict("same-app-focus", "untested", variants="untested"),
             tally("same-app-focus", "variants", {"unclear:humanInput": 1})))
-    stuck = {"deliveries": 1, "restoredToA": 0, "orderChanged": 0}  # A never got the focus back
+    stuck = {**RECIPE, "restoredToA": 0}  # A never got the focus back
+    del stuck["noKeyMs"]
     unknown, twice = {"noKeyMs": "A never became key again"}, {**RECIPE, "restoredToA": 0, "deliveries": 2}
-    first = {"variant": "first-click", "pass": False}
+    first = {"variant": "firstMouse", "pass": False}
     for name, metrics, extra, more in (
             ("with a metric not measured", stuck, {"notMeasured": unknown}, {"notMeasured": unknown}),
             ("beside one reported late", twice, {"missed": {"restoredToA": 0}, "when": "after"}, {"late": {"restoredToA": 0}})):
@@ -488,7 +495,7 @@ def all_cases(checker):
             go(f"the passing variant failed, {name}, {next(iter(cut))}", "same-app-focus", focus(
                 extra=[("variants", 1, metrics, {**first, **extra, **cut})]), "untested", variants="untested")
         go(f"the passing variant failed, {name}, key of the owner", "same-app-focus", focus(cut=("variants", 1, {
-            "variant": "first-click", "missed": metrics, "when": "late", "line": {"atEnd": True, **more}}), end="humanInput"),
+            "variant": "firstMouse", "missed": metrics, "when": "late", "line": {"atEnd": True, **more}}), end="humanInput"),
            "untested", variants="untested")
     one("mouse seize: a failure before other input", "mouse-seize", seize(cut=(
         "seize", 3, {"missed": {"releasedAfterSigkill": 0}}), end="humanInput")(), 0, None, both(
@@ -676,6 +683,22 @@ def all_cases(checker):
         lambda r: "caused that itself" in r.gate("mouse-seize")["subVerdicts"]["seize"]["reasons"][0]))
     def _(r):
         return r.record("mouse-seize", seize(cut=("seize", 3), end="humanInput")(), seize(SEIZE)(number=2))
+
+    @case("mouse seize: a trial cut off by another mouse is repeated", 0, None, both(
+        verdict("mouse-seize", "go"), tally("mouse-seize", "seize", {"cut:otherPointer": 1})))
+    def _(r):
+        return r.record("mouse-seize", seize(cut=("seize", 3), end="otherPointer")(), seize(SEIZE)(number=2))
+
+    @case("mouse seize: a second touch needs another clean run", 0, None, both(
+        verdict("mouse-seize", "untested"), tally("mouse-seize", "seize", {"cut:otherPointer": 2})))
+    def _(r):
+        return r.record("mouse-seize", *(seize(cut=("seize", 3), end="otherPointer")(number=n) for n in (1, 2)),
+                        seize(SEIZE)(number=3))
+
+    one("mouse seize: another mouse excuses no failure on record", "mouse-seize", seize(cut=(
+        "seize", 3, {"missed": {"systemCursorMovement": 5}}), end="otherPointer")(), 0, None, verdict("mouse-seize", "no-go"))
+    one("mouse seize: another mouse alone proves nothing", "mouse-seize", seize(cut=("seize", 3), end="otherPointer")(),
+        0, None, verdict("mouse-seize", "untested"))
 
     @case("mouse seize: an abort before the trial is harmless", 0, None, verdict("mouse-seize", "go"))
     def _(r):
@@ -1141,6 +1164,10 @@ def all_cases(checker):
        seize({k: v for k, v in SEIZE.items() if k != "releasedAfterSigkill"},
              notMeasured={"releasedAfterSigkill": "helper missing"}, **{"pass": False})(), "no-go")
     go("mouse seize with movement and release", "mouse-seize", seize(SEIZE)(), "go")
+    go("mouse seize: a second seizure was not refused", "mouse-seize", seize(dict(SEIZE, refusedWhileHeld=0))(), "untested")
+    go("mouse seize: the second seizure was not judged", "mouse-seize",
+       seize({k: v for k, v in SEIZE.items() if k != "refusedWhileHeld"},
+             notMeasured={"refusedWhileHeld": "no answer in time"}, **{"pass": False})(), "untested")
 
     go("same-app-focus with too few trials", "same-app-focus", focus(count=500), "no-go")
     go("same-app-focus without a trial that acted", "same-app-focus",
@@ -1149,6 +1176,22 @@ def all_cases(checker):
         "cause: empty, but this go verdict needs one")
     go("same-app-focus go with a cause and both variants", "same-app-focus", focus(), "go")
     go("same-app-focus without variants", "same-app-focus", focus(variants=False), "no-go")
+    go("a recipe that never met a view that accepts the first click", "same-app-focus", focus(count=0, extra=[
+        ("recipe", 1000, RECIPE, {"variant": "refusesFirstMouse"})]), "no-go", recipe="no-go")
+    go("variants that differ in two factors do not support the cause", "same-app-focus", focus(variants=False, extra=[
+        ("variants", 20, RECIPE, {"variant": "firstMouse"}),
+        ("variants", 20, MISSED, {"variant": "globalPoint", "pass": False})]), "no-go")
+    go("a losing variant and its counterpart, whichever comes first", "same-app-focus", focus(variants=False, extra=[
+        ("variants", 20, RECIPE, {"variant": "baseline"}),
+        ("variants", 20, MISSED, {"variant": "noWindow", "pass": False})]), "go")
+    failed_call = "the accessibility call failed"
+    go("a variant that could not be tried does not support the cause", "same-app-focus", focus(variants=False, extra=[
+        ("variants", 20, RECIPE, {"variant": "firstMouse"}),
+        ("variants", 20, {k: v for k, v in RECIPE.items() if k != "deliveries"},
+         {"variant": "baseline", "pass": False, "notMeasured": {"deliveries": failed_call}})]), "untested", variants="untested")
+    go("a button that could not be pressed", "same-app-focus", focus(extra=[
+        ("untargetedCommand", 20, {"pressed": 0, "keyChanges": 0}, {"pass": False, "notMeasured": {
+            "commandsInPressedWindow": failed_call, "commandsInKeyWindow": failed_call}})]), "go", untargetedCommand="untested")
     go("same-app-focus with only passing variants", "same-app-focus", focus(variants=False, extra=[
         ("variants", 20, RECIPE, {"variant": v}) for v in ("one", "two")]), "no-go")
     go("a trial that took too long does not make a passing variant", "same-app-focus", focus(variants=False, extra=[
@@ -1157,7 +1200,7 @@ def all_cases(checker):
     go("a sub-verdict that was only ever lost", "same-app-focus",
        focus(extra=[("scroll", 1, {}, {"without": ["aKey"]})]), "go", scroll="no-go")
     go("a lost state fails a sub-verdict without a pass rate too", "same-app-focus",
-       focus(extra=[("variants", 1, RECIPE, {"variant": "first-click", "without": ["aKey"]})]), "no-go", variants="no-go")
+       focus(extra=[("variants", 1, RECIPE, {"variant": "firstMouse", "without": ["aKey"]})]), "no-go", variants="no-go")
     one("false is not the required 0", "same-app-focus", focus(settings={"recipe": "r", "stallMs": False}), 1, "settings.stallMs")
     one("a stalled run cannot be counted", "same-app-focus", focus(settings={"recipe": "r", "stallMs": 400}), 1, "settings.stallMs")
     one("a passing variant without a delivery", "same-app-focus", focus(passing=MISSED), 1, "deliveries = 0")

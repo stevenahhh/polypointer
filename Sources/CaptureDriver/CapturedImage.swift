@@ -94,14 +94,16 @@ enum WindowBorder {
     /// True when all four outermost lines are nearly transparent: a shadow, or a window that draws
     /// nothing up to its frame, which looks the same. Also true when it cannot be told.
     static func isEmpty(in image: CGImage) -> Bool {
+        strongestAlphas(in: image).allSatisfy { ($0 ?? 0) <= faint }
+    }
+
+    /// Of the top, bottom, left and right line. Nil where it cannot be told.
+    static func strongestAlphas(in image: CGImage) -> [UInt8?] {
         let (width, height) = (image.width, image.height)
         return [
             CGRect(x: 0, y: 0, width: width, height: 1), CGRect(x: 0, y: height - 1, width: width, height: 1),
             CGRect(x: 0, y: 0, width: 1, height: height), CGRect(x: width - 1, y: 0, width: 1, height: height),
-        ].allSatisfy { line in
-            guard let part = image.cropping(to: line), let strongest = strongestAlpha(in: part) else { return true }
-            return strongest <= faint
-        }
+        ].map { line in image.cropping(to: line).flatMap(strongestAlpha) }
     }
 
     private static func strongestAlpha(in image: CGImage) -> UInt8? {

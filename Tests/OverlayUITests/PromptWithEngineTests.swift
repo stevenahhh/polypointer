@@ -10,7 +10,7 @@ private struct PromptGate: ConfirmationGate {
 
 private struct RiskyButton: RiskClassifier {
     func classify(_ intent: Intent, context: OfferContext) async -> RiskAssessment {
-        RiskAssessment(level: .risky, label: "Send", identity: "send-button")
+        RiskAssessment(level: .risky, label: "Send", identity: "send-button", surroundings: .none)
     }
 }
 

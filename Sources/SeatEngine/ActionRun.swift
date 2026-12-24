@@ -24,18 +24,23 @@ extension SeatEngine {
         var prompts = 0
         var skipped: Set<BackendKind> = []
         var refusal: Refusal?
+        /// The only backend the current rating holds for; nil when it holds for every one.
+        var rated: BackendKind?
+        /// Text is the only input that one backend inserts and another one types as keys.
+        var mayRateForOne = intent.kind == .typeText
         while true {
             let before = freshContext(seat: seat, window: window)?.context
             proximity = before?.proximity
             guard let before, before.proximity != .sameWindow else { return finish(.refused(.wouldDivertHumanInput)) }
             let resolved: RiskAssessment
-            switch await classify(intent, context: before, action: action) {
+            switch await classify(intent, context: before, by: rated, action: action) {
             case .value(let assessment): resolved = assessment
             case .deadline: resolved = RiskAssessment(level: .unclassified)
             case .interrupted(let cause): return stopped(cause)
             }
             let assessed = RiskAssessment(
-                level: max(resolved.level, declaredRisk), label: resolved.label, identity: resolved.identity
+                level: max(resolved.level, declaredRisk), label: resolved.label, identity: resolved.identity,
+                surroundings: resolved.surroundings
             )
 
             // Admission: synchronous from here until the permit is minted or a prompt is shown.
@@ -50,8 +55,13 @@ extension SeatEngine {
             }
             if let ruledOut = resolved.refusal { return finish(.refused(ruledOut)) }
             if let basis = approvedRisk ?? approvedTakeover {
-                guard let identity = assessed.identity, identity == basis.identity else {
-                    return finish(.refused(.staleElement))
+                guard let identity = assessed.identity, identity == basis.identity,
+                      assessed.surroundings == basis.surroundings
+                else {
+                    if assessed.surroundings.texts != nil, assessed.surroundings != basis.surroundings {
+                        remember(UnusedApproval(window: window, intent: intent.kind, label: basis.label), for: seat)
+                    }
+                    return finish(.refused(.approvalVoid))
                 }
             }
 
@@ -62,11 +72,19 @@ extension SeatEngine {
             }
 
             // An approval of an unknown target could never be honored, so neither prompt asks for one.
+            // The same holds for a risky action whose surroundings cannot be read.
             let mayPrompt = assessed.identity != nil && prompts < EngineLimits.maxPromptsPerAction
             if assessed.level > .safe, !(approvedRisk.map { $0.covers(assessed) } ?? false) {
+                var ignored: Refusal?
+                if mayRateForOne, assessed.identity != nil,
+                   let choice = chooseBackend(intent, context: context, skipping: skipped, refusal: &ignored) {
+                    (rated, mayRateForOne) = (choice.kind, false)
+                    continue
+                }
                 guard mayPrompt else { return finish(.refused(.staleElement)) }
+                guard assessed.surroundings.texts != nil else { return finish(.refused(.surroundingsUnknown)) }
                 prompts += 1
-                switch await confirm(.risk(assessed.level), label: assessed.label, context: context, intent: intent, action: action) {
+                switch await confirm(.risk(assessed.level), target: assessed, context: context, intent: intent, action: action) {
                 case .approved: approvedRisk = assessed
                 case .denied: return finish(.denied(.risk(assessed.level)))
                 case .interrupted(let cause): return stopped(cause)
@@ -77,10 +95,14 @@ extension SeatEngine {
             guard let choice = chooseBackend(intent, context: context, skipping: skipped, refusal: &refusal) else {
                 return finish(.refused(refusal ?? .noBackend))
             }
+            if let only = rated, only != choice.kind {
+                rated = nil
+                continue
+            }
             if choice.plan == .takeOverPointer, approvedTakeover == nil {
                 guard mayPrompt else { return finish(.refused(.staleElement)) }
                 prompts += 1
-                switch await confirm(.pointerTakeover, label: assessed.label, context: context, intent: intent, action: action) {
+                switch await confirm(.pointerTakeover, target: assessed, context: context, intent: intent, action: action) {
                 case .approved: approvedTakeover = assessed
                 case .denied:
                     skipped.insert(choice.kind)
@@ -182,19 +204,25 @@ extension SeatEngine {
         }
     }
 
-    private func classify(_ intent: Intent, context: OfferContext, action: LiveAction) async -> Raced<RiskAssessment> {
+    private func classify(
+        _ intent: Intent, context: OfferContext, by backend: BackendKind?, action: LiveAction
+    ) async -> Raced<RiskAssessment> {
         await bounded(action, until: clock.now + limits.actionTimeout) { [classifier] in
-            await classifier.classify(intent, context: context)
+            await classifier.classify(intent, context: context, by: backend)
         }
     }
 
     private enum Confirmation { case approved, denied, interrupted(StopCause) }
 
     private func confirm(
-        _ reason: ConfirmationReason, label: String?, context: OfferContext, intent: Intent, action: LiveAction
+        _ reason: ConfirmationReason, target: RiskAssessment, context: OfferContext, intent: Intent, action: LiveAction
     ) async -> Confirmation {
         let request = ConfirmationRequest(
-            seat: context.seat, window: context.window, intent: intent.kind, reason: reason, label: label
+            seat: context.seat, window: context.window, intent: intent.kind, reason: reason, label: target.label,
+            surroundings: target.surroundings,
+            textsChangedAfterApproval: takeUnused(
+                UnusedApproval(window: context.window, intent: intent.kind, label: target.label), for: context.seat
+            )
         )
         let answer = await bounded(action, until: clock.now + limits.confirmationTimeout) { [gate] in
             await gate.decide(request)
@@ -229,7 +257,8 @@ extension SeatEngine {
 
 private extension RiskAssessment {
     /// An approval of `self` also covers `other` when it is the same target, shown with the same
-    /// label, at the same or a lower level.
+    /// label, at the same or a lower level. That includes a fallback to another backend, for example
+    /// from inserted text to key events, because the prompt would have been the same.
     func covers(_ other: RiskAssessment) -> Bool {
         identity != nil && identity == other.identity && label == other.label && level >= other.level
     }

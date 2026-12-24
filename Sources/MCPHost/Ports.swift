@@ -164,8 +164,8 @@ public enum LaunchAnswer: Hashable, Sendable {
     case onHold
 }
 
-/// Asks the human whether a launching app may connect agents. An implementation accepts only
-/// hardware input and closes the prompt when its task is cancelled.
+/// Asks the human whether a launching app may connect agents. An implementation refuses
+/// every input it can tell is not the person's, and closes the prompt when its task is cancelled.
 public protocol LaunchPrompt: Sendable {
     /// Only `approved` and `denied` are remembered. The other answers refuse this connection, and a
     /// later one asks again.

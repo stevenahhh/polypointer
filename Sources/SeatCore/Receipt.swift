@@ -3,6 +3,13 @@ public enum Refusal: Hashable, Sendable {
     case permissionMissing, staleElement, leaseLost
     /// Nothing tells the element apart from others, and observing it again does not change that.
     case indistinctElement
+    /// The human approved, but right before the action the target or the texts around it were not the
+    /// approved ones any more, or could not be read. The approval is used up. Observing again helps: the
+    /// next attempt asks the human about what is there then.
+    case approvalVoid
+    /// The action needs an approval, and the texts that tell the human which item it is about could not
+    /// be read, so nobody was asked. The target was found, and observing it again does not help.
+    case surroundingsUnknown
 }
 
 public enum StopCause: Hashable, Sendable {

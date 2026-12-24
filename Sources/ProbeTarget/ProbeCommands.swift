@@ -1,0 +1,428 @@
+import AppKit
+
+/// Commands for the screen cases of todos 10, 11 and 13. Frames are global points with the origin at the
+/// top left of the main display, like those of the window server; points in a window have their origin
+/// at the top left of its whole frame, title bar included. "ns" is CLOCK_MONOTONIC_RAW, which is
+/// mach_continuous_time in nanoseconds; never log it as it is, because it shows when this Mac was started.
+///
+/// Transitions reply at once and write a "window" line {win, change} when they are over: minimized,
+/// restored, fullScreenFailed; "fullscreen" {win, on}; "app" {change}: hidden, shown.
+/// frame, markers, fill, restore and controls reply {ok, x, y, w, h, scale, windowNumber, visible, screens}.
+///   key         {win}                     make that window key without activating the app
+///   title       {win, title}
+///   arrange     {win, like}               gives `win` the title and the frame of `like`
+///   canvas      {win}                     the frame of the canvas
+///   layout      {}                        number, frame and canvas of every window
+///   prepare     {win, text, selection}    text and selection of the text view, which becomes first responder
+///   yield       {pid}                     gives the front to that app
+///   frame       {win, x, y, w, h}         no animation, may leave the screen; replies the frame really set
+///   cover       {win, by}                 put `by` over all of `win`; replies whether it is covered
+///   swap        {win, with}               the two windows trade frames
+///   screens     {}                        id, frame, scale, pixelWidth, nativePixelWidth, scaled (null: unknown)
+///   markers     {win, on}                 plain content with five markers; replies center, size and color of each
+///   fill        {win, color?}             plain content of one color "RRGGBB"; without color, the controls return
+///   arm         {win, change, afterMs, backAfterMs?, dx?, dy?, dw?, dh?}   close, resize, resizeBack, move,
+///               moveDisplay. Runs by itself and writes "changed" {win, change, back, beforeNs, afterNs}
+///   disarm      {}                        drops what has not run yet
+///   hide        {win, how}                minimize, hideApp
+///   restore     {win}                     undoes hide, without activating. After a close it makes a new window
+///                                         with a new number and the first look
+///   fullscreen  {win, on}                 the other windows are then on another Space
+///   attach      {win, what, w?, h?, color?}   sheet, popover, menu, popup (the menu of the pop-up button).
+///               Writes "attached" {win, what} when it opens; `detach` {} closes it
+///   button      {win, op, title?}         replace (equal title and frame), rename, remove, restore
+///   controls    {win, on}                 adds a table, a pop-up button and a secure field
+///   text        {win}                     texts and selections; refused once a key without the tag arrived,
+///               because it could be the owner's. Never log what it returns
+///   setText     {win, control, text?, location?, length?, edit?}   textView, field or secure; edit gives it the focus
+extension ProbeApp {
+    func perform(_ name: String, _ command: [String: Any]) -> [String: Any] {
+        layOut()
+        switch name {
+        case "screens": return ["screens": NSScreen.screens.map(Self.describe)]
+        case "disarm":
+            armed.forEach { $0.cancel() }
+            armed = []
+            return ["ok": true]
+        case "detach":
+            attachment.detach()
+            return ["ok": true]
+        case "layout":
+            return ["ok": true, "windows": Dictionary(uniqueKeysWithValues: windows.map { target in
+                (target.name, [
+                    "number": target.window.windowNumber, "frame": Self.json(Self.flip(target.window.frame)),
+                    "canvas": target.canvasFrame.map { Self.json(Self.flip($0)) } ?? NSNull(),
+                ] as [String: Any])
+            })]
+        case "yield":
+            guard let pid = command["pid"] as? Int, let app = NSRunningApplication(processIdentifier: pid_t(pid)) else {
+                return ["error": "unknown pid"]
+            }
+            return ["ok": app.activate(from: .current, options: [])]
+        case "restore":
+            if let name = command["win"] as? String, closed.contains(name) { reopen(name) }
+        default: break
+        }
+        guard let target = window(command["win"]) else {
+            return ["error": command["win"] == nil ? "unknown command, or win is missing" : "unknown window"]
+        }
+        let window = target.window
+        switch name {
+        case "key":
+            window.makeKeyAndOrderFront(nil)
+            return ["ok": true]
+        case "title":
+            guard let title = command["title"] as? String else { return ["error": "title missing"] }
+            window.title = title
+            return ["ok": true]
+        case "arrange":
+            guard let like = self.window(command["like"]) else { return ["error": "unknown window"] }
+            window.title = like.window.title
+            window.mayLeaveScreen = true
+            window.setFrame(like.window.frame, display: true)
+            layOut()
+            return ["ok": window.frame == like.window.frame]
+        case "canvas":
+            guard let canvas = target.canvasFrame else { return ["error": "the canvas is not shown"] }
+            return (Self.json(Self.flip(canvas)) as [String: Any]).merging(["ok": true]) { $1 }
+        case "prepare":
+            guard let selection = command["selection"] as? [Int], selection.count == 2 else {
+                return ["error": "selection is location and length"]
+            }
+            return target.setText(
+                command["text"] as? String, control: "textView", location: selection[0], length: selection[1], edit: true)
+        case "frame":
+            guard let x = Self.number(command["x"]), let y = Self.number(command["y"]),
+                  let w = Self.number(command["w"]), let h = Self.number(command["h"]), w > 0, h > 0
+            else { return ["error": "x, y, w and h are needed"] }
+            window.mayLeaveScreen = true
+            window.setFrame(Self.flip(NSRect(x: x, y: y, width: w, height: h)), display: true)
+            return place(of: window)
+        case "cover":
+            guard let cover = self.window(command["by"]), cover !== target else { return ["error": "unknown cover"] }
+            cover.window.mayLeaveScreen = true
+            cover.window.setFrame(window.frame.insetBy(dx: -40, dy: -40), display: true)
+            layOut()
+            cover.window.order(.above, relativeTo: window.windowNumber)
+            let order = NSApp.orderedWindows
+            let isAbove = order.firstIndex(of: cover.window).flatMap { above in
+                order.firstIndex(of: window).map { above < $0 }
+            } ?? false
+            return [
+                "covered": isAbove && cover.window.isVisible && cover.window.frame.contains(window.frame),
+                "coverFrame": Self.json(Self.flip(cover.window.frame)),
+            ]
+        case "swap":
+            guard let other = self.window(command["with"]) else { return ["error": "unknown window"] }
+            let frames = (window.frame, other.window.frame)
+            window.setFrame(frames.1, display: true)
+            other.window.setFrame(frames.0, display: true)
+            layOut()
+            return ["ok": window.frame == frames.1 && other.window.frame == frames.0]
+        case "markers":
+            target.showPlate(markers: command["on"] as? Bool ?? true, color: target.plate?.color)
+            return place(of: window).merging(["markers": target.markers()]) { $1 }
+        case "fill":
+            let color = command["color"] as? String
+            if let color, Plate.parse(color) == nil { return ["error": "color is RRGGBB"] }
+            target.showPlate(markers: target.plate?.hasMarkers ?? false, color: color)
+            return place(of: window)
+        case "arm": return arm(target, command)
+        case "hide":
+            switch command["how"] as? String {
+            case "minimize": window.miniaturize(nil)
+            case "hideApp": NSApp.hide(nil)
+            default: return ["error": "how is minimize or hideApp"]
+            }
+            return ["ok": true]
+        case "restore":
+            if NSApp.isHidden { NSApp.unhideWithoutActivation() }
+            if window.isMiniaturized { window.deminiaturize(nil) } else { window.orderFront(nil) }
+            return place(of: window)
+        case "fullscreen":
+            guard let on = command["on"] as? Bool else { return ["error": "on missing"] }
+            if window.styleMask.contains(.fullScreen) == on {
+                recorder.emit("fullscreen", ["win": target.name, "on": on])
+            } else {
+                window.toggleFullScreen(nil)
+            }
+            return ["ok": true]
+        case "attach":
+            let size = NSSize(width: Self.number(command["w"]) ?? 200, height: Self.number(command["h"]) ?? 120)
+            let isAttached = attachment.attach(
+                command["what"] as? String ?? "", to: target, size: size, color: command["color"] as? String ?? "00FFFF")
+            return isAttached ? ["ok": true] : ["error": "one is open already, or what is not sheet, popover, menu or popup"]
+        case "button":
+            return target.changeButton(command["op"] as? String ?? "", title: command["title"] as? String)
+                ? ["ok": true] : ["error": "op is replace, rename, remove or restore"]
+        case "controls":
+            target.showControls(command["on"] as? Bool ?? true)
+            return place(of: window)
+        case "text":
+            guard recorder.untaggedKeyEvents == 0 else { return ["error": "a key without the tag arrived"] }
+            return target.texts()
+        case "setText":
+            return target.setText(
+                command["text"] as? String, control: command["control"] as? String ?? "",
+                location: command["location"] as? Int, length: command["length"] as? Int ?? 0,
+                edit: command["edit"] as? Bool ?? false)
+        default: return ["error": "unknown command"]
+        }
+    }
+
+    private func window(_ name: Any?) -> ProbeWindow? { windows.first { $0.name == name as? String } }
+
+    private func arm(_ target: ProbeWindow, _ command: [String: Any]) -> [String: Any] {
+        guard let change = command["change"] as? String, let after = Self.number(command["afterMs"]), after >= 0 else {
+            return ["error": "change and afterMs are needed"]
+        }
+        let window = target.window
+        let original = window.frame
+        var changed = original
+        switch change {
+        case "close": break
+        case "resize", "resizeBack":
+            // The top left corner stays, so that only the size changes.
+            changed.size.width += Self.number(command["dw"]) ?? 160
+            changed.size.height += Self.number(command["dh"]) ?? 120
+            changed.origin.y = original.maxY - changed.height
+        case "move":
+            changed.origin.x += Self.number(command["dx"]) ?? 80
+            changed.origin.y -= Self.number(command["dy"]) ?? 0
+        case "moveDisplay":
+            guard let from = window.screen, let to = NSScreen.screens.first(where: { $0 != from }) else {
+                return ["error": "no second display"]
+            }
+            changed.origin.x += to.visibleFrame.minX - from.visibleFrame.minX
+            changed.origin.y += to.visibleFrame.maxY - from.visibleFrame.maxY
+        default: return ["error": "unknown change"]
+        }
+        window.mayLeaveScreen = true
+        schedule(after) { [weak self] in
+            self?.run(change, on: target, back: false) {
+                if change == "close" { self?.close(target) } else { window.setFrame(changed, display: true) }
+            }
+        }
+        if change != "close", let back = Self.number(command["backAfterMs"]) ?? (change == "resizeBack" ? 30 : nil) {
+            schedule(after + back) { [weak self] in
+                self?.run(change, on: target, back: true) { window.setFrame(original, display: true) }
+            }
+        }
+        return ["ok": true]
+    }
+
+    /// The window server may show the change a little after `afterNs`; the flush keeps that short.
+    private func run(_ change: String, on target: ProbeWindow, back: Bool, _ action: () -> Void) {
+        let before = Self.now
+        action()
+        CATransaction.flush()
+        recorder.emit("changed", [
+            "win": target.name, "change": change, "back": back, "beforeNs": before, "afterNs": Self.now,
+        ])
+    }
+
+    private func schedule(_ milliseconds: Double, _ action: @escaping @MainActor () -> Void) {
+        let timer = DispatchSource.makeTimerSource(flags: .strict, queue: .main)
+        let id = ObjectIdentifier(timer)
+        timer.schedule(deadline: .now() + milliseconds / 1000, leeway: .nanoseconds(0))
+        timer.setEventHandler { [weak self] in
+            MainActor.assumeIsolated {
+                action()
+                self?.armed.removeAll { ObjectIdentifier($0) == id }
+            }
+        }
+        armed.append(timer)
+        timer.activate()
+    }
+
+    private static var now: Int { Int(clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW)) }
+
+    /// The frame as x, y, w and h, and what else a caller needs to find the window.
+    private func place(of window: NSWindow) -> [String: Any] {
+        layOut()
+        let place: [String: Any] = [
+            "ok": true, "scale": Double(window.backingScaleFactor),
+            "windowNumber": window.windowNumber, "visible": window.isVisible,
+            "screens": NSScreen.screens.filter { $0.frame.intersects(window.frame) }.map(Self.identifier),
+        ]
+        return place.merging(Self.json(Self.flip(window.frame))) { $1 }
+    }
+
+    /// Content that needs more room makes its window grow, but only in the next layout. So every frame
+    /// is read after this.
+    func layOut() { windows.forEach { $0.window.layoutIfNeeded() } }
+
+    static func json(_ rect: NSRect) -> [String: Double] {
+        ["x": Double(rect.minX), "y": Double(rect.minY), "w": Double(rect.width), "h": Double(rect.height)]
+    }
+
+    /// Between AppKit's bottom left origin and the window server's top left one, both ways.
+    static func flip(_ rect: NSRect) -> NSRect {
+        let height = NSScreen.screens.first?.frame.height ?? 0
+        return NSRect(x: rect.minX, y: height - rect.maxY, width: rect.width, height: rect.height)
+    }
+
+    private static func number(_ value: Any?) -> Double? { (value as? NSNumber)?.doubleValue }
+
+    private static func identifier(_ screen: NSScreen) -> Int {
+        (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.intValue ?? 0
+    }
+
+    private static func describe(_ screen: NSScreen) -> [String: Any] {
+        let id = CGDirectDisplayID(identifier(screen))
+        let options = [kCGDisplayShowDuplicateLowResolutionModes: true] as CFDictionary
+        let modes = CGDisplayCopyAllDisplayModes(id, options) as? [CGDisplayMode] ?? []
+        let native = modes.first { $0.ioFlags & UInt32(kDisplayModeNativeFlag) != 0 }?.pixelWidth
+        let current = CGDisplayCopyDisplayMode(id)?.pixelWidth
+        let scaled = native.flatMap { native in current.map { $0 != native } }
+        return [
+            "id": Int(id), "frame": json(flip(screen.frame)), "scale": Double(screen.backingScaleFactor),
+            "pixelWidth": current ?? NSNull(), "nativePixelWidth": native ?? NSNull(), "scaled": scaled ?? NSNull(),
+        ] as [String: Any]
+    }
+}
+
+/// Plain content of one color, with five markers when asked. It has no constraints, so its window
+/// takes every size.
+final class Plate: NSView {
+    static let markerColors = ["FF0000", "00FF00", "0000FF", "FFFF00", "FF00FF"]
+    private static let markerSide: CGFloat = 24
+
+    var color: String? { didSet { needsDisplay = true } }
+    var hasMarkers = false { didSet { needsDisplay = true } }
+
+    override var isFlipped: Bool { true }
+    override var isOpaque: Bool { true }
+
+    /// Top left, top right, bottom left, bottom right, middle; far enough in to clear rounded corners.
+    var markerRects: [NSRect] {
+        let side = Self.markerSide
+        let (right, bottom) = (bounds.width - 2 * side, bounds.height - 2 * side)
+        let middle = NSPoint(x: ((bounds.width - side) / 2).rounded(), y: ((bounds.height - side) / 2).rounded())
+        return [
+            NSPoint(x: side, y: side), NSPoint(x: right, y: side), NSPoint(x: side, y: bottom),
+            NSPoint(x: right, y: bottom), middle,
+        ].map { NSRect(origin: $0, size: NSSize(width: side, height: side)) }
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        (color.flatMap(Self.parse) ?? NSColor(srgbRed: 0.75, green: 0.75, blue: 0.75, alpha: 1)).setFill()
+        bounds.fill()
+        guard hasMarkers else { return }
+        for (rect, color) in zip(markerRects, Self.markerColors) {
+            Self.parse(color)?.setFill()
+            rect.fill()
+        }
+    }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        needsDisplay = true
+    }
+
+    static func parse(_ hex: String) -> NSColor? {
+        guard hex.count == 6, let value = UInt32(hex, radix: 16) else { return nil }
+        func part(_ shift: UInt32) -> CGFloat { CGFloat((value >> shift) & 0xFF) / 255 }
+        return NSColor(srgbRed: part(16), green: part(8), blue: part(0), alpha: 1)
+    }
+}
+
+/// The one sheet, popover or menu that is open at a time.
+@MainActor
+final class Attachment: NSObject, NSPopoverDelegate, NSMenuDelegate {
+    private let recorder: Recorder
+    private var close: (() -> Void)?
+    private var target = "none"
+    private var what = ""
+
+    init(recorder: Recorder) { self.recorder = recorder }
+
+    func attach(_ what: String, to target: ProbeWindow, size: NSSize, color: String) -> Bool {
+        guard close == nil, let content = target.window.contentView else { return false }
+        self.target = target.name
+        self.what = what
+        let plate = Plate(frame: NSRect(origin: .zero, size: size))
+        plate.color = color
+        switch what {
+        case "sheet":
+            let sheet = NSWindow(contentRect: plate.frame, styleMask: [.titled], backing: .buffered, defer: false)
+            sheet.isReleasedWhenClosed = false
+            sheet.animationBehavior = .none
+            sheet.contentView = plate
+            let parent = target.window
+            close = { parent.endSheet(sheet) }
+            NotificationCenter.default.addObserver(
+                self, selector: #selector(sheetChanged), name: NSWindow.didChangeOcclusionStateNotification, object: sheet)
+            parent.beginSheet(sheet) { _ in sheet.orderOut(nil) }
+            reportShown(sheet)
+        case "popover":
+            let popover = NSPopover()
+            let controller = NSViewController()
+            controller.view = plate
+            popover.contentViewController = controller
+            popover.contentSize = size
+            popover.animates = false
+            popover.behavior = .applicationDefined
+            popover.delegate = self
+            close = { popover.close() }
+            popover.show(relativeTo: content.bounds, of: content, preferredEdge: .maxX)
+        case "menu":
+            let menu = NSMenu()
+            menu.delegate = self
+            let colored = NSMenuItem()
+            colored.view = plate
+            menu.addItem(colored)
+            let item = NSMenuItem(title: "Choose", action: #selector(chosen), keyEquivalent: "")
+            item.target = self
+            menu.addItem(item)
+            close = { menu.cancelTracking() }
+            let middle = NSPoint(x: content.bounds.midX, y: content.bounds.midY)
+            track { _ = menu.popUp(positioning: nil, at: middle, in: content) }
+        case "popup":
+            guard let button = target.popUp, let menu = button.menu else { return false }
+            menu.delegate = self
+            close = { menu.cancelTracking() }
+            track { button.performClick(nil) }
+        default: return false
+        }
+        return true
+    }
+
+    func detach() {
+        close?()
+        close = nil
+    }
+
+    /// A menu holds its caller until it closes. It is opened from the run loop and not from a block of
+    /// the main queue, so that the queue, and with it the command channel, goes on meanwhile.
+    private func track(_ open: @escaping @MainActor () -> Void) {
+        pendingMenu = open
+        perform(#selector(openMenu), with: nil, afterDelay: 0)
+    }
+
+    private var pendingMenu: (@MainActor () -> Void)?
+
+    @objc private func openMenu() {
+        pendingMenu?()
+        pendingMenu = nil
+        close = nil
+    }
+
+    @objc private func sheetChanged(_ notification: Notification) {
+        if let sheet = notification.object as? NSWindow { reportShown(sheet) }
+    }
+
+    /// Once, as soon as the sheet can be seen.
+    private func reportShown(_ sheet: NSWindow) {
+        guard sheet.isVisible, sheet.occlusionState.contains(.visible) else { return }
+        NotificationCenter.default.removeObserver(self, name: NSWindow.didChangeOcclusionStateNotification, object: sheet)
+        opened()
+    }
+
+    private func opened() { recorder.emit("attached", ["win": target, "what": what]) }
+
+    @objc private func chosen() { recorder.emit("action", ["win": target, "control": "menu"]) }
+
+    func popoverDidShow(_ notification: Notification) { opened() }
+    func menuWillOpen(_ menu: NSMenu) { opened() }
+}

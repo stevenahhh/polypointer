@@ -140,7 +140,7 @@ struct FixedRisk: RiskClassifier {
     let level: RiskLevel
 
     func classify(_ intent: Intent, context: OfferContext) async -> RiskAssessment {
-        RiskAssessment(level: level, identity: "fixed-target")
+        RiskAssessment(level: level, identity: "fixed-target", surroundings: .none)
     }
 }
 
@@ -158,7 +158,7 @@ final class ScriptedClassifier: RiskClassifier {
 
     /// Each label is its own target identity.
     convenience init(level: RiskLevel, labels: [String], onCall: @escaping @Sendable () -> Void = {}) {
-        self.init(labels.map { RiskAssessment(level: level, label: $0, identity: $0) }, onCall: onCall)
+        self.init(labels.map { RiskAssessment(level: level, label: $0, identity: $0, surroundings: .none) }, onCall: onCall)
     }
 
     func classify(_ intent: Intent, context: OfferContext) async -> RiskAssessment {
@@ -170,17 +170,21 @@ final class ScriptedClassifier: RiskClassifier {
     var calls: Int { count.withLock { $0 } }
 }
 
-/// Approves every request, records what was asked, and runs `onDecide` first.
+/// Gives every request the same answer, records what was asked, and runs `onDecide` first.
 final class RecordingGate: ConfirmationGate {
     private let asked = Mutex<[ConfirmationReason]>([])
+    private let answer: ConfirmationAnswer
     private let onDecide: @Sendable () -> Void
 
-    init(onDecide: @escaping @Sendable () -> Void = {}) { self.onDecide = onDecide }
+    init(_ answer: ConfirmationAnswer = .approved, onDecide: @escaping @Sendable () -> Void = {}) {
+        self.answer = answer
+        self.onDecide = onDecide
+    }
 
     func decide(_ request: ConfirmationRequest) async -> ConfirmationAnswer {
         onDecide()
         asked.withLock { $0.append(request.reason) }
-        return .approved
+        return answer
     }
 
     var reasons: [ConfirmationReason] { asked.withLock { $0 } }

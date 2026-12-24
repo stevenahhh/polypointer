@@ -17,13 +17,23 @@ public struct ConfirmationRequest: Hashable, Sendable {
     public let reason: ConfirmationReason
     /// The target as the risk classifier resolved it (for example a button label), shown to the human.
     public let label: String?
+    /// The texts around the target, shown to the human with it.
+    public let surroundings: Surroundings
+    /// The human approved this action of the agent before, but the approval was not used, because the
+    /// texts around the target had changed. The prompt can say why it appears again.
+    public let textsChangedAfterApproval: Bool
 
-    public init(seat: SeatID, window: WindowRef, intent: IntentKind, reason: ConfirmationReason, label: String?) {
+    public init(
+        seat: SeatID, window: WindowRef, intent: IntentKind, reason: ConfirmationReason, label: String?,
+        surroundings: Surroundings = .unknown, textsChangedAfterApproval: Bool = false
+    ) {
         self.seat = seat
         self.window = window
         self.intent = intent
         self.reason = reason
         self.label = label
+        self.surroundings = surroundings
+        self.textsChangedAfterApproval = textsChangedAfterApproval
     }
 }
 
@@ -36,7 +46,7 @@ public protocol ConfirmationGate: Sendable {
     func decide(_ request: ConfirmationRequest) async -> ConfirmationAnswer
 }
 
-/// The human-facing prompt; an implementation accepts only hardware input.
+/// The human-facing prompt; an implementation refuses every input it can tell is not the human's.
 public protocol ConfirmationPrompt: Sendable {
     func ask(_ request: ConfirmationRequest) async -> ConfirmationAnswer
 }

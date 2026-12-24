@@ -1,0 +1,87 @@
+import CoreGraphics
+import Foundation
+
+/// The rules of the launch trials, checked with real trials of a chrome-headless-shell and a simulated app in front.
+extension BrowserGate {
+    @MainActor
+    static func checkRules(_ shell: String, _ pages: BrowserPages) async throws -> Bool {
+        guard let options = Options(["--launches", "3", "--launch-method", "reuse", "--self-check", shell]),
+              let broken = Options(["--launches", "1", "--self-check", "/nonexistent"]),
+              let log = GateLog(gate: "browser-background", settings: options.settings, planned: 7)
+        else { return false }
+        var failed: [String] = []
+        func expect(_ rule: String, _ holds: Bool) { if !holds { failed.append(rule) } }
+
+        let quiet = SimulatedFront()
+        var stage = Stage(session: quiet, log: log, windows: { [] })
+        var series = try await launches(3, keeps: true, options, pages, stage)
+        expect("a quiet reuse passes", series.passed && series.trials.count == 3)
+        expect("reuse has one browser", Set(series.trials.map { $0.kept?.pid ?? 0 }).count == 1)
+        if let kept = series.trials.last?.kept { try await stage.quit(kept) }
+        expect("a quiet end is accepted", (try? await stage.expectQuiet()) != nil)
+        quiet.loseFront()
+        expect("a front change after the last trial ends the run", (try? await stage.expectQuiet()) == nil)
+
+        let robbed = SimulatedFront()
+        var looks = 0
+        stage = Stage(session: robbed, log: log, windows: {
+            looks += 1
+            if looks == 1 { robbed.loseFront() }
+            return []
+        })
+        series = try await launches(3, keeps: true, options, pages, stage)
+        if let kept = series.trials.last?.kept { try await stage.quit(kept) }
+        expect("the first start of reuse is a trial", series.trials.first?.metrics["frontmostChanges"] == 1 && !series.passed)
+        expect("the trials after it are clean", series.trials.dropFirst().map(\.passed) == [true, true])
+        let apart = [Stage.Window(number: 1, pid: 5, frame: CGRect(x: 0, y: 0, width: 9, height: 9)),
+                     Stage.Window(number: 2, pid: quiet.pid, frame: CGRect(x: 50, y: 50, width: 9, height: 9))]
+        expect("a window ahead counts without an overlap",
+               Stage(session: quiet, log: log, windows: { apart }).windowsOverTarget(of: 5) == 1)
+        expect("a window behind does not count",
+               Stage(session: quiet, log: log, windows: { apart.reversed() }).windowsOverTarget(of: 5) == 0)
+        stage = Stage(session: SimulatedFront(), log: log, windows: { [] })
+        let unstarted = try await launches(1, keeps: false, broken, pages, stage).trials.first
+        expect("nothing is invented about a browser that did not start",
+               unstarted?.passed == false && unstarted.map { Set($0.notMeasured.keys) } == ["closed", "loadSeconds", "windowsOverFront"])
+        log.finish()
+        Run.write(["type": "selfCheck", "case": "rules", "failed": failed], to: STDOUT_FILENO)
+        return failed.isEmpty
+    }
+}
+
+/// An app that is in front until `loseFront`, and again after a "focus" command.
+@MainActor
+private final class SimulatedFront: FrontApp {
+    let pid = getpid()
+    private var recorded: [ProbeEvent] = []
+    private var isInFront = true
+
+    var mark: Int { recorded.count }
+    func events(since mark: Int) -> ArraySlice<ProbeEvent> { recorded[min(mark, recorded.count)...] }
+
+    /// Nothing happens here by itself, so there is nothing to wait for.
+    func waitFor(from: Int, timeout: Double, _ predicate: @escaping (ProbeEvent) -> Bool) async -> ProbeEvent? {
+        events(since: from).first(where: predicate)
+    }
+
+    func request(_ command: [String: Any], timeout: Double) async -> ProbeEvent? {
+        if command["cmd"] as? String == "focus" {
+            isInFront = true
+            record("active", ["isActive": true])
+        }
+        return ProbeEvent(index: 0, fields: [
+            "active": isInFront, "frontmostPid": isInFront ? Int(pid) : 1, "key": isInFront ? "A" : "none",
+        ])
+    }
+
+    func loseFront() {
+        isInFront = false
+        record("otherActivation", [:])
+        record("active", ["isActive": false])
+        record("key", ["isKey": false])
+    }
+
+    private func record(_ kind: String, _ fields: [String: Any]) {
+        recorded.append(ProbeEvent(index: recorded.count, fields: fields.merging(["ev": kind]) { $1 }))
+    }
+}

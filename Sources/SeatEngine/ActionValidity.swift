@@ -1,48 +1,6 @@
 import SeatCore
 import Synchronization
 
-/// One-shot rendezvous: the first `settle` wins, whether it comes before or after `wait`.
-final class Arbiter<T: Sendable>: Sendable {
-    private enum State {
-        case idle
-        case waiting(CheckedContinuation<T, Never>)
-        case settled(T)
-        case done
-    }
-
-    private let state = Mutex<State>(.idle)
-
-    func settle(_ value: T) {
-        let waiter: CheckedContinuation<T, Never>? = state.withLock { state in
-            switch state {
-            case .idle:
-                state = .settled(value)
-                return nil
-            case .waiting(let continuation):
-                state = .done
-                return continuation
-            case .settled, .done:
-                return nil
-            }
-        }
-        waiter?.resume(returning: value)
-    }
-
-    func wait() async -> T {
-        await withCheckedContinuation { continuation in
-            let ready: T? = state.withLock { state in
-                if case .settled(let value) = state {
-                    state = .done
-                    return value
-                }
-                state = .waiting(continuation)
-                return nil
-            }
-            if let ready { continuation.resume(returning: ready) }
-        }
-    }
-}
-
 /// The engine's stop counter. "Stop all" advances it, which invalidates every live permit.
 final class StopEpoch: Sendable {
     private let value = Atomic<UInt64>(0)
@@ -142,54 +100,4 @@ final class ActionValidity: PermitValidity {
     var refusal: ActionError? { state.withLock { $0.refusal } }
 
     var eventsPosted: Int { state.withLock { $0.events } }
-}
-
-final class CursorHub: Sendable {
-    private struct State {
-        var next: UInt64 = 0
-        var subscribers: [UInt64: AsyncStream<CursorUpdate>.Continuation] = [:]
-        var position: UInt64 = 0
-    }
-
-    private let state = Mutex(State())
-
-    /// The position of the last event.
-    var position: UInt64 { state.withLock { $0.position } }
-
-    func subscribe() -> AsyncStream<CursorUpdate> {
-        let (stream, continuation) = AsyncStream.makeStream(
-            of: CursorUpdate.self, bufferingPolicy: .bufferingNewest(256)
-        )
-        let id = state.withLock { state in
-            state.next += 1
-            state.subscribers[state.next] = continuation
-            return state.next
-        }
-        continuation.onTermination = { [weak self] _ in
-            self?.state.withLock { _ = $0.subscribers.removeValue(forKey: id) }
-        }
-        return stream
-    }
-
-    /// Called only on the engine's executor, so updates reach every subscriber in order.
-    func emit(_ event: CursorEvent) {
-        let (update, subscribers) = state.withLock { state in
-            state.position += 1
-            return (CursorUpdate(position: state.position, event: event), Array(state.subscribers.values))
-        }
-        for subscriber in subscribers { subscriber.yield(update) }
-    }
-}
-
-/// The production clock: monotonic time since the clock was created.
-public struct SystemEngineClock: EngineClock {
-    private let origin = ContinuousClock.now
-
-    public init() {}
-
-    public var now: Moment { Moment(sinceOrigin: ContinuousClock.now - origin) }
-
-    public func sleep(until deadline: Moment) async throws {
-        try await Task.sleep(until: origin + deadline.sinceOrigin, clock: .continuous)
-    }
 }

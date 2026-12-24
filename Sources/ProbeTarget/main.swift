@@ -3,6 +3,8 @@
 //   --control PATH  Unix-domain socket the driver listens on (without it, lines go to stdout)
 //   --tag N         harness tag; only key events whose source user data equals N are
 //                   logged with their identity. Every other key event is only counted.
+//   --self-check    compares every frame that a command answers with the frame after the next
+//                   layout, on windows that are never shown, and exits with 0 or 1
 import AppKit
 
 struct LaunchOptions {
@@ -37,6 +39,10 @@ if let path = options.controlPath {
 
 let probe = ProbeApp(recorder: Recorder(channel: channel, tag: options.tag))
 let application = NSApplication.shared
+if CommandLine.arguments.contains("--self-check") {
+    application.setActivationPolicy(.prohibited)
+    exit(probe.checkFrames() ? 0 : 1)
+}
 application.setActivationPolicy(.regular)
 application.delegate = probe
 application.run()

@@ -73,3 +73,52 @@ enum WindowMatching {
         return left == right
     }
 }
+
+/// What the app shows, paired with what the window server lists.
+extension WindowCatalog {
+    func find(_ window: WindowRef) throws -> (match: WindowMatch<AXWindow>, shown: [AXWindow]) {
+        let before = try accessibility.windows(pid: window.pid)
+        let listed = try windows()
+        let found = WindowMatching.accessibilityWindow(for: window, among: before, in: listed)
+        if case .one(let shown) = found, !Self.isOnScreen(window, in: listed),
+           !accessibility.isPutAway(shown, pid: window.pid) {
+            return (.changed, before)
+        }
+        let after = try accessibility.windows(pid: window.pid)
+        guard found == WindowMatching.accessibilityWindow(for: window, among: after, in: listed) else {
+            return (.changed, after)
+        }
+        if case .one = found { return (found, after) }
+        return (before == after ? found : .changed, after)
+    }
+
+    private static func isOnScreen(_ window: WindowRef, in listed: [WindowInfo]) -> Bool {
+        listed.contains { $0.window == window && $0.isOnScreen }
+    }
+
+    /// Where the human is while `pid` is in front, by the same rule as `match` and blocking like it.
+    /// Nil when the answers do not settle it. `shown` is what the app answered last.
+    func focus(of pid: Int32) throws -> (focus: HumanFocus?, shown: [AXWindow]) {
+        let before = try read(pid)
+        let listed = try windows()
+        let after = try read(pid)
+        let focus = Self.focus(before, pid: pid, in: listed)
+        let isStable = before.focused == after.focused && focus == Self.focus(after, pid: pid, in: listed)
+        return (isStable ? focus : nil, after.all)
+    }
+
+    private func read(_ pid: Int32) throws -> AXWindows {
+        AXWindows(focused: try accessibility.focusedWindow(pid: pid), all: try accessibility.windows(pid: pid))
+    }
+
+    private static func focus(_ shown: AXWindows, pid: Int32, in listed: [WindowInfo]) -> HumanFocus? {
+        guard let focused = shown.focused else {
+            // Some apps name no window although one is key, so an app with a window on screen is unknown.
+            let hasWindow = listed.contains { $0.window.pid == pid && $0.isOnScreen }
+            return hasWindow ? nil : .noKeyWindow(frontApp: pid)
+        }
+        let match = WindowMatching.window(for: focused, among: shown.all, pid: pid, in: listed)
+        guard case .one(let window) = match, isOnScreen(window, in: listed) else { return nil }
+        return .window(window)
+    }
+}

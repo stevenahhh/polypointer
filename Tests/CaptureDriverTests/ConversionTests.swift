@@ -69,9 +69,16 @@ struct ConversionTests {
         #expect(try await rig.error() == .geometryUncertain)
     }
 
-    /// As after a resize that is taken back before the next lookup, or when the system does not say.
-    @Test(arguments: [CGSize(width: 1600, height: 1200), CGSize(width: 800, height: 601), nil])
-    func aPictureOfAnotherWindowSizeIsRefused(captured: CGSize?) async throws {
+    /// macOS 27.3 attaches no rectangle to a single picture.
+    @Test func aPictureWithoutARectangleIsReturned() async throws {
+        let rig = Rig()
+        rig.desk.set { $0.capturedSize = nil }
+        _ = try await rig.result().get()
+    }
+
+    /// As after a resize that is taken back before the next lookup, if the system says so.
+    @Test(arguments: [CGSize(width: 1600, height: 1200), CGSize(width: 800, height: 601)])
+    func aPictureOfAnotherWindowSizeIsRefused(captured: CGSize) async throws {
         let rig = Rig()
         rig.desk.set { $0.capturedSize = captured }
         #expect(try await rig.error() == .geometryUncertain)
@@ -91,12 +98,13 @@ struct ConversionTests {
         #expect(try await rig.error() == .unavailable)
     }
 
+    /// Content that was not stretched over the whole picture leaves a gap at one side.
     @Test(arguments: 0..<4)
-    func aWindowThatReachesOneBorderIsNotTakenForAShadow(side: Int) async throws {
+    func aPictureWithAGapAtOneSideIsRefused(side: Int) async throws {
         let rig = Rig()
-        let margins = (0..<4).map { $0 == side ? 0.0 : 40.0 }
+        let margins = (0..<4).map { $0 == side ? 40.0 : 0.0 }
         rig.desk.set { $0.margins = (margins[0], margins[1], margins[2], margins[3]) }
-        _ = try await rig.result().get()
+        #expect(try await rig.error() == .borderEmpty)
     }
 
     @Test func aTranslucentWindowIsNotTakenForAShadow() async throws {

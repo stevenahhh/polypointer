@@ -212,18 +212,22 @@ final class CaptureCases {
         for isActive in [false, true] {
             let look = isActive ? "active" : "inactive", key = isActive ? "B" : "A"
             try await focus(key)
-            for isControl in [true, false] {
-                try await repeated(limit ?? 5, variant: isControl ? "control \(look)" : look, key: key) { trial in
-                    guard isControl else { return await self.expectImage(scene, trial) }
-                    let seen = await self.probe.measureWithShadow(scene.window) { true }
-                    var outcome = Outcome(metrics: ["refused": seen.refusal == nil ? 0 : 1], detail: self.numbers(seen))
-                    if seen.refusal == nil {
-                        trial.fail(["refused": 0])
-                        outcome.pass = false
-                    }
-                    self.count(seen.error)
-                    return outcome
-                }
+            // The normal pictures come first, because the control is worth something only after them.
+            var normal = (pictures: 0, trials: 0)
+            try await repeated(limit ?? 5, variant: look, key: key) { trial in
+                let outcome = await self.expectImage(scene, trial)
+                normal.trials += 1
+                if outcome.metrics["image"] == 1 { normal.pictures += 1 }
+                return outcome
+            }
+            try await repeated(limit ?? 5, variant: "control \(look)", key: key) { trial in
+                let seen = await self.probe.measureWithShadow(scene.window) { true }
+                let isRefused = CaptureRules.isRefusedAsShadow(seen.refusal, normal: normal)
+                self.count(seen.error)
+                if !isRefused { trial.fail(["refusedAsShadow": 0]) }
+                return Outcome(
+                    pass: isRefused, metrics: ["refusedAsShadow": isRefused ? 1 : 0, "normalPictures": Double(normal.pictures)],
+                    detail: self.numbers(seen))
             }
         }
     }
@@ -232,6 +236,7 @@ final class CaptureCases {
         for _ in 0..<(limit ?? 5) {
             let scene = try await place(base)
             try await focus("A")
+            try await requirePicture(scene)
             try await repeated(1, key: "A") { trial in
                 let mark = self.session.mark
                 let armed = await self.session.request(["cmd": "arm", "win": "B", "change": "close", "afterMs": 0])
@@ -255,8 +260,7 @@ final class CaptureCases {
             guard try await displays().count > 1 else { return untested.append("a second display") }
         }
         try await focus("A")
-        let first = await shoot(scene)
-        guard var call = Self.call(in: first) else { throw Failure(description: "the first capture gave no picture") }
+        guard var call = Self.call(in: try await requirePicture(scene)) else { throw Failure(description: "the picture call has no times") }
         for index in 0..<(limit ?? 50) {
             if change == "close", index > 0 { try await ask("restore", ["win": "B"]) }
             scene = try await place(base)
@@ -305,9 +309,6 @@ final class CaptureCases {
                         outcome.tally["refused: \(shot.seen.refusal?.rawValue ?? "\(error)")"] = 1
                     }
                 }
-                if CaptureRules.isRefusedByScreenRect(isHit: isHit, shot.seen.refusal) {
-                    outcome.tally["refusedByScreenRect"] = 1
-                }
                 outcome.metrics["hit"] = isHit ? 1 : 0
                 return outcome
             }
@@ -315,9 +316,6 @@ final class CaptureCases {
         let hits = tally["hits", default: 0]
         // Over all batches of one kind there must be 50, so a batch with fewer is no result of its own.
         if hits < 50 { untested.append("50 hits; this batch has \(hits), add up the batches") }
-        if change == "resizeBack", tally["refusedByScreenRect", default: 0] == 0 {
-            untested.append("no hit was refused by screenRect, which may be constant")
-        }
     }
 
     private func notVisible(_ only: String?) async throws {
@@ -327,6 +325,7 @@ final class CaptureCases {
         for state in states {
             let scene = try await place(base)
             try await focus("A")
+            try await requirePicture(scene)
             let mark = session.mark
             let isOver: (ProbeEvent) -> Bool
             switch state {
@@ -595,6 +594,17 @@ final class CaptureCases {
         await judge(await shoot(scene), scene, trial)
     }
 
+    /// A case that expects a refusal is untested when a normal picture of the same window is refused too.
+    @discardableResult
+    private func requirePicture(_ scene: Scene) async throws -> Shot {
+        let shot = await shoot(scene)
+        guard shot.image != nil else {
+            let reason = shot.seen.refusal?.rawValue ?? shot.seen.error.map { "\($0)" } ?? "none"
+            throw Untested(what: "a normal picture before the refusal: \(reason)")
+        }
+        return shot
+    }
+
     private func expectError(_ allowed: Set<CaptureError>, _ scene: Scene, _ trial: GateLog.Trial) async -> Outcome {
         judgeError(await shoot(scene), allowed, trial)
     }
@@ -729,6 +739,7 @@ final class CaptureCases {
             "pixelsPerPoint": seen.pixelsPerPoint ?? NSNull(), "frameScreenRect": four(seen.frame?.screenRect),
             "frameContentRect": four(seen.frame?.contentRect), "frameContentScale": seen.frame?.contentScale ?? NSNull(),
             "frameScaleFactor": seen.frame?.scaleFactor ?? NSNull(), "frameStatus": seen.frame?.status ?? NSNull(),
+            "frameKeys": seen.frame?.keys ?? NSNull(),
             "borderAlpha": seen.borderAlpha.map { $0.map { Int($0) } ?? -1 }, "callsIntoCaptureKit": seen.callsIntoCaptureKit,
             "pictureCallMs": length ?? NSNull(),
         ] as [String: Any]

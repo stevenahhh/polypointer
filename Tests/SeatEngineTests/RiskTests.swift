@@ -160,7 +160,9 @@ private extension RiskControl {
     @Test func typedTextIsNeverPartOfAPrompt() async {
         let classifier = ElementRiskClassifier(resolver: FakeElements([place: element("메시지", role: "textfield")]))
         let assessed = await classifier.classify(.typeText("secret\n", into: place), context: context)
-        #expect(assessed == RiskAssessment(level: .risky, label: "↩ · 메시지", identity: "e1"))
+        #expect(assessed.level == .risky)
+        #expect(assessed.label == "↩ · 메시지")
+        #expect(assessed.identity?.contains("secret") == false)
     }
 
     @Test func labelThatChangesFromSaveToDeleteNeedsANewPrompt() async throws {
@@ -186,6 +188,27 @@ private extension RiskControl {
         let seat = try await h.seat()
         #expect(try await h.perform(.click(place), seat, risk: .risky).outcome == .refused(.staleElement))
         #expect(gate.requests.map(\.label) == ["저장"])
+        #expect(backend.performCount == 0)
+    }
+
+    @Test(arguments: [
+        element("저장", role: "link"),
+        RiskTarget(
+            identity: "e1", role: "button", roleOrigin: .native, clickHandlers: .none, label: "저장", visibleText: nil,
+            isSecure: false, isDefaultButton: false, submitsForm: false,
+            form: .init(posts: true, asksPassword: false, asksPayment: true, defaultButtonLabel: nil)
+        ),
+    ])
+    func sameElementInAnotherRoleOrFormNeedsANewPrompt(changed: RiskTarget) async throws {
+        let backend = FakeBackend(.accessibility)
+        let elements = FakeElements([place: element("저장")])
+        let gate = HumanGate(approvals: 1) { _ in elements.set(place, to: changed) }
+        let h = try Harness([backend], classifier: ElementRiskClassifier(resolver: elements), gate: gate)
+        let seat = try await h.seat()
+
+        #expect(try await h.perform(.click(place), seat, risk: .risky).outcome == .refused(.staleElement))
+        #expect(try await h.perform(.click(place), seat, risk: .risky).outcome == .denied(.risk(.risky)))
+        #expect(gate.requests.count == 2)
         #expect(backend.performCount == 0)
     }
 
@@ -217,6 +240,9 @@ private extension RiskControl {
     @Test(arguments: [Intent.hover(place), .scroll(place, dx: 0, dy: 10)])
     func lookingAroundIsSafe(intent: Intent) async {
         let classifier = ElementRiskClassifier(resolver: FakeElements([place: element("삭제")]))
-        #expect(await classifier.classify(intent, context: context) == RiskAssessment(level: .safe, label: "삭제", identity: "e1"))
+        let assessed = await classifier.classify(intent, context: context)
+        #expect(assessed.level == .safe)
+        #expect(assessed.label == "삭제")
+        #expect(assessed.identity != nil)
     }
 }

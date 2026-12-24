@@ -14,16 +14,16 @@ public struct ElementRiskClassifier: RiskClassifier {
         switch intent {
         case .hover(let target), .scroll(let target, _, _):
             let found = await resolve(target)
-            return RiskAssessment(level: .safe, label: found?.shownName, identity: found?.identity)
+            return RiskAssessment(level: .safe, label: found?.shownName, identity: found?.approvedIdentity)
         case .click(let target, _):
             let found = await resolve(target)
-            return RiskAssessment(level: found?.clickLevel ?? .risky, label: found?.shownName, identity: found?.identity)
+            return RiskAssessment(level: found?.clickLevel ?? .risky, label: found?.shownName, identity: found?.approvedIdentity)
         case .typeText(let text, let target):
             let found = await resolve(target)
             let presses = text.unicodeScalars.contains { CharacterSet.controlCharacters.union(.newlines).contains($0) }
             return RiskAssessment(
                 level: presses ? .risky : found?.typingLevel ?? .risky,
-                label: Self.join([presses ? "↩" : nil, found?.shownName], " · "), identity: found?.identity
+                label: Self.join([presses ? "↩" : nil, found?.shownName], " · "), identity: found?.approvedIdentity
             )
         case .pressKey(let press, _):
             let found = await resolve(nil)
@@ -31,14 +31,14 @@ public struct ElementRiskClassifier: RiskClassifier {
             return RiskAssessment(
                 level: press.level(on: found),
                 label: Self.join([press.shownName, found?.shownName, isReturn ? found?.form?.defaultButtonLabel : nil], " · "),
-                identity: found?.identity
+                identity: found?.approvedIdentity
             )
         case .drag(let from, let to, _, _):
             guard let source = await resolve(from), let end = await resolve(to) else { return RiskAssessment(level: .risky) }
             return RiskAssessment(
                 level: source.saysRisky || end.saysRisky ? .risky : .unclassified,
                 label: Self.join([source.shownName ?? source.role, end.shownName ?? end.role], " → "),
-                identity: "\(source.identity.utf8.count):\(source.identity)\(end.identity)"
+                identity: "\(source.approvedIdentity.utf8.count):\(source.approvedIdentity)\(end.approvedIdentity)"
             )
         }
     }
@@ -56,6 +56,12 @@ private extension RiskTarget {
 
     /// The only role that makes anything harmless, so it counts only when the driver vouches for it.
     var isText: Bool { roleOrigin == .native && Self.textRoles.contains(role) }
+
+    /// An approval counts for the element in this role and this form only.
+    var approvedIdentity: String {
+        let asks = form.map { "\($0.posts) \($0.asksPassword) \($0.asksPayment)" } ?? "no form"
+        return "\(role.utf8.count):\(role) \(roleOrigin) \(submitsForm) \(isDefaultButton) \(asks) \(identity)"
+    }
 
     var texts: [String] {
         [visibleText, label].compactMap { $0 }.filter { !$0.allSatisfy(\.isWhitespace) }

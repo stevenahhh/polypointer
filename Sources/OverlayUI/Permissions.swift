@@ -3,6 +3,14 @@ import ApplicationServices
 
 enum Permission: Hashable, Sendable, CaseIterable {
     case accessibility, screenRecording, inputMonitoring
+
+    var name: Message {
+        switch self {
+        case .accessibility: .permissionAccessibility
+        case .screenRecording: .permissionScreenRecording
+        case .inputMonitoring: .permissionInputMonitoring
+        }
+    }
 }
 
 @MainActor
@@ -39,6 +47,8 @@ public final class PermissionCenter {
     var rows: [Row] {
         Permission.allCases.filter(isNeeded).map { Row(permission: $0, isGranted: access.isGranted($0)) }
     }
+
+    var missing: [Permission] { rows.filter { !$0.isGranted }.map(\.permission) }
 
     /// The system shows its request once; after that only System Settings can grant it.
     func request(_ permission: Permission) {

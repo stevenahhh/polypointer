@@ -21,6 +21,10 @@
 "window.unknown" = "Unknown window";
 "window.untitled" = "Untitled window";
 "app.unknown" = "Unknown app";
+"warning.missing" = "%1$@ is not allowed";
+"warning.accessibility" = "Agents cannot act without it. Open Permissions to allow it.";
+"warning.screenRecording" = "Agents get no pictures and no window titles. Open Permissions to allow it.";
+"warning.inputMonitoring" = "The second mouse does not work without it. Open Permissions to allow it.";
 "stuck.title" = "A button or key may still be held down";
 "stuck.detail" = "%1$@. Agents cannot use this window until it is closed.";
 "activity.idle" = "Waiting";

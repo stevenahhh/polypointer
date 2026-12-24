@@ -1,5 +1,10 @@
 import AppKit
 
+/// Names for rows of the menu, so that a test can find them whatever their texts are.
+package enum MenuPart {
+    package static let stuckInput = NSUserInterfaceItemIdentifier("menu.stuckInput")
+}
+
 /// The menu bar menu. The status, stop and resume items never change place, so a click aimed at
 /// one cannot land on another when an agent acts while the menu is open. Stop is always enabled:
 /// what the menu shows can be out of date, and a second stop does no harm.
@@ -71,7 +76,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         statusItem.title = model.status
         let old = shown
         shown = model
-        if old?.stuck != model.stuck || old?.seats != model.seats || old?.notice != model.notice || old?.held != model.held
+        if old?.warnings != model.warnings || old?.seats != model.seats || old?.notice != model.notice || old?.held != model.held
             || old?.hasMoreHeld != model.hasMoreHeld {
             rebuildVariablePart(model)
         }
@@ -88,10 +93,8 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         while menu.items.count > fixedCount { menu.removeItem(at: fixedCount) }
         addHeldRows(model)
         if let notice = model.notice { menu.addItem(note(notice)) }
-        for row in model.stuck {
-            addSeparator()
-            menu.addItem(rowItem(row))
-        }
+        addSeparator()
+        for warning in model.warnings { menu.addItem(warningItem(warning)) }
         addSeparator()
         for row in model.seats { menu.addItem(rowItem(row)) }
         if model.seats.isEmpty { menu.addItem(note(text(.menuNoSeats))) }
@@ -149,12 +152,12 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         case .stopped: "stop.circle.fill"
         case .stuck: "exclamationmark.triangle.fill"
         }
-        let label = ([shown.status] + shown.stuck.map(\.title)).joined(separator: " ")
+        let label = ([shown.status] + shown.warnings.map(\.title)).joined(separator: " ")
         button.image = NSImage(systemSymbolName: name, accessibilityDescription: label)
         button.toolTip = label
     }
 
-    private func configure(_ item: NSMenuItem, title: String, action: Selector) {
+    private func configure(_ item: NSMenuItem, title: String, action: Selector?) {
         item.title = title
         item.target = self
         item.action = action
@@ -169,9 +172,16 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     private func rowItem(_ row: MenuModel.Row) -> NSMenuItem {
         let item = note(row.title)
         item.subtitle = row.detail
-        if row.isWarning {
-            item.image = NSImage(systemSymbolName: "exclamationmark.triangle.fill", accessibilityDescription: nil)
-        }
+        return item
+    }
+
+    /// Never dimmed, also when all it can do is say what to do.
+    private func warningItem(_ warning: MenuModel.Warning) -> NSMenuItem {
+        let item = NSMenuItem()
+        configure(item, title: warning.title, action: warning.cure == .openPermissions ? #selector(permissionsPressed) : nil)
+        item.subtitle = warning.detail
+        item.image = NSImage(systemSymbolName: "exclamationmark.triangle.fill", accessibilityDescription: nil)
+        if warning.cure == .closeWindow { item.identifier = MenuPart.stuckInput }
         return item
     }
 

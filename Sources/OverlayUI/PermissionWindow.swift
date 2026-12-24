@@ -37,10 +37,11 @@ final class PermissionView: NSView {
     private static func row(
         _ row: PermissionCenter.Row, text: Localizer, onRequest: @escaping @MainActor (Permission) -> Void
     ) -> NSView {
-        let (name, use): (Message, Message) = switch row.permission {
-        case .accessibility: (.permissionAccessibility, .permissionAccessibilityUse)
-        case .screenRecording: (.permissionScreenRecording, .permissionScreenRecordingUse)
-        case .inputMonitoring: (.permissionInputMonitoring, .permissionInputMonitoringUse)
+        let name = row.permission.name
+        let use: Message = switch row.permission {
+        case .accessibility: .permissionAccessibilityUse
+        case .screenRecording: .permissionScreenRecordingUse
+        case .inputMonitoring: .permissionInputMonitoringUse
         }
         let state: NSView
         if row.isGranted {

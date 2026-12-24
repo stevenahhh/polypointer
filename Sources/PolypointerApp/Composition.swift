@@ -20,7 +20,6 @@ struct AppEdges {
     var endpoint = SocketEndpoint.standard
     var capabilities = CapabilityReport.bundled()
     var environment = ProcessInfo.processInfo.environment
-    var permissions = Permissions()
     var drivers = Drivers()
     var text = AppText()
     var makeOverlay: MakeOverlay = { SeatOverlay(control: $0, directory: $1, limits: $2, promptTimeout: $3, appItems: $4) }
@@ -84,7 +83,7 @@ final class Composition {
         watch = MainThreadWatch(wait: edges.waitForEnd) { _ = control.beginStop(for: .notResponding) }
 
         let menu = AppMenu(
-            features: features, permissions: edges.permissions, canAct: !drivers.backends.isEmpty, browser: drivers.browser,
+            features: features, canAct: !drivers.backends.isEmpty, browser: drivers.browser,
             text: edges.text, quit: quit
         )
         let overlay = edges.makeOverlay(

@@ -13,7 +13,6 @@ final class AppMenu {
 
     var connections = Connections.starting
     private let features: Features
-    private let permissions: Permissions
     private let canAct: Bool
     private let browser: AgentBrowser?
     private var isOpeningBrowser = false
@@ -22,24 +21,20 @@ final class AppMenu {
     private let quit: @MainActor () -> Void
 
     init(
-        features: Features, permissions: Permissions, canAct: Bool, browser: AgentBrowser?, text: AppText,
+        features: Features, canAct: Bool, browser: AgentBrowser?, text: AppText,
         quit: @escaping @MainActor () -> Void
     ) {
         self.features = features
-        self.permissions = permissions
         self.canAct = canAct
         self.browser = browser
         self.text = text
         self.quit = quit
     }
 
-    /// Made anew each time the menu opens, so a permission granted meanwhile is no longer missing.
+    /// Made anew each time the menu opens.
     func items() -> [NSMenuItem] {
         var items: [NSMenuItem] = []
         if let problem = text.problem(connections) { items.append(warning(problem)) }
-        for permission in features.neededPermissions where !permissions.isGranted(permission) {
-            items.append(warning(text.missing(permission)))
-        }
         if !canAct { items.append(row(text.cannotAct)) }
         items.append(browserItem())
         let list = NSMenuItem(title: text.features, action: nil, keyEquivalent: "")

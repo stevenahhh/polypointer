@@ -143,7 +143,7 @@ struct MenuTests {
                         // The notice belongs to the fixed items unless held requests stand between them.
                         let heldParts = held.isEmpty ? 0 : model.notice == nil ? 1 : 2
                         #expect(parts.allSatisfy { !$0.isEmpty }, "\(menu.menu.items.map(\.title))")
-                        #expect(parts.count == 3 + heldParts + stuck.count, "\(menu.menu.items.map(\.title))")
+                        #expect(parts.count == 3 + heldParts + (stuck.isEmpty ? 0 : 1), "\(menu.menu.items.map(\.title))")
                     }
                 }
             }
@@ -161,6 +161,32 @@ struct MenuTests {
         #expect(fixed[0].title == "Stopped. No agent acts until you resume.")
         harness.apply(.resumed)
         #expect(fixed.map(\.isEnabled) == [false, true, false])
+    }
+
+    /// Right below the fixed items, and not dimmed.
+    @Test func aMissingPermissionLeadsToThePermissionsUntilItIsAllowed() throws {
+        var opened = 0
+        let names = SeatNames(directory: harness.directory, text: Localizer(preferences: ["en"])), access = FakePermissionAccess()
+        let menu = StatusMenu(
+            text: names.text, stop: {}, resume: {}, openPermissions: { opened += 1 }, choose: { _ in }, appItems: { [] }, refresh: {}
+        )
+        func warnings() -> [NSMenuItem] {
+            menu.show(MenuModel(
+                board: SeatBoard(snapshot: harness.control.truth), waiting: [], heldBack: [], names: names, hotKey: .off,
+                missing: PermissionCenter(access: access).missing
+            ))
+            return menu.menu.items.dropFirst(4).prefix { !$0.isSeparatorItem }.filter { $0.image != nil }
+        }
+        #expect(warnings().map(\.title) == ["Accessibility is not allowed", "Screen Recording is not allowed"])
+        for item in warnings() {
+            #expect(item.isEnabled)
+            _ = item.target?.perform(item.action, with: item)
+        }
+        #expect(opened == 2)
+        access.granted = [.accessibility]
+        #expect(warnings().map(\.title) == ["Screen Recording is not allowed"])
+        access.granted = [.accessibility, .screenRecording]
+        #expect(warnings().isEmpty)
     }
 
     @Test func stuckInputNamesItsWindowUntilTheWindowIsGone() {

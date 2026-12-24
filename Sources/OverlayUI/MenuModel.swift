@@ -7,7 +7,15 @@ struct MenuModel: Equatable {
     struct Row: Equatable {
         let title: String
         let detail: String
-        var isWarning = false
+    }
+
+    /// Something the person has to put right.
+    struct Warning: Equatable {
+        /// The menu leads to the permissions. A window the person closes without it.
+        enum Cure: Equatable { case openPermissions, closeWindow }
+        let title: String
+        let detail: String
+        let cure: Cure
     }
 
     static let maxHeldRows = 4
@@ -27,17 +35,23 @@ struct MenuModel: Equatable {
     let stopShortcut: KeyCombination?
     /// Something about the stop shortcut the human must know.
     let notice: String?
-    let stuck: [Row]
+    let warnings: [Warning]
     let seats: [Row]
     let held: [HeldRow]
     let hasMoreHeld: Bool
 
     @MainActor
-    init(board: SeatBoard, waiting: Set<SeatID>, heldBack: [ConnectionPace.Held], names: SeatNames, hotKey: StopHotKey.Status) {
+    init(
+        board: SeatBoard, waiting: Set<SeatID>, heldBack: [ConnectionPace.Held], names: SeatNames, hotKey: StopHotKey.Status,
+        missing: [Permission] = []
+    ) {
         let text = names.text
-        stuck = (board.snapshot?.stuckInput ?? [:]).keys.sorted { ($0.pid, $0.windowID) < ($1.pid, $1.windowID) }.compactMap { window in
+        let stuck: [Warning] = (board.snapshot?.stuckInput ?? [:]).keys.sorted { ($0.pid, $0.windowID) < ($1.pid, $1.windowID) }.compactMap { window in
             guard let description = names.directory.describe(window) else { return nil }
-            return Row(title: text(.stuckTitle), detail: text(.stuckDetail, names.menuPlace(description)), isWarning: true)
+            return Warning(title: text(.stuckTitle), detail: text(.stuckDetail, names.menuPlace(description)), cure: .closeWindow)
+        }
+        warnings = stuck + missing.map { permission in
+            Warning(title: text(.warningMissing, text(permission.name)), detail: text(permission.warning), cure: .openPermissions)
         }
         seats = board.seats.map { seat in
             guard let window = seat.lease else { return Row(title: names.menuSeat(seat.id), detail: text(.seatNoWindow)) }
@@ -112,6 +126,17 @@ extension SeatBoard.Activity {
         case .refused: .outcomeRefused
         case .denied: .outcomeDenied
         case .stopped: .outcomeStopped
+        }
+    }
+}
+
+private extension Permission {
+    /// What does not work without it.
+    var warning: Message {
+        switch self {
+        case .accessibility: .warningAccessibility
+        case .screenRecording: .warningScreenRecording
+        case .inputMonitoring: .warningInputMonitoring
         }
     }
 }

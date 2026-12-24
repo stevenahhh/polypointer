@@ -45,24 +45,11 @@ import Testing
         #expect(list.count { $0.subtitle == "Off: not part of this version." } == Gate.allCases.count - 2)
     }
 
-    @Test func aMissingPermissionIsNamedUntilItIsGranted() throws {
-        let app = try TestApp()
-        app.granted.set([.screenRecording])
-        #expect(app.menuTitles.contains("Accessibility is not allowed"))
-        #expect(!app.menuTitles.contains("Screen Recording is not allowed"))
-        app.granted.set([.accessibility])
-        #expect(app.menuTitles.contains("Screen Recording is not allowed"))
-        // No feature that is on needs it.
-        #expect(!app.menuTitles.contains("Input Monitoring is not allowed"))
-        app.granted.set([.accessibility, .screenRecording])
-        #expect(!app.menuTitles.contains { $0.hasSuffix("is not allowed") })
-    }
-
     @Test(arguments: [true, false]) func inputMonitoringIsAskedForOnlyByTheSecondMouse(_ isOn: Bool) throws {
         let app = try TestApp(drivers: Drivers(gated: isOn ? [.mouseSeize] : []), capabilities: Self.report("go"))
         #expect(app.access.requests == (isOn ? [.inputMonitoring] : []))
-        app.granted.set([])
-        #expect(app.menuTitles.contains("Input Monitoring is not allowed") == isOn)
+        app.overlay.renewStopShortcut()
+        #expect(app.overlay.menuItems.contains { $0.title == "Input Monitoring is not allowed" } == isOn)
     }
 
     @Test func theAppsItemsAreInTheMenuAndQuitQuits() async throws {
@@ -112,6 +99,5 @@ import Testing
     @Test func bothLanguagesHaveEveryText() {
         let english = AppText(languages: ["en"]), korean = AppText(languages: ["ko"])
         for gate in Gate.allCases { #expect(english.feature(gate, nil) != korean.feature(gate, nil)) }
-        for permission in SystemKit.Permission.allCases { #expect(english.missing(permission) != korean.missing(permission)) }
     }
 }

@@ -64,26 +64,6 @@ struct AppText: Sendable {
         }
     }
 
-    func missing(_ permission: Permission) -> Line {
-        switch permission {
-        case .accessibility:
-            line(
-                ("Accessibility is not allowed", "Polypointer cannot tell where you type, so it refuses every action."),
-                ("손쉬운 사용 권한 없음", "사용자가 입력 중인 창을 알 수 없어 모든 작업을 거부합니다.")
-            )
-        case .screenRecording:
-            line(
-                ("Screen Recording is not allowed", "Agents get no pictures and no window titles."),
-                ("화면 기록 권한 없음", "에이전트가 창의 이미지와 제목을 받지 못합니다.")
-            )
-        case .inputMonitoring:
-            line(
-                ("Input Monitoring is not allowed", "The second mouse does not work without it."),
-                ("입력 모니터링 권한 없음", "두 번째 마우스가 작동하지 않습니다.")
-            )
-        }
-    }
-
     func feature(_ gate: Gate, _ off: Features.Off?) -> Line { Line(title: name(gate), detail: state(off)) }
 
     private func name(_ gate: Gate) -> String {

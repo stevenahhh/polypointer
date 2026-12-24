@@ -10,6 +10,7 @@ final class OverlayHarness {
     let prompt = PromptHarness()
     let registrar = FakeRegistrar()
     let control: FakeControl
+    let access = FakePermissionAccess()
     private(set) var overlay: SeatOverlay!
     private(set) var spoken: [String] = []
     private var traces = SeatTraces()
@@ -18,10 +19,11 @@ final class OverlayHarness {
     init(engine: (any SeatControl)? = nil, language: String = "en", cursors: DeckHarness = DeckHarness(), panel: PromptPanel? = nil) {
         self.cursors = cursors
         control = FakeControl()
+        access.granted = Set(Permission.allCases)
         overlay = SeatOverlay(
             control: engine ?? control, clock: InstantClock(), names: SeatNames(directory: directory, text: Localizer(preferences: [language])),
             deck: cursors.deck, ticker: cursors.ticker, registrar: registrar, prompts: prompt.center, promptPanel: panel,
-            permissions: PermissionCenter(access: FakePermissionAccess()),
+            permissions: PermissionCenter(access: access),
             appItems: { [NSMenuItem(title: "Quit", action: nil, keyEquivalent: "")] },
             announce: { [unowned self] in spoken.append($0) }
         )

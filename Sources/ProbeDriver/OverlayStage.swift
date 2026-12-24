@@ -331,7 +331,7 @@ final class OverlayStage {
         return item.title + "  " + modifiers.filter { flags.contains($0.0) }.map(\.1).joined() + key
     }
 
-    var warnings: Int { menu?.items.count { $0.image != nil && !$0.isEnabled } ?? 0 }
+    var warnings: Int { menu?.items.count { $0.identifier == MenuPart.stuckInput } ?? 0 }
 
     var heldItems: [NSMenuItem] { menu?.items.filter { $0.representedObject is ConnectingApp } ?? [] }
 

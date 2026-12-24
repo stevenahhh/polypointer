@@ -25,7 +25,7 @@ struct MenuRenderTests {
         var held: [ConnectionPace.Held] = []
         var hotKey = StopHotKey.Status.registered(KeyCombination.stopCandidates[0], wanted: KeyCombination.stopCandidates[0])
         var connections = AppMenu.Connections.open
-        var granted = Set(SystemKit.Permission.allCases)
+        var missing: [OverlayUI.Permission] = []
         var features = MenuRenderTests.features("go")
         var canAct = true
     }
@@ -63,7 +63,7 @@ struct MenuRenderTests {
             State(caption: "Stopped by sleep", snapshot: engine([idle], stopped: .macSlept)),
             State(caption: "Stopped by the locked screen", snapshot: engine([idle], stopped: .screenLocked)),
             State(caption: "Stopped by another user", snapshot: engine([idle], stopped: .otherUser)),
-            State(caption: "Accessibility and Screen Recording are missing", granted: [.inputMonitoring]),
+            State(caption: "Accessibility and Screen Recording are missing", missing: [.accessibility, .screenRecording]),
             State(caption: "Every reason why a feature is off", features: features(
                 "go", "go", "untested", "go", "no-go", "go", environment: [Features.publicOnlySwitch: "1"], included: [.sameAppFocus]
             )),
@@ -82,10 +82,8 @@ struct MenuRenderTests {
     }()
 
     private func menu(_ state: State, _ language: String) -> (menu: NSMenu, icon: String) {
-        let granted = state.granted
         let app = AppMenu(
-            features: state.features, permissions: Permissions(check: { granted.contains($0) }, prompt: { _ in false }),
-            canAct: state.canAct, browser: AgentBrowser(open: {}, close: {}), text: AppText(languages: [language]), quit: {}
+            features: state.features, canAct: state.canAct, browser: AgentBrowser(open: {}, close: {}), text: AppText(languages: [language]), quit: {}
         )
         app.connections = state.connections
         let names = SeatNames(directory: Windows(), text: Localizer(preferences: [language]))
@@ -93,7 +91,8 @@ struct MenuRenderTests {
             text: names.text, stop: {}, resume: {}, openPermissions: {}, choose: { _ in }, appItems: { app.items() }, refresh: {}
         )
         let model = MenuModel(
-            board: SeatBoard(snapshot: state.snapshot), waiting: state.waiting, heldBack: state.held, names: names, hotKey: state.hotKey
+            board: SeatBoard(snapshot: state.snapshot), waiting: state.waiting, heldBack: state.held, names: names, hotKey: state.hotKey,
+            missing: state.missing
         )
         menu.show(model)
         let button = NSButton()

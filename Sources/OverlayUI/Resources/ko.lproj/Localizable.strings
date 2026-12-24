@@ -21,6 +21,10 @@
 "window.unknown" = "알 수 없는 창";
 "window.untitled" = "제목 없는 창";
 "app.unknown" = "알 수 없는 앱";
+"warning.missing" = "%1$@ 권한 없음";
+"warning.accessibility" = "이 권한이 없으면 에이전트가 작업하지 못합니다. 권한 창에서 허용하세요.";
+"warning.screenRecording" = "에이전트가 창의 이미지와 제목을 받지 못합니다. 권한 창에서 허용하세요.";
+"warning.inputMonitoring" = "두 번째 마우스가 작동하지 않습니다. 권한 창에서 허용하세요.";
 "stuck.title" = "버튼이나 키가 눌린 상태로 남아 있을 수 있습니다";
 "stuck.detail" = "%1$@. 이 창을 닫을 때까지 에이전트가 사용하지 못합니다.";
 "activity.idle" = "대기 중";

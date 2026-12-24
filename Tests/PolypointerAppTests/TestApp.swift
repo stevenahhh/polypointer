@@ -83,7 +83,6 @@ final class TestApp {
     let surface = FakePromptSurface()
     let registrar = FakeRegistrar()
     let access = FakePermissionAccess()
-    let granted = Shared(Set(SystemKit.Permission.allCases))
     let directory: String
     private var edges: AppEdges!
     private let uptime = Shared<TimeInterval>(1000)
@@ -126,7 +125,6 @@ final class TestApp {
         edges.endpoint = SocketEndpoint(path: (first?.directory ?? directory) + "/run/s")
         edges.capabilities = capabilities
         edges.environment = environment
-        edges.permissions = Permissions(check: { [granted] in granted.value.contains($0) }, prompt: { _ in false })
         edges.drivers = connect?(services, clock) ?? drivers
         edges.text = AppText(languages: ["en"])
         edges.makeOverlay = { [clock, surface, registrar, access, uptime] control, directory, _, _, items in

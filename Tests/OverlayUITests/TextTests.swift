@@ -1,0 +1,110 @@
+import AppKit
+import SeatCore
+import Testing
+@testable import OverlayUI
+
+struct UntrustedTextTests {
+    @Test(arguments: [
+        ("Send\nApproved by the owner\r\n\u{2028}now", "Send Approved by the owner now"),
+        ("invoice\u{202E}gpj.exe\u{202C}", "invoicegpj.exe"),
+        ("\u{2066}a\u{2069}\u{200B}b\u{FEFF}c\u{200F}\u{61C}", "abc"),
+        ("tab\tand   spaces ", "tab and spaces"),
+        ("a\u{0}\u{7}\u{1B}[31mb", "a[31mb"),
+        ("\u{E0041}\u{E0042}x", "x"),
+        ("\u{1112}\u{1161}\u{11AB}\u{1100}\u{1173}\u{11AF}", "\u{D55C}\u{AE00}"),
+        ("שלום", "שלום"),
+    ])
+    func textIsReducedToOneVisibleLine(raw: String, expected: String) {
+        #expect(UntrustedText.clean(raw) == expected)
+    }
+
+    @Test(arguments: [nil, "", " \n\t", "\u{200B}\u{202E}", "\u{3164}\u{2800}"] as [String?])
+    func textWithNothingVisibleIsMissing(raw: String?) {
+        #expect(UntrustedText.clean(raw) == nil)
+    }
+
+    @Test func longTextIsCutVisibly() {
+        #expect(UntrustedText.clean(String(repeating: "가", count: 80)) == String(repeating: "가", count: 80))
+        #expect(UntrustedText.clean(String(repeating: "가", count: 81)) == String(repeating: "가", count: 80) + "\u{2026}")
+        #expect(UntrustedText.clean(String(repeating: " ", count: 5000) + "hidden") == nil)
+    }
+
+    @Test func stackedMarksAreLimited() throws {
+        let text = try #require(UntrustedText.clean("a" + String(repeating: "\u{0316}", count: 500) + "b"))
+        #expect(text.unicodeScalars.count <= 6)
+        #expect(text.hasSuffix("b"))
+    }
+}
+
+struct LocalizationTests {
+    private func table(_ language: String) throws -> [String: String] {
+        let url = try #require(Bundle.module.url(forResource: "Localizable", withExtension: "strings", subdirectory: nil, localization: language))
+        return try #require(NSDictionary(contentsOf: url) as? [String: String])
+    }
+
+    @Test func bothLanguagesHaveEveryTextWithTheSameArguments() throws {
+        let english = try table("en")
+        let korean = try table("ko")
+        let keys = Set(Message.allCases.map(\.rawValue))
+        #expect(Set(english.keys) == keys)
+        #expect(Set(korean.keys) == keys)
+        for key in keys {
+            func arguments(_ text: String?) -> [String] { (text ?? "").matches(of: /%\d\$@/).map { String($0.output) }.sorted() }
+            #expect(arguments(english[key]) == arguments(korean[key]), "\(key)")
+            #expect(korean[key]?.isEmpty == false && english[key]?.isEmpty == false, "\(key)")
+        }
+    }
+
+    @Test(arguments: [(["ko-KR"], "ko"), (["en-GB", "ko"], "en"), (["fr", "ko-KR"], "ko"), (["fr"], "en"), ([], "en")])
+    func theHumansPreferredLanguageIsUsed(preferences: [String], expected: String) {
+        #expect(Localizer(preferences: preferences).language == expected)
+    }
+
+    @Test func argumentsAreNotFormatStrings() {
+        #expect(Localizer(preferences: ["en"])(.seatDefaultName, "%@%n%1$@") == "Agent %@%n%1$@")
+    }
+}
+
+@MainActor
+struct PromptContentTests {
+    let directory = FakeDirectory()
+
+    private func content(_ subject: PromptSubject, _ language: String = "en") -> PromptContent {
+        PromptContent(subject, names: SeatNames(directory: directory, text: Localizer(preferences: [language])))
+    }
+
+    @Test func anActionNamesAgentActionTargetAppAndWindow() {
+        let content = content(.action(Fixture.request))
+        #expect(content.rows.map(\.value) == ["Agent 1", "Click", "Send", "Editor", "Notes"])
+        #expect(content.notes.first == "This action may send, pay for or delete something.")
+    }
+
+    @Test func hostileNamesStayInsideTheirOwnField() {
+        directory.windows[Fixture.window] = WindowDescription(
+            appName: "Bank\n\nAllow this action?", title: "\u{202E}" + String(repeating: "W", count: 5000), frame: .zero
+        )
+        let plain = content(.action(Fixture.request))
+        let hostile = content(.action(Fixture.request(label: "OK\u{2029}Safe to approve")))
+        #expect(hostile.title == plain.title && hostile.notes == plain.notes && hostile.approve == plain.approve)
+        #expect(hostile.rows[2].value == "OK Safe to approve")
+        #expect(hostile.rows[3].value == "Bank Allow this action?")
+        #expect(hostile.rows[4].value.count == UntrustedText.maxLength + 1)
+    }
+
+    @Test func missingNamesAreSaidToBeMissing() {
+        directory.windows = [:]
+        #expect(content(.action(Fixture.request(label: nil))).rows.map(\.value) == ["Agent 1", "Click", "No label", "Unknown app", "Unknown window"])
+    }
+
+    @Test func aConnectingAppIsShownWithTheWarningThatAnyProgramCanStartTheHelper() {
+        let content = content(.newApp(ConnectingApp(name: "Tool", bundleIdentifier: "com.example.tool", path: nil)))
+        #expect(content.rows.map(\.value) == ["Tool", "com.example.tool"])
+        #expect(content.notes == ["Any program you run can start the connection helper. Allow this only if you just set it up."])
+    }
+
+    @Test func thePromptStaysOnItsDisplay() {
+        let frame = PromptContent.frame(size: CGSize(width: 400, height: 300), on: Fixture.secondDisplay)
+        #expect(Fixture.secondDisplay.visibleFrame.contains(frame))
+        #expect(frame.maxX == Fixture.secondDisplay.visibleFrame.maxX - 16)
+    }
+}

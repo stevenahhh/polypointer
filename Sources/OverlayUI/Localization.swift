@@ -1,0 +1,97 @@
+import Foundation
+
+/// Every user-facing text. The raw value is the key in both `Localizable.strings` files.
+enum Message: String, CaseIterable, Sendable {
+    case statusRunning = "status.running"
+    case statusStopped = "status.stopped"
+    case menuStopAll = "menu.stopAll"
+    case menuResume = "menu.resume"
+    case menuPermissions = "menu.permissions"
+    case menuNoSeats = "menu.noSeats"
+    case hotKeyAlternate = "hotKey.alternate"
+    case hotKeyUnavailable = "hotKey.unavailable"
+    case seatDefaultName = "seat.defaultName"
+    case seatNoWindow = "seat.noWindow"
+    case seatDetail = "seat.detail"
+    case seatCursor = "seat.cursor"
+    case windowPlace = "window.place"
+    case windowUnknown = "window.unknown"
+    case windowUntitled = "window.untitled"
+    case appUnknown = "app.unknown"
+    case labelUnknown = "label.unknown"
+    case stuckTitle = "stuck.title"
+    case stuckDetail = "stuck.detail"
+    case activityIdle = "activity.idle"
+    case activityClick = "activity.click"
+    case activityHover = "activity.hover"
+    case activityTypeText = "activity.typeText"
+    case activityPressKey = "activity.pressKey"
+    case activityScroll = "activity.scroll"
+    case activityDrag = "activity.drag"
+    case outcomeDone = "outcome.done"
+    case outcomeUncertain = "outcome.uncertain"
+    case outcomeRefused = "outcome.refused"
+    case outcomeDenied = "outcome.denied"
+    case outcomeStopped = "outcome.stopped"
+    case promptActionTitle = "prompt.action.title"
+    case promptTakeoverTitle = "prompt.takeover.title"
+    case promptNewAppTitle = "prompt.newApp.title"
+    case promptResumeTitle = "prompt.resume.title"
+    case promptRisky = "prompt.risky"
+    case promptUnclassified = "prompt.unclassified"
+    case promptTakeoverNote = "prompt.takeover.note"
+    case promptNewAppNote = "prompt.newApp.note"
+    case promptResumeNote = "prompt.resume.note"
+    case promptNamesNote = "prompt.namesNote"
+    case promptHardwareOnly = "prompt.hardwareOnly"
+    case promptAllowOnce = "prompt.allowOnce"
+    case promptAllowApp = "prompt.allowApp"
+    case promptResume = "prompt.resume"
+    case promptDeny = "prompt.deny"
+    case fieldAgent = "field.agent"
+    case fieldApp = "field.app"
+    case fieldWindow = "field.window"
+    case fieldTarget = "field.target"
+    case fieldAction = "field.action"
+    case fieldIdentifier = "field.identifier"
+    case fieldLocation = "field.location"
+    case actionClick = "action.click"
+    case actionHover = "action.hover"
+    case actionTypeText = "action.typeText"
+    case actionPressKey = "action.pressKey"
+    case actionScroll = "action.scroll"
+    case actionPointerDrag = "action.pointerDrag"
+    case actionHTML5Drag = "action.html5Drag"
+    case permissionTitle = "permission.title"
+    case permissionIntro = "permission.intro"
+    case permissionAccessibility = "permission.accessibility"
+    case permissionAccessibilityUse = "permission.accessibility.use"
+    case permissionScreenRecording = "permission.screenRecording"
+    case permissionScreenRecordingUse = "permission.screenRecording.use"
+    case permissionInputMonitoring = "permission.inputMonitoring"
+    case permissionInputMonitoringUse = "permission.inputMonitoring.use"
+    case permissionGranted = "permission.granted"
+    case permissionMissing = "permission.missing"
+    case permissionRequest = "permission.request"
+    case permissionRequestLabel = "permission.request.label"
+}
+
+/// Looks texts up in the human's preferred language. It picks the language itself because a
+/// resource bundle otherwise follows the localizations of the app that contains it.
+struct Localizer: Sendable {
+    let language: String
+    private let bundle: Bundle
+
+    init(preferences: [String] = Locale.preferredLanguages) {
+        language = Bundle.preferredLocalizations(from: ["en", "ko"], forPreferences: preferences).first ?? "en"
+        guard let path = Bundle.module.path(forResource: language, ofType: "lproj"), let bundle = Bundle(path: path) else {
+            preconditionFailure("OverlayUI is missing its \(language) texts")
+        }
+        self.bundle = bundle
+    }
+
+    func callAsFunction(_ message: Message, _ arguments: String...) -> String {
+        let format = bundle.localizedString(forKey: message.rawValue, value: nil, table: nil)
+        return arguments.isEmpty ? format : String(format: format, arguments: arguments)
+    }
+}

@@ -1,0 +1,77 @@
+import CoreGraphics
+import SeatCore
+
+/// The texts of one prompt. Only `rows` hold untrusted text, each value in its own field.
+struct PromptContent: Equatable {
+    struct Row: Equatable {
+        let label: String
+        let value: String
+    }
+
+    let title: String
+    let rows: [Row]
+    let notes: [String]
+    let approve: String
+    let deny: String
+    let hardwareOnly: String
+
+    @MainActor
+    init(_ subject: PromptSubject, names: SeatNames) {
+        let text = names.text
+        deny = text(.promptDeny)
+        hardwareOnly = text(.promptHardwareOnly)
+        switch subject {
+        case .action(let request):
+            let window = names.directory.describe(request.window)
+            title = text(request.reason == .pointerTakeover ? .promptTakeoverTitle : .promptActionTitle)
+            rows = [
+                Row(label: text(.fieldAgent), value: names.seat(request.seat)),
+                Row(label: text(.fieldAction), value: text(request.intent.message)),
+                Row(label: text(.fieldTarget), value: UntrustedText.clean(request.label) ?? text(.labelUnknown)),
+                Row(label: text(.fieldApp), value: names.app(window)),
+                Row(label: text(.fieldWindow), value: names.title(window)),
+            ]
+            let reason: Message = switch request.reason {
+            case .risk(.risky): .promptRisky
+            case .risk(.unclassified), .risk(.safe): .promptUnclassified
+            case .pointerTakeover: .promptTakeoverNote
+            }
+            notes = [text(reason), text(.promptNamesNote)]
+            approve = text(.promptAllowOnce)
+        case .newApp(let app):
+            title = text(.promptNewAppTitle)
+            let name = UntrustedText.clean(app.name) ?? text(.appUnknown)
+            let details = [(Message.fieldIdentifier, app.bundleIdentifier), (.fieldLocation, app.path)]
+            rows = [Row(label: text(.fieldApp), value: name)] + details.compactMap { field, value in
+                UntrustedText.clean(value).map { Row(label: text(field), value: $0) }
+            }
+            notes = [text(.promptNewAppNote)]
+            approve = text(.promptAllowApp)
+        case .resume:
+            title = text(.promptResumeTitle)
+            rows = []
+            notes = [text(.promptResumeNote)]
+            approve = text(.promptResume)
+        }
+    }
+
+    /// Top right of the display, below the menu bar.
+    static func frame(size: CGSize, on display: Display) -> CGRect {
+        let area = display.visibleFrame.insetBy(dx: 16, dy: 16)
+        return CGRect(x: max(area.maxX - size.width, area.minX), y: area.minY, width: size.width, height: size.height)
+    }
+}
+
+extension IntentKind {
+    var message: Message {
+        switch self {
+        case .click: .actionClick
+        case .hover: .actionHover
+        case .typeText: .actionTypeText
+        case .pressKey: .actionPressKey
+        case .scroll: .actionScroll
+        case .pointerDrag: .actionPointerDrag
+        case .html5Drag: .actionHTML5Drag
+        }
+    }
+}

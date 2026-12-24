@@ -41,7 +41,7 @@ import Testing
         let app = try TestApp(capabilities: Self.report("go"), environment: [Features.publicOnlySwitch: "1"])
         let list = try #require(app.composition.menu.items().first { $0.submenu != nil }?.submenu?.items)
         #expect(list.count == Gate.allCases.count)
-        #expect(list.count { $0.subtitle == "Off: Polypointer was started with public features only." } == 2)
+        #expect(list.count { $0.subtitle == "Off: turned off when Polypointer was started." } == 2)
         #expect(list.count { $0.subtitle == "Off: not part of this version." } == Gate.allCases.count - 2)
     }
 

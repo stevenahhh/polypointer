@@ -26,6 +26,7 @@ enum Message: String, CaseIterable, Sendable {
     case menuResume = "menu.resume"
     case menuPermissions = "menu.permissions"
     case menuHeld = "menu.held"
+    case menuHeldDetail = "menu.held.detail"
     case menuHeldChosen = "menu.held.chosen"
     case menuHeldMore = "menu.held.more"
     case menuNoSeats = "menu.noSeats"

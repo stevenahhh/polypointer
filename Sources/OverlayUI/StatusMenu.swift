@@ -111,7 +111,9 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         let rows = openRows ?? model.held
         guard !rows.isEmpty else { return }
         addSeparator()
-        menu.addItem(note(text(.menuHeld)))
+        let header = note(text(.menuHeld))
+        header.subtitle = text(.menuHeldDetail)
+        menu.addItem(header)
         for row in rows {
             let now = model.held.first { $0.app == row.app }
             let item = NSMenuItem()

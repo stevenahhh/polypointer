@@ -34,7 +34,7 @@ struct AppText: Sendable {
         }
     }
 
-    var features: String { pick("Optional features", "선택 기능") }
+    var features: String { pick("Features on This Mac", "이 Mac의 기능") }
 
     var cannotAct: AppProblem {
         problem(
@@ -71,8 +71,8 @@ struct AppText: Sendable {
         switch gate {
         case .sameAppFocus: pick("Acting in the app you use", "사용 중인 앱에서 작업")
         case .sameAppFocusPrivate: pick("Acting in the app you use, faster", "사용 중인 앱에서 더 빠르게 작업")
-        case .keyHold: pick("Holding your keys for a moment", "키 입력을 잠시 보관")
-        case .keyHoldPrivate: pick("Holding your keys for a shorter moment", "키 입력을 더 짧게 보관")
+        case .keyHold: pick("Pausing your typing for a moment while an agent acts", "에이전트가 작업하는 동안 키 입력을 잠시 보류")
+        case .keyHoldPrivate: pick("Pausing your typing for a shorter moment", "키 입력을 더 짧게 보류")
         case .browserBackground: pick("Browser in the background", "백그라운드 브라우저")
         case .mouseSeize: pick("Second mouse", "두 번째 마우스")
         case .otherAppFirstMouseClick:
@@ -83,7 +83,7 @@ struct AppText: Sendable {
     func state(_ off: Features.Off?) -> String {
         switch off {
         case nil: pick("On", "켜짐")
-        case .forcedOff: pick("Off: Polypointer was started with public features only.", "꺼짐: 공개 기능만 사용하도록 실행했습니다.")
+        case .forcedOff: pick("Off: turned off when Polypointer was started.", "꺼짐: Polypointer를 실행할 때 껐습니다.")
         case .buildNotMeasured: pick("Off: not tested on this version of macOS.", "꺼짐: 이 macOS 버전에서 시험하지 않았습니다.")
         case .notMeasured: pick("Off: not tested yet.", "꺼짐: 아직 시험하지 않았습니다.")
         case .failed: pick("Off: the test on this version of macOS failed.", "꺼짐: 이 macOS 버전의 시험을 통과하지 못했습니다.")

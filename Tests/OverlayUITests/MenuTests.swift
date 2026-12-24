@@ -73,16 +73,16 @@ struct MenuTests {
         harness.apply(Fixture.acting(seat, nil))
         #expect(harness.details.first?.hasPrefix("Clicking") == true)
         let request = try await harness.prompt.ask()
-        #expect(harness.details == ["Waiting for your approval: \u{2068}Editor\u{2069}, \u{2068}Notes\u{2069}"])
+        #expect(harness.details == ["Waiting for your answer: \u{2068}Editor\u{2069}, \u{2068}Notes\u{2069}"])
         harness.prompt.settle()
         harness.prompt.click(.approve)
         #expect(harness.details.first?.hasPrefix("Clicking") == true)
         _ = try await within { await request.value }
     }
 
-    private static let heldNote = "Connection requests on hold. Choose a program, then connect again from it."
-    private static let chosenNote = "Checked: connect again from the program within 5 minutes."
-    private static let moreNote = "More programs are waiting."
+    private static let heldNote = "Connection Requests on Hold"
+    private static let chosenNote = "Now connect again from that app, within 5 minutes."
+    private static let moreNote = "More apps are waiting."
 
     private func connect(_ app: ConnectingApp) async throws -> PromptAnswer {
         try await within { await overlay.prompts.askToConnect(app, within: .seconds(60)) }
@@ -273,12 +273,12 @@ struct MenuTests {
 
     @Test func stuckInputNamesItsWindowUntilTheWindowIsGone() {
         harness.apply(.inputStuck(Fixture.window, unreleased: [.cdp]))
-        #expect(harness.titles.contains("A button or key may still be held down"))
+        #expect(harness.titles.contains("Close this window"))
         #expect(harness.details.contains { $0.contains("Editor") && $0.contains("Notes") })
         harness.directory.windows = [:]
         overlay.menuItems[0].menu?.update()
         harness.apply(.opened(seat))
-        #expect(!harness.titles.contains("A button or key may still be held down"))
+        #expect(!harness.titles.contains("Close this window"))
     }
 
     @Test func aTakenShortcutIsReplacedAndReported() {

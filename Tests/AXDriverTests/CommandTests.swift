@@ -27,8 +27,8 @@ import Testing
         ("AXButton", nil, "AXGroup"), ("AXButton", "AXToggle", "AXGroup"), ("AXMenuItem", nil, "AXMenu"), ("AXLink", nil, "AXGroup"),
         ("AXImage", nil, "AXGroup"), ("AXStaticText", nil, "AXGroup"), ("AXIncrementor", nil, "AXGroup"), ("AXCell", nil, "AXGroup"),
         ("AXSomethingNew", nil, "AXGroup"),
-        // A button that stays down, and a segment of a control in the toolbar.
-        ("AXCheckBox", "AXToggle", "AXGroup"), ("AXCheckBox", nil, "AXToolbar"), ("AXRadioButton", nil, "AXToolbar"),
+        ("AXCheckBox", nil, "AXGroup"), ("AXCheckBox", "AXSwitch", "AXGroup"), ("AXCheckBox", "AXToggle", "AXGroup"),
+        ("AXRadioButton", nil, "AXRadioGroup"), ("AXSlider", nil, "AXToolbar"), ("AXDisclosureTriangle", nil, "AXToolbar"),
     ] as [(String, String?, String)])
     func whatMaySendACommandIsNotPressedWhileThePersonIsInAnotherWindowOfTheApp(role: String, subrole: String?, place: String) async throws {
         add(role, subrole: subrole, in: place)
@@ -39,8 +39,8 @@ import Testing
     }
 
     @Test(arguments: [
-        ("AXCheckBox", nil, "AXGroup"), ("AXCheckBox", "AXSwitch", "AXGroup"), ("AXRadioButton", nil, "AXRadioGroup"),
         ("AXDisclosureTriangle", nil, "AXGroup"), ("AXSlider", nil, "AXGroup"), ("AXButton", nil, "AXWebArea"), ("AXLink", nil, "AXWebArea"),
+        ("AXCheckBox", nil, "AXWebArea"), ("AXRadioButton", nil, "AXWebArea"),
     ] as [(String, String?, String)])
     func whatActsOnItselfAndWebContentArePressedThere(role: String, subrole: String?, place: String) async throws {
         add(role, subrole: subrole, in: place)

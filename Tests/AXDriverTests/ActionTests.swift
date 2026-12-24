@@ -529,7 +529,7 @@ private func type(_ text: String, _ ref: ElementRef) -> Intent { .typeText(text,
     @Test func aPressThatMovesTheFocusIsReported() async throws {
         addLamp()
         harness.putPersonIntoTheSameApp()
-        app.change { state in state.change(10) { $0.attributes.role = "AXCheckBox" } }
+        app.change { state in state.change(10) { $0.attributes.role = "AXDisclosureTriangle" } }
         let ref = try await harness.ref("Light")
         app.change { $0.onPress = { _, state in
             state.focused = FakeApp.root

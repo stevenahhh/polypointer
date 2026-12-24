@@ -68,17 +68,12 @@ extension AccessibilityDriver {
 
     /// Whether pressing it may send a command to the key or main window of the app. A native button does so
     /// when it has no target of its own, and nothing shows whether it has one. So everything counts that is
-    /// not known to act on itself, also a field with a press action, and in a toolbar everything does. Web
-    /// content does not, because its controls belong to the page.
+    /// not known to act on itself, also a field with a press action, and in a toolbar everything does. Check
+    /// boxes and radio buttons send an action the same way, and they change themselves, which would look like
+    /// proof; where it goes is not measured. Web content does not, because its controls belong to the page.
     func maySendCommand(_ target: Referenced) -> Bool {
         guard let path = try? target.path.map({ try calls.attributes(of: $0) }), let element = path.last else { return true }
-        let actsOnItself = switch element.role {
-        // A button that stays down is a check box too, with a subrole.
-        case "AXCheckBox": element.subrole != "AXToggle"
-        case "AXRadioButton", "AXSlider", "AXDisclosureTriangle": true
-        default: false
-        }
-        if actsOnItself, !path.contains(where: { $0.role == "AXToolbar" }) { return false }
+        if ["AXSlider", "AXDisclosureTriangle"].contains(element.role), !path.contains(where: { $0.role == "AXToolbar" }) { return false }
         return isInWebContent(target) != true
     }
 

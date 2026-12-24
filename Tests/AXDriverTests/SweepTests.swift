@@ -99,7 +99,7 @@ final class SteppedCalls: AccessibilityCalls, WindowLocating {
         for id in Int32(31)...40 { app.add(id, "AXStaticText", value: .text("line \(id)"), to: 30) }
         // The person types in another window of the app, where only what sends no command is pressed.
         if change == .personEntersWindow { harness.putPersonIntoTheSameApp() }
-        let pressed = change == .personEntersWindow ? "AXCheckBox" : "AXButton"
+        let pressed = change == .personEntersWindow ? "AXDisclosureTriangle" : "AXButton"
         let intent: Intent
         switch action {
         case .press:

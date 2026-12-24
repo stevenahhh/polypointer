@@ -48,7 +48,6 @@ final class PromptView: NSView {
     static let valueFont = NSFont.systemFont(ofSize: 13, weight: .medium)
     private static let margin: CGFloat = 20
     private static let columnSpacing: CGFloat = 12
-    private static let lineHeight: CGFloat = 18
     private static var innerWidth: CGFloat { width - 2 * margin }
 
     init(
@@ -124,7 +123,10 @@ final class PromptView: NSView {
         let nameWidth = ceil(names.map(\.intrinsicContentSize.width).max() ?? 0)
         let valueWidth = innerWidth - columnSpacing - nameWidth
         let values = rows.map { row in
-            let value = untrustedLabel(row, width: valueWidth)
+            let value = NSTextField.bounded(
+                row.value, font: row.isClaim ? .systemFont(ofSize: valueFont.pointSize) : valueFont,
+                color: row.isClaim ? .secondaryLabelColor : .labelColor, width: valueWidth, maxLines: row.maxLines
+            )
             value.setAccessibilityLabel("\(row.label): \(row.value)")
             return value
         }
@@ -135,26 +137,6 @@ final class PromptView: NSView {
         grid.column(at: 0).width = nameWidth
         grid.column(at: 1).width = valueWidth
         return grid
-    }
-
-    /// Bounded by its layout: a fixed line height, whatever fonts the text needs, and a maximum
-    /// number of lines, so the buttons below stay on the display. What does not fit ends in an ellipsis.
-    private static func untrustedLabel(_ row: PromptContent.Row, width: CGFloat) -> NSTextField {
-        let label = NSTextField.wrapping("", font: valueFont, color: .labelColor, width: width)
-        let paragraph = NSMutableParagraphStyle()
-        paragraph.minimumLineHeight = lineHeight
-        paragraph.maximumLineHeight = lineHeight
-        paragraph.lineBreakStrategy = .hangulWordPriority
-        label.attributedStringValue = NSAttributedString(
-            string: row.value, attributes: [
-                .font: row.isClaim ? .systemFont(ofSize: valueFont.pointSize) : valueFont,
-                .foregroundColor: row.isClaim ? NSColor.secondaryLabelColor : .labelColor, .paragraphStyle: paragraph,
-            ]
-        )
-        label.maximumNumberOfLines = row.maxLines
-        label.cell?.truncatesLastVisibleLine = true
-        label.heightAnchor.constraint(lessThanOrEqualToConstant: CGFloat(row.maxLines) * lineHeight + 2).isActive = true
-        return label
     }
 }
 

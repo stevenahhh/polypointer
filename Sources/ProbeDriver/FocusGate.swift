@@ -2,7 +2,7 @@ import Foundation
 
 /// Why a click on window B is lost while A of the same app is key, and which restore gives A the focus back.
 ///   focus-gate [--part PART] [--recipe SHAPE+RESTORE] [--trials N] [--variants A,B] [--passing A,B] [--stall-ms MS]
-///     --part      survey    every case twice, under the setting "survey": which ones are worth more trials
+///     --part      survey    every case twice, the inactive ones last, under the setting "survey": which ones are worth more trials
 ///                 cause     the variants of FocusShape.causes, which differ in one factor from the one they are compared with
 ///                 restore   the shape of the recipe with each way of restoring
 ///                 recipe    the recipe itself (default), every fifth trial on a view that accepts the first click
@@ -95,8 +95,15 @@ enum FocusGate {
                 return refuse("--passing names a variant that does not run")
             }
             options.cases = chosen
-            options.planned = min(trials ?? (part == "survey" ? chosen.count * 2 : batch), batch)
-            if part == "survey" { options.recipe = "survey" }
+            options.planned = min(trials ?? batch, batch)
+            if part == "survey" {
+                // ProbeTarget may not get the front back after an inactive trial, so nothing comes after those.
+                let others = chosen.filter { !$0.needsInactiveTarget }, last = chosen.filter(\.needsInactiveTarget)
+                options.cases = others + others + last + last
+                guard options.cases.count <= batch else { return refuse("a survey of \(chosen.count) cases does not fit one run") }
+                options.planned = min(trials ?? batch, options.cases.count)
+                options.recipe = "survey"
+            }
             return options
         }
 

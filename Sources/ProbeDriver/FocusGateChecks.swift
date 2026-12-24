@@ -152,7 +152,13 @@ enum FocusGateChecks {
 
         let survey = FocusGate.Options.parse(["--part", "survey"])
         check("a survey fits one batch and runs every case twice",
-              survey.map { $0.planned == $0.cases.count * 2 && $0.planned <= 50 && $0.recipe == "survey" } == true)
+              survey.map { survey in
+                  survey.planned == survey.cases.count && survey.planned <= 50 && survey.recipe == "survey"
+                      && survey.cases.allSatisfy { one in survey.cases.filter { $0 == one }.count == 2 }
+              } == true)
+        check("a survey ends with both repeats of the inactive trials",
+              survey?.cases.suffix(4).allSatisfy(\.needsInactiveTarget) == true
+                  && survey?.cases.dropLast(4).contains(where: \.needsInactiveTarget) == false)
         let series = FocusGate.Options.parse(["--trials", "1000"])
         check("one run is one batch", series?.planned == 50 && series?.cases.allSatisfy { $0.sub == "recipe" } == true)
         check("one recipe trial in five meets a view that accepts the first click, the first one too",

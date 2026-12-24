@@ -151,7 +151,7 @@ extension SeatEngine {
 
             if case .value(let result) = raced {
                 takeRequestedStop()
-                let believed = Self.believed(result, refusal: validity.refusal)
+                let believed = Self.believed(result, refusal: validity.refusal, eventsPosted: validity.eventsPosted)
                 if let cause = Self.cutCause(believed, interrupted: action.interrupted, focusLoss: validity.focusLoss) {
                     return stopped(cause, kind, unreleased: await endAndRelease(kind, seat: seat, window: window, action: action))
                 }
@@ -192,13 +192,18 @@ extension SeatEngine {
         }
     }
 
-    /// What a backend's answer is worth when its permit refused an event. Success is not believed,
+    /// What a backend's answer is worth when its permit refused an event or was never asked for one. Success is not believed,
     /// because the action did not run to its end, and `stopped` gives way to the real refusal. Whoever claims success
     /// may have acted, so no other backend tries again.
-    static func believed(_ result: Result<Delivery, ActionError>, refusal: ActionError?) -> Result<Delivery, ActionError> {
+    static func believed(
+        _ result: Result<Delivery, ActionError>, refusal: ActionError?, eventsPosted: Int
+    ) -> Result<Delivery, ActionError> {
         switch result {
-        case .success:
-            guard let refusal else { return result }
+        case .success(let delivery):
+            guard let refusal else {
+                guard eventsPosted == 0, case .verified = delivery.proof else { return result }
+                return .failure(.dispatchedUnverified(Observation("backend reported success without an authorized event")))
+            }
             guard case .notDispatched = refusal else { return .failure(refusal) }
             return .failure(.dispatchedUnverified(Observation("backend reported success although the permit refused an event")))
         case .failure(.stopped): return refusal.map { .failure($0) } ?? result

@@ -41,6 +41,10 @@ final class StopEpoch: Sendable {
         }
     }
 
+    /// False when a stop came after `epoch`. A stop on another thread comes before this or after it, never in
+    /// the middle.
+    func allowsResume(since epoch: UInt64) -> Bool { state.withLock { _ in current == epoch } }
+
     func arrived(_ epoch: UInt64) { state.withLock { _ = $0.waiting.removeValue(forKey: epoch) } }
 
     /// The cause of the first stop that is on its way.

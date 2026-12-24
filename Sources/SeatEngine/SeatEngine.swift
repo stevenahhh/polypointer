@@ -245,8 +245,8 @@ public actor SeatEngine: CursorStream {
         if !isStopped, let cause = stopEpoch.requested { latch(cause, epoch: stopEpoch.current) }
     }
 
-    func resume() {
-        guard isStopped else { return }
+    func resume(since epoch: UInt64) {
+        guard isStopped, stopEpoch.allowsResume(since: epoch) else { return }
         stopCause = nil
         hub.emit(.resumed)
     }

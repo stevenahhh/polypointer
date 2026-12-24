@@ -140,6 +140,19 @@ private final class WatchingBackend: InputBackend {
         #expect(next.isStopped && !next.told.hasFired)
     }
 
+    /// The resume was sent before the stop and reaches the engine after it.
+    @Test func aResumeThatIsLateDoesNotUndoAStop() async throws {
+        let backend = FakeBackend(.cdp), h = try Harness([backend]), seat = try await h.seat()
+        try await h.stop()
+        let decided = try await within { await h.host.snapshot() }.stopEpoch
+        try await h.stop()
+        try await within { await h.host.resume(since: decided) }
+        #expect(try await within { await h.host.snapshot() }.isStopped)
+        #expect(try await h.perform(Fixture.click, seat).outcome == .stopped(.humanStop, eventsPosted: 0))
+        try await within { await h.host.resume(since: decided + 1) }
+        #expect(try await h.perform(Fixture.click, seat).outcome == Fixture.verifiedClick)
+    }
+
     /// Its news has not reached the engine yet, but nobody can act any more.
     @Test func aSnapshotShowsAStopThatIsOnItsWay() async throws {
         let h = try Harness([])

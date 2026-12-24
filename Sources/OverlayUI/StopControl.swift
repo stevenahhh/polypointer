@@ -2,14 +2,11 @@ import SeatCore
 
 /// The one path for the human's stop and resume, in the order in which they were decided.
 ///
-/// A stop is in force when `stop` returns, on the thread of the caller, and waits for nothing. A resume waits until everything decided before
-/// it has finished and is dropped when a stop was decided after it, here or elsewhere. A stop that
-/// finds a resume already sent is sent again after it, so the engine cannot end up resumed.
+/// A stop is in force when `stop` returns, on the thread of the caller, and waits for nothing. A resume waits
+/// until everything decided before it has finished, and is dropped when a stop was decided after it, here or
+/// elsewhere. One that was sent already names the stops it knew of, and the engine refuses it after any other.
 ///
-/// The engine counts every stop. Those beyond the ones sent here are foreign. A resume counts them
-/// just before it is sent, because a stop from here can hide one while it is under way, and once
-/// more afterwards: a foreign stop that slipped in between is sent again. The engine can then run
-/// for the moment between the two, but it ends up stopped.
+/// The engine counts every stop. Those beyond the ones sent here are foreign.
 @MainActor
 final class StopControl {
     /// How many stops had been decided at some moment.
@@ -17,16 +14,15 @@ final class StopControl {
 
     private let stopEpoch: @Sendable () async -> UInt64
     private let beginStop: @Sendable (StopCause) -> Task<Void, Never>
-    private let resumeAll: @Sendable () async -> Void
+    private let resumeAll: @Sendable (_ epoch: UInt64) async -> Void
     private var stops = 0
     private var sent: UInt64 = 0
     private var foreign: UInt64 = 0
-    private var openResumes = 0
     private var last: Task<Void, Never>?
 
     init(
         stopEpoch: @escaping @Sendable () async -> UInt64, beginStop: @escaping @Sendable (StopCause) -> Task<Void, Never>,
-        resumeAll: @escaping @Sendable () async -> Void
+        resumeAll: @escaping @Sendable (_ epoch: UInt64) async -> Void
     ) {
         self.stopEpoch = stopEpoch
         self.beginStop = beginStop
@@ -41,11 +37,9 @@ final class StopControl {
         let first = send(for: cause)
         stops += 1
         let earlier = last
-        let overtakesResume = openResumes > 0
         let task = Task {
             await first.value
             await earlier?.value
-            if overtakesResume { await send(for: cause).value }
         }
         last = task
         return task
@@ -63,15 +57,12 @@ final class StopControl {
     @discardableResult
     func resume(decidedAfter mark: Mark) -> Task<Void, Never> {
         let earlier = last
-        openResumes += 1
         let task = Task {
-            defer { openResumes -= 1 }
             await earlier?.value
             guard self.mark == mark else { return }
             let epoch = await stopEpoch()
             guard self.mark == mark, foreignStops(in: epoch) <= foreign else { return }
-            await resumeAll()
-            if foreignStops(in: await stopEpoch()) > foreignStops(in: epoch) { await send(for: .humanStop).value }
+            await resumeAll(epoch)
         }
         last = task
         return task

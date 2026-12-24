@@ -11,7 +11,7 @@ private struct OtherStream: SeatControl {
 
     func beginStop(for cause: StopCause) -> Task<Void, Never> { host.beginStop(for: cause) }
     func unseenStop(since epoch: UInt64) -> StopCause? { host.unseenStop(since: epoch) }
-    func resume() async { await host.resume() }
+    func resume(since epoch: UInt64) async { await host.resume(since: epoch) }
     func snapshot() async -> EngineSnapshot { await host.snapshot() }
     func cursorEvents() -> AsyncStream<CursorUpdate> { updates }
 }

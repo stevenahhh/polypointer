@@ -62,7 +62,12 @@ public final class SeatHost: Sendable {
     /// `stopEpoch` is older than that stop. Answers at once, on any thread, also while the engine is stuck.
     public func unseenStop(since epoch: UInt64) -> StopCause? { engine.stopEpoch.latest(since: epoch) }
 
-    public func resume() async { await engine.resume() }
+    /// `epoch` is the `stopEpoch` that was seen when the human decided. Refused when anybody stopped after it, so a
+    /// stop is final when its call returns, whatever was sent before it.
+    public func resume(since epoch: UInt64) async { await engine.resume(since: epoch) }
+
+    /// For a caller that knows of no other one who stops.
+    public func resume() async { await resume(since: engine.stopEpoch.current) }
 
     /// Only for a process that ends while the engine does not answer, for example because a backend blocks
     /// it: every backend is asked directly to release what it holds. The engine must not be used

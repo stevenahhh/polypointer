@@ -70,7 +70,7 @@ public final class SeatOverlay {
         self.permissions = permissions
         self.control = StopControl(
             stopEpoch: { await control.snapshot().stopEpoch }, beginStop: { control.beginStop(for: $0) },
-            resumeAll: { await control.resume() }
+            resumeAll: { await control.resume(since: $0) }
         )
         watch = EngineWatch(control: control, clock: clock)
         hotKey = StopHotKey(registrar: registrar)

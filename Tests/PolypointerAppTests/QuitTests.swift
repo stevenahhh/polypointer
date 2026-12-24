@@ -223,7 +223,7 @@ final class StuckBackend: InputBackend {
         await app.composition.start()
         #expect(!FileManager.default.fileExists(atPath: app.socket))
         try await eventually("the engine stopped") { await app.host.snapshot().isStopped }
-        await app.composition.control.resume()
+        await app.composition.control.resume(since: app.host.snapshot().stopEpoch)
         #expect(await app.host.snapshot().isStopped)
         await app.stop()
     }

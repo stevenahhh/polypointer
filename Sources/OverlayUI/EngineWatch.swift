@@ -10,7 +10,8 @@ public protocol SeatControl: CursorStream {
     func beginStop(for cause: StopCause) -> Task<Void, Never>
     /// Why agents were stopped last, if a snapshot with this `stopEpoch` does not show it yet. Answers at once.
     func unseenStop(since epoch: UInt64) -> StopCause?
-    func resume() async
+    /// Does nothing when anybody stopped after `epoch`.
+    func resume(since epoch: UInt64) async
     func snapshot() async -> EngineSnapshot
 }
 

@@ -4,7 +4,7 @@ import Testing
 
 @MainActor
 struct StopControlTests {
-    @Test func aStopDuringAResumeIsSentAtOnceAndAgainAfterIt() async throws {
+    @Test func aStopDuringAResumeIsSentAtOnce() async throws {
         let calls = Mutex<[String]>([])
         let resumeEntered = Counter()
         let release = Counter()
@@ -14,7 +14,7 @@ struct StopControlTests {
                 calls.withLock { $0.append("stop") }
                 return Task {}
             },
-            resumeAll: {
+            resumeAll: { _ in
                 resumeEntered.add()
                 try? await release.wait()
                 calls.withLock { $0.append("resume") }
@@ -27,12 +27,12 @@ struct StopControlTests {
         #expect(calls.withLock { $0 } == ["stop"])
         release.add()
         try await within { await stop.value }
-        #expect(calls.withLock { $0 } == ["stop", "resume", "stop"])
+        #expect(calls.withLock { $0 } == ["stop", "resume"])
     }
 
     @Test func aResumeThatHasNotStartedIsDroppedByAStop() async throws {
         let resumed = Counter()
-        let control = StopControl(stopEpoch: { 0 }, beginStop: { _ in Task {} }, resumeAll: { resumed.add() })
+        let control = StopControl(stopEpoch: { 0 }, beginStop: { _ in Task {} }, resumeAll: { _ in resumed.add() })
         let resume = control.resume(decidedAfter: control.mark)
         let stop = control.stop()
         try await within { await resume.value }
@@ -42,7 +42,7 @@ struct StopControlTests {
 
     @Test func aResumeDecidedBeforeAStopIsDroppedEvenIfItIsSentLater() async throws {
         let resumed = Counter()
-        let control = StopControl(stopEpoch: { 0 }, beginStop: { _ in Task {} }, resumeAll: { resumed.add() })
+        let control = StopControl(stopEpoch: { 0 }, beginStop: { _ in Task {} }, resumeAll: { _ in resumed.add() })
         let mark = control.mark
         control.stop()
         try await within { await control.resume(decidedAfter: mark).value }
@@ -66,7 +66,7 @@ struct StopControlTests {
                     calls.withLock { $0.append("stop") }
                 }
             },
-            resumeAll: { @MainActor in calls.withLock { $0.append("resume") } }
+            resumeAll: { @MainActor _ in calls.withLock { $0.append("resume") } }
         )
         control.stop()
         control.stop()

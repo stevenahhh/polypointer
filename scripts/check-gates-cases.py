@@ -1245,10 +1245,10 @@ def all_cases(checker):
         ("click", 1, {"deliveries": 1, "activations": 0}, {"notMeasured": {"passedWindows": "not read"}, "pass": False})]),
        "no-go", click="no-go")
     one("a survey of other applications never counts", "other-app-click", other_app(series="survey"), 1, "settings.series")
-    both_controls = [("commandMainB", 50, COMMANDED, {"variant": name}) for name in ("button", "toolbar")]
+    both_controls = [("commandMainB", 50, COMMANDED, {"variant": name}) for name in ("button", "toolbar", "checkBox")]
     go("commands stay in the main window", "other-app-click", other_app(extra=both_controls), "go", commandMainB="go")
     go("only buttons were tried", "other-app-click", other_app(extra=[
-        ("commandMainB", 100, COMMANDED, {"variant": "button"})]), "go", commandMainB="untested")
+        ("commandMainB", 150, COMMANDED, {"variant": "button"})]), "go", commandMainB="untested")
     go("a command that went elsewhere does not decide the clicks", "other-app-click", other_app(extra=[*both_controls, (
         "commandMainB", 1, {**COMMANDED, "commandsInPressedWindow": 0, "commandsInOtherWindow": 1},
         {"variant": "toolbar", "pass": False})]), "go", commandMainB="no-go")

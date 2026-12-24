@@ -83,6 +83,8 @@ final class ProbeWindow: NSObject, NSWindowDelegate, NSTextViewDelegate, NSTextF
     private static let toolbarCommand = NSToolbarItem.Identifier("ToolbarCommand")
     private var secure: NSSecureTextField?
     private var extras: [NSView] = []
+    private let command = NSButton(title: "Command", target: nil, action: #selector(RecordingWindow.probeCommand))
+    private let checkBox = NSButton(checkboxWithTitle: "Command Box", target: nil, action: #selector(RecordingWindow.probeCommand))
     private let stack: NSStackView
     private(set) var plate: Plate?
     let slider = NSSlider(value: 0, minValue: 0, maxValue: 100, target: nil, action: nil)
@@ -99,7 +101,6 @@ final class ProbeWindow: NSObject, NSWindowDelegate, NSTextViewDelegate, NSTextF
             backing: .buffered, defer: false)
         let scroll = NSTextView.scrollableTextView()
         textView = scroll.documentView as! NSTextView
-        let command = NSButton(title: "Command", target: nil, action: #selector(RecordingWindow.probeCommand))
         stack = NSStackView(views: [scroll, field, button, pressCount, command, slider, canvas])
         super.init()
 
@@ -193,6 +194,19 @@ final class ProbeWindow: NSObject, NSWindowDelegate, NSTextViewDelegate, NSTextF
                 "side": Double(place.width), "color": color,
             ]
         }
+    }
+
+    /// A check box without a target beside the button "Command". Nothing else moves.
+    func showCheckBox(_ on: Bool) {
+        checkBox.removeFromSuperview()
+        guard on else { return }
+        checkBox.translatesAutoresizingMaskIntoConstraints = false
+        stack.addSubview(checkBox)
+        NSLayoutConstraint.activate([
+            checkBox.leadingAnchor.constraint(equalTo: command.trailingAnchor, constant: 16),
+            checkBox.centerYAnchor.constraint(equalTo: command.centerYAnchor),
+        ])
+        window.layoutIfNeeded()
     }
 
     /// A toolbar with one item that has no target of its own, like the button "Command". The top edge stays.

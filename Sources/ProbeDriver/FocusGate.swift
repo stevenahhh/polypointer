@@ -18,7 +18,7 @@ enum FocusGate {
     enum Case: Equatable {
         case click(sub: String, FocusVariant)
         case pointer(sub: String, variant: String, type: String, exposed: Bool, namesWindow: Bool)
-        case command
+        case command(FocusControl)
 
         var sub: String {
             switch self {
@@ -31,7 +31,7 @@ enum FocusGate {
             switch self {
             case .click(_, let variant): variant.name
             case .pointer(_, let name, _, _, _): name
-            case .command: nil
+            case .command(let control): control.rawValue
             }
         }
 
@@ -51,7 +51,7 @@ enum FocusGate {
             var outcome = switch self {
             case .click(_, let variant): await trial.click(variant)
             case .pointer(_, _, let type, _, let namesWindow): await trial.pointer(type, namesWindow: namesWindow)
-            case .command: await trial.command()
+            case .command(let control): await trial.command(control)
             }
             if let variant { outcome.detail["variant"] = variant }
             return outcome
@@ -131,6 +131,7 @@ enum FocusGate {
                     .pointer(sub: sub, variant: prefix + $0.0, type: type, exposed: $0.1, namesWindow: namesWindow)
                 }
             }
+            let commands = [Case.command(.button), .command(.checkBox)]
             let named = pointer("scroll", "scrollWheel", "named-"), hover = pointer("hover", "mouseMoved")
             let scroll = pointer("scroll", "scrollWheel", namesWindow: false) + named
             switch part {
@@ -140,7 +141,7 @@ enum FocusGate {
                     "baseline", "firstMouse", "keyPrimer", "keyAXMain", "command", "commandFirstMouse", "globalPoint", "globalPointKeyAXMain",
                 ]
                 return open.compactMap { name in causes.first { $0.variant == name } }
-                    + restores.filter { $0.variant == "restore-axRaise" } + named + [.command]
+                    + restores.filter { $0.variant == "restore-axRaise" } + named + commands
             case "cause": return causes
             case "restore": return restores
             case "recipe":
@@ -152,7 +153,7 @@ enum FocusGate {
                     + Array(repeating: plain, count: 4)
             case "scroll": return scroll
             case "hover": return hover
-            case "command": return [.command]
+            case "command": return commands
             default: return nil
             }
         }
@@ -174,7 +175,7 @@ enum FocusGate {
         else { return ExitCode.failure }
         log.note("variants that must pass", detail: ["names": options.passing.sorted()])
         let rig: FocusRig
-        switch await FocusRig.start(log) {
+        switch await FocusRig.start(log, showing: options.cases.contains(.command(.checkBox)) ? ["checkBox"] : []) {
         case .over(let code): return code
         case .ready(let ready): rig = ready
         }

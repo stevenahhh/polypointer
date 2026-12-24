@@ -7,7 +7,7 @@ import AppKit
 ///     --part    survey   every case twice, under the setting "survey", which never counts
 ///               count    one click on a view that accepts the first click (default); 200 are needed
 ///               scroll   a scroll that names its window
-///               command  a button and a toolbar item without a target, after B was made the main window
+///               command  a button, a toolbar item and a check box without a target, after B was made the main window
 ///     --trials  1...1000; one run does at most 50, so repeat it until the series is complete
 ///   other-app-gate --self-test   checks the logic against a simulated target; no screen, no permission
 enum OtherAppGate {
@@ -15,7 +15,7 @@ enum OtherAppGate {
         enum Action: Equatable {
             case click(FocusShape)
             case scroll(namesWindow: Bool)
-            case press(toolbar: Bool, afterMain: Bool)
+            case press(FocusControl, afterMain: Bool)
         }
 
         let sub: String
@@ -24,7 +24,7 @@ enum OtherAppGate {
 
         var loggedVariant: String? { ["variants", "command", "commandMainB"].contains(sub) ? name : nil }
         var acceptsFirstMouse: Bool { if case .click(let shape) = action { shape.acceptsFirstMouse } else { false } }
-        var needsToolbar: Bool { if case .press(toolbar: true, _) = action { true } else { false } }
+        var control: FocusControl? { if case .press(let control, _) = action { control } else { nil } }
         /// Cases of the survey that only say what happens.
         var isInformation: Bool { ["variants", "command"].contains(sub) }
 
@@ -33,7 +33,7 @@ enum OtherAppGate {
             var outcome = switch action {
             case .click(let shape): await trial.clickBehind(shape)
             case .scroll(let namesWindow): await trial.scrollBehind(namesWindow: namesWindow)
-            case .press(let toolbar, let afterMain): await trial.pressBehind(toolbar: toolbar, afterMain: afterMain)
+            case .press(let control, let afterMain): await trial.pressBehind(control, afterMain: afterMain)
             }
             outcome.detail["variant"] = name
             return outcome
@@ -51,12 +51,14 @@ enum OtherAppGate {
             Case(sub: "variants", name: "commandFirstMouse", action: .click(FocusShape(acceptsFirstMouse: true, command: true))),
             Case(sub: "variants", name: "scrollPlain", action: .scroll(namesWindow: false)),
             Case(sub: "variants", name: "scrollNamed", action: .scroll(namesWindow: true)),
-            Case(sub: "command", name: "button", action: .press(toolbar: false, afterMain: false)),
-            Case(sub: "command", name: "toolbar", action: .press(toolbar: true, afterMain: false)),
+            Case(sub: "command", name: "button", action: .press(.button, afterMain: false)),
+            Case(sub: "command", name: "toolbar", action: .press(.toolbar, afterMain: false)),
+            Case(sub: "command", name: "checkBox", action: .press(.checkBox, afterMain: false)),
         ] + commands
         static let commands = [
-            Case(sub: "commandMainB", name: "button", action: .press(toolbar: false, afterMain: true)),
-            Case(sub: "commandMainB", name: "toolbar", action: .press(toolbar: true, afterMain: true)),
+            Case(sub: "commandMainB", name: "button", action: .press(.button, afterMain: true)),
+            Case(sub: "commandMainB", name: "toolbar", action: .press(.toolbar, afterMain: true)),
+            Case(sub: "commandMainB", name: "checkBox", action: .press(.checkBox, afterMain: true)),
         ]
 
         var series = "count"
@@ -104,7 +106,7 @@ enum OtherAppGate {
         guard let log = GateLog(gate: "other-app-click", settings: ["series": options.series], planned: options.planned)
         else { return ExitCode.failure }
         let rig: FocusRig
-        switch await FocusRig.start(log, showsToolbar: options.cases.contains(where: \.needsToolbar)) {
+        switch await FocusRig.start(log, showing: Set(options.cases.compactMap(\.control)).subtracting([.button]).map(\.rawValue).sorted()) {
         case .over(let code): return code
         case .ready(let ready): rig = ready
         }
@@ -251,7 +253,7 @@ extension FocusTrial {
     }
 
     /// Presses a control of B that has no target of its own, and says which window got its command.
-    func pressBehind(toolbar: Bool, afterMain: Bool) async -> FocusOutcome {
+    func pressBehind(_ control: FocusControl, afterMain: Bool) async -> FocusOutcome {
         let start = stage.mark, began = hands.now
         server?.start()
         let mainBefore = await hands.mainWindow()
@@ -266,7 +268,7 @@ extension FocusTrial {
                 main = await hands.mainWindow()
             }
         }
-        let error = await hands.ax(toolbar ? .pressToolbarItem : .pressCommandButton)
+        let error = await hands.ax(control.step)
         _ = await stage.waitFor(from: start, timeout: Self.signal) { $0.kind == "command" }
         let after = await stage.request(["cmd": "state"], timeout: 3)
         let orders = await orders(since: start, began: began)

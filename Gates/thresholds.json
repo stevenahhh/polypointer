@@ -233,14 +233,14 @@
         },
         "commandMainB": {
           "required": false,
-          "minValidTrials": 100,
+          "minValidTrials": 150,
           "belowMinTrials": "untested",
           "minPassRate": 1.0,
           "maxInvalidShare": 0.05,
           "maxTrialSeconds": 10,
           "preconditions": ["targetInactive", "driverInFront", "driverOverB"],
           "interference": [],
-          "trialsPerVariant": {"button": 50, "toolbar": 50},
+          "trialsPerVariant": {"button": 50, "toolbar": 50, "checkBox": 50},
           "metrics": {
             "pressed": {"range": [0, 1], "integer": true, "bounds": {"min": {"min": 1}}},
             "mainIsB": {"range": [0, 1], "integer": true, "bounds": {"min": {"min": 1}}},
@@ -259,7 +259,7 @@
           "maxTrialSeconds": 10,
           "preconditions": ["targetInactive", "driverInFront", "driverOverB"],
           "interference": [],
-          "trialsPerVariant": {"button": 1, "toolbar": 1},
+          "trialsPerVariant": {"button": 1, "toolbar": 1, "checkBox": 1},
           "passRequires": {
             "commandsInPressedWindow": {"min": 1, "max": 1}, "commandsInOtherWindow": {"max": 0}, "activations": {"max": 0},
             "passedWindows": {"max": 0}

@@ -151,7 +151,20 @@ protocol FocusStage: AnyObject {
 
 extension TargetSession: FocusStage {}
 
-enum FocusAX { case main(String), raise(String), focusedWindow(String), pressCommandButton, pressToolbarItem }
+enum FocusAX { case main(String), raise(String), focusedWindow(String), pressCommandButton, pressToolbarItem, pressCheckBox }
+
+/// A control of B without a target of its own.
+enum FocusControl: String {
+    case button, toolbar, checkBox
+
+    var step: FocusAX {
+        switch self {
+        case .button: .pressCommandButton
+        case .toolbar: .pressToolbarItem
+        case .checkBox: .pressCheckBox
+        }
+    }
+}
 
 /// What a trial does. `LiveFocusHands` posts tagged events to ProbeTarget only and calls accessibility.
 @MainActor
@@ -432,10 +445,10 @@ struct FocusTrial {
     }
 
     /// Presses, through accessibility, a button of B that has no target of its own.
-    func command() async -> FocusOutcome {
+    func command(_ control: FocusControl = .button) async -> FocusOutcome {
         let start = stage.mark, began = hands.now
         server?.start()
-        let error = await hands.ax(.pressCommandButton)
+        let error = await hands.ax(control.step)
         _ = await stage.waitFor(from: start, timeout: Self.signal) { $0.kind == "command" }
         let after = await stage.request(["cmd": "state"], timeout: 3)
         let orders = await orders(since: start, began: began)
@@ -445,7 +458,7 @@ struct FocusTrial {
         if error != 0 {
             if facts.keyChanges > 0 { miss?(["keyChanges": Double(facts.keyChanges)]) }
             await giveBack(after)
-            let why = "the accessibility call on the button failed (\(error))"
+            let why = "the accessibility call on the control failed (\(error))"
             return FocusOutcome(
                 pass: false, metrics: ["pressed": 0, "keyChanges": Double(facts.keyChanges)],
                 notMeasured: ["commandsInPressedWindow": why, "commandsInKeyWindow": why], detail: ["receivers": receivers])

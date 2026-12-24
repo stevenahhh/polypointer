@@ -447,7 +447,7 @@ final class SimulatedTarget: FocusStage, FocusHands, ServerWatch {
         switch step {
         case .main("B") where !active: if !mainStays { main = "B" }
         case .main("B"), .focusedWindow("B"): makeKey("B")
-        case .pressCommandButton, .pressToolbarItem:
+        case .pressCommandButton, .pressToolbarItem, .pressCheckBox:
             emit("command", ["win": commandStaysInB ? "B" : active ? key : main])
             if pressTakesKey { makeKey("B") }
         default:

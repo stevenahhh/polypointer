@@ -107,6 +107,9 @@ final class LiveFocusHands: FocusHands {
                         ?? .invalidUIElement
                 case .pressCommandButton:
                     AXUIElementPerformAction(button.ref, kAXPressAction as CFString)
+                case .pressCheckBox:
+                    windows["B"].flatMap { Self.elements($0.ref, kAXChildrenAttribute).found.first { Self.string($0, kAXRoleAttribute) == kAXCheckBoxRole } }
+                        .map { AXUIElementPerformAction($0, kAXPressAction as CFString) } ?? .invalidUIElement
                 case .pressToolbarItem:
                     windows["B"].flatMap { Self.toolbarItem(of: $0.ref) }
                         .map { AXUIElementPerformAction($0, kAXPressAction as CFString) } ?? .invalidUIElement

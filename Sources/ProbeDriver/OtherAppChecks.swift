@@ -55,7 +55,7 @@ enum OtherAppChecks {
         check("a case that informs and never arrived did not lose", lost.outcome.metrics["deliveries"] == nil)
         check("a scroll without a window is no delivery", await attempt(named("variants", "scrollPlain")).outcome.metrics["deliveries"] == 0)
         check("a scroll that names its window arrives", await attempt(OtherAppGate.Options.scroll).outcome.pass)
-        for name in ["button", "toolbar"] {
+        for name in ["button", "toolbar", "checkBox"] {
             let plain = await attempt(named("command", name))
             check("\(name): a command that goes to A is seen", plain.outcome.metrics["commandsInOtherWindow"] == 1 && !plain.outcome.pass)
             let main = await attempt(named("commandMainB", name))

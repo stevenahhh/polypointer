@@ -18,7 +18,7 @@ struct FocusRig {
     let server = LiveServerWatch()
 
     /// Starts the input sentinel and ProbeTarget and finds its windows. Whatever is missing is named in the log.
-    static func start(_ log: GateLog, showsToolbar: Bool = false) async -> Start {
+    static func start(_ log: GateLog, showing extras: [String] = []) async -> Start {
         let tag = UInt64.random(in: 1...UInt64.max)
         guard let sentinel = await HumanSentinel.guardRun(tag: tag) else { return .over(ExitCode.notRun) }
         guard SyntheticInput(tag: tag).sessionTapProbe(), await sentinel.waitForTaggedEvents(atLeast: 1, timeout: 2) else {
@@ -29,7 +29,7 @@ struct FocusRig {
             let session = try await TargetSession.launch(tag: tag, log: log)
             // The app is still coming to the front when it says that it is ready.
             _ = await session.waitFor(from: 0, timeout: 2) { $0.kind == "active" && $0.bool("isActive") == true }
-            if showsToolbar { _ = try await answer(["cmd": "toolbar", "win": "B", "on": true], session) }
+            for extra in extras { _ = try await answer(["cmd": extra, "win": "B", "on": true], session) }
             let layout = try await answer(["cmd": "layout"], session)
             log.note("layout", detail: ["windows": layout.fields["windows"] ?? "none"])
             let spots = try FocusSpot.find(in: layout)

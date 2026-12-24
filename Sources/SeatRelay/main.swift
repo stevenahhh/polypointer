@@ -17,6 +17,8 @@ enum Relay {
     /// How long the app may take to close the seat after the client ended its input.
     static let closeTimeout = DispatchTimeInterval.seconds(15)
     static let clientEnded = Atomic<Bool>(false)
+    /// More than a client that ended can have left in the relay and its pipe.
+    static let finalSendBuffer: Int32 = 1 << 20
 
     static func run(_ arguments: [String]) throws -> Never {
         // Either side can leave at any time; a write must then fail instead of ending the relay.
@@ -36,8 +38,18 @@ enum Relay {
             throw RelayFailure(message: "usage: SeatRelay [--socket <path>]")
         }
 
+        guard fcntl(socket, F_SETFL, O_NONBLOCK) == 0 else { throw RelayFailure(message: "cannot set up the socket") }
+        let events = kqueue()
+        guard events >= 0 else { throw RelayFailure(message: "cannot watch the connection") }
+        // Not every kind of input can be watched, for example some devices. The relay then notices the
+        // end when it reads it.
+        var input = kevent(
+            ident: UInt(STDIN_FILENO), filter: Int16(EVFILT_READ), flags: UInt16(EV_ADD | EV_CLEAR), fflags: 0, data: 0, udata: nil
+        )
+        kevent(events, &input, 1, nil, 0, nil)
+
         Thread.detachNewThread {
-            if copy(from: STDIN_FILENO, to: socket) {
+            if copy(from: STDIN_FILENO, to: socket, whenFull: { waitForRoom(in: socket, events) }) {
                 clientEnded.store(true, ordering: .releasing)
                 shutdown(socket, SHUT_WR)
                 DispatchQueue.global().asyncAfter(deadline: .now() + closeTimeout) {
@@ -56,22 +68,47 @@ enum Relay {
         exit(1)
     }
 
+    private static func wait(for events: Int32, on descriptor: Int32) {
+        var wanted = pollfd(fd: descriptor, events: Int16(events), revents: 0)
+        poll(&wanted, 1, -1)
+    }
+
+    /// The app stops reading while too much waits to start. If the client ends meanwhile, the app must
+    /// still learn it at once, or it goes on with calls that nobody waits for. The end can only follow
+    /// the last byte, so the socket then gets room for all that is left.
+    private static func waitForRoom(in socket: Int32, _ events: Int32) {
+        var room = kevent(
+            ident: UInt(socket), filter: Int16(EVFILT_WRITE), flags: UInt16(EV_ADD | EV_ONESHOT), fflags: 0, data: 0, udata: nil
+        )
+        var seen = Array(repeating: kevent(), count: 2)
+        let count = kevent(events, &room, 1, &seen, 2, nil)
+        for event in seen.prefix(Int(max(count, 0))) where event.ident == UInt(STDIN_FILENO) && event.flags & UInt16(EV_EOF) != 0 {
+            var size = finalSendBuffer
+            // If this fails, the end is told once the app has read the rest.
+            setsockopt(socket, SOL_SOCKET, SO_SNDBUF, &size, socklen_t(MemoryLayout<Int32>.size))
+        }
+    }
+
     /// Copies until the input ends. False when a read or a write failed.
-    private static func copy(from input: Int32, to output: Int32) -> Bool {
+    private static func copy(from input: Int32, to output: Int32, whenFull: (() -> Void)? = nil) -> Bool {
         var buffer = [UInt8](repeating: 0, count: 64 * 1024)
         while true {
             let count = read(input, &buffer, buffer.count)
             if count == 0 { return true }
             if count < 0 {
                 if errno == EINTR { continue }
-                return false
+                guard errno == EAGAIN else { return false }
+                wait(for: POLLIN, on: input)
+                continue
             }
             var sent = 0
             while sent < count {
                 let written = buffer.withUnsafeBytes { write(output, $0.baseAddress! + sent, count - sent) }
                 if written < 0 {
                     if errno == EINTR { continue }
-                    return false
+                    guard errno == EAGAIN else { return false }
+                    if let whenFull { whenFull() } else { wait(for: POLLOUT, on: output) }
+                    continue
                 }
                 sent += written
             }

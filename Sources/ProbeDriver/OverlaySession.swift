@@ -178,6 +178,7 @@ final class OverlaySession {
     private func settled(seat: Int = 0) async throws -> Question {
         let question = try await ask(seat: seat)
         try await pause(OverlayStage.settle)
+        guard await stage.waitForButtons() else { throw Broken(reason: "the buttons of the prompt take no press") }
         return question
     }
 

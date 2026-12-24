@@ -153,10 +153,15 @@ final class OverlayCases {
         guard let question else { return nil }
         let rest = question.shownAt + OverlayStage.settle - ProcessInfo.processInfo.systemUptime
         if rest > 0 { try? await Task.sleep(for: .seconds(rest)) }
+        let isAwake = await stage.waitForButtons()
         let stayed = question.receipt == nil && stage.promptPanel != nil
-        promptHolds = ["promptShown": true, "promptStayed": stayed]
-        notReady = stayed ? nil : "the prompt ended before it takes clicks; the action ended as \(question.ending)"
-        return stayed ? question : nil
+        promptHolds = ["promptShown": true, "promptStayed": stayed, "buttonsReady": isAwake]
+        notReady = if !stayed {
+            "the prompt ended before it takes clicks; the action ended as \(question.ending)"
+        } else {
+            isAwake ? nil : "the buttons of the prompt take no press"
+        }
+        return stayed && isAwake ? question : nil
     }
 
     private func dropQuestion() async {

@@ -228,6 +228,16 @@ final class OverlayStage {
         return (deny, allow)
     }
 
+    static func buttonsTakePresses(in content: NSView) -> Bool {
+        promptButtons(in: content).map { [$0.deny, $0.allow].allSatisfy { ($0 as? NSControl)?.isEnabled == true } } ?? false
+    }
+
+    /// Until the buttons of the open prompt take a press. Those of a new one do not at first, and a posted click
+    /// that does nothing then would look like a refused one. False when it takes longer than a second.
+    func waitForButtons() async -> Bool {
+        await Self.wait(1) { self.promptPanel?.contentView.map(Self.buttonsTakePresses) ?? true }
+    }
+
     private static func view(_ name: NSUserInterfaceItemIdentifier, in view: NSView) -> NSView? {
         view.identifier == name ? view : view.subviews.lazy.compactMap { Self.view(name, in: $0) }.first
     }

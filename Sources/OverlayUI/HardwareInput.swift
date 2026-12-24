@@ -29,13 +29,15 @@ enum ClickHalf: Hashable, Sendable { case down, up }
 /// fields, and the time at which the system's hardware input state last saw the same half of a
 /// left click. A missing or contradicting signal refuses.
 ///
-/// This is a filter, not a proof. No signal used here has been measured on this macOS build, for
-/// a real click or for a posted one. `HIDIdleTime` is not used, because a posted mouse move was
-/// measured to reset it.
+/// This is a filter, not a proof. Only the sender can hold a forged click back. The time cannot: every
+/// program can read when the last real click was and give its own event that time, so the two agree long
+/// after that click and not only within `tolerance` of it. `HIDIdleTime` is not used, because a posted
+/// mouse move was measured to reset it.
 ///
-/// A program of the same user could still get through if the system keeps forged fields and it
-/// posts where the hardware state is updated, or posts within `tolerance` of a real click made
-/// elsewhere. It could also move the pointer or change a real click on its way here.
+/// Measured on macOS 27.3 (26C62): clicks posted at the HID and session event taps arrived with the number
+/// of the process that posted them, although it had set another one. Other ways of posting were not measured. If
+/// one of them keeps a forged sender, a program of the same user can approve a prompt. It could also move the
+/// pointer or change a real click on its way here.
 ///
 /// Clicks made by assistive or remapping software come from another process and are refused.
 struct HardwareInputPolicy: Sendable {

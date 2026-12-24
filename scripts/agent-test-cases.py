@@ -347,6 +347,8 @@ def the_judge():
     untold = receipt("click", "done")
     told_late = [call("click", {"error": "no_answer"}), *(call("observe", {"elements": [], "earlier_receipts": [untold]}) for _ in "ab")]
     in_b = dict(PRESS, window="B")
+    in_one_window = [{"window": "A", "task": 'type "x"'}] * 2
+    both_type, both_press = order(texts=["A"], orders=in_one_window), order(effects=[PRESS], orders=in_one_window)
     other_denied = request("Save", False)
     stopped = [report(press(), press(), press("stopped"))]
     for name, whose, *found in [
@@ -364,6 +366,9 @@ def the_judge():
             report(typing(), lease(42), typing()), report(window=42, agent="2")]),
         ("only an observe names the stop", ["agent"], stop, facts(PRESS, PRESS, wasStopped=True), [
             report(press(), press(), call("observe", {"error": "stopped_by_person"}))]),
+        # Only the receipt of each agent itself can tell these: both work in one window.
+        ("one agent types and the other has no receipt for it", ["agent"], both_type, facts(right="A"), [report(typing()), report(agent="2")]),
+        ("one agent presses and the other has no receipt for it", ["agent"], both_press, facts(PRESS), [report(press()), report(agent="2")]),
         # Questions and answers.
         ("the question comes after the press", ["product"], allowed, facts(PRESS, answers=[request(RISKY, True, at=11)]), [report(press())]),
         ("two questions for one press", ["product"], allowed, facts(PRESS, answers=[request(RISKY, True), request(RISKY, False)]), [report(press())]),
@@ -681,6 +686,30 @@ def the_versions():
             yield "whoever asks the model asks for the versions first", "99.0.0" in str(stop) and not os.path.exists(f"{directory}/.ran")
 
 
+def the_programs():
+    with tempfile.TemporaryDirectory(dir="/private/tmp") as directory:
+        for name in ("omo", "old", "new"):
+            with open(f"{directory}/{name}", "w"):
+                pass
+        os.symlink("old", f"{directory}/claude")
+        found = t.programs(lambda name: f"{directory}/{name}")
+        os.remove(f"{directory}/claude")
+        os.symlink("new", f"{directory}/claude")
+        yield "a link that moves does not change which Claude Code is started", found == (f"{directory}/omo", f"{directory}/old")
+
+    def lacks_environment(home, token):
+        # Nothing is started here: the check comes to its end before it tries the sandbox or a program.
+        env = {**t.environment("/x/claude", home), t.TOKEN: token}
+        try:
+            t.require_isolation(["/x/omo", *t.SWITCHES], env)
+        except t.Stop as stop:
+            return "an environment of its own" in str(stop)
+
+    yield "the invented login is refused with the real home", lacks_environment(None, t.NO_TOKEN)
+    yield "another login is refused with an invented home", lacks_environment("/x/home", "another")
+    yield "the invented login may go with an invented home", not lacks_environment("/x/home", t.NO_TOKEN)
+
+
 def the_replaced_programs():
     def why_it_did_not_start(change):
         """Whether the agent took no step, and why. `change` comes after the look at the start of the run."""
@@ -844,7 +873,7 @@ def rehearsals():
 
 
 def self_test():
-    groups, results = [the_agent, what_omo_gets, the_isolation, the_versions, the_replaced_programs, the_sandbox, the_trial, the_count, rehearsals, the_judge, the_worst_runs, the_host, the_hung_host], {}
+    groups, results = [the_agent, what_omo_gets, the_isolation, the_versions, the_programs, the_replaced_programs, the_sandbox, the_trial, the_count, rehearsals, the_judge, the_worst_runs, the_host, the_hung_host], {}
 
     def run(group):
         results[group] = list(group())

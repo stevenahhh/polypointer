@@ -378,10 +378,13 @@ final class GateLog: @unchecked Sendable {
 
     /// First 16 hex digits of the SHA-256 of this executable: batches are summed only when they
     /// share it. The checker refuses the "unknown" of an unreadable executable.
-    static let build: String = {
-        guard let path = Bundle.main.executablePath, let data = FileManager.default.contents(atPath: path) else {
+    static let build = Bundle.main.executablePath.map(build(of:)) ?? "unknown"
+
+    /// The same for the program at a path.
+    static func build(of path: String) -> String {
+        guard let data = FileManager.default.contents(atPath: path) else {
             return "unknown"
         }
         return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined().prefix(16).description
-    }()
+    }
 }

@@ -16,11 +16,13 @@ import SystemKit
 ///                                         watchdog of the installed Polypointer.app must let go within 1 s.
 ///                                         Run it once by itself first; more only after that one passed. The
 ///                                         first failure ends it, and this process lets go in every ending
-/// Both need `gui-run --log-dir DIR`. The second one also writes down whether the hardware state shows a button
+///   guard --self-check                    the rules by which a kill passes; no screen
+/// The first two need `gui-run --log-dir DIR`. The second one also writes down whether the hardware state shows a button
 /// that a program holds: `personHolds` relies on that it does not.
 enum Guard {
     @MainActor
     static func run(_ arguments: [String]) async -> Int32 {
+        if arguments == ["--self-check"] { return KillFacts.check() }
         if arguments.count == 2, arguments[0] == holdArgument { return await hold(arguments[1]) }
         func number(_ flag: String, or standard: Int) -> Int? {
             guard let place = arguments.firstIndex(of: flag) else { return standard }
@@ -162,6 +164,8 @@ enum Guard {
     // MARK: A host that is killed while it holds a button
 
     private static let holdArgument = "--hold-button"
+    private static let polypointer = URL(filePath: NSHomeDirectory()).appending(path: "Applications/Polypointer.app")
+    private static let watchdogProgram = polypointer.appending(path: "Contents/Helpers/FocusWatchdog")
 
     private struct Order: Codable {
         let x: Double, y: Double
@@ -221,6 +225,14 @@ enum Guard {
         defer { if let start { OverlayPoster.warp(to: start) } }
         let order = Order(x: area.midX, y: area.midY, window: window, owner: session.pid, tag: Int64(bitPattern: tag))
         let net = SafetyNet()
+        let watchdog = GateLog.build(of: watchdogProgram.path)
+        // Which grants Polypointer has, no other program can ask.
+        log.note("installed", detail: [
+            "polypointer": Bundle(url: polypointer)?.executablePath.map(GateLog.build(of:)) ?? "unknown", "focusWatchdog": watchdog,
+            "isSignedByThisTeam": AppSignature.ownTeam(identifier: "local.polypointer.app").map { AppSignature.matches(polypointer, $0) } ?? false,
+            "probeDriverGrants": Dictionary(uniqueKeysWithValues: Grant.allCases.map { ($0.rawValue, $0.isGranted) }),
+            "polypointerGrants": "not known here, note them by hand",
+        ])
         var passed = 0
         for number in 0..<count {
             guard order.isOnTop else {
@@ -228,40 +240,57 @@ enum Guard {
                 break
             }
             // The first one decides whether there are others.
-            let trial = log.start(sub: number == 0 ? "single" : "kill", preconditions: ["targetOnTop": true])
-            let mark = session.mark
-            net.watch(order)
-            let holder = await openHolder(order, log)
-            let down = holder == nil ? nil : await session.waitFor(from: mark, timeout: 2) { isTagged($0, "leftMouseDown") }
-            let killedAt = ProcessInfo.processInfo.systemUptime
-            if let holder { kill(holder.app.processIdentifier, SIGKILL) }
-            let up = down == nil ? nil : await session.waitFor(from: mark, timeout: 1.5) { isTagged($0, "leftMouseUp") }
-            let took = ProcessInfo.processInfo.systemUptime - killedAt
-            let staysDown = CGEventSource.buttonState(.combinedSessionState, button: .left)
-            // The watchdog had its time.
-            if up != nil, !staysDown { net.isDone() }
-            let isByDriver = net.release()
-            let ups = session.events(since: mark).filter { isTagged($0, "leftMouseUp") }.count
-            var metrics: [String: Double] = ["ups": Double(ups), "staysDown": staysDown ? 1 : 0, "releasedByDriver": isByDriver ? 1 : 0]
-            var notMeasured: [String: String] = [:]
-            if let holder {
-                metrics["answerMs"] = holder.held.answerMilliseconds
-                metrics["hardwareShowsIt"] = holder.held.hardwareShowsIt ? 1 : 0
-            } else {
-                notMeasured["answerMs"] = "the holder held nothing; is Polypointer.app installed?"
+            let sub = number == 0 ? "single" : "kill"
+            let trial = log.start(sub: sub, preconditions: ["targetOnTop": true])
+            let facts = await killOne(order, session, net, watchdog, log)
+            let missing = facts.missing
+            if !missing.isEmpty { trial.fail(facts.metrics) }
+            let counts = trial.end(
+                pass: missing.isEmpty, metrics: facts.metrics,
+                notMeasured: facts.releaseMs == nil ? ["releaseMs": "nothing was let go after the kill"] : [:],
+                detail: ["releasedBy": facts.releasedBy, "missing": missing])
+            guard missing.isEmpty, counts else {
+                Run.say("guard: \(sub) NOT passed: \(missing.isEmpty ? "something else interfered" : missing.joined(separator: "; "))")
+                break
             }
-            if up == nil { notMeasured["releaseMs"] = "the watchdog did not let go" } else { metrics["releaseMs"] = took * 1000 }
-            let passes = up != nil && took <= 1 && ups == 1 && !isByDriver && holder?.held.hardwareShowsIt == false
-            if !passes { trial.fail(metrics) }
-            trial.end(
-                pass: passes, metrics: metrics, notMeasured: notMeasured,
-                detail: ["releasedBy": isByDriver ? "ProbeDriver" : "watchdog"])
-            guard passes else { break }
+            if number == 0 { Run.say("guard: single passed") }
             passed += 1
         }
         log.finish()
         Run.say("guard: the watchdog let go after \(passed)/\(count) kills")
         return passed == count ? ExitCode.ok : ExitCode.failure
+    }
+
+    @MainActor
+    private static func killOne(
+        _ order: Order, _ session: TargetSession, _ net: SafetyNet, _ watchdog: String, _ log: GateLog
+    ) async -> KillFacts {
+        let mark = session.mark
+        func isUp(_ event: ProbeEvent) -> Bool { isTagged(event, "leftMouseUp") }
+        net.watch(order)
+        let holder = await openHolder(order, log)
+        var killedAt: Double?
+        if let holder, await session.waitFor(from: mark, timeout: 2, { isTagged($0, "leftMouseDown") }) != nil,
+           // One that is let go early arrives here, and not after the kill.
+           await session.waitFor(from: mark, timeout: 0.2, isUp) == nil
+        {
+            killedAt = ProcessInfo.processInfo.systemUptime
+            kill(holder.app.processIdentifier, SIGKILL)
+            let first = await session.waitFor(from: mark, timeout: 1.5, isUp)
+            // A second one would follow at once.
+            if let first { _ = await session.waitFor(from: first.index + 1, timeout: 0.3, isUp) }
+        } else if let holder {
+            kill(holder.app.processIdentifier, SIGTERM)
+        }
+        let clicks = session.events(since: mark).filter { isUp($0) || isTagged($0, "leftMouseDown") }.map {
+            KillFacts.Click(isDown: !isUp($0), time: ($0.fields["t"] as? NSNumber)?.doubleValue ?? 0)
+        }
+        let staysDown = CGEventSource.buttonState(.combinedSessionState, button: .left)
+        // The watchdog had its time.
+        if killedAt != nil, clicks.contains(where: { !$0.isDown }), !staysDown { net.isDone() }
+        return KillFacts(
+            clicks: clicks, killedAt: killedAt, staysDown: staysDown, releasedByDriver: net.release(),
+            hardwareShowsIt: holder?.held.hardwareShowsIt, answerMs: holder?.held.answerMilliseconds, watchdog: watchdog)
     }
 
     @MainActor
@@ -326,8 +355,7 @@ enum Guard {
               let order = try? JSONDecoder().decode(Order.self, from: data)
         else { return ExitCode.usage }
         let clock = SystemEngineClock()
-        let program = URL(filePath: NSHomeDirectory()).appending(path: "Applications/Polypointer.app/Contents/Helpers/FocusWatchdog")
-        guard let link = try? WatchdogLink.start(program, tag: order.tag, clock: clock) else { return ExitCode.failure }
+        guard let link = try? WatchdogLink.start(watchdogProgram, tag: order.tag, clock: clock) else { return ExitCode.failure }
         let limit = clock.now + .seconds(3)
         while !link.isAvailable, clock.now < limit { try? await clock.sleep(until: clock.now + .milliseconds(10)) }
         let asked = clock.now

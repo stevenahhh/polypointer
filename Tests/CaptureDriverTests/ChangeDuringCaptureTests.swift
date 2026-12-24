@@ -41,6 +41,20 @@ struct ChangeDuringCaptureTests {
         #expect(rig.desk.get(\.captured).count == expectedCaptures)
     }
 
+    /// Every lookup finds the same size, and only the app has reported the change.
+    @Test(arguments: [Step.listing, .imaging, .encoding, .lookup(4)])
+    func aResizeThatIsTakenBackIsRefusedOnceTheAppReportsIt(step: Step) async throws {
+        let rig = Rig()
+        rig.desk.during(step) { [desk = rig.desk] in desk.set { $0.facts[Desk.window]?.resizes += 1 } }
+        #expect(try await rig.error() == .geometryUncertain)
+    }
+
+    @Test func aResizeBeforeTheCaptureDoesNotMatter() async throws {
+        let rig = Rig()
+        rig.desk.set { $0.facts[Desk.window]?.resizes = 3 }
+        _ = try await rig.result().get()
+    }
+
     /// The lookup before the question still said that all was well.
     @Test(arguments: Change.allCases, [2, 3, 4])
     func aLookupThatGrewOldDuringASlowLeaseQuestionIsMadeAgain(change: Change, question: Int) async throws {

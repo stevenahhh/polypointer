@@ -56,13 +56,13 @@ struct PageAction: Sendable {
             return try await focus(aim, expect, document, permit)
         }
         try await arm(aim.token, "click", expect, document, permit)
-        let texts = try await lookAtTexts(of: aim.judged, document, permit)
-        try await mouse("mouseMoved", aim.x, aim.y, holding: .nothing, texts, permit)
+        let look = try await lookAtTexts(of: aim.judged, document, permit)
+        try await mouse("mouseMoved", aim.x, aim.y, holding: .nothing, look, permit)
         let last = try await confirm(aim, document, permit)
-        try await mouse("mousePressed", aim.x, aim.y, holding: .button, last.texts, permit)
+        try await mouse("mousePressed", aim.x, aim.y, holding: .button, last.look, permit)
         // What is still held when an action ends is let go outside of the page.
         guard try await holds(aim, document, permit) else { throw .dispatchedUnverified(BrowserDriver.releasedOutside) }
-        try await mouse("mouseReleased", aim.x, aim.y, holding: .nothing, last.texts, permit)
+        try await mouse("mouseReleased", aim.x, aim.y, holding: .nothing, last.look, permit)
         return try await proof(of: "click", expect, before: last.condition, document, permit)
     }
 
@@ -86,7 +86,7 @@ struct PageAction: Sendable {
         guard let handle = try await handle(of: aim.token, document, permit) else { throw refused(.staleElement) }
         try await arm(aim.token, "focusin", expect, document, permit)
         let last = try await confirm(aim, document, permit)
-        try await event("DOM.focus", ["objectId": .string(handle)], holding: .nothing, last.texts, permit)
+        try await event("DOM.focus", ["objectId": .string(handle)], holding: .nothing, last.look, permit)
         // A field can hand the focus on to another one.
         guard try await read("hasFocus", [.string(aim.token)], document, permit).bool == true else {
             return .unverified(Observation("the field got the focus but did not keep it"))
@@ -100,8 +100,8 @@ struct PageAction: Sendable {
     ) async throws(ActionError) -> Proof {
         let aim = try await reachable(target, document, permit)
         try await arm(aim.token, "mousemove", nil, document, permit)
-        let texts = try await confirm(aim, document, permit).texts
-        try await mouse("mouseMoved", aim.x, aim.y, holding: .nothing, texts, permit)
+        let look = try await confirm(aim, document, permit).look
+        try await mouse("mouseMoved", aim.x, aim.y, holding: .nothing, look, permit)
         return try await proof(of: "pointer", nil, before: nil, document, permit)
     }
 
@@ -111,17 +111,17 @@ struct PageAction: Sendable {
         guard page.features.contains(.insertText), !text.isEmpty, text.utf8.count <= Self.maxTextBytes else {
             throw .notDispatched(.unsupported)
         }
-        let token: String?, texts: TextsLook
+        let token: String?, look: Look
         if let target {
             let aim = try await reachable(target, document, permit)
             guard !aim.isSecure else { throw refused(.unsupported) }
             token = aim.token
             guard let handle = try await handle(of: aim.token, document, permit) else { throw refused(.staleElement) }
-            texts = try await lookAtTexts(of: aim.judged, document, permit)
-            try await event("DOM.focus", ["objectId": .string(handle)], holding: .nothing, texts, permit)
+            look = try await lookAtTexts(of: aim.judged, document, permit)
+            try await event("DOM.focus", ["objectId": .string(handle)], holding: .nothing, look, permit)
         } else {
             token = try await focused(document, permit)
-            texts = try await lookAtTexts(of: token, document, permit)
+            look = try await lookAtTexts(of: token, document, permit)
         }
         try await checkBinding(document, permit)
         // Many forms show a hint when their field gets the focus, and here it just did.
@@ -132,7 +132,7 @@ struct PageAction: Sendable {
         case "unfocused" where target != nil, "stale": throw refused(.staleElement)
         default: throw refused(.unsupported)
         }
-        try await event("Input.insertText", ["text": .string(text)], holding: .nothing, texts, permit)
+        try await event("Input.insertText", ["text": .string(text)], holding: .nothing, look, permit)
         let arrived = try await settled(
             "untilText", checking: "textArrived", for: Self.settleTime, document, permit, isDone: { $0.bool == true }
         )
@@ -152,23 +152,15 @@ struct PageAction: Sendable {
         let unfocused = token == nil ? try await read("unfocusedPage", [], document, permit) : .null
         try await arm(nil, "keydown", expect, document, permit)
         try await checkBinding(document, permit)
-        // The last look: the page can move the focus to a button or into a password field at any time.
-        let last = try await read("confirmFocus", [
+        let last = try await confirmFocus([
             token.map { .string($0) } ?? .null, .bool(!stroke.entersText), known(token).map { .string($0.identity) } ?? .null, unfocused,
-        ], document, permit)
-        switch last["problem"]?.string {
-        case nil where last["same"]?.bool == true: break
-        case nil, "stale": throw refused(.staleElement)
-        case "changed": throw refused(.surroundingsChanged)
-        default: throw refused(.unsupported)
-        }
-        let texts = unfocused == .null ? try compare(Around(last), of: token) : .compared
-        try await event("Input.dispatchKeyEvent", stroke.down, holding: .key(stroke.letGo), texts, permit)
+        ], of: token, document, permit)
+        try await event("Input.dispatchKeyEvent", stroke.down, holding: .key(stroke.letGo), last.look, permit)
         if stroke.letGo != stroke.up, let token, try await read("holdsKey", [.string(token)], document, permit).bool != true {
             throw .dispatchedUnverified(BrowserDriver.keyLetGo)
         }
-        try await event("Input.dispatchKeyEvent", stroke.up, holding: .nothing, texts, permit)
-        return try await proof(of: "key", expect, before: last["condition"]?.string, document, permit)
+        try await event("Input.dispatchKeyEvent", stroke.up, holding: .nothing, last.look, permit)
+        return try await proof(of: "key", expect, before: last.condition, document, permit)
     }
 
     private func scroll(
@@ -178,11 +170,11 @@ struct PageAction: Sendable {
         let aim = try await reachable(target, for: .wheel, document, permit)
         guard let layout = try await layout(document, permit) else { throw refused(.unsupported) }
         _ = try await read("armScroll", [.number(aim.x), .number(aim.y)], document, permit)
-        let texts = try await confirm(aim, for: .wheel, document, permit).texts
+        let look = try await confirm(aim, for: .wheel, document, permit).look
         try await event("Input.dispatchMouseEvent", [
             "type": "mouseWheel", "x": .number(aim.x), "y": .number(aim.y),
             "deltaX": .number(dx / layout.zoom), "deltaY": .number(dy / layout.zoom),
-        ], holding: .nothing, texts, permit)
+        ], holding: .nothing, look, permit)
         let moved = try await settled(
             "untilScrolled", checking: "scrolled", for: Self.settleTime, document, permit, isDone: { $0.bool == true }
         )
@@ -205,33 +197,33 @@ struct PageAction: Sendable {
         let hold = HeldInput.Hold.drag(from: origin)
 
         try await arm(end.token, "drop", expect, document, permit)
-        let looks = (try await lookAtTexts(of: start.judged, document, permit), try await lookAtTexts(of: end.judged, document, permit))
         // It holds for every event: a later look that finds a change ends the action.
-        let texts: TextsLook = looks == (.compared, .compared) ? .compared : .notCompared
+        let look = try await lookAtTexts(of: start.judged, document, permit)
+            .joined(with: try await lookAtTexts(of: end.judged, document, permit))
         let interception = try held.prepare("Input.setInterceptDrags", ["enabled": true], holding: .interception, by: gesture)
         try await answered(interception, permit)
         let drags = page.connection.nextDrag(in: page.session)
-        try await mouse("mouseMoved", start.x, start.y, holding: .interception, texts, permit)
+        try await mouse("mouseMoved", start.x, start.y, holding: .interception, look, permit)
         try await confirm(start, document, permit)
-        try await mouse("mousePressed", start.x, start.y, holding: hold, texts, permit)
+        try await mouse("mousePressed", start.x, start.y, holding: hold, look, permit)
         // Two moves: the first passes the distance at which the browser takes it for a drag.
         let length = max(hypot(end.x - start.x, end.y - start.y), 1)
         for step in [10.0, 20.0] {
             let part = min(step / length, 1)
             try await mouse(
                 "mouseMoved", start.x + (end.x - start.x) * part, start.y + (end.y - start.y) * part,
-                isPressed: true, holding: hold, texts, permit
+                isPressed: true, holding: hold, look, permit
             )
         }
         guard let data = await page.connection.first(of: drags, in: page.session, until: limit(permit)).flatMap(Self.withoutFiles) else {
             throw .dispatchedUnverified(Observation("the button was pressed and moved, but the page started no drag"))
         }
         try await confirm(end, for: .drop, document, permit)
-        try await dragEvent("dragEnter", end, data, holding: hold, texts, permit)
-        try await dragEvent("dragOver", end, data, holding: hold, texts, permit)
+        try await dragEvent("dragEnter", end, data, holding: hold, look, permit)
+        try await dragEvent("dragOver", end, data, holding: hold, look, permit)
         let last = try await confirm(end, for: .drop, document, permit)
-        try await dragEvent("drop", end, data, holding: hold, texts, permit)
-        try await mouse("mouseReleased", end.x, end.y, holding: origin == goal ? .interception : hold, texts, permit)
+        try await dragEvent("drop", end, data, holding: hold, look, permit)
+        try await mouse("mouseReleased", end.x, end.y, holding: origin == goal ? .interception : hold, look, permit)
         // Within one process the drop ends the drag, and a cancel would end it twice. Between two it stays
         // open, and no other drag would begin there.
         if origin != goal { try await answered(try held.endDrag(from: origin, by: gesture), permit) }
@@ -254,12 +246,12 @@ struct PageAction: Sendable {
     }
 
     private func dragEvent(
-        _ type: String, _ aim: Aim, _ data: JSONValue, holding hold: HeldInput.Hold, _ texts: TextsLook,
+        _ type: String, _ aim: Aim, _ data: JSONValue, holding hold: HeldInput.Hold, _ look: Look,
         _ permit: borrowing ActionPermit
     ) async throws(ActionError) {
         try await event(
             "Input.dispatchDragEvent", ["type": .string(type), "x": .number(aim.x), "y": .number(aim.y), "data": data],
-            holding: hold, texts, permit
+            holding: hold, look, permit
         )
     }
 }

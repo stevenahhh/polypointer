@@ -1,5 +1,6 @@
 import Foundation
 import SeatCore
+import Synchronization
 import Testing
 @testable import CDPDriver
 
@@ -109,6 +110,34 @@ struct SurroundingsTests {
             let harness = try await Harness(), driver = harness.driver
             _ = try await within { await driver.signals(for: Fixture.point, in: Fixture.window) }
             #expect(try await harness.perform(intent, textsMustBeUnchanged: true).error == nil, "\(intent)")
+        }
+    }
+
+    /// The person's focus is checked while an event is authorized, and the page goes on meanwhile.
+    @Test func aChangeWhileTheFirstEventIsAuthorizedSendsNothing() async throws {
+        let key = Intent.pressKey(KeyPress(key: "Return")), save = Intent.pressKey(KeyPress(key: "s", modifiers: [.command]))
+        for intent in Self.intents + [key, save] {
+            let harness = try await Harness(), driver = harness.driver, isChanged = Mutex(false)
+            let target = intent == key || intent == save ? nil : Fixture.point
+            harness.browser.onRead { name, _ in
+                let changed = isChanged.withLock { $0 }
+                return switch name {
+                case "focused" where intent == save: .result(["token": .null, "hosts": 0])
+                case "unfocusedPage": .result("page")
+                case "confirmFocus" where changed && intent == save: .result(["problem": "changed"])
+                case "around" where changed, "confirmFocus" where changed:
+                    .result(["same": true, "inItem": "no", "texts": ["Berta"]])
+                default: nil
+                }
+            }
+            _ = try await within { await driver.signals(for: target, in: Fixture.window) }
+            let validity = FakeValidity { _ in
+                isChanged.withLock { $0 = true }
+                return nil
+            }
+            let result = try await harness.perform(intent, validity: validity, textsMustBeUnchanged: true)
+            #expect(result.error == .notDispatched(.surroundingsChanged) && validity.events == 1, "\(intent): \(result.text)")
+            #expect(harness.browser.input.isEmpty, "\(intent)")
         }
     }
 

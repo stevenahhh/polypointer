@@ -1,5 +1,5 @@
 import CoreGraphics
-import SeatCore
+@_spi(PermitMint) import SeatCore
 import struct SeatCore.WindowRef // QuickDraw declares a type of the same name.
 import Synchronization
 import SystemKit
@@ -21,7 +21,7 @@ enum Way: CaseIterable {
     }
 }
 
-enum Change: CaseIterable { case none, beforeTheDriver, afterItsFirstLook }
+enum Change: CaseIterable { case none, beforeTheDriver, whileItIsAuthorized }
 
 /// What every driver has to bring to the test below: a window with an item that belongs to "Alice", and in it an
 /// element for each way to act.
@@ -31,8 +31,6 @@ struct ShownItem: Sendable {
     let elements: [Way: String]
     /// Alice becomes Bob. It is a text of the item that the prompt does not show.
     let change: @Sendable () -> Void
-    /// Makes the change as soon as the driver has read that text once more, which is its first look for the action.
-    let changeAfterNextLook: @Sendable () -> Void
     let hasActed: @Sendable () -> Bool
 }
 
@@ -54,34 +52,57 @@ enum DriverUnderTest: CaseIterable {
             app.add(59, .init(role: "AXScrollArea", frame: CGRect(x: 510, y: 50, width: 80, height: 100), scrollBar: 61), to: 50)
             app.add(60, .init(role: "AXImage", label: "Page", frame: CGRect(x: 510, y: 50, width: 80, height: 1100)), to: 59)
             app.add(61, .init(role: "AXScrollBar", value: .number(0), settable: [.value]), to: 59)
-            let change: @Sendable () -> Void = { app.change(52) { $0.value = .text("Bob") } }
             return ShownItem(
                 connect: { services, clock in
                     let driver = app.driver(services, clock)
                     return Drivers(backends: [driver], readers: [AccessibilityReader(driver: driver)])
                 },
                 elements: [.press: "Delete", .select: "Photo", .type: "Note", .scroll: "Page"],
-                change: change, changeAfterNextLook: { app.afterNextRead(of: 52, change) }, hasActed: { app.hasActed }
+                change: { app.change(52) { $0.value = .text("Bob") } }, hasActed: { app.hasActed }
             )
         case .browser:
             let page = FakeWebPage()
             return ShownItem(
                 connect: { page.drivers($0, $1) }, elements: [.press: "Delete", .type: "Note", .scroll: "Page"],
-                change: { page.rename() }, changeAfterNextLook: { page.renameAfterNextLook() }, hasActed: { page.hasActed }
+                change: { page.rename() }, hasActed: { page.hasActed }
             )
         }
     }
 }
 
-/// Runs `change` when the driver has got its permit, and keeps the answer of the driver.
-private final class AfterThePermit: InputBackend {
+/// Gives the driver a permit that asks for the same, and makes the change before the driver begins or while it is
+/// authorized. Then the driver has looked already, and only another look right before its event can notice.
+private final class ChangingBackend: InputBackend {
+    private final class Relay: PermitValidity {
+        let currentEpoch: UInt64
+        let stopSignal = StopSignal()
+        private let events = Mutex(0)
+        private let whileAuthorizing: @Sendable () -> Void
+
+        init(epoch: UInt64, whileAuthorizing: @escaping @Sendable () -> Void) {
+            currentEpoch = epoch
+            self.whileAuthorizing = whileAuthorizing
+        }
+
+        var hasEvents: Bool { events.withLock { $0 > 0 } }
+
+        func authorizeEvent(deadline: Moment, unless refusal: ActionError?) throws(ActionError) {
+            if let refusal { throw refusal }
+            let isFirst = events.withLock { events in
+                events += 1
+                return events == 1
+            }
+            if isFirst { whileAuthorizing() }
+        }
+    }
+
     private let driver: any InputBackend
+    private let when: Change
     private let change: @Sendable () -> Void
     private let failure = Mutex<ActionError?>(nil)
 
-    init(_ driver: any InputBackend, change: @escaping @Sendable () -> Void) {
-        self.driver = driver
-        self.change = change
+    init(_ driver: any InputBackend, _ when: Change, change: @escaping @Sendable () -> Void) {
+        (self.driver, self.when, self.change) = (driver, when, change)
     }
 
     var kind: BackendKind { driver.kind }
@@ -92,9 +113,17 @@ private final class AfterThePermit: InputBackend {
     func perform(_ intent: Intent, permit: borrowing ActionPermit) async throws(ActionError) -> Delivery {
         let mustBeUnchanged = permit.textsMustBeUnchanged
         #expect(mustBeUnchanged)
-        change()
+        if when == .beforeTheDriver { change() }
+        let relay = Relay(epoch: permit.epoch) { [when, change] in if when == .whileItIsAuthorized { change() } }
+        let own = ActionPermit(
+            seat: permit.seat, window: permit.window, guardPlan: permit.guardPlan, epoch: permit.epoch, deadline: permit.deadline,
+            textsMustBeUnchanged: mustBeUnchanged, validity: relay
+        )
         do throws(ActionError) {
-            return try await driver.perform(intent, permit: permit)
+            let delivery = try await driver.perform(intent, permit: own)
+            // The engine has to hear of the events as well.
+            if relay.hasEvents { try permit.authorize(texts: .compared) }
+            return delivery
         } catch {
             failure.withLock { $0 = error }
             throw error
@@ -111,16 +140,10 @@ private final class AfterThePermit: InputBackend {
     func aTextThatChangesAfterThePermitEndsTheAction(driver: DriverUnderTest, when: (way: Way, change: Change)) async throws {
         let item = driver.item
         guard let label = item.elements[when.way] else { return }
-        var wrapped: AfterThePermit?
+        var wrapped: ChangingBackend?
         let app = try TestApp(connect: { services, clock in
             let drivers = item.connect(services, clock)
-            let backend = AfterThePermit(drivers.backends[0]) {
-                switch when.change {
-                case .none: break
-                case .beforeTheDriver: item.change()
-                case .afterItsFirstLook: item.changeAfterNextLook()
-                }
-            }
+            let backend = ChangingBackend(drivers.backends[0], when.change, change: item.change)
             wrapped = backend
             return Drivers(backends: [backend], readers: drivers.readers)
         })

@@ -14,7 +14,6 @@ final class FakeWebPage: CDPSocketOpening {
     private struct State {
         var name = "Alice"
         var hasActed = false
-        var renamesAfterNextLook = false
         var nonce = ""
     }
 
@@ -24,8 +23,6 @@ final class FakeWebPage: CDPSocketOpening {
 
     var hasActed: Bool { state.withLock { $0.hasActed } }
     func rename() { state.withLock { $0.name = "Bob" } }
-    /// As soon as the driver has read the texts once more.
-    func renameAfterNextLook() { state.withLock { $0.renamesAfterNextLook = true } }
 
     func drivers(_ services: SystemServices, _ clock: any EngineClock) -> Drivers {
         let host = BrowserHost(
@@ -103,11 +100,7 @@ final class FakeWebPage: CDPSocketOpening {
     }
 
     private func read(_ name: String, _ arguments: [JSONValue]) -> JSONValue {
-        let looks = ["around", "confirm"].contains(name)
-        let (person, nonce) = state.withLock { state in
-            defer { if looks, state.renamesAfterNextLook { state.name = "Bob" } }
-            return (state.name, state.nonce)
-        }
+        let (person, nonce) = state.withLock { ($0.name, $0.nonce) }
         let near: [String: JSONValue] = ["inItem": "yes", "texts": ["4", "3", "2", .string(person), "1"]]
         let token = arguments.first?["token"] ?? arguments.first ?? .null
         let element = Self.elements.indices.first { token == .string("\(nonce)-\($0)") }.map { Self.elements[$0] }

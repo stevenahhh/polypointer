@@ -1,5 +1,28 @@
 import SeatCore
 
+/// What a look at the texts around the targets of an action answered, and what it takes to repeat it.
+struct Look: Hashable, Sendable {
+    static let notCompared = Look(texts: .notCompared)
+
+    let texts: TextsLook
+    var tokens: [String] = []
+    /// What the last look before a key asked, which is repeated as a whole: the focus can move at any time.
+    var focus: [JSONValue] = []
+    var document: PageDocument?
+
+    /// Of an action with two ends.
+    func joined(with other: Look) -> Look {
+        guard texts == .compared, other.texts == .compared else { return .notCompared }
+        return Look(texts: .compared, tokens: tokens + other.tokens, document: document)
+    }
+}
+
+extension Look {
+    init(_ texts: TextsLook, at token: String, in document: PageDocument) {
+        self.init(texts: texts, tokens: [token], document: document)
+    }
+}
+
 /// Where an action goes: it finds the target and checks it again right before the event that matters.
 extension PageAction {
     /// Finds the target and a point where the pointer reaches it and nothing else, after scrolling it
@@ -12,8 +35,8 @@ extension PageAction {
             throw refused(.staleElement)
         }
         try await checkBinding(document, permit)
-        let texts = try await lookAtTexts(of: ref.token, document, permit)
-        try await event("DOM.scrollIntoViewIfNeeded", ["objectId": .string(handle)], holding: .nothing, texts, permit)
+        let look = try await lookAtTexts(of: ref.token, document, permit)
+        try await event("DOM.scrollIntoViewIfNeeded", ["objectId": .string(handle)], holding: .nothing, look, permit)
         guard let aim = try await aim(at: target, for: use, document, permit) else { throw refused(.unsupported) }
         return aim
     }
@@ -39,7 +62,6 @@ extension PageAction {
         if let known = judged[target], known.identity != aim.judged || (use == .press && known.doubt != aim.doubt) {
             throw refused(.staleElement)
         }
-        _ = try await lookAtTexts(of: aim.judged, document, permit)
         return aim
     }
 
@@ -66,7 +88,6 @@ extension PageAction {
             throw failure(error)
         }
         if let known = judged[Target?.none], known.identity != focus.token || known.doubt != focus.doubt { throw refused(.staleElement) }
-        _ = try await lookAtTexts(of: focus.token, document, permit)
         return focus.token
     }
 
@@ -104,17 +125,49 @@ extension PageAction {
             throw failure(error)
         }
         var aim = try met(pointing)
-        aim.texts = try compare(aim.around, of: aim.judged)
+        aim.look = Look(try compare(aim.around, of: aim.judged), at: aim.judged, in: document)
         return aim
     }
 
-    /// When an action has found its target, right before its first event, and again before text goes in. The pointer compares them once more in
+    /// Before the first event of every action, and again before text goes in. The pointer compares them once more in
     /// its own last look.
     func lookAtTexts(
         of token: String?, isAfterFocus: Bool = false, _ document: PageDocument, _ permit: borrowing ActionPermit
-    ) async throws(ActionError) -> TextsLook {
+    ) async throws(ActionError) -> Look {
         guard let token, known(token) != nil else { return .notCompared }
-        return try compare(Around(try await read("around", [.string(token)], document, permit)), of: token, isAfterFocus: isAfterFocus)
+        let around = Around(try await read("around", [.string(token)], document, permit))
+        return Look(try compare(around, of: token, isAfterFocus: isAfterFocus), at: token, in: document)
+    }
+
+    func lookAgain(_ look: Look, _ permit: borrowing ActionPermit) async throws(ActionError) {
+        guard let document = look.document else { return }
+        guard look.focus.isEmpty else {
+            _ = try await confirmFocus(look.focus, of: look.tokens.first, document, permit)
+            return
+        }
+        for token in look.tokens { _ = try await lookAtTexts(of: token, document, permit) }
+    }
+
+    /// The last look before a key. `arguments` are those of the reader: the focused element, whether the key enters no
+    /// text, what was judged, and without a focused element the page itself.
+    func confirmFocus(
+        _ arguments: [JSONValue], of token: String?, _ document: PageDocument, _ permit: borrowing ActionPermit
+    ) async throws(ActionError) -> (condition: String?, look: Look) {
+        let last = try await read("confirmFocus", arguments, document, permit)
+        switch last["problem"]?.string {
+        case nil where last["same"]?.bool == true: break
+        case nil, "stale": throw refused(.staleElement)
+        case "changed": throw refused(.surroundingsChanged)
+        default: throw refused(.unsupported)
+        }
+        var look = Look.notCompared
+        if let token {
+            look = Look(try compare(Around(last), of: token), at: token, in: document)
+        } else if arguments.last != .null {
+            look = Look(texts: .compared, document: document)
+        }
+        look.focus = arguments
+        return (last["condition"]?.string, look)
     }
 
     func known(_ token: String?) -> BrowserDriver.Judged? { judged.values.first { $0.identity == token } }

@@ -17,7 +17,7 @@ struct Aim: Hashable, Sendable {
     /// How the expected condition stood at the last look, and what was around the judged element.
     var condition: String?
     var around = Around(nil)
-    var texts = TextsLook.notCompared
+    var look = Look.notCompared
 }
 
 enum Pointing: Sendable {

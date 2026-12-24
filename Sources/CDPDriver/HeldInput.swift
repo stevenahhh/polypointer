@@ -81,6 +81,11 @@ final class HeldInput: Sendable {
         _ method: String, _ params: JSONValue, holding hold: Hold, by gesture: Gesture, _ texts: TextsLook, permit: borrowing ActionPermit
     ) throws(ActionError) -> CDPCall {
         try permit.authorize(texts: texts)
+        return try queue(method, params, holding: hold, by: gesture)
+    }
+
+    /// Queues an input event that the permit has allowed already.
+    func queue(_ method: String, _ params: JSONValue, holding hold: Hold, by gesture: Gesture) throws(ActionError) -> CDPCall {
         gesture.countEvent()
         return try prepare(method, params, holding: hold, by: gesture)
     }

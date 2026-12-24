@@ -4,21 +4,27 @@ import SeatCore
 extension PageAction {
     func mouse(
         _ type: String, _ x: Double, _ y: Double, isPressed: Bool = false, holding hold: HeldInput.Hold,
-        _ texts: TextsLook, _ permit: borrowing ActionPermit
+        _ look: Look, _ permit: borrowing ActionPermit
     ) async throws(ActionError) {
         let isButton = type != "mouseMoved"
         try await event("Input.dispatchMouseEvent", [
             "type": .string(type), "x": .number(x), "y": .number(y), "button": isButton || isPressed ? "left" : "none",
             "buttons": type == "mousePressed" || isPressed ? 1 : 0, "clickCount": isButton ? 1 : 0,
-        ], holding: hold, texts, permit)
+        ], holding: hold, look, permit)
     }
 
-    /// `texts` is what the look before this event answered, never what the permit asks for.
+    /// `look` is what the look before this event answered, never what the permit asks for. Before the first event it is
+    /// repeated once the permit has allowed the event: until then nothing has happened and nothing is lost.
     func event(
-        _ method: String, _ params: JSONValue, holding hold: HeldInput.Hold, _ texts: TextsLook, _ permit: borrowing ActionPermit
+        _ method: String, _ params: JSONValue, holding hold: HeldInput.Hold, _ look: Look, _ permit: borrowing ActionPermit
     ) async throws(ActionError) {
-        let call = try held.post(method, params, holding: hold, by: gesture, texts, permit: permit)
-        try await answered(call, permit)
+        guard !gesture.hasPosted, look.texts == .compared else {
+            return try await answered(try held.post(method, params, holding: hold, by: gesture, look.texts, permit: permit), permit)
+        }
+        try permit.authorize(texts: look.texts)
+        try await lookAgain(look, permit)
+        guard !permit.stopCheck.isStopped else { throw .stopped }
+        try await answered(try held.queue(method, params, holding: hold, by: gesture), permit)
     }
 
     func answered(_ call: CDPCall, _ permit: borrowing ActionPermit) async throws(ActionError) {

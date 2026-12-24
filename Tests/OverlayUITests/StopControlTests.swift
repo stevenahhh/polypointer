@@ -7,13 +7,12 @@ struct StopControlTests {
     @Test func aStopDuringAResumeIsSentAtOnceAndAgainAfterIt() async throws {
         let calls = Mutex<[String]>([])
         let resumeEntered = Counter()
-        let stopSent = Counter()
         let release = Counter()
         let control = StopControl(
             stopEpoch: { 0 },
-            stopAll: { _ in
+            beginStop: { _ in
                 calls.withLock { $0.append("stop") }
-                stopSent.add()
+                return Task {}
             },
             resumeAll: {
                 resumeEntered.add()
@@ -24,7 +23,7 @@ struct StopControlTests {
         control.resume(decidedAfter: control.mark)
         try await resumeEntered.wait()
         let stop = control.stop()
-        try await stopSent.wait()
+        // Before anything else has a turn.
         #expect(calls.withLock { $0 } == ["stop"])
         release.add()
         try await within { await stop.value }
@@ -33,7 +32,7 @@ struct StopControlTests {
 
     @Test func aResumeThatHasNotStartedIsDroppedByAStop() async throws {
         let resumed = Counter()
-        let control = StopControl(stopEpoch: { 0 }, stopAll: { _ in }, resumeAll: { resumed.add() })
+        let control = StopControl(stopEpoch: { 0 }, beginStop: { _ in Task {} }, resumeAll: { resumed.add() })
         let resume = control.resume(decidedAfter: control.mark)
         let stop = control.stop()
         try await within { await resume.value }
@@ -43,7 +42,7 @@ struct StopControlTests {
 
     @Test func aResumeDecidedBeforeAStopIsDroppedEvenIfItIsSentLater() async throws {
         let resumed = Counter()
-        let control = StopControl(stopEpoch: { 0 }, stopAll: { _ in }, resumeAll: { resumed.add() })
+        let control = StopControl(stopEpoch: { 0 }, beginStop: { _ in Task {} }, resumeAll: { resumed.add() })
         let mark = control.mark
         control.stop()
         try await within { await control.resume(decidedAfter: mark).value }
@@ -60,16 +59,18 @@ struct StopControlTests {
         let release = Counter()
         let control = StopControl(
             stopEpoch: { 0 },
-            stopAll: { _ in
+            beginStop: { _ in
                 entered.add()
-                try? await release.wait()
-                calls.withLock { $0.append("stop") }
+                return Task {
+                    try? await release.wait()
+                    calls.withLock { $0.append("stop") }
+                }
             },
             resumeAll: { @MainActor in calls.withLock { $0.append("resume") } }
         )
         control.stop()
         control.stop()
-        try await entered.wait(for: 2)
+        #expect(entered.count == 2)
         let resume = control.resume(decidedAfter: control.mark)
         // Queued behind the resume on this actor, so the resume has had its turn when this ends.
         try await within { await Task { @MainActor in }.value }

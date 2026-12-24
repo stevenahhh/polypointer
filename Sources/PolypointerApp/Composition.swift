@@ -80,7 +80,8 @@ final class Composition {
         let control = EngineControl(host: host, session: session, wait: edges.waitForEnd, endProcess: edges.endProcess)
 
         let menu = AppMenu(
-            features: features, permissions: edges.permissions, canAct: !drivers.backends.isEmpty, text: edges.text, quit: quit
+            features: features, permissions: edges.permissions, canAct: !drivers.backends.isEmpty, browser: drivers.browser,
+            text: edges.text, quit: quit
         )
         let overlay = edges.makeOverlay(
             control, OverlayWindows(listings: listings), engineLimits, serverLimits.promptTimeout, { menu.items() }
@@ -90,7 +91,7 @@ final class Composition {
         let keeper = LeaseKeeper(
             host: host, catalog: edges.services.catalog, listings: listings, denyList: denyList,
             // The end of stuck input has no event.
-            windowClosed: { Task { @MainActor in overlay.refresh() } }
+            windowClosed: { Task { @MainActor in overlay.refresh() } }, windowVacated: drivers.windowVacated
         )
 
         server = (try? edges.peers.get()).map { peers in
@@ -135,13 +136,7 @@ final class Composition {
     private func sessionEnds(_ cause: StopCause) {
         overlay.stopAll(for: cause)
         guard cause == .macSlept else { return }
-        let released = DispatchSemaphore(value: 0)
-        Task.detached(priority: .userInitiated) { [control] in
-            await control.stopAndReleaseEnded()
-            released.signal()
-        }
-        // The engine gives a release 2 s.
-        _ = released.wait(timeout: .now() + 3)
+        control.waitForRelease()
     }
 
     /// For the end of the app. The engine stops first, while the overlay still shows it; then every
@@ -153,6 +148,8 @@ final class Composition {
             await server?.stop()
             keeper.stop()
             overlay.shutDown()
+            // Nothing acts in it any more. If it does not answer, it stays open and is found at the next start.
+            await edges.drivers.browser?.close()
         }
         self.stopping = stopping
         await stopping.value

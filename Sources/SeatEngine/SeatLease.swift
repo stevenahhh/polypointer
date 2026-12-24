@@ -35,8 +35,8 @@ public enum LeaseError: Error, Hashable, Sendable {
 }
 
 public enum SeatClosure: Hashable, Sendable {
-    /// `unreleased` names backends whose input in the seat's window was not confirmed released;
-    /// the window then stays out of leasing until it closes.
+    /// `unreleased` names backends whose release has not returned. Until it does, the window of the action that it
+    /// belongs to stays out of leasing, also when it closes. That can be one that the seat held before.
     case closed(unreleased: Set<BackendKind>)
     case alreadyClosed
 }

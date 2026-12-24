@@ -80,6 +80,48 @@ struct SurfaceRenderTests {
             grounds.map { "\(language == "en" ? "English" : "Korean"), \($0.name) ground" }
         }, rows: rows)
     }
+
+    /// The icon as the app draws it, beside others in a stand-in for the menu bar, and enlarged.
+    private func menuBar(_ menu: StatusMenu) throws -> NSView {
+        func view(_ image: NSImage?) throws -> NSView {
+            let view = NSImageView(image: try #require(image))
+            view.contentTintColor = .labelColor
+            return view
+        }
+        func symbol(_ name: String) throws -> NSView { try view(NSImage(systemSymbolName: name, accessibilityDescription: nil)) }
+        let button = NSStatusBarButton()
+        menu.drawIcon(on: button)
+        let clock = NSTextField(labelWithString: "9:41")
+        clock.font = .menuBarFont(ofSize: 0)
+        let bar = NSStackView(views: [button, try symbol("wifi"), try symbol("battery.100percent"), clock])
+        bar.addArrangedSubview(try view(button.image?.withSymbolConfiguration(.init(pointSize: 40, weight: .regular))))
+        bar.edgeInsets = NSEdgeInsets(top: 0, left: 12, bottom: 0, right: 12)
+        bar.setFrameSize(CGSize(width: bar.fittingSize.width, height: 56))
+        return bar
+    }
+
+    @Test func theMenuBarIconInEveryState() throws {
+        let states: [(caption: String, name: String, events: [CursorEvent]?)] = [
+            ("The state is not known yet", "unknown", nil), ("Agents can act", "running", []),
+            ("Stopped", "stopped", [.stopped(epoch: 1)]),
+            ("Input may be stuck", "stuck", [.inputStuck(Fixture.window, unreleased: [.cdp])]),
+        ]
+        let looks: [(caption: String, appearance: NSAppearance.Name)] = [
+            ("Light", .aqua), ("Dark", .darkAqua),
+        ]
+        try Picture.sheet("icon", columns: looks.map(\.caption), rows: states.map { state in
+            let harness = OverlayHarness()
+            if let events = state.events {
+                harness.showEngine()
+                events.forEach(harness.apply)
+            }
+            return (state.caption, try looks.map { look in
+                let bar = try menuBar(harness.overlay.menu)
+                try check(bar, "icon-\(state.name)", look.appearance)
+                return bar
+            })
+        })
+    }
 }
 
 @MainActor

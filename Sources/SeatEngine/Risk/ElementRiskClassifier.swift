@@ -141,7 +141,7 @@ private extension RiskTarget {
     /// nor being its default button count against them. A submit button sends the form whatever its name is.
     var onlyLeavesDialog: Bool {
         Self.actionRoles.contains(role) && inDialogOrBar == .yes && inItem == .no && !submitsForm
-            && !texts.isEmpty && texts.allSatisfy(RiskWords.onlyCloses)
+            && visibleText != nil && !texts.isEmpty && texts.allSatisfy(RiskWords.onlyCloses)
     }
 
     var clickLevel: RiskLevel {
@@ -150,7 +150,8 @@ private extension RiskTarget {
         if saysRisky { return .risky }
         if onlyLeavesDialog { return .safe }
         if let form, form.asksPayment || form.asksPassword { return .risky }
-        guard Self.actionRoles.contains(role), !texts.isEmpty, texts.allSatisfy(isHarmlessHere) else { return .risky }
+        // A text that was not read can say what the name does not.
+        guard Self.actionRoles.contains(role), visibleText != nil, !texts.isEmpty, texts.allSatisfy(isHarmlessHere) else { return .risky }
         // What a default button agrees to stands in the dialog, not on the button.
         let hasKnownEffect = submitsForm ? form?.posts == false : !isDefaultButton
         return hasKnownEffect ? .safe : .unclassified
@@ -168,7 +169,7 @@ private extension RiskTarget {
         guard isText, let form else { return .risky }
         return RiskTarget(
             identity: identity, role: "button", roleOrigin: .unknown, clickHandlers: .unknown, takesInsertedText: false,
-            label: form.defaultButtonLabel, visibleText: nil, surroundings: .none, inItem: inItem,
+            label: form.defaultButtonLabel, visibleText: "", surroundings: .none, inItem: inItem,
             inDialogOrBar: inDialogOrBar, isSecure: false,
             isDefaultButton: true, submitsForm: true, form: form
         ).clickLevel

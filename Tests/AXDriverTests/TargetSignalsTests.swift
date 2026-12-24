@@ -90,7 +90,7 @@ import Testing
         let ref = try await harness.ref("Name")
         let found = try await harness.signals(for: point)
         #expect(found.identity == ref.token)
-        #expect(found.visibleText == nil)
+        #expect(found.visibleText == "")
     }
 
     @Test func aPointIsUnknownUnlessTheObservedElementIsStillThere() async throws {
@@ -148,7 +148,19 @@ import Testing
         harness.app.addSecureField(11, "secret")
         let found = try await harness.signals(harness.ref("Go"))
         #expect(found.asksPassword == nil)
-        #expect(found.visibleText == nil)
+    }
+
+    /// No text is something else than a text that was not reached.
+    @Test func aTextThatWasNotReadIsNotTakenForNone() async throws {
+        app.addButton(10, "Search")
+        app.add(11, "AXImage", to: 10)
+        #expect(try await harness.signals(harness.ref("Search")).visibleText == "")
+        app.add(12, "AXStaticText", value: .text("Delete account"), to: 10)
+        #expect(try await harness.signals(harness.ref("Search")).visibleText == "Delete account")
+        app.change { state in state.change(10) { $0.children = [11] } }
+        for id in Int32(100)..<160 { app.add(id, "AXImage", to: 10) }
+        app.change { state in state.change(10) { $0.children.append(12) } }
+        #expect(try await harness.signals(harness.ref("Search")).visibleText == nil)
     }
 
     @Test func descriptionsContainNoContent() async throws {

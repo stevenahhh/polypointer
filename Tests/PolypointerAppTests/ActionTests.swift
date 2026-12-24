@@ -168,7 +168,7 @@ import Testing
 
     private static func saveButton(defaultButton: String? = nil) -> TargetFacts {
         var facts = TargetFacts(
-            identity: "x", role: "AXButton", label: "Save", inItem: false, inDialogOrBar: true, isDefaultButton: false
+            identity: "x", role: "AXButton", label: "Save", visibleText: "", inItem: false, inDialogOrBar: true, isDefaultButton: false
         )
         facts.setForm(isInWebContent: false, asksPassword: false, defaultButtonLabel: defaultButton)
         return facts

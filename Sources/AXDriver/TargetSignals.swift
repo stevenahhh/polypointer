@@ -10,8 +10,8 @@ public struct TargetSignals: Hashable, Sendable {
     public let role: String
     /// Nil when the element has no name, such as a button with only an icon.
     public let label: String?
-    /// The static text shown inside the element. Nil when none was found, which does not mean that
-    /// nothing is shown: many controls draw their label without saying so.
+    /// The static text shown inside the element. Empty when there is none, which does not mean that nothing
+    /// is shown: many controls draw their label without saying so. Nil when not all of it was read.
     public let visibleText: String?
     /// The texts that tell a person which item the target belongs to. They are part of what is compared
     /// before an action: it is not performed when they are not the ones last given here.
@@ -170,12 +170,12 @@ extension AccessibilityDriver {
 
     /// What a text field shows was typed into it and does not name it.
     private func visibleText(of target: Referenced, _ content: NodeContent) throws -> String? {
-        guard !content.isSecure, !Self.textRoles.contains(content.role) else { return nil }
+        guard !content.isSecure, !Self.textRoles.contains(content.role) else { return "" }
         let tree = try readTree(target.element, limits: WindowTree.Limits(elements: 50))
         guard tree.end == .complete, tree.contents.allSatisfy({ $0.unread.isDisjoint(with: [.label, .value]) }) else { return nil }
         let texts = tree.readingOrder.map { tree.nodes[$0].content }.filter { $0.role == "AXStaticText" }
             .compactMap { $0.value?.string ?? $0.label }.filter { !$0.isEmpty }
-        return texts.isEmpty ? nil : texts.joined(separator: " ")
+        return texts.joined(separator: " ")
     }
 
     private func isBesideField(_ target: Referenced) throws -> Bool {

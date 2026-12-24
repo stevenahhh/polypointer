@@ -52,7 +52,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         item.menu = menu
         barItem = item
-        if let shown { drawIcon(shown) }
+        drawIcon()
     }
 
     func remove() {
@@ -73,7 +73,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
             || old?.hasMoreHeld != model.hasMoreHeld {
             rebuildVariablePart(model)
         }
-        drawIcon(model)
+        drawIcon()
     }
 
     /// Window titles and app items can change without an engine event.
@@ -133,15 +133,20 @@ final class StatusMenu: NSObject, NSMenuDelegate {
 
     func menuDidClose(_ menu: NSMenu) { openRows = nil }
 
-    private func drawIcon(_ model: MenuModel) {
-        guard let button = barItem?.button else { return }
-        let name = switch model.symbol {
+    private func drawIcon() {
+        if let button = barItem?.button { drawIcon(on: button) }
+    }
+
+    /// Any button will do, so the icon can be seen without being in the menu bar.
+    func drawIcon(on button: NSButton) {
+        guard let shown else { return }
+        let name = switch shown.symbol {
         case .unknown: "questionmark.circle"
         case .running: "cursorarrow.motionlines"
         case .stopped: "stop.circle.fill"
         case .stuck: "exclamationmark.triangle.fill"
         }
-        let label = ([model.status] + model.stuck.map(\.title)).joined(separator: " ")
+        let label = ([shown.status] + shown.stuck.map(\.title)).joined(separator: " ")
         button.image = NSImage(systemSymbolName: name, accessibilityDescription: label)
         button.toolTip = label
     }

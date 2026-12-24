@@ -21,7 +21,7 @@ public final class SeatOverlay {
     private let control: StopControl
     private let hotKey: StopHotKey
     private let promptPanel: PromptPanel?
-    private var menu: StatusMenu!
+    private(set) var menu: StatusMenu!
     private var permissionWindow: PermissionWindow?
     private var board = SeatBoard()
     private let watch: EngineWatch

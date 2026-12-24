@@ -10,7 +10,9 @@ import SystemKit
 ///     S5, the first to run: the shadow, with B inactive and active, and the control that must be refused
 ///     S7 --change close|resize|resizeBack|move|moveDisplay   counts changes inside the picture call
 ///     S8 [--state minimized|hidden|otherSpace]
-///     S9 while the owner unplugs a display         S10 --copy APP, see scripts/capture-without-grant
+///     S9 while the owner unplugs a display: it must go during a capture, otherwise untested
+///     S12 types during the captures; like S7 it needs 50 hits, added up over the batches
+///     S10 --copy APP, see scripts/capture-without-grant
 ///   capture --covered         S1                   capture --close-before      S6
 ///   capture --picture FILE    also writes the first good picture, only as task-13-polypointer.png
 ///   capture --self-check      reads drawn pictures; no screen, no grant
@@ -21,7 +23,10 @@ enum Capture {
 
     @MainActor
     static func run(_ arguments: [String]) async -> Int32 {
-        if arguments.contains("--self-check") { return PictureCheck.selfCheck() ? ExitCode.ok : ExitCode.failure }
+        if arguments.contains("--self-check") {
+            let results = [PictureCheck.selfCheck(), CaptureRules.selfCheck()]
+            return results.contains(false) ? ExitCode.failure : ExitCode.ok
+        }
         func value(_ flag: String) -> String? {
             arguments.firstIndex(of: flag).flatMap { $0 + 1 < arguments.count ? arguments[$0 + 1] : nil }
         }

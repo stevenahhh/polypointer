@@ -12,7 +12,7 @@ the events it posts with POLY_EVENT_TAG (or post them to a process, which the ta
 
 Gate logs: ProbeDriver writes the log of a gate run into a new file in Gates/logs, and gui-run enters
 it into the gate file right after the run, whatever its result. --log-dir sends the log of a failure
-drill elsewhere. `selftest` keeps a log only with --log-dir. If ProbeDriver was killed, gui-run closes
+drill elsewhere. `selftest` and `catalog` keep a log only with --log-dir. If ProbeDriver was killed, gui-run closes
 its log with the cause; if gui-run was killed too, the guardian or the next gui-run does.
 
 --attended, only for ProbeDriver and only when the owner asked for it and takes part: it neither asks for
@@ -62,6 +62,9 @@ Test hooks, which can only make a run more cautious:
   POLY_STALL_MAIN_MS=MS          passed to ProbeDriver: block its main thread once
   POLY_HANG_BEFORE_PID_MS=MS     passed to ProbeDriver: hang before it reports its pid
   POLY_DISABLE_TAP_AFTER=SECONDS passed to ProbeDriver: its event tap is switched off
+
+Also passed to ProbeDriver: POLY_SEIZE_DEVICE=VENDOR:PRODUCT, the mouse that seize-gate may seize,
+and POLY_KEEP_DEVICE=VENDOR:PRODUCT, the mouse that the person keeps.
 """
 import ctypes
 import fcntl
@@ -96,11 +99,11 @@ DRIVER_APP = os.path.join(PROBE_DIR, "ProbeDriver.app")
 DRIVER_EXECUTABLE = os.path.join(DRIVER_APP, "Contents/MacOS/ProbeDriver")
 DRIVER_ID = "local.polypointer.probe-driver"
 HARNESS_PREFIX = "local.polypointer."
-PERSON_CAUSES = ("humanInput", "pointerMoved")  # aborts by ProbeDriver that show input of a person
+PERSON_CAUSES = ("humanInput", "pointerMoved", "otherPointer")  # aborts by ProbeDriver that show input of a person
 BLIND_CAUSES = ("tapLost", "heartbeatLost", "secureInput", "screenLocked")  # input went unseen before these
 SCREEN_FREE = {("ProbeDriver", "preflight")}
 FORWARDED_HOOKS = ("POLY_FAKE_HUMAN_AFTER", "POLY_STALL_MAIN_MS", "POLY_HANG_BEFORE_PID_MS",
-                   "POLY_DISABLE_TAP_AFTER")
+                   "POLY_DISABLE_TAP_AFTER", "POLY_SEIZE_DEVICE", "POLY_KEEP_DEVICE")
 # The user's own temporary directory whatever TMPDIR says (confstr _CS_DARWIN_USER_TEMP_DIR), so that
 # every caller takes the same lock.
 LOCK_PATH = os.path.join(os.confstr(65537), "polypointer-gui-run.lock")
@@ -866,7 +869,8 @@ def parse(argv):
         raise SystemExit(64)
     if attended and (rest[0] != "ProbeDriver" or log_dir and os.path.realpath(log_dir) == os.path.realpath(GATE_LOGS)):
         raise SystemExit("gui-run: --attended is only for ProbeDriver, and its log cannot go to Gates/logs")
-    if log_dir is None and not attended and rest[0] == "ProbeDriver" and rest[1:2] not in (["selftest"], ["preflight"]):
+    if log_dir is None and not attended and rest[0] == "ProbeDriver" and rest[1:2] not in (
+            ["selftest"], ["preflight"], ["catalog"]):
         log_dir = GATE_LOGS
     return timeout, log_dir, rest, attended
 

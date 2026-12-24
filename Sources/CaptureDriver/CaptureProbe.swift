@@ -50,8 +50,9 @@ import SystemKit
     fileprivate var sizeChanged = false
 }
 
-/// Runs the product's own capture, with nothing switched off, and reports what it saw. For the screen
-/// cases in ProbeDriver.
+/// Runs the product's own capture with every check on, and reports what it saw. For the screen cases in
+/// ProbeDriver. Each run has a `WindowCapture` of its own, whose limit on hung captures cannot see earlier
+/// runs, so the probe counts the calls that never answered itself and then refuses as `busy`.
 @_spi(CaptureProbe) public struct CaptureProbe: Sendable {
     typealias MakeSystem = @Sendable (
         _ includesShadow: Bool, _ onBuffer: @escaping @Sendable (CMSampleBuffer) -> Void
@@ -61,6 +62,7 @@ import SystemKit
     private let clock: any EngineClock
     private let timeout: Duration
     private let system: MakeSystem
+    private let unanswered = Unanswered()
 
     public init(catalog: WindowCatalog, clock: any EngineClock, timeout: Duration = .seconds(5)) {
         self.init(lookup: LiveWindowLookup(catalog: catalog), clock: clock, timeout: timeout) {
@@ -92,12 +94,17 @@ import SystemKit
     private func run(
         _ window: WindowRef, includesShadow: Bool, isLeased: @escaping @Sendable () async -> Bool
     ) async -> (Result<CapturedImage, CaptureError>, CaptureMeasurement) {
+        guard !unanswered.isFull else {
+            var refused = CaptureMeasurement()
+            refused.error = .busy
+            return (.failure(.busy), refused)
+        }
         let record = Record()
         let measured = MeasuredSystem(
             base: system(includesShadow) { buffer in
                 let frame = CaptureMeasurement.Frame(buffer)
                 record.update { $0.frame = frame }
-            }, record: record)
+            }, record: record, unanswered: unanswered)
         let capture = WindowCapture(
             screen: measured, lookup: MeasuredLookup(base: lookup, clock: clock, record: record), clock: clock, timeout: timeout)
         let result: Result<CapturedImage, CaptureError>
@@ -123,6 +130,16 @@ extension CaptureMeasurement.Frame {
         scaleFactor = details?[.scaleFactor] as? Double
         status = details?[.status] as? Int
     }
+}
+
+/// Calls into ScreenCaptureKit without an answer, over all runs of one probe.
+private final class Unanswered: Sendable {
+    private let count = Mutex(0)
+
+    var isFull: Bool { count.withLock { $0 >= WindowCapture.maxPendingPerWindow } }
+
+    func begin() { count.withLock { $0 += 1 } }
+    func end() { count.withLock { $0 -= 1 } }
 }
 
 private final class Record: Sendable {
@@ -203,13 +220,16 @@ private struct MeasuredLookup: WindowLookup {
 private struct MeasuredSystem: CaptureSystem {
     let base: any CaptureSystem
     let record: Record
+    let unanswered: Unanswered
 
     func isPermitted() -> Bool { base.isPermitted() }
 
     func windows(_ done: @escaping @Sendable (Result<[any ShareableWindow], CaptureError>) -> Void) {
         record.update { $0.callsIntoCaptureKit += 1 }
-        base.windows { [record] listed in
-            done(listed.map { $0.map { MeasuredWindow(base: $0, record: record) } })
+        unanswered.begin()
+        base.windows { [record, unanswered] listed in
+            unanswered.end()
+            done(listed.map { $0.map { MeasuredWindow(base: $0, record: record, unanswered: unanswered) } })
         }
     }
 }
@@ -217,6 +237,7 @@ private struct MeasuredSystem: CaptureSystem {
 private struct MeasuredWindow: ShareableWindow {
     let base: any ShareableWindow
     let record: Record
+    let unanswered: Unanswered
 
     var window: WindowRef? { base.window }
     var size: CGSize { base.size }
@@ -229,13 +250,14 @@ private struct MeasuredWindow: ShareableWindow {
             measurement.contentSize = content
             measurement.pixelsPerPoint = scale
         }
-        return MeasuredFilter(base: filter, record: record)
+        return MeasuredFilter(base: filter, record: record, unanswered: unanswered)
     }
 }
 
 private struct MeasuredFilter: CaptureFilter {
     let base: any CaptureFilter
     let record: Record
+    let unanswered: Unanswered
 
     var contentSize: CGSize { base.contentSize }
     var pixelsPerPoint: Double { base.pixelsPerPoint }
@@ -246,7 +268,9 @@ private struct MeasuredFilter: CaptureFilter {
             measurement.askedPixels = CGSize(width: width, height: height)
             measurement.pictureStart = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW)
         }
-        base.frame(width: width, height: height) { [record] taken in
+        unanswered.begin()
+        base.frame(width: width, height: height) { [record, unanswered] taken in
+            unanswered.end()
             record.update { $0.pictureEnd = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW) }
             if case .success(let frame) = taken { record.took(frame) }
             done(taken)

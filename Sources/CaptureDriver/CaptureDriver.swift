@@ -50,18 +50,13 @@ public final class WindowCapture: Sendable {
     private let timeout: Duration
     private let ownPID: Int32
     private let encode: @Sendable (CGImage) -> Data?
-    private let pending = Mutex(Pending())
+    /// Captures whose calls have not all returned, including those given up on, each with the number
+    /// of its parts that still run.
+    private let pending = Mutex<[Ticket: Int]>([:])
 
-    /// Captures whose calls have not all returned, including those given up on.
-    private struct Pending {
-        var nextID: UInt64 = 0
-        /// For each capture, how many parts of it still run.
-        var parts: [WindowRef: [UInt64: Int]] = [:]
-    }
-
-    private struct Ticket {
+    private struct Ticket: Hashable {
         let window: WindowRef
-        let id: UInt64
+        let id = UUID()
     }
 
     public convenience init(catalog: WindowCatalog, clock: any EngineClock, timeout: Duration = .seconds(5)) {
@@ -144,25 +139,24 @@ public final class WindowCapture: Sendable {
 
     private func begin(_ window: WindowRef) throws(CaptureError) -> Ticket {
         try pending.withLock { pending throws(CaptureError) in
-            let own = pending.parts[window, default: [:]].count
-            let all = pending.parts.values.reduce(0) { $0 + $1.count }
+            let own = pending.keys.count { $0.window == window }
+            let all = pending.count
             guard own == 0 || (own < Self.maxPendingPerWindow && all < Self.maxPendingForSecond) else { throw .busy }
             guard all < Self.maxPending else { throw .overloaded }
-            pending.nextID += 1
-            pending.parts[window, default: [:]][pending.nextID] = 1
-            return Ticket(window: window, id: pending.nextID)
+            let ticket = Ticket(window: window)
+            pending[ticket] = 1
+            return ticket
         }
     }
 
     private func beginPart(of ticket: Ticket) {
-        pending.withLock { $0.parts[ticket.window]?[ticket.id]? += 1 }
+        pending.withLock { $0[ticket]? += 1 }
     }
 
     private func endPart(of ticket: Ticket) {
         pending.withLock { pending in
-            let left = (pending.parts[ticket.window]?[ticket.id] ?? 1) - 1
-            pending.parts[ticket.window]?[ticket.id] = left > 0 ? left : nil
-            if pending.parts[ticket.window]?.isEmpty == true { pending.parts[ticket.window] = nil }
+            let left = (pending[ticket] ?? 1) - 1
+            pending[ticket] = left > 0 ? left : nil
         }
     }
 

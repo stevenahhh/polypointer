@@ -31,8 +31,9 @@ KEYS = {"keysInB": 0, "missing": 0, "duplicated": 0, "reordered": 0}
 DRAG = {"frontmostChanges": 0, "trustedDrop": 1, "payloadIntact": 1,
         "keyWindowChanges": 0, "dragEnded": 1, "leftPlace": 0}
 LAUNCH = {"frontmostChanges": 0, "pageLoaded": 1, "keyWindowChanges": 0, "windowsOverFront": 0, "closed": 1}
-SEIZE = {"deviceCount": 2, "observedMovement": 5.0, "systemCursorMovement": 0.0, "releasedAfterSigkill": 1}
-NOT_SEIZED = ("observedMovement", "systemCursorMovement", "releasedAfterSigkill")
+SEIZE = {"deviceCount": 2, "observedMovement": 5.0, "systemCursorMovement": 0.0, "refusedWhileHeld": 1,
+         "releasedAfterSigkill": 1}
+NOT_SEIZED = ("observedMovement", "systemCursorMovement", "refusedWhileHeld", "releasedAfterSigkill")
 
 
 def build(gate, groups, number=1, settings=None, build_id="b" * 16, os_build="TEST", end="summary", planned=None,
@@ -378,7 +379,7 @@ def all_cases(checker):
         ("launch", 20, LAUNCH, {}), ("launch", 1, LAUNCH, {"without": ["otherAppFrontmost"]})]), "no-go", launch="no-go")
 
     # --- trials that did not end, and trials that took too long
-    outside = ("pointerMoved", "humanInput", "screenLocked", "tapLost", "heartbeatLost", "signal", "runnerGone")
+    outside = ("pointerMoved", "otherPointer", "humanInput", "screenLocked", "tapLost", "heartbeatLost", "signal", "runnerGone")
     inside = ("secureInput", "timeout", "driverDied", "driverStopped")
     for cause in outside:
         one(f"a short trial cut off by {cause} is excused, not counted, and visible", "selftest",
@@ -677,6 +678,22 @@ def all_cases(checker):
         lambda r: "caused that itself" in r.gate("mouse-seize")["subVerdicts"]["seize"]["reasons"][0]))
     def _(r):
         return r.record("mouse-seize", seize(cut=("seize", 3), end="humanInput")(), seize(SEIZE)(number=2))
+
+    @case("mouse seize: a trial cut off by another mouse is repeated", 0, None, both(
+        verdict("mouse-seize", "go"), tally("mouse-seize", "seize", {"cut:otherPointer": 1})))
+    def _(r):
+        return r.record("mouse-seize", seize(cut=("seize", 3), end="otherPointer")(), seize(SEIZE)(number=2))
+
+    @case("mouse seize: a second touch needs another clean run", 0, None, both(
+        verdict("mouse-seize", "untested"), tally("mouse-seize", "seize", {"cut:otherPointer": 2})))
+    def _(r):
+        return r.record("mouse-seize", *(seize(cut=("seize", 3), end="otherPointer")(number=n) for n in (1, 2)),
+                        seize(SEIZE)(number=3))
+
+    one("mouse seize: another mouse excuses no failure on record", "mouse-seize", seize(cut=(
+        "seize", 3, {"missed": {"systemCursorMovement": 5}}), end="otherPointer")(), 0, None, verdict("mouse-seize", "no-go"))
+    one("mouse seize: another mouse alone proves nothing", "mouse-seize", seize(cut=("seize", 3), end="otherPointer")(),
+        0, None, verdict("mouse-seize", "untested"))
 
     @case("mouse seize: an abort before the trial is harmless", 0, None, verdict("mouse-seize", "go"))
     def _(r):
@@ -1142,6 +1159,10 @@ def all_cases(checker):
        seize({k: v for k, v in SEIZE.items() if k != "releasedAfterSigkill"},
              notMeasured={"releasedAfterSigkill": "helper missing"}, **{"pass": False})(), "no-go")
     go("mouse seize with movement and release", "mouse-seize", seize(SEIZE)(), "go")
+    go("mouse seize: a second seizure was not refused", "mouse-seize", seize(dict(SEIZE, refusedWhileHeld=0))(), "untested")
+    go("mouse seize: the second seizure was not judged", "mouse-seize",
+       seize({k: v for k, v in SEIZE.items() if k != "refusedWhileHeld"},
+             notMeasured={"refusedWhileHeld": "no answer in time"}, **{"pass": False})(), "untested")
 
     go("same-app-focus with too few trials", "same-app-focus", focus(count=500), "no-go")
     go("same-app-focus without a trial that acted", "same-app-focus",

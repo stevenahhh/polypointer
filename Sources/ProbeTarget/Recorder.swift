@@ -45,6 +45,7 @@ final class Recorder {
             "at": at,
             "tagged": tagged,
         ]
+        if at == "canvas" { fields["order"] = order }
         switch event.type {
         case .keyDown, .keyUp, .flagsChanged:
             if tagged {
@@ -71,6 +72,8 @@ final class Recorder {
         }
         return fields
     }
+
+    var order: [String] { NSApp.orderedWindows.compactMap { $0.identifier?.rawValue } }
 
     func windowName(_ window: NSWindow?) -> String {
         guard let window else { return "none" }

@@ -40,7 +40,7 @@ def build(gate, groups, number=1, settings=None, build_id="b" * 16, os_build="TE
     (failed preconditions), seconds, sleep (seconds asleep during the trial or before the skip), variant, or any
     field of the end line. cut: (sub, seconds, extra) of a last trial that never ends. end: 'summary', None or
     the cause of an abort. extra may also set missed, the metrics of a fail line, and when: before or after the
-    sleep, or late, behind the abort line (atEnd: written by an end). then: the metrics of a further fail line after the sleep."""
+    sleep, or late, behind the abort line (line: more fields of the fail line). then: the metrics of a further fail line after the sleep."""
     start = START * number
     lines = [{"type": "meta", "gate": gate, "number": number, "osBuild": os_build, "build": build_id,
               "settings": SETTINGS.get(gate, {}) if settings is None else settings, "startedAt": start, "planned": 1}]
@@ -61,11 +61,11 @@ def build(gate, groups, number=1, settings=None, build_id="b" * 16, os_build="TE
         if "missed" in extra and extra.get("when", "before") == when:
             lines.append({"type": "fail", "sub": sub, "index": index[sub], **clock(), "metrics": extra["missed"],
                           **({"locked": True} if when == "after" and extra.get("locked") else {}),
-                          **({"atEnd": True} if extra.get("atEnd") else {})})
+                          **extra.get("line", {})})
 
     for sub, count, metrics, extra in groups:
         fields = {k: v for k, v in extra.items() if k not in ("fail", "without", "seconds", "sleep", "variant", "missed", "when",
-                                                              "then")}
+                                                              "then", "line")}
         for i in range(count):
             t += 0.01
             if extra.get("without"):
@@ -478,6 +478,18 @@ def all_cases(checker):
         *expected[:-1], {**expected[-1], "atEnd": True}], 0, None, both(
             verdict("same-app-focus", "untested", variants="untested"),
             tally("same-app-focus", "variants", {"unclear:humanInput": 1})))
+    stuck = {"deliveries": 1, "restoredToA": 0, "orderChanged": 0}  # A never got the focus back
+    unknown, twice = {"noKeyMs": "A never became key again"}, {**RECIPE, "restoredToA": 0, "deliveries": 2}
+    first = {"variant": "first-click", "pass": False}
+    for name, metrics, extra, more in (
+            ("with a metric not measured", stuck, {"notMeasured": unknown}, {"notMeasured": unknown}),
+            ("beside one reported late", twice, {"missed": {"restoredToA": 0}, "when": "after"}, {"late": {"restoredToA": 0}})):
+        for cut in ({"sleep": 600}, {"locked": True}):
+            go(f"the passing variant failed, {name}, {next(iter(cut))}", "same-app-focus", focus(
+                extra=[("variants", 1, metrics, {**first, **extra, **cut})]), "untested", variants="untested")
+        go(f"the passing variant failed, {name}, key of the owner", "same-app-focus", focus(cut=("variants", 1, {
+            "variant": "first-click", "missed": metrics, "when": "late", "line": {"atEnd": True, **more}}), end="humanInput"),
+           "untested", variants="untested")
     one("mouse seize: a failure before other input", "mouse-seize", seize(cut=(
         "seize", 3, {"missed": {"releasedAfterSigkill": 0}}), end="humanInput")(), 0, None, both(
             verdict("mouse-seize", "no-go"), tally("mouse-seize", "seize", {"failed:humanInput": 1})))
@@ -553,10 +565,46 @@ def all_cases(checker):
             and r.gate(gate)["subVerdicts"][sub]["verdict"] != "go" and r.gate(gate)["verdict"] != "go"))
         def _(r, gate=gate, sub=sub, options=options, good=good, variant=variant):
             ends = [([(sub, 1, good, {**cut, **variant, "pass": False})], {}) for cut in ({"sleep": 600}, {"locked": True})]
-            ends += [([], {"end": cause, "cut": (sub, 1, {**variant, "missed": good, "when": "late", "atEnd": True})})
+            ends += [([], {"end": cause, "cut": (sub, 1, {**variant, "missed": good, "when": "late", "line": {"atEnd": True}})})
                      for cause in outside]
             return r.update(gate, *[build(gate, groups, number=n, planned=1, **options, **more)
                                     for n, (groups, more) in enumerate(ends, 1)])
+
+        limited = [one for one in bad for name in one if name in rule.get("passRequires", {})
+                   or {"min", "sum", "max"} & set(rule["metrics"][name].get("bounds", {}))]
+        may_fail = rule["minPassRate"] == 0
+        # Every single missed limit, shown by end, by trial.fail or by both, and beside another one reported late.
+        shown = [(good | one, {}, None) for one in limited]
+        shown += [({name: good[name] for name in good if name in one} | one, {
+            "notMeasured": {name: "x" for name in good if name not in one}}, None) for one in limited]
+        reported = [(good | final, {"missed": one}, None) for one in limited for final in ({}, one)]
+        hidden = [(good | one | other, {}, other) for one in limited for other in limited if one != other]
+
+        def fact(r, gate=gate, sub=sub, clean=len(shown), may_fail=may_fail):
+            entry, logs = r.gate(gate)["subVerdicts"][sub], list(r.gate(gate)["logs"].values())
+            states = {name.split(":")[0] for name in entry["byReason"]}
+            return sum(entry["byReason"].values()) + clean == entry["trials"] + entry["invalid"] \
+                and states <= {"failed", "unfinished", *(["unclear"] if may_fail else [])} \
+                and sum(log["passes"] for log in logs) == 0 and (may_fail or all(log["failed"] for log in logs))
+
+        def cuts(r, gate=gate, sub=sub, options=options, variant=variant, shown=shown, reported=reported, hidden=hidden):
+            logs = []
+
+            def add_log(groups, **more):
+                logs.append(build(gate, groups, number=len(logs) + 1, planned=1, **options, **more))
+            for cut in ({}, {"sleep": 1}, {"locked": True}):
+                add_log([(sub, 1, metrics, {**cut, **variant, **extra, "pass": False, **(
+                    {"missed": late, "when": "after"} if late else {})})
+                    for metrics, extra, late in [*shown, *reported, *(hidden if cut else [])]])
+            for cause in (*outside, *inside):
+                for metrics, extra, late in [*shown, *hidden]:
+                    add_log([], end=cause, cut=(sub, 1, {**variant, "missed": metrics, "when": "late", "line": {
+                        "atEnd": True, **extra, **({"late": late} if late else {})}}))
+                for _, extra, _ in reported:
+                    add_log([], end=cause, cut=(sub, 1, {**variant, **extra}))
+            return r.update(gate, *logs)
+        if limited:  # without a limit for a single trial there is nothing to miss
+            add(f"no cut improves a trial that missed one limit: {gate} {sub}", cuts, 0, None, fact)
 
         one(f"a recorded failure cannot end as a pass: {gate} {sub}", gate, build(
             gate, [(sub, 1, good, {**variant, "missed": {}})], **options), 1, "contradicts the fail line")

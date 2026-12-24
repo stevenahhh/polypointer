@@ -259,15 +259,16 @@ def missed_bounds(rule, metrics):
 def judge_end(rule, metrics, unmeasured, late=None):
     """What an end without a pass says about a trial that something cut off: "failed" when it missed a bound
     or had to pass; "unclear" in a sub-verdict where a trial may be expected to fail, because the log does
-    not say whether this one was; None when it was not measured or the failure came later. A fail line is
+    not say whether this one was; None when no limit of a passing trial is known to be missed and something
+    was not measured, or when the failure came later. A fail line is
     always a failure, so it is not judged here. late: the bounds whose failure was shown to come after a
     sleep, a lock or the abort, or None. They excuse only themselves."""
-    missed = missed_bounds(rule, metrics)
-    if missed or late is not None:
-        return "failed" if missed - (late or set()) else None
-    if unmeasured or any(metrics.get(c["metric"], c["below"]) < c["below"] for c in rule.get("untestedWhen", [])):
+    missed = set(missed_limits(rule, metrics))
+    known = missed - (late or set())
+    if not known and (missed or late is not None or unmeasured or any(
+            metrics.get(c["metric"], c["below"]) < c["below"] for c in rule.get("untestedWhen", []))):
         return None
-    return "failed" if rule["minPassRate"] > 0 else "unclear"
+    return "failed" if rule["minPassRate"] > 0 or known & missed_bounds(rule, metrics) else "unclear"
 
 
 # --- logs ---------------------------------------------------------------------------------------
@@ -546,7 +547,7 @@ def read_log(root, gate, number, spec):
                     raise GateError(f"{where}: 'atEnd' is true or left out, and 'late' needs it")
                 if "late" in record:
                     check_metrics({**running, "metrics": record["late"], "notMeasured": {}}, where, rule)
-                    late = (late or set()) | missed_bounds(rule, record["late"])
+                    late = (late or set()) | set(missed_limits(rule, record["late"]))
                 shown = judge_end(rule, record["metrics"], record.get("notMeasured"), late) if at_end else "failed"
                 running["unclear"] = shown == "unclear"
                 if shown == "failed":
@@ -555,7 +556,7 @@ def read_log(root, gate, number, spec):
                         running["failed"] = True
                         running["metrics"] = {**running["metrics"], **{name: record["metrics"][name] for name in missed}}
                     else:
-                        running["late"] = (running["late"] or set()) | missed
+                        running["late"] = (running["late"] or set()) | set(missed_limits(rule, record["metrics"]))
                 continue
             known = running["metrics"]
             trial, running = {**running, **record, "seconds": record["awake"] - running["awake"], "outside": outside}, None

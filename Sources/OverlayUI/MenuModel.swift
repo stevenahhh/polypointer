@@ -1,17 +1,5 @@
 import SeatCore
 
-/// Why no agent can connect or act, for reasons that only the app knows.
-public struct AppProblem: Equatable, Sendable {
-    public let title: String
-    /// Ends with what the person can do about it.
-    public let detail: String
-
-    public init(title: String, detail: String) {
-        self.title = title
-        self.detail = detail
-    }
-}
-
 /// The menu's content, independent of AppKit.
 struct MenuModel: Equatable {
     enum Symbol: Equatable { case unknown, running, noShortcut, waiting, stopped, problem }

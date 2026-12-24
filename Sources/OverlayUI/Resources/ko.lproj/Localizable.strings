@@ -21,7 +21,8 @@
 "menu.stopAll" = "모든 에이전트 정지";
 "menu.resume" = "에이전트 작업 재개…";
 "menu.permissions" = "권한…";
-"menu.noSeats" = "연결된 에이전트가 없습니다";
+"menu.connect" = "에이전트 연결 방법…";
+"menu.connect.detail" = "에이전트 앱에 Polypointer를 추가하세요.";
 "hotKey.alternate" = "%1$@ 단축키는 이미 사용 중입니다. 정지 단축키는 %2$@입니다.";
 "hotKey.unavailable" = "정지 단축키로 쓸 키 조합이 모두 사용 중입니다. 정지하려면 이 메뉴에서 “%1$@”를 선택하세요.";
 "seat.defaultName" = "에이전트 %1$@";
@@ -144,6 +145,12 @@
 "nearby.unknown" = "주변 텍스트를 읽지 못했습니다.";
 "nearby.unreadable" = "주변 텍스트 중 읽지 못한 것이 있습니다.";
 "nearby.spoken" = "앱 텍스트: %1$@";
+"connect.title" = "에이전트 연결 방법";
+"connect.add" = "에이전트 앱의 설정에서 다음 명령을 MCP 서버로 추가하세요.";
+"connect.copy" = "복사";
+"connect.copied" = "복사함";
+"connect.asks" = "앱이 연결하면 Polypointer가 허용할지 묻습니다.";
+"connect.windows" = "에이전트에게는 탭보다 별도의 창이 적합합니다. 선택하지 않은 탭에서는 아무 작업도 하지 못합니다.";
 "page.what" = "사용자가 하던 일을 계속하는 동안 AI 에이전트가 이 Mac의 창에서 작업합니다.";
 "page.hint" = "열리는 목록에서 Polypointer를 켠 다음 이 창으로 돌아오세요.";
 "page.data.title" = "에이전트가 보는 정보";

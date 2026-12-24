@@ -52,6 +52,28 @@ struct SurfaceRenderTests {
         try Picture.sheet("permissions", rows: rows)
     }
 
+    @Test func theConnectWindow() throws {
+        let path = "/Applications/Polypointer.app/Contents/Helpers/SeatRelay"
+        func view(_ language: String, command: String = path, isCopied: Bool = false, scale: CGFloat = 1) -> NSView {
+            let view = ConnectView(
+                command: command, text: Localizer(preferences: [language]), styles: TextStyles(scale: scale), onCopy: { _ in }, onDone: {}
+            )
+            if isCopied { view.copyCommand() }
+            return view
+        }
+        try Picture.sheet("connect", rows: [
+            Picture.row("How to connect an agent", "connect") { view($0) },
+            Picture.row("After Copy", "connect-copied") { view($0, isCopied: true) },
+            Picture.row("A long path", "connect-long") {
+                view($0, command: "/Users/example/Applications/A Folder With A Long Name/Another One/Polypointer.app/Contents/Helpers/SeatRelay")
+            },
+            Picture.row("Larger text", "connect-larger") { view($0, scale: 1.3) },
+            Picture.row("The whole window, not in front", "connect-window") { language in
+                WindowPicture(ConnectWindow(command: path, text: Localizer(preferences: [language])).prepared())
+            },
+        ])
+    }
+
     /// The same four agents in every state, their cursors drawn where and as the overlay puts them.
     @Test func cursorsInEveryState() async throws {
         let states: [(caption: String, name: String, enter: @MainActor (OverlayHarness) async throws -> Void)] = [

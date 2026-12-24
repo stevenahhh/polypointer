@@ -9,8 +9,7 @@ import SystemKit
 /// Everything the app takes from outside. Tests replace these and nothing else.
 struct AppEdges {
     typealias MakeOverlay = @MainActor (
-        any SeatControl, any SeatDirectory, EngineLimits, Duration, @escaping @MainActor () -> AppProblem?,
-        @escaping @MainActor () -> [NSMenuItem]
+        any SeatControl, any SeatDirectory, EngineLimits, Duration, AppPart
     ) -> SeatOverlay
 
     var clock: any EngineClock
@@ -23,9 +22,7 @@ struct AppEdges {
     var environment = ProcessInfo.processInfo.environment
     var drivers = Drivers()
     var text = AppText()
-    var makeOverlay: MakeOverlay = {
-        SeatOverlay(control: $0, directory: $1, limits: $2, promptTimeout: $3, appProblem: $4, appItems: $5)
-    }
+    var makeOverlay: MakeOverlay = { SeatOverlay(control: $0, directory: $1, limits: $2, promptTimeout: $3, app: $4) }
     var startServices: @MainActor (SystemServices) -> Void = { $0.start() }
     var startOverlay: @MainActor (SeatOverlay) -> Void = { $0.start() }
     var startServer: @Sendable (SeatServer, SocketEndpoint) async throws(EndpointError) -> Void = { server, endpoint throws(EndpointError) in
@@ -90,7 +87,11 @@ final class Composition {
             text: edges.text, quit: quit
         )
         let overlay = edges.makeOverlay(
-            control, OverlayWindows(listings: listings), engineLimits, serverLimits.promptTimeout, { menu.problem }, { menu.items() }
+            control, OverlayWindows(listings: listings), engineLimits, serverLimits.promptTimeout, AppPart(
+                problem: { menu.problem },
+                command: Bundle.main.bundleURL.appending(path: "Contents/Helpers/SeatRelay").path(percentEncoded: false),
+                items: { menu.items() }
+            )
         )
         menu.onChange = { [weak overlay] in overlay?.refresh() }
         prompts.connect(to: overlay.prompts)

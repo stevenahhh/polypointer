@@ -127,7 +127,7 @@ final class TestApp {
         edges.environment = environment
         edges.drivers = connect?(services, clock) ?? drivers
         edges.text = AppText(languages: ["en"])
-        edges.makeOverlay = { [clock, surface, registrar, access, uptime] control, directory, _, _, problem, items in
+        edges.makeOverlay = { [clock, surface, registrar, access, uptime] control, directory, _, _, app in
             let ticker = FakeTicker(), names = SeatNames(directory: directory, text: Localizer(preferences: ["en"]))
             let policy = HardwareInputPolicy(uptime: { uptime.value }, timeSince: { _ in 0 })
             return SeatOverlay(
@@ -138,7 +138,7 @@ final class TestApp {
                 ),
                 ticker: ticker, registrar: registrar,
                 prompts: PromptCenter(clock: clock, timeout: .seconds(60), engineTimeout: .seconds(60), policy: policy, surface: surface),
-                promptPanel: nil, permissions: PermissionCenter(access: access), appProblem: problem, appItems: items
+                promptPanel: nil, permissions: PermissionCenter(access: access), app: app
             )
         }
         edges.startServices = { $0.focus.appActivated(Desk.person.pid) }

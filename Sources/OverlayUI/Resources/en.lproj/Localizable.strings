@@ -21,7 +21,8 @@
 "menu.stopAll" = "Stop All Agents";
 "menu.resume" = "Resume Agents…";
 "menu.permissions" = "Permissions…";
-"menu.noSeats" = "No agents connected";
+"menu.connect" = "How to Connect an Agent…";
+"menu.connect.detail" = "Add Polypointer to your agent app.";
 "hotKey.alternate" = "%1$@ is already in use. The stop shortcut is %2$@.";
 "hotKey.unavailable" = "Every combination for the stop shortcut is in use. To stop, choose “%1$@” in this menu.";
 "seat.defaultName" = "Agent %1$@";
@@ -144,6 +145,12 @@
 "nearby.unknown" = "The texts nearby could not be read.";
 "nearby.unreadable" = "Some text nearby could not be read.";
 "nearby.spoken" = "From the app: %1$@";
+"connect.title" = "How to Connect an Agent";
+"connect.add" = "Add this command as an MCP server in the settings of your agent app:";
+"connect.copy" = "Copy";
+"connect.copied" = "Copied";
+"connect.asks" = "When the app connects, Polypointer asks you whether to allow it.";
+"connect.windows" = "Agents work best in windows of their own, not in tabs. In a tab that is not selected they can do nothing.";
 "page.what" = "AI agents work in windows of this Mac while you keep working.";
 "page.hint" = "Turn on Polypointer in the list that opens, then come back here.";
 "page.data.title" = "What agents see";

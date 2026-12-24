@@ -144,7 +144,7 @@ final class OverlayStage {
         windows = (1...4).map { SeatCore.WindowRef(pid: pid, windowID: UInt32($0)) }
         overlay = SeatOverlay(
             control: host, directory: directory, limits: limits, promptTimeout: promptTimeout,
-            appItems: { [ownItem] in [ownItem] }
+            app: AppPart(items: { [ownItem] in [ownItem] })
         )
         gate.prompt.withLock { [prompts = overlay.prompts] in $0 = prompts }
         for (name, opened) in [(NSMenu.didBeginTrackingNotification, true), (NSMenu.didEndTrackingNotification, false)] {

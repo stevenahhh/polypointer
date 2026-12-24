@@ -42,7 +42,7 @@ struct OverlayTests {
         #expect(surface.isClosed)
         #expect(harness.cursors.surface(slot: 0) == nil)
         #expect(overlay.activity.displayLinks == 0)
-        #expect(harness.titles.contains("No agents connected"))
+        #expect(!harness.overlay.menuItems.contains { $0.identifier == MenuPart.agent })
     }
 
     @Test func aRenamedSeatShowsItsNewName() {
@@ -160,7 +160,7 @@ struct OverlayTests {
         let overlay = SeatOverlay(
             control: harness.control, clock: InstantClock(), names: names, deck: harness.cursors.deck, ticker: harness.cursors.ticker,
             registrar: harness.registrar, prompts: center, promptPanel: panel,
-            permissions: PermissionCenter(access: FakePermissionAccess()), appItems: { [] }
+            permissions: PermissionCenter(access: FakePermissionAccess())
         )
         let task = Task { await center.answer(.action(Fixture.request)) }
         try await shown.wait()

@@ -13,6 +13,7 @@ final class StartPageView: NSView {
 
     struct Actions {
         var request: @MainActor (Permission) -> Void = { _ in }
+        var connect: @MainActor () -> Void = {}
         var done: @MainActor () -> Void = {}
     }
 
@@ -38,14 +39,14 @@ final class StartPageView: NSView {
         add(header())
         if let problem = content.problem {
             let line = "\(problem.title). \(problem.detail)"
-            add(marked("exclamationmark.triangle.fill", .systemOrange, paragraph(line, .labelColor, width: innerWidth - 22 * unit)))
+            add(styles.marked("exclamationmark.triangle.fill", .systemOrange, styles.paragraph(line, width: innerWidth - 22 * unit)))
         }
         add(GroupView(content.permissions.map { row($0, onRequest: actions.request) }, padding: Self.groupPadding * unit))
-        if content.permissions.contains(where: { !$0.isGranted }) { add(paragraph(text(.pageHint), .quietLabelColor), below: 8) }
+        if content.permissions.contains(where: { !$0.isGranted }) { add(styles.paragraph(text(.pageHint), .quietLabelColor, width: innerWidth), below: 8) }
         add(section(text(.pageDataTitle), text(.pageData)))
         let stop = content.stopShortcut.map { text(.pageStop, $0, text(.menuStopAll)) } ?? text(.pageStopNoShortcut, text(.menuStopAll))
         add(section(text(.pageStopTitle), stop), below: 14)
-        add(footer(isReady: content.isReady, onDone: actions.done), below: 18)
+        add(footer(isReady: content.isReady, actions), below: 18)
         column.translatesAutoresizingMaskIntoConstraints = false
         addSubview(column)
         let margin = Self.margin * unit
@@ -68,9 +69,9 @@ final class StartPageView: NSView {
         // The name beside it says the same.
         icon.setAccessibilityElement(false)
         let width = innerWidth - size - 12 * styles.unit
-        let texts = stack([
+        let texts = styles.stack([
             NSTextField.wrapping("Polypointer", font: styles.font(.title2, .semibold), color: .labelColor, width: width),
-            paragraph(text(.pageWhat), .labelColor, width: width),
+            styles.paragraph(text(.pageWhat), width: width),
         ], spacing: 2)
         let line = NSStackView(views: [icon, texts])
         line.spacing = 12 * styles.unit
@@ -92,7 +93,7 @@ final class StartPageView: NSView {
         if row.isGranted {
             let word = NSTextField(labelWithString: text(.permissionGranted))
             word.font = styles.font(.body)
-            state = marked("checkmark.circle.fill", .systemGreen, word)
+            state = styles.marked("checkmark.circle.fill", .systemGreen, word)
         } else {
             let button = PageButton(text(.permissionRequest), styles) { onRequest(row.permission) }
             button.setAccessibilityLabel(text(.permissionRequestLabel, name))
@@ -101,107 +102,27 @@ final class StartPageView: NSView {
         }
         let line = NSStackView(views: [title, space, state])
         line.widthAnchor.constraint(equalToConstant: width).isActive = true
-        return stack([line, paragraph(text(use), .quietLabelColor, width: width)], spacing: 3)
+        return styles.stack([line, styles.paragraph(text(use), .quietLabelColor, width: width)], spacing: 3)
     }
 
-    private func footer(isReady: Bool, onDone: @escaping @MainActor () -> Void) -> NSView {
-        let done = PageButton(text(.pageDone), styles, onPress: onDone), space = NSView()
-        done.controlSize = .large
-        done.keyEquivalent = "\r"
+    private func footer(isReady: Bool, _ actions: Actions) -> NSView {
+        let connect = PageButton(text(.menuConnect), styles, onPress: actions.connect), space = NSView()
+        let done = PageButton.done(text, styles, onPress: actions.done)
+        connect.controlSize = .large
         space.setContentHuggingPriority(.init(1), for: .horizontal)
         let ready = NSTextField(labelWithString: text(.pageReady))
         ready.font = styles.font(.body, .semibold)
-        let line = NSStackView(views: (isReady ? [marked("checkmark.circle.fill", .systemGreen, ready)] : []) + [space, done])
+        let line = NSStackView(views: (isReady ? [styles.marked("checkmark.circle.fill", .systemGreen, ready)] : []) + [space, connect, done])
         line.widthAnchor.constraint(equalToConstant: innerWidth).isActive = true
         return line
     }
 
     private func section(_ title: String, _ body: String) -> NSView {
-        stack([NSTextField.wrapping(title, font: styles.font(.body, .semibold), color: .labelColor, width: innerWidth), paragraph(body, .labelColor)], spacing: 3)
+        styles.stack([
+            NSTextField.wrapping(title, font: styles.font(.body, .semibold), color: .labelColor, width: innerWidth),
+            styles.paragraph(body, width: innerWidth),
+        ], spacing: 3)
     }
-
-    private func paragraph(_ string: String, _ color: NSColor, width: CGFloat? = nil) -> NSTextField {
-        let label = NSTextField.wrapping(string, font: styles.font(.callout), color: color, width: width ?? innerWidth)
-        label.widthAnchor.constraint(equalToConstant: width ?? innerWidth).isActive = true
-        return label
-    }
-
-    /// The words say the same as the symbol.
-    private func marked(_ symbol: String, _ color: NSColor, _ words: NSTextField) -> NSView {
-        let mark = NSImageView()
-        mark.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
-            .withSymbolConfiguration(.init(pointSize: styles.font(.body).pointSize, weight: .regular))
-        mark.contentTintColor = color
-        mark.setAccessibilityElement(false)
-        let line = NSStackView(views: [mark, words])
-        line.alignment = .firstBaseline
-        line.spacing = 5 * styles.unit
-        return line
-    }
-
-    private func stack(_ views: [NSView], spacing: CGFloat) -> NSStackView {
-        let stack = NSStackView(views: views)
-        stack.orientation = .vertical
-        stack.alignment = .leading
-        stack.spacing = styles.gap(spacing)
-        return stack
-    }
-}
-
-/// Rows on a ground of their own, divided by lines, as in System Settings.
-private final class GroupView: NSView {
-    private let rows: [NSView]
-    private let padding: CGFloat
-
-    init(_ rows: [NSView], padding: CGFloat) {
-        (self.rows, self.padding) = (rows, padding)
-        super.init(frame: .zero)
-        let column = NSStackView(views: rows)
-        column.orientation = .vertical
-        column.alignment = .leading
-        column.spacing = 1.5 * padding
-        column.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(column)
-        NSLayoutConstraint.activate([
-            column.leadingAnchor.constraint(equalTo: leadingAnchor, constant: padding),
-            column.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -padding),
-            column.topAnchor.constraint(equalTo: topAnchor, constant: 0.75 * padding),
-            column.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -0.75 * padding),
-        ])
-    }
-
-    @available(*, unavailable) required init?(coder: NSCoder) { fatalError("not used") }
-
-    override func draw(_ dirtyRect: NSRect) {
-        let shape = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 8, yRadius: 8)
-        NSColor.quaternarySystemFill.setFill()
-        shape.fill()
-        NSColor.separatorColor.setStroke()
-        shape.stroke()
-        NSColor.separatorColor.setFill()
-        for row in rows.dropLast() {
-            let bottom = convert(row.bounds, from: row).minY - 0.75 * padding
-            CGRect(x: padding, y: bottom, width: bounds.width - 2 * padding, height: 1).fill(using: .sourceOver)
-        }
-    }
-}
-
-final class PageButton: NSButton {
-    private let onPress: @MainActor () -> Void
-
-    init(_ title: String, _ styles: TextStyles, onPress: @escaping @MainActor () -> Void) {
-        self.onPress = onPress
-        super.init(frame: .zero)
-        self.title = title
-        font = styles.font(.body)
-        bezelStyle = .push
-        target = self
-        action = #selector(pressed)
-    }
-
-    @available(*, unavailable) required init?(coder: NSCoder) { fatalError("not used") }
-
-    @objc private func pressed() { onPress() }
 }
 
 /// The window of the page. It reads the permissions again whenever the person comes back to it, because the system
@@ -210,25 +131,24 @@ final class PageButton: NSButton {
 final class StartPage: NSObject, NSWindowDelegate {
     private let center: PermissionCenter
     private let text: Localizer
+    private let connect: @MainActor () -> Void
     private let content: @MainActor () -> StartPageView.Content
     private var window: NSWindow?
     private var onClose: (@MainActor () -> Void)?
 
-    init(center: PermissionCenter, text: Localizer, content: @escaping @MainActor () -> StartPageView.Content) {
+    init(
+        center: PermissionCenter, text: Localizer, connect: @escaping @MainActor () -> Void = {},
+        content: @escaping @MainActor () -> StartPageView.Content
+    ) {
         self.center = center
         self.text = text
+        self.connect = connect
         self.content = content
         super.init()
         center.onChange = { [weak self] in self?.reload() }
     }
 
-    /// The person asked for it, so it may take the focus.
-    func open(onClose: (@MainActor () -> Void)?) {
-        let window = prepared(onClose: onClose)
-        if !window.isVisible { window.center() }
-        NSApplication.shared.activate()
-        window.makeKeyAndOrderFront(nil)
-    }
+    func open(onClose: (@MainActor () -> Void)?) { prepared(onClose: onClose).openAsPage() }
 
     /// The window with the page as it is now, not on the screen yet. `onClose` runs when the person closes it.
     func prepared(onClose: (@MainActor () -> Void)? = nil) -> NSWindow {
@@ -260,18 +180,14 @@ final class StartPage: NSObject, NSWindowDelegate {
                 self?.center.request(permission)
                 self?.reload()
             },
-            done: { [weak self] in self?.window?.performClose(nil) }
+            connect: connect, done: { [weak self] in self?.window?.performClose(nil) }
         )
         let view = TextStyles.largest(within: room) { StartPageView(content(), text: text, styles: $0, actions: actions) }
-        window.contentView = view
-        window.setContentSize(view.fittingSize)
+        window.setPage(view)
     }
 
     private func makeWindow() -> NSWindow {
-        let window = NSWindow(contentRect: .zero, styleMask: [.titled, .closable], backing: .buffered, defer: true)
-        window.title = "Polypointer"
-        window.isReleasedWhenClosed = false
-        window.tabbingMode = .disallowed
+        let window = NSWindow.page("Polypointer")
         window.delegate = self
         return window
     }

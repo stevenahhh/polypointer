@@ -16,7 +16,7 @@ struct MenuTests {
     }
 
     @Test func theMenuShowsWhatEachSeatDoesAndWhere() {
-        #expect(harness.titles.contains("No agents connected"))
+        #expect(!overlay.menuItems.contains { $0.identifier == MenuPart.agent })
         harness.apply(.opened(seat))
         #expect(harness.details == ["No window yet"])
         harness.apply(.leased(seat, Fixture.window))
@@ -50,6 +50,21 @@ struct MenuTests {
         let row = try #require(overlay.menuItems.first { $0.identifier == MenuPart.agent })
         #expect(row.subtitle == detail)
         #expect(row.toolTip == (hasPlaceApart ? "\u{2068}Editor\u{2069}, \u{2068}Notes\u{2069}" : nil))
+    }
+
+    @Test func theMenuTellsHowToConnectAndMoreSoWhileNobodyIs() throws {
+        var opened = 0
+        let names = SeatNames(directory: harness.directory, text: Localizer(preferences: ["en"]))
+        let menu = StatusMenu(text: names.text, openConnect: { opened += 1 })
+        for (isConnected, detail) in [(false, "Add Polypointer to your agent app."), (true, nil)] as [(Bool, String?)] {
+            var truth = EngineTruth()
+            if isConnected { _ = truth.apply(.opened(seat)) }
+            menu.show(MenuModel(board: SeatBoard(snapshot: truth.snapshot), waiting: [], heldBack: [], names: names, hotKey: .off))
+            let item = try #require(menu.menu.items.first { $0.title == "How to Connect an Agent\u{2026}" })
+            #expect(item.subtitle == detail)
+            _ = item.target?.perform(item.action, with: item)
+        }
+        #expect(opened == 2)
     }
 
     @Test func aQuestionNobodyAnsweredIsNotCalledADenial() async throws {
@@ -175,15 +190,13 @@ struct MenuTests {
                         for window in stuck { _ = truth.apply(.inputStuck(window, unreleased: [.cdp])) }
                         let board = SeatBoard(snapshot: truth.snapshot, traces: SeatTraces())
                         let model = MenuModel(board: board, waiting: [], heldBack: held, names: names, hotKey: hotKey)
-                        let menu = StatusMenu(
-                            text: names.text, stop: {}, resume: {}, openPermissions: {}, choose: { _ in }, appItems: { [] }, refresh: {}
-                        )
+                        let menu = StatusMenu(text: names.text)
                         menu.show(model)
                         let parts = menu.menu.items.split(omittingEmptySubsequences: false) { $0.isSeparatorItem }
                         // The notice belongs to the fixed items unless held requests stand between them.
                         let heldParts = held.isEmpty ? 0 : model.notice == nil ? 1 : 2
                         #expect(parts.allSatisfy { !$0.isEmpty }, "\(menu.menu.items.map(\.title))")
-                        #expect(parts.count == 3 + heldParts + (stuck.isEmpty ? 0 : 1), "\(menu.menu.items.map(\.title))")
+                        #expect(parts.count == 2 + heldParts + (stuck.isEmpty ? 0 : 1) + (hasSeat ? 1 : 0), "\(menu.menu.items.map(\.title))")
                     }
                 }
             }
@@ -249,9 +262,7 @@ struct MenuTests {
     @Test func aMissingPermissionLeadsToThePermissionsUntilItIsAllowed() throws {
         var opened = 0
         let names = SeatNames(directory: harness.directory, text: Localizer(preferences: ["en"])), access = FakePermissionAccess()
-        let menu = StatusMenu(
-            text: names.text, stop: {}, resume: {}, openPermissions: { opened += 1 }, choose: { _ in }, appItems: { [] }, refresh: {}
-        )
+        let menu = StatusMenu(text: names.text, openPermissions: { opened += 1 })
         func warnings() -> [NSMenuItem] {
             menu.show(MenuModel(
                 board: SeatBoard(snapshot: harness.control.truth), waiting: [], heldBack: [], names: names, hotKey: .off,

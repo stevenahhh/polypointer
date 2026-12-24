@@ -24,21 +24,19 @@ public final class SeatOverlay {
     private let promptPanel: PromptPanel?
     private(set) var menu: StatusMenu!
     private var startPage: StartPage?
+    private lazy var connectWindow = ConnectWindow(command: app.command, text: names.text)
     private var board = SeatBoard()
     private let watch: EngineWatch
     private let announce: @MainActor (String) -> Void
-    private let appProblem: @MainActor () -> AppProblem?
+    private let app: AppPart
     private var isShutDown = false
     private var observers: [(center: NotificationCenter, token: any NSObjectProtocol)] = []
 
     /// `control` is the app's `SeatHost`, and `limits` are the limits it was created with. Nothing
     /// here resumes except a click on the resume prompt that `HardwareInputPolicy` accepts.
-    /// `appProblem` says why no agent can connect or act, if the app knows a reason; call `refresh` after it
-    /// changed. `appItems` are menu items the app adds, for example "Quit".
     public convenience init(
         control: any SeatControl, directory: any SeatDirectory, limits: EngineLimits = EngineLimits(),
-        promptTimeout: Duration = .seconds(60), appProblem: @escaping @MainActor () -> AppProblem? = { nil },
-        appItems: @escaping @MainActor () -> [NSMenuItem] = { [] }
+        promptTimeout: Duration = .seconds(60), app: AppPart = AppPart()
     ) {
         let names = SeatNames(directory: directory, text: Localizer())
         let panel = PromptPanel(names: names)
@@ -57,7 +55,7 @@ public final class SeatOverlay {
                 policy: HardwareInputPolicy(), surface: panel
             ),
             promptPanel: panel, permissions: PermissionCenter(access: SystemPermissionAccess()),
-            appProblem: appProblem, appItems: appItems, announce: PromptPanel.postAnnouncement
+            app: app, announce: PromptPanel.postAnnouncement
         )
         panel.center = prompts
     }
@@ -65,11 +63,10 @@ public final class SeatOverlay {
     init(
         control: any SeatControl, clock: any EngineClock, names: SeatNames, deck: CursorDeck, ticker: any FrameTicker,
         registrar: any HotKeyRegistrar, prompts: PromptCenter, promptPanel: PromptPanel?, permissions: PermissionCenter,
-        appProblem: @escaping @MainActor () -> AppProblem? = { nil }, appItems: @escaping @MainActor () -> [NSMenuItem],
-        announce: @escaping @MainActor (String) -> Void = { _ in }
+        app: AppPart = AppPart(), announce: @escaping @MainActor (String) -> Void = { _ in }
     ) {
         self.announce = announce
-        self.appProblem = appProblem
+        self.app = app
         self.names = names
         self.deck = deck
         self.ticker = ticker
@@ -86,7 +83,8 @@ public final class SeatOverlay {
         menu = StatusMenu(
             text: names.text, stop: { [weak self] in self?.stopAll() }, resume: { [weak self] in self?.askToResume() },
             openPermissions: { [weak self] in self?.openStartPage() },
-            choose: { [weak self] in self?.prompts.choose($0) }, appItems: appItems,
+            openConnect: { [weak self] in self?.openConnectWindow() },
+            choose: { [weak self] in self?.prompts.choose($0) }, appItems: app.items,
             refresh: { [weak self] in
                 self?.watch.refresh()
                 self?.renewStopShortcut()
@@ -136,6 +134,7 @@ public final class SeatOverlay {
         prompts.close()
         deck.closeAll()
         startPage?.close()
+        connectWindow.close()
         menu.remove()
     }
 
@@ -251,7 +250,7 @@ public final class SeatOverlay {
     private func updateMenu() {
         menu.show(MenuModel(
             board: board, waiting: prompts.waitingSeats, heldBack: prompts.heldBack, names: names, hotKey: hotKey.status,
-            isAsking: prompts.openRequests > 0, unanswered: prompts.unansweredSeats, missing: permissions.missing, problem: appProblem()
+            isAsking: prompts.openRequests > 0, unanswered: prompts.unansweredSeats, missing: permissions.missing, problem: app.problem()
         ))
     }
 
@@ -259,10 +258,17 @@ public final class SeatOverlay {
     /// the app.
     public func openStartPage(onClose: (@MainActor () -> Void)? = nil) {
         guard !isShutDown else { return }
-        let page = startPage ?? StartPage(center: permissions, text: names.text) { [permissions, hotKey, appProblem] in
-            StartPageView.Content(permissions: permissions.rows, stopShortcut: hotKey.registered?.symbols, problem: appProblem())
-        }
+        let page = startPage ?? StartPage(
+            center: permissions, text: names.text, connect: { [weak self] in self?.openConnectWindow() },
+            content: { [permissions, hotKey, app] in
+                StartPageView.Content(permissions: permissions.rows, stopShortcut: hotKey.registered?.symbols, problem: app.problem())
+            }
+        )
         startPage = page
         page.open(onClose: onClose)
+    }
+
+    private func openConnectWindow() {
+        if !isShutDown { connectWindow.open() }
     }
 }

@@ -24,7 +24,7 @@ final class OverlayHarness {
             control: engine ?? control, clock: InstantClock(), names: SeatNames(directory: directory, text: Localizer(preferences: [language])),
             deck: cursors.deck, ticker: cursors.ticker, registrar: registrar, prompts: prompt.center, promptPanel: panel,
             permissions: PermissionCenter(access: access),
-            appItems: { [NSMenuItem(title: "Quit", action: nil, keyEquivalent: "")] },
+            app: AppPart(items: { [NSMenuItem(title: "Quit", action: nil, keyEquivalent: "")] }),
             announce: { [unowned self] in spoken.append($0) }
         )
     }

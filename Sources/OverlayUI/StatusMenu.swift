@@ -16,6 +16,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     private let stop: @MainActor () -> Void
     private let resume: @MainActor () -> Void
     private let openPermissions: @MainActor () -> Void
+    private let openConnect: @MainActor () -> Void
     private let choose: @MainActor (ConnectingApp) -> Void
     /// Items the app adds at the end, for example "Quit".
     private let appItems: @MainActor () -> [NSMenuItem]
@@ -31,15 +32,16 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     private var barItem: NSStatusItem?
 
     init(
-        text: Localizer, stop: @escaping @MainActor () -> Void, resume: @escaping @MainActor () -> Void,
-        openPermissions: @escaping @MainActor () -> Void, choose: @escaping @MainActor (ConnectingApp) -> Void,
-        appItems: @escaping @MainActor () -> [NSMenuItem],
-        refresh: @escaping @MainActor () -> Void
+        text: Localizer, stop: @escaping @MainActor () -> Void = {}, resume: @escaping @MainActor () -> Void = {},
+        openPermissions: @escaping @MainActor () -> Void = {}, openConnect: @escaping @MainActor () -> Void = {},
+        choose: @escaping @MainActor (ConnectingApp) -> Void = { _ in }, appItems: @escaping @MainActor () -> [NSMenuItem] = { [] },
+        refresh: @escaping @MainActor () -> Void = {}
     ) {
         self.text = text
         self.stop = stop
         self.resume = resume
         self.openPermissions = openPermissions
+        self.openConnect = openConnect
         self.choose = choose
         self.appItems = appItems
         self.refresh = refresh
@@ -98,8 +100,11 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         for warning in model.warnings { menu.addItem(warningItem(warning)) }
         addSeparator()
         for row in model.seats { menu.addItem(rowItem(row)) }
-        if model.seats.isEmpty { menu.addItem(note(text(.menuNoSeats))) }
         addSeparator()
+        let connect = NSMenuItem()
+        configure(connect, title: text(.menuConnect), action: #selector(connectPressed))
+        if model.seats.isEmpty { connect.subtitle = text(.menuConnectDetail) }
+        menu.addItem(connect)
         let permissions = NSMenuItem()
         configure(permissions, title: text(.menuPermissions), action: #selector(permissionsPressed))
         menu.addItem(permissions)
@@ -200,4 +205,5 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     }
 
     @objc private func permissionsPressed() { openPermissions() }
+    @objc private func connectPressed() { openConnect() }
 }

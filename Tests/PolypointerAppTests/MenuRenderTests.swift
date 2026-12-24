@@ -95,7 +95,7 @@ struct MenuRenderTests {
         app.connections = state.connections
         let names = SeatNames(directory: Windows(), text: Localizer(preferences: [language]))
         let menu = StatusMenu(
-            text: names.text, stop: {}, resume: {}, openPermissions: {}, choose: { _ in }, appItems: { app.items() }, refresh: {}
+            text: names.text, appItems: { app.items() }
         )
         var traces = SeatTraces()
         for (place, outcome) in state.outcomes.enumerated() {

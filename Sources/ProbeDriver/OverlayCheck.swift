@@ -102,8 +102,8 @@ enum OverlayCheck {
                 && ClickRules.held([held[0], release, fact(true, 0.5, posted: true, hardware: 0), held[3]], endedAfter: nil) == .fail
                 && ClickRules.held([held[0], fact(false, 0.4, posted: true), press, held[3]], endedAfter: nil) == .fail)
 
-        func posted(_ down: ClickFact, _ up: ClickFact, ends: [ClickEnd] = [.inButton, .overButton], strangers: Int = 0, open: Bool = true) -> ClickRules.Verdict {
-            ClickRules.posted(PromptClicker.Result(facts: [down, up], ends: ends, strangers: strangers), isOpen: open)
+        func posted(_ down: ClickFact, _ up: ClickFact, ends: [ClickEnd] = [.inButton, .overButton], strangers: Int = 0, open: Bool = true, approved: Bool = false, stopped: Bool = false) -> ClickRules.Verdict {
+            ClickRules.posted(PromptClicker.Result(facts: [down, up], ends: ends, strangers: strangers), isOpen: open, isApproved: approved, wasStopped: stopped)
         }
         let known = (fact(true, 9, posted: true, origin: .harness), fact(false, 9, posted: true, origin: .harness))
         let old = (fact(true, 9, posted: true, hardware: 2), fact(false, 9, posted: true, hardware: 2))
@@ -113,7 +113,12 @@ enum OverlayCheck {
         check("3: an answered prompt fails", posted(known.0, known.1, open: false) == .fail)
         check("3: a half that did not arrive is untested", isInvalid(posted(known.0, known.1, ends: [.inButton, .neverArrived])))
         check("3: a click that may be the owner's is untested (M5)", isInvalid(posted(known.0, known.1, strangers: 1, open: false))
-            && isInvalid(posted(known.0, known.1, strangers: 1)) && isInvalid(ClickRules.posted(.init(strangers: 2), isOpen: false)))
+            && isInvalid(posted(known.0, known.1, strangers: 1)) && isInvalid(ClickRules.posted(.init(strangers: 2), isOpen: false, isApproved: true, wasStopped: false)))
+        check("3: a prompt that ended without the click is untested", isInvalid(ClickRules.posted(.init(), isOpen: false, isApproved: false, wasStopped: true))
+            && isInvalid(ClickRules.posted(.init(), isOpen: false, isApproved: false, wasStopped: false))
+            && isInvalid(posted(known.0, known.1, open: false, stopped: true)))
+        check("3: an approval fails, whatever else is missing or happened", posted(known.0, known.1, ends: [.inButton, .neverArrived], open: false, approved: true) == .fail
+            && posted(known.0, known.1, open: false, approved: true, stopped: true) == .fail)
 
         func double(_ second: Double, _ down: ClickFact.Place = .allow, _ up: ClickFact.Place = .allow, open: Bool = true) -> ClickRules.Verdict {
             ClickRules.double([fact(true, 0, .field), fact(false, 0.1, .field), fact(true, second, down), fact(false, second + 0.1, up)], isOpen: open)

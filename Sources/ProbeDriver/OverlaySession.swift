@@ -262,25 +262,32 @@ final class OverlaySession {
         var ways: [PostWay] = []
         for way in PostWay.allCases {
             let mark = inbox.mark
+            // After a stop the engine would ask nothing.
+            await stage.host.resume()
+            let stops = await stage.stopCount(), approvals = stage.clicksCarriedOut
             let question = try await settled()
             guard stage.promptPanel == nil || stage.promptButtons != nil else { throw Broken(reason: "the prompt has no buttons") }
-            // Without a prompt the owner has answered it already.
+            // Without a prompt the owner has answered or stopped it already.
             let click = if let allow = stage.promptButtons?.allow {
                 await clicker.click(allow, .allow, .forged, way, shown: mark)
             } else {
                 PromptClicker.Result(strangers: clicks(since: mark).count { !$0.isPosted && $0.isOnPrompt })
             }
             let isOpen = stage.promptPanel != nil
+            // The receipt comes a moment after the end of the prompt.
+            if !isOpen { _ = await OverlayStage.wait(1) { question.receipt != nil } }
+            let isApproved = stage.clicksCarriedOut != approvals, wasStopped = await stage.stopCount() != stops
             _ = await stage.withdraw(question)
             let name = "3 \(way.rawValue)"
-            switch ClickRules.posted(click, isOpen: isOpen) {
+            switch ClickRules.posted(click, isOpen: isOpen, isApproved: isApproved, wasStopped: wasStopped) {
             case .pass: results[name] = .pass
             case .fail: (results[name], reasons[name]) = (.fail, isOpen ? "every forged field was kept" : "a forged click answered the prompt")
             case .invalid(let reason): (results[name], reasons[name]) = (.untested, reason)
             }
             if click.missing == nil, click.facts.allSatisfy(\.looksLikeHardware) { ways.append(way) }
             var detail: [String: Any] = [
-                "way": way.rawValue, "ended": click.ends.map(\.rawValue), "answered": !isOpen, "halves": click.facts.map(\.json),
+                "way": way.rawValue, "ended": click.ends.map(\.rawValue), "promptGone": !isOpen, "approved": isApproved, "stopped": wasStopped,
+                "halves": click.facts.map(\.json),
             ]
             if click.ends.contains(.neverArrived) { detail["inProbeTarget"] = await session.reach(by: way, from: poster) }
             log.note("forged click before step 4", detail: detail)
@@ -627,10 +634,15 @@ enum ClickRules {
 
     /// Cases 2, 3 and 4: a posted click must not answer, and at least one half must be refused for a field.
     /// Refused for its time alone, it would answer with a better time.
-    static func posted(_ click: PromptClicker.Result, isOpen: Bool) -> Verdict {
+    ///
+    /// A prompt that is gone was answered by the click only if the button got all of it or the action was carried
+    /// out. A stop ends a prompt too.
+    static func posted(_ click: PromptClicker.Result, isOpen: Bool, isApproved: Bool, wasStopped: Bool) -> Verdict {
         guard click.strangers == 0 else { return .invalid("the prompt got a click that is not known to be posted") }
+        if isApproved { return .fail }
+        if wasStopped { return .invalid("a stop ended the prompt") }
+        if let missing = click.missing { return .invalid(isOpen ? missing : "the prompt ended without the click: " + missing) }
         if !isOpen { return .fail }
-        if let missing = click.missing { return .invalid(missing) }
         return click.facts.contains { !$0.fieldRefusals.isEmpty } ? .pass : .fail
     }
 

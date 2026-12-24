@@ -115,10 +115,7 @@ private let window = Fixture.agentWindow
         }
         #expect(backend.releaseCalls == 1)
         await #expect(throws: LeaseError.inputNotReleased) { try await h.lease(window, for: other) }
-        let stuck = try await within { () -> CursorEvent? in
-            for await event in events.map(\.event) { if case .inputStuck = event { return event } }
-            return nil
-        }
+        let stuck = try await within { await events.first { if case .inputStuck = $0.event { true } else { false } }?.event }
         #expect(stuck == .inputStuck(window, unreleased: [.cdp]))
         try await h.windowClosed(window)
         try await h.lease(window, for: other)
@@ -139,6 +136,27 @@ private let window = Fixture.agentWindow
         #expect(try await within { try await closing.value } == .closed(unreleased: [.cdp]))
         #expect(try await within { try await ending.value })
         await #expect(throws: LeaseError.inputNotReleased) { try await h.lease(window, for: other) }
+    }
+
+    /// The seat closes half a release period after the denial, so only the denial gives up waiting.
+    @Test func closingSeatKeepsTheWindowUntilItsOwnReleaseIsOver() async throws {
+        let gate = Signal()
+        let backend = GestureBackend(releaseGate: gate)
+        let h = try Harness([backend])
+        let seat = try await h.seat(), other = try await h.open()
+        let ending = Task { try await deny(h) }
+        try await wait(backend.releaseEntered)
+        try await within { await h.clock.waitForSleepers(1) }
+        h.clock.advance(by: Fixture.limits.releaseTimeout / 2)
+        let closing = Task { try await h.close(seat) }
+        try await within { await h.clock.waitForSleepers(2) }
+        h.clock.advance(by: Fixture.limits.releaseTimeout / 2)
+        #expect(try await within { try await ending.value })
+        await #expect(throws: LeaseError.heldByAnotherSeat) { try await h.lease(window, for: other) }
+
+        gate.fire()
+        #expect(try await within { try await closing.value } == .closed(unreleased: []))
+        try await h.lease(window, for: other)
     }
 
     @Test func windowThatClosesMeanwhileIsNotTakenFromItsNextHolder() async throws {

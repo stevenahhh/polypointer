@@ -53,11 +53,11 @@ struct Harness: Sendable {
         return seat
     }
 
-    func perform(_ intent: Intent = Fixture.click, _ seat: SeatID, risk: RiskLevel = .safe) async throws -> ActionReceipt {
+    func perform(_ intent: Intent, _ seat: SeatID, risk: RiskLevel = .safe) async throws -> ActionReceipt {
         try await within { await engine.perform(intent, seat: seat, declaredRisk: risk) }
     }
 
-    func start(_ intent: Intent = Fixture.click, _ seat: SeatID) -> Task<ActionReceipt, any Error> {
+    func start(_ intent: Intent, _ seat: SeatID) -> Task<ActionReceipt, any Error> {
         Task { try await perform(intent, seat) }
     }
 

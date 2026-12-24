@@ -69,7 +69,9 @@ struct GeneratedPageTests {
         const make=kinds=>{
           stage.replaceChildren();over.hidden=true;let at=stage;made=[];
           kinds.forEach((kind,i)=>{const el=build(kind,i);made.push(el);
-            if(kind==='summary'){const d=document.createElement('details');at.append(d);d.append(el);d.addEventListener('toggle',()=>log.push('heard E'+i))}else at.append(el);
+            if(kind==='summary'){const d=document.createElement('details');at.append(d);d.append(el);
+              // It comes a moment after the press, which can be in the next case.
+              d.addEventListener('toggle',()=>{if(made.includes(el))log.push('heard E'+i)})}else at.append(el);
             at=kind==='shadow'?el.attachShadow({mode:'open'}):el;
             if(kind==='shadow'){const s=document.createElement('style');s.textContent='*{position:absolute;left:0;top:0;width:200px;height:60px;margin:0}';at.append(s)}});
           history.replaceState(0,'','#');document.activeElement?.blur();

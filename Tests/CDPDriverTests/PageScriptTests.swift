@@ -9,7 +9,9 @@ import WebKit
 @MainActor
 private final class ScriptPage: NSObject, WKNavigationDelegate {
     private let view = WKWebView(frame: CGRect(x: 0, y: 0, width: 800, height: 600))
-    private let world = WKContentWorld.world(name: "reader")
+    /// Kept for good: WebKit shares a world by its name, and one that is freed on another thread can be handed out
+    /// again before it is gone.
+    private static let world = WKContentWorld.world(name: "reader")
     private let loaded = Signal()
 
     init(_ html: String) async throws {
@@ -25,7 +27,7 @@ private final class ScriptPage: NSObject, WKNavigationDelegate {
     @discardableResult
     func read(_ body: String) async throws -> JSONValue {
         let script = "const r = globalThis.reader ??= (\(PageScript.source))('n'); return JSON.stringify(await (async () => { \(body) })()) ?? 'null'"
-        let result = try await run(script, in: world)
+        let result = try await run(script, in: Self.world)
         return try #require(result.flatMap { JSONValue(parsing: Data($0.utf8)) })
     }
 

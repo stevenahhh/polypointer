@@ -86,15 +86,18 @@ public protocol InputBackend: Sendable {
     /// it from inside `permit.authorize()`, on the thread that called `authorize()`, while this
     /// backend's own `perform` is running and the human's focus has moved. So it must be safe to
     /// reenter then: hold no lock across `authorize()` that `offer` takes, and never wait here for
-    /// `perform` or for the executor it runs on.
+    /// `perform`, for `releaseAll` or for the executor they run on. The engine also asks on its own
+    /// executor, where such a wait would hold up a stop.
     func offer(_ intent: Intent, context: OfferContext) -> Offer?
     /// Call `permit.authorize()` before every posted event. Throw `notDispatched` only
     /// when nothing reached the target.
     func perform(_ intent: Intent, permit: borrowing ActionPermit) async throws(ActionError) -> Delivery
     /// Releases every button, key or gesture this backend still holds for the seat. Must be
-    /// idempotent and return promptly. The engine never overlaps two releases of one backend for
-    /// one seat: a later one joins the call still running, and until that call returns the seat
-    /// gets no new action on this backend. Different backends and seats release independently.
-    /// The engine bounds the wait and quarantines the window when a release does not return.
+    /// idempotent and return promptly. An event that was authorized before this call is posted
+    /// before the release starts or is dropped: the engine would take input posted later for
+    /// released. The engine never overlaps two releases of one backend for one seat: a later one
+    /// joins the call still running, and until that call returns the seat gets no new action on
+    /// this backend. Different backends and seats release independently. The engine bounds the wait
+    /// and quarantines the window when a release does not return.
     func releaseAll(seat: SeatID) async
 }

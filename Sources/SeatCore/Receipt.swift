@@ -1,6 +1,14 @@
 public enum Refusal: Hashable, Sendable {
     case humanPresent, wouldDivertHumanInput, needsPointerTakeover, noBackend, busy
     case permissionMissing, staleElement, leaseLost
+    /// The human approved, but right before the action the target or the texts around it were not the
+    /// approved ones any more, or could not be read. The approval is used up. Observing again helps: the
+    /// next attempt asks the human about what is there then.
+    case approvalVoid
+    /// The action needs an approval, and the texts that tell the human which item it is about could not
+    /// be read, so it could not be approved and was not performed. The human may have allowed the use of
+    /// the pointer before. The target was found, and observing it again does not help.
+    case surroundingsUnknown
 }
 
 public enum StopCause: Hashable, Sendable {

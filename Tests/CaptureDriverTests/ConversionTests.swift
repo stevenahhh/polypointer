@@ -84,6 +84,13 @@ struct ConversionTests {
         #expect(try await rig.error() == .borderEmpty)
     }
 
+    /// Unlike a shadow, that can be over with the next picture.
+    @Test func aPictureInWhichNothingWasDrawnMayBeTriedAgain() async throws {
+        let rig = Rig()
+        rig.desk.set { $0.opacity = 0 }
+        #expect(try await rig.error() == .unavailable)
+    }
+
     @Test(arguments: 0..<4)
     func aWindowThatReachesOneBorderIsNotTakenForAShadow(side: Int) async throws {
         let rig = Rig()

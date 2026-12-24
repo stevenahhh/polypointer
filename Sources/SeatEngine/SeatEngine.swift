@@ -22,13 +22,15 @@ public actor SeatEngine: CursorStream {
     /// Releases still running, at most one per seat and backend, with the callers waiting for each.
     /// While one runs, that backend gets no new action from that seat.
     private var releasing: [ReleaseKey: [ReleaseWait]] = [:]
-    private var latched = false
+    private(set) var stopCause: StopCause?
+    /// Why nobody may act right now, whatever was reported before.
+    private let session: @Sendable () -> StopCause?
     private var nextSerial: UInt64 = 0
 
     init(
         backends: [any InputBackend], humanFocus: any HumanFocusSource, denyList: LeaseDenyList,
         clock: any EngineClock, classifier: any RiskClassifier, gate: any ConfirmationGate,
-        guardPolicy: any GuardPolicy, limits: EngineLimits
+        guardPolicy: any GuardPolicy, limits: EngineLimits, session: @escaping @Sendable () -> StopCause?
     ) {
         self.backends = Dictionary(uniqueKeysWithValues: backends.map { ($0.kind, $0) })
         self.humanFocus = humanFocus
@@ -38,16 +40,17 @@ public actor SeatEngine: CursorStream {
         self.gate = gate
         self.guardPolicy = guardPolicy
         self.limits = limits
+        self.session = session
     }
 
     public nonisolated func cursorEvents() -> AsyncStream<CursorUpdate> { hub.subscribe() }
 
-    public var isStopped: Bool { latched }
+    public var isStopped: Bool { stopCause != nil }
 
     /// Offered by `SeatHost` only: the MCP host has no use for the seats of other clients.
     func snapshot() -> EngineSnapshot {
         EngineSnapshot(
-            position: hub.position, isStopped: latched, stopEpoch: stopEpoch.current,
+            position: hub.position, isStopped: isStopped, stopCause: stopCause, stopEpoch: stopEpoch.current,
             seats: seats.sorted { $0.key.slot < $1.key.slot }.map { id, seat in
                 EngineSnapshot.Seat(id: id, lease: seat.lease, runningAction: seat.action?.intent)
             },
@@ -155,16 +158,22 @@ public actor SeatEngine: CursorStream {
         }
     }
 
-    func stopAll() {
-        latched = true
+    func stopAll(for cause: StopCause) {
+        stopCause = stopCause ?? cause
         let epoch = stopEpoch.advance()
         hub.emit(.stopped(epoch: epoch))
-        for seat in seats.values { seat.action?.interrupt(.humanStop) }
+        for seat in seats.values { seat.action?.interrupt(cause) }
+    }
+
+    /// The news of a sleep or a locked screen can come late, so the state is looked at before an action
+    /// starts and before its input is allowed.
+    func checkSession() {
+        if !isStopped, let cause = session() { stopAll(for: cause) }
     }
 
     func resume() {
-        guard latched else { return }
-        latched = false
+        guard isStopped else { return }
+        stopCause = nil
         hub.emit(.resumed)
     }
 
@@ -173,7 +182,7 @@ public actor SeatEngine: CursorStream {
     public func perform(
         _ intent: Intent, seat id: SeatID, in window: WindowRef?, declaredRisk: RiskLevel = .safe
     ) async -> ActionReceipt {
-        guard latched || seats[id]?.lease == window else {
+        guard isStopped || seats[id]?.lease == window else {
             let refused = receipt(id, intent, .refused(.leaseLost))
             hub.emit(.finished(refused))
             return refused
@@ -184,8 +193,9 @@ public actor SeatEngine: CursorStream {
 
     public func perform(_ intent: Intent, seat id: SeatID, declaredRisk: RiskLevel = .safe) async -> ActionReceipt {
         let result: ActionReceipt
-        if latched {
-            result = receipt(id, intent, .stopped(.humanStop, eventsPosted: 0))
+        checkSession()
+        if let stopCause {
+            result = receipt(id, intent, .stopped(stopCause, eventsPosted: 0))
         } else if let seat = seats[id], let window = seat.lease, !seat.isLosingLease {
             if seat.action != nil {
                 result = receipt(id, intent, .refused(.busy))

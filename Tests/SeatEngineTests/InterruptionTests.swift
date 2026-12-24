@@ -37,6 +37,42 @@ private let verifiedClick = Fixture.verifiedClick
         #expect(try await h.perform(click, seat).outcome == verifiedClick)
     }
 
+    @Test(arguments: [StopCause.macSlept, .screenLocked, .otherUser])
+    func aStopForAnotherCauseIsToldAsThatUntilTheHumanResumes(_ cause: StopCause) async throws {
+        let backend = GestureBackend()
+        let h = try Harness([backend])
+        let seat = try await h.seat()
+        let action = h.start(click, seat)
+        try await wait(backend.started)
+        try await within { await h.host.stopAll(for: cause) }
+        #expect(try await value(action).outcome == .stopped(cause, eventsPosted: 1))
+        backend.resume.fire()
+        try await wait(backend.finished)
+        #expect(backend.lateError == .stopped)
+
+        try await h.stop()
+        #expect(try await h.perform(click, seat).outcome == .stopped(cause, eventsPosted: 0))
+        #expect(try await within { await h.host.snapshot() }.stopCause == cause)
+        try await h.resume()
+        #expect(try await within { await h.host.snapshot() }.stopCause == nil)
+    }
+
+    /// Nobody told the engine; it finds the locked screen itself, before the action or during its prompt.
+    @Test(arguments: [false, true]) func noActionBeginsOnALockedScreen(_ duringThePrompt: Bool) async throws {
+        let backend = FakeBackend(.accessibility), locked = Signal()
+        let h = try Harness(
+            [backend], classifier: FixedRisk(level: .risky), gate: RecordingGate(onDecide: { locked.fire() }),
+            session: { locked.hasFired ? .screenLocked : nil }
+        )
+        let seat = try await h.seat()
+        if !duringThePrompt { locked.fire() }
+        #expect(try await h.perform(click, seat).outcome == .stopped(.screenLocked, eventsPosted: 0))
+        #expect(backend.performCount == 0)
+        #expect(try await within { await h.engine.isStopped })
+        try await h.resume()
+        #expect(try await h.perform(click, seat).outcome == .stopped(.screenLocked, eventsPosted: 0))
+    }
+
     @Test func completedGestureInterruptedBeforeReturnSaysItPosted() async throws {
         let backend = GestureBackend(pause: .afterLastEvent)
         let h = try Harness([backend])

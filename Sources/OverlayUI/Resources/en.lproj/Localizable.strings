@@ -1,6 +1,9 @@
 "status.unknown" = "Checking whether agents can act…";
 "status.running" = "Agents can act";
 "status.stopped" = "Stopped. No agent acts until you resume.";
+"status.stopped.sleep" = "Stopped because the Mac went to sleep. No agent acts until you resume.";
+"status.stopped.locked" = "Stopped because the screen was locked. No agent acts until you resume.";
+"status.stopped.otherUser" = "Stopped because another user took over. No agent acts until you resume.";
 "menu.stopAll" = "Stop All Agents";
 "menu.resume" = "Resume Agents…";
 "menu.permissions" = "Permissions…";

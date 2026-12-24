@@ -70,20 +70,42 @@ struct RenderTests {
         }
     }
 
+    @Test(arguments: ["en", "ko"], [NSAppearance.Name.aqua, .darkAqua])
+    func promptsShowWhatTheAppWritesAroundTheTarget(language: String, appearance: NSAppearance.Name) throws {
+        let label = language == "ko" ? "삭제" : "Delete"
+        let typical = language == "ko" ? ["홍길동", "디자인팀", "2026년 하반기 제안서"] : ["Alice Kim", "Design team", "Proposal 2026"]
+        func request(_ texts: Surroundings) -> ConfirmationRequest { Fixture.request(label: label, surroundings: texts) }
+        let cases: [(String, ConfirmationRequest)] = [
+            ("typical", request(Surroundings(typical))), ("empty", request(.none)),
+            ("again", Fixture.request(label: label, surroundings: Surroundings(typical), textsChanged: true)),
+            ("unreadable", request(Surroundings([AppTextsTests.unreadable] + typical))),
+            ("hostile", request(Surroundings(AppTextsTests.posing(in: language)))),
+            ("long", request(Surroundings([Self.longKorean, String(repeating: "W", count: 500), LongClusterTests.hostile[3]]))),
+            ("drag", Fixture.request(label: label, intent: .pointerDrag, reason: .pointerTakeover, surroundings: Surroundings(typical))),
+            ("unknown", Fixture.request(label: label, intent: .pointerDrag, reason: .pointerTakeover, surroundings: .unknown)),
+        ]
+        for (name, request) in cases {
+            let content = PromptContent(.action(request), names: names(language, long: false))
+            try check(PromptView(content, onDown: { _, _ in }, onUp: { _, _ in }), "prompt-nearby-\(name)-\(language)", appearance)
+        }
+    }
+
     @Test(arguments: LongClusterTests.hostile, ["en", "ko"])
     func noTextPushesTheButtonsOffTheSmallestDisplay(raw: String, language: String) throws {
         let directory = FakeDirectory()
         directory.names[Fixture.seat(0)] = raw
         directory.windows[Fixture.window] = WindowDescription(appName: raw, title: raw, frame: .zero)
         let names = SeatNames(directory: directory, text: Localizer(preferences: [language]))
-        let takeover = ConfirmationRequest(
-            seat: Fixture.seat(0), window: Fixture.window, intent: .pointerDrag, reason: .pointerTakeover, label: raw
-        )
-        for subject in [PromptSubject.action(takeover), .newApp(Fixture.app(.team(identifier: raw, team: raw), name: raw, path: raw))] {
+        func takeover(again: Bool) -> PromptSubject {
+            .action(Fixture.request(
+                label: raw, intent: .pointerDrag, reason: .pointerTakeover, surroundings: Surroundings([raw, raw, raw]), textsChanged: again
+            ))
+        }
+        let app = PromptSubject.newApp(Fixture.app(.team(identifier: raw, team: raw), name: raw, path: raw))
+        for (kind, subject) in [("action", takeover(again: false)), ("again", takeover(again: true)), ("app", app)] {
             let view = PromptView(PromptContent(subject, names: names), onDown: { _, _ in }, onUp: { _, _ in })
             let frame = PromptContent.frame(size: view.fittingSize, on: Fixture.smallestDisplay)
             #expect(Fixture.smallestDisplay.visibleFrame.insetBy(dx: 16, dy: 16).contains(frame), "\(frame)")
-            let kind = subject.kind == .action ? "action" : "app"
             let index = try #require(LongClusterTests.hostile.firstIndex(of: raw))
             try check(view, "prompt-hostile\(index)-\(kind)-\(language)", .aqua)
         }

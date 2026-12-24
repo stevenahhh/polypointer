@@ -17,6 +17,7 @@ enum Relay {
     /// How long the app may take to close the seat after the client ended its input.
     static let closeTimeout = DispatchTimeInterval.seconds(15)
     static let clientEnded = Atomic<Bool>(false)
+    static let everythingTold = Atomic<Bool>(false)
     /// More than a client that ended can have left in the relay and its pipe.
     static let finalSendBuffer: Int32 = 1 << 20
 
@@ -60,6 +61,9 @@ enum Relay {
         }
         guard copy(from: socket, to: STDOUT_FILENO) else { fail("the connection to the app or the client broke") }
         guard clientEnded.load(ordering: .acquiring) else { fail("the app closed the connection") }
+        guard everythingTold.load(ordering: .acquiring) else {
+            fail("the connection was cut; an action may have been performed without a receipt")
+        }
         exit(0)
     }
 
@@ -93,13 +97,17 @@ enum Relay {
     private static func copy(from input: Int32, to output: Int32, whenFull: (() -> Void)? = nil) -> Bool {
         var buffer = [UInt8](repeating: 0, count: 64 * 1024)
         while true {
-            let count = read(input, &buffer, buffer.count)
+            var count = read(input, &buffer, buffer.count)
             if count == 0 { return true }
             if count < 0 {
                 if errno == EINTR { continue }
                 guard errno == EAGAIN else { return false }
                 wait(for: POLLIN, on: input)
                 continue
+            }
+            if input != STDIN_FILENO, let end = buffer[..<count].firstIndex(of: RelaySocket.everythingTold) {
+                everythingTold.store(true, ordering: .releasing)
+                count = end
             }
             var sent = 0
             while sent < count {

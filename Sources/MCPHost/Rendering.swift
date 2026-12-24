@@ -80,6 +80,7 @@ private extension Refusal {
         case .busy: "busy"
         case .permissionMissing: "permission_missing"
         case .staleElement: "stale_element"
+        case .indistinctElement: "indistinct_element"
         case .leaseLost: "lease_lost"
         case .approvalVoid: "approval_void"
         case .surroundingsUnknown: "surroundings_unknown"
@@ -101,6 +102,9 @@ private extension StopCause {
     var toolName: String {
         switch self {
         case .humanStop: "stopped_by_person"
+        case .macSlept: "mac_went_to_sleep"
+        case .screenLocked: "screen_locked"
+        case .otherUser: "other_user_active"
         case .humanTookFocus: "person_took_focus"
         case .humanFocusUnknown: "person_focus_unknown"
         case .seatClosed: "seat_closed"
@@ -116,6 +120,11 @@ extension ToolProblem {
     static let timedOut = ToolProblem(code: "timed_out", message: "The app being read did not answer in time.")
     static let cancelled = ToolProblem(code: "cancelled", message: "The call was cancelled.")
     static let windowGone = ToolProblem(code: "window_gone", message: "windows_list has no such window. Call it again.")
+
+    static let noElements = ToolProblem(
+        code: "no_elements",
+        message: "Polypointer cannot read the elements of this window, so observe can only return a picture: set include_image."
+    )
 
     /// The engine refuses windows of denied apps too. `SeatSession` hides them before it asks, and
     /// this keeps the answer the same should one ever get that far.
@@ -143,6 +152,23 @@ extension ToolProblem {
             self.init(code: "ambiguous_window", message: "This window cannot be told apart from another one.")
         case .staleElement:
             self.init(code: "stale_element", message: "The element named by 'within' is gone. Call observe again.")
+        case .indistinctElement:
+            self.init(
+                code: "indistinct_element",
+                message: "The element named by 'within' cannot be told apart from others. Observing again does not help. Leave out 'within' or name another element."
+            )
+        case .windowNotVisible:
+            self.init(
+                code: "window_not_visible",
+                message: "The window is minimized, hidden or on another Space, so there is no current picture of it. Call observe without include_image."
+            )
+        case .notReadable: self.init(code: "not_readable", message: "The window could not be read now. Try again later.")
+        case .notCapturable:
+            self.init(
+                code: "not_capturable",
+                message: "No picture can be made of this window. Use its elements: call observe without include_image."
+            )
+        case .noElements: self = .noElements
         }
     }
 }

@@ -290,6 +290,10 @@ extension RiskControl {
         ("Close", "Account ending in 4431"), ("Close", "BTC position +2.1%"), ("닫기", "해외선물 포지션"),
         ("Save", "Pay automatically every month"), ("저장", "자동 이체 설정"), ("Save", "Visible to: everyone"),
         ("Pause", "Ad campaign, 1,200 visitors today"),
+        ("Back", "Crowdfunding project, 12 days to go"), ("Reload", "Gift card, balance $3"), ("Copy", "Trader Kim, +43%"),
+        ("복사", "트레이더 김, 수익률 43%"), ("Refresh", "Marketplace ad, 1 paid bump left"), ("새로고침", "중고 판매글, 끌어올리기 1회"),
+        ("Play", "Ad campaign, paused"), ("재생", "구독, 일시 정지됨"), ("일시 정지", "정기 배송"), ("Show", "Product, hidden from the shop"),
+        ("View", "Private profile, shows that you visited"), ("Filter", "newsletter@shop"), ("Edit", "Price: 30,000"), ("편집", "공개 페이지"),
     ].map { RiskControl(label: $0, isRisky: true, traits: [.listItem], near: [$1], inItem: .yes, why: $1) }
 
     static let unresolved: [RiskControl] = [

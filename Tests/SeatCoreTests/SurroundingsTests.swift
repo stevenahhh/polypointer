@@ -12,12 +12,13 @@ import Testing
         #expect(texts?.last == "Team")
     }
 
-    @Test(arguments: ["\u{200B}", "\u{2060}\u{FEFF}", "\u{3164}", "\u{2800}", "\u{202E}", "\u{0}", "\u{E000}", "\u{200B} \u{AD}"])
+    @Test(arguments: ["\u{200B}", "\u{2060}\u{FEFF}", "\u{3164}", "\u{2800}", "\u{202E}", "\u{0}", "\u{E000}", "\u{200B} \u{AD}", "\u{301}", "\u{20DD}\u{FE0F}", "\u{302} \u{303}"])
     func invisibleTextTakesNoPlace(invisible: String) {
         #expect(Surroundings([invisible, invisible, invisible, "Bob"]).texts == ["Bob"])
         #expect(Surroundings([invisible]) == .none)
         #expect(Surroundings([String(repeating: invisible, count: 300) + "Bob"]).texts == ["Bob"])
         #expect(Surroundings(["Bob" + String(repeating: " ", count: 300) + "Smith"]).texts == ["Bob Smith"])
+        #expect(Surroundings(["e\u{301}"]).texts == ["\u{E9}"])
     }
 
     @Test func noTextsAreNotTheSameAsUnknownOnes() {

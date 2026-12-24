@@ -26,6 +26,15 @@ public protocol PermitValidity: Sendable {
     func authorizeEvent(deadline: Moment) throws(ActionError)
 }
 
+/// Whether a stop has come since a permit was minted. It gives no authority. It reads one number and never
+/// waits for the engine, so ask it directly before an event that was authorized some time ago.
+public struct StopCheck: Sendable {
+    fileprivate let epoch: UInt64
+    fileprivate let validity: any PermitValidity
+
+    public var isStopped: Bool { validity.currentEpoch != epoch }
+}
+
 /// Authority for one action of one seat in one window. Only the engine mints permits; a
 /// backend receives one borrowed for the duration of `perform` and cannot keep it.
 public struct ActionPermit: ~Copyable, Sendable {
@@ -47,6 +56,10 @@ public struct ActionPermit: ~Copyable, Sendable {
         self.deadline = deadline
         self.validity = validity
     }
+
+    /// For a backend that has to look again between `authorize()` and its event. Unlike the permit it can be
+    /// kept for the call that posts the event.
+    public var stopCheck: StopCheck { StopCheck(epoch: epoch, validity: validity) }
 
     /// Call before every posted event. The stop epoch is compared first.
     public func authorize() throws(ActionError) {

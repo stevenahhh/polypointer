@@ -206,6 +206,46 @@ private final class SwitchedBackend: InputBackend {
         never.fire()
     }
 
+    /// A second rating would be safe here, so it would reach the backend.
+    @Test(arguments: [
+        (typing, Refusal.indistinctElement), (typing, .surroundingsUnknown), (typing, .permissionMissing), (typing, .staleElement),
+        (Fixture.click, .otherControl), (.pressKey(KeyPress(key: "y")), .otherControl), (Fixture.pointerDrag, .otherControl),
+    ])
+    func onlyTypedTextRefusedForAnotherControlIsRatedAgain(intent: Intent, reason: Refusal) async throws {
+        let ax = FakeBackend(.accessibility)
+        let takeover = FakeBackend(.pointerTakeover)
+        let gate = RecordingGate()
+        let classifier = PerBackendClassifier { backend, _ in
+            backend == nil ? RiskAssessment(level: .risky, refusal: reason) : field(.safe)
+        }
+        let h = try Harness([ax, takeover], classifier: classifier, gate: gate)
+
+        #expect(try await h.perform(intent, try await h.seat()).outcome == .refused(reason))
+        #expect(classifier.ratings == [nil])
+        #expect(gate.reasons.isEmpty)
+        #expect(ax.performCount + takeover.performCount == 0)
+    }
+
+    /// These are rated for the one backend before the refusal, as every text that would ask, and never after it.
+    @Test(arguments: [RiskLevel.unclassified, .risky], [true, false])
+    func textThatIsDeniedOrCannotBeShownIsNotRatedAfterwards(level: RiskLevel, isShown: Bool) async throws {
+        let ax = FakeBackend(.accessibility)
+        let keys = FakeBackend(.processEvents)
+        let gate = RecordingGate(.denied)
+        let classifier = PerBackendClassifier { _, number in
+            number > 2 ? field(.safe) : RiskAssessment(
+                level: level, label: "Password", identity: "field", surroundings: isShown ? .none : .unknown
+            )
+        }
+        let h = try Harness([ax, keys], classifier: classifier, gate: gate)
+
+        let outcome = try await h.perform(typing, try await h.seat()).outcome
+        #expect(outcome == (isShown ? .denied(.risk(level)) : .refused(.surroundingsUnknown)))
+        #expect(classifier.ratings == [nil, .accessibility])
+        #expect(gate.reasons == (isShown ? [.risk(level)] : []))
+        #expect(ax.performCount + keys.performCount == 0)
+    }
+
     @Test func nothingFallsBackAfterAPostedEvent() async throws {
         let keys = FakeBackend(.processEvents)
         let gate = RecordingGate()

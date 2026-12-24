@@ -21,6 +21,8 @@ final class ProbeApp: NSObject, NSApplicationDelegate {
     private(set) var closed: Set<String> = []
     /// The frames of B and C while they are tabs of one window, otherwise empty.
     var framesBeforeTabs: [String: NSRect] = [:]
+    /// A third tab, which no other command knows.
+    var extraTab: ProbeWindow?
     private var stallOnKeyChangeMs = 0
     private var acceptsFirstMouse = false
     private var eventMonitor: Any?
@@ -89,7 +91,7 @@ final class ProbeApp: NSObject, NSApplicationDelegate {
         windows = Self.names.map(makeWindow)
     }
 
-    private func makeWindow(_ name: String) -> ProbeWindow {
+    func makeWindow(_ name: String) -> ProbeWindow {
         let window = ProbeWindow(name: name, topLeft: ProbeLayout.corners(in: visible)[name] ?? .zero, recorder: recorder)
         window.onKeyChange = { [weak self] in self?.stallIfRequested() }
         window.canvas.acceptsFirstMouse = acceptsFirstMouse

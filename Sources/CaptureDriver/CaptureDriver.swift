@@ -78,6 +78,10 @@ public final class WindowCapture: Sendable {
 
     /// Returns the whole window, or throws within the timeout and returns no image.
     ///
+    /// A window that changes its size and back between the lookups before and after the picture is noticed only
+    /// if the catalog watches it and its app reports the change before the last lookup. Otherwise the points of
+    /// the image can be off, so take points for actions from the elements.
+    ///
     /// `isLeased` says whether the caller's seat still holds `window`. It is asked before the
     /// capture, between its steps and, together with the window, once more after everything else.
     /// A gap remains that cannot be closed: both answers were true when they were given, up to
@@ -224,7 +228,9 @@ public final class WindowCapture: Sendable {
             throw start.process == nil || facts.process == nil ? .unavailable : .leaseLost
         }
         guard facts.isOnScreen else { throw .notOnScreen }
-        if let start, !CaptureGeometry.isSame(start.size, facts.size) { throw .geometryUncertain }
+        if let start, start.resizes != facts.resizes || !CaptureGeometry.isSame(start.size, facts.size) {
+            throw .geometryUncertain
+        }
         return facts
     }
 
@@ -252,6 +258,8 @@ struct WindowFacts: Equatable, Sendable {
     let size: CGSize
     let isOnScreen: Bool
     let process: ProcessStart?
+    /// Only a difference says something.
+    var resizes = 0
 }
 
 protocol WindowLookup: Sendable {
@@ -264,6 +272,7 @@ struct LiveWindowLookup: WindowLookup {
 
     func facts(of window: WindowRef) throws -> WindowFacts? {
         guard let info = try catalog.windows().first(where: { $0.window == window }) else { return nil }
-        return WindowFacts(size: info.frame.size, isOnScreen: info.isOnScreen, process: info.processStart)
+        return WindowFacts(size: info.frame.size, isOnScreen: info.isOnScreen, process: info.processStart,
+            resizes: catalog.resizes(of: window))
     }
 }

@@ -231,6 +231,16 @@ import Testing
         guard case .failure(.dispatchedUnverified) = atTheEnd else { return #expect(Bool(false), "never restored: \(atTheEnd)") }
     }
 
+    /// The engine has said yes, and the event is not posted yet.
+    @Test func inputDuringTheLastQuestionToTheEngineMeansNothingIsPressed() async {
+        validity.whileAuthorizing.withLock { [monitor] in $0 = { monitor.send(.input) } }
+        let result = await run(takeover(), { [record] gesture, permit throws(ActionError) in
+            try await gesture.press(.left, permit) { record.add("down") }
+        })
+        #expect(result == .failure(.notDispatched(.humanPresent)))
+        #expect(record.all == ["will hold button 0", "released 1"])
+    }
+
     @Test func aStopAndADeadlineLetGoAndAreReported() async {
         for refusal in [ActionError.stopped, .deadline] {
             let (record, validity) = (Record(), FakeValidity())
@@ -269,7 +279,7 @@ import Testing
     }
 
     @Test func thereIsOneGestureAtATime() async {
-        let takeover = takeover()
+        let takeover = takeover(focus: FakeFocus(refusesASecond: false))
         let inner = Record()
         let outer = await run(takeover, { [validity] _, _ throws(ActionError) in
             do throws(ActionError) {

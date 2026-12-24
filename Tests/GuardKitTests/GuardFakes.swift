@@ -118,15 +118,16 @@ final class FakeHolds: HoldReporting {
 
 final class FakeFocus: TakeoverFocus {
     private let stays: Bool
+    private let refusesASecond: Bool
     private let state = Mutex((isRunning: false, begun: 0))
 
-    init(stays: Bool = true) { self.stays = stays }
+    init(stays: Bool = true, refusesASecond: Bool = true) { (self.stays, self.refusesASecond) = (stays, refusesASecond) }
 
     var isRunning: Bool { state.withLock { $0.isRunning } }
 
     func beginTakeover() -> Bool {
         state.withLock { state in
-            guard !state.isRunning else { return false }
+            guard !state.isRunning || !refusesASecond else { return false }
             state = (true, state.begun + 1)
             return true
         }
@@ -141,6 +142,8 @@ final class FakeFocus: TakeoverFocus {
 /// What the engine answers to each event.
 final class FakeValidity: PermitValidity {
     private let state = Mutex<(epoch: UInt64, refusal: ActionError?, events: Int)>((1, nil, 0))
+    /// Runs during every authorization, after which the engine says yes.
+    let whileAuthorizing = Mutex<(@Sendable () -> Void)?>(nil)
 
     var currentEpoch: UInt64 { state.withLock { $0.epoch } }
     var events: Int { state.withLock { $0.events } }
@@ -149,6 +152,7 @@ final class FakeValidity: PermitValidity {
     func refuse(with error: ActionError) { state.withLock { $0.refusal = error } }
 
     func authorizeEvent(deadline: Moment) throws(ActionError) {
+        whileAuthorizing.withLock { $0 }?()
         try state.withLock { state throws(ActionError) in
             if let refusal = state.refusal { throw refusal }
             state.events += 1

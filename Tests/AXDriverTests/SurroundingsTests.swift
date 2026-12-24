@@ -32,6 +32,15 @@ import Testing
         }
     }
 
+    /// The answer when observing again would not help.
+    private func isIndistinct(_ ref: ElementRef) async throws -> Bool {
+        #expect(try await press(ref) == .notDispatched(.unsupported))
+        #expect(app.pressed.isEmpty)
+        #expect(harness.validity.events == 0)
+        await #expect(throws: AXPerceptionError.indistinctElement) { try await harness.signals(ref) }
+        return try await harness.observe().elements.first { $0.ref == ref }?.isDistinct == false
+    }
+
     @Test(arguments: ["AXRow", "AXGroup"])
     func aRowReusedForOtherContentIsAnotherTarget(role: String) async throws {
         addRow(10, "Alice", role: role)
@@ -50,6 +59,28 @@ import Testing
         #expect(after[1] == refs[1])
     }
 
+    /// The name is in one cell, two buttons are in another.
+    private func addRowWithTwoButtons(_ id: Int32, _ name: String, row: String, cell: String) {
+        app.add(id, row)
+        app.add(id + 1, cell, to: id)
+        app.add(id + 2, "AXStaticText", value: .text(name), to: id + 1)
+        app.add(id + 3, cell, to: id)
+        app.addButton(id + 4, "Edit", to: id + 3)
+        app.addButton(id + 5, "Delete", to: id + 3)
+    }
+
+    @Test(arguments: [["AXRow", "AXCell"], ["AXGroup", "AXGroup"]])
+    func theNameOfAnotherButtonDoesNotNameTheRow(roles: [String]) async throws {
+        addRowWithTwoButtons(10, "Alice", row: roles[0], cell: roles[1])
+        addRowWithTwoButtons(20, "Carol", row: roles[0], cell: roles[1])
+        let ref = try await deleteButtons()[0]
+        app.change { state in state.change(12) { $0.value = .text("Bob") } }
+        #expect(try await signalsAreStale(ref))
+        #expect(try await press(ref) == .notDispatched(.staleElement))
+        #expect(app.pressed.isEmpty)
+        #expect(try await !deleteButtons().contains(ref))
+    }
+
     @Test func aRowReusedAfterTheAuthorizationIsNotPressed() async throws {
         addRow(10, "Alice")
         let ref = try await deleteButtons()[0]
@@ -58,12 +89,63 @@ import Testing
         #expect(app.pressed.isEmpty)
     }
 
-    @Test func aRowNamedInAFieldIsToldByIt() async throws {
+    @Test func aRowNamedOnlyByAFieldIsNotTold() async throws {
         addRow(10, nil)
         app.add(12, "AXTextField", value: .text("a.txt"), to: 11)
+        #expect(try await isIndistinct(deleteButtons()[0]))
+    }
+
+    @Test func rowsThatDifferInANumberAreTold() async throws {
+        for (id, number) in [(Int32(10), 5.0), (20, 9.0)] {
+            addRow(id, "Invoice")
+            app.add(id + 5, "AXStaticText", value: .number(number), to: id + 1)
+        }
         let ref = try await deleteButtons()[0]
-        app.change { state in state.change(12) { $0.value = .text("b.txt") } }
+        app.change { state in
+            state.change(15) { $0.value = .number(9) }
+            state.change(25) { $0.value = .number(5) }
+        }
         #expect(try await press(ref) == .notDispatched(.staleElement))
+    }
+
+    @Test func theOnlyItemOfAListIsToldByItsText() async throws {
+        app.add(9, "AXList")
+        app.add(10, "AXGroup", to: 9)
+        app.add(11, "AXStaticText", value: .text("Alice"), to: 10)
+        app.addButton(12, "Delete", to: 10)
+        let ref = try await deleteButtons()[0]
+        app.change { state in state.change(11) { $0.value = .text("Bob") } }
+        #expect(try await press(ref) == .notDispatched(.staleElement))
+    }
+
+    @Test func aNewRowOnTopKeepsTheOtherReferences() async throws {
+        for row in Int32(1)...20 { addRow(row * 10, "Mail \(row)") }
+        let before = try await harness.observe().elements.map(\.ref)
+        addRow(300, "New")
+        app.change { state in state.change(FakeApp.root) { $0.children = [300] + $0.children.filter { $0 != 300 } } }
+        let after = Set(try await harness.observe().elements.map(\.ref))
+        #expect(after.isSuperset(of: before))
+        #expect(try await press(deleteButtons()[1]) == nil)
+        #expect(app.pressed == [14])
+    }
+
+    /// The elements of two rows with the same text now show the row above theirs.
+    @Test func amongRowsWithTheSameTextTheOrderTells() async throws {
+        for (id, name) in [(Int32(10), "Alice"), (20, "Alice"), (30, "Carol")] { addRow(id, name) }
+        let refs = try await deleteButtons()
+        app.change { state in
+            state.change(12) { $0.value = .text("New") }
+            state.change(32) { $0.value = .text("Alice") }
+        }
+        for ref in refs { #expect(try await press(ref) == .notDispatched(.staleElement)) }
+        #expect(app.pressed.isEmpty)
+    }
+
+    @Test func oneOfTwoRowsWithTheSameTextIsPressedWhileNothingChanges() async throws {
+        addRow(10, "Alice")
+        addRow(20, "Alice")
+        #expect(try await press(deleteButtons()[1]) == nil)
+        #expect(app.pressed == [24])
     }
 
     @Test func aRowWithTheSameTextAtAnotherPlaceIsAnotherTarget() async throws {
@@ -85,11 +167,20 @@ import Testing
         #expect(try await press(ref) == .notDispatched(.staleElement))
     }
 
-    @Test func aRowThatNothingTellsFromAnotherIsNeverPressed() async throws {
+    @Test func rowsThatNothingTellsApartAreNeverPressed() async throws {
         addRow(10, nil)
         addRow(20, nil)
-        #expect(try await press(deleteButtons()[0]) == .notDispatched(.staleElement))
-        #expect(app.pressed.isEmpty)
+        #expect(try await isIndistinct(deleteButtons()[0]))
+    }
+
+    @Test func buttonsWithoutNamesThatLookAlikeAreNeverPressed() async throws {
+        app.add(9, "AXToolbar")
+        app.addButton(10, nil, to: 9)
+        app.addButton(11, nil, to: 9)
+        app.addButton(12, "Reply", to: 9)
+        let buttons = try await harness.observe().elements.filter { $0.role == "AXButton" }
+        #expect(buttons.map(\.isDistinct) == [false, false, true])
+        #expect(try await isIndistinct(buttons[0].ref))
     }
 
     @Test func aRowThatWasNotReadCompletelyIsNeverPressed() async throws {
@@ -120,5 +211,21 @@ import Testing
         #expect(try await harness.perform(.typeText("a", into: .element(ref))).isVerified)
         #expect(try await harness.perform(.typeText("b", into: .element(ref))).isVerified)
         #expect(try await harness.ref("Note") == ref)
+    }
+
+    @Test func typingIntoAFormKeepsItsOtherReferences() async throws {
+        app.add(5, "AXGroup")
+        app.add(6, "AXStaticText", value: .text("Folders"), to: 5)
+        app.add(7, "AXGroup")
+        for (id, name) in [(Int32(10), "Name"), (11, "Mail")] {
+            app.add(id, "AXTextField", label: name, value: .text(""), to: 7) { $0.settable = [.value] }
+        }
+        app.addButton(12, "Send", to: 7)
+        let seen = try await harness.observe().elements
+        func ref(_ label: String) throws -> ElementRef { try #require(seen.first { $0.label == label }).ref }
+        #expect(try await harness.perform(.typeText("Kim", into: .element(ref("Name")))).isVerified)
+        #expect(try await harness.perform(.typeText("x", into: .element(ref("Mail")))).isVerified)
+        #expect(try await press(ref("Send")) == nil)
+        #expect(app.pressed == [12])
     }
 }

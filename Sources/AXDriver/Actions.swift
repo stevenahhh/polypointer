@@ -58,7 +58,8 @@ extension AccessibilityDriver: InputBackend {
             case .permissionMissing: .notDispatched(.permissionMissing)
             case .gone, .ambiguous, .changing, .stale: .notDispatched(.staleElement)
             case .humanPresent: .notDispatched(.humanPresent)
-            case .unsupported, .noAnswer: .notDispatched(.unsupported)
+            // For an element that nothing tells apart too: `staleElement` would ask to observe again.
+            case .unsupported, .indistinct, .noAnswer: .notDispatched(.unsupported)
             case .cancelled: .stopped
             }
         }

@@ -47,7 +47,7 @@ extension AccessibilityDriver {
         try await perceive(window) { [self] root in
             let ref = try reference(for: target, in: window, root: root)
             guard let found = references.find(ref, in: window) else { throw Problem.stale }
-            let content = try check(found, root: root)
+            let content = try check(found, root: root, in: readTree(root))
             let ancestors = found.path.dropLast()
             let form = try ancestors.last { try calls.attributes(of: $0).subrole == "AXLandmarkForm" }
             let defaultButton = try defaultButton(around: found)
@@ -74,7 +74,7 @@ extension AccessibilityDriver {
             throw Problem.stale
         }
         guard case .point = target else { return ref }
-        let content = try check(found, root: root)
+        let content = try check(found, root: root, in: nil)
         // A click on the text or the icon in a button presses the button.
         guard !content.isSecure, !Self.textRoles.contains(content.role),
               let pressed = try found.path.last(where: { try calls.canPress($0) })

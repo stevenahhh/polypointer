@@ -19,6 +19,9 @@ public struct ElementSnapshot: Hashable, Sendable {
     public let isExpanded: Bool?
     /// In points, relative to the top left of the window.
     public let frame: CGRect?
+    /// False when nothing tells the element from another one, such as one of two buttons without a
+    /// name. No action on it begins, and observing again does not change that.
+    public let isDistinct: Bool
 }
 
 /// Labels and values are the user's content. Descriptions and mirrors leave them out.
@@ -42,6 +45,8 @@ public enum AXPerceptionError: Error, Hashable, Sendable {
     case ambiguousWindow
     /// The element was replaced or changed what it is, or it is not known which one is meant.
     case staleElement
+    /// Nothing tells the element from another one. Observing again does not help.
+    case indistinctElement
     /// The app did not answer, or its windows kept changing.
     case notReadable
 }
@@ -57,9 +62,13 @@ extension WindowCatalog: WindowLocating {}
 ///
 /// A reference names one element. It expires when an observation or an action finds that the element
 /// was replaced, moved to another place in the tree, or has another role, label or identifier. In a
-/// list it also expires with any other text or place of its row, because a list may reuse a row for
-/// other content. A new value, frame or state of the element itself does not end it. The driver acts only on elements named by a reference: a
-/// point does not say which of two overlapping elements is on top, and what is focused in a window
+/// list it also expires when the texts of its row change, because a list may reuse a row for other
+/// content. The place of the row counts only while other rows in view have the same texts. Text in
+/// buttons and fields does not name a row. When nothing tells an element from another one, no action
+/// on it begins. A new value, frame or state of the element itself does not end its reference.
+///
+/// The driver acts only on elements named by a reference: a point does not say which of two
+/// overlapping elements is on top, and what is focused in a window
 /// that is not key cannot be relied on.
 ///
 /// Nothing here uses the menu bar. An item of a menu inside the window is pressed only while the
@@ -117,9 +126,10 @@ public final class AccessibilityDriver: Sendable {
         let elements = tree.readingOrder.map { index in
             let content = tree.nodes[index].content
             return ElementSnapshot(
-                ref: references[index], role: content.role, label: clip(content.label), value: clip(content.value?.string),
+                ref: references[index].ref, role: content.role, label: clip(content.label), value: clip(content.value?.string),
                 isEnabled: content.isEnabled, isSelected: content.isSelected, isExpanded: content.isExpanded,
-                frame: tree.nodes[index].frame?.offsetBy(dx: -origin.x, dy: -origin.y)
+                frame: tree.nodes[index].frame?.offsetBy(dx: -origin.x, dy: -origin.y),
+                isDistinct: references[index].isDistinct
             )
         }
         return WindowContent(elements: elements, isComplete: tree.end == .complete && !isClipped && tree.contents.allSatisfy(\.unread.isEmpty))
@@ -160,39 +170,32 @@ public final class AccessibilityDriver: Sendable {
         try WindowTree(below: root, calls: calls, limits: limits ?? self.limits, until: clock.now + Self.treeTimeout, clock: clock)
     }
 
-    /// Finds the element again, starting at the window, and returns what it is now. Without
-    /// `inSurroundings` a row that was reused counts as the same one.
-    func check(_ target: Referenced, root: AXElement, inSurroundings: Bool = true) throws -> NodeContent {
-        let places = try checkPath(target, root: root)
-        if inSurroundings { try checkSurroundings(target, places) }
+    /// Finds the element again, starting at the window, and returns what it is now. In `tree`, a look
+    /// at the whole window, it must also be in the same row; without one a reused row goes unseen.
+    func check(_ target: Referenced, root: AXElement, in tree: WindowTree?) throws -> NodeContent {
+        try checkPath(target, root: root)
+        if let tree { try checkSurroundings(target, in: tree) }
         let content = try unlessGone { () throws(AXCallFailure) in try calls.describe(target.element).content }
         guard content.isSameThing(as: target.content) else { throw Problem.stale }
         return content
     }
 
-    private func checkSurroundings(_ target: Referenced, _ places: [Int]) throws {
-        let before = target.surroundings
-        guard before.isKnown, before.places.isEmpty || before.places == Array(places[before.container...]) else {
-            throw Problem.stale
-        }
-        guard let texts = before.texts else { return }
-        let tree = try unlessGone { () throws(AXCallFailure) in try readTree(target.path[before.container]) }
-        guard tree.end == .complete, TreeOutline(tree).texts(in: 0, without: target.element) == texts else { throw Problem.stale }
+    private func checkSurroundings(_ target: Referenced, in tree: WindowTree) throws {
+        let outline = TreeOutline(tree)
+        guard let index = outline.index(of: target.element) else { throw Problem.stale }
+        let now = outline.surroundings(of: index)
+        guard now == target.surroundings, now.certainty != .unread else { throw Problem.stale }
+        guard now.certainty == .known else { throw Problem.indistinct }
     }
 
-    /// Returns the place of each element of the path among its siblings.
-    @discardableResult
-    private func checkPath(_ target: Referenced, root: AXElement) throws -> [Int] {
+    private func checkPath(_ target: Referenced, root: AXElement) throws {
         guard root == target.window else { throw Problem.stale }
-        var places = [0]
         for (parent, child) in zip(target.path, target.path.dropFirst()) {
             let children = try unlessGone { () throws(AXCallFailure) in
                 try calls.children(of: parent, limit: limits.childrenPerElement).elements
             }
-            guard let place = children.firstIndex(of: child) else { throw Problem.stale }
-            places.append(place)
+            guard children.contains(child) else { throw Problem.stale }
         }
-        return places
     }
 
     private func unlessGone<T>(_ read: () throws(AXCallFailure) -> T) throws -> T {
@@ -258,7 +261,7 @@ public final class AccessibilityDriver: Sendable {
 
 /// Why something could not be read, or why an action did not begin.
 enum Problem: Error, Hashable {
-    case permissionMissing, gone, ambiguous, changing, stale, humanPresent, unsupported, noAnswer, cancelled
+    case permissionMissing, gone, ambiguous, changing, stale, indistinct, humanPresent, unsupported, noAnswer, cancelled
 
     init(_ error: any Error, isTrusted: Bool) {
         switch error {
@@ -276,6 +279,7 @@ enum Problem: Error, Hashable {
         case .gone: .windowGone
         case .ambiguous: .ambiguousWindow
         case .stale: .staleElement
+        case .indistinct: .indistinctElement
         case .changing, .humanPresent, .unsupported, .noAnswer, .cancelled: .notReadable
         }
     }

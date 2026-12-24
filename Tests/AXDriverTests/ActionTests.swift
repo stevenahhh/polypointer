@@ -362,14 +362,16 @@ private func type(_ text: String, _ ref: ElementRef) -> Intent { .typeText(text,
     }
 
     @Test func ofTwoElementsThatLookTheSameTheObservedOneIsPressed() async throws {
+        app.add(20, "AXStaticText", value: .text("Alice"))
         app.addButton(10, "Delete")
+        app.add(21, "AXStaticText", value: .text("Carol"))
         app.addButton(11, "Delete")
         let refs = try await harness.observe().elements.filter { $0.label == "Delete" }.map(\.ref)
         #expect(refs[0] != refs[1])
         _ = try await harness.perform(click(refs[1]))
         #expect(app.pressed == [11])
         // Without the second one, its reference does not fall back to the first.
-        app.change { state in state.change(FakeApp.root) { $0.children = [10] } }
+        app.change { state in state.change(FakeApp.root) { $0.children = [20, 10, 21] } }
         #expect(try await harness.perform(click(refs[1])).error == .notDispatched(.staleElement))
         #expect(app.pressed == [11])
     }

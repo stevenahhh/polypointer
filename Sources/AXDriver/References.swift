@@ -33,15 +33,22 @@ final class References: Sendable {
 
     private let state = Mutex(State())
 
+    struct Issued: Sendable {
+        let ref: ElementRef
+        /// False when nothing tells the element from another one.
+        let isDistinct: Bool
+    }
+
     /// Returns one reference for each node of the tree.
-    func record(_ tree: WindowTree, of window: WindowRef) -> [ElementRef] {
+    func record(_ tree: WindowTree, of window: WindowRef) -> [Issued] {
         state.withLock { state in
             let earlier = state.windows.first { $0.window == window }?.observed
             let known = Dictionary(uniqueKeysWithValues: (earlier?.tree.nodes ?? []).enumerated().map { ($1.element, $0) })
-            let outlines = earlier.map { (before: TreeOutline($0.tree), now: TreeOutline(tree)) }
+            let outline = TreeOutline(tree)
+            let surroundings = tree.nodes.indices.map(outline.surroundings)
+            let earlierOutline = earlier.map { TreeOutline($0.tree) }
             func hasSameSurroundings(_ before: Int, _ index: Int) -> Bool {
-                guard let now = outlines?.now.surroundings(of: index), now.isKnown else { return false }
-                return now == outlines?.before.surroundings(of: before)
+                surroundings[index].certainty != .unread && surroundings[index] == earlierOutline?.surroundings(of: before)
             }
             var samePlace: [Int?] = []
             var tokens: [String] = []
@@ -64,7 +71,7 @@ final class References: Sendable {
             state.windows.removeAll { $0.window == window }
             state.windows.append((window, Observed(tree: tree, tokens: tokens, indices: indices)))
             if state.windows.count > Self.keptWindows { state.windows.removeFirst() }
-            return tokens.map(ElementRef.init)
+            return zip(tokens, surroundings).map { Issued(ref: ElementRef(token: $0), isDistinct: $1.certainty != .indistinct) }
         }
     }
 

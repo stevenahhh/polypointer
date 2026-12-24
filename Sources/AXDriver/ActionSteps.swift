@@ -15,11 +15,9 @@ extension AccessibilityDriver {
     func look(_ operation: Operation, on target: Referenced, in window: WindowRef, expect: Condition?) throws -> LookBefore? {
         do {
             let root = try locate(window)
-            // First, because it takes the longest.
-            let tree = if case .click = operation { try readTree(root) } else { WindowTree?.none }
-            // Scrolling moves the rows of a list and does no harm to them.
-            let isScroll = if case .scroll = operation { true } else { false }
-            let content = try check(target, root: root, inSurroundings: !isScroll)
+            // First, because it takes the longest. Scrolling moves the rows of a list and does no harm to them.
+            let tree = if case .scroll = operation { WindowTree?.none } else { try readTree(root) }
+            let content = try check(target, root: root, in: tree)
             guard content.isEnabled, !content.isSecure else { throw Problem.unsupported }
             let isMenuItem = ["AXMenuItem", "AXMenuBarItem"].contains(content.role)
             guard let (act, element, seen) = try facts(operation, target, content, tree, expect, in: window, root: root) else {

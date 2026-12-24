@@ -28,8 +28,8 @@ CONTROL = {"latencyMs": 3.5, "delivered": 1, "keyChanges": 0, "untaggedKeyEvents
 RECIPE = {"deliveries": 1, "restoredToA": 1, "orderChanged": 0, "noKeyMs": 40.0}
 MISSED = dict(RECIPE, deliveries=0)
 KEYS = {"keysInB": 0, "missing": 0, "duplicated": 0, "reordered": 0}
-DRAG = {"frontmostChanges": 0, "trustedDrop": 1, "payloadIntact": 1}
-LAUNCH = {"frontmostChanges": 0, "pageLoaded": 1}
+DRAG = {"frontmostChanges": 0, "trustedDrop": 1, "payloadIntact": 1, "keyWindowChanges": 0, "leftPlace": 0}
+LAUNCH = {"frontmostChanges": 0, "pageLoaded": 1, "keyWindowChanges": 0, "windowsOverFront": 0, "closed": 1}
 SEIZE = {"deviceCount": 2, "observedMovement": 5.0, "systemCursorMovement": 0.0, "releasedAfterSigkill": 1}
 NOT_SEIZED = ("observedMovement", "systemCursorMovement", "releasedAfterSigkill")
 

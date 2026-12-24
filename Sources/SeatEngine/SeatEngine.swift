@@ -83,7 +83,9 @@ public final class SeatHost: Sendable {
     /// bundle identifier. If the deny list denies the app as it is now, the lease ends: its action
     /// stops with `leaseDenied`, input is released, and a window whose input was not confirmed
     /// released stays out of leasing. Returns false when there was no such lease, or it is ending
-    /// already; otherwise returns after the release, also if the seat or the window closed meanwhile.
+    /// already; otherwise returns after the release, also if the window closed meanwhile. A seat that
+    /// closes meanwhile releases by itself. This can then return before that release is over, but the
+    /// window stays with the closing seat until it is.
     @discardableResult
     public func endLeaseIfDenied(_ candidate: LeaseCandidate) async -> Bool { await engine.endLeaseIfDenied(candidate) }
 }

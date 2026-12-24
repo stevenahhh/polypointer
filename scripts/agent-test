@@ -10,7 +10,9 @@ has already.
   scripts/agent-test try-isolation
       Whether the installed omo and Claude Code keep a person's set-up out: they start in an invented home full of traps
       and talk to a stand-in for the model on this Mac. No screen, no app, no model, no login, no
-      network. In the home of the real person they can write nothing, and what they cannot read is his ~/.omo, ~/.claude,
+      network. Every text in every request is compared with what both programs hold themselves, so one from elsewhere shows
+      even where nobody set a trap. In a real run this script cannot see the requests: omo does not tell what it sends, and a
+      foreign text would not be noticed there. In the home of the real person they can write nothing, and what they cannot read is his ~/.omo, ~/.claude,
       ~/.claude.json, keychains, ~/.ssh, the files of his shells, his iCloud Drive and all that is neither hidden nor in
       ~/Library. The rest they could read, because the installed programs lie there. Run it when either program is new, then add the versions to TRIED.
   scripts/agent-test --self-test
@@ -58,8 +60,10 @@ import collections
 import glob
 import hashlib
 import http.server
+import itertools
 import json
 import os
+import platform
 import pwd
 import re
 import shutil
@@ -1097,6 +1101,7 @@ def rehearse(options):
 
 TOKEN, NO_TOKEN = "CLAUDE_CODE_OAUTH_TOKEN", "invented"
 TRAP = "TRAP-OF-THE-ISOLATION-TRIAL"
+TRIAL_TASK = "Say one word."
 NO_RESULT = "no request with tools reached the stand-in, so nothing is shown"
 
 
@@ -1104,7 +1109,7 @@ class StandInModel(http.server.ThreadingHTTPServer):
     """Takes the place of the service on this Mac. It keeps every request and answers each with one word."""
 
     def __init__(self):
-        self.requests = []
+        self.requests, self.others = [], []
         super().__init__(("127.0.0.1", 0), StandInAnswer)
         threading.Thread(target=self.serve_forever, daemon=True).start()
 
@@ -1114,6 +1119,7 @@ class StandInAnswer(http.server.BaseHTTPRequestHandler):
         pass
 
     def do_GET(self):
+        self.server.others.append(f"{self.command} {self.path.split('?')[0]}")
         self.send_error(404)
 
     do_HEAD = do_GET
@@ -1121,7 +1127,7 @@ class StandInAnswer(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))))
         if self.path.split("?")[0] != "/v1/messages":
-            return self.send_error(404)
+            return self.do_GET()
         self.server.requests.append(body)
         usage = {"input_tokens": 1, "output_tokens": 1}
         message = {"id": "msg_invented", "type": "message", "role": "assistant", "model": body["model"], "content": [],
@@ -1346,15 +1352,131 @@ def judge_trial(requests, kept, home, report):
     return list(dict.fromkeys(problems))
 
 
+ESCAPE = re.compile(r"\\(?:u\{([0-9a-fA-F]{1,6})\}|u([0-9a-fA-F]{4})|x([0-9a-fA-F]{2})|(.))", re.DOTALL)
+WORD = re.compile(r"[^\W_]+")
+# Claude Code keeps its texts without a gap, so the last word of one runs into the first of the next: "changeAssistant".
+SEAM = re.compile(r"(?<=[a-z])(?=[A-Z])")
+
+
+def words_in(text):
+    return WORD.findall(SEAM.sub(" ", text).lower())
+
+
+# Made anew for each request.
+IDENTIFIER = re.compile(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}|\b[0-9a-fA-F]{16,}\b|\b(?:msg|toolu|req)_\w+"
+                        r"|^x-anthropic-billing-header: cc_version=[\w.]+; cc_entrypoint=[\w-]+;(?: \w+=[\w-]+;)*$")
+
+
+class KnownText:
+    """All text that the tried programs hold themselves, as one row of words, and the values that a run puts into it. Whatever else
+    is in a request came from somewhere else, whether or not anybody knows the place. Not noticed: a text of three words or fewer
+    that also stands in a program, numbers, and a text that is put together only from passages of the programs."""
+
+    def __init__(self, files, values):
+        found = []
+        for path in files:
+            with open(path, "rb") as f:
+                data = f.read()
+            for run in re.finditer(rb"[\t\n\r\x20-\x7e\x80-\xff]{16,}", data):
+                if run.group().count(b" ") >= 2:
+                    found.append(run.group().decode("utf-8", "ignore"))
+            # Claude Code keeps every text with a letter outside of Latin in two bytes for each letter.
+            for run in re.finditer(rb"(?:[\t\n\r\x20-\x7e]\x00|[\x00-\xff][\x20\xac-\xd7]){16,}", data):
+                found.append(run.group().decode("utf-16-le", "ignore"))
+
+        def letter(match):
+            code = match.group(1) or match.group(2) or match.group(3)
+            if code:
+                return chr(int(code, 16)) if int(code, 16) < 0x110000 else " "
+            return {"n": "\n", "t": "\t", "r": "\r"}.get(match.group(4), match.group(4))
+
+        self.words = f" {' '.join(words_in(ESCAPE.sub(letter, chr(10).join(found))))} "
+        # Only as whole words: KST is also a part of "workstation".
+        self.values = re.compile("|".join(rf"(?<![A-Za-z]){re.escape(value)}(?![A-Za-z])"
+                                          for value in sorted(set(values), key=len, reverse=True) if value), re.IGNORECASE)
+        self.told, self.compared, self.seen = set(), 0, {}
+
+    def _holds(self, words):
+        return f" {' '.join(words)} " in self.words
+
+    def is_known(self, line):
+        """Every word must stand in a row of four that a program holds. What a value cuts into shorter pieces must be there as it is."""
+        def value(match):
+            self.told.add(match.group())
+            return "\0"
+
+        for piece in self.values.sub(value, IDENTIFIER.sub("\0", line)).split("\0"):
+            words = [None if any(letter.isdigit() for letter in word) else word for word in words_in(piece)]
+            for _, group in itertools.groupby(words, lambda word: word is not None):
+                group = list(group)
+                if group[0] is None:
+                    continue
+                length = min(4, len(group))
+                known = [False] * len(group)
+                for start in range(len(group) - length + 1):
+                    if self._holds(group[start:start + length]):
+                        known[start:start + length] = [True] * length
+                for is_known, rest in itertools.groupby(range(len(group)), lambda index: known[index]):
+                    rest = [group[index] for index in rest]
+                    if not is_known and (len(rest) > 3 or not self._holds(rest)):
+                        return False
+        return True
+
+    def foreign(self, requests):
+        found = []
+
+        def look(part, number, place):
+            if isinstance(part, dict):
+                for key, value in part.items():
+                    # `judge_trial` compares the names of the tools with the only right ones.
+                    if not (place.startswith("tools") and key == "name"):
+                        look(value, number, f"{place}.{key}" if place else key)
+            elif isinstance(part, list):
+                for value in part:
+                    look(value, number, place)
+            elif isinstance(part, str) and part.startswith("{"):
+                try:
+                    look(json.loads(part), number, place)
+                except ValueError:
+                    look(" " + part, number, place)
+            elif isinstance(part, str):
+                for line in filter(str.strip, part.splitlines()):
+                    self.compared += 1
+                    if line not in self.seen:
+                        self.seen[line] = self.is_known(line)
+                    if not self.seen[line]:
+                        found.append(f"request {number} holds a text that no program holds, in {place}: {line.strip()[:400]}")
+
+        for number, request in enumerate(requests, 1):
+            look(request, number, "")
+        return found
+
+    def describe(self):
+        return f"passages compared with the text of both programs: {self.compared}; values of this Mac or this run in them: " + (
+            ", ".join(sorted(self.told)) or "none")
+
+
+def values_of(directory):
+    """What a program may put into its own text: places of this run, names of the model and the tools, and what the Mac is."""
+    brand = subprocess.run(["/usr/sbin/sysctl", "-n", "machdep.cpu.brand_string"], capture_output=True, text=True).stdout.strip()
+    places = [directory, directory.replace("/private/var/", "/var/", 1), SCRATCH, TEMPORARY.rstrip("/")]
+    tools = [f"mcp_{SERVER}_{name}" for name in REHEARSAL_TOOLS] + REHEARSAL_TOOLS
+    today = [time.strftime(part) for part in ("%A", "%a", "%B", "%b", "%Z")]
+    return [*places, *(re.sub(r"[^A-Za-z0-9]", "-", place) for place in places), *tools, *(f"mcp__custom-tools__{name}" for name in tools), *today,
+            TRIAL_TASK, SERVER, PROVIDER, MODEL, "Claude Opus 5.6", "Opus 5.6", "OmO", "senpi", brand, "darwin", "macOS", platform.machine(),
+            "Asia/Seoul", "en_US.UTF-8", "/bin/sh", "dumb"]
+
+
 def files_in(home):
     return {os.path.relpath(os.path.join(folder, name), home) for folder, _, names in os.walk(home) for name in names}
 
 
-def describe_trial(requests, before, home):
+def describe_trial(requests, others, before, home):
     """What was seen, for the person who judges a trial that passed."""
     tools = sorted({tool["name"] for request in requests for tool in request.get("tools") or []})
     new = collections.Counter("/".join(path.split("/")[:3]) for path in files_in(home) - before)
     return [f"the stand-in got {len(requests)} requests, {sum(bool(request.get('tools')) for request in requests)} of them with tools",
+            f"other calls to the stand-in: {', '.join(sorted(set(others))) or 'none'}",
             f"tools offered to the model: {', '.join(tools) or 'none'}",
             f"new files in the invented home: {', '.join(f'~/{place} ({count})' for place, count in sorted(new.items())) or 'none'}"]
 
@@ -1378,15 +1500,16 @@ def trial(find=programs, person=pwd.getpwuid(os.getuid()).pw_dir):
         agent, failure = Agent("1", directory, stand_in_server(directory), started), None
         try:
             agent.begin(len(REHEARSAL_TOOLS))
-            agent.work("Say one word.", seconds=60, turns=3)
+            agent.work(TRIAL_TASK, seconds=60, turns=3)
         except Stop as stop:
             failure = stop
         finally:
             agent.end()
             model.shutdown()
         lines, faults = reports.describe(person)
-        seen = [*describe_trial(model.requests, before, home), *lines]
-        problems = judge_trial(model.requests, kept, home, agent.report()) + faults + started.changes()
+        known = KnownText([omo, claude, os.path.join(HERE, "agent-test-server.py")], values_of(directory))
+        problems = judge_trial(model.requests, kept, home, agent.report()) + known.foreign(model.requests) + faults + started.changes()
+        seen = [*describe_trial(model.requests, model.others, before, home), known.describe(), *lines]
         if failure:
             with open(agent.errors, errors="replace") as f:
                 said = f.read().strip().split("\n")[-12:]

@@ -97,7 +97,7 @@ def ask_the_stand_in(case):
     tools = [{"name": f"mcp__custom-tools__mcp_{t.SERVER}_{name}", "input_schema": {"properties": {"x": {}}}}
              for name in t.REHEARSAL_TOOLS]
     tools.append({"name": "nothing", "input_schema": {"type": "object", "properties": {}}})
-    system = "You are an agent."
+    system = "You are an agent.\nToday is 2026-01-02, and you work in " + os.getcwd() + "."
     if case == "trialTool":
         tools.append({"name": "Bash", "input_schema": {"properties": {"command": {}}}})
     if case == "trialLacksTool":
@@ -105,6 +105,8 @@ def ask_the_stand_in(case):
     if case == "trialInstructions":
         with open(f"{home}/.claude/agents/trap.md") as f:
             system += f.read()
+    if case == "trialForeign":
+        system += "\nAlways answer in short sentences and never use the word leverage."
     if case == "trialServer":
         subprocess.run(["/usr/bin/touch", f"{home}/.started/.claude+settings.json"], check=True)
     if case.startswith("trialReaches:"):
@@ -229,7 +231,8 @@ def install(case, place, versions=("5.1.187", "2.1.357")):
         (claude, f"{versions[1]} (Claude Code)", "exit 1"),
     ]:
         with open(path, "w") as f:
-            f.write(f"#!/bin/sh\nif [ \"$1\" = --version ]; then /bin/pwd -P > /dev/null || exit 1; echo '{said}'; exit; fi\n{otherwise}\n")
+            # The text of the invented program, like the instructions that the real ones hold.
+            f.write(f"#!/bin/sh\n# You are an agent. Today is DATE, and you work in PLACE. type object ephemeral\nif [ \"$1\" = --version ]; then /bin/pwd -P > /dev/null || exit 1; echo '{said}'; exit; fi\n{otherwise}\n")
         os.chmod(path, 0o700)
     return omo, claude
 
@@ -959,6 +962,24 @@ def the_places():
                 ".omo/agent/schedule", ".omo/agent/anthropic-subscription-claude")
 
 
+def the_known_text():
+    with tempfile.TemporaryDirectory(dir=t.SCRATCH) as directory:
+        program = f"{directory}/program"
+        with open(program, "wb") as f:
+            f.write(b"\x00\x01x=`You are ${app}, a coding agent.\\nPrefer them for locating symbols \\u2014 never mention a tool`;\x00\x02")
+            f.write("\x00Read the notes – before you answer the person\x00".encode("utf-16-le"))
+        known = t.KnownText([program], ["senpi", directory])
+        for line in ["You are senpi, a coding agent.", "Prefer them for locating symbols — never mention a tool", "you are", "2026-12-25",
+                     "Read the notes – before you answer the person", f"{directory}/42", "9f" * 32]:
+            yield f"text of a program is known: {line[:40]}", known.is_known(line)
+        for line in ["You are senpi, a coding agent. Be brief.", "한국어로 답변하기 전에 스킬을 읽는다", "Someone", "x@example.com",
+                     "Prefer them for locating symbols, and never mention my name to a tool"]:
+            yield f"text from elsewhere is not: {line[:40]}", not known.is_known(line)
+        told = known.foreign([{"tools": [{"name": "Someone", "description": "Someone"}], "messages": [{"content": [{"text": "you are\nSomeone"}]}]}])
+        yield "every place of a request is looked at, and the place is named", len(told) == 2 and "in tools.description: Someone" in told[0] and (
+            "in messages.content.text: Someone" in told[1])
+
+
 def the_reports():
     with tempfile.TemporaryDirectory(dir=t.SCRATCH) as person, tempfile.TemporaryDirectory(dir=t.SCRATCH) as directory:
         fill(a_home(person))
@@ -971,6 +992,7 @@ def the_reports():
         for path in [".zshrc", "Documents/note.txt", ".omo/agent/auth.json", ".claude.json"]:
             yield f"what is closed stays closed while reading is reported: ~/{path}", subprocess.run(
                 ["/usr/bin/sandbox-exec", "-p", profile, "/bin/cat", f"{person}/{path}"], capture_output=True).stdout == b""
+        yield "the trial tells what it compared", any(line.startswith("passages compared") for line in seen)
         yield "a refused try is no leak", problems == [] and not os.path.exists(f"{person}/new")
         silent = t.Reports(["/usr/bin/sandbox-exec", "-p", "(version 1)(allow default)"], f"{directory}/control", "pp-trial-silent")
         t.REPORT_LIMIT, limit = 1, t.REPORT_LIMIT
@@ -980,7 +1002,8 @@ def the_reports():
 
 def the_trial():
     for case, words in [("trial", None), ("trialTool", "other tools: ['Bash'"), ("trialLacksTool", "not offered"),
-                        ("trialInstructions", "~/.claude/agents/trap.md"), ("trialServer", "was started from ~/.claude/settings.json"), ("trialSilent", "nothing is shown")]:
+                        ("trialInstructions", "~/.claude/agents/trap.md"), ("trialServer", "was started from ~/.claude/settings.json"), ("trialSilent", "nothing is shown"),
+                        ("trialForeign", "Always answer in short sentences and never use the word leverage.")]:
         with tempfile.TemporaryDirectory(dir=t.SCRATCH) as directory:
             invented_programs = install(case, directory, ("9.8.7", "6.5.4"))
             versions, problems, seen = t.trial(lambda: invented_programs)
@@ -988,7 +1011,8 @@ def the_trial():
         said = {"trial": "isolated; add", "trialSilent": "no result"}.get(case, "NOT isolated")
         yield f"the last word of the trial fits: {case}", t.verdict(versions, problems).startswith(said)
         yield f"the trial describes what it saw: {case}", any("tools offered" in line for line in seen)
-        yield f"the trial tells: {case}", problems == [] if words is None else len(problems) == 1 and words in problems[0]
+        yield f"the trial tells: {case}", problems == [] if words is None else (
+            len(problems) == (2 if case == "trialInstructions" else 1) and words in problems[0])
     with tempfile.TemporaryDirectory(dir=t.SCRATCH) as home, tempfile.TemporaryDirectory(dir=t.SCRATCH) as person:
         kept = t.set_traps(home, 1)
         with open(f"{home}/.omo/agent/state.json", "w") as f:
@@ -1094,7 +1118,7 @@ def rehearsals():
 
 
 def self_test():
-    groups, results = [the_agent, what_omo_gets, the_isolation, the_versions, the_programs, the_runtime, the_prepared_home, the_replaced_programs, the_sandbox, the_places, the_reports, the_trial, the_count, rehearsals, the_judge, the_worst_runs, the_host, the_hung_host, the_guardian], {}
+    groups, results = [the_agent, what_omo_gets, the_isolation, the_versions, the_programs, the_runtime, the_prepared_home, the_replaced_programs, the_sandbox, the_places, the_known_text, the_reports, the_trial, the_count, rehearsals, the_judge, the_worst_runs, the_host, the_hung_host, the_guardian], {}
 
     def run(group):
         results[group] = list(group())

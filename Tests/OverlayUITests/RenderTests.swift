@@ -16,44 +16,63 @@ struct RenderTests {
         return SeatNames(directory: directory, text: Localizer(preferences: [language]))
     }
 
-    @Test(arguments: ["en", "ko"], [NSAppearance.Name.aqua, .darkAqua])
-    func promptsFitTheirText(language: String, appearance: NSAppearance.Name) throws {
-        let path = "/Applications/Example Terminal.app/Contents/MacOS/Terminal"
-        let team = ProgramSigner.team(identifier: "com.example.terminal", team: "ABCDE12345")
+    private func prompt(_ subject: PromptSubject, _ language: String, long: Bool = false) -> NSView {
+        PromptView(PromptContent(subject, names: names(language, long: long)), onDown: { _, _ in }, onUp: { _, _ in })
+    }
+
+    private func action(
+        _ language: String, _ texts: Surroundings? = nil, intent: IntentKind = .click, reason: ConfirmationReason = .risk(.risky),
+        textsChanged: Bool = false
+    ) -> PromptSubject {
+        let typical = language == "ko" ? ["홍길동", "디자인팀", "2026년 하반기 제안서"] : ["Alice Kim", "Design team", "Proposal 2026"]
+        return .action(Fixture.request(
+            label: language == "ko" ? "삭제" : "Delete", intent: intent, reason: reason, surroundings: texts ?? Surroundings(typical),
+            textsChanged: textsChanged
+        ))
+    }
+
+    @Test func promptsFitTheirText() throws {
+        try Picture.sheet("prompts", rows: [
+            Picture.row("Risky click", "prompt-typical") { prompt(action($0), $0) },
+            Picture.row("Click with an unknown effect", "prompt-unclassified") { prompt(action($0, reason: .risk(.unclassified)), $0) },
+            Picture.row("Asked again after changed texts", "prompt-again") { prompt(action($0, textsChanged: true), $0) },
+            Picture.row("Drag with the person's pointer", "prompt-drag") {
+                prompt(action($0, intent: .pointerDrag, reason: .pointerTakeover), $0)
+            },
+            Picture.row("Resume after a stop", "prompt-resume") { prompt(.resume, $0) },
+        ])
+    }
+
+    @Test func promptsWithUnusualTextsFitThem() throws {
         let takeover = ConfirmationRequest(
             seat: Fixture.seat(0), window: Fixture.window, intent: .pointerDrag, reason: .pointerTakeover, label: Self.longKorean
         )
-        let cases: [(String, PromptSubject, Bool)] = [
-            ("action", .action(Fixture.request), false), ("long", .action(takeover), true),
-            ("unbroken", .action(Fixture.request(label: String(repeating: "W", count: 500))), false),
-            ("apple", .newApp(Fixture.app(.apple(identifier: "com.apple.Terminal"), name: "Terminal", path: path)), false),
-            ("team", .newApp(Fixture.app(team, name: "Terminal", path: path)), false),
-            ("unproven", .newApp(Fixture.app(.unproven, name: "Terminal", path: path)), false), ("resume", .resume, false),
-        ]
-        for (name, subject, long) in cases {
-            let content = PromptContent(subject, names: names(language, long: long))
-            try check(PromptView(content, onDown: { _, _ in }, onUp: { _, _ in }), "prompt-\(name)-\(language)", appearance)
-        }
+        let long = Surroundings([Self.longKorean, String(repeating: "W", count: 500), LongClusterTests.hostile[3]])
+        try Picture.sheet("prompts-unusual", rows: [
+            Picture.row("No texts around the target", "prompt-empty") { prompt(action($0, Surroundings.none), $0) },
+            Picture.row("The texts are unknown", "prompt-unknown") {
+                prompt(action($0, .unknown, intent: .pointerDrag, reason: .pointerTakeover), $0)
+            },
+            Picture.row("Texts that pose as the prompt", "prompt-hostile") {
+                prompt(action($0, Surroundings(AppTextsTests.posing(in: $0))), $0)
+            },
+            Picture.row("Long texts", "prompt-long") { prompt(action($0, long), $0) },
+            Picture.row("Long names", "prompt-names") { prompt(.action(takeover), $0, long: true) },
+            Picture.row("A label without a space", "prompt-unbroken") {
+                prompt(.action(Fixture.request(label: String(repeating: "W", count: 500))), $0)
+            },
+        ])
     }
 
-    @Test(arguments: ["en", "ko"], [NSAppearance.Name.aqua, .darkAqua])
-    func promptsShowWhatTheAppWritesAroundTheTarget(language: String, appearance: NSAppearance.Name) throws {
-        let label = language == "ko" ? "삭제" : "Delete"
-        let typical = language == "ko" ? ["홍길동", "디자인팀", "2026년 하반기 제안서"] : ["Alice Kim", "Design team", "Proposal 2026"]
-        func request(_ texts: Surroundings) -> ConfirmationRequest { Fixture.request(label: label, surroundings: texts) }
-        let cases: [(String, ConfirmationRequest)] = [
-            ("typical", request(Surroundings(typical))), ("empty", request(.none)),
-            ("again", Fixture.request(label: label, surroundings: Surroundings(typical), textsChanged: true)),
-            ("unreadable", request(Surroundings([AppTextsTests.unreadable] + typical))),
-            ("hostile", request(Surroundings(AppTextsTests.posing(in: language)))),
-            ("long", request(Surroundings([Self.longKorean, String(repeating: "W", count: 500), LongClusterTests.hostile[3]]))),
-            ("drag", Fixture.request(label: label, intent: .pointerDrag, reason: .pointerTakeover, surroundings: Surroundings(typical))),
-            ("unknown", Fixture.request(label: label, intent: .pointerDrag, reason: .pointerTakeover, surroundings: .unknown)),
-        ]
-        for (name, request) in cases {
-            let content = PromptContent(.action(request), names: names(language, long: false))
-            try check(PromptView(content, onDown: { _, _ in }, onUp: { _, _ in }), "prompt-nearby-\(name)-\(language)", appearance)
-        }
+    @Test func connectionPromptsFitTheirText() throws {
+        let path = "/Applications/Example Terminal.app/Contents/MacOS/Terminal"
+        func connection(_ signer: ProgramSigner) -> PromptSubject { .newApp(Fixture.app(signer, name: "Terminal", path: path)) }
+        let team = connection(.team(identifier: "com.example.terminal", team: "ABCDE12345"))
+        try Picture.sheet("connection", rows: [
+            Picture.row("Signed by a developer", "connection-team") { prompt(team, $0) },
+            Picture.row("Signed by Apple", "connection-apple") { prompt(connection(.apple(identifier: "com.apple.Terminal")), $0) },
+            Picture.row("No known developer", "connection-unproven") { prompt(connection(.unproven), $0) },
+        ])
     }
 
     @Test(arguments: LongClusterTests.hostile, ["en", "ko"])

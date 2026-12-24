@@ -15,6 +15,8 @@ public enum StopCause: Hashable, Sendable {
     case seatClosed
     /// The leased window closed.
     case windowClosed
+    /// The app of the leased window may no longer be leased.
+    case leaseDenied
     /// The request that asked for the action was cancelled.
     case cancelled
 }

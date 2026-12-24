@@ -60,9 +60,10 @@ extension AccessibilityDriver {
 
     /// Makes the window the main one of an app that the person does not use. In the app they use it would
     /// come to the front. Whether it worked is read by the check that follows.
-    func makeMain(_ root: AXElement, pid: Int32) throws {
+    func makeMain(_ root: AXElement, pid: Int32, unless stop: StopCheck) throws {
         let human = try requireHumanElsewhere(root, pid: pid, needsCommands: false)
         guard !human.mayBeInFront else { throw Problem.commandGoesElsewhere }
+        guard !stop.isStopped else { throw Problem.cancelled }
         try? calls.set(.main, to: .number(1), of: root)
     }
 

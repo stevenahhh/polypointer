@@ -156,12 +156,12 @@ extension AccessibilityDriver {
     /// itself is part of the result.
     func carryOut(
         _ operation: Operation, on target: Referenced, in window: WindowRef, expect: Condition?,
-        after first: LookBefore, as step: Step, changes: Changes
+        after first: LookBefore, as step: Step, unless stop: StopCheck, changes: Changes
     ) throws -> Acted {
         if first.needsMain {
             guard step.beginActing() else { throw Problem.cancelled }
             guard try locate(window) == target.window else { throw Problem.stale }
-            try makeMain(target.window, pid: window.pid)
+            try makeMain(target.window, pid: window.pid, unless: stop)
         }
         let last: LookBefore?
         do {
@@ -174,6 +174,9 @@ extension AccessibilityDriver {
         if case (.text(let before), .text(let now)) = (first.seen, last.seen), before.before != now.before { throw Problem.stale }
         guard first.needsMain || step.beginActing() else { throw Problem.cancelled }
         var failure: AXCallFailure?
+        // The looks can take seconds, and an engine that is stuck drops no step. Nothing may come between this
+        // and the call.
+        guard !stop.isStopped else { throw Problem.cancelled }
         do {
             switch last.act {
             case .press: try calls.press(last.element)

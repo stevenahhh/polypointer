@@ -80,6 +80,7 @@ extension AccessibilityDriver: InputBackend {
     ) async throws -> Acted? {
         let window = permit.window
         let seat = permit.seat
+        let stop = permit.stopCheck
         return try await whileChanging(until: permit.deadline) { deadline in
             try await lanes.withTurn(for: window.pid, until: deadline) { turn in
                 let changes = Changes()
@@ -96,7 +97,7 @@ extension AccessibilityDriver: InputBackend {
                     return try await turn.call(until: deadline) { [self] in
                         defer { steps.finish(step, for: seat) }
                         return try carryOut(
-                            operation, on: target, in: window, expect: expect, after: first, as: step, changes: changes)
+                            operation, on: target, in: window, expect: expect, after: first, as: step, unless: stop, changes: changes)
                     }
                 } catch LaneError.abandoned(let reason) {
                     // The call finishes the step when it returns.

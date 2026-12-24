@@ -154,13 +154,17 @@ final class FakeFocus: HumanFocusSource {
 /// Stands in for the engine: counts authorized events and refuses from a chosen one on.
 final class FakeValidity: PermitValidity {
     private struct State {
+        var epoch: UInt64 = 1
         var events = 0
         var refusal: (from: Int, error: ActionError)?
         var onAuthorize: [Int: @Sendable () -> Void] = [:]
     }
 
     private let state = Mutex(State())
-    let currentEpoch: UInt64 = 1
+    var currentEpoch: UInt64 { state.withLock { $0.epoch } }
+
+    /// A stop, quit, sleep or lock, while the engine is stuck and releases nothing.
+    func stop() { state.withLock { $0.epoch += 1 } }
 
     var events: Int { state.withLock { $0.events } }
 

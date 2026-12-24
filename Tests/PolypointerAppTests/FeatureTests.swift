@@ -45,9 +45,9 @@ import Testing
         #expect(list.count { $0.subtitle == "Off: not part of this version." } == Gate.allCases.count - 2)
     }
 
-    @Test(arguments: [true, false]) func inputMonitoringIsAskedForOnlyByTheSecondMouse(_ isOn: Bool) throws {
+    @Test(arguments: [true, false]) func onlyTheSecondMouseNeedsInputMonitoringAndTheStartAsksForNothing(_ isOn: Bool) throws {
         let app = try TestApp(drivers: Drivers(gated: isOn ? [.mouseSeize] : []), capabilities: Self.report("go"))
-        #expect(app.access.requests == (isOn ? [.inputMonitoring] : []))
+        #expect(app.access.requests.isEmpty)
         app.overlay.renewStopShortcut()
         #expect(app.overlay.menuItems.contains { $0.title == "Input Monitoring is not allowed" } == isOn)
     }

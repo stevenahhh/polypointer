@@ -5,15 +5,15 @@ import Testing
 struct PermissionTests {
     let access = FakePermissionAccess()
 
-    @Test func inputMonitoringIsRequestedOnlyWithTheSecondMouse() {
+    @Test func onlyTheSecondMouseNeedsInputMonitoringAndOnlyThePageAsksForIt() {
         let center = PermissionCenter(access: access)
         #expect(center.rows.map(\.permission) == [.accessibility, .screenRecording])
         center.request(.inputMonitoring)
-        #expect(access.requests.isEmpty)
         center.setSecondMouseEnabled(true)
-        center.setSecondMouseEnabled(true)
-        #expect(access.requests == [.inputMonitoring])
+        #expect(access.requests.isEmpty && access.settings.isEmpty)
         #expect(center.rows.map(\.permission).contains(.inputMonitoring))
+        center.request(.inputMonitoring)
+        #expect(access.requests == [.inputMonitoring])
         center.setSecondMouseEnabled(false)
         #expect(!center.rows.map(\.permission).contains(.inputMonitoring))
     }

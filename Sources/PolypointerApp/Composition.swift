@@ -111,7 +111,6 @@ final class Composition {
         }
         (self.edges, self.host, self.control, self.overlay) = (edges, host, control, overlay)
         (self.menu, self.keeper, self.session) = (menu, keeper, session)
-        // This is what makes the system ask for Input Monitoring.
         if features.isOn(.mouseSeize) { overlay.permissions.setSecondMouseEnabled(true) }
     }
 

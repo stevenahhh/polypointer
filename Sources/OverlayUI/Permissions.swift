@@ -20,8 +20,8 @@ protocol PermissionAccess: AnyObject {
     func openSettings(_ permission: Permission)
 }
 
-/// The permissions of the start page. Input Monitoring exists here only while the second
-/// mouse is enabled.
+/// The permissions of the start page, which alone asks for them. Input Monitoring exists here only while the
+/// second mouse is enabled.
 @MainActor
 public final class PermissionCenter {
     struct Row: Equatable {
@@ -36,11 +36,9 @@ public final class PermissionCenter {
 
     init(access: any PermissionAccess) { self.access = access }
 
-    /// Enabling the second mouse is the only thing that asks for Input Monitoring.
     public func setSecondMouseEnabled(_ enabled: Bool) {
         guard enabled != isSecondMouseEnabled else { return }
         isSecondMouseEnabled = enabled
-        if enabled { request(.inputMonitoring) }
         onChange?()
     }
 

@@ -52,6 +52,9 @@ your reason, and nothing in it is judged. Because it may hold a failure, it bloc
 logs of another build, all newer than itself, count. A log without a closing line, with a cut-off last
 line or under another name cannot be set aside: close or restore it.
 
+When a verdict changed, also run `scripts/gen-capabilities` and commit its result, the file the app reads.
+`scripts/gen-capabilities --check` says whether it is up to date.
+
 `scripts/check-gates --self-test` runs the cases in `scripts/check-gates-cases.py`.
 
 ## Writing a gate in ProbeDriver

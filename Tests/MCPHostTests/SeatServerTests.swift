@@ -111,6 +111,30 @@ import Testing
         try await host.stop()
     }
 
+    @Test(arguments: [
+        (.windowNotVisible, "window_not_visible"), (.notReadable, "not_readable"), (.notCapturable, "not_capturable"),
+        (.noElements, "no_elements"),
+    ] as [(PerceptionError, String)])
+    func aWindowThatCannotBeReadSaysWhyAndHasNoImage(_ failure: PerceptionError, _ code: String) async throws {
+        let image = ObservedImage(data: Data([1]), mimeType: "image/png", scale: 2)
+        let host = try await Host(observer: FakeObserver(image: image, failure: failure))
+        let client = try await host.seated(FakeCatalog.first)
+        let answer = try await client.call("observe", ["include_image": true])
+        #expect(answer["error"] == .string(code))
+        #expect(answer["image_pixels_per_point"] == nil)
+        try await host.stop()
+    }
+
+    /// An empty list would say that the window has no elements.
+    @Test func elementsThatNobodyCanReadAreMissingAndNotEmpty() async throws {
+        let host = try await Host(observer: FakeObserver(readsElements: false))
+        let client = try await host.seated(FakeCatalog.first)
+        let answer = try await client.call("observe")
+        #expect(answer["elements"] == nil)
+        #expect(answer["elements_missing"] == "no_elements")
+        try await host.stop()
+    }
+
     @Test func whatWasReadIsDroppedWhenTheAppWasDeniedDuringTheRead() async throws {
         let observer = FakeObserver()
         let host = try await Host(observer: observer)

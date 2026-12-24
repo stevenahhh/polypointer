@@ -29,7 +29,8 @@ enum SeatTool: String, CaseIterable {
         lists actions whose own result may not have reached you, for example because you cancelled the \
         call: each ended as it says, and the same number is the same action.
         Some reasons in receipts: person_focus_unknown means that the person may be in your window and it \
-        is not known. stale_element means that the target changed or could not be identified, so observe \
+        is not known. no_backend means that Polypointer has no way to do this in this window, and trying \
+        again does not help. stale_element means that the target changed or could not be identified, so observe \
         again. After the person stops all agents, actions stay stopped until the \
         person resumes; reconnecting does not change that.
         Cancelling a call acts at once, also while many calls are open, and a call that has not started \

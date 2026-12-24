@@ -211,7 +211,12 @@ actor SeatSession {
             }
         }
         let seen = try Self.value(raced)
-        var fields: [String: Value] = ["elements": .array(seen.elements.map(\.fields))]
+        var fields: [String: Value] = [:]
+        if let elements = seen.elements {
+            fields["elements"] = .array(elements.map(\.fields))
+        } else {
+            fields["elements_missing"] = .string(ToolProblem.noElements.code)
+        }
         if let image = seen.image { fields["image_pixels_per_point"] = .double(image.scale) }
         return Outcome(fields: fields, image: seen.image)
     }

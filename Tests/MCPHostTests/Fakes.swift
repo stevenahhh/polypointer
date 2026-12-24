@@ -225,7 +225,12 @@ final class FakeObserver: WindowObserving {
     private let image: ObservedImage?
     private let duringRead = Mutex(Hook())
 
-    init(gate: Signal? = nil, image: ObservedImage? = nil) {
+    private let readsElements: Bool
+    private let failure: PerceptionError?
+
+    init(gate: Signal? = nil, image: ObservedImage? = nil, readsElements: Bool = true, failure: PerceptionError? = nil) {
+        self.readsElements = readsElements
+        self.failure = failure
         self.gate = gate
         self.image = image
     }
@@ -237,7 +242,8 @@ final class FakeObserver: WindowObserving {
         await gate?.hold()
         await duringRead.withLock { $0 }.action?()
         let element = ObservedElement(ref: ElementRef(token: "e1"), role: "button", label: "Save", value: nil, frame: nil)
-        return WindowObservation(elements: [element], image: includeImage ? image : nil)
+        if let failure { throw failure }
+        return WindowObservation(elements: readsElements ? [element] : nil, image: includeImage ? image : nil)
     }
 
     func waitFor(_ condition: Condition, in window: WindowRef) async throws(PerceptionError) -> Observation {

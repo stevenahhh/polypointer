@@ -105,9 +105,16 @@ log.finish()                                      // the run did what it set out
   If the seizure fails, the second mouse moves the system cursor. The sentinel then ends the run, and
   the gate file shows a failed trial (`unfinished:pointerMoved`) and `no-go` without further code.
   - A person moves the second mouse, but the run is not attended: a seized mouse no longer reaches the
-    sentinel, and the sentinel ending the run is what shows a cursor that moved. Start it with
-    `sleep 65; scripts/gui-run ProbeDriver seize-gate`, take the hands off, and touch only the second
-    mouse, once the gate says that the device is seized.
+    sentinel, and the sentinel ending the run is what shows a cursor that moved.
+  - First find the device, with the person at the Mac:
+    `scripts/gui-run --attended ProbeDriver seize-gate --listen`. It seizes nothing, beeps, and names the
+    device that moved in the next 10 seconds. The person confirms that this was the second mouse. A
+    receiver can serve several mice, and all of them are seized together.
+  - Then `sleep 65; POLY_SEIZE_DEVICE=<vendor>:<product> scripts/gui-run ProbeDriver seize-gate`. Take the
+    hands off, and touch only the second mouse, once a beep and the text say that it is seized. A second
+    beep says stop. With `--unplug` at the end, the person unplugs the device instead and plugs it in again.
+  - `releaseOnExit` and `releaseOnUnplug` do not decide the gate. The second-mouse seats (todo 17) need
+    both to be `go` as well.
   - Use only the second mouse during the trial, and stop moving it before the release is tested: after
     a correct release it moves the cursor again, which would be recorded as a failure.
   - The gate's own wait for the movement must end before `maxTrialSeconds`, or "not moved" becomes

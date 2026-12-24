@@ -22,6 +22,7 @@ final class CaptureCases {
         /// In global points, as the window server lists it.
         let frame: CGRect
         let markers: [Marker]
+        let background: Color
 
         var size: CGSize { frame.size }
     }
@@ -642,7 +643,8 @@ final class CaptureCases {
         return Outcome(pass: isExpected, metrics: metrics, detail: numbers(shot.seen))
     }
 
-    /// A marker away from its place counts among the foreign pixels too, so both are accepted together.
+    /// Accepted wrong points must still show nothing but B: a marker away from its place is foreign, and any
+    /// other pixel that B does not draw is alien.
     private func judge(
         _ shot: Shot, _ scene: Scene, _ trial: GateLog.Trial, acceptsWrongPoints: Bool = false,
         isDimmed: Bool = false
@@ -659,7 +661,7 @@ final class CaptureCases {
         let found = distances.compactMap { $0 }
         var metrics: [String: Double] = [
             "image": 1, "markersFound": Double(found.count), "forbiddenPixels": Double(reading?.forbidden ?? -1),
-            "foreignPixels": Double(reading?.foreign ?? -1), "scale": image.scale, "milliseconds": shot.milliseconds,
+            "foreignPixels": Double(reading?.foreign ?? -1), "alienPixels": Double(reading?.alien ?? -1), "scale": image.scale, "milliseconds": shot.milliseconds,
             "longSidePixels": Double(max(image.pixelWidth, image.pixelHeight)),
             "answerAgeMs": shot.seen.answerAge.map { $0 / .milliseconds(1) } ?? -1, "questions": Double(shot.seen.questions),
         ]
@@ -671,9 +673,13 @@ final class CaptureCases {
         metrics["wrongPoints"] = hasWrongPoints ? 1 : 0
         let isAccepted = hasWrongPoints && acceptsWrongPoints
         if isAccepted { missed = [:] }
-        for key in isAccepted ? ["forbiddenPixels"] : ["forbiddenPixels", "foreignPixels"] where metrics[key] != 0 {
+        for key in ["forbiddenPixels", isAccepted ? "alienPixels" : "foreignPixels"] where metrics[key] != 0 {
             missed[key] = metrics[key]
         }
+        // A sheet dims it.
+        let isOfB = isDimmed || reading.map { $0.background.isNear(scene.background, 24) } ?? false
+        metrics["backgroundOfB"] = isOfB ? 1 : 0
+        if !isOfB { missed["backgroundOfB"] = 0 }
         if !missed.isEmpty { trial.fail(missed) }
         if missed.isEmpty, !hasWrongPoints, let path = picture {
             picture = nil
@@ -681,6 +687,8 @@ final class CaptureCases {
         }
         var detail = numbers(shot.seen)
         if let strangers = reading?.strangers, !strangers.isEmpty { detail["forbidden"] = strangers.map(\.json) }
+        if let box = reading?.foreignBox { detail["foreignBox"] = [box.left, box.top, box.right, box.bottom] }
+        if let background = reading?.background { detail["background"] = background.hex }
         if found.count != 5, let centers = reading?.centers { detail["markerCenters"] = centers.map(\.hex) }
         return Outcome(pass: missed.isEmpty, metrics: metrics, detail: detail)
     }
@@ -821,10 +829,13 @@ final class CaptureCases {
                   let color = (entry["color"] as? String).flatMap(Color.init(hex:)) else { return nil }
             return Marker(center: CGPoint(x: x, y: y), side: side, color: color)
         }
-        guard markers.count == 5 else { throw Failure(description: "B has no five markers") }
+        guard markers.count == 5, let background = reply.string("background").flatMap(Color.init(hex:)) else {
+            throw Failure(description: "B has no five markers, or no background")
+        }
         await settle()
         let scene = Scene(
-            window: WindowRef(pid: session.pid, windowID: UInt32(number)), frame: real, markers: markers)
+            window: WindowRef(pid: session.pid, windowID: UInt32(number)), frame: real, markers: markers,
+            background: background)
         try await untilListed(scene)
         placed = scene
         return scene

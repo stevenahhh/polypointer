@@ -30,12 +30,16 @@ struct TabTests {
         try await host.stop()
     }
 
-    @Test func aTabThatIsLeftDuringTheReadIsNotCalledGone() async throws {
-        let tabs = FakeTabs(), observer = FakeObserver(failure: .windowGone)
+    /// What was read may come from the other tab, and a failure may call the window gone.
+    @Test(arguments: [nil, .windowGone] as [PerceptionError?])
+    func nothingReadIsReturnedOnceTheTabWasLeft(_ failure: PerceptionError?) async throws {
+        let tabs = FakeTabs(), observer = FakeObserver(failure: failure)
         observer.duringRead { tabs.select(FakeCatalog.second) }
         let host = try await Host(observer: observer, tabs: tabs)
         let client = try await host.seated(FakeCatalog.first)
-        #expect(try await client.call("observe")["error"] == "tab_not_selected")
+        let answer = try await client.call("observe")
+        #expect(answer["error"] == "tab_not_selected")
+        #expect(answer["elements"] == nil)
         try await host.stop()
     }
 }

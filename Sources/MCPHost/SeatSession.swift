@@ -268,14 +268,15 @@ actor SeatSession {
             },
             { await read(window) }
         )
+        // Asked first, so that nothing slow comes after the last look at the lease and the app.
+        let isTabLeft = await isUnselectedTab(window)
         guard await engine.leasedWindow(for: seat) == window else { throw .noLease }
         if case .cancelled = raced { return .cancelled }
         try await requireKnown(window)
         switch raced {
-        case .value(let result?):
-            // The person may have selected another tab during the read, which then says that the window is gone.
-            if case .failure = result, await isUnselectedTab(window) { throw .tabNotSelected }
-            return .value(result)
+        // The read may have seen the other tab, or took the leased one for a window that is gone.
+        case .value(_?) where isTabLeft: throw .tabNotSelected
+        case .value(let result?): return .value(result)
         case .value(nil): throw .noLease
         case .timedOut: return .timedOut
         case .cancelled: return .cancelled

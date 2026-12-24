@@ -135,6 +135,9 @@ final class OverlayStage {
     /// Leads to the menu, which the overlay does not offer.
     private let ownItem = NSMenuItem(title: "ProbeDriver", action: nil, keyEquivalent: "")
     private(set) var menuIsOpen = false
+    private(set) var menuClosedAt: Double?
+    /// How often the item for the stop was used, by a click or by its key.
+    private(set) var stopItemUses = 0
     private var observers: [any NSObjectProtocol] = []
 
     init(pid: pid_t, promptTimeout: Duration = .seconds(60), onMenuOpened: @escaping @MainActor () -> Void = {}) throws {
@@ -150,10 +153,14 @@ final class OverlayStage {
             observers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated {
                     self?.menuIsOpen = opened
+                    self?.menuClosedAt = opened ? nil : ProcessInfo.processInfo.systemUptime
                     if opened { onMenuOpened() }
                 }
             })
         }
+        observers.append(Self.observeUses { [weak self] item in
+            if let self, let stopItem, item == ObjectIdentifier(stopItem) { stopItemUses += 1 }
+        })
         Run.atExit { [weak self] in self?.end() }
     }
 
@@ -312,6 +319,14 @@ final class OverlayStage {
     var stopTitle: String { stopItem.map(Self.line) ?? "" }
 
     private var stopItem: NSMenuItem? { menu.flatMap { $0.items.count > 1 ? $0.items[1] : nil } }
+
+    /// Calls back right before the action of any menu item.
+    static func observeUses(_ onUse: @escaping @MainActor (ObjectIdentifier) -> Void) -> any NSObjectProtocol {
+        NotificationCenter.default.addObserver(forName: NSMenu.willSendActionNotification, object: nil, queue: nil) { notification in
+            guard let item = (notification.userInfo?["MenuItem"] as? NSMenuItem).map({ ObjectIdentifier($0) }) else { return }
+            MainActor.assumeIsolated { onUse(item) }
+        }
+    }
 
     static func line(of item: NSMenuItem) -> String {
         let flags = item.keyEquivalentModifierMask

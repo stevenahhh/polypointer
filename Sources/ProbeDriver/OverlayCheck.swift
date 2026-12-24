@@ -68,6 +68,24 @@ enum OverlayCheck {
         item.keyEquivalentModifierMask = [.control, .option, .command]
         check("the shortcut is read from the key of the item, whose title stays without it",
             OverlayCases.shortcut(in: OverlayStage.line(of: item)) == 0 && OverlayCases.shortcut(in: item.title) == nil)
+        // The menu is never opened, and the event is handed over, not posted.
+        let menu = NSMenu(), pressed = ClickField()
+        menu.autoenablesItems = false
+        item.target = pressed
+        item.action = #selector(ClickField.pressed)
+        menu.addItem(item)
+        var uses: [ObjectIdentifier] = []
+        let observer = OverlayStage.observeUses { uses.append($0) }
+        let key = NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [.control, .option, .command], timestamp: 0, windowNumber: 0, context: nil,
+            characters: "\u{1B}", charactersIgnoringModifiers: "\u{1B}", isARepeat: false, keyCode: 53)
+        let isTaken = key.map { menu.performKeyEquivalent(with: $0) }
+        NotificationCenter.default.removeObserver(observer)
+        check("10a, 10c: the key of the item is told as a use of the item", isTaken == true && pressed.presses == 1 && uses == [ObjectIdentifier(item)])
+        let panel = NSPanel(contentRect: CGRect(x: 300, y: 200, width: 400, height: 300), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        check("10c: a window that is not on the screen yet is no target",
+            OverlayPoster.ownWindow(at: OverlayPoster.flip(CGPoint(x: panel.frame.midX, y: panel.frame.midY))) == nil)
+        panel.close()
         check("no shortcut in the menu", OverlayCases.shortcut(in: "Stop All Agents") == nil)
 
         checkSecureInput(check)

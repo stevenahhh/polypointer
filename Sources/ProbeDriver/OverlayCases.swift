@@ -664,25 +664,31 @@ final class OverlayCases {
             for _ in 0..<3 {
                 await stage.host.resume()
                 let isOpen = await stage.openMenu()
-                var frame: CGRect?
+                var frame: CGRect?, window: Int?
                 if isOpen {
+                    // The menu is announced and has its items before its window, which ProbeDriver owns, is on the screen.
                     _ = await OverlayStage.wait(1) {
                         frame = self.stage.stopItemFrame()
-                        return frame != nil
+                        window = frame.flatMap { OverlayPoster.ownWindow(at: CGPoint(x: $0.midX, y: $0.midY)) }
+                        return window != nil
                     }
                 }
-                await trial("10c", way.rawValue, holds: ["menuOpen": isOpen, "itemFound": frame != nil], &tally) {
-                    guard let frame else { return Outcome(notMeasured: ["stopped": "no item"]) }
-                    let point = CGPoint(x: frame.midX, y: frame.midY), before = await stage.stopCount()
-                    let place = ["item": [frame.minX, frame.minY, frame.width, frame.height]]
-                    guard poster.half(isDown: true, at: point, on: OverlayPoster.windowOnTop(at: point), .tagged, way) else {
+                await trial("10c", way.rawValue, holds: ["menuOpen": isOpen, "itemFound": frame != nil, "windowIsOurs": window != nil], &tally) {
+                    guard let frame, let window else { return Outcome(notMeasured: ["stopped": "no item"]) }
+                    let point = CGPoint(x: frame.midX, y: frame.midY), before = await stage.stopCount(), uses = stage.stopItemUses
+                    var place: [String: Any] = ["item": [frame.minX, frame.minY, frame.width, frame.height]]
+                    guard poster.half(isDown: true, at: point, on: window, .tagged, way) else {
                         return Outcome(notMeasured: ["stopped": "the window at the item is not of ProbeDriver"], detail: place)
                     }
                     await OverlayStage.delivered()
-                    _ = poster.half(isDown: false, at: point, on: 0, .tagged, way)
+                    let released = ProcessInfo.processInfo.systemUptime
+                    _ = poster.half(isDown: false, at: point, on: window, .tagged, way)
                     let stopped = await OverlayStage.wait(1) { await self.stage.stopCount() > before }
+                    let latency = (ProcessInfo.processInfo.systemUptime - released) * 1000
+                    place["by"] = Self.stopWay(usedItem: stage.stopItemUses != uses)
                     let closed = await OverlayStage.wait(1) { !self.stage.menuIsOpen }
                     var outcome = Self.menuClick(stopped: stopped, menuClosed: closed)
+                    if stopped { outcome.metrics["stopMs"] = latency }
                     outcome.detail = place
                     return outcome
                 }
@@ -692,6 +698,10 @@ final class OverlayCases {
         }
         await stage.host.resume()
     }
+
+    /// The product does not tell its ways to stop apart. AppKit announces it when an item of a menu is used, by a click
+    /// or by its key; the shortcut that the system reports uses none.
+    static func stopWay(usedItem: Bool) -> String { usedItem ? "the item of the menu" : "not the item of the menu" }
 
     /// A menu that closed has taken the click, so without a stop it failed. One that stays open may not have got it.
     static func menuClick(stopped: Bool, menuClosed: Bool) -> Outcome {

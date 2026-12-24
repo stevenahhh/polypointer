@@ -6,6 +6,14 @@ struct Around: Hashable, Sendable {
     let inDialogOrBar: ElementSignals.InDialogOrBar
     let surroundings: Surroundings
 
+    /// Whether an approval for `before` still holds. The texts count only where they tell items apart: outside of
+    /// one, a form may show a hint when its field gets the focus. In an item every change counts, so one with a
+    /// price that keeps changing cannot be pressed.
+    func stillFits(_ before: Around) -> Bool {
+        if before.inItem == .no, inItem == .no { return inDialogOrBar == before.inDialogOrBar }
+        return self == before
+    }
+
     /// Anything that could not be read is unknown, never empty. The reader leaves out what changes by its
     /// element or role, and here goes what changes by its wording. An item that nothing else names is unknown.
     init(_ answer: JSONValue?) {

@@ -79,7 +79,7 @@ public struct ElementSignals: Hashable, Sendable {
     /// The text a person sees in the element.
     public let visibleText: String?
     /// The texts of its item, or else of the dialog or form around it. The next action on the target is not
-    /// completed when they changed.
+    /// completed when it belongs to an item and they changed.
     public let surroundings: Surroundings
     public let inItem: InItem
     public let inDialogOrBar: InDialogOrBar

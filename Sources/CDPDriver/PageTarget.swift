@@ -110,7 +110,8 @@ extension PageAction {
 
     /// An approval was given for a target among these texts and for nothing else.
     private func compare(_ around: Around?, of token: String) throws(ActionError) {
-        guard let known = judged.values.first(where: { $0.identity == token }), known.around != around else { return }
+        guard let known = judged.values.first(where: { $0.identity == token }), around?.stillFits(known.around) != true
+        else { return }
         // Nothing in the core says this before the first event; a missing element looks the same there.
         throw gesture.hasPosted ? .dispatchedUnverified(BrowserDriver.surroundingsChanged) : .notDispatched(.staleElement)
     }

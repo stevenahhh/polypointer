@@ -43,6 +43,14 @@ struct SurroundingsTests {
         return harness
     }
 
+    @Test func outsideOfAnItemAHintMayAppear() {
+        let before = Around(["inItem": "no", "texts": ["Name"], "inDialogOrBar": "no"])
+        #expect(Around(["inItem": "no", "texts": ["Name", "At least 2 letters"], "inDialogOrBar": "no"]).stillFits(before))
+        #expect(!Around(["inItem": "yes", "texts": ["Name"], "inDialogOrBar": "no"]).stillFits(before))
+        #expect(!Around(["inItem": "no", "texts": ["Name"], "inDialogOrBar": "yes"]).stillFits(before))
+        #expect(!Around(nil).stillFits(before) && Around(nil).stillFits(Around(nil)))
+    }
+
     @Test(arguments: [
         (["inItem": "yes", "texts": ["Order 13", "3 min ago"], "inDialogOrBar": "yes"], true), (["inItem": "yes", "texts": ["Order 12"], "inDialogOrBar": "no"], true), (["inItem": "yes", "texts": .null], true), ([:], true),
         (["inItem": "yes", "texts": ["Order 12", "4 min ago"], "inDialogOrBar": "yes"], false),

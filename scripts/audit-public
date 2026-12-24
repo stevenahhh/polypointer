@@ -1,0 +1,388 @@
+#!/usr/bin/python3 -I
+"""Scans the history that is about to be published for data that must not leave this Mac.
+
+    scripts/audit-public [--repo DIR] [REF ...]   scan the history reachable from REF
+                                                  (default: every local branch and tag)
+    scripts/audit-public --self-test              prove on a throwaway repository that the
+                                                  scan finds what it must
+
+It reads every blob, commit message and commit header once, through one `git cat-file --batch`,
+and looks for secrets, email addresses other than GitHub noreply, home-directory paths, and the
+signing identities, team identifiers, account names and device serial numbers of this Mac. The
+local values are read at run time and are never written down here.
+
+A hit is printed as: kind, commit, path, line. The matched value is never printed.
+Exit 0: clean. Exit 1: hits. Exit 2: the scan could not run or could not finish; that is never clean.
+"""
+import getpass
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+
+EXIT_CLEAN, EXIT_HITS, EXIT_UNCHECKED = 0, 1, 2
+
+# Visible allow lists. Everything not named here is a hit.
+NOREPLY_DOMAINS = ("users.noreply.github.com",)
+NOREPLY_ADDRESSES = ("noreply@github.com",)
+# Invented example paths that tests and documents may contain. Anything else under /Users or
+# /home names a person's home directory.
+ALLOWED_HOME_PATHS = ("/Users/Shared",)
+
+HOME_PATH = re.compile(rb"/(?:Users|home)/[A-Za-z0-9._-]+")
+EMAIL = re.compile(rb"[A-Za-z0-9._%+-]+@([A-Za-z][A-Za-z0-9-]*(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,})")
+
+
+def has_letter_and_digit(value):
+    return re.search(rb"[A-Za-z]", value) is not None and re.search(rb"[0-9]", value) is not None
+
+
+# (kind, pattern, group holding the secret value or 0, extra test on that value)
+SECRET_PATTERNS = [
+    ("secret:github-token", re.compile(rb"\b(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{50,})"), 0, None),
+    ("secret:aws-access-key", re.compile(rb"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b"), 0, None),
+    ("secret:private-key", re.compile(rb"-----BEGIN (?:[A-Z]+ )*PRIVATE KEY-----"), 0, None),
+    ("secret:slack-token", re.compile(rb"\bxox[abprs]-[A-Za-z0-9-]{10,}"), 0, None),
+    ("secret:google-api-key", re.compile(rb"\bAIza[0-9A-Za-z_-]{35}\b"), 0, None),
+    ("secret:api-secret-key", re.compile(rb"\bsk-(?:ant-|proj-)?[A-Za-z0-9_-]{32,}"), 0, None),
+    ("secret:jwt", re.compile(rb"\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}"), 0, None),
+    ("secret:url-credentials", re.compile(rb"[A-Za-z][A-Za-z0-9+.-]*://[^/\s:@\"']+:[^/\s:@\"']+@"), 0, None),
+    (
+        "secret:assigned-credential",
+        re.compile(
+            rb"(?i)\b(?:api[_-]?key|secret|token|passw(?:or)?d|credential)[A-Za-z0-9_]*[\"']?\s*[:=]\s*[\"']([A-Za-z0-9+/=_-]{20,})[\"']"
+        ),
+        1,
+        has_letter_and_digit,
+    ),
+]
+
+
+class Unchecked(Exception):
+    """The scan could not run or could not finish."""
+
+
+def run(args, cwd=None):
+    try:
+        done = subprocess.run(args, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    except OSError as error:
+        raise Unchecked("cannot run %s: %s" % (args[0], error.strerror))
+    if done.returncode != 0:
+        raise Unchecked("%s failed with exit %d" % (" ".join(args[:3]), done.returncode))
+    return done.stdout
+
+
+def git(repo, *args):
+    return run(["git", "-C", repo] + list(args))
+
+
+def local_needles():
+    """(kind, regex) for every identifying value of this Mac, read now and never stored."""
+    values = []  # (kind, bytes, ignore case)
+
+    def add(kind, value, ignore_case=False):
+        value = value.strip()
+        if len(value) >= 4:
+            values.append((kind, value.encode(), ignore_case))
+
+    identities = run(["security", "find-identity", "-p", "codesigning"]).decode("utf-8", "replace")
+    for line in identities.splitlines():
+        found = re.match(r'\s*\d+\)\s+([0-9A-Fa-f]{40})\s+"(.*)"', line)
+        if not found:
+            continue
+        add("signing-identity", found.group(1), True)
+        full = found.group(2)
+        add("signing-identity", full)
+        person = re.match(r"[^:]+:\s*(.*?)\s*(?:\(([A-Z0-9]{10})\))?$", full)
+        if person:
+            add("signing-identity", person.group(1))
+            if person.group(2):
+                add("team-identifier", person.group(2))
+
+    registry = run(["ioreg", "-c", "IOPlatformExpertDevice", "-d", "2"]).decode("utf-8", "replace")
+    for key in ("IOPlatformSerialNumber", "IOPlatformUUID"):
+        found = re.search(r'"%s"\s*=\s*"([^"]+)"' % key, registry)
+        if not found:
+            raise Unchecked("cannot read %s from ioreg" % key)
+        add("device-serial", found.group(1), True)
+
+    add("local-name", getpass.getuser())
+    add("local-name", run(["id", "-F"]).decode("utf-8", "replace"))
+
+    needles = []
+    for kind, value, ignore_case in values:
+        flags = re.IGNORECASE if ignore_case else 0
+        needles.append((kind, re.compile(rb"(?<![A-Za-z0-9])" + re.escape(value) + rb"(?![A-Za-z0-9])", flags)))
+    return needles
+
+
+def findings(data, needles):
+    """Yield (kind, offset) for every hit in data."""
+    for match in HOME_PATH.finditer(data):
+        if match.group(0).decode() not in ALLOWED_HOME_PATHS:
+            yield "home-path", match.start()
+    for match in EMAIL.finditer(data):
+        domain = match.group(1).decode().lower()
+        address = match.group(0).decode().lower()
+        if domain not in NOREPLY_DOMAINS and address not in NOREPLY_ADDRESSES:
+            yield "email", match.start()
+    for kind, pattern, group, test in SECRET_PATTERNS:
+        for match in pattern.finditer(data):
+            if test is None or test(match.group(group)):
+                yield kind, match.start()
+    for kind, pattern in needles:
+        for match in pattern.finditer(data):
+            yield kind, match.start()
+
+
+def read_objects(repo, shas):
+    """Yield (sha, type, content) for every sha, through one git cat-file --batch."""
+    with tempfile.TemporaryFile() as errors:
+        try:
+            proc = subprocess.Popen(
+                ["git", "-C", repo, "cat-file", "--batch"],
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=errors,
+            )
+        except OSError as error:
+            raise Unchecked("cannot run git: %s" % error.strerror)
+
+        def feed():
+            try:
+                proc.stdin.write("".join(sha + "\n" for sha in shas).encode())
+                proc.stdin.close()
+            except OSError:
+                pass  # git died; the exit status and the object count report it
+
+        feeder = threading.Thread(target=feed)
+        feeder.start()
+        seen = 0
+        while True:
+            header = proc.stdout.readline()
+            if not header:
+                break
+            fields = header.split()
+            if len(fields) != 3:
+                raise Unchecked("git cat-file cannot read an object of the history")
+            size = int(fields[2])
+            content = proc.stdout.read(size)
+            proc.stdout.read(1)
+            if len(content) != size:
+                raise Unchecked("git cat-file output ended inside an object")
+            seen += 1
+            yield fields[0].decode(), fields[1].decode(), content
+        feeder.join()
+        if proc.wait() != 0 or seen != len(shas):
+            raise Unchecked("git cat-file did not deliver every object (%d of %d)" % (seen, len(shas)))
+
+
+def blob_origins(repo, ref_args):
+    """blob sha -> [(commit, path)] where the blob first appears in a path, oldest commit first."""
+    commits = git(repo, "rev-list", "--topo-order", "--reverse", *ref_args).split()
+    with tempfile.TemporaryFile() as errors:
+        diff = subprocess.run(
+            ["git", "-C", repo, "diff-tree", "--stdin", "-r", "-m", "--root", "--no-renames", "-z",
+             "--no-abbrev", "--diff-filter=ACMRT"],
+            input=b"\n".join(commits) + b"\n", stdout=subprocess.PIPE, stderr=errors,
+        )
+    if diff.returncode != 0:
+        raise Unchecked("git diff-tree failed")
+    origins, commit, tokens = {}, None, diff.stdout.split(b"\0")
+    index = 0
+    while index < len(tokens):
+        token = tokens[index]
+        if token.startswith(b":"):
+            fields = token.split()
+            path = tokens[index + 1].decode("utf-8", "replace")
+            places = origins.setdefault(fields[3].decode(), [])
+            if (commit, path) not in places:
+                places.append((commit, path))
+            index += 2
+        else:
+            if token:
+                commit = token.decode()
+            index += 1
+    return origins
+
+
+def line_of(data, offset):
+    return data.count(b"\n", 0, offset) + 1
+
+
+def audit(repo, ref_args, needles):
+    """Return (hits, commits scanned, blobs scanned); each hit is (kind, commit, path, line)."""
+    listing = git(repo, "rev-list", "--objects", *ref_args).splitlines()
+    shas = [line.split(b" ", 1)[0].decode() for line in listing]
+    names = {}
+    for line in listing:
+        parts = line.split(b" ", 1)
+        if len(parts) == 2:
+            names.setdefault(parts[0].decode(), parts[1].decode("utf-8", "replace"))
+    if not shas:
+        raise Unchecked("no commits to scan")
+    origins = blob_origins(repo, ref_args)
+
+    hits, commits, blobs = set(), 0, 0
+    for sha, kind, content in read_objects(repo, shas):
+        if kind == "tree":
+            continue
+        if kind == "blob":
+            blobs += 1
+            places = origins.get(sha) or [("unknown", names.get(sha, "(unknown path)"))]
+            for found, offset in findings(content, needles):
+                for commit, path in places:
+                    hits.add((found, commit, path, line_of(content, offset)))
+            for commit, path in places:  # a file name can carry a value too
+                for found, _ in findings(path.encode(), needles):
+                    hits.add((found, commit, "(file name)", 0))
+            continue
+        commits += kind == "commit"
+        head, _, message = content.partition(b"\n\n")
+        for found, offset in findings(head, needles):
+            hits.add((found, sha, "(%s header)" % kind, line_of(head, offset)))
+        for found, offset in findings(message, needles):
+            hits.add((found, sha, "(%s message)" % kind, line_of(message, offset)))
+    return sorted(hits, key=lambda hit: (hit[1], hit[2], hit[3], hit[0])), commits, blobs
+
+
+def report(hits, commits, blobs, out):
+    for kind, commit, path, line in hits:
+        out.write("hit %-24s commit %s  %s:%d\n" % (kind, commit[:12], path, line))
+    if hits:
+        out.write("audit-public: %d hit(s); values are not printed. Rewrite the history before publishing.\n" % len(hits))
+    else:
+        out.write("audit-public: clean (%d commits, %d blobs scanned)\n" % (commits, blobs))
+    return EXIT_HITS if hits else EXIT_CLEAN
+
+
+def scan(repo, ref_args, out):
+    try:
+        needles = local_needles()
+        hits, commits, blobs = audit(repo, ref_args, needles)
+        return report(hits, commits, blobs, out)
+    except Unchecked as problem:
+        out.write("audit-public: could not check: %s\n" % problem)
+        return EXIT_UNCHECKED
+
+
+def self_test():
+    """Builds throwaway repositories, with fake values assembled at run time, and checks the scan."""
+    token = "ghp_" + "Zq3" * 12
+    person = "selftest" + "person"
+    secret_file = "token = %s\npath = /Users/%s/project\n" % (token, person)
+    noreply = "1+selftest@users.noreply.github.com"
+    work = tempfile.mkdtemp(prefix="audit-public-selftest.")
+    failures = []
+    script = os.path.abspath(__file__)
+
+    def check(name, condition):
+        if not condition:
+            failures.append(name)
+
+    def repo_with(name):
+        path = os.path.join(work, name)
+        os.mkdir(path)
+        for command in (["init", "-q"], ["config", "user.name", "Self Test"], ["config", "user.email", noreply],
+                        ["config", "commit.gpgsign", "false"]):
+            run(["git", "-C", path] + command)
+        return path
+
+    def commit(path, message, files=None, removed=(), email=noreply):
+        for name, text in (files or {}).items():
+            with open(os.path.join(path, name), "w") as handle:
+                handle.write(text)
+        for name in removed:
+            os.remove(os.path.join(path, name))
+        run(["git", "-C", path, "add", "-A"])
+        environment = dict(os.environ, GIT_AUTHOR_EMAIL=email, GIT_COMMITTER_EMAIL=email)
+        subprocess.run(["git", "-C", path, "commit", "-q", "--allow-empty", "-m", message],
+                       env=environment, check=True)
+        return run(["git", "-C", path, "rev-parse", "HEAD"]).decode().strip()
+
+    def audit_run(*args):
+        done = subprocess.run([script] + list(args), stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        return done.returncode, done.stdout.decode()
+
+    try:
+        leaky = repo_with("leaky")
+        first = commit(leaky, "add notes", {"notes.txt": secret_file, "ok.txt": "nothing here\n"})
+        commit(leaky, "remove notes", removed=["notes.txt"])
+        code, output = audit_run("--repo", leaky)
+        check("a secret deleted by a later commit is found", code == EXIT_HITS)
+        check("the first commit is named", first[:12] in output)
+        check("the secret kind is named", "secret:github-token" in output)
+        check("the home path kind is named", "home-path" in output)
+        check("the file and line are named", "notes.txt:1" in output and "notes.txt:2" in output)
+        check("the token is not printed", token not in output and token[4:] not in output)
+        check("the person name is not printed", person not in output)
+
+        late = repo_with("late-author")
+        commit(late, "clean start", {"a.txt": "fine\n"})
+        stranger = commit(late, "wrong author", {"b.txt": "fine\n"}, email="someone" + "@example.org")
+        code, output = audit_run("--repo", late)
+        check("an author email other than noreply is found", code == EXIT_HITS and stranger[:12] in output
+              and "(commit header)" in output)
+        check("the address is not printed", "someone" not in output)
+
+        message = repo_with("message")
+        text = "reach me at " + "name" + "@" + "example.org"
+        named = commit(message, text, {"a.txt": "fine\n"})
+        code, output = audit_run("--repo", message)
+        check("an email in a commit message is found", code == EXIT_HITS and named[:12] in output
+              and "(commit message)" in output)
+
+        clean = repo_with("clean")
+        commit(clean, "first", {"a.txt": "example path /Users/Shared/tests\ncontact " + noreply + "\n"})
+        code, output = audit_run("--repo", clean)
+        check("noreply addresses and the allowed example path are clean", code == EXIT_CLEAN and "clean" in output)
+
+        local = [("device-serial", re.compile(rb"(?<![A-Za-z0-9])C02FAKE12345(?![A-Za-z0-9])")),
+                 ("team-identifier", re.compile(rb"(?<![A-Za-z0-9])FAKETEAM12(?![A-Za-z0-9])"))]
+        found = {kind for kind, _ in findings(b"serial C02FAKE12345 team FAKETEAM12 and FAKETEAM123", local)}
+        check("local values are matched as whole words", found == {"device-serial", "team-identifier"})
+        check("a longer word does not match", not list(findings(b"xFAKETEAM12 FAKETEAM123", local)))
+        check("this Mac's identity can be read", len(local_needles()) > 0)
+
+        code, output = audit_run("--repo", work)
+        check("a directory that is not a repository is unchecked, not clean", code == EXIT_UNCHECKED)
+        code, output = audit_run("--repo", clean, "refs/heads/missing-branch")
+        check("a missing ref is unchecked, not clean", code == EXIT_UNCHECKED)
+        empty = repo_with("empty")
+        code, output = audit_run("--repo", empty)
+        check("a repository without commits is unchecked, not clean", code == EXIT_UNCHECKED)
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+    for name in failures:
+        sys.stdout.write("self-test FAILED: %s\n" % name)
+    if not failures:
+        sys.stdout.write("audit-public self-test: passed\n")
+    return EXIT_UNCHECKED if failures else EXIT_CLEAN
+
+
+def main(argv):
+    repo = "."
+    refs = []
+    arguments = list(argv)
+    if arguments == ["--self-test"]:
+        return self_test()
+    while arguments:
+        argument = arguments.pop(0)
+        if argument == "--repo" and arguments:
+            repo = arguments.pop(0)
+        elif argument.startswith("-"):
+            sys.stderr.write("usage: audit-public [--repo DIR] [REF ...] | --self-test\n")
+            return EXIT_UNCHECKED
+        else:
+            refs.append(argument)
+    return scan(repo, refs or ["--branches", "--tags"], sys.stdout)
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except Exception as unexpected:  # a crash is never a clean scan
+        sys.stderr.write("audit-public: could not check: %s: %s\n" % (type(unexpected).__name__, unexpected))
+        sys.exit(EXIT_UNCHECKED)

@@ -84,7 +84,6 @@ extension SeatEngine {
 
             let kind = choice.kind
             let backend = choice.backend
-            action.backend = kind
             action.validity.arm(since: mark, fits: Self.guardFit(
                 intent: intent, context: context, backend: backend, plan: choice.plan, policy: guardPolicy
             ))
@@ -118,7 +117,6 @@ extension SeatEngine {
                 case .unverified(let seen): return finish(.uncertain(seen), kind, report: delivery.guardReport)
                 }
             case .value(.failure(.notDispatched(let reason))) where validity.eventsPosted == 0:
-                action.backend = nil
                 skipped.insert(kind)
                 refusal = refusal ?? Self.refusal(for: reason)
                 continue

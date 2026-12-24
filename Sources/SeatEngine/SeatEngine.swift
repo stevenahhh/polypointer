@@ -24,7 +24,6 @@ public actor SeatEngine: CursorStream {
     private var releasing: [ReleaseKey: [ReleaseWait]] = [:]
     private var latched = false
     private var nextSerial: UInt64 = 0
-    private var nextActionID: UInt64 = 0
 
     init(
         backends: [any InputBackend], humanFocus: any HumanFocusSource, denyList: LeaseDenyList,
@@ -167,8 +166,7 @@ public actor SeatEngine: CursorStream {
             if seat.action != nil {
                 result = receipt(id, intent, .refused(.busy))
             } else {
-                nextActionID += 1
-                let action = LiveAction(id: nextActionID, intent: intent.kind, validity: ActionValidity(
+                let action = LiveAction(intent: intent.kind, validity: ActionValidity(
                     stop: stopEpoch, epoch: stopEpoch.current, clock: clock, focus: humanFocus, window: window
                 ))
                 seats[id]?.action = action

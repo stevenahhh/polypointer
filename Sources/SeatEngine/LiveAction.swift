@@ -2,17 +2,14 @@ import SeatCore
 
 /// Actor-confined state of the one action a seat may run.
 final class LiveAction {
-    let id: UInt64
     let intent: IntentKind
     let validity: ActionValidity
-    var backend: BackendKind?
     var interrupted: StopCause?
     var onInterrupt: (@Sendable (StopCause) -> Void)?
     /// Settled when the action has released its input and left the seat; it has one waiter at most.
     let ended = Arbiter<Void>()
 
-    init(id: UInt64, intent: IntentKind, validity: ActionValidity) {
-        self.id = id
+    init(intent: IntentKind, validity: ActionValidity) {
         self.intent = intent
         self.validity = validity
     }

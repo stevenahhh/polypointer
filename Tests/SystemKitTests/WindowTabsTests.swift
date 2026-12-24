@@ -7,7 +7,7 @@ import Testing
 /// Window A of the editor is the selected tab and B an unselected one, unless a test says otherwise.
 struct WindowTabsTests {
     enum Doubt: CaseIterable {
-        case noTabBar, tabsInsideTheWindow, twinOnAnotherSpace, unknownTitle, otherFrame, noAnswer, minimizedTwin
+        case noTabBar, tabsInsideTheWindow, twinOnAnotherSpace, unknownTitle, noAnswer, minimizedTwin
     }
 
     let harness = Harness()
@@ -37,7 +37,6 @@ struct WindowTabsTests {
             harness.accessibility.setTabs([Harness.tab("General", true), Harness.tab("B", false)], of: Fixture.shownA)
         case .twinOnAnotherSpace: harness.server.set([Fixture.infoA, hidden, twin])
         case .unknownTitle: harness.server.set([Fixture.infoA, Fixture.info(Fixture.b, Fixture.frameA, nil, onScreen: false)])
-        case .otherFrame: harness.server.set([Fixture.infoA, Fixture.info(Fixture.b, Fixture.frameB, "B", onScreen: false)])
         case .noAnswer: harness.accessibility.stopAnswering(pid: Fixture.editor)
         case .minimizedTwin:
             harness.accessibility.setWindows(

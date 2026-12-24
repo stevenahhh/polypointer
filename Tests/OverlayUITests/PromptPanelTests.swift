@@ -47,6 +47,32 @@ struct PromptPanelTests {
         }
     }
 
+    /// What is under the pointer is new then, also when the press began before.
+    @Test func aClickRightAfterThePromptMovedDoesNotCount() async throws {
+        let panel = panel(), hardware = FakeHardware()
+        let center = PromptCenter(
+            clock: FakeClock(), timeout: .seconds(60), engineTimeout: .seconds(60), policy: hardware.policy, surface: panel
+        )
+        panel.center = center
+        #expect(panel.panel.delegate === panel)
+        let answer = Task { await center.answer(.action(Fixture.request)) }
+        try await within { while await center.openRequests == 0 { await Task.yield() } }
+        func down() { center.mouseDown(.approve, prompt: 1, input: hardware.click()) }
+        func up() { center.mouseUp(.approve, prompt: 1, input: hardware.click()) }
+        hardware.pass(1)
+        down()
+        panel.windowDidMove(Notification(name: NSWindow.didMoveNotification))
+        up()
+        #expect(center.openRequests == 1)
+        down()
+        up()
+        #expect(center.openRequests == 1)
+        hardware.pass(1)
+        down()
+        up()
+        #expect(try await within { await answer.value } == .approved)
+    }
+
     @Test func theDetailsMoveNoButton() throws {
         let panel = panel()
         panel.show(app, id: 1)

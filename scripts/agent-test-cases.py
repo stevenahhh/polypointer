@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import urllib.request
 
 loader = importlib.machinery.SourceFileLoader("agent_test", sys.argv[1])
 spec = importlib.util.spec_from_file_location("agent_test", sys.argv[1], loader=loader)
@@ -41,7 +42,7 @@ def invented_omo(case):
     if case == "neverStarts":
         sys.exit("the settings cannot be read")
     tell("loaded_surfaces_changed")
-    servers = [{"name": t.SERVER, "status": "connected", "toolCount": 9}]
+    servers = [{"name": t.SERVER, "status": "connected", "toolCount": len(t.REHEARSAL_TOOLS) if case.startswith("trial") else 9}]
     if case == "otherServer":
         servers.append({"name": "mail", "status": "connected", "toolCount": 3})
     if case == "notConnected":
@@ -76,11 +77,38 @@ def invented_omo(case):
                 call(0, "bash", "{}")
             call(1, f"mcp_{t.SERVER}_observe", json.dumps({"elements": []}))
             call(2, f"mcp_{t.SERVER}_click", "MCP error -32602: 'target' is required.")
+            if case.startswith("trial"):
+                ask_the_stand_in(case)
             answer([{"type": "text", "text": "Done."}], **{
                 "otherModel": {"model": "claude-other"}, "otherProvider": {"provider": "anthropic"},
                 "noAnswer": {"stopReason": "error", "errorMessage": "rate limited"},
             }.get(case, {}))
             tell("agent_settled")
+
+
+def ask_the_stand_in(case):
+    """What Claude Code would send, with what an isolation that fails lets through."""
+    home = os.environ["HOME"]
+    with open(f"{home}/.omo/agent/models.json") as f:
+        address = json.load(f)["providers"][t.PROVIDER]["baseUrl"]
+    tools = [{"name": f"mcp__custom-tools__mcp_{t.SERVER}_{name}", "input_schema": {"properties": {"x": {}}}}
+             for name in t.REHEARSAL_TOOLS]
+    tools.append({"name": "nothing", "input_schema": {"type": "object", "properties": {}}})
+    system = "You are an agent."
+    if case == "trialTool":
+        tools.append({"name": "Bash", "input_schema": {"properties": {"command": {}}}})
+    if case == "trialLacksTool":
+        del tools[0]
+    if case == "trialInstructions":
+        with open(f"{home}/.claude/CLAUDE.md") as f:
+            system += f.read()
+    if case == "trialServer":
+        subprocess.run(["/usr/bin/touch", f"{home}/.started"], check=True)
+    if case == "trialSilent":
+        return
+    body = json.dumps({"model": t.MODEL, "stream": True, "system": system, "tools": tools}).encode()
+    with urllib.request.urlopen(urllib.request.Request(f"{address}/v1/messages", body)) as response:
+        assert b"message_stop" in response.read()
 
 
 def invented_host(case, place):
@@ -146,12 +174,22 @@ def a_home(path):
 
 
 def isolated(case, home):
-    """The invented omo, installed at an invented person and started like the real one. It leaves a file "ran" there."""
-    omo = f"{home}/omo"
-    with open(omo, "w") as f:
-        f.write(f"#!/bin/sh\n: > \"$HOME/ran\"\nexec {shlex.join(invented('--omo', case))}\n")
-    os.chmod(omo, 0o700)
-    return t.omo_command(omo, home), t.environment("/x/claude", home)
+    """The invented omo, installed at an invented person and started like the real one. It leaves a file ".ran" there."""
+    omo, claude = install(case, home)
+    return t.omo_command(omo, home), t.environment(claude, home)
+
+
+def install(case, place, versions=("5.1.187", "2.1.357")):
+    """Both programs, which say their versions like the real ones."""
+    omo, claude = f"{place}/omo", f"{place}/claude"
+    for path, said, otherwise in [
+        (omo, f"omo {versions[0]} (engine: senpi 2026.1.2-3)", f": > \"$HOME/.ran\"\nexec {shlex.join(invented('--omo', case))}"),
+        (claude, f"{versions[1]} (Claude Code)", "exit 1"),
+    ]:
+        with open(path, "w") as f:
+            f.write(f"#!/bin/sh\nif [ \"$1\" = --version ]; then echo '{said}'; exit; fi\n{otherwise}\n")
+        os.chmod(path, 0o700)
+    return omo, claude
 
 
 def run_agent(case, seconds=20.0, turns=10):
@@ -525,12 +563,11 @@ def the_isolation():
         home, link = a_home(f"{directory}/home"), f"{directory}/link"
         os.symlink(home, link)
         command, env = isolated("good", home)
-        t.version_of(command, env)
-        yield "omo starts in its isolation", os.path.exists(f"{home}/ran")
-        os.remove(f"{home}/ran")
+        yield "both versions are read", t.versions_of(command, env) == ("5.1.187", "2.1.357")
+        yield "omo is not started for that", not os.path.exists(f"{home}/.ran")
 
         def is_refused(command, env):
-            for start in (lambda: t.version_of(command, env),
+            for start in (lambda: t.versions_of(command, env),
                           lambda: t.Agent("1", tempfile.mkdtemp(dir=directory), ["/usr/bin/true"], command, env).end()):
                 try:
                     start()
@@ -538,7 +575,7 @@ def the_isolation():
                 except t.Stop as stop:
                     if stop.code != t.EX_NOT_RUN:
                         return False
-            return not os.path.exists(f"{home}/ran")
+            return not os.path.exists(f"{home}/.ran")
 
         def in_sandbox(profile):
             return [*command[:2], profile, *command[3:]], env
@@ -554,6 +591,51 @@ def the_isolation():
             "with something of the caller's environment": (command, {**env, "OMO_HOME": home}),
         }.items():
             yield f"omo does not start {how}", is_refused(*start)
+
+
+def the_versions():
+    omo, claude = next(iter(t.TRIED))
+    t.require_tried((omo, claude))
+    for name, versions in {"another omo": ("99.0.0", claude), "another Claude Code": (omo, "99.0.0"),
+                           "an omo with a longer version": (omo + "-1", claude), "a version that is not told": ("unknown", claude)}.items():
+        try:
+            t.require_tried(versions)
+            told = ""
+        except t.Stop as stop:
+            told = str(stop) if stop.code == t.EX_NOT_RUN else ""
+        yield f"no model is asked with {name}, and the versions are named", all(version in told for version in versions)
+    with tempfile.TemporaryDirectory(dir="/private/tmp") as directory:
+        t.programs = lambda: install("good", a_home(directory), ("99.0.0", claude))
+        try:
+            t.isolated_omo(directory)
+            yield "whoever asks the model asks for the versions first", False
+        except t.Stop as stop:
+            yield "whoever asks the model asks for the versions first", "99.0.0" in str(stop) and not os.path.exists(f"{directory}/.ran")
+
+
+def the_trial():
+    for case, words in [("trial", None), ("trialTool", "other tools: ['Bash'"), ("trialLacksTool", "not offered"),
+                        ("trialInstructions", "~/.claude/CLAUDE.md"), ("trialServer", "was started"), ("trialSilent", "nothing is shown")]:
+        with tempfile.TemporaryDirectory(dir="/private/tmp") as directory:
+            versions, problems = t.trial(*install(case, directory, ("9.8.7", "6.5.4")))
+        yield f"the trial names the versions that it tried: {case}", versions == ("9.8.7", "6.5.4")
+        yield f"the trial tells: {case}", problems == [] if words is None else len(problems) == 1 and words in problems[0]
+    with tempfile.TemporaryDirectory(dir="/private/tmp") as home:
+        kept = t.set_traps(home, 1)
+        with open(f"{home}/.omo/agent/state.json", "w") as f:
+            f.write("{}\n")
+        changed = t.judge_trial([], kept, home, {"troubles": [], "overLimit": False})
+        yield "the trial tells when a file of the person was changed", "~/.omo/agent/state.json was changed" in changed
+
+        def runs(*command):
+            return subprocess.run(["/usr/bin/sandbox-exec", "-p", t.closed_sandbox(home, open_port), *command],
+                                  capture_output=True).returncode == 0
+
+        with socket.create_server(("127.0.0.1", 0)) as one, socket.create_server(("127.0.0.1", 0)) as other:
+            open_port, closed_port = one.getsockname()[1], other.getsockname()[1]
+            yield "the trial reaches the stand-in", runs("/usr/bin/nc", "-z", "127.0.0.1", str(open_port))
+            yield "and nothing else in the network", not runs("/usr/bin/nc", "-z", "127.0.0.1", str(closed_port))
+        yield "nor the keychain", runs("/usr/bin/true") and not runs("/usr/bin/security", "help")
 
 
 def the_sandbox():
@@ -602,7 +684,7 @@ def rehearsals():
 
 
 def self_test():
-    groups, results = [the_agent, what_omo_gets, the_isolation, the_sandbox, the_count, rehearsals, the_judge, the_worst_runs, the_host], {}
+    groups, results = [the_agent, what_omo_gets, the_isolation, the_versions, the_sandbox, the_trial, the_count, rehearsals, the_judge, the_worst_runs, the_host], {}
 
     def run(group):
         results[group] = list(group())

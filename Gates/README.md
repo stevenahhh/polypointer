@@ -336,6 +336,8 @@ is never a child of ProbeDriver, because it would get the grants.
 - **Where agents act:** in the windows of the ProbeTarget of this run. They learn of no other window. The window is
   checked before the lease, and before each action again.
 - **What the agent can use:** the tools of the relay and nothing else; `scripts/agent-test --help` says how.
+- **Which omo and Claude Code:** only the versions in `TRIED` of `scripts/agent-test`. For others run `scripts/agent-test
+  try-isolation` first: it asks no model and works in an invented home, not in that of the person.
 - **What it does not prove:** the prompts of the installed app, its own grants, and anything about the hand of a person.
 
 `scripts/agent-test --self-test` and `ProbeDriver agent-host --self-check` try the rules without a screen, an app or a model.

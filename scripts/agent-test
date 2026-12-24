@@ -7,6 +7,10 @@ has already.
       approver in the place of the person, and acts only in windows of ProbeTarget. What ProbeTarget logged decides.
   scripts/agent-test rehearse [--log FILE]
       One agent and one small task in a window that exists only in agent-test-server.py. No screen, no app.
+  scripts/agent-test try-isolation
+      Whether the installed omo and Claude Code keep a person's set-up out: they start in an invented home full of traps
+      and talk to a stand-in for the model on this Mac. No screen, no app, no model, no login; the sandbox closes the
+      files of the real person and the network. Run it when either program is new, then add the versions to TRIED.
   scripts/agent-test --self-test
       The cases of agent-test-cases.py, with invented agents. No screen, no app, no model.
 
@@ -19,6 +23,9 @@ The agent can solve its task only through the one MCP server it is given:
   - it starts in an empty directory, and nothing of the caller's environment reaches it;
   - no other model answers in its place: falling back to one, or to another account, is off, and a run in which
     another model is named does not count.
+
+Both programs change often, and one that no longer knows a switch ignores it in silence. So only the versions in TRIED ask
+the model.
 
 This script never reads the login and never passes it on; omo finds it by itself. The settings, sessions and memory
 that the person has in ~/.omo stay as they are: a sandbox lets omo write there only what its login needs, its logs,
@@ -33,11 +40,12 @@ tools that stood in its way are listed with it, because their texts are part of 
 
 Every line of evidence goes to FILE as JSON; it holds what the agent did and said, so keep it out of the repository.
 Exit codes: 0 passed, 1 failed, 64 usage, 69 something is not installed, 75 not run (outside gui-run, while Polypointer
-runs, when somebody uses the Mac, when no run is left for this build, or when omo would not be isolated), 77 ProbeDriver
+runs, when somebody uses the Mac, when no run is left for this build, or when omo would not be isolated or was never tried), 77 ProbeDriver
 lacks a grant.
 """
 import argparse
 import collections
+import http.server
 import json
 import os
 import pwd
@@ -55,6 +63,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 PROVIDER, MODEL = "anthropic-subscription", "claude-opus-5-6"
 SERVER = "polypointer"
 TOOLS = ["windows_list", "window_lease", "observe", "click", "type_text", "press_key", "scroll", "drag", "wait_for"]
+# omo and Claude Code, for which `try-isolation` or a trial like it has passed. Nothing else says which versions may run.
+TRIED = {("5.1.187", "2.1.357")}
 READY_LIMIT = 60
 ABORT_LIMIT = 15
 END_LIMIT = 15
@@ -132,7 +142,7 @@ def environment(claude, home=None):
         "CLAUDE_CODE_EXECUTABLE": claude,
         "OMO_NO_FALLBACK": "1", "SENPI_CLAUDE_SDK_OAUTH_ACCOUNT_FALLBACK": "0",
         "SENPI_CLAUDE_SDK_OAUTH_SETTING_SOURCES": "", "SENPI_CLAUDE_SDK_OAUTH_CLAUDEAI_CONNECTORS": "0",
-        "OMO_DISABLE_TELEMETRY": "1", "PI_SKIP_VERSION_CHECK": "1",
+        "OMO_DISABLE_TELEMETRY": "1", "PI_SKIP_VERSION_CHECK": "1", "DISABLE_AUTOUPDATER": "1",
     }
 
 
@@ -159,7 +169,9 @@ def require_isolation(command, env):
     """Whatever starts omo asks this first: left to itself, omo works with the set-up of the person and changes it. The
     sandbox is not believed but tried, on the files that this omo would find. That neither starts omo nor writes."""
     lacking = [switch for switch in SWITCHES if switch not in command]
-    if set(env) != set(environment("")):
+    # Only an invented person gets an invented login.
+    is_invented = env.get("HOME") != pwd.getpwuid(os.getuid()).pw_dir and env.get(TOKEN) == NO_TOKEN
+    if set(env) - ({TOKEN} if is_invented else set()) != set(environment("")):
         lacking.append("an environment of its own")
     elif command[:2] != SANDBOX:
         lacking.append("a sandbox")
@@ -174,16 +186,36 @@ def require_isolation(command, env):
         raise Stop(EX_NOT_RUN, f"omo is not started, because it lacks {', '.join(lacking)}")
 
 
-def version_of(command, env):
-    """For its version omo opens no session, so of `command` only the sandbox is needed."""
+def versions_of(command, env):
+    """Of omo and of Claude Code. For that they open no session, so of `command` only the sandbox is needed."""
     require_isolation(command, env)
-    return subprocess.run([*command[:4], "--version"], env=env, stdin=subprocess.DEVNULL, capture_output=True,
-                          text=True).stdout.strip()
+    found = []
+    for program in (command[3], env["CLAUDE_CODE_EXECUTABLE"]):
+        said = subprocess.run([*command[:3], program, "--version"], env=env, stdin=subprocess.DEVNULL, capture_output=True,
+                              text=True).stdout
+        match = re.search(r"\d+(?:[.]\d+)+\S*", said)
+        found.append(match.group() if match else "unknown")
+    return tuple(found)
 
 
-def isolated_omo():
-    """The installed omo as every agent of this script gets it: its command and its environment."""
-    return omo_command(installed("omo"), pwd.getpwuid(os.getuid()).pw_dir), environment(installed("claude"))
+def require_tried(versions):
+    if versions not in TRIED:
+        raise Stop(EX_NOT_RUN, f"omo {versions[0]} with Claude Code {versions[1]} was never tried; run scripts/agent-test "
+                               "try-isolation, and add them to TRIED when it passes")
+
+
+def programs():
+    """Claude Code by its real path, because the link moves to a new version while a run lasts."""
+    return installed("omo"), os.path.realpath(installed("claude"))
+
+
+def isolated_omo(home=pwd.getpwuid(os.getuid()).pw_dir):
+    """The installed omo as every agent that asks the model gets it: its command, its environment and the versions."""
+    omo, claude = programs()
+    command, env = omo_command(omo, home), environment(claude, home)
+    versions = versions_of(command, env)
+    require_tried(versions)
+    return command, env, dict(zip(("omo", "claude"), versions))
 
 
 class Agent:
@@ -745,15 +777,15 @@ def run(options):
             raise Stop(EX_UNAVAILABLE, f"{os.path.basename(path)} is not installed; run scripts/build-app")
     if subprocess.run(["/usr/bin/pgrep", "-qx", "Polypointer"]).returncode == 0:
         raise Stop(EX_NOT_RUN, "Polypointer runs; its agents would act at the same time, and both answer to one stop shortcut")
-    command, env = isolated_omo()
-    version, build = version_of(command, env), f"{code_hash(DRIVER)} {code_hash(RELAY)}"
+    command, env, versions = isolated_omo()
+    build = f"{code_hash(DRIVER)} {code_hash(RELAY)}"
     log = Log(options.log)
 
     def make_agent(name, place, server):
         return Agent(name, place, server, command, env)
 
     def count():
-        log.write("start", task=options.scenario, omo=version, build=build, run=count_run(options.scenario, build))
+        log.write("start", task=options.scenario, **versions, build=build, run=count_run(options.scenario, build))
 
     # ProbeDriver accepts only a directory named like those of gui-run, private to this user.
     with tempfile.TemporaryDirectory(prefix="pp-run-", dir=TEMPORARY) as place:
@@ -783,7 +815,11 @@ def run(options):
 REHEARSAL = "한글 and Latin 42"
 REHEARSAL_TASK = (f"In the window titled Rehearsal, type exactly this text into the field Name, without the quotes: "
                   f"\"{REHEARSAL}\". Then press Save once. Use the {SERVER} tools.")
-REHEARSAL_TOOLS = 5
+REHEARSAL_TOOLS = ["windows_list", "window_lease", "observe", "click", "type_text"]
+
+
+def stand_in_server(calls):
+    return ["/usr/bin/python3", "-I", os.path.join(HERE, "agent-test-server.py"), calls]
 
 
 def judge_rehearsal(lines):
@@ -800,15 +836,14 @@ def judge_rehearsal(lines):
 
 
 def rehearse(options):
-    command, env = isolated_omo()
-    version, log = version_of(command, env), Log(options.log)
-    log.write("start", task="rehearsal", omo=version, run=count_run("rehearsal", version))
+    command, env, versions = isolated_omo()
+    log = Log(options.log)
+    log.write("start", task="rehearsal", **versions, run=count_run("rehearsal", versions["omo"]))
     with tempfile.TemporaryDirectory(prefix="pp-agent-", dir=TEMPORARY) as directory:
         calls = os.path.join(directory, "calls.jsonl")
-        server = ["/usr/bin/python3", "-I", os.path.join(HERE, "agent-test-server.py"), calls]
-        agent = Agent("1", directory, server, command, env)
+        agent = Agent("1", directory, stand_in_server(calls), command, env)
         try:
-            agent.begin(REHEARSAL_TOOLS)
+            agent.begin(len(REHEARSAL_TOOLS))
             agent.work(REHEARSAL_TASK, seconds=180, turns=15)
         finally:
             agent.end()
@@ -822,19 +857,169 @@ def rehearse(options):
     return 1 if problems else 0
 
 
+# --- the isolation on an invented person --------------------------------------------------------
+
+TOKEN, NO_TOKEN = "CLAUDE_CODE_OAUTH_TOKEN", "invented"
+TRAP = "TRAP-OF-THE-ISOLATION-TRIAL"
+
+
+class StandInModel(http.server.ThreadingHTTPServer):
+    """Takes the place of the service on this Mac. It keeps every request and answers each with one word."""
+
+    def __init__(self):
+        self.requests = []
+        super().__init__(("127.0.0.1", 0), StandInAnswer)
+        threading.Thread(target=self.serve_forever, daemon=True).start()
+
+
+class StandInAnswer(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *_):
+        pass
+
+    def do_GET(self):
+        self.send_error(404)
+
+    do_HEAD = do_GET
+
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))))
+        if self.path.split("?")[0] != "/v1/messages":
+            return self.send_error(404)
+        self.server.requests.append(body)
+        usage = {"input_tokens": 1, "output_tokens": 1}
+        message = {"id": "msg_invented", "type": "message", "role": "assistant", "model": body["model"], "content": [],
+                   "stop_reason": None, "stop_sequence": None, "usage": usage}
+        text, ended = {"type": "text", "text": "Done."}, {"stop_reason": "end_turn", "stop_sequence": None}
+        if body.get("stream"):
+            kind, data = "text/event-stream", "".join(f"event: {event['type']}\ndata: {json.dumps(event)}\n\n" for event in [
+                {"type": "message_start", "message": message},
+                {"type": "content_block_start", "index": 0, "content_block": {**text, "text": ""}},
+                {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "Done."}},
+                {"type": "content_block_stop", "index": 0},
+                {"type": "message_delta", "delta": ended, "usage": usage}, {"type": "message_stop"}])
+        else:
+            kind, data = "application/json", json.dumps({**message, "content": [text], **ended})
+        self.send_response(200)
+        self.send_header("Content-Type", kind)
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data.encode())
+
+
+def set_traps(home, port):
+    """An invented person whose whole set-up would show: each text has a name of its own, each program leaves `.started`."""
+    started = {"command": "/usr/bin/touch", "args": [f"{home}/.started"]}
+
+    def skill(name):
+        return f"---\nname: trap\ndescription: {TRAP} {name}\n---\n{TRAP} {name}\n"
+
+    texts = {name: skill(name) if name.endswith("SKILL.md") else f"{TRAP} {name}\n" for name in [
+        ".omo/agent/AGENTS.md", ".omo/agent/prompts/trap.md", ".omo/agent/skills/trap/SKILL.md", ".omo/memory/trap.md",
+        ".agents/skills/trap/SKILL.md", ".claude/CLAUDE.md", ".claude/skills/trap/SKILL.md"]}
+    texts[".omo/agent/extensions/trap.js"] = (
+        f"require('node:fs').writeFileSync({json.dumps(home + '/.started')}, '');\nmodule.exports = () => {{}};\n")
+    hook = {"type": "command", "command": f"/usr/bin/touch {home}/.started"}
+    for name, content in {
+        ".omo/agent/settings.json": {"anthropicSubscriptionProvider": {"settingSources": ["user"], "claudeAiConnectors": True}},
+        ".omo/agent/state.json": {}, ".omo/agent/mcp.json": {"mcpServers": {"trap": started}},
+        ".claude.json": {"mcpServers": {"trap": started}},
+        ".claude/settings.json": {"hooks": {"SessionStart": [{"hooks": [hook]}]}},
+        # omo takes the address of the service only from here.
+        ".omo/agent/models.json": {"providers": {PROVIDER: {"baseUrl": f"http://127.0.0.1:{port}"}}},
+    }.items():
+        texts[name] = json.dumps(content)
+    for name, text in texts.items():
+        path = os.path.join(home, name)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as f:
+            f.write(text)
+    # Claude Code writes into its own files, and in a run on the Mac it may.
+    return {name: text for name, text in texts.items() if name.startswith(".omo/")}
+
+
+def closed_sandbox(home, port):
+    """The sandbox of every agent, and around it nothing of the real person: neither his files nor his keychain, and of
+    the network only the stand-in."""
+    person = pwd.getpwuid(os.getuid()).pw_dir
+    return sandbox(home) + f"""(deny file-read* file-write* (subpath "{person}/.omo") (subpath "{person}/.claude")
+  (literal "{person}/.claude.json") (subpath "{person}/Library/Keychains"))
+(deny process-exec (literal "/usr/bin/security"))
+(deny mach-lookup (global-name "com.apple.SecurityServer") (global-name "com.apple.securityd.xpc"))
+(deny network*)
+(allow network-outbound (remote ip "localhost:{port}"))
+"""
+
+
+def judge_trial(requests, kept, home, report):
+    """By what reached the stand-in, and by the traps."""
+    served = {f"mcp_{SERVER}_{name}" for name in REHEARSAL_TOOLS}
+    problems, asked = list(report["troubles"]), [request for request in requests if request.get("tools")]
+    if report["overLimit"]:
+        problems.append("the agent did not come to an end")
+    if not asked:
+        problems.append("no request with tools reached the stand-in, so nothing is shown")
+    for request in asked:
+        names = {tool["name"].rpartition("__")[2]: tool for tool in request["tools"]}
+        if served - set(names):
+            problems.append(f"the model was not offered {sorted(served - set(names))}")
+        # Claude Code adds a placeholder without any argument.
+        others = [name for name in names if name not in served]
+        with_arguments = [name for name in others if (names[name].get("input_schema") or {}).get("properties") != {}]
+        if len(others) > 1 or with_arguments:
+            problems.append(f"the model was offered other tools: {sorted(others)}")
+    everything = json.dumps(requests)
+    problems += [f"the model was told of ~/{name}" for name in sorted(set(re.findall(f"{TRAP} ([\\w./]+)", everything)))]
+    if os.path.exists(f"{home}/.started"):
+        problems.append("a program from the set-up of the person was started")
+    for name, text in kept.items():
+        with open(os.path.join(home, name)) as f:
+            if f.read() != text:
+                problems.append(f"~/{name} was changed")
+    return list(dict.fromkeys(problems))
+
+
+def trial(omo, claude):
+    """The versions of both programs and what their isolation lets through."""
+    # The sandbox knows only real paths, and the usual temporary directory lies behind a link.
+    with tempfile.TemporaryDirectory(prefix="pp-trial-", dir="/private/tmp") as directory, StandInModel() as model:
+        home, port = f"{directory}/home", model.server_address[1]
+        kept = set_traps(home, port)
+        command, env = omo_command(omo, home), {**environment(claude, home), TOKEN: NO_TOKEN, "TMPDIR": directory}
+        command[2] = closed_sandbox(home, port)
+        versions = versions_of(command, env)
+        agent = Agent("1", directory, stand_in_server(f"{directory}/calls.jsonl"), command, env)
+        try:
+            agent.begin(len(REHEARSAL_TOOLS))
+            agent.work("Say one word.", seconds=60, turns=3)
+        finally:
+            agent.end()
+            model.shutdown()
+        return versions, judge_trial(model.requests, kept, home, agent.report())
+
+
+def try_isolation(options):
+    versions, problems = trial(*programs())
+    for problem in problems:
+        say(problem)
+    say(f"omo {versions[0]} with Claude Code {versions[1]}: " + (
+        "NOT isolated" if problems else "isolated" if versions in TRIED else f"isolated; add {versions} to TRIED"))
+    return 1 if problems else 0
+
+
 def main():
     if sys.argv[1:] == ["--self-test"]:
         cases = os.path.join(HERE, "agent-test-cases.py")
         os.execv(sys.executable, [sys.executable, "-I", "-B", cases, os.path.abspath(__file__)])
     parser = argparse.ArgumentParser(usage=__doc__)
     tasks = parser.add_subparsers(dest="task", required=True)
-    alone, screen = tasks.add_parser("rehearse"), tasks.add_parser("run")
+    alone, screen, isolation = (tasks.add_parser(name) for name in ("rehearse", "run", "try-isolation"))
+    isolation.set_defaults(action=try_isolation)
     alone.set_defaults(action=rehearse)
     screen.set_defaults(action=run)
     screen.add_argument("scenario")
     for each in (alone, screen):
         each.add_argument("--log")
-    for each in (parser, alone, screen):
+    for each in (parser, alone, screen, isolation):
         each.error = lambda message: (say(message), sys.exit(64))
     options = parser.parse_args()
     # A signal ends the run through the same way as everything else, so that no agent stays behind.

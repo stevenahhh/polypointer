@@ -146,16 +146,16 @@ log.finish()                                      // the run did what it set out
   - A stray key press, a sleep or a screen lock during the trial blocks `go` for this build, because
     the log cannot tell it from a leaking device. Run `scripts/build-app` again, which gives a new
     build, and repeat the trial. The earlier run stays listed and needs a written reason.
-- other-app-click (todo 3, for todo 15): clicks into ProbeTarget while ProbeDriver itself is in front, with a window
-  over the target. `passedWindows` counts the windows of the target that came in front of a window of another
+- other-app-first-mouse-click (todo 3, for todo 15): clicks into ProbeTarget while ProbeDriver itself is in front,
+  with a window over the target. `passedWindows` counts the windows of the target that came in front of a window of another
   application at any reading of the window server during the trial. A trial watches on for 0.5 s after the click,
   with nothing repaired meanwhile, so a front or an order that is lost late fails the click that caused it; the
   detail names the time. What shows later still is a failed precondition of the next trial (`lost`).
   A click that passed counts only if no two readings are more than 8 ms apart (`longestGapMs`, up to 50 ms after the
   last answer; `lateGapMs` in the detail is for the time after it). At most 400 clicks may be made for the 200.
   Nobody opens, closes or moves windows meanwhile: a window of another application that goes back by itself looks
-  the same. A `go` holds only for views that accept the first click. Survey logs have the setting
-  `series: survey` and never count.
+  the same. A `go` holds only for views that accept the first click; the name says so, because the capability is
+  read by its name. Survey logs have the setting `series: survey` and never count.
 - key-hold: write one trial per Korean sentence, in the negative control too. One long trial would
   exceed `maxTrialSeconds`, and in this gate that decides the verdict.
 - key-hold and key-hold-private (todo 4): a replayed key that lost its tag looks exactly like the

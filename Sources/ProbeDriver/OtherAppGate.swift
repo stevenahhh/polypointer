@@ -11,6 +11,7 @@ import AppKit
 ///     --trials  1...1000; one run does at most 50, so repeat it until the series is complete
 ///   other-app-gate --self-test   checks the logic against a simulated target; no screen, no permission
 enum OtherAppGate {
+    static let gate = "other-app-first-mouse-click"
     /// Between two readings of the window order, in ms: about the shortest time that a window was seen in front.
     /// The checker does not count a click that passed with a longer gap; one that failed always counts.
     static let longestGapThatCounts = 8.0
@@ -107,7 +108,7 @@ enum OtherAppGate {
             Run.say("missing grants: \(missing.map(\.rawValue).joined(separator: ", ")); run preflight")
             return ExitCode.missingGrant
         }
-        guard let log = GateLog(gate: "other-app-click", settings: ["series": options.series], planned: options.planned)
+        guard let log = GateLog(gate: gate, settings: ["series": options.series], planned: options.planned)
         else { return ExitCode.failure }
         let rig: FocusRig
         switch await FocusRig.start(log, showing: Set(options.cases.compactMap(\.control)).subtracting([.button]).map(\.rawValue).sorted()) {

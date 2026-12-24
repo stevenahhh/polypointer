@@ -16,7 +16,9 @@ public enum Gate: String, Hashable, Sendable, CaseIterable {
     case keyHoldPrivate = "key-hold-private"
     case browserBackground = "browser-background"
     case mouseSeize = "mouse-seize"
-    case otherAppClick = "other-app-click"
+    /// Clicks into another application, measured only on views that accept the first click. An application cannot be
+    /// asked whether a view does, so a click without a seen effect stays uncertain also when this is `go`.
+    case otherAppFirstMouseClick = "other-app-first-mouse-click"
 }
 
 public struct GateResult: Hashable, Sendable {

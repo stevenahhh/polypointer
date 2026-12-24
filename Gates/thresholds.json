@@ -195,7 +195,7 @@
         }
       }
     },
-    "other-app-click": {
+    "other-app-first-mouse-click": {
       "optionalFailuresDecide": false,
       "settings": {
         "series": "count"

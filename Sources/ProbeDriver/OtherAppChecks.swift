@@ -101,7 +101,7 @@ enum OtherAppChecks {
 
         let rules = (try? Data(contentsOf: URL(fileURLWithPath: "Gates/thresholds.json")))
             .flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]
-        let subs = ((rules?["gates"] as? [String: Any])?["other-app-click"] as? [String: Any])?["subs"] as? [String: [String: Any]]
+        let subs = ((rules?["gates"] as? [String: Any])?[OtherAppGate.gate] as? [String: Any])?["subs"] as? [String: [String: Any]]
         for one in OtherAppGate.Options.survey + [click, OtherAppGate.Options.scroll] {
             let rule = subs?[one.sub] ?? [:], names = rule["trialsPerVariant"] as? [String: Int]
             check("\(one.sub) \(one.name): the variant that the checker wants", one.loggedVariant.map { names?[$0] != nil } ?? (names == nil))

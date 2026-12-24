@@ -44,7 +44,9 @@ enum SeatTool: String, CaseIterable {
         command_goes_elsewhere means that the app could carry out this button in another of its windows, \
         because that one is its key or main window. Nothing was done. Trying again does not help until your \
         window is the main one of its app, for example after the person has left the app or closed the other \
-        window. Typing text, check boxes and selecting rows still work.
+        window. Typing text, check boxes and selecting rows still work. window_too_large \
+        means that the window is too large to read in time, so the element cannot be checked. Nothing was \
+        done, and observing or trying again does not help while the window shows this much.
         All agents stop when the person stops them (stopped_by_person), when the Mac goes to sleep \
         (mac_went_to_sleep), when its screen is locked (screen_locked), when Polypointer cannot tell whether \
         it is locked (screen_lock_unknown) and when another user takes over (other_user_active). They stay stopped until the person resumes them; trying again or reconnecting \

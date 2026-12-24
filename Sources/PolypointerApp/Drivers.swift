@@ -36,6 +36,8 @@ enum TargetAnswer: Sendable {
     case indistinct
     /// A press would set off another control, or more than one. A driver that is not sure says `unknown`.
     case obstructed
+    /// The window has too many elements to be read in time.
+    case tooLarge
 }
 
 /// What a driver found out about a target. Nil always means "not known".
@@ -102,18 +104,20 @@ extension RiskTarget {
 /// cannot be about them.
 private final class AskedTargets: RiskTargetResolving {
     private let reader: (any WindowReader)?
-    private let found = Mutex<(isIndistinct: Bool, isObstructed: Bool)>((false, false))
+    private let found = Mutex<(isIndistinct: Bool, isObstructed: Bool, isTooLarge: Bool)>((false, false, false))
 
     init(_ reader: (any WindowReader)?) { self.reader = reader }
 
     var isIndistinct: Bool { found.withLock { $0.isIndistinct } }
     var isObstructed: Bool { found.withLock { $0.isObstructed } }
+    var isTooLarge: Bool { found.withLock { $0.isTooLarge } }
 
     func resolve(_ target: Target?, in window: WindowRef) async -> RiskTarget? {
         switch await reader?.facts(about: target, in: window) {
         case .known(let facts)?: return RiskTarget(facts)
         case .indistinct?: found.withLock { $0.isIndistinct = true }
         case .obstructed?: found.withLock { $0.isObstructed = true }
+        case .tooLarge?: found.withLock { $0.isTooLarge = true }
         case .unknown?, nil: break
         }
         return nil
@@ -135,6 +139,7 @@ struct TargetClassifier: RiskClassifier {
         if targets.isIndistinct { return RiskAssessment(level: .risky, refusal: .indistinctElement) }
         // Moving the pointer or scrolling there presses nothing.
         if targets.isObstructed, rating.level > .safe { return RiskAssessment(level: .risky, refusal: .otherControl) }
+        if targets.isTooLarge, rating.level > .safe { return RiskAssessment(level: .risky, refusal: .windowTooLarge) }
         return rating
     }
 }

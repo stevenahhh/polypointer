@@ -49,6 +49,8 @@ public enum AXPerceptionError: Error, Hashable, Sendable {
     case indistinctElement
     /// The app did not answer, or its windows kept changing.
     case notReadable
+    /// The app needs too long to tell all elements of the window. Observing again does not help.
+    case windowTooLarge
 }
 
 /// Finds the accessibility window that shows a window; see `WindowCatalog.match`.
@@ -85,7 +87,7 @@ public final class AccessibilityDriver: Sendable {
     /// free meanwhile, because the catalog and the focus monitor need it to settle the matter.
     static let changedDelays: [Duration] = [.milliseconds(100), .milliseconds(200), .milliseconds(400), .milliseconds(800), .milliseconds(1600)]
     static let readTimeout = Duration.seconds(5)
-    static let treeTimeout = Duration.seconds(1)
+    static let treeTimeout = Duration.seconds(2)
     /// A window that changes all the time is read at most this often by `waitFor`.
     static let waitPace = Duration.milliseconds(100)
     static let unansweredDelays: [Duration] = [.milliseconds(500), .seconds(1), .seconds(3)]
@@ -155,7 +157,9 @@ public final class AccessibilityDriver: Sendable {
             do throws(AXPerceptionError) {
                 let judgement = try await perceive(window) { [self] root in
                     let subscribed = Result { try changes.subscribe { try calls.observeChanges(pid: window.pid, $0) } }
-                    let judgement = try judge(condition, in: window, root: root)
+                    let tree = try readTree(for: condition, in: window, root: root)
+                    let judgement = condition.judge(tree)
+                    if judgement == .unknown, tree.end == .time { throw Problem.tooLarge }
                     if judgement != .holds { try subscribed.get() }
                     return judgement
                 }
@@ -191,7 +195,8 @@ public final class AccessibilityDriver: Sendable {
                 let (content, _, children) = try calls.describe(before.element, limit: limits.childrenPerElement)
                 return (content, try children?.get().elements ?? [])
             }
-            guard clock.now < end, children == before.children else { throw Problem.stale }
+            guard clock.now < end else { throw Problem.tooLarge }
+            guard children == before.children else { throw Problem.stale }
             guard TreeOutline.texts(of: now, isInPane: before.isInPane) == before.texts,
                   !now.unread.contains(.label), before.isInPane || !now.unread.contains(.value)
             else { throw target.told == nil ? Problem.stale : .textsChanged }
@@ -204,6 +209,7 @@ public final class AccessibilityDriver: Sendable {
     /// Throws unless the element is in the same item in `tree`, a look at the whole window.
     /// Returns the outline of `tree` and where the element is in it.
     func checkFingerprint(_ target: Referenced, in tree: WindowTree) throws -> (outline: TreeOutline, index: Int) {
+        guard tree.end != .time else { throw Problem.tooLarge }
         let outline = TreeOutline(tree)
         guard let index = outline.index(of: target.element) else { throw Problem.stale }
         try checkFingerprint(target, at: index, in: outline)
@@ -219,6 +225,7 @@ public final class AccessibilityDriver: Sendable {
     /// The same before an action, which is also not performed when it would not be about what the
     /// person was told.
     func checkItem(_ target: Referenced, in tree: WindowTree) throws -> (outline: TreeOutline, index: Int) {
+        guard tree.end != .time else { throw Problem.tooLarge }
         let outline = TreeOutline(tree)
         guard let index = outline.index(of: target.element) else { throw Problem.stale }
         guard target.told == nil || target.told?.surroundings == outline.surroundings(of: index) else { throw Problem.textsChanged }
@@ -245,15 +252,19 @@ public final class AccessibilityDriver: Sendable {
         }
     }
 
+    func judge(_ condition: Condition, in window: WindowRef, root: AXElement) throws -> Judgement {
+        condition.judge(try readTree(for: condition, in: window, root: root))
+    }
+
     /// Throws `Problem.stale` when the element named by `within` cannot be found. Its label may have
     /// changed, because the condition can be about that label.
-    func judge(_ condition: Condition, in window: WindowRef, root: AXElement) throws -> Judgement {
-        guard let within = condition.within else { return condition.judge(try readTree(root)) }
+    private func readTree(for condition: Condition, in window: WindowRef, root: AXElement) throws -> WindowTree {
+        guard let within = condition.within else { return try readTree(root) }
         guard let target = references.find(within, in: window) else { throw Problem.stale }
         try checkPath(target, root: root)
         let tree = try unlessGone { () throws(AXCallFailure) in try readTree(target.element) }
         guard tree.nodes[0].content.role == target.content.role else { throw Problem.stale }
-        return condition.judge(tree)
+        return tree
     }
 
     // MARK: - Turns
@@ -299,7 +310,7 @@ public final class AccessibilityDriver: Sendable {
 
 /// Why something could not be read, or why an action did not begin.
 enum Problem: Error, Hashable {
-    case permissionMissing, gone, ambiguous, changing, stale, textsChanged, indistinct, humanPresent, commandGoesElsewhere, unsupported, noAnswer, cancelled
+    case permissionMissing, gone, ambiguous, changing, stale, textsChanged, indistinct, tooLarge, humanPresent, commandGoesElsewhere, unsupported, noAnswer, cancelled
 
     init(_ error: any Error, isTrusted: Bool) {
         switch error {
@@ -318,6 +329,7 @@ enum Problem: Error, Hashable {
         case .ambiguous: .ambiguousWindow
         case .stale, .textsChanged: .staleElement
         case .indistinct: .indistinctElement
+        case .tooLarge: .windowTooLarge
         case .changing, .humanPresent, .commandGoesElsewhere, .unsupported, .noAnswer, .cancelled: .notReadable
         }
     }

@@ -17,6 +17,9 @@ public enum Refusal: Hashable, Sendable {
     /// That is another window than the leased one, or it is not known, and nobody can see which buttons
     /// have a target. It works again when the leased window is the main one of its app.
     case commandGoesElsewhere
+    /// The app needs too long to tell all elements of the window, so nothing in it can be checked before an
+    /// action. Observing again does not help.
+    case windowTooLarge
 }
 
 public enum StopCause: Hashable, Sendable {

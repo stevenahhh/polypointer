@@ -58,6 +58,7 @@ extension AccessibilityDriver: InputBackend {
             case .permissionMissing: .notDispatched(.permissionMissing)
             case .gone, .ambiguous, .changing, .stale: .notDispatched(.staleElement)
             case .textsChanged: .notDispatched(.surroundingsChanged)
+            case .tooLarge: .notDispatched(.windowTooLarge)
             case .humanPresent: .notDispatched(.humanPresent)
             case .commandGoesElsewhere: .notDispatched(.commandGoesElsewhere)
             // For an element that nothing tells apart too: `staleElement` would ask to observe again.

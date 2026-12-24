@@ -773,11 +773,18 @@ def the_runtime():
         yield "but not in the home of the person", not writes(t.closed_sandbox(home, 1, person), his)
         yield "also not when his home is taken for the invented one", not writes(t.closed_sandbox(person, 1, person), his)
         yield "an agent that asks the model may not write it", not writes(t.sandbox(person), his)
+        pool = [f"{t.POOL}{end}" for end in ("", ".lock", ".4711.tmp")]
+        for path in pool:
+            yield f"the trial may write ~/{path} in the invented home", writes(t.closed_sandbox(home, 1, person), f"{home}/{path}")
+            yield f"but nobody in the home of the person: ~/{path}", not any(writes(profile, f"{person}/{path}") for profile in (
+                t.sandbox(person), t.closed_sandbox(home, 1, person), t.closed_sandbox(person, 1, person)))
+        for path in [f"{t.POOL}.other", f"{t.POOL}.lock2", ".omo/agent/credential-pool-blocks.jsonl", ".omo/agent/credentials.json"]:
+            yield f"and nothing else with such a name: ~/{path}", not writes(t.closed_sandbox(home, 1, person), f"{home}/{path}")
         # Of the real home it is only asked whether writing would be allowed.
         for name, profile in {"an agent": t.sandbox(real), "the trial": t.closed_sandbox(home, 1),
                               "the trial with the real home as the invented one": t.closed_sandbox(real, 1)}.items():
-            yield f"{name} has no right to the runtime in the real home", t.reachable(
-                [*t.SANDBOX, profile], [f"{real}/{t.RUNTIME}", f"{real}/{t.RUNTIME}/{version}", f"{real}/.omo"]) == []
+            yield f"{name} has no right to the runtime or the pool state in the real home", t.reachable(
+                [*t.SANDBOX, profile], [f"{real}/{t.RUNTIME}", f"{real}/{t.RUNTIME}/{version}", f"{real}/.omo", f"{real}/{t.POOL}"]) == []
         yield "asking tells the difference", t.reachable([*t.SANDBOX, t.closed_sandbox(home, 1)], [f"{home}/{t.RUNTIME}"]) != []
 
     def why_no_model_is_asked(change):

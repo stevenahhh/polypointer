@@ -149,6 +149,7 @@ SWITCHES = ["--no-session", "--no-extensions", "--no-skills", "--no-prompt-templ
 KEPT = ["", "agent", "agent/settings.json", "agent/state.json", "agent/sessions", "agent/cache/mcp-cache.json", "memory"]
 # omo unpacks itself here, once for each version, and then runs the copy. The sandbox does not let it write there.
 RUNTIME = ".omo/binary-runtime"
+POOL = ".omo/agent/credential-pool-state.json"
 # Every place from which omo 5.1.187 or Claude Code 2.1.357 takes something that can start a program or tell the model what to
 # do, read in their packages; look again for another version. Below the home, or absolute. What keeps it out:
 #   closed   both sandboxes refuse to read it, and a run in the real home is refused while it exists, unless it is in COPES
@@ -1240,10 +1241,12 @@ def set_traps(home, port):
 def closed_sandbox(home, port, person=pwd.getpwuid(os.getuid()).pw_dir, mark="pp-trial", control=f"{SCRATCH}/pp-trial-control"):
     """The sandbox of every agent, and around it the home of the real person: nothing can be written there, and neither his
     own files nor his logins can be read. Of the network there is only the stand-in. The invented home has no runtime of omo
-    yet, so here omo may unpack it. That comes before the rules for the real home, which it can therefore never open.
+    yet, so here omo may unpack it, and it may keep which of the invented logins work: before each request it locks and writes
+    that file. Both rules come before those for the real home, which they can therefore never open.
     macOS reports with `mark` what is read in the real home and every write that is refused there or in `control`. The rule for
     these reports names file-read-data, and such a rule counts more than a later one for file-read*, so the last one names both."""
-    return sandbox(home) + f"""(allow file-write* (subpath "{home}/{RUNTIME}"))
+    return sandbox(home) + f"""(allow file-write* (subpath "{home}/{RUNTIME}")
+  (regex #"^{re.escape(f'{home}/{POOL}')}([.]lock|[.][0-9]+[.]tmp)?$"))
 (allow file-read-data (subpath "{person}") (with report) (with message "{mark}-read"))
 (deny file-write* (subpath "{person}") (subpath "{control}") (with message "{mark}-write"))
 (deny file-read* file-read-data {private_files(person)}

@@ -300,7 +300,10 @@ extension RiskControl {
         ("복사", "트레이더 김, 수익률 43%"), ("Refresh", "Marketplace ad, 1 paid bump left"), ("새로고침", "중고 판매글, 끌어올리기 1회"),
         ("Play", "Ad campaign, paused"), ("재생", "구독, 일시 정지됨"), ("일시 정지", "정기 배송"), ("Show", "Product, hidden from the shop"),
         ("View", "Private profile, shows that you visited"), ("Filter", "newsletter@shop"), ("Edit", "Price: 30,000"), ("편집", "공개 페이지"),
-    ].map { RiskControl(label: $0, isRisky: true, traits: [.listItem], near: [$1], inItem: .yes, why: $1) }
+    ].map { RiskControl(label: $0, isRisky: true, traits: [.listItem], near: [$1], inItem: .yes, why: $1) } + [
+        ("switch", "Show order history"), ("checkbox", "결제 내역 보기"), ("radio", "Preview"), ("menuitemcheckbox", "Show details"),
+        ("menuitemradio", "상세 보기"), ("AXCheckBox", "Show order history"), ("AXRadioButton", "펼치기"),
+    ].map { RiskControl(label: $1, role: $0, isRisky: true, traits: [.listItem], near: ["Alice"], inItem: .yes, why: "a setting of the item") }
 
     /// On the page of a single order or account there is no list, and these names act on it too.
     static let outsideOfDialogs: [RiskControl] = {

@@ -72,6 +72,11 @@ private extension RiskTarget {
         "AXButton", "AXLink", "AXMenuItem", "AXMenuBarItem", "AXMenuButton", "AXPopUpButton", "AXCheckBox", "AXRadioButton",
     ]
 
+    /// Roles whose press changes a setting. "Show order history" on one of them can publish the item.
+    static let settingRoles: Set<String> = [
+        "menuitemcheckbox", "menuitemradio", "checkbox", "radio", "switch", "AXCheckBox", "AXRadioButton",
+    ]
+
     /// The only role that makes anything harmless, so it counts only when the driver vouches for it.
     var isText: Bool { roleOrigin == .native && hasTextRole }
 
@@ -96,7 +101,7 @@ private extension RiskTarget {
     }
 
     func isHarmlessHere(_ name: String) -> Bool {
-        guard inItem == .no else { return RiskWords.onlyShows(name) }
+        guard inItem == .no else { return RiskWords.onlyShows(name) && !Self.settingRoles.contains(role) }
         return RiskWords.isSafe(name) && (inDialogOrBar == .yes || !RiskWords.closesOrSaves(name))
     }
 

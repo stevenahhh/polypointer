@@ -451,6 +451,40 @@
             "releasedAfterSigkill": {"range": [0, 1], "integer": true, "bounds": {"min": {"min": 1}}}
           },
           "untestedWhen": [{"metric": "deviceCount", "stat": "max", "below": 2}, {"metric": "observedMovement", "stat": "sum", "below": 1}]
+        },
+        "releaseOnExit": {
+          "required": false,
+          "minValidTrials": 1,
+          "belowMinTrials": "untested",
+          "minPassRate": 1.0,
+          "maxInvalidShare": 0,
+          "maxTrialSeconds": 60,
+          "preconditions": [],
+          "interference": [],
+          "metrics": {
+            "seized": {"range": [0, 1], "integer": true},
+            "refusedWhileHeld": {"range": [0, 1], "integer": true},
+            "releasedAfterExit": {"range": [0, 1], "integer": true, "bounds": {"min": {"min": 1}}}
+          },
+          "untestedWhen": [{"metric": "seized", "stat": "max", "below": 1}, {"metric": "refusedWhileHeld", "stat": "max", "below": 1}]
+        },
+        "releaseOnUnplug": {
+          "required": false,
+          "minValidTrials": 1,
+          "belowMinTrials": "untested",
+          "minPassRate": 1.0,
+          "maxInvalidShare": 0,
+          "maxTrialSeconds": 300,
+          "preconditions": [],
+          "interference": [],
+          "metrics": {
+            "seized": {"range": [0, 1], "integer": true},
+            "unplugged": {"range": [0, 1], "integer": true},
+            "childEnded": {"range": [0, 1], "integer": true, "bounds": {"min": {"min": 1}}},
+            "replugged": {"range": [0, 1], "integer": true},
+            "releasedAfterReplug": {"range": [0, 1], "integer": true, "bounds": {"min": {"min": 1}}}
+          },
+          "untestedWhen": [{"metric": "seized", "stat": "max", "below": 1}, {"metric": "unplugged", "stat": "max", "below": 1}, {"metric": "replugged", "stat": "max", "below": 1}]
         }
       }
     }

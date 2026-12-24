@@ -33,7 +33,7 @@ final class ProbeApp: NSObject, NSApplicationDelegate {
         channel?.onLine = { [weak self] line in self?.handle(line) }
         channel?.onClose = { NSApp.terminate(nil) }
 
-        windows = Self.names.map(makeWindow)
+        makeWindows()
         let mask: NSEvent.EventTypeMask = [
             .keyDown, .keyUp, .flagsChanged, .leftMouseDown, .leftMouseUp, .leftMouseDragged,
             .rightMouseDown, .rightMouseUp, .otherMouseDown, .otherMouseUp, .mouseMoved, .scrollWheel,
@@ -59,6 +59,8 @@ final class ProbeApp: NSObject, NSApplicationDelegate {
     }
 
     private static let names = ["A", "B", "C"]
+
+    func makeWindows() { windows = Self.names.map(makeWindow) }
 
     private func makeWindow(_ name: String) -> ProbeWindow {
         let offset = CGFloat(Self.names.firstIndex(of: name) ?? 0) * 60
@@ -107,8 +109,9 @@ final class ProbeApp: NSObject, NSApplicationDelegate {
         recorder.emit("stalled", ["ms": stallOnKeyChangeMs, "reason": "keyChange"])
     }
 
-    private func state() -> [String: Any] {
-        [
+    func state() -> [String: Any] {
+        layOut()
+        return [
             "active": NSApp.isActive,
             "key": recorder.windowName(NSApp.keyWindow),
             "main": recorder.windowName(NSApp.mainWindow),

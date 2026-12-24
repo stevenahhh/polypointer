@@ -1,0 +1,61 @@
+import SeatCore
+
+public struct EngineLimits: Sendable {
+    public static let maxSeats = 4
+    /// Confirmation prompts one action may show before it is refused.
+    public static let maxPromptsPerAction = 3
+
+    public var actionTimeout: Duration
+    public var confirmationTimeout: Duration
+    public var releaseTimeout: Duration
+
+    public init(
+        actionTimeout: Duration = .seconds(10),
+        confirmationTimeout: Duration = .seconds(60),
+        releaseTimeout: Duration = .seconds(2)
+    ) {
+        self.actionTimeout = actionTimeout
+        self.confirmationTimeout = confirmationTimeout
+        self.releaseTimeout = releaseTimeout
+    }
+}
+
+/// The host app's handle. Only it can stop every seat and resume them; hand `engine` to the
+/// MCP host and keep this object in the app.
+public final class SeatHost: Sendable {
+    public let engine: SeatEngine
+
+    public init(
+        backends: [any InputBackend],
+        humanFocus: any HumanFocusSource,
+        denyList: LeaseDenyList,
+        clock: any EngineClock = SystemEngineClock(),
+        classifier: any RiskClassifier = IntentRiskClassifier(),
+        gate: any ConfirmationGate = DenyingConfirmationGate(),
+        guardPolicy: any GuardPolicy = VerifyOnlyGuardPolicy(),
+        limits: EngineLimits = EngineLimits()
+    ) {
+        engine = SeatEngine(
+            backends: backends, humanFocus: humanFocus, denyList: denyList, clock: clock,
+            classifier: classifier, gate: gate, guardPolicy: guardPolicy, limits: limits
+        )
+    }
+
+    /// Ends every action in flight and starts no new one until `resume`.
+    public func stopAll() async { await engine.stopAll() }
+
+    public func resume() async { await engine.resume() }
+
+    /// The engine's state, taken in one step, so its parts agree with each other.
+    public func snapshot() async -> EngineSnapshot { await engine.snapshot() }
+
+    /// Call this when the app of a leased window says something new about itself, for example another
+    /// bundle identifier. If the deny list denies the app as it is now, the lease ends: its action
+    /// stops with `leaseDenied`, input is released, and a window whose input was not confirmed
+    /// released stays out of leasing. Returns false when there was no such lease, or it is ending
+    /// already; otherwise returns after the release, also if the window closed meanwhile. A seat that
+    /// closes meanwhile releases by itself. This can then return before that release is over, but the
+    /// window stays with the closing seat until it is.
+    @discardableResult
+    public func endLeaseIfDenied(_ candidate: LeaseCandidate) async -> Bool { await engine.endLeaseIfDenied(candidate) }
+}

@@ -1,4 +1,5 @@
 import AppKit
+import CDPDriver
 import Darwin
 import MCPHost
 
@@ -25,9 +26,6 @@ final class GateBrowser {
         let window: Int
     }
 
-    static let antiThrottlingSwitches = [
-        "--disable-background-timer-throttling", "--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding",
-    ]
     private static let bundleIdentifier = "com.google.Chrome"
 
     let pid: pid_t
@@ -54,15 +52,12 @@ final class GateBrowser {
             at: profile, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
         let standby = try Standby(profile: profile)
         do {
-            var arguments = [
-                "--user-data-dir=\(profile.path)", "--remote-debugging-port=0", "--no-first-run", "--no-default-browser-check",
-                // Otherwise it asks for the keychain entry of the Chrome of the person, which can bring up a dialog.
-                "--use-mock-keychain",
-            ]
-            if antiThrottling { arguments += antiThrottlingSwitches }
+            // The lists of the app itself, so that what is measured here is what the app starts.
+            var arguments = BrowserHost.baseArguments(profile: profile)
+            if antiThrottling { arguments += BrowserHost.antiThrottlingSwitches }
             // Chrome gives each site its own process on a Mac; the headless shell does so only when told.
             if executable != nil { arguments.append("--site-per-process") }
-            arguments.append(method == .noStartupWindow ? "--no-startup-window" : url)
+            arguments.append(method == .noStartupWindow ? BrowserHost.noStartupWindow : url)
             let port = profile.appending(path: "DevToolsActivePort")
             let written = FileChanges(of: port)
             let started = try await launch(method, arguments, executable: executable)

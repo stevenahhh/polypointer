@@ -72,10 +72,12 @@ struct HostTests {
             // Once it runs, an agent may use it: nothing is launched.
             #expect(try await Self.opening(host, for: .agent) == nil)
             let arguments = try #require(launches.withLock { $0.count == 1 ? $0[0] : nil })
-            // The browser gate measures with this list. Change both or neither.
+            // What the counted runs of the browser gate had. Another list needs new runs.
             #expect(arguments == [
                 "--user-data-dir=\(profile.directory.path(percentEncoded: false))", "--remote-debugging-port=0",
                 "--no-first-run", "--no-default-browser-check", "--use-mock-keychain",
+                "--disable-background-timer-throttling", "--disable-backgrounding-occluded-windows",
+                "--disable-renderer-backgrounding", "--no-startup-window",
             ])
         }
     }
@@ -94,6 +96,43 @@ struct HostTests {
                 "credentials_enable_service": false, "profile": ["name": "Agent", "password_manager_enabled": false], "zoom": 2,
             ], "off before Chrome starts, and nothing else changed")
             #expect(try profile.directory.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup == true)
+        }
+    }
+
+    /// As the gate measured it. A browser goes on running after its last window was closed.
+    @Test func itsFirstWindowOpensBehindTheOthers() async throws {
+        try await Self.withProfile { profile in
+            let browser = FakeBrowser()
+            browser.setPages([])
+            let host = Self.host(profile, browser, launcher: Self.launcher(profile))
+            browser.after { if $0.method == "Target.createTarget" { browser.setPages([FakeBrowser.Page()]) } }
+            func windowsOpened() -> Int { browser.commands.filter { $0.method == "Target.createTarget" }.count }
+            for opened in 1...2 {
+                let refusal = try await Self.opening(host, for: .person)
+                #expect(refusal == nil)
+                let steps = browser.commands.filter { $0.session == nil && $0.method != "Target.attachToTarget" }
+                let first = steps.prefix(4).map(\.method)
+                #expect(first == ["Browser.getVersion", "Target.setDiscoverTargets", "Target.getTargets", "Target.createTarget"])
+                #expect(steps[1].params == ["discover": true])
+                #expect(steps[3].params == ["url": "about:blank", "newWindow": true, "background": true])
+                #expect(windowsOpened() == 1, "after \(opened) requests")
+            }
+            browser.setPages([])
+            let agent = try await Self.opening(host, for: .agent)
+            #expect(agent == nil && windowsOpened() == 1, "an agent opens none without a go")
+            let person = try await Self.opening(host, for: .person)
+            #expect(person == nil && windowsOpened() == 2)
+        }
+    }
+
+    @Test func aBrowserThatOpensNoWindowIsNotReachable() async throws {
+        try await Self.withProfile { profile in
+            let browser = FakeBrowser()
+            browser.setPages([])
+            browser.on { $0.method == "Target.createTarget" ? .error(-32000, "Failed to open a new tab") : nil }
+            let host = Self.host(profile, browser, launcher: Self.launcher(profile))
+            let refusal = try await Self.opening(host, for: .person)
+            #expect(refusal == .notReachable)
         }
     }
 

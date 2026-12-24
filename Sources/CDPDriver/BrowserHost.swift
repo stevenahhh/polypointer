@@ -6,7 +6,8 @@ import SystemKit
 
 /// Starts the browser. Plan todo 5 decides how, so that it does not take the front.
 public protocol BrowserLaunching: Sendable {
-    /// Starts Google Chrome with exactly these arguments and returns its process.
+    /// Starts a new instance of Google Chrome with exactly these arguments, without activating it, and returns
+    /// its process.
     func launch(arguments: [String]) async throws -> Int32
 }
 
@@ -82,38 +83,44 @@ public final class BrowserHost: Sendable {
     let held: HeldInput
     private let profile: BrowserProfile
     private let launcher: (any BrowserLaunching)?
-    private let extraArguments: [String]
     private let opener: any CDPSocketOpening
     private let state = Mutex(State())
 
-    /// `launcher` and `extraArguments` are what todo 5 measured; without a launcher nobody can start
-    /// the browser.
+    /// `launcher` starts the browser as todo 5 measured it; without one nobody can start it.
     public convenience init(
         profile: BrowserProfile = .standard, capabilities: CapabilityReport, launcher: (any BrowserLaunching)?,
-        extraArguments: [String] = [], clock: any EngineClock
+        clock: any EngineClock
     ) {
         self.init(
-            profile: profile, verdicts: BrowserVerdicts(capabilities), launcher: launcher,
-            extraArguments: extraArguments, opener: LoopbackSocketOpener(clock: clock), clock: clock
+            profile: profile, verdicts: BrowserVerdicts(capabilities), launcher: launcher, opener: LoopbackSocketOpener(clock: clock), clock: clock
         )
     }
 
     init(
         profile: BrowserProfile, verdicts: BrowserVerdicts, launcher: (any BrowserLaunching)?,
-        extraArguments: [String] = [], opener: any CDPSocketOpening, clock: any EngineClock
+        opener: any CDPSocketOpening, clock: any EngineClock
     ) {
         self.profile = profile
         self.verdicts = verdicts
         self.launcher = launcher
-        self.extraArguments = extraArguments
         self.opener = opener
         self.clock = clock
         held = HeldInput(clock: clock)
     }
 
-    /// How the browser of this app is started. The browser gate must start it with exactly these, or its
-    /// verdicts say nothing about this app; what varies between its runs comes as `extraArguments`.
-    public static func arguments(profile directory: URL) -> [String] {
+    /// How the browser of this app is started: as the counted runs of the browser gate did it, whose verdicts
+    /// hold for nothing else. The gate takes these lists from here and varies only the last two.
+    static func arguments(profile directory: URL) -> [String] {
+        baseArguments(profile: directory) + antiThrottlingSwitches + [noStartupWindow]
+    }
+
+    public static let antiThrottlingSwitches = [
+        "--disable-background-timer-throttling", "--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding",
+    ]
+    /// Chrome shows its first window in front. So it starts without one, and `openFirstWindow` opens it behind.
+    public static let noStartupWindow = "--no-startup-window"
+
+    public static func baseArguments(profile directory: URL) -> [String] {
         [
             "--user-data-dir=\(directory.path(percentEncoded: false))", "--remote-debugging-port=0",
             "--no-first-run", "--no-default-browser-check",
@@ -127,12 +134,12 @@ public final class BrowserHost: Sendable {
 
     // MARK: The browser of this app
 
-    /// The process of the running browser, started first if necessary. Requests that come together
-    /// share one start.
+    /// The process of the running browser, started first if necessary, with at least one window. Requests that
+    /// come together share one start.
     @discardableResult
     public func open(for requester: BrowserRequester) async throws(BrowserRefusal) -> Int32 {
-        if let running = await running() { return running }
         guard requester == .person || verdicts.launch == .go else {
+            if let running = await running() { return running }
             throw .onlyThePersonMayLaunch(menuStep: Self.menuStep)
         }
         let opening = state.withLock { state in
@@ -161,7 +168,7 @@ public final class BrowserHost: Sendable {
     }
 
     private func start() async -> Result<Int32, BrowserRefusal> {
-        if let running = await running() { return .success(running) }
+        if let running = await running() { return await openFirstWindow(of: running) ? .success(running) : .failure(.notReachable) }
         guard let launcher else { return .failure(.noLaunchMethod) }
         let deadline = clock.now + Self.launchTimeout
         let changes: AsyncStream<Void>
@@ -171,16 +178,34 @@ public final class BrowserHost: Sendable {
             try profile.turnOffPasswordSaving()
             try profile.removeOldEndpoint()
             changes = try profile.endpointChanges()
-            pid = try await launcher.launch(arguments: Self.arguments(profile: profile.directory) + extraArguments)
+            pid = try await launcher.launch(arguments: Self.arguments(profile: profile.directory))
         } catch {
             return .failure(.launchFailed)
         }
         guard let endpoint = await firstEndpoint(after: changes, until: deadline) else { return .failure(.notReachable) }
         do {
             try await connect(pid: pid, endpoint: endpoint, isPersons: false, within: Self.connectTimeout)
-            return .success(pid)
         } catch {
             return .failure(.notReachable)
+        }
+        return await openFirstWindow(of: pid) ? .success(pid) : .failure(.notReachable)
+    }
+
+    /// Opens a window behind all others, by the steps that the gate measured. A browser that has a window, or
+    /// goes on running after its last one was closed, is asked first.
+    private func openFirstWindow(of pid: Int32) async -> Bool {
+        let deadline = clock.now + Self.connectTimeout
+        guard let control = try? await link(for: pid)?.control(until: deadline) else { return false }
+        do {
+            _ = try await control.call("Target.setDiscoverTargets", ["discover": true], until: deadline)
+            let targets = try await control.call("Target.getTargets", until: deadline)["targetInfos"]?.array ?? []
+            if targets.contains(where: { $0["type"] == "page" }) { return true }
+            _ = try await control.call(
+                "Target.createTarget", ["url": "about:blank", "newWindow": true, "background": true], until: deadline
+            )
+            return true
+        } catch {
+            return false
         }
     }
 

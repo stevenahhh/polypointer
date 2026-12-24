@@ -42,7 +42,7 @@ struct HeadlessTests {
             self.process = process
             let launcher = FakeLauncher { arguments in
                 process.executableURL = URL(filePath: headlessShell!)
-                process.arguments = arguments + switches + [page.absoluteString]
+                process.arguments = arguments + switches
                 process.standardError = FileHandle.nullDevice
                 process.standardOutput = FileHandle.nullDevice
                 try process.run()
@@ -56,6 +56,15 @@ struct HeadlessTests {
             let pid = try await within(30) { try await host.open(for: .person) }
             window = WindowRef(pid: pid, windowID: 1)
             let frame = CGRect(x: 0, y: 0, width: 800, height: 600)
+            let link = try #require(host.link(for: pid)), clock = clock
+            try await within {
+                let deadline = clock.now + .seconds(5), pages = try await link.pages(until: deadline)
+                try #require(pages.count == 1, "the browser starts with one window")
+                let connection = try await link.connect(until: deadline)
+                defer { connection.close() }
+                let session = try await BrowserLink.attach(pages[0].target, on: connection, until: deadline)
+                _ = try await connection.call("Page.navigate", ["url": .string(page.absoluteString)], session: session, until: deadline)
+            }
             driver = BrowserDriver(host: host, windows: FakeWindows([BrowserWindow(id: 1, frame: frame, title: nil)]))
             do {
                 try await wait(for: "ready")

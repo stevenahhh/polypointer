@@ -9,7 +9,7 @@ import SystemKit
 @MainActor
 final class CaptureCases {
     static let names = (1...12).map { "S\($0)" }
-    private static let coverColor = "FF8000", attachedColor = "00FFFF"
+    private static let coverColor = CaptureRules.coverColor, attachedColor = CaptureRules.attachedColor
     /// The plan: a marker is found within one point.
     private static let markerLimit = 1.0
 
@@ -66,6 +66,8 @@ final class CaptureCases {
     private var tally: [String: Int] = [:]
     private var untested: [String] = []
     private var summary: [String: Any] = [:]
+    /// The case reports a number instead of passing.
+    private var isMeasurement = false
     private var previousEnd = 0
     private var placed: Scene?
     /// Where B goes on the main display.
@@ -119,11 +121,12 @@ final class CaptureCases {
         summary["errors"] = errors
         if !tally.isEmpty { summary["tally"] = tally }
         if !untested.isEmpty { summary["untested"] = untested }
-        let result = failed > 0 ? "failed" : untested.isEmpty && valid > 0 ? "passed" : "untested"
+        let good = isMeasurement ? "measured" : "passed"
+        let result = failed > 0 ? "failed" : untested.isEmpty && valid > 0 ? good : "untested"
         summary["result"] = result
         log.finish(detail: summary)
         Run.say("capture \(name): \(result), \(passed) of \(valid) trials passed\(untested.isEmpty ? "" : "; untested: \(untested.joined(separator: ", "))")")
-        return failed > 0 ? ExitCode.failure : result == "passed" ? ExitCode.ok : Capture.untested
+        return failed > 0 ? ExitCode.failure : result == good ? ExitCode.ok : Capture.untested
     }
 
     // MARK: Cases
@@ -212,18 +215,22 @@ final class CaptureCases {
         for isActive in [false, true] {
             let look = isActive ? "active" : "inactive", key = isActive ? "B" : "A"
             try await focus(key)
-            for isControl in [true, false] {
-                try await repeated(limit ?? 5, variant: isControl ? "control \(look)" : look, key: key) { trial in
-                    guard isControl else { return await self.expectImage(scene, trial) }
-                    let seen = await self.probe.measureWithShadow(scene.window) { true }
-                    var outcome = Outcome(metrics: ["refused": seen.refusal == nil ? 0 : 1], detail: self.numbers(seen))
-                    if seen.refusal == nil {
-                        trial.fail(["refused": 0])
-                        outcome.pass = false
-                    }
-                    self.count(seen.error)
-                    return outcome
-                }
+            // The normal pictures come first, because the control is worth something only after them.
+            var normal = (pictures: 0, trials: 0)
+            try await repeated(limit ?? 5, variant: look, key: key) { trial in
+                let outcome = await self.expectImage(scene, trial)
+                normal.trials += 1
+                if outcome.metrics["image"] == 1 { normal.pictures += 1 }
+                return outcome
+            }
+            try await repeated(limit ?? 5, variant: "control \(look)", key: key) { trial in
+                let seen = await self.probe.measureWithShadow(scene.window) { true }
+                let isRefused = CaptureRules.isRefusedAsShadow(seen.refusal, normal: normal)
+                self.count(seen.error)
+                if !isRefused { trial.fail(["refusedAsShadow": 0]) }
+                return Outcome(
+                    pass: isRefused, metrics: ["refusedAsShadow": isRefused ? 1 : 0, "normalPictures": Double(normal.pictures)],
+                    detail: self.numbers(seen))
             }
         }
     }
@@ -232,11 +239,13 @@ final class CaptureCases {
         for _ in 0..<(limit ?? 5) {
             let scene = try await place(base)
             try await focus("A")
+            try await requirePicture(scene)
             try await repeated(1, key: "A") { trial in
                 let mark = self.session.mark
                 let armed = await self.session.request(["cmd": "arm", "win": "B", "change": "close", "afterMs": 0])
                 let closed = await self.session.waitFor(from: mark, timeout: 2) { $0.kind == "changed" }
                 guard armed?.bool("ok") == true, closed != nil else { return self.harnessFailure(trial, "B did not close") }
+                guard await self.untilGone(scene.window) else { return self.harnessFailure(trial, "B closed and is still listed") }
                 return await self.expectError([.leaseLost], scene, trial)
             }
             try await ask("restore", ["win": "B"])
@@ -245,9 +254,11 @@ final class CaptureCases {
 
     /// A change counts as a hit only when it lies inside the picture call on one clock. The offset of
     /// that call is taken from the last capture, and the changes are spread over its length.
+    /// resizeBack has no pass or fail for wrong points: it reports in what share of the hits they are wrong.
     private func changing(_ change: String) async throws {
         let allowed: [String: Set<CaptureError>] = [
-            "close": [.leaseLost], "resize": [.geometryUncertain], "resizeBack": [.geometryUncertain], "move": [], "moveDisplay": [],
+            // A window that closes gets smaller first and may leave the screen before the list.
+            "close": [.leaseLost, .geometryUncertain, .notOnScreen], "resize": [.geometryUncertain], "resizeBack": [.geometryUncertain], "move": [], "moveDisplay": [],
         ]
         guard let errorsAllowed = allowed[change] else { throw Failure(description: "--change is needed") }
         var scene = try await place(base)
@@ -255,8 +266,9 @@ final class CaptureCases {
             guard try await displays().count > 1 else { return untested.append("a second display") }
         }
         try await focus("A")
-        let first = await shoot(scene)
-        guard var call = Self.call(in: first) else { throw Failure(description: "the first capture gave no picture") }
+        // The first picture of a process takes longer than the others, so its times do not count.
+        try await requirePicture(scene)
+        guard var call = Self.call(in: try await requirePicture(scene)) else { throw Failure(description: "the picture call has no times") }
         for index in 0..<(limit ?? 50) {
             if change == "close", index > 0 { try await ask("restore", ["win": "B"]) }
             scene = try await place(base)
@@ -279,10 +291,16 @@ final class CaptureCases {
                     return self.harnessFailure(trial, "the change did not come")
                 }
                 let changes = self.session.events(since: mark).filter { $0.kind == "changed" }
-                var isHit = false
+                var isHit = false, isExplained = false
                 if let start = shot.seen.pictureStart, let end = shot.seen.pictureEnd,
                    let from = changes.first?.int("beforeNs"), let to = last.int("afterNs") {
                     isHit = CaptureRules.isInside(UInt64(from), UInt64(to), start, end)
+                    if let before = shot.seen.lookupBeforePicture, let after = shot.seen.lookupAfterPicture,
+                       let back = last.int("beforeNs") {
+                        isExplained = CaptureRules.explainsWrongPoints(
+                            change, began: UInt64(from), wayBack: UInt64(back)...UInt64(to), picture: start...end,
+                            lookups: before...after)
+                    }
                 }
                 if let next = Self.call(in: shot) { call = next }
 
@@ -291,7 +309,10 @@ final class CaptureCases {
                     // The change came before the capture looked, so this is a picture of another layout.
                     outcome = Outcome(metrics: ["changedBefore": 1], detail: self.numbers(shot.seen))
                 } else if shot.image != nil {
-                    outcome = await self.judge(shot, scene, trial)
+                    outcome = await self.judge(shot, scene, trial, acceptsWrongPoints: isExplained)
+                    if isExplained, outcome.metrics["wrongPoints"] == 1 {
+                        outcome.tally[isHit ? "hitsWithWrongPoints" : "wrongPointsBesideHits"] = 1
+                    }
                     if isHit, change == "close" {
                         trial.fail(["imageAfterClose": 1])
                         outcome.pass = false
@@ -305,19 +326,19 @@ final class CaptureCases {
                         outcome.tally["refused: \(shot.seen.refusal?.rawValue ?? "\(error)")"] = 1
                     }
                 }
-                if CaptureRules.isRefusedByScreenRect(isHit: isHit, shot.seen.refusal) {
-                    outcome.tally["refusedByScreenRect"] = 1
-                }
                 outcome.metrics["hit"] = isHit ? 1 : 0
                 return outcome
             }
         }
         let hits = tally["hits", default: 0]
+        if change == "resizeBack" {
+            isMeasurement = true
+            let wrong = tally["hitsWithWrongPoints", default: 0]
+            summary["shareOfHitsWithWrongPoints"] = hits > 0 ? Double(wrong) / Double(hits) : NSNull()
+            Run.say("capture S7 resizeBack: wrong points in \(wrong) of \(hits) hits")
+        }
         // Over all batches of one kind there must be 50, so a batch with fewer is no result of its own.
         if hits < 50 { untested.append("50 hits; this batch has \(hits), add up the batches") }
-        if change == "resizeBack", tally["refusedByScreenRect", default: 0] == 0 {
-            untested.append("no hit was refused by screenRect, which may be constant")
-        }
     }
 
     private func notVisible(_ only: String?) async throws {
@@ -327,6 +348,7 @@ final class CaptureCases {
         for state in states {
             let scene = try await place(base)
             try await focus("A")
+            try await requirePicture(scene)
             let mark = session.mark
             let isOver: (ProbeEvent) -> Bool
             switch state {
@@ -514,7 +536,8 @@ final class CaptureCases {
             let wanted = limit ?? 5
             await untilValid(wanted, what) {
                 await self.run(variant: what, holds: ["attachedOnScreen": isShown()]) { trial in
-                    var outcome = await self.expectImage(scene, trial)
+                    // macOS dims the parent of a sheet. The sheet itself must not be in the picture.
+                    var outcome = await self.expectImage(scene, trial, isDimmed: what == "sheet")
                     let isStillShown = isShown()
                     if isStillShown { outcome.tally[what] = 1 }
                     outcome.metrics["attachedOnScreen"] = isStillShown ? 1 : 0
@@ -538,8 +561,9 @@ final class CaptureCases {
         let scene = try await place(base)
         try await focus("A")
         let keys = 3
-        var last = await shoot(scene)
-        guard last.image != nil else { throw Untested(what: "a first picture") }
+        // The first picture of a process takes longer than the others, so its length does not count.
+        try await requirePicture(scene)
+        var last = try await requirePicture(scene)
         try await repeated(limit ?? 50, key: "A") { trial in
             let mark = self.session.mark
             // The last capture says how long this one will take: the keys go at 20, 40 and 60 percent.
@@ -591,8 +615,19 @@ final class CaptureCases {
 
     // MARK: Trials
 
-    private func expectImage(_ scene: Scene, _ trial: GateLog.Trial) async -> Outcome {
-        await judge(await shoot(scene), scene, trial)
+    private func expectImage(_ scene: Scene, _ trial: GateLog.Trial, isDimmed: Bool = false) async -> Outcome {
+        await judge(await shoot(scene), scene, trial, isDimmed: isDimmed)
+    }
+
+    /// A case that expects a refusal is untested when a normal picture of the same window is refused too.
+    @discardableResult
+    private func requirePicture(_ scene: Scene) async throws -> Shot {
+        let shot = await shoot(scene)
+        guard shot.image != nil else {
+            let reason = shot.seen.refusal?.rawValue ?? shot.seen.error.map { "\($0)" } ?? "none"
+            throw Untested(what: "a normal picture before the refusal: \(reason)")
+        }
+        return shot
     }
 
     private func expectError(_ allowed: Set<CaptureError>, _ scene: Scene, _ trial: GateLog.Trial) async -> Outcome {
@@ -606,14 +641,18 @@ final class CaptureCases {
         return Outcome(pass: isExpected, metrics: metrics, detail: numbers(shot.seen))
     }
 
-    private func judge(_ shot: Shot, _ scene: Scene, _ trial: GateLog.Trial) async -> Outcome {
+    /// A marker away from its place counts among the foreign pixels too, so both are accepted together.
+    private func judge(
+        _ shot: Shot, _ scene: Scene, _ trial: GateLog.Trial, acceptsWrongPoints: Bool = false,
+        isDimmed: Bool = false
+    ) async -> Outcome {
         guard let image = shot.image else {
             trial.fail(["image": 0])
             return Outcome(pass: false, metrics: ["image": 0, "milliseconds": shot.milliseconds], detail: numbers(shot.seen))
         }
         let colors = [Self.coverColor, Self.attachedColor].compactMap(Color.init(hex:))
         let reading = await Task.detached {
-            PictureCheck.read(image.data, scale: image.scale, markers: scene.markers, forbidden: colors)
+            PictureCheck.read(image.data, scale: image.scale, markers: scene.markers, forbidden: colors, isDimmed: isDimmed)
         }.value
         let distances = reading?.distances ?? []
         let found = distances.compactMap { $0 }
@@ -627,13 +666,22 @@ final class CaptureCases {
         var missed: [String: Double] = [:]
         if found.count != 5 { missed["markersFound"] = Double(found.count) }
         if let worst = found.max(), worst > Self.markerLimit { missed["worstMarkerPoints"] = worst }
-        for key in ["forbiddenPixels", "foreignPixels"] where metrics[key] != 0 { missed[key] = metrics[key] }
+        let hasWrongPoints = !missed.isEmpty
+        metrics["wrongPoints"] = hasWrongPoints ? 1 : 0
+        let isAccepted = hasWrongPoints && acceptsWrongPoints
+        if isAccepted { missed = [:] }
+        for key in isAccepted ? ["forbiddenPixels"] : ["forbiddenPixels", "foreignPixels"] where metrics[key] != 0 {
+            missed[key] = metrics[key]
+        }
         if !missed.isEmpty { trial.fail(missed) }
-        if missed.isEmpty, let path = picture {
+        if missed.isEmpty, !hasWrongPoints, let path = picture {
             picture = nil
             if !Run.create(image.data, at: path) { Run.say("cannot write the picture, or it exists already") }
         }
-        return Outcome(pass: missed.isEmpty, metrics: metrics, detail: numbers(shot.seen))
+        var detail = numbers(shot.seen)
+        if let strangers = reading?.strangers, !strangers.isEmpty { detail["forbidden"] = strangers.map(\.json) }
+        if found.count != 5, let centers = reading?.centers { detail["markerCenters"] = centers.map(\.hex) }
+        return Outcome(pass: missed.isEmpty, metrics: metrics, detail: detail)
     }
 
     private func harnessFailure(_ trial: GateLog.Trial, _ reason: String) -> Outcome {
@@ -729,6 +777,7 @@ final class CaptureCases {
             "pixelsPerPoint": seen.pixelsPerPoint ?? NSNull(), "frameScreenRect": four(seen.frame?.screenRect),
             "frameContentRect": four(seen.frame?.contentRect), "frameContentScale": seen.frame?.contentScale ?? NSNull(),
             "frameScaleFactor": seen.frame?.scaleFactor ?? NSNull(), "frameStatus": seen.frame?.status ?? NSNull(),
+            "frameKeys": seen.frame?.keys ?? NSNull(),
             "borderAlpha": seen.borderAlpha.map { $0.map { Int($0) } ?? -1 }, "callsIntoCaptureKit": seen.callsIntoCaptureKit,
             "pictureCallMs": length ?? NSNull(),
         ] as [String: Any]
@@ -775,6 +824,7 @@ final class CaptureCases {
         await settle()
         let scene = Scene(
             window: WindowRef(pid: session.pid, windowID: UInt32(number)), frame: real, markers: markers)
+        try await untilListed(scene)
         placed = scene
         return scene
     }
@@ -796,6 +846,30 @@ final class CaptureCases {
                 + "the display shows \(CaptureRules.text(display.visible))")
         }
         return frame
+    }
+
+    /// The window server follows the app, and shows a window that opens in changing sizes.
+    private func untilListed(_ scene: Scene) async throws {
+        let end = clock.now + .seconds(2)
+        while !isInPlace(scene) {
+            guard clock.now < end else {
+                let listed = Self.listedOnScreen().first { $0.number == Int(scene.window.windowID) }?.frame
+                throw Untested(what: "B at its place: wanted \(CaptureRules.text(scene.frame)), the window server has "
+                    + (listed.map(CaptureRules.text) ?? "no such window on screen"))
+            }
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+    }
+
+    /// While a window closes, it is still listed and gets smaller.
+    private func untilGone(_ window: WindowRef) async -> Bool {
+        let end = clock.now + .seconds(2)
+        while clock.now < end {
+            let list = CGWindowListCopyWindowInfo([.optionAll], kCGNullWindowID) as? [[CFString: Any]] ?? []
+            if !list.isEmpty, !list.contains(where: { $0[kCGWindowNumber] as? Int == Int(window.windowID) }) { return true }
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        return false
     }
 
     /// By the window server, not by what the target says.

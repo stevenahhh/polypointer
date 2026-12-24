@@ -34,12 +34,16 @@ public struct Surroundings: Hashable, Sendable {
 
     /// Of an action with two ends, such as a drag: the nearest texts of both take turns. Not known
     /// when one of them is not.
-    public func joined(with other: Surroundings) -> Surroundings {
-        guard let texts, let others = other.texts else { return .unknown }
-        let turns = (0..<Self.maxTexts).flatMap { place in
-            [texts, others].filter { place < $0.count }.map { $0[place] }
+    public func joined(with other: Surroundings) -> Surroundings { .joined([self, other]) }
+
+    /// The same for an action that reaches several controls.
+    public static func joined(_ all: [Surroundings]) -> Surroundings {
+        let texts = all.compactMap(\.texts)
+        guard texts.count == all.count else { return .unknown }
+        let turns = (0..<maxTexts).flatMap { place in
+            texts.filter { place < $0.count }.map { $0[place] }
         }
-        return Surroundings(texts: Self.shortened(turns), whole: [whole, other.whole].hashValue)
+        return Surroundings(texts: shortened(turns), whole: all.map(\.whole).hashValue)
     }
 
     /// Whether the whole text is a time that goes on by itself: seconds, minutes or hours ago or left, or a
@@ -48,18 +52,21 @@ public struct Surroundings: Hashable, Sendable {
     /// because it can be what tells two items apart.
     public static func changesByItself(_ text: String) -> Bool {
         let plain = visible(text).precomposedStringWithCanonicalMapping
-        // Drivers ask this about every text of a window, and the expressions are slow. Each form starts and
-        // ends with one of these, and only a clock ends with a digit.
+        // Drivers ask this about every text of a window. Each form starts and ends with one of these, and only
+        // a clock ends with a digit.
         guard let first = plain.unicodeScalars.first, let last = plain.unicodeScalars.last,
               "0123456789방약오aAjJ".unicodeScalars.contains(first), "0123456789금전후음wWoOtTgGmM".unicodeScalars.contains(last),
               !("0"..."9").contains(last) || plain.unicodeScalars.contains(":")
         else { return false }
-        let korean = #/\s*(방금(\s?전)?|(약\s?)?[0-9]+\s?(초|분|시간)\s?(전|후|남음))\s*/#
-        let english = #/\s*(just now|(about\s)?([0-9]+|an?)\s?(s|secs?|seconds?|m|mins?|minutes?|h|hrs?|hours?)\s(ago|left|remaining))\s*/#
-        let clock = #/\s*((오전|오후)\s?)?[0-9]{1,2}:[0-9]{2}:[0-9]{2}(\s?(am|pm))?\s*/#
-        return plain.wholeMatch(of: korean) != nil || plain.wholeMatch(of: english.ignoresCase()) != nil
-            || plain.wholeMatch(of: clock.ignoresCase()) != nil
+        return plain.wholeMatch(of: korean) != nil || plain.wholeMatch(of: english) != nil || plain.wholeMatch(of: clock) != nil
     }
+
+    // A literal is parsed again each time it is evaluated, so each is evaluated once. `Regex` is not `Sendable`
+    // because it can hold closures. These hold none, and the library publishes the compiled form atomically.
+    private nonisolated(unsafe) static let korean = #/\s*(방금(\s?전)?|(약\s?)?[0-9]+\s?(초|분|시간)\s?(전|후|남음))\s*/#
+    private nonisolated(unsafe) static let english =
+        #/\s*(just now|(about\s)?([0-9]+|an?)\s?(s|secs?|seconds?|m|mins?|minutes?|h|hrs?|hours?)\s(ago|left|remaining))\s*/#.ignoresCase()
+    private nonisolated(unsafe) static let clock = #/\s*((오전|오후)\s?)?[0-9]{1,2}:[0-9]{2}:[0-9]{2}(\s?(am|pm))?\s*/#.ignoresCase()
 
     /// Without the characters that show nothing and with single spaces between words, so that neither
     /// uses up the length.

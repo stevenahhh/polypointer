@@ -17,8 +17,8 @@ public enum CaptureError: Error, Hashable, Sendable {
     /// The window was resized meanwhile, or its size is not certain, so pixels could not be
     /// converted to window points. Ask again.
     case geometryUncertain
-    /// Nothing solid touches the border of the picture. It may contain a shadow, which would shift
-    /// every point, or the window draws its own shape inside a transparent margin. Asking again does
+    /// Nothing solid touches one of the four sides of the picture. It may contain a shadow, which would
+    /// shift every point, or the window draws its own shape inside a transparent margin. Asking again does
     /// not help while the window looks like this.
     case borderEmpty
     /// An earlier capture of this window has not returned.
@@ -77,6 +77,9 @@ public final class WindowCapture: Sendable {
     }
 
     /// Returns the whole window, or throws within the timeout and returns no image.
+    ///
+    /// A window that changes its size and back between the lookups before and after the picture is not
+    /// noticed. The points of such an image can be off, so take points for actions from the elements.
     ///
     /// `isLeased` says whether the caller's seat still holds `window`. It is asked before the
     /// capture, between its steps and, together with the window, once more after everything else.
@@ -193,13 +196,13 @@ public final class WindowCapture: Sendable {
         let taken = await answer { found.filter.frame(width: geometry.width, height: geometry.height, $0) }
         _ = try await check(window, against: start, until: deadline, isLeased: isLeased)
         let frame = try taken.get()
-        // The lookups cannot see a window that was resized for the picture and is back. The frame can,
-        // if its rectangle belongs to the moment of the picture.
+        // The lookups before and after the picture agree. They cannot see a window that was resized for
+        // the picture and is back; a rectangle can, but macOS 27.3 gives none with a single picture.
         guard frame.image.width == geometry.width, frame.image.height == geometry.height,
-              let captured = frame.windowSize, CaptureGeometry.isSame(captured, start.size)
+              frame.windowSize.map({ CaptureGeometry.isSame($0, start.size) }) ?? true
         else { throw .geometryUncertain }
         let encoded: Result<Data, CaptureError> = await offPool { [encode] in
-            if WindowBorder.isEmpty(in: frame.image) {
+            if WindowBorder.hasGap(in: frame.image) {
                 return .failure(WindowBorder.isBlank(frame.image) ? .unavailable : .borderEmpty)
             }
             return encode(frame.image).map { .success($0) } ?? .failure(.unavailable)

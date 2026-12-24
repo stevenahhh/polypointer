@@ -32,7 +32,7 @@ protocol CaptureFilter: Sendable {
 
 struct CapturedFrame: Sendable {
     let image: CGImage
-    /// In points, when the picture was taken. Nil when the system did not say.
+    /// In points, when the picture was taken. Nil when the system did not say, as on macOS 27.3.
     let windowSize: CGSize?
 }
 
@@ -74,10 +74,9 @@ struct LiveCaptureSystem: CaptureSystem {
         return configuration
     }
 
-    /// Nil when the buffer holds no picture. `screenRect` is documented only as the "onscreen
-    /// location of the captured content". A capture is refused when it is missing or its size is not
-    /// the window's. A rectangle that always has the window's size, whatever the picture shows, would
-    /// not be noticed: then a resize that is taken back during the picture gives wrong points.
+    /// Nil when the buffer holds no picture. ScreenCaptureKit documents `screenRect` for the frames of a
+    /// stream and promises it to no call that takes a single picture. If it comes, its size must be the
+    /// window's. Without it, a resize that is taken back during the picture call gives wrong points.
     static func frame(from buffer: CMSampleBuffer) -> CapturedFrame? {
         guard let pixels = buffer.imageBuffer, let image = image(from: pixels) else { return nil }
         let attachments = CMSampleBufferGetSampleAttachmentsArray(buffer, createIfNecessary: false)

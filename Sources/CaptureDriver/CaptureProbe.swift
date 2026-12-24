@@ -11,7 +11,7 @@ import SystemKit
 @_spi(CaptureProbe) public struct CaptureMeasurement: Sendable {
     /// Which check refused the picture.
     public enum Refusal: String, Sendable {
-        case lookup, listing, filter, conversion, pictureSize, noScreenRect, screenRect, border
+        case lookup, listing, filter, conversion, pictureSize, screenRect, border
     }
 
     /// What ScreenCaptureKit attached to the picture.
@@ -22,6 +22,8 @@ import SystemKit
         public let scaleFactor: Double?
         /// The raw value of `SCFrameStatus`; 0 is complete.
         public let status: Int?
+        /// What was attached at all. Nil when nothing was, which differs from values that could not be read.
+        public let keys: [String]?
     }
 
     public fileprivate(set) var error: CaptureError?
@@ -45,6 +47,10 @@ import SystemKit
     /// was started.
     public fileprivate(set) var pictureStart: UInt64?
     public fileprivate(set) var pictureEnd: UInt64?
+    /// On the same clock: when the last size lookup before the picture call began, and when the first one
+    /// after it ended. A window that has another size only between them is not noticed.
+    public fileprivate(set) var lookupBeforePicture: UInt64?
+    public fileprivate(set) var lookupAfterPicture: UInt64?
     /// How long before the return the last answers were asked for.
     public fileprivate(set) var answerAge: Duration?
     fileprivate var sizeChanged = false
@@ -129,6 +135,7 @@ extension CaptureMeasurement.Frame {
         contentScale = details?[.contentScale] as? Double
         scaleFactor = details?[.scaleFactor] as? Double
         status = details?[.status] as? Int
+        keys = (attachments as? [NSDictionary])?.first.map { $0.allKeys.map { "\($0)" }.sorted() }
     }
 }
 
@@ -192,7 +199,7 @@ private extension CaptureMeasurement {
         if differs(contentSize) { return .filter }
         guard let askedPixels else { return .conversion }
         if picturePixels != askedPixels { return .pictureSize }
-        return capturedSize == nil ? .noScreenRect : .screenRect
+        return .screenRect
     }
 }
 
@@ -203,9 +210,16 @@ private struct MeasuredLookup: WindowLookup {
 
     func facts(of window: WindowRef) throws -> WindowFacts? {
         record.asked(at: clock.now)
+        let began = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW)
         let facts = try base.facts(of: window)
+        let ended = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW)
         if let size = facts?.size {
             record.update { measurement in
+                if measurement.pictureStart == nil {
+                    measurement.lookupBeforePicture = began
+                } else if measurement.lookupAfterPicture == nil {
+                    measurement.lookupAfterPicture = ended
+                }
                 if let first = measurement.windowSize {
                     if !CaptureGeometry.isSame(first, size) { measurement.sizeChanged = true }
                 } else {

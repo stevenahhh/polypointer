@@ -81,10 +81,12 @@ final class PromptView: NSView {
         ))
 
         func button(_ choice: PromptChoice, _ title: String) -> ClickOnlyButton {
-            ClickOnlyButton(
+            let button = ClickOnlyButton(
                 title: title, help: content.voiceOverHelp, onDown: { onDown(choice, $0) },
                 onUp: { inside, input in onUp(inside ? choice : nil, input) }
             )
+            button.identifier = PromptPart.button(choice)
+            return button
         }
         let buttons = NSStackView(views: [button(.deny, content.deny), button(.approve, content.approve)])
         buttons.distribution = .fillEqually
@@ -183,6 +185,7 @@ final class PromptPanel: NSObject, PromptSurface, NSWindowDelegate {
         self.voiceOver = voiceOver
         super.init()
         panel.hasShadow = true
+        panel.identifier = PromptPart.panel
         panel.delegate = self
         // What was announced before VoiceOver was on, nobody heard.
         voiceOver.onTurnedOn = { [weak self] in

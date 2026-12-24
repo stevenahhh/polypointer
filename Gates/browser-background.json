@@ -1,0 +1,785 @@
+{
+  "gate": "browser-background",
+  "osBuild": "26C62",
+  "build": "497fbee6dbc591d7",
+  "settings": {
+    "antiThrottling": true,
+    "focusEmulation": true,
+    "launchMethod": "no-startup-window",
+    "page": "drop-target"
+  },
+  "trials": 350,
+  "passes": 350,
+  "metrics": {
+    "launch": {
+      "closed": {
+        "count": 30,
+        "sum": 30,
+        "min": 1,
+        "max": 1,
+        "mean": 1.0,
+        "p50": 1,
+        "p95": 1,
+        "p99": 1
+      },
+      "frontmostChanges": {
+        "count": 30,
+        "sum": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0.0,
+        "p50": 0,
+        "p95": 0,
+        "p99": 0
+      },
+      "keyWindowChanges": {
+        "count": 30,
+        "sum": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0.0,
+        "p50": 0,
+        "p95": 0,
+        "p99": 0
+      },
+      "loadSeconds": {
+        "count": 30,
+        "sum": 18.88534104177961,
+        "min": 0.44617116666631773,
+        "max": 0.9156102500273846,
+        "mean": 0.6295113680593204,
+        "p50": 0.6322863333043642,
+        "p95": 0.8048400416737422,
+        "p99": 0.9156102500273846
+      },
+      "pageLoaded": {
+        "count": 30,
+        "sum": 30,
+        "min": 1,
+        "max": 1,
+        "mean": 1.0,
+        "p50": 1,
+        "p95": 1,
+        "p99": 1
+      },
+      "windowsOverFront": {
+        "count": 30,
+        "sum": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0.0,
+        "p50": 0,
+        "p95": 0,
+        "p99": 0
+      }
+    },
+    "coveredDrag": {
+      "dragEnded": {
+        "count": 100,
+        "sum": 100,
+        "min": 1,
+        "max": 1,
+        "mean": 1.0,
+        "p50": 1,
+        "p95": 1,
+        "p99": 1
+      },
+      "dragSeconds": {
+        "count": 100,
+        "sum": 1.122931666614022,
+        "min": 0.0057945416192524135,
+        "max": 0.01993595832027495,
+        "mean": 0.01122931666614022,
+        "p50": 0.011090583342593163,
+        "p95": 0.012774374976288527,
+        "p99": 0.013869958347640932
+      },
+      "frontmostChanges": {
+        "count": 100,
+        "sum": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0.0,
+        "p50": 0,
+        "p95": 0,
+        "p99": 0
+      },
+      "keyWindowChanges": {
+        "count": 100,
+        "sum": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0.0,
+        "p50": 0,
+        "p95": 0,
+        "p99": 0
+      },
+      "leftPlace": {
+        "count": 100,
+        "sum": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0.0,
+        "p50": 0,
+        "p95": 0,
+        "p99": 0
+      },
+      "payloadIntact": {
+        "count": 100,
+        "sum": 100,
+        "min": 1,
+        "max": 1,
+        "mean": 1.0,
+        "p50": 1,
+        "p95": 1,
+        "p99": 1
+      },
+      "trustedDrop": {
+        "count": 100,
+        "sum": 100,
+        "min": 1,
+        "max": 1,
+        "mean": 1.0,
+        "p50": 1,
+        "p95": 1,
+        "p99": 1
+      }
+    },
+    "sameSiteIframe": {
+      "dragEnded": {
+        "count": 100,
+        "sum": 100,
+        "min": 1,
+        "max": 1,
+        "mean": 1.0,
+        "p50": 1,
+        "p95": 1,
+        "p99": 1
+      },
+      "dragSeconds": {
+        "count": 100,
+        "sum": 1.8358874169643968,
+        "min": 0.010699000034946948,
+        "max": 0.02173262502765283,
+        "mean": 0.01835887416964397,
+        "p50": 0.019238791661337018,
+        "p95": 0.02063450001878664,
+        "p99": 0.021199958340730518
+      },
+      "frontmostChanges": {
+        "count": 100,
+        "sum": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0.0,
+        "p50": 0,
+        "p95": 0,
+        "p99": 0
+      },
+      "keyWindowChanges": {
+        "count": 100,
+        "sum": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0.0,
+        "p50": 0,
+        "p95": 0,
+        "p99": 0
+      },
+      "leftPlace": {
+        "count": 100,
+        "sum": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0.0,
+        "p50": 0,
+        "p95": 0,
+        "p99": 0
+      },
+      "payloadIntact": {
+        "count": 100,
+        "sum": 100,
+        "min": 1,
+        "max": 1,
+        "mean": 1.0,
+        "p50": 1,
+        "p95": 1,
+        "p99": 1
+      },
+      "trustedDrop": {
+        "count": 100,
+        "sum": 100,
+        "min": 1,
+        "max": 1,
+        "mean": 1.0,
+        "p50": 1,
+        "p95": 1,
+        "p99": 1
+      }
+    },
+    "crossOriginIframe": {
+      "dragEnded": {
+        "count": 100,
+        "sum": 100,
+        "min": 1,
+        "max": 1,
+        "mean": 1.0,
+        "p50": 1,
+        "p95": 1,
+        "p99": 1
+      },
+      "dragSeconds": {
+        "count": 100,
+        "sum": 1.9247564169345424,
+        "min": 0.011614791699685156,
+        "max": 0.022090125014074147,
+        "mean": 0.019247564169345425,
+        "p50": 0.019564958347473294,
+        "p95": 0.020820333331357688,
+        "p99": 0.021496624976862222
+      },
+      "frontmostChanges": {
+        "count": 100,
+        "sum": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0.0,
+        "p50": 0,
+        "p95": 0,
+        "p99": 0
+      },
+      "keyWindowChanges": {
+        "count": 100,
+        "sum": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0.0,
+        "p50": 0,
+        "p95": 0,
+        "p99": 0
+      },
+      "leftPlace": {
+        "count": 100,
+        "sum": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0.0,
+        "p50": 0,
+        "p95": 0,
+        "p99": 0
+      },
+      "payloadIntact": {
+        "count": 100,
+        "sum": 100,
+        "min": 1,
+        "max": 1,
+        "mean": 1.0,
+        "p50": 1,
+        "p95": 1,
+        "p99": 1
+      },
+      "trustedDrop": {
+        "count": 100,
+        "sum": 100,
+        "min": 1,
+        "max": 1,
+        "mean": 1.0,
+        "p50": 1,
+        "p95": 1,
+        "p99": 1
+      }
+    },
+    "minimized": {
+      "dragEnded": {
+        "count": 20,
+        "sum": 20,
+        "min": 1,
+        "max": 1,
+        "mean": 1.0,
+        "p50": 1,
+        "p95": 1,
+        "p99": 1
+      },
+      "dragSeconds": {
+        "count": 20,
+        "sum": 0.23757729172939435,
+        "min": 0.009579958335962147,
+        "max": 0.018605083343572915,
+        "mean": 0.011878864586469718,
+        "p50": 0.011430041631683707,
+        "p95": 0.014002875017467886,
+        "p99": 0.018605083343572915
+      },
+      "frontmostChanges": {
+        "count": 20,
+        "sum": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0.0,
+        "p50": 0,
+        "p95": 0,
+        "p99": 0
+      },
+      "keyWindowChanges": {
+        "count": 20,
+        "sum": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0.0,
+        "p50": 0,
+        "p95": 0,
+        "p99": 0
+      },
+      "leftPlace": {
+        "count": 20,
+        "sum": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0.0,
+        "p50": 0,
+        "p95": 0,
+        "p99": 0
+      },
+      "payloadIntact": {
+        "count": 20,
+        "sum": 20,
+        "min": 1,
+        "max": 1,
+        "mean": 1.0,
+        "p50": 1,
+        "p95": 1,
+        "p99": 1
+      },
+      "trustedDrop": {
+        "count": 20,
+        "sum": 20,
+        "min": 1,
+        "max": 1,
+        "mean": 1.0,
+        "p50": 1,
+        "p95": 1,
+        "p99": 1
+      }
+    },
+    "otherSpace": {}
+  },
+  "subVerdicts": {
+    "launch": {
+      "verdict": "go",
+      "required": true,
+      "trials": 30,
+      "passes": 30,
+      "invalid": 0,
+      "byReason": {},
+      "longestSeconds": 3.96,
+      "notMeasured": {},
+      "variants": {},
+      "reasons": []
+    },
+    "coveredDrag": {
+      "verdict": "go",
+      "required": true,
+      "trials": 100,
+      "passes": 100,
+      "invalid": 0,
+      "byReason": {},
+      "longestSeconds": 0.024,
+      "notMeasured": {},
+      "variants": {},
+      "reasons": []
+    },
+    "sameSiteIframe": {
+      "verdict": "go",
+      "required": false,
+      "trials": 100,
+      "passes": 100,
+      "invalid": 0,
+      "byReason": {},
+      "longestSeconds": 0.05,
+      "notMeasured": {},
+      "variants": {
+        "intoFrame": {
+          "trials": 50,
+          "passes": 50
+        },
+        "outOfFrame": {
+          "trials": 50,
+          "passes": 50
+        }
+      },
+      "reasons": []
+    },
+    "crossOriginIframe": {
+      "verdict": "go",
+      "required": false,
+      "trials": 100,
+      "passes": 100,
+      "invalid": 0,
+      "byReason": {},
+      "longestSeconds": 0.027,
+      "notMeasured": {},
+      "variants": {
+        "intoFrame": {
+          "trials": 50,
+          "passes": 50
+        },
+        "outOfFrame": {
+          "trials": 50,
+          "passes": 50
+        }
+      },
+      "reasons": []
+    },
+    "minimized": {
+      "verdict": "go",
+      "required": false,
+      "trials": 20,
+      "passes": 20,
+      "invalid": 0,
+      "byReason": {},
+      "longestSeconds": 0.023,
+      "notMeasured": {},
+      "variants": {},
+      "reasons": []
+    },
+    "otherSpace": {
+      "verdict": "untested",
+      "required": false,
+      "trials": 0,
+      "passes": 0,
+      "invalid": 0,
+      "byReason": {},
+      "longestSeconds": 0,
+      "notMeasured": {},
+      "variants": {},
+      "reasons": [
+        "no valid trials"
+      ]
+    }
+  },
+  "logs": {
+    "Gates/logs/browser-background-1.jsonl": {
+      "sha256": "b0b6d31ec071dc1925bc99698f02c8c9280e0a2036cc1eeeda36fe925ef2363b",
+      "counted": true,
+      "why": "",
+      "osBuild": "26C62",
+      "build": "497fbee6dbc591d7",
+      "settings": {
+        "antiThrottling": true,
+        "focusEmulation": true,
+        "launchMethod": "no-startup-window",
+        "page": "drop-target"
+      },
+      "acted": true,
+      "trials": 3,
+      "passes": 3,
+      "ending": "complete",
+      "unfinished": null,
+      "failed": false,
+      "notes": 1
+    },
+    "Gates/logs/browser-background-2.jsonl": {
+      "sha256": "99047cc70fdbbce36394f1fdb766e02d7ead0078422d7f5a1a406416ad109672",
+      "counted": false,
+      "why": "comparison: workspace passed 0 of 3, not eligible",
+      "osBuild": "26C62",
+      "build": "497fbee6dbc591d7",
+      "settings": {
+        "antiThrottling": true,
+        "focusEmulation": true,
+        "launchMethod": "workspace",
+        "page": "drop-target"
+      },
+      "acted": true,
+      "trials": 3,
+      "passes": 0,
+      "ending": "complete",
+      "unfinished": null,
+      "failed": true,
+      "notes": 1
+    },
+    "Gates/logs/browser-background-3.jsonl": {
+      "sha256": "65d17e52e94e944681cb6215ce2c708e034dbeea9fd46454865de81bde79964d",
+      "counted": false,
+      "why": "comparison: open-g-j passed 0 of 3, not eligible (and later in the order than no-startup-window)",
+      "osBuild": "26C62",
+      "build": "497fbee6dbc591d7",
+      "settings": {
+        "antiThrottling": true,
+        "focusEmulation": true,
+        "launchMethod": "open-g-j",
+        "page": "drop-target"
+      },
+      "acted": true,
+      "trials": 3,
+      "passes": 0,
+      "ending": "complete",
+      "unfinished": null,
+      "failed": true,
+      "notes": 1
+    },
+    "Gates/logs/browser-background-4.jsonl": {
+      "sha256": "657237c5d73d765615bc9628545a34849fdd43b90b0d839e97de098703a6415c",
+      "counted": false,
+      "why": "comparison: reuse failed its first launch, not in the order of the rule",
+      "osBuild": "26C62",
+      "build": "497fbee6dbc591d7",
+      "settings": {
+        "antiThrottling": true,
+        "focusEmulation": true,
+        "launchMethod": "reuse",
+        "page": "drop-target"
+      },
+      "acted": true,
+      "trials": 5,
+      "passes": 0,
+      "ending": "complete",
+      "unfinished": null,
+      "failed": true,
+      "notes": 1
+    },
+    "Gates/logs/browser-background-5.jsonl": {
+      "sha256": "f1a68f0e5e3e3223f32cd56ca44805df0b7435d28b52a837dce92bdd59c3136d",
+      "counted": false,
+      "why": "comparison: restore-front passed 0 of 3, never eligible, takes the front by design",
+      "osBuild": "26C62",
+      "build": "497fbee6dbc591d7",
+      "settings": {
+        "antiThrottling": true,
+        "focusEmulation": true,
+        "launchMethod": "restore-front",
+        "page": "drop-target"
+      },
+      "acted": true,
+      "trials": 3,
+      "passes": 0,
+      "ending": "complete",
+      "unfinished": null,
+      "failed": true,
+      "notes": 1
+    },
+    "Gates/logs/browser-background-6.jsonl": {
+      "sha256": "b27a572a4051d2a335a7e8db744a2bee452f499c9a3c6d37225e399ccef67c88",
+      "counted": true,
+      "why": "",
+      "osBuild": "26C62",
+      "build": "497fbee6dbc591d7",
+      "settings": {
+        "antiThrottling": true,
+        "focusEmulation": true,
+        "launchMethod": "no-startup-window",
+        "page": "drop-target"
+      },
+      "acted": true,
+      "trials": 20,
+      "passes": 20,
+      "ending": "complete",
+      "unfinished": null,
+      "failed": false,
+      "notes": 1
+    },
+    "Gates/logs/browser-background-7.jsonl": {
+      "sha256": "8343634973bd9d91fdeefee414be00422ad54fe9c3ec0f640b4272add9f21012",
+      "counted": true,
+      "why": "",
+      "osBuild": "26C62",
+      "build": "497fbee6dbc591d7",
+      "settings": {
+        "antiThrottling": true,
+        "focusEmulation": true,
+        "launchMethod": "no-startup-window",
+        "page": "drop-target"
+      },
+      "acted": true,
+      "trials": 51,
+      "passes": 51,
+      "ending": "complete",
+      "unfinished": null,
+      "failed": false,
+      "notes": 1
+    },
+    "Gates/logs/browser-background-8.jsonl": {
+      "sha256": "090cd7234df43768bb194a083d4f49babff372fa2d5feeba8700e7d8663c5c08",
+      "counted": true,
+      "why": "",
+      "osBuild": "26C62",
+      "build": "497fbee6dbc591d7",
+      "settings": {
+        "antiThrottling": true,
+        "focusEmulation": true,
+        "launchMethod": "no-startup-window",
+        "page": "drop-target"
+      },
+      "acted": true,
+      "trials": 51,
+      "passes": 51,
+      "ending": "complete",
+      "unfinished": null,
+      "failed": false,
+      "notes": 1
+    },
+    "Gates/logs/browser-background-9.jsonl": {
+      "sha256": "fa670708e4b2c9f9a07889ef5133211cd3ba219462275ae12def1de8b5ca2561",
+      "counted": true,
+      "why": "",
+      "osBuild": "26C62",
+      "build": "497fbee6dbc591d7",
+      "settings": {
+        "antiThrottling": true,
+        "focusEmulation": true,
+        "launchMethod": "no-startup-window",
+        "page": "drop-target"
+      },
+      "acted": true,
+      "trials": 51,
+      "passes": 51,
+      "ending": "complete",
+      "unfinished": null,
+      "failed": false,
+      "notes": 1
+    },
+    "Gates/logs/browser-background-10.jsonl": {
+      "sha256": "609902908fc8bf2986bbb3fa0580bf6924b5890053f796d1ab2e297329fe9c48",
+      "counted": true,
+      "why": "",
+      "osBuild": "26C62",
+      "build": "497fbee6dbc591d7",
+      "settings": {
+        "antiThrottling": true,
+        "focusEmulation": true,
+        "launchMethod": "no-startup-window",
+        "page": "drop-target"
+      },
+      "acted": true,
+      "trials": 51,
+      "passes": 51,
+      "ending": "complete",
+      "unfinished": null,
+      "failed": false,
+      "notes": 1
+    },
+    "Gates/logs/browser-background-11.jsonl": {
+      "sha256": "196448f29654ebd63992c28c98e3ebba82e19cae5243b89e8e136e25a58d5b9a",
+      "counted": true,
+      "why": "",
+      "osBuild": "26C62",
+      "build": "497fbee6dbc591d7",
+      "settings": {
+        "antiThrottling": true,
+        "focusEmulation": true,
+        "launchMethod": "no-startup-window",
+        "page": "drop-target"
+      },
+      "acted": true,
+      "trials": 51,
+      "passes": 51,
+      "ending": "complete",
+      "unfinished": null,
+      "failed": false,
+      "notes": 1
+    },
+    "Gates/logs/browser-background-12.jsonl": {
+      "sha256": "64d3bfc231e694532a4448749698fdb499a5687afd26f895430d47f2f2ebeb41",
+      "counted": true,
+      "why": "",
+      "osBuild": "26C62",
+      "build": "497fbee6dbc591d7",
+      "settings": {
+        "antiThrottling": true,
+        "focusEmulation": true,
+        "launchMethod": "no-startup-window",
+        "page": "drop-target"
+      },
+      "acted": true,
+      "trials": 51,
+      "passes": 51,
+      "ending": "complete",
+      "unfinished": null,
+      "failed": false,
+      "notes": 1
+    },
+    "Gates/logs/browser-background-13.jsonl": {
+      "sha256": "940143db66fa88e7dd6a85512e260f4904aa94193603cb2536cdaf9de829004b",
+      "counted": true,
+      "why": "",
+      "osBuild": "26C62",
+      "build": "497fbee6dbc591d7",
+      "settings": {
+        "antiThrottling": true,
+        "focusEmulation": true,
+        "launchMethod": "no-startup-window",
+        "page": "drop-target"
+      },
+      "acted": true,
+      "trials": 21,
+      "passes": 21,
+      "ending": "complete",
+      "unfinished": null,
+      "failed": false,
+      "notes": 1
+    },
+    "Gates/logs/browser-background-14.jsonl": {
+      "sha256": "47f557de66b48283a105161c7d3e406802933bfd2a6df1edbbdf7b89296975f9",
+      "counted": false,
+      "why": "information only: focus emulation left out, 10 of 10 drags passed",
+      "osBuild": "26C62",
+      "build": "497fbee6dbc591d7",
+      "settings": {
+        "antiThrottling": true,
+        "focusEmulation": false,
+        "launchMethod": "no-startup-window",
+        "page": "drop-target"
+      },
+      "acted": true,
+      "trials": 11,
+      "passes": 11,
+      "ending": "complete",
+      "unfinished": null,
+      "failed": false,
+      "notes": 1
+    },
+    "Gates/logs/browser-background-15.jsonl": {
+      "sha256": "73eb7e22b31ca8a02d4279b26d827ff89e4e9efb769d0e5188091f4245732226",
+      "counted": false,
+      "why": "information only: anti-throttling left out, 10 of 10 drags passed",
+      "osBuild": "26C62",
+      "build": "497fbee6dbc591d7",
+      "settings": {
+        "antiThrottling": false,
+        "focusEmulation": true,
+        "launchMethod": "no-startup-window",
+        "page": "drop-target"
+      },
+      "acted": true,
+      "trials": 11,
+      "passes": 11,
+      "ending": "complete",
+      "unfinished": null,
+      "failed": false,
+      "notes": 1
+    },
+    "Gates/logs/browser-background-16.jsonl": {
+      "sha256": "8904ab99597e5997abfdb9ab48547faa4e06e8a1b97c8b448abeebdbbf1faa3f",
+      "counted": false,
+      "why": "information only: both aids left out, 10 of 10 drags passed",
+      "osBuild": "26C62",
+      "build": "497fbee6dbc591d7",
+      "settings": {
+        "antiThrottling": false,
+        "focusEmulation": false,
+        "launchMethod": "no-startup-window",
+        "page": "drop-target"
+      },
+      "acted": true,
+      "trials": 11,
+      "passes": 11,
+      "ending": "complete",
+      "unfinished": null,
+      "failed": false,
+      "notes": 1
+    }
+  },
+  "verdict": "go",
+  "cause": "Of the five launch methods compared on this build, only no-startup-window left the front app, its key window and the window order alone, 3 of 3. It starts Chrome without a window and then opens one in the background over the DevTools protocol. workspace took the front and the key window in 3 of 3 launches, although it asks macOS not to activate Chrome. open-g-j left the front app and its key window alone, but in 3 of 3 launches a window of Chrome was in front of at least one of the three windows of ProbeTarget, whether or not they overlapped. On an earlier build (d3827f2) open-g-j had passed 3 of 3; in between, the windows of ProbeTarget went from one shared place to three. Whether that made the difference was not measured. reuse starts like workspace and failed its first launch. restore-front takes the front by design. Why macOS lets the other methods come forward was not measured.",
+  "notes": "Measured on 2026-12-25 on macOS 27.3 (26C62), one Mac, one display of 1800 x 1169 points, scale 2, 120 Hz, with one installed build of ProbeDriver from commit 08b1c2b. Google Chrome 159.0.8154.113; the logs do not hold the version, it was read from the installed app. The comparison of the launch methods (logs 1 to 5) was made on this build, before the counted runs; its 3 launches with no-startup-window count too. Chrome ran as a separate instance with a new temporary profile; focus emulation was on. The result holds only for the method no-startup-window, the fixed environment that ProbeDriver starts Chrome with (ChildProcess.environment), and these arguments: --user-data-dir with that profile, --remote-debugging-port=0, --no-first-run, --no-default-browser-check, --use-mock-keychain, --disable-background-timer-throttling, --disable-backgrounding-occluded-windows, --disable-renderer-backgrounding, --no-startup-window. The front app was ProbeTarget, the pages were local test pages. A launch trial goes from the start of the browser, or of its first window, until that window or the browser is closed. coveredDrag, sameSiteIframe and crossOriginIframe: the window of Chrome lay completely behind a window of ProbeTarget. crossOriginIframe: the frame had a process of its own, and the drag is ended with dragCancel in the frame where it began. minimized was measured with a minimized window on the same display. Not measured: otherSpace. In the rehearsal its set-up stopped before any drag, because the window did not get into place (windowOnOtherSpace), so it was left out of the counted runs. Also not measured: several displays, a display change during a run, another macOS or Chrome version, a person who types or clicks during a drag, and real web pages. Without focus emulation, without the anti-throttling switches and without both, 10 of 10 covered drags passed each (logs 14 to 16); that is information only, and both stayed on in the counted runs. Failure drill, outside of these logs: on a page without a drop target 0 of 3 drags passed."
+}

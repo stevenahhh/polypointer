@@ -186,15 +186,6 @@ final class RecordingGate: ConfirmationGate {
     var reasons: [ConfirmationReason] { asked.withLock { $0 } }
 }
 
-struct ApprovingGate: ConfirmationGate {
-    var onDecide: @Sendable () -> Void = {}
-
-    func decide(_ request: ConfirmationRequest) async -> ConfirmationAnswer {
-        onDecide()
-        return .approved
-    }
-}
-
 /// Never answers; `entered` fires when it is asked.
 final class SilentGate: ConfirmationGate {
     let entered = Signal()

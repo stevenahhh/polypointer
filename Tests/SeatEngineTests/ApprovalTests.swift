@@ -40,13 +40,13 @@ private let pointerDrag = Fixture.pointerDrag
     }
 
     @Test func approvedRiskyActionRuns() async throws {
-        let h = try Harness([FakeBackend(.accessibility)], classifier: ScriptedClassifier(level: .risky, labels: ["Delete"]), gate: ApprovingGate())
+        let h = try Harness([FakeBackend(.accessibility)], classifier: ScriptedClassifier(level: .risky, labels: ["Delete"]), gate: RecordingGate())
         #expect(try await h.perform(click, try await h.seat()).backend == .accessibility)
     }
 
     @Test func changedTargetAfterApprovalVoidsIt() async throws {
         let backend = FakeBackend(.accessibility)
-        let h = try Harness([backend], classifier: ScriptedClassifier(level: .risky, labels: ["Save", "Delete"]), gate: ApprovingGate())
+        let h = try Harness([backend], classifier: ScriptedClassifier(level: .risky, labels: ["Save", "Delete"]), gate: RecordingGate())
 
         #expect(try await h.perform(click, try await h.seat()).outcome == .refused(.staleElement))
         #expect(backend.performCount == 0)

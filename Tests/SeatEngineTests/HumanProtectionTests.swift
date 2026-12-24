@@ -33,7 +33,7 @@ private let pointerDrag = Fixture.pointerDrag
     @Test func targetBecomingTheKeyWindowDuringConfirmationIsRefused() async throws {
         let backend = FakeBackend(.accessibility)
         let focus = FakeFocus(Fixture.humanWindow)
-        let gate = ApprovingGate { focus.set(Fixture.agentWindow) }
+        let gate = RecordingGate { focus.set(Fixture.agentWindow) }
         let h = try Harness([backend], focus: focus, classifier: FixedRisk(level: .risky), gate: gate)
 
         let receipt = try await h.perform(click, try await h.seat())
@@ -97,7 +97,7 @@ private let pointerDrag = Fixture.pointerDrag
         #expect(try await denying.perform(pointerDrag, try await denying.seat()).outcome == .refused(.needsPointerTakeover))
         #expect(takeover.performCount == 0)
 
-        let approving = try Harness([takeover], gate: ApprovingGate(), guardPolicy: TakeoverPolicy())
+        let approving = try Harness([takeover], gate: RecordingGate(), guardPolicy: TakeoverPolicy())
         #expect(try await approving.perform(pointerDrag, try await approving.seat()).backend == .pointerTakeover)
     }
 }

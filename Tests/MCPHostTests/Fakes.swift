@@ -107,6 +107,13 @@ final class ManualClock: EngineClock {
         throw CancellationError()
     }
 
+    func pass(_ duration: Duration) {
+        state.update { state in
+            state.now = state.now + duration
+            for sleeper in state.sleepers.values where sleeper.deadline <= state.now { sleeper.wake.yield() }
+        }
+    }
+
     /// Waits until something sleeps for exactly `duration` from now, then moves time to its end.
     func expire(_ duration: Duration) async throws {
         let deadline = now + duration
@@ -310,6 +317,8 @@ struct Host: Sendable {
     let focus = FakeFocus()
     let catalog = FakeCatalog()
     let clock = ManualClock()
+    /// Stands still while the Mac sleeps.
+    let awake = ManualClock()
     let events = Watched<[CursorEvent]>([])
 
     init(
@@ -324,7 +333,7 @@ struct Host: Sendable {
         )
         server = SeatServer(
             engine: app.engine, denyList: try LeaseDenyList.bundled(), windows: catalog, observer: observer, peers: peers,
-            prompt: prompt, clock: clock,
+            prompt: prompt, clock: clock, awakeClock: awake,
             limits: limits
         )
         let stream = app.engine.cursorEvents()

@@ -668,7 +668,7 @@ import Testing
         try await host.events.wait { $0.contains { if case .leased(_, FakeCatalog.first) = $0 { true } else { false } } }
         _ = try client.startCall("observe", ["include_image": true])
         try await observer.started.wait()
-        let timeouts = host.clock.keepExpiring(SeatServerLimits().sendTimeout)
+        let timeouts = host.awake.keepExpiring(SeatServerLimits().sendTimeout)
         defer { timeouts.cancel() }
         try await host.closedSeats(1)
         try await host.stop()
@@ -696,8 +696,8 @@ import Testing
         try await host.events.wait { $0.contains { if case .leased(_, FakeCatalog.first) = $0 { true } else { false } } }
         _ = try client.startCall("observe", ["include_image": true])
         try await observer.started.wait()
-        try await host.clock.sleepBegan(SeatServerLimits().sendTimeout)
-        let timeouts = host.clock.keepExpiring(SeatServerLimits().closeTimeout)
+        try await host.awake.sleepBegan(SeatServerLimits().sendTimeout)
+        let timeouts = host.awake.keepExpiring(SeatServerLimits().closeTimeout)
         defer { timeouts.cancel() }
         try await host.stop()
     }

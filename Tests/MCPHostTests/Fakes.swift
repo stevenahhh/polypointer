@@ -184,6 +184,12 @@ final class FakeBackend: InputBackend {
     }
 }
 
+/// A bare closure in a `Mutex` is wrapped once more on every access, until releasing it overflows the
+/// stack. In a struct it is not.
+private struct Hook {
+    var action: (@Sendable () async -> Void)?
+}
+
 final class FakeCatalog: WindowListing {
     static let first = WindowRef(pid: 200, windowID: 10)
     static let second = WindowRef(pid: 201, windowID: 11)
@@ -193,16 +199,16 @@ final class FakeCatalog: WindowListing {
 
     private let editor = Mutex<String?>("com.example.editor")
 
-    private let duringListing: Mutex<(@Sendable () async -> Void)?> = Mutex(nil)
+    private let duringListing = Mutex(Hook())
 
     /// Runs `action` in every listing from now on.
-    func duringListing(_ action: @escaping @Sendable () async -> Void) { duringListing.withLock { $0 = action } }
+    func duringListing(_ action: @escaping @Sendable () async -> Void) { duringListing.withLock { $0.action = action } }
 
     /// The app of the first window has this identifier from now on.
     func reidentify(as bundleIdentifier: String?) { editor.withLock { $0 = bundleIdentifier } }
 
     func windows() async throws(PerceptionError) -> [WindowDescription] {
-        await duringListing.withLock { $0 }?()
+        await duringListing.withLock { $0 }.action?()
         return [
             WindowDescription(window: Self.first, bundleIdentifier: editor.withLock { $0 }, appName: "Editor", title: Self.hostileTitle),
             WindowDescription(window: Self.second, bundleIdentifier: "com.example.editor", appName: "Editor", title: "B"),
@@ -217,19 +223,19 @@ final class FakeObserver: WindowObserving {
     let started = Signal()
     private let gate: Signal?
     private let image: ObservedImage?
-    private let duringRead: Mutex<(@Sendable () async -> Void)?> = Mutex(nil)
+    private let duringRead = Mutex(Hook())
 
     init(gate: Signal? = nil, image: ObservedImage? = nil) {
         self.gate = gate
         self.image = image
     }
 
-    func duringRead(_ action: @escaping @Sendable () async -> Void) { duringRead.withLock { $0 = action } }
+    func duringRead(_ action: @escaping @Sendable () async -> Void) { duringRead.withLock { $0.action = action } }
 
     func observe(_ window: WindowRef, includeImage: Bool) async throws(PerceptionError) -> WindowObservation {
         started.fire()
         await gate?.hold()
-        await duringRead.withLock { $0 }?()
+        await duringRead.withLock { $0 }.action?()
         let element = ObservedElement(ref: ElementRef(token: "e1"), role: "button", label: "Save", value: nil, frame: nil)
         return WindowObservation(elements: [element], image: includeImage ? image : nil)
     }

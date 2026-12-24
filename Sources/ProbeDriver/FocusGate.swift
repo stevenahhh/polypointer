@@ -221,6 +221,12 @@ enum FocusGate {
             } catch {
                 return stop(error, log)
             }
+            if log.displaysChanged {
+                // macOS may have moved the windows. A new run places and measures them again.
+                Run.say("focus-gate stopped, the displays changed; run the same command again")
+                GateLog.abortActive(.displaysChanged)
+                return ExitCode.notRun
+            }
             wasInactive = next.needsInactiveTarget
             let preconditions = Self.preconditions(next, before, pid: session.pid)
             if preconditions.values.contains(false) {

@@ -1,8 +1,13 @@
 public enum Refusal: Hashable, Sendable {
     case humanPresent, wouldDivertHumanInput, needsPointerTakeover, noBackend, busy
     case permissionMissing, staleElement, leaseLost
+    /// The window is a tab that is not selected. Only the person can select it or move it into a window
+    /// of its own, because an agent that did it would change what the person sees. The lease stays.
+    case tabNotSelected
     /// Nothing tells the element apart from others, and observing it again does not change that.
     case indistinctElement
+    /// A press there would set off another control than the named one, or more than one.
+    case otherControl
     /// The human approved, but right before the action the target or the texts around it were not the
     /// approved ones any more, or could not be read. The approval is used up. Observing again helps: the
     /// next attempt asks the human about what is there then.
@@ -19,6 +24,9 @@ public enum StopCause: Hashable, Sendable {
     /// The Mac went to sleep, the screen was locked or another user took over. As after `humanStop`,
     /// every agent stays stopped until the human resumes.
     case macSlept, screenLocked, otherUser
+    /// The system did not say whether the screen is locked, so it may be. Every agent stays stopped as after
+    /// `screenLocked`.
+    case screenLockUnknown
     /// While the action ran, the human was in the target window or in another place where the
     /// guard plan did not fit, even if only between two events.
     case humanTookFocus
@@ -36,7 +44,7 @@ public enum StopCause: Hashable, Sendable {
     /// Whether it ends the actions of all seats and not only one.
     public var isForEveryone: Bool {
         switch self {
-        case .humanStop, .macSlept, .screenLocked, .otherUser: true
+        case .humanStop, .macSlept, .screenLocked, .otherUser, .screenLockUnknown: true
         case .humanTookFocus, .humanFocusUnknown, .seatClosed, .windowClosed, .leaseDenied, .cancelled: false
         }
     }

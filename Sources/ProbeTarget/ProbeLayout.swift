@@ -23,6 +23,13 @@ enum ProbeLayout {
         ]
     }
 
+    /// The largest frame inside of `visible` with edges on whole points. macOS puts windows only there, so a
+    /// place between two points would never be reached.
+    static func wholePoints(_ visible: NSRect) -> NSRect {
+        let x = visible.minX.rounded(.up), y = visible.minY.rounded(.up)
+        return NSRect(x: x, y: y, width: visible.maxX.rounded(.down) - x, height: visible.maxY.rounded(.down) - y)
+    }
+
     static func missingRoom(in visible: NSRect) -> String? {
         if visible.width >= room.width, visible.height >= room.height { return nil }
         return "the windows need \(text(room)) points, the display shows \(text(visible.size))"

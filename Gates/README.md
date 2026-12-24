@@ -163,7 +163,8 @@ seconds this Mac was awake and asleep since the log began. Durations are differe
 neither a sleep nor a changed wall clock alters them.
 
 Logs are committed to a public repository. They show when a run took place, how long the Mac was
-awake and asleep during it, and whether its screen was locked. They do not show when the Mac was
+awake and asleep during it, whether its screen was locked, and the number, size, scale and refresh rate
+of its displays, never their names or serial numbers. They do not show when the Mac was
 started or how long it slept before the run. Keep anything else about the owner out of `detail`.
 
 | Line | Fields |
@@ -174,7 +175,7 @@ started or how long it slept before the run. Keep anything else about the owner 
 | `end` | `sub`, `index`, clock, `pass`, `metrics`, `interference`; optional `notMeasured`, `detail`, and `locked: true` (auto) when the screen is locked |
 | `fail` | `sub`, `index`, clock, `metrics` (those that missed a bound); optional `notMeasured`, `detail` and `locked` (auto). The running trial has failed. Behind an abort line also `atEnd: true` (auto) when `end` wrote it, and then `late` (auto): the bounds that `trial.fail` reported only after the abort. |
 | `skip` | like `start`, with `interference` and optional `locked` (auto): a precondition failed, so the trial did not act |
-| `note` | `text`, optional `detail`. The checker only counts notes, so a failure never goes there alone. |
+| `note` | `text`, optional `detail`. The checker only counts notes, so a failure never goes there alone. `displays` (auto) names the displays at the start of the run: size in points, scale, refresh rate (0: unknown), which one is main. `check-gates` prints for each gate file over which of these set-ups its logs were made; no verdict depends on it. |
 | `summary`, last line | clock, `trials`, `passes` (auto); optional `detail` |
 | `abort`, last line | clock, `cause`. Written automatically instead of a summary, by ProbeDriver or, when it was killed, by `gui-run`. Only a `fail` line of the trial it cut off may follow, for a failure that is not shown to be later than the abort. |
 
@@ -204,7 +205,12 @@ Every state except clean is tallied with its reason in `byReason`, such as `cut:
 are not counted are limited by `maxInvalidShare`. A sleep never excuses a hang or a crash: a trial
 that was awake for longer than `maxTrialSeconds` is overlong, and what cut a trial off comes first.
 
-Interference is accepted only where the sub-verdict declares it. The only cause is
+When the displays change, `GateLog` writes the note `displays changed` with the new set-up and marks the
+running trial, or the next one that is skipped, with the interference `{"kind": "displaysChanged"}` (auto).
+It is accepted in every sub-verdict, but only behind such a note. A gate that measured points on the screen
+before asks `log.displaysChanged` before each trial and ends the run with that abort cause.
+
+Any other interference is accepted only where the sub-verdict declares it. The only cause is
 `{"kind": "otherProcessActivation", "pid", "startedAt", "ancestors"}`. It is refused when the process
 or an ancestor is a declared harness process, or when it started after the run did.
 `TargetSession.interference(since:)` returns only activations that meet this; do not pass its result
@@ -216,6 +222,7 @@ to a sub-verdict that declares none.
 | --- | --- | --- |
 | `otherPointer`: the cursor moved, and something other than the device under test is shown to have moved it | cut, also with `measuresCursor` | harmless |
 | `humanInput`, `pointerMoved`, `screenLocked`, `tapLost`, `heartbeatLost`, `signal`, `runnerGone` | cut, or failed if it had already failed (unclear with `measuresCursor`, where `pointerMoved` is a failure) | harmless, except `humanInput` with `replaysKeys`: no `go` for this build and settings |
+| `displaysChanged`, written by ProbeDriver | never cuts one off | harmless |
 | `secureInput` (an app under test can turn it on) | a failure | harmless |
 | `timeout`, `driverDied`, `driverStopped` | a failure | the log may hide a failure: no `go` for this build and settings |
 

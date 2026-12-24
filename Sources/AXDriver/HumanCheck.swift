@@ -2,7 +2,7 @@ import SeatCore
 import SystemKit
 
 extension AccessibilityDriver {
-    struct HumanState {
+    struct HumanState: Sendable {
         let mayBeInFront: Bool
         let isFrontmost: Bool
         let focused: AXElement?
@@ -24,13 +24,31 @@ extension AccessibilityDriver {
     }
 
     /// Asks the app itself, because the matched element can belong to the window of the human while
-    /// app and window server disagree about frames. A sheet of the window counts as the window.
-    @discardableResult
-    func requireHumanElsewhere(_ root: AXElement, pid: Int32) throws -> HumanState {
-        let state = try humanState(pid: pid)
-        guard state.mayBeInFront, let focused = state.focused else { return state }
-        if focused == root { throw Problem.humanPresent }
-        if try calls.children(of: root, limit: limits.childrenPerElement).elements.contains(focused) { throw Problem.humanPresent }
-        return state
+    /// app and window server disagree about frames. A sheet counts as the window it belongs to. An
+    /// action that is a command of the app also needs the window to be the one that receives them.
+    ///
+    /// The last thing it reads is the focused window.
+    func requireHumanElsewhere(_ root: AXElement, pid: Int32, needsCommands: Bool) throws -> HumanState {
+        var elsewhere: AXElement?
+        for _ in 0..<3 {
+            let state = try humanState(pid: pid)
+            if state.mayBeInFront, state.focused == root { throw Problem.humanPresent }
+            if needsCommands, state.focused != root { throw Problem.unsupported }
+            guard state.mayBeInFront, let focused = state.focused, focused != elsewhere else { return state }
+            if try isInside(focused, root) { throw Problem.humanPresent }
+            elsewhere = focused
+        }
+        // The human keeps changing windows.
+        throw Problem.humanPresent
+    }
+
+    private func isInside(_ window: AXElement, _ root: AXElement) throws -> Bool {
+        var element = window
+        for _ in 0..<limits.depth {
+            guard let parent = try calls.element(.parent, of: element) else { return false }
+            if parent == root { return true }
+            element = parent
+        }
+        return true
     }
 }

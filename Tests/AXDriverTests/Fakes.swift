@@ -372,7 +372,10 @@ final class FakeApp: AccessibilityCalls, WindowLocating {
         try find(element).settable.contains(attribute)
     }
     func element(_ link: AXLink, of element: AXElement) throws(AXCallFailure) -> AXElement? {
-        try find(element).links[link].map(Self.element)
+        let found = try find(element)
+        guard link == .parent else { return found.links[link].map(Self.element) }
+        let id = Self.id(element)
+        return change { $0.elements.first { $0.value.children.contains(id) }?.key }.map(Self.element)
     }
     func focusedWindow(pid: Int32) throws(AXCallFailure) -> AXElement? {
         try enter(.focusedWindow)

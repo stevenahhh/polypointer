@@ -73,10 +73,7 @@ extension AccessibilityDriver {
             }
             return .proven("the scroll position changed")
 
-        case .look(let before):
-            guard case .look(let windowBefore, let elementBefore, let expectFailed) = before else {
-                preconditionFailure("a click was prepared without a look at the window")
-            }
+        case .change(let windowBefore, let elementBefore, let expectFailed):
             guard let expect else {
                 guard let change = try change(after: acted, windowBefore, elementBefore, in: window) else {
                     return .nothing("no change was seen")

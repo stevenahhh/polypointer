@@ -42,7 +42,7 @@ struct AXAttributes: Hashable, Sendable {
 
 enum AXSettable: Hashable, Sendable { case value, selectedText, selected }
 
-enum AXLink: Hashable, Sendable { case defaultButton, verticalScrollBar, horizontalScrollBar }
+enum AXLink: Hashable, Sendable { case parent, defaultButton, verticalScrollBar, horizontalScrollBar }
 
 /// The accessibility functions this driver uses. All but `isTrusted` block on another process and
 /// run only on its lane.
@@ -162,6 +162,7 @@ struct LiveAccessibilityCalls: AccessibilityCalls {
 
     func element(_ link: AXLink, of element: AXElement) throws(AXCallFailure) -> AXElement? {
         let name = switch link {
+        case .parent: kAXParentAttribute
         case .defaultButton: kAXDefaultButtonAttribute
         case .verticalScrollBar: kAXVerticalScrollBarAttribute
         case .horizontalScrollBar: kAXHorizontalScrollBarAttribute

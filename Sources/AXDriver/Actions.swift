@@ -4,6 +4,9 @@ import SystemKit
 
 /// This backend holds nothing between two calls: no button, no key, no gesture and no open menu. A
 /// release therefore only drops the step that has not acted yet and waits for the one that has.
+///
+/// The report covers the key window and the front app as the app itself names them right after the
+/// action. It says nothing about the order of windows, which is not looked at.
 extension AccessibilityDriver: InputBackend {
     public var kind: BackendKind { .accessibility }
 
@@ -63,8 +66,8 @@ extension AccessibilityDriver: InputBackend {
         return .dispatchedUnverified(Observation("only the first part was done"))
     }
 
-    /// Finds the target, checks it and the human, asks the permit and acts, all in one turn. Nil when
-    /// there is nothing to do.
+    /// Looks, asks the permit, looks again and acts, all in one turn. This is the only way to act, for
+    /// every operation. Nil when there is nothing to do.
     private func act(
         _ operation: Operation, on target: Referenced, expect: Condition?, permit: borrowing ActionPermit
     ) async throws -> Acted? {
@@ -72,17 +75,21 @@ extension AccessibilityDriver: InputBackend {
         let seat = permit.seat
         return try await whileChanging(until: permit.deadline) { deadline in
             try await lanes.withTurn(for: window.pid, until: deadline) { turn in
-                let ready = try await turn.call(until: deadline) { [self] in
-                    try prepare(operation, on: target, in: window, expect: expect)
+                let changes = Changes()
+                let first = try await turn.call(until: deadline) { [self] in
+                    // An app that reports no changes is still operated; its effect is looked for at the end.
+                    try? changes.subscribe { try calls.observeChanges(pid: window.pid, $0) }
+                    return try look(operation, on: target, in: window, expect: expect)
                 }
-                guard let ready else { return nil }
+                guard let first else { return nil }
                 // Registered before the authorization, so a release that starts right after it waits.
                 let step = steps.start(for: seat)
                 do {
                     try permit.authorize()
                     return try await turn.call(until: deadline) { [self] in
                         defer { steps.finish(step, for: seat) }
-                        return try carryOut(ready, as: step)
+                        return try carryOut(
+                            operation, on: target, in: window, expect: expect, after: first, as: step, changes: changes)
                     }
                 } catch LaneError.abandoned(let reason) {
                     // The call finishes the step when it returns.

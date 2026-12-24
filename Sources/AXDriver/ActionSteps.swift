@@ -5,37 +5,53 @@ import struct SeatCore.WindowRef // QuickDraw declares a type of the same name.
 import SystemKit
 
 extension AccessibilityDriver {
-    /// Reads everything that decides whether and how to act, and what the window looks like before.
-    func prepare(
-        _ operation: Operation, on target: Referenced, in window: WindowRef, expect: Condition?
-    ) throws -> Ready? {
-        let root = try locate(window)
-        let content = try check(target, root: root)
-        let human = try requireHumanElsewhere(root, pid: window.pid)
-        guard content.isEnabled, !content.isSecure else { throw Problem.unsupported }
-
-        let changes = Changes()
-        func ready(_ act: Act, on element: AXElement, _ before: Before) -> Ready {
-            Ready(act: act, element: element, target: target, pid: window.pid, before: before, changes: changes)
+    /// The look that every step takes twice: before its authorization, so that most changes end it
+    /// without an event, and again directly before its call. It finds the window and the element,
+    /// reads what the action needs and what its effect is compared with, and asks last where the
+    /// person is and which window has the commands of the app.
+    ///
+    /// Accessibility offers no way to check and act at once. What changes between the last answer of
+    /// the app and the arrival of the call is not seen. Nil when there is nothing to do.
+    func look(_ operation: Operation, on target: Referenced, in window: WindowRef, expect: Condition?) throws -> LookBefore? {
+        do {
+            let root = try locate(window)
+            // First, because it takes the longest.
+            let tree = if case .click = operation { try readTree(root) } else { WindowTree?.none }
+            let content = try check(target, root: root)
+            guard content.isEnabled, !content.isSecure else { throw Problem.unsupported }
+            let isMenuItem = ["AXMenuItem", "AXMenuBarItem"].contains(content.role)
+            guard let (act, element, seen) = try facts(operation, target, content, tree, expect, in: window, root: root) else {
+                return nil
+            }
+            let human = try requireHumanElsewhere(root, pid: window.pid, needsCommands: isMenuItem)
+            return LookBefore(act: act, element: element, seen: seen, human: human)
+        } catch let failure as AXCallFailure where failure == .invalidElement {
+            throw Problem.stale
         }
+    }
+
+    private func facts(
+        _ operation: Operation, _ target: Referenced, _ content: NodeContent, _ tree: WindowTree?, _ expect: Condition?,
+        in window: WindowRef, root: AXElement
+    ) throws -> (Act, AXElement, LookBefore.Seen)? {
         switch operation {
         case .click:
-            guard !MenuReference.opensMenu(content) else { throw Problem.unsupported }
-            if ["AXMenuItem", "AXMenuBarItem"].contains(content.role), human.focused != root { throw Problem.unsupported }
+            guard let tree, !MenuReference.opensMenu(content) else { throw Problem.unsupported }
             let (act, element) = try clickAct(target, content)
-            subscribe(changes, pid: window.pid)
-            let judged = try expect.map { try judge($0, in: window, root: root) }
-            let (tree, state) = (try readTree(root), try calls.describe(element).content)
-            // Read twice: what changes by itself proves nothing later.
-            let (treeAgain, stateAgain) = (try readTree(root), try calls.describe(element).content)
-            let isSteady = tree.comparableContents == treeAgain.comparableContents
-            return ready(act, on: element, .look(
-                window: isSteady ? tree.comparableContents : nil, element: state == stateAgain ? state : nil, expectFailed: judged == .fails))
+            let state = element == target.element ? content : try calls.describe(element).content
+            var judged = try expect.map { try $0.within == nil ? $0.judge(tree) : judge($0, in: window, root: root) }
+            var contents = tree.comparableContents
+            if let shown = tree.nodes.first(where: { $0.element == element }), shown.content != state {
+                // The window changed during this look, so the tree is not its state before the action.
+                contents = nil
+                judged = judged.map { _ in .unknown }
+            }
+            return (act, element, .click(window: contents, element: state, judged: judged))
 
         case .insert(let text):
-            _ = try insertion(of: text, into: target.element, content: content)
-            subscribe(changes, pid: window.pid)
-            return ready(.insert(text), on: target.element, .none)
+            let insertion = try insertion(of: text, into: target.element, content: content)
+            let act = insertion.atCaret ? Act.set(.selectedText, .text(text)) : .set(.value, .text(insertion.expected))
+            return (act, target.element, .text(insertion))
 
         case .scroll(let link, let points):
             for element in target.path.reversed() {
@@ -43,72 +59,56 @@ extension AccessibilityDriver {
                 guard let position = try calls.value(of: bar)?.number, try calls.canSet(.value, of: bar),
                       let hidden = try hiddenLength(of: element, link), hidden > 0
                 else { throw Problem.unsupported }
-                guard Self.scrolled(position, by: points / hidden) != position else { return nil }
-                subscribe(changes, pid: window.pid)
-                return ready(.scroll(by: points / hidden), on: bar, .position(position))
+                let goal = min(max(position + points / hidden, 0), 1)
+                return goal == position ? nil : (.set(.value, .number(goal)), bar, .position(position, forward: goal > position))
             }
             throw Problem.unsupported
         }
     }
 
-    /// An app that reports no changes is still operated; its effect is then looked for at the end.
-    private func subscribe(_ changes: Changes, pid: Int32) {
-        try? changes.subscribe { try calls.observeChanges(pid: pid, $0) }
-    }
-
-    /// Checks once more what may have changed since `prepare`, then acts. It throws only while
-    /// nothing was done; what the app answers to the action itself is part of the result.
-    func carryOut(_ ready: Ready, as step: Step) throws -> Acted {
-        let before = try requireHumanElsewhere(ready.target.window, pid: ready.pid)
-        let content = try check(ready.target, root: ready.target.window)
-        guard content.isEnabled else { throw Problem.unsupported }
-
-        let effect: Effect
-        let run: () throws(AXCallFailure) -> Void
-        let element = ready.element
-        let calls = self.calls
-        switch ready.act {
-        case .press:
-            effect = .look(ready.before)
-            run = { () throws(AXCallFailure) in try calls.press(element) }
-        case .select:
-            effect = .look(ready.before)
-            run = { () throws(AXCallFailure) in try calls.set(.selected, to: .number(1), of: element) }
-        case .insert(let text):
-            let insertion = try insertion(of: text, into: element, content: content)
-            effect = .text(insertion.expected, isNew: !insertion.expected.isSameText(as: insertion.before))
-            let (attribute, sent) = insertion.atCaret ? (AXSettable.selectedText, text) : (.value, insertion.expected)
-            run = { () throws(AXCallFailure) in try calls.set(attribute, to: .text(sent), of: element) }
-        case .scroll(let fraction):
-            guard let position = try calls.value(of: element)?.number else { throw Problem.stale }
-            let isSteady = ready.before == .position(position)
-            effect = .position(from: position, forward: fraction > 0, isSteady: isSteady)
-            let goal = Self.scrolled(position, by: fraction)
-            run = { () throws(AXCallFailure) in try calls.set(.value, to: .number(goal), of: element) }
+    /// Looks again and acts. It throws only while nothing was done; what the app answers to the action
+    /// itself is part of the result.
+    func carryOut(
+        _ operation: Operation, on target: Referenced, in window: WindowRef, expect: Condition?,
+        after first: LookBefore, as step: Step, changes: Changes
+    ) throws -> Acted {
+        let last: LookBefore?
+        do {
+            last = try look(operation, on: target, in: window, expect: expect)
+        } catch Problem.changing {
+            // Asking again would need another authorization.
+            throw Problem.stale
         }
-
+        guard let last else { throw Problem.stale }
         guard step.beginActing() else { throw Problem.cancelled }
         var failure: AXCallFailure?
-        do { try run() } catch { failure = error }
+        do {
+            switch last.act {
+            case .press: try calls.press(last.element)
+            case .set(let attribute, let content): try calls.set(attribute, to: content, of: last.element)
+            }
+        } catch {
+            failure = error
+        }
         return Acted(
-            element: element, root: ready.target.window, effect: effect, failure: failure,
-            disturbances: (try? humanState(pid: ready.pid)).map { $0.disturbances(since: before) }, changes: ready.changes
+            element: last.element, root: target.window, effect: last.seen.effect(after: first.seen), failure: failure,
+            disturbances: (try? humanState(pid: window.pid)).map { $0.disturbances(since: last.human) }, changes: changes
         )
     }
 
     /// Presses the target, or selects it or the row it is in when it cannot be pressed.
     private func clickAct(_ target: Referenced, _ content: NodeContent) throws -> (Act, AXElement) {
         if try calls.canPress(target.element) { return (.press, target.element) }
-        if try calls.canSet(.selected, of: target.element) { return (.select, target.element) }
+        if try calls.canSet(.selected, of: target.element) { return (.set(.selected, .number(1)), target.element) }
         guard ["AXCell", "AXStaticText", "AXImage"].contains(content.role) else { throw Problem.unsupported }
         for element in target.path.reversed() where try calls.attributes(of: element).role == "AXRow" {
             guard try calls.canSet(.selected, of: element) else { break }
-            return (.select, element)
+            return (.set(.selected, .number(1)), element)
         }
         throw Problem.unsupported
     }
 
-    private struct Insertion {
+    struct Insertion: Sendable {
         let before: String
         let expected: String
         let atCaret: Bool
@@ -141,34 +141,50 @@ extension AccessibilityDriver {
         return lengths.max().map { Double($0 - visible) }
     }
 
-    private static func scrolled(_ position: Double, by fraction: Double) -> Double { min(max(position + fraction, 0), 1) }
 }
 
 enum Act: Sendable {
-    case press, select
-    case insert(String)
-    /// A share of the part of the content that is out of sight.
-    case scroll(by: Double)
+    case press
+    case set(AXSettable, AXContent)
 }
 
-/// What was seen before the action. A part is nil when it changed by itself.
-enum Before: Hashable, Sendable {
-    case none
-    case look(window: [NodeContent]?, element: NodeContent?, expectFailed: Bool)
-    case position(Double)
-}
+/// The state right before an action.
+struct LookBefore: Sendable {
+    enum Seen: Sendable {
+        /// `window` is nil when it was not read well enough to be compared.
+        case click(window: [NodeContent]?, element: NodeContent, judged: Judgement?)
+        case text(AccessibilityDriver.Insertion)
+        case position(Double, forward: Bool)
+    }
 
-struct Ready: Sendable {
     let act: Act
     let element: AXElement
-    let target: Referenced
-    let pid: Int32
-    let before: Before
-    let changes: Changes
+    let seen: Seen
+    let human: AccessibilityDriver.HumanState
+}
+
+extension LookBefore.Seen {
+    /// What the action has to change. What differs between the two looks changes by itself and proves
+    /// nothing, and neither does what the last look showed already.
+    func effect(after first: Self) -> Effect {
+        switch (first, self) {
+        case (.click(let firstWindow, let firstElement, let firstJudged), .click(let window, let element, let judged)):
+            .change(
+                window: firstWindow == window ? window : nil, element: firstElement == element ? element : nil,
+                expectFailed: firstJudged == .fails && judged == .fails)
+        case (_, .text(let insertion)):
+            .text(insertion.expected, isNew: !insertion.expected.isSameText(as: insertion.before))
+        case (.position(let earlier, _), .position(let position, let forward)):
+            .position(from: position, forward: forward, isSteady: earlier == position)
+        case (_, .click), (_, .position):
+            preconditionFailure("both looks are taken for the same operation")
+        }
+    }
 }
 
 enum Effect: Sendable {
-    case look(Before)
+    /// A part is nil when it changed by itself.
+    case change(window: [NodeContent]?, element: NodeContent?, expectFailed: Bool)
     case text(String, isNew: Bool)
     case position(from: Double, forward: Bool, isSteady: Bool)
 }

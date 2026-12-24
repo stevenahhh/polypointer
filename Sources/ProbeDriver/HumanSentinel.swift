@@ -7,7 +7,7 @@ import Foundation
 /// idle clocks are not used during a run, because harness start-up can reset them (selftest
 /// records when). Everything that ends a run happens on the tap thread, so a hung main thread
 /// cannot delay it:
-///   - human input, a disabled tap or secure event input writes the "human" run file, asks the
+///   - human input, a locked screen, a disabled tap or secure event input writes the "human" run file, asks the
 ///     main thread for a clean exit, and exits the process itself after `abortGrace` seconds;
 ///   - a heartbeat every `heartbeatInterval` seconds refreshes the "heartbeat" run file, so
 ///     gui-run notices a dead tap thread or a frozen process.
@@ -140,6 +140,9 @@ final class HumanSentinel: @unchecked Sendable {
         if let tap, !CGEvent.tapIsEnabled(tap: tap) {
             return abort("the event tap is disabled", .tapLost)
         }
+        if ScreenLock.isOn {
+            return abort("the screen is locked, so secure event input is on and input goes unseen", .screenLocked)
+        }
         if IsSecureEventInputEnabled() {
             return abort("secure event input is on, so key events are hidden from the tap", .secureInput)
         }
@@ -187,6 +190,18 @@ final class HumanSentinel: @unchecked Sendable {
         }
         let moves: [CGEventType] = [.mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged]
         abort("human input", moves.contains(type) ? .pointerMoved : .humanInput)
+    }
+}
+
+enum ScreenLock {
+    /// Whether the screen is locked, or about to be: loginwindow turns secure event input on first.
+    static var isOn: Bool {
+        guard let session = CGSessionCopyCurrentDictionary() as? [String: Any] else { return false }
+        if session["CGSSessionScreenIsLocked"] as? Bool == true { return true }
+        guard let holder = session["kCGSSessionSecureInputPID"] as? Int32 else { return false }
+        var path = [UInt8](repeating: 0, count: Int(MAXPATHLEN))
+        let length = proc_pidpath(holder, &path, UInt32(path.count))
+        return String(decoding: path.prefix(Int(max(0, length))), as: UTF8.self).hasSuffix("/loginwindow")
     }
 }
 

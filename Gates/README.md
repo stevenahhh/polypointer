@@ -30,11 +30,19 @@ borrow. `untested` is treated as `no-go` everywhere.
      always for same-app-focus. It is cleared when the verdict changes.
    - why a log is not counted: `scripts/check-gates --update Gates/<gate>.json --why LOG "text"`.
      One text covers all logs with the same build and settings.
-4. Run `scripts/check-gates`, and commit the gate file together with its logs.
+4. Run `scripts/check-gates`, and commit the gate file together with its logs after every session,
+   finished or not, and before any `git stash`, `git clean` or `git restore`. Until then, one such
+   command can remove the newest log together with its entry, and nothing would show that it existed.
 
 Never edit, rename, replace or delete a log. Send the output of failure drills such as
 `--stall-ms 400` or `--page no-drop-target` elsewhere: `scripts/gui-run --log-dir DIR ProbeDriver ...`.
 `selftest` keeps a log only with `--log-dir`.
+
+An empty log, or one without a single complete line, comes from a run that could not write its first
+line, for example because the disk was full. The first line is written before anything is measured.
+Keep the file, free some space, and explain it:
+`scripts/check-gates --update Gates/<gate>.json --why LOG "the disk was full"`. It stays listed with
+`acted: null`. If the gate has no other log yet, run the gate again first.
 
 `scripts/check-gates --self-test` runs the cases in `scripts/check-gates-cases.py`.
 
@@ -66,22 +74,35 @@ log.finish()                                      // the run did what it set out
 - mouse-seize: start the trial before the device is seized and end it after the release is confirmed.
   If the seizure fails, the second mouse moves the system cursor. The sentinel then ends the run, and
   the gate file shows a failed trial (`unfinished:pointerMoved`) and `no-go` without further code.
+  - Use only the second mouse during the trial, and stop moving it before the release is tested: after
+    a correct release it moves the cursor again, which would be recorded as a failure.
+  - The gate's own wait for the movement must end before `maxTrialSeconds`, or "not moved" becomes
+    `no-go` instead of `untested`.
+  - A stray key press, a sleep or a screen lock during the trial blocks `go` for this build, because
+    the log cannot tell it from a leaking device. Run `scripts/build-app` again, which gives a new
+    build, and repeat the trial. The earlier run stays listed and needs a written reason.
+- key-hold: write one trial per Korean sentence, in the negative control too. One long trial would
+  exceed `maxTrialSeconds`, and in this gate that decides the verdict.
+- key-hold: a replayed event that lost its tag looks like the owner's input. Treat a `cut:humanInput`
+  in a run that nobody touched as a failure to investigate, not as an interruption.
 
 ## Log format
 
 UTF-8, one JSON object per line, no repeated keys, no symlinks. `GateLog` fills in everything
-marked (auto).
+marked (auto). The clock (auto) is three fields: `t`, the wall clock, and `awake` and `asleep`, the
+seconds this Mac was awake and asleep since it started. Durations are differences of `awake`, so
+neither a sleep nor a changed wall clock alters them.
 
 | Line | Fields |
 | --- | --- |
 | `meta`, first line | `gate`, `number` (auto, as in the file name), `osBuild` (auto), `build` (auto, 16 hex digits of the executable's hash), `settings` (exactly the keys the thresholds list), `startedAt` (auto), `planned` |
 | `process` | `pid`, `role`: `driver` (auto), `target` (auto) or `app`. One line for every process the harness launches or activates on purpose. |
-| `start` | `sub`, `index` (auto, 1, 2, 3... per sub), `t` (auto), `preconditions`, optional `variant`. Written before the trial acts. |
-| `end` | `sub`, `index`, `t` (auto), `pass`, `metrics`, `interference`; optional `notMeasured`, `detail` |
-| `skip` | like `start`, with `interference`: a precondition failed, so the trial did not act |
+| `start` | `sub`, `index` (auto, 1, 2, 3... per sub), clock, `preconditions`, optional `variant`. Written before the trial acts. |
+| `end` | `sub`, `index`, clock, `pass`, `metrics`, `interference`; optional `notMeasured`, `detail`, and `locked: true` (auto) when the screen is locked |
+| `skip` | like `start`, with `interference` and optional `locked` (auto): a precondition failed, so the trial did not act |
 | `note` | `text`, optional `detail`. The checker only counts notes, so a failure never goes there alone. |
-| `summary`, last line | `t`, `trials`, `passes` (auto); optional `detail` |
-| `abort`, last line | `t`, `cause`. Written automatically instead of a summary, by ProbeDriver or, when it was killed, by `gui-run`. |
+| `summary`, last line | clock, `trials`, `passes` (auto); optional `detail` |
+| `abort`, last line | clock, `cause`. Written automatically instead of a summary, by ProbeDriver or, when it was killed, by `gui-run`. |
 
 `preconditions` holds exactly the names the sub-verdict declares. Every bounded metric, every metric
 in `passRequires` and every metric in `untestedWhen` is either in `metrics` or in `notMeasured` with
@@ -98,13 +119,14 @@ metric was not measured.
 | overlong | it took longer than `maxTrialSeconds`, whatever ended it | a failure |
 | unfinished | it was cut off by a cause that is not shown to be outside the test | a failure |
 | lost | a precondition failed after an earlier trial acted, without accepted interference | a failure: a late effect of that trial looks the same |
-| cut | it was cut off by a cause from outside | not counted |
+| cut | it was cut off by a cause from outside, or the Mac slept or its screen was locked before it ended | not counted, nor are its metrics |
 | unclear | the same in a sub-verdict with `measuresCursor` | not counted, and blocks a `go` |
 | setup | a precondition failed before any trial of the log acted | not counted |
-| explained | a precondition failed later, with accepted interference | not counted |
+| explained | a precondition failed later, with accepted interference, or after a sleep or with the screen locked | not counted |
 
-Every state except clean is tallied with its reason in `byReason`. Trials that are not counted are
-limited by `maxInvalidShare`.
+Every state except clean is tallied with its reason in `byReason`, such as `cut:sleep`. Trials that
+are not counted are limited by `maxInvalidShare`. A sleep never excuses a hang or a crash: a trial
+that was awake for longer than `maxTrialSeconds` is overlong, and what cut a trial off comes first.
 
 Interference is accepted only where the sub-verdict declares it. The only cause is
 `{"kind": "otherProcessActivation", "pid", "startedAt", "ancestors"}`. It is refused when the process
@@ -116,7 +138,7 @@ to a sub-verdict that declares none.
 
 | Cause | A trial it cuts off | Between two trials |
 | --- | --- | --- |
-| `humanInput`, `pointerMoved`, `tapLost`, `heartbeatLost`, `signal`, `runnerGone` | cut (unclear with `measuresCursor`, where `pointerMoved` is a failure) | harmless |
+| `humanInput`, `pointerMoved`, `screenLocked`, `tapLost`, `heartbeatLost`, `signal`, `runnerGone` | cut (unclear with `measuresCursor`, where `pointerMoved` is a failure) | harmless |
 | `secureInput` (an app under test can turn it on) | a failure | harmless |
 | `timeout`, `driverDied`, `driverStopped` | a failure | the log may hide a failure: no `go` for this build and settings |
 
@@ -126,11 +148,13 @@ acted, every abort is harmless.
 ## Which logs count
 
 All logs with the settings that the gate file chose, and of the newest build and OS build measured
-with them. A newer build therefore always replaces an older one, never the other way round. Logs
+with them. A build counts as measured once a trial of it has started. From then on it replaces every
+older one, never the other way round; a run that ended before its first trial replaces nothing. Logs
 with other settings, such as a rejected recipe, may be older or newer. `--update --chosen LOG`
 chooses the settings of that log.
 
-Every other log stays in the gate file with its own result and a written reason. The check fails
+Every other log stays in the gate file with its own result and a written reason. Only a run without a
+started trial needs no reason. The check fails
 when a log is missing, changed, renamed or not listed, when the numbers have a gap, when two runs
 overlap in time, and when `Gates/logs` holds anything else.
 
@@ -146,10 +170,11 @@ Exactly these keys: `gate`, `osBuild`, `build`, `settings`, `trials`, `passes`, 
 - `metrics`: `{sub: {metric: {count, sum, min, max, mean, p50, p95, p99}}}` over the trials that
   ended. Percentiles use the nearest-rank method.
 - `subVerdicts`: one entry for every sub-verdict of the thresholds, even without trials: `verdict`,
-  `required`, `trials`, `passes`, `invalid`, `byReason`, `notMeasured`, `variants`, `reasons`. A
-  required gate appears as `"gate:<name>": {verdict}`.
-- `logs`: `{path: {sha256, counted, why, osBuild, build, settings, trials, passes, ending, unfinished,
-  failed, notes}}`. `unfinished` names the trial that an abort cut off, its duration and how it was
+  `required`, `trials`, `passes`, `invalid`, `byReason`, `longestSeconds`, `notMeasured`, `variants`,
+  `reasons`. A required gate appears as `"gate:<name>": {verdict}`. `longestSeconds` is the longest
+  trial that started: compare it with `maxTrialSeconds` to see slow passes.
+- `logs`: `{path: {sha256, counted, why, osBuild, build, settings, acted, trials, passes, ending,
+  unfinished, failed, notes}}`. `acted` says whether a trial started. `unfinished` names the trial that an abort cut off, its duration and how it was
   judged.
 
 ## Thresholds
@@ -195,7 +220,7 @@ scrolling. It does **not** see media keys (volume, brightness, playback) or trac
 (pinch, rotate, swipe between Spaces), so those do not abort a run. Before the run the system idle
 clocks decide.
 
-Any input from real hardware ends a run, and so does secure event input. The `autorepeat` and
+Any input from real hardware ends a run, and so do a locked screen and secure event input. The `autorepeat` and
 `secureInput` cases of key-hold can therefore not be measured through `gui-run` and stay `untested`.
 Of input without the harness tag, a log holds only whether the pointer moved (`pointerMoved`) or
 something else happened (`humanInput`), never which key or button.

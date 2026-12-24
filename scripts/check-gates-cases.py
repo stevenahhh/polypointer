@@ -37,44 +37,50 @@ NOT_SEIZED = ("observedMovement", "systemCursorMovement", "releasedAfterSigkill"
 def build(gate, groups, number=1, settings=None, build_id="b" * 16, os_build="TEST", end="summary", planned=None,
           cut=None, processes=((50, "driver"), (51, "target"))):
     """The lines of one log. groups: (sub, count, metrics, extra); extra may set fail (indices), without
-    (failed preconditions), seconds, variant, or any field of the end line. cut: (sub, seconds, extra) of a
-    last trial that never ends. end: 'summary', None or the cause of an abort."""
+    (failed preconditions), seconds, sleep (seconds asleep during the trial or before the skip), variant, or any
+    field of the end line. cut: (sub, seconds, extra) of a last trial that never ends. end: 'summary', None or
+    the cause of an abort."""
     start = START * number
     lines = [{"type": "meta", "gate": gate, "number": number, "osBuild": os_build, "build": build_id,
               "settings": SETTINGS.get(gate, {}) if settings is None else settings, "startedAt": start, "planned": 1}]
     lines += [{"type": "process", "pid": pid, "role": role} for pid, role in processes]
-    t, index, valid, passes = start, {}, 0, 0
+    t, slept, index, valid, passes = start, 0, {}, 0, 0
+
+    def clock():
+        return {"t": round(t, 2), "awake": round(t - slept, 2), "asleep": 100 + slept}
 
     def begin(kind, sub, without, extra, **fields):
         index[sub] = index.get(sub, 0) + 1
-        line = {"type": kind, "sub": sub, "index": index[sub], "t": round(t, 2),
+        line = {"type": kind, "sub": sub, "index": index[sub], **clock(),
                 "preconditions": {k: k not in without for k in PRECONDITIONS.get(sub, IN_A)}, **fields}
         lines.append({**line, "variant": extra["variant"]} if "variant" in extra else line)
 
     for sub, count, metrics, extra in groups:
-        fields = {k: v for k, v in extra.items() if k not in ("fail", "without", "seconds", "variant")}
+        fields = {k: v for k, v in extra.items() if k not in ("fail", "without", "seconds", "sleep", "variant")}
         for i in range(count):
             t += 0.01
             if extra.get("without"):
-                begin("skip", sub, extra["without"], extra, interference=fields.get("interference", []))
+                t, slept = t + extra.get("sleep", 0), slept + extra.get("sleep", 0)
+                begin("skip", sub, extra["without"], extra, **{"interference": [], **fields})
                 continue
             begin("start", sub, (), extra)
-            t += extra.get("seconds", 0.01)
-            line = {"type": "end", "sub": sub, "index": index[sub], "t": round(t, 2), "interference": [],
+            t, slept = t + extra.get("seconds", 0.01) + extra.get("sleep", 0), slept + extra.get("sleep", 0)
+            line = {"type": "end", "sub": sub, "index": index[sub], **clock(), "interference": [],
                     "pass": i not in extra.get("fail", ()), "metrics": dict(metrics), **fields}
             lines.append(line)
-            valid += not line["interference"]
+            valid += not (line["interference"] or extra.get("sleep") or extra.get("locked"))
             passes += line["pass"]
     if cut:
         t += 0.01
-        begin("start", cut[0], (), cut[2] if len(cut) > 2 else {})
-        t += cut[1]
+        extra = cut[2] if len(cut) > 2 else {}
+        begin("start", cut[0], (), extra)
+        t, slept = t + cut[1] + extra.get("sleep", 0), slept + extra.get("sleep", 0)
     lines[0]["planned"] = max(1, valid) if planned is None else planned
-    t = round(t + 0.01, 2)
+    t += 0.01
     if end == "summary":
-        lines.append({"type": "summary", "t": t, "trials": sum(index.values()), "passes": passes})
+        lines.append({"type": "summary", **clock(), "trials": sum(index.values()), "passes": passes})
     elif end:
-        lines.append({"type": "abort", "t": t, "cause": end})
+        lines.append({"type": "abort", **clock(), "cause": end})
     return lines
 
 
@@ -322,7 +328,7 @@ def all_cases(checker):
         ("launch", 20, LAUNCH, {}), ("launch", 1, LAUNCH, {"without": ["otherAppFrontmost"]})]), "no-go", launch="no-go")
 
     # --- trials that did not end, and trials that took too long
-    outside = ("pointerMoved", "humanInput", "tapLost", "heartbeatLost", "signal", "runnerGone")
+    outside = ("pointerMoved", "humanInput", "screenLocked", "tapLost", "heartbeatLost", "signal", "runnerGone")
     inside = ("secureInput", "timeout", "driverDied", "driverStopped")
     for cause in outside:
         one(f"a short trial cut off by {cause} is excused, not counted, and visible", "selftest",
@@ -363,6 +369,44 @@ def all_cases(checker):
     @case("many cut trials exceed the invalid share", 0, None, verdict("selftest", "untested"))
     def _(r):
         return r.record("selftest", *[control(first=7, number=n, cut=("control", 1), end="humanInput") for n in (1, 2, 3)])
+
+    # --- a Mac that slept or was locked
+    broken = {**CONTROL, "keyChanges": 1}
+    for name, state, extra in (("a sleep", "sleep", {"sleep": 600}), ("a screen lock", "screenLocked", {"locked": True})):
+        one(f"{name} during a trial is excused, not counted, and visible", "selftest",
+            control(("control", 1, broken, {**extra, "pass": False})), 0, None, both(
+                verdict("selftest", "go"), tally("selftest", "control", {f"cut:{state}": 1}),
+                lambda r: (r.gate("selftest")["trials"], r.gate("selftest")["subVerdicts"]["control"]["invalid"]) == (20, 1)))
+        one(f"a hang does not hide behind {name}", "selftest", control(("control", 1, CONTROL, {**extra, "seconds": 11})),
+            0, None, both(verdict("selftest", "no-go"), tally("selftest", "control", {f"overlong:{state}": 1})))
+        go(f"{name} in too many trials", "selftest", control(("control", 3, CONTROL, extra)), "untested")
+        one(f"{name} explains a lost state", "selftest", control(("control", 1, CONTROL, {**extra, "without": ["aKey"]})),
+            0, None, both(verdict("selftest", "go"), tally("selftest", "control", {f"explained:{state}": 1})))
+        go(f"{name} does not fill a gap in the plan", "selftest", control(("control", 1, CONTROL, extra), planned=21), "untested")
+
+        @case(f"mouse seize: {name} during the trial blocks go", 0, None, both(
+            verdict("mouse-seize", "untested"), tally("mouse-seize", "seize", {f"unclear:{state}": 1})))
+        def _(r, extra=extra):
+            return r.record("mouse-seize", seize(SEIZE, **extra)(planned=1), seize(SEIZE)(number=2))
+    go("a sleep explains only the state right after it", "selftest", control(
+        ("control", 1, CONTROL, {"without": ["aKey"], "sleep": 3600}), ("control", 1, CONTROL, {"without": ["aKey"]})), "no-go")
+    go("a pause too short for a sleep excuses nothing", "selftest",
+       control(("control", 1, broken, {"sleep": 0.4, "pass": False})), "no-go")
+    for cause, state, want in (("heartbeatLost", "cut", "go"), ("driverDied", "unfinished", "no-go")):
+        one(f"{cause} after a sleep", "selftest", control(cut=("control", 1, {"sleep": 3600}), end=cause), 0, None,
+            both(verdict("selftest", want), tally("selftest", "control", {f"{state}:{cause}": 1})))
+
+    def clock_set(lines):
+        for x in lines[7:]:
+            x["t"] += 3600
+    one("a wall clock that was set forward during a trial", "selftest", lambda: clock_set(lines := control()) or lines, 0, None,
+        both(verdict("selftest", "go"), lambda r: r.gate("selftest")["subVerdicts"]["control"]["longestSeconds"] == 0.01))
+    one("the longest trial is shown", "selftest", control(("control", 1, CONTROL, {"seconds": 9})), 0, None,
+        lambda r: r.gate("selftest")["subVerdicts"]["control"]["longestSeconds"] == 9)
+    for change in ({"awake": 1}, {"asleep": 1}, {"awake": "x"}, {"asleep": None}):
+        refused(f"clock with {json.dumps(change)}", "must be numbers that never decrease", change=line(-2, **change))
+    refused("a lock that is not true", "'locked' is true or left out", change=line(-2, locked=False))
+    refused("a lock on a start line", "a start line has", change=line(-3, locked=True))
 
     moved = both(verdict("mouse-seize", "no-go", seize="no-go"), tally("mouse-seize", "seize", {"unfinished:pointerMoved": 1}))
     one("mouse seize: the cursor moved during the trial", "mouse-seize", seize(cut=("seize", 3), end="pointerMoved")(),
@@ -543,8 +587,9 @@ def all_cases(checker):
     beside("a log without permission to read", "is unreadable", lambda r: os.chmod(r.p("Gates", "logs", "selftest-1.jsonl"), 0))
     beside("a Finder file in Gates/logs is no log", "ok", lambda r: r.log([], ".DS_Store"), 0)
     beside("no Gates/logs", "there is no log", lambda r: shutil.rmtree(r.p("Gates", "logs")))
-    for name, want_text, data in (("an empty log", "empty, or its last line", b""), ("not UTF-8", "not UTF-8", b"\xff\n"),
-                                  ("a log cut off in its last line", "cut off", b'{"type": "met')):
+    for name, want_text, data in (("a listed log that was emptied", "Restore any that held a result", b""), ("not UTF-8", "not UTF-8", b"\xff\n"),
+                                  ("a listed log cut down to half a line", "Restore any", b'{"type": "met'),
+                                  ("a log cut off in its last line", "last line is cut off", b'{"type": "meta"}\n{"ty')):
         def raw(r, data=data):
             with open(r.p("Gates", "logs", "selftest-1.jsonl"), "wb") as f:
                 f.write(data)
@@ -574,6 +619,43 @@ def all_cases(checker):
     gate_file("a gate file that is no object", "must be a JSON object", written(b"[]"))
     gate_file("a gate file that is not UTF-8", "not UTF-8", written(b"\xff"))
 
+    # --- a run that could not write its first line
+    def raw_log(r, data, number=2):
+        with open(r.p("Gates", "logs", f"selftest-{number}.jsonl"), "wb") as f:
+            f.write(data)
+
+    for name, data in (("an empty log", b""), ("a log with half a line", b'{"type": "met')):
+        @case(f"{name} is named and needs a reason", 1, "why: Gates/logs/selftest-2.jsonl is empty; say why")
+        def _(r, data=data):
+            raw_log(r, data)
+            return r.record("selftest", control())
+
+        @case(f"{name} with a reason does not lock the gate, and stays listed", 0, None, both(
+            verdict("selftest", "go"), lambda r: r.gate("selftest")["trials"] == 40,
+            lambda r: [r.gate("selftest")["logs"]["Gates/logs/selftest-2.jsonl"][k] for k in ("counted", "acted", "why", "ending")]
+            == [False, None, "the disk was full", "aborted: before its first line was written"]))
+        def _(r, data=data):
+            raw_log(r, data)
+            r.update("selftest", control(), why=[(second, "the disk was full")])
+            return r.record("selftest", control(number=3))
+
+        @case(f"{name} that is filled later", 1, "has changed since it was listed")
+        def _(r, data=data):
+            raw_log(r, data)
+            r.update("selftest", control(), why=[(second, "the disk was full")])
+            return r.update("selftest", control(number=2))
+
+        @case(f"{name} and nothing else", 1, "every log of selftest is empty")
+        def _(r, data=data):
+            raw_log(r, data, 1)
+            return r.update("selftest")
+
+    @case("a measured log emptied after it was listed", 1, "has changed since it was listed")
+    def _(r):
+        r.update("selftest", control(failure))
+        raw_log(r, b"", 1)
+        return r.update("selftest", control(number=2))
+
     # --- which logs count
     other_build, other_os = {"build_id": "a" * 16}, {"os_build": "NEXT"}
     slow = {"settings": {"recipe": "slow", "stallMs": 0}}
@@ -601,6 +683,18 @@ def all_cases(checker):
         def _(r, options=options):
             r.update("selftest", control())
             return r.record("selftest", control(failure, number=2, **options), why=[("selftest-1.jsonl", "older")])
+
+        @case(f"{name} that is newer but was aborted before its first trial keeps a finished go", 0, None, both(
+            verdict("selftest", "go"), lambda r: r.gate("selftest")["logs"]["Gates/logs/selftest-2.jsonl"]["acted"] is False))
+        def _(r, options=options):
+            return r.record("selftest", control(), build("selftest", [("control", 1, CONTROL, {"without": ["aKey"]})],
+                                                        number=2, end="humanInput", **options))
+
+        @case(f"{name} that is newer replaces a go as soon as a trial started", 0, None, verdict("selftest", "untested"))
+        def _(r, options=options):
+            r.update("selftest", control())
+            return r.record("selftest", control(first=0, number=2, cut=("control", 1), end="humanInput", **options),
+                            why=[("selftest-1.jsonl", "older")])
 
     for name, order in (("first", (slow, {})), ("last", ({}, slow))):
         chosen = 2 if name == "first" else 1

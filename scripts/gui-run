@@ -90,7 +90,9 @@ HARNESS_PREFIX = "local.polypointer."
 SCREEN_FREE = {("ProbeDriver", "preflight")}
 FORWARDED_HOOKS = ("POLY_FAKE_HUMAN_AFTER", "POLY_STALL_MAIN_MS", "POLY_HANG_BEFORE_PID_MS",
                    "POLY_DISABLE_TAP_AFTER")
-LOCK_PATH = os.path.join(tempfile.gettempdir(), "polypointer-gui-run.lock")
+# The user's own temporary directory whatever TMPDIR says (confstr _CS_DARWIN_USER_TEMP_DIR), so that
+# every caller takes the same lock.
+LOCK_PATH = os.path.join(os.confstr(65537), "polypointer-gui-run.lock")
 RUN_DIR_PREFIX = "pp-run-"  # run directories left by a run that died are removed under the lock
 
 
@@ -332,9 +334,18 @@ def signing_identifier(path):
 
 # --- gate logs ------------------------------------------------------------------------------
 
+def clock():
+    """Now, as GateLog writes it: the wall clock, and the seconds this Mac was awake and asleep."""
+    while True:
+        awake = time.clock_gettime(time.CLOCK_UPTIME_RAW)
+        both = time.clock_gettime(time.CLOCK_MONOTONIC_RAW)
+        if time.clock_gettime(time.CLOCK_UPTIME_RAW) - awake < 0.001:
+            return {"t": time.time(), "awake": awake, "asleep": round(both - awake, 3)}
+
+
 def close_log(path, cause, at=None):
     """Adds the abort line to a log whose ProbeDriver is gone, unless it is closed. A last line that was
-    cut off while it was written is dropped, and the abort line says so."""
+    cut off while it was written is dropped, and the abort line says so. at: a `clock()` reading."""
     if not path or not os.path.isfile(path) or os.path.islink(path):
         return
     name = os.path.basename(path)
@@ -346,11 +357,17 @@ def close_log(path, cause, at=None):
             if lines and lines[-1]["type"] in ("summary", "abort"):
                 return
             last = max((line.get("t", line.get("startedAt", 0)) for line in lines), default=0)
+            timed = [line for line in lines if "awake" in line]
         except (ValueError, LookupError, TypeError, AttributeError):
             return say(f"{name} is not a readable log; left as it is")
         if not lines:
-            return say(f"{name} is empty: its run ended before it began")
-        line = {"cause": cause, "t": max(at or time.time(), last + 1e-5), "type": "abort"}
+            return say(f"{name} is empty: its run ended before the first line was written (Gates/README.md)")
+        line = {"cause": cause, "type": "abort", **(at or clock())}
+        line["t"] = max(line["t"], last + 1e-5)
+        if timed and line["awake"] < timed[-1]["awake"]:  # restarted since: count the whole time as awake
+            line["awake"] = timed[-1]["awake"] + line["t"] - timed[-1]["t"]
+        if timed:
+            line["asleep"] = max(line["asleep"], timed[-1]["asleep"])
         if len(whole) < len(data):
             line["detail"] = {"droppedBytes": len(data) - len(whole)}
         f.truncate(len(whole))
@@ -628,7 +645,7 @@ class DriverApp:
             wait_exit(pid, max(0.0, self.run.deadline - time.monotonic()) + KILL_GRACE)
         if pid and alive(pid):
             stop_harness_process(pid, signal.SIGKILL)
-        ended = time.time()
+        ended = clock()
         self.out.finish()
         self.err.finish()
         for line in errors.splitlines():
@@ -662,7 +679,7 @@ def run_driver(arguments, run):
     if human:
         run.human = run.human or f"ProbeDriver's event tap: {human[2]}"
         run.human_at = human[0]
-        run.ended_at = ended
+        run.ended_at = ended["t"]
         run.cause = run.cause or human[1]
     close_log(read_text(run.file("log")), run.cause or "driverDied", ended)
     target = read_int(run.file("target.pid"))

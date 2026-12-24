@@ -12,7 +12,7 @@ import os
 final class GateLog: @unchecked Sendable {
     enum Role: String { case driver, target, app }
     enum AbortCause: String {
-        case pointerMoved, humanInput, secureInput, tapLost, signal, runnerGone, timeout, driverStopped
+        case pointerMoved, humanInput, screenLocked, secureInput, tapLost, signal, runnerGone, timeout, driverStopped
     }
 
     /// An activation by a process shown to be outside the harness; see `outsideActivation`.
@@ -26,8 +26,9 @@ final class GateLog: @unchecked Sendable {
         fileprivate let sub: String
         fileprivate let index: Int
 
-        /// Records the outcome; true when nothing interfered. A required metric that could not be
-        /// measured goes into `notMeasured` with the reason, never into `metrics`.
+        /// Records the outcome; true when the trial counts towards `planned`: nothing interfered, and the
+        /// Mac neither slept nor was locked. A required metric that could not be measured goes into
+        /// `notMeasured` with the reason, never into `metrics`.
         @discardableResult
         func end(
             pass: Bool, metrics: [String: Double], notMeasured: [String: String] = [:],
@@ -39,8 +40,7 @@ final class GateLog: @unchecked Sendable {
             ]
             if !notMeasured.isEmpty { line["notMeasured"] = notMeasured }
             if !detail.isEmpty { line["detail"] = detail }
-            log.end(line, pass: pass)
-            return interference.isEmpty
+            return log.end(line, pass: pass) && interference.isEmpty
         }
     }
 
@@ -52,8 +52,13 @@ final class GateLog: @unchecked Sendable {
     private var trials = 0
     private var passes = 0
     private var lastTime = 0.0
+    private var awake = 0.0
+    private var asleep = 0.0
+    private var asleepAtStart = 0.0
+    private static let sleepSeconds = 0.5  // as in scripts/check-gates
     private var running = false
     private var closed = false
+    private var finished = false
     private let file: Int32?
 
     /// `planned` is the number of valid trials this run sets out to record: trials that acted without
@@ -84,20 +89,26 @@ final class GateLog: @unchecked Sendable {
         write(["type": "process", "pid": Int(pid), "role": role.rawValue])
     }
 
-    /// Starts a trial: call it after checking the preconditions and before the trial acts.
+    /// Starts a trial: call it after checking the preconditions and before the trial acts. It does not
+    /// return once the log is closed, so no trial can act without its start line.
+    @MainActor
     func start(sub: String, preconditions: [String: Bool], variant: String? = nil) -> Trial {
         precondition(preconditions.values.allSatisfy { $0 }, "a trial whose precondition failed is skipped")
         return Trial(log: self, sub: sub, index: begin(["type": "start"], sub, preconditions, variant))
     }
 
     /// Records a trial that did not act because a precondition failed.
+    @MainActor
     func skip(
         sub: String, preconditions: [String: Bool], interference: [Interference] = [], variant: String? = nil
     ) {
         precondition(preconditions.values.contains(false), "a trial whose preconditions hold is started")
-        _ = begin(["type": "skip", "interference": interference.map(\.json)], sub, preconditions, variant)
+        var line: [String: Any] = ["type": "skip", "interference": interference.map(\.json)]
+        if ScreenLock.isOn { line["locked"] = true }
+        _ = begin(line, sub, preconditions, variant)
     }
 
+    @MainActor
     private func begin(
         _ fields: [String: Any], _ sub: String, _ preconditions: [String: Bool], _ variant: String?
     ) -> Int {
@@ -105,28 +116,36 @@ final class GateLog: @unchecked Sendable {
         line["sub"] = sub
         line["preconditions"] = preconditions
         if let variant { line["variant"] = variant }
-        return lock.withLock {
+        let begun = lock.withLock { () -> Int? in
+            guard !closed else { return nil }
             precondition(!running, "the previous trial has not ended")
-            guard !closed else { return 0 }
             let index = lastIndex[sub, default: 0] + 1
             lastIndex[sub] = index
             trials += 1
             running = fields["type"] as? String == "start"
             line["index"] = index
-            line["t"] = nextTime()
-            emit(line)
+            emit(line.merging(clock()) { $1 })
+            asleepAtStart = asleep
             return index
         }
+        guard let begun else {
+            Run.say("the log is closed, so no further trial starts")
+            Run.finish(lock.withLock { finished } ? ExitCode.failure : ExitCode.notRun)
+        }
+        return begun
     }
 
-    private func end(_ line: [String: Any], pass: Bool) {
-        lock.withLock {
+    private func end(_ line: [String: Any], pass: Bool) -> Bool {
+        let locked = ScreenLock.isOn
+        return lock.withLock {
             guard !closed else {
-                return Run.say("a trial ended (pass \(pass)) after its log was closed, which shows it as unfinished")
+                Run.say("a trial ended (pass \(pass)) after its log was closed, which shows it as unfinished")
+                return false
             }
             running = false
             if pass { passes += 1 }
-            emit(line.merging(["t": nextTime()]) { $1 })
+            emit(line.merging(clock()) { $1 }.merging(locked ? ["locked": true] : [:]) { $1 })
+            return !locked && asleep - asleepAtStart < Self.sleepSeconds
         }
     }
 
@@ -143,9 +162,10 @@ final class GateLog: @unchecked Sendable {
             guard !closed else { return }
             precondition(!running, "the last trial has not ended")
             closed = true
-            var line: [String: Any] = ["type": "summary", "t": nextTime(), "trials": trials, "passes": passes]
+            finished = true
+            var line: [String: Any] = ["type": "summary", "trials": trials, "passes": passes]
             if !detail.isEmpty { line["detail"] = detail }
-            emit(line)
+            emit(line.merging(clock()) { $1 })
         }
     }
 
@@ -156,7 +176,7 @@ final class GateLog: @unchecked Sendable {
         defer { log.lock.unlock() }
         guard !log.closed else { return }
         log.closed = true
-        log.emit(["type": "abort", "t": log.nextTime(), "cause": cause.rawValue])
+        log.emit(log.clock().merging(["type": "abort", "cause": cause.rawValue]) { $1 })
     }
 
     /// The activation of `pid` as interference, or nil when the process is not shown to be outside the
@@ -184,10 +204,20 @@ final class GateLog: @unchecked Sendable {
         return (info.kp_eproc.e_ppid, Double(start.tv_sec) + Double(start.tv_usec) / 1e6)
     }
 
-    /// Strictly increasing within the log; call it with the lock held.
-    private func nextTime() -> Double {
+    /// Now: the wall clock `t`, strictly increasing within the log, and the seconds this Mac was awake and
+    /// asleep since it started. Durations come from `awake`, and a larger `asleep` proves a sleep. Call it
+    /// with the lock held.
+    private func clock() -> [String: Any] {
+        func seconds(_ id: clockid_t) -> Double { Double(clock_gettime_nsec_np(id)) / 1e9 }
+        var now = 0.0, both = 0.0
+        repeat {
+            now = seconds(CLOCK_UPTIME_RAW)
+            both = seconds(CLOCK_MONOTONIC_RAW)
+        } while seconds(CLOCK_UPTIME_RAW) - now >= 0.001  // interrupted between the two readings
         lastTime = max(Date().timeIntervalSince1970, max(lastTime, startedAt) + 1e-5)
-        return lastTime
+        awake = max(awake, now)
+        asleep = max(asleep, ((both - now) * 1000).rounded() / 1000)
+        return ["t": lastTime, "awake": awake, "asleep": asleep]
     }
 
     private func write(_ line: [String: Any]) {

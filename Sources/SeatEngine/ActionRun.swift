@@ -148,7 +148,8 @@ extension SeatEngine {
                 }
             case .value(.failure(.notDispatched(let reason))) where validity.eventsPosted == 0:
                 skipped.insert(kind)
-                refusal = refusal ?? Self.refusal(for: reason)
+                let isVoid = reason == .surroundingsChanged && approvedRisk != nil
+                refusal = refusal ?? (isVoid ? .approvalVoid : Self.refusal(for: reason))
                 continue
             case .value(.failure(.notDispatched)):
                 let seen = Observation("backend reported nothing dispatched after \(validity.eventsPosted) authorized events")
@@ -237,7 +238,7 @@ extension SeatEngine {
     private static func refusal(for reason: NotDispatchedReason) -> Refusal? {
         switch reason {
         case .unsupported: nil
-        case .staleElement: .staleElement
+        case .staleElement, .surroundingsChanged: .staleElement
         case .permissionMissing: .permissionMissing
         case .humanPresent: .humanPresent
         case .leaseLost: .leaseLost

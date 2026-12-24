@@ -217,7 +217,8 @@
             "frontLost": {"range": [0, 1], "integer": true, "bounds": {"sum": {"max": 0}}},
             "longestGapMs": {"range": [0, null]}
           },
-          "setAside": {"metric": "longestGapMs", "above": 8, "maxTrials": 400}
+          "setAside": {"metric": "longestGapMs", "above": 8, "maxTrials": 400},
+          "requires": ["repeatClick", "clickPlaces"]
         },
         "scroll": {
           "required": false,
@@ -237,7 +238,7 @@
           }
         },
         "repeatClick": {
-          "required": false,
+          "required": true,
           "minValidTrials": 200,
           "belowMinTrials": "untested",
           "minPassRate": 1.0,
@@ -256,7 +257,7 @@
           "setAside": {"metric": "longestGapMs", "above": 8, "maxTrials": 400}
         },
         "clickPlaces": {
-          "required": false,
+          "required": true,
           "minValidTrials": 200,
           "belowMinTrials": "untested",
           "minPassRate": 1.0,

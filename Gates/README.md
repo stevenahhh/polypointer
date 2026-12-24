@@ -156,7 +156,8 @@ log.finish()                                      // the run did what it set out
   `repeatClick` has the same bounds for a second and a third click into B, which the click before it made the main
   window. Nothing is set back in between; if B is not the main window any more, the click is `lost`.
   `clickPlaces` has the same bounds near the four corners of the canvas and on a button with a target of its own,
-  where the action of the button is the delivery.
+  where the action of the button is the delivery. Both are required, and `click` requires a `go` from both: a failed
+  trial of either makes the gate `no-go`, and a part that was not made leaves `click` `untested`.
   Nobody opens, closes or moves windows meanwhile: a window of another application that goes back by itself looks
   the same. A `go` holds only for views that accept the first click; the name says so, because the capability is
   read by its name. Survey logs have the setting `series: survey` and never count;

@@ -1,0 +1,298 @@
+import AppKit
+import OverlayUI
+import SeatCore
+import SeatEngine
+import Synchronization
+
+/// Does nothing to any window. It can fail an action and hold back the release that follows.
+private final class ScriptedBackend: InputBackend {
+    let kind = BackendKind.cdp
+    private struct State {
+        var clicks = 0
+        var holdsRelease = false
+        var held: [CheckedContinuation<Void, Never>] = []
+    }
+    private let state = Mutex(State())
+
+    /// Clicks that were really carried out, so each was approved.
+    var clicks: Int { state.withLock { $0.clicks } }
+
+    func offer(_ intent: Intent, context: OfferContext) -> Offer? { Offer() }
+
+    func perform(_ intent: Intent, permit: borrowing ActionPermit) async throws(ActionError) -> Delivery {
+        try permit.authorize()
+        if intent.kind == .scroll { throw .dispatchedUnverified(Observation("scripted failure")) }
+        if intent.kind == .click { state.withLock { $0.clicks += 1 } }
+        return Delivery(proof: .verified(Observation("scripted")), guardReport: .clean)
+    }
+
+    func releaseAll(seat: SeatID) async {
+        await withCheckedContinuation { continuation in
+            let isHeld = state.withLock { state in
+                if state.holdsRelease { state.held.append(continuation) }
+                return state.holdsRelease
+            }
+            if !isHeld { continuation.resume() }
+        }
+    }
+
+    func holdReleases() { state.withLock { $0.holdsRelease = true } }
+
+    func letReleasesReturn() {
+        let held = state.withLock { state in
+            defer { (state.holdsRelease, state.held) = (false, []) }
+            return state.held
+        }
+        for continuation in held { continuation.resume() }
+    }
+}
+
+/// Only clicks ask the human.
+private struct ScriptedRisk: RiskClassifier {
+    func classify(_ intent: Intent, context: OfferContext) async -> RiskAssessment {
+        intent.kind == .click
+            ? RiskAssessment(level: .risky, label: "Test", identity: "test-button") : RiskAssessment(level: .safe)
+    }
+}
+
+private struct UnknownFocus: HumanFocusSource {
+    func trail(since mark: HumanFocusMark?) -> HumanFocusTrail { HumanFocusLog(.noKeyWindow(frontApp: nil)).trail(since: mark) }
+}
+
+/// The engine needs the gate before the overlay exists.
+private final class PromptGate: ConfirmationGate {
+    let prompt = Mutex<(any ConfirmationPrompt)?>(nil)
+    func decide(_ request: ConfirmationRequest) async -> ConfirmationAnswer {
+        await prompt.withLock { $0 }?.ask(request) ?? .denied
+    }
+}
+
+/// Says where the windows of the seats are. The harness decides, so cursors can be put anywhere.
+@MainActor
+final class ScriptedDirectory: SeatDirectory {
+    var frames: [SeatCore.WindowRef: CGRect] = [:]
+    func name(of seat: SeatID) -> String? { nil }
+    func describe(_ window: SeatCore.WindowRef) -> WindowDescription? {
+        frames[window].map { WindowDescription(appName: "ProbeTarget", title: "Test", frame: $0) }
+    }
+    func location(of element: ElementRef, in window: SeatCore.WindowRef) -> WindowPoint? { nil }
+}
+
+/// The action behind one prompt.
+@MainActor
+final class Question {
+    let shownAt: Double
+    private(set) var receipt: ActionReceipt?
+    private let task: Task<ActionReceipt, Never>
+
+    init(_ task: Task<ActionReceipt, Never>, shownAt: Double) {
+        self.task = task
+        self.shownAt = shownAt
+        Task { receipt = await task.value }
+    }
+
+    func cancel() { task.cancel() }
+}
+
+/// The real overlay on the real engine, with scripted parts below. It uses only what the app can use.
+@MainActor
+final class OverlayStage {
+    /// What `PromptCenter` waits before it takes a click, and a little more.
+    static let settle = 0.6
+    private(set) var overlay: SeatOverlay!
+    let host: SeatHost
+    let directory = ScriptedDirectory()
+    private(set) var seats: [SeatID] = []
+    let windows: [SeatCore.WindowRef]
+    private let backend = ScriptedBackend()
+    /// Leads to the menu, which the overlay does not offer.
+    private let ownItem = NSMenuItem(title: "ProbeDriver", action: nil, keyEquivalent: "")
+    private(set) var menuIsOpen = false
+    private var observers: [any NSObjectProtocol] = []
+
+    init(pid: pid_t, promptTimeout: Duration = .seconds(60), onMenuOpened: @escaping @MainActor () -> Void = {}) throws {
+        let limits = EngineLimits(confirmationTimeout: promptTimeout, releaseTimeout: .seconds(1))
+        let gate = PromptGate()
+        host = SeatHost(
+            backends: [backend], humanFocus: UnknownFocus(), denyList: try .bundled(), classifier: ScriptedRisk(), gate: gate,
+            limits: limits
+        )
+        windows = (1...4).map { SeatCore.WindowRef(pid: pid, windowID: UInt32($0)) }
+        overlay = SeatOverlay(
+            control: host, directory: directory, limits: limits, promptTimeout: promptTimeout,
+            appItems: { [ownItem] in [ownItem] }
+        )
+        gate.prompt.withLock { [prompts = overlay.prompts] in $0 = prompts }
+        for (name, opened) in [(NSMenu.didBeginTrackingNotification, true), (NSMenu.didEndTrackingNotification, false)] {
+            observers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.menuIsOpen = opened
+                    if opened { onMenuOpened() }
+                }
+            })
+        }
+        Run.atExit { [weak self] in self?.end() }
+    }
+
+    /// Shows the menu bar icon and opens four seats, with the cursors in `frame`.
+    func start(in frame: CGRect) async throws {
+        overlay.start()
+        for window in windows {
+            directory.frames[window] = frame
+            let seat = try await host.engine.openSeat()
+            try await host.engine.lease(LeaseCandidate(window: window, bundleIdentifier: "local.polypointer.probe-target"), for: seat)
+            seats.append(seat)
+        }
+    }
+
+    func end() {
+        backend.letReleasesReturn()
+        menu?.cancelTracking()
+        for observer in observers { NotificationCenter.default.removeObserver(observer) }
+        observers = []
+        overlay.shutDown()
+    }
+
+    /// The event loop of AppKit, without which no window of this process receives a click. It must not
+    /// start inside a block of the main queue, because then no later block would run.
+    static func startAppKit() async {
+        NSApplication.shared.setActivationPolicy(.accessory)
+        await withCheckedContinuation { continuation in
+            CFRunLoopPerformBlock(CFRunLoopGetMain(), CFRunLoopMode.defaultMode.rawValue) {
+                DispatchQueue.main.async { continuation.resume() }
+                MainActor.assumeIsolated { NSApplication.shared.run() }
+            }
+            CFRunLoopWakeUp(CFRunLoopGetMain())
+        }
+    }
+
+    /// Looks every 5 ms until `condition` holds, at most `timeout` seconds.
+    static func wait(_ timeout: Double, until condition: @MainActor () async -> Bool) async -> Bool {
+        let end = ProcessInfo.processInfo.systemUptime + timeout
+        while true {
+            if await condition() { return true }
+            guard ProcessInfo.processInfo.systemUptime < end else { return false }
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+    }
+
+    /// Lets the event that was just seen reach its window. AppKit delivers it before the next block runs.
+    static func delivered() async {
+        await withCheckedContinuation { continuation in DispatchQueue.main.async { continuation.resume() } }
+    }
+
+    // MARK: Prompts
+
+    var promptPanel: NSPanel? {
+        NSApp.windows.lazy.compactMap { $0 as? NSPanel }.first {
+            $0.isVisible && !$0.ignoresMouseEvents && $0.level.rawValue == NSWindow.Level.statusBar.rawValue + 1
+        }
+    }
+
+    /// Deny is the left button and Allow the right one, in every language.
+    var promptButtons: (deny: NSView, allow: NSView)? {
+        guard let content = promptPanel?.contentView else { return nil }
+        let buttons = Self.buttons(in: content).sorted { $0.convert($0.bounds, to: nil).minX < $1.convert($1.bounds, to: nil).minX }
+        return buttons.count == 2 ? (buttons[0], buttons[1]) : nil
+    }
+
+    private static func buttons(in view: NSView) -> [NSButton] {
+        view.subviews.flatMap { ($0 as? NSButton).map { [$0] } ?? buttons(in: $0) }
+    }
+
+    /// The middle of a view, global with the origin at the top left.
+    static func center(of view: NSView) -> CGPoint? {
+        guard let window = view.window else { return nil }
+        let frame = window.convertToScreen(view.convert(view.bounds, to: nil))
+        return OverlayPoster.flip(CGPoint(x: frame.midX, y: frame.midY))
+    }
+
+    var clicksCarriedOut: Int { backend.clicks }
+
+    /// An action the human must confirm. Nil when its prompt does not appear within a second.
+    func ask(seat: Int = 0) async -> Question? {
+        let before = promptPanel?.contentView
+        let action = Task { [host, id = seats[seat]] in
+            await host.engine.perform(.click(.point(WindowPoint(x: 40, y: 40))), seat: id)
+        }
+        guard await Self.wait(1, until: { self.promptPanel?.contentView.map { $0 !== before } ?? false }) else {
+            action.cancel()
+            return nil
+        }
+        return Question(action, shownAt: ProcessInfo.processInfo.systemUptime)
+    }
+
+    /// Ends the prompt without an answer and waits until it is gone.
+    func withdraw(_ question: Question) async -> Bool {
+        question.cancel()
+        return await Self.wait(1) { question.receipt != nil }
+    }
+
+    /// Moves the prompt so that Allow lies under `point`.
+    func putAllow(under point: CGPoint) {
+        guard let panel = promptPanel, let allow = promptButtons?.allow, let now = Self.center(of: allow) else { return }
+        panel.setFrameOrigin(CGPoint(x: panel.frame.minX + point.x - now.x, y: panel.frame.minY - (point.y - now.y)))
+    }
+
+    // MARK: Cursors
+
+    /// A safe action at a point of the seat's window, which moves its cursor there.
+    func moveCursor(_ seat: Int, to point: WindowPoint) async {
+        _ = await host.engine.perform(.hover(.point(point)), seat: seats[seat])
+    }
+
+    /// In the order of their creation, so by seat.
+    var cursorPanels: [NSPanel] {
+        NSApp.windows.compactMap { $0 as? NSPanel }.filter { $0.isVisible && $0.ignoresMouseEvents && $0.level == .statusBar }
+            .sorted { $0.windowNumber < $1.windowNumber }
+    }
+
+    var isAtRest: Bool { overlay.activity.displayLinks == 0 && overlay.activity.timers == 0 }
+
+    // MARK: Stop and menu
+
+    func stopCount() async -> UInt64 { await host.snapshot().stopEpoch }
+
+    var menu: NSMenu? { ownItem.menu }
+
+    /// Stands between the status item and the first separator: status, stop, resume.
+    var stopTitle: String { menu.map { $0.items.count > 1 ? $0.items[1].title : "" } ?? "" }
+
+    var warnings: Int { menu?.items.count { $0.image != nil && !$0.isEnabled } ?? 0 }
+
+    var heldItems: [NSMenuItem] { menu?.items.filter { $0.representedObject is ConnectingApp } ?? [] }
+
+    /// Clicks the menu bar icon. The menu runs its own event loop until it closes, so it must not start
+    /// inside a block of the main queue.
+    func openMenu() async -> Bool {
+        guard let button = NSApp.windows.lazy.compactMap({ $0.contentView.flatMap(Self.statusButton) }).first else { return false }
+        CFRunLoopPerformBlock(CFRunLoopGetMain(), CFRunLoopMode.commonModes.rawValue) {
+            MainActor.assumeIsolated { button.performClick(nil) }
+        }
+        CFRunLoopWakeUp(CFRunLoopGetMain())
+        return await Self.wait(1) { self.menuIsOpen }
+    }
+
+    func closeMenu() async -> Bool {
+        menu?.cancelTracking()
+        return await Self.wait(1) { !self.menuIsOpen }
+    }
+
+    private static func statusButton(in view: NSView) -> NSStatusBarButton? {
+        (view as? NSStatusBarButton) ?? view.subviews.lazy.compactMap(statusButton).first
+    }
+
+    // MARK: Stuck input
+
+    /// An action whose input is not released in time.
+    func getStuck() async {
+        backend.holdReleases()
+        _ = await host.engine.perform(.scroll(.point(WindowPoint(x: 40, y: 40)), dx: 0, dy: 1), seat: seats[0])
+    }
+
+    /// The late release returns. No event tells the overlay.
+    func letReleasesReturn() async -> Bool {
+        backend.letReleasesReturn()
+        return await Self.wait(1) { await self.host.snapshot().stuckInput.isEmpty }
+    }
+}

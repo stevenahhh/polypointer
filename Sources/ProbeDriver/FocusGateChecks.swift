@@ -53,6 +53,13 @@ enum FocusGateChecks {
             }
         }
 
+        let rules = (try? Data(contentsOf: URL(fileURLWithPath: "Gates/thresholds.json")))
+            .flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]
+        let support = ((rules?["gates"] as? [String: Any])?["same-app-focus"] as? [String: Any])?["causeSupport"] as? [String: Any]
+        let pairs = FocusShape.causes.dropFirst().map { [FocusShape.comparedWith[$0.name] ?? "baseline", $0.name] }
+        check("the checker knows the pairs that differ in one factor (run this in the root of the package)",
+              (support?["pairs"] as? [[String]]).map(Set.init) == Set(pairs))
+
         let aimed = LiveFocusHands.event(.leftMouseDown, plain, aim, tag: 4242)
         check("a click names its window and its point there",
               aimed.flatMap { NSEvent(cgEvent: $0) }?.windowNumber == aim.window && aimed?.location == aim.fromTop)
@@ -95,12 +102,17 @@ enum FocusGateChecks {
         for (fate, change) in [
             ("swallowed", { _ in }), ("neverArrived", { $0.dropsClicks = true }), ("arrivedWithoutWindow", { $0.losesWindow = true }),
             ("arrivedInOtherWindow", { $0.clicksLandInA = true }), ("misplaced", { $0.offset = 40; $0.acceptsFirstMouse = true }),
+            ("misplaced", { $0.offset = 40 }), ("misplaced", { $0.offset = 400; $0.acceptsFirstMouse = true }),
+            ("halfDelivered", { $0.losesRelease = true; $0.acceptsFirstMouse = true }),
         ] as [(String, (SimulatedTarget) -> Void)] {
             let lost = SimulatedTarget()
             change(lost)
             let outcome = await FocusTrial(stage: lost, hands: lost, before: lost.state(), spot: lost.spot, miss: nil)
                 .click(FocusVariant(name: "baseline", shape: plain, restore: .axMain))
             check("a lost click says that it was \(fate)", !outcome.pass && outcome.detail["fate"] as? String == fate)
+            check("\(fate): the log says where the press was",
+                  ((outcome.detail["presses"] as? [[String: Any]])?.first?["x"] as? Double)
+                      == (fate == "neverArrived" ? nil : lost.spot.local.x + lost.offset))
             check("\(fate): counts as a loss only if it arrived",
                   (outcome.metrics["deliveries"] == nil) == (fate == "neverArrived"))
         }
@@ -123,6 +135,10 @@ enum FocusGateChecks {
         }
         let sent = SimulatedTarget()
         check("a command that goes to the person's window fails", await !trial(sent).command().pass)
+        let pulling = SimulatedTarget()
+        pulling.pressTakesKey = true
+        check("a pressed button that moves the focus fails", await !trial(pulling).command().pass)
+        check("A has the focus again after a pressed button", pulling.key == "A")
         sent.commandStaysInB = true
         check("a command that stays in its window passes", await trial(sent).command().pass)
         sent.accessibilityFails = true
@@ -140,13 +156,18 @@ enum FocusGateChecks {
 
         let survey = FocusGate.Options.parse(["--part", "survey"])
         check("a survey fits one batch and runs every case twice",
-              survey.map { $0.planned == $0.cases.count * 2 && $0.planned <= 50 && $0.recipe == "survey" } == true)
+              survey.map { survey in
+                  survey.planned == survey.cases.count && survey.planned <= 50 && survey.recipe == "survey"
+                      && survey.cases.allSatisfy { one in survey.cases.filter { $0 == one }.count == 2 }
+              } == true)
+        check("a survey ends with both repeats of the inactive trials",
+              survey?.cases.suffix(4).allSatisfy(\.needsInactiveTarget) == true
+                  && survey?.cases.dropLast(4).contains(where: \.needsInactiveTarget) == false)
         let series = FocusGate.Options.parse(["--trials", "1000"])
         check("one run is one batch", series?.planned == 50 && series?.cases.allSatisfy { $0.sub == "recipe" } == true)
         check("one recipe trial in five meets a view that accepts the first click, the first one too",
               series?.cases.map(\.shape.acceptsFirstMouse) == [true, false, false, false, false])
-        for (name, shape) in FocusShape.causes
-        where shape.address == .window && FocusGate.Options.parse(["--recipe", "\(name)+axMain"]) != nil {
+        for (name, shape) in FocusShape.causes where FocusGate.Options.parse(["--recipe", "\(name)+axMain"]) != nil {
             let eager = SimulatedTarget()
             eager.acceptsFirstMouse = true
             let outcome = await trial(eager).click(FocusVariant(name: name, shape: shape, restore: .axMain))
@@ -154,6 +175,7 @@ enum FocusGateChecks {
         }
         check("the default recipe is allowed", FocusGate.Options.parse([])?.cases.isEmpty == false)
         for bad in [["--recipe", "firstMouse+axMain"], ["--recipe", "keyPrimer+axMain"], ["--recipe", "clickState2+axMain"],
+                    ["--recipe", "noWindow+axMain"], ["--recipe", "globalPoint+axMain"], ["--recipe", "globalPointKeyAXMain+axMain"],
                     ["--recipe", "keyAXMain"], ["--trials", "0"], ["--stall-ms", "200"],
                     ["--part", "cause", "--variants", "nothing"], ["--part", "cause", "--passing", "nothing"], ["--part"]]
         {
@@ -193,6 +215,30 @@ enum FocusGateChecks {
             }
             check("looks again after \(name)", search.looks == 2 && (try? search.result.get()) == (finds ? 2 : nil))
             check("keeps what the first look lacked, after \(name)", search.first?.description == "look 1")
+        }
+
+        // One line that the checker refuses stops every update of the gate, so each case is held against its rules.
+        let subs = ((rules?["gates"] as? [String: Any])?["same-app-focus"] as? [String: Any])?["subs"] as? [String: [String: Any]]
+        var tried: [FocusGate.Case] = []
+        for one in (survey?.cases ?? []) + (series?.cases ?? []) where !tried.contains(one) {
+            tried.append(one)
+            let rule = subs?[one.sub] ?? [:], name = "\(one.sub) \(one.variant ?? "")"
+            let named = (rule["trialsPerVariant"] as? [String: Int]).map { $0.keys.contains(one.variant ?? "") }
+            check("\(name): a variant only where the checker wants one",
+                  named ?? ((one.loggedVariant != nil) == (one.sub == support?["sub"] as? String)))
+            let target = SimulatedTarget()
+            target.active = !one.needsInactiveTarget
+            target.acceptsFirstMouse = one.shape.acceptsFirstMouse
+            let state = target.state()
+            check("\(name): the preconditions of the checker",
+                  Set(FocusGate.preconditions(one, state, pid: 1).keys) == Set(rule["preconditions"] as? [String] ?? []))
+            let outcome = await one.perform(
+                FocusTrial(stage: target, hands: target, before: state, spot: target.spot, miss: nil))
+            let metrics = rule["metrics"] as? [String: [String: Any]] ?? [:]
+            let needed = Set(metrics.filter { $0.value["bounds"] != nil }.keys)
+                .union((rule["passRequires"] as? [String: Any] ?? [:]).keys)
+            let written = Set(outcome.metrics.keys).union(outcome.notMeasured.keys)
+            check("\(name): the metrics of the checker", !metrics.isEmpty && written.isSubset(of: metrics.keys) && needed.isSubset(of: written))
         }
 
         Run.say("focus-gate self-test: \(count - failed) of \(count) checks passed")
@@ -242,10 +288,12 @@ private final class SimulatedTarget: FocusStage, FocusHands {
     var delaysClicks = false
     var dropsClicks = false
     var losesWindow = false
+    var losesRelease = false
     var answersState = true
     var accessibilityFails = false
     var pointerTakesKey = false
     var commandStaysInB = false
+    var pressTakesKey = false
     var clickActivates = false
     var active = true
     private(set) var key = "A"
@@ -299,7 +347,9 @@ private final class SimulatedTarget: FocusStage, FocusHands {
         if accessibilityFails { return -25204 }
         switch step {
         case .main("B"), .focusedWindow("B"): makeKey("B")
-        case .pressCommandButton: emit("command", ["win": commandStaysInB ? "B" : key])
+        case .pressCommandButton:
+            emit("command", ["win": commandStaysInB ? "B" : key])
+            if pressTakesKey { makeKey("B") }
         default:
             guard restoreWorks else { break }
             if !restoreKeepsOrder { order = ["A", "B", "C"] }
@@ -324,7 +374,7 @@ private final class SimulatedTarget: FocusStage, FocusHands {
         if !namesWindow { return ["leftMouseDown", "leftMouseUp"].forEach { mouse($0, "none", "app") } }
         let window = clicksLandInA ? "A" : "B"
         mouse("leftMouseDown", window, "app")
-        let delivers = key == window || acceptsFirstMouse
+        let delivers = (key == window || acceptsFirstMouse) && offset < 188  // half the width of the canvas
         if clickActivates {
             active = true
             emit("active", ["isActive": true])
@@ -333,7 +383,7 @@ private final class SimulatedTarget: FocusStage, FocusHands {
         if active { makeKey(window) }
         if delivers { mouse("leftMouseDown", window, "canvas") }
         mouse("leftMouseUp", window, "app")
-        if delivers { mouse("leftMouseUp", window, "canvas") }
+        if delivers && !losesRelease { mouse("leftMouseUp", window, "canvas") }
         if delivers && doubles { for type in ["leftMouseDown", "leftMouseUp"] { mouse(type, window, "canvas") } }
     }
 

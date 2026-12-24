@@ -20,8 +20,9 @@ enum SeizeGate {
     private static let releaseTime = 2.0
     private static let personTime = 60.0
     private static let quietTime = 2.0
-    /// Counts of the device after which the person may stop; a hand's width is some hundred.
-    private static let enoughMovement = 200
+    /// The person moves the mouse for at least this long and this far: two inches of a usual mouse.
+    private static let leastTime = 3.0
+    private static let enoughMovement = 2000
 
     @MainActor
     static func run(_ arguments: [String]) async -> Int32 {
@@ -79,14 +80,14 @@ enum SeizeGate {
             return ExitCode.failure
         }
         Run.atExit { reader.close() }
-        cue("nothing is seized. Move ONLY the second mouse for \(Int(seconds)) seconds")
+        cue(.move, "nothing is seized. Move ONLY the second mouse for \(Int(seconds)) seconds")
         try? await Task.sleep(for: .seconds(seconds))
         for (name, distance) in movement { Run.write(["type": "moved", "device": "\(name)", "movement": distance], to: STDOUT_FILENO) }
         guard movement.count == 1, let name = movement.keys.first else {
             Run.say(movement.isEmpty ? "no device moved; try again" : "more than one device moved; try again with one")
             return ExitCode.failure
         }
-        cue("\(name) moved. If that was the second mouse, confirm it with \(variable)=\(name)")
+        cue(.done, "\(name) moved. If that was the second mouse, confirm it with \(variable)=\(name)")
         return ExitCode.ok
     }
 
@@ -198,7 +199,11 @@ enum SeizeGate {
         guard let log = GateLog(gate: "mouse-seize", settings: [:], planned: refused == nil && !unplug ? 2 : 1) else {
             return ExitCode.failure
         }
-        guard await HumanSentinel.guardRun(tag: UInt64.random(in: 1...UInt64.max)) != nil else { return ExitCode.notRun }
+        guard let sentinel = await HumanSentinel.guardRun(tag: UInt64.random(in: 1...UInt64.max)) else {
+            return ExitCode.notRun
+        }
+        let excuse = PointerExcuse()
+        sentinel.excusePointer { excuse.applies() }
         let count = Double(SeizePolicy.deviceCount(all))
         guard refused == nil, let name else {
             let why = refused ?? "no device"
@@ -209,16 +214,18 @@ enum SeizeGate {
             Run.say("untested: \(why); no device was opened")
             return ExitCode.failure
         }
+        explainSounds(unplug: unplug)
         let passed: Bool
         if unplug {
             passed = await unplugTrial(name, log)
         } else {
             guard let exits = await exitTrial(name, log) else { return ExitCode.failure }
-            let seizes = await seizeTrial(name, count, log)
+            let seizes = await seizeTrial(name, count, log, excuse)
             passed = exits && seizes
         }
         log.finish()
-        cue(passed ? "done: passed" : "done: not passed")
+        cue(.done, passed ? "done: passed" : "done: not passed")
+        try? await Task.sleep(for: .seconds(1))  // the sound ends with this process
         return passed ? ExitCode.ok : ExitCode.failure
     }
 
@@ -262,76 +269,84 @@ enum SeizeGate {
     }
 
     @MainActor
-    private static func seizeTrial(_ name: DeviceName, _ count: Double, _ log: GateLog) async -> Bool {
+    private static func seizeTrial(
+        _ name: DeviceName, _ count: Double, _ log: GateLog, _ excuse: PointerExcuse
+    ) async -> Bool {
         let trial = log.start(sub: "seize", preconditions: [:])
         let origin = NSEvent.mouseLocation
-        var cursor = 0.0
-        /// The sentinel ends the run when the cursor moves; this is the measurement itself.
-        func readCursor() {
+        var metrics = ["deviceCount": count], cursor = 0.0
+        func end(_ pass: Bool, _ why: String = "") async -> Bool {
+            if !pass { await Task.yield() }
+            trial.end(pass: pass, metrics: metrics, notMeasured: unmeasured(metrics, why))
+            if !why.isEmpty { Run.say(why) }
+            return pass
+        }
+        /// The sentinel ends the run when the cursor moves, and knows whether another mouse did it. A movement
+        /// that the sentinel did not see is a failure.
+        func readCursor() async {
             let now = NSEvent.mouseLocation, distance = hypot(now.x - origin.x, now.y - origin.y)
-            if distance > 0 && cursor == 0 { trial.fail(["systemCursorMovement": distance]) }
-            cursor = max(cursor, distance)
+            guard distance > cursor else { return }
+            try? await Task.sleep(for: .seconds(1))
+            if cursor == 0 { trial.fail(["systemCursorMovement": distance]) }
+            cursor = distance
         }
         let holder = SeizeHolder(name, log: log)
         let answer = await holder?.next(within: answerTime)
         guard let holder, answer == .seized else {
             trial.fail([:])  // the device may be seized, and macOS did not allow it
-            let why = answer.map { "\($0)" } ?? "no answer"
-            trial.end(pass: false, metrics: ["deviceCount": count], notMeasured: unmeasured(["deviceCount": count], why))
-            return false
+            return await end(false, answer.map { "\($0)" } ?? "no answer")
         }
-        var metrics = ["deviceCount": count]
+        excuse.setHeld(true)
+        func letGo() async {
+            excuse.setHeld(false)
+            holder.letGo()
+            _ = await holder.hasExited(within: answerTime)
+        }
         let (refused, second) = await refusesOthers(name, log)
         metrics["refusedWhileHeld"] = refused
         guard refused == 1 else {
-            holder.letGo()
-            _ = await holder.hasExited(within: answerTime)
-            await Task.yield()
-            trial.end(pass: false, metrics: metrics, notMeasured: unmeasured(metrics, second))
-            Run.say(second)
-            return false
+            await letGo()
+            return await end(false, second)
         }
-        cue("\(name) is seized. Move ONLY the second mouse now, until you are told to stop")
-        var moved = 0, isEnough = false, isResting = false
+        cue(.move, "\(name) is seized. Move ONLY the second mouse, in wide circles, until the second sound")
+        var moved = 0, told = false, stopped: SeizeHolder.Event?
+        var least = Deadline(leastTime)
         let limit = Deadline(personTime)
-        while true {
+        hold: while true {
             let event = await holder.next(within: moved == 0 ? limit.left : quietTime)
-            readCursor()
-            if case .moved(let distance) = event {
+            await readCursor()
+            switch event {
+            case .moved(let distance):
+                if moved == 0 { least = Deadline(leastTime) }
                 moved += distance
-                if moved >= enoughMovement && !isEnough {
-                    isEnough = true
-                    cue("stop. Take the hand off the mouse until the end")
-                }
-                continue
+                guard !told, moved >= enoughMovement, least.left <= 0 else { continue hold }
+            case nil:
+                if told || moved == 0 { break hold }
+                if limit.left > 0 { continue hold }
+            default:
+                stopped = event
+                break hold
             }
-            if event == nil && moved > 0 && !isEnough && limit.left > 0 { continue }
-            isResting = event == nil  // else the child ended, at the latest after `holdLimit`
-            break
+            told = true
+            cue(.stop, "stop. Take the hand off every mouse until the third sound")
+        }
+        // Nothing can be said about a seizure that was given up on purpose.
+        if let stopped, stopped != .ended {
+            await letGo()
+            return await end(false, "given up: \(stopped)")
         }
         metrics["observedMovement"] = Double(moved)
-        // A mouse that still moves would rightly move the cursor after a release.
-        guard moved > 0, isResting else {
-            let why = moved > 0 ? "the child ended early" : "no movement was observed"
-            holder.letGo()
-            _ = await holder.hasExited(within: answerTime)
-            readCursor()
-            metrics["systemCursorMovement"] = cursor
-            await Task.yield()
-            trial.end(pass: false, metrics: metrics, notMeasured: ["releasedAfterSigkill": why])
-            Run.say(why)
-            return false
-        }
-        holder.kill()
-        let ended = await holder.hasExited(within: answerTime)
-        let released = ended ? await isReleased(name, log) : false
-        if released == false { trial.fail(["releasedAfterSigkill": 0]) }
-        readCursor()
         metrics["systemCursorMovement"] = cursor
+        guard moved > 0, stopped == nil else {
+            await letGo()
+            return await end(false, moved > 0 ? "the child ended early" : "no movement was observed")
+        }
+        excuse.setHeld(false)  // from here on the mouse may rightly move the cursor
+        holder.kill()
+        let released = await holder.hasExited(within: answerTime) ? await isReleased(name, log) : false
+        if released == false { trial.fail(["releasedAfterSigkill": 0]) }
         metrics["releasedAfterSigkill"] = released.map { $0 ? 1 : 0 }
-        let pass = released == true && cursor == 0
-        trial.end(pass: pass, metrics: metrics, notMeasured: unmeasured(metrics, "it is unknown whether the device was released"))
-        return pass
+        return await end(released == true && cursor == 0, released == nil ? "it is unknown whether the device was released" : "")
     }
 
     @MainActor
@@ -360,7 +375,7 @@ enum SeizeGate {
         let holder = SeizeHolder(name, log: log)
         metrics["seized"] = await holder?.next(within: answerTime) == .seized ? 1 : 0
         guard let holder, metrics["seized"] == 1 else { return await end(false) }
-        cue("\(name) is seized. Unplug it now, without moving a mouse")
+        cue(.move, "\(name) is seized. Unplug it now, without moving a mouse")
         metrics["unplugged"] = await becomes(attached: false) ? 1 : 0
         guard metrics["unplugged"] == 1 else {
             holder.letGo()
@@ -373,7 +388,7 @@ enum SeizeGate {
             trial.fail(["childEnded": 0])
             holder.letGo()
         }
-        cue("unplugged. Plug it in again")
+        cue(.stop, "unplugged. Plug it in again, and then touch no mouse until the third sound")
         metrics["replugged"] = await becomes(attached: true) ? 1 : 0
         guard metrics["replugged"] == 1 else { return await end(false) }
         let released = await isReleased(name, log)
@@ -427,11 +442,49 @@ enum SeizeGate {
         return Dictionary(uniqueKeysWithValues: needed.filter { metrics[$0] == nil }.map { ($0, why) })
     }
 
+    /// macOS sounds that are easy to tell apart: high, deep, and long.
+    private enum Sound: String { case move = "Ping", stop = "Basso", done = "Glass" }
+
     /// The person looks at the mouse and not at the terminal.
     @MainActor
-    private static func cue(_ text: String) {
+    private static func cue(_ sound: Sound, _ text: String) {
         Run.say(text)
-        NSSound.beep()
+        if NSSound(named: sound.rawValue)?.play() != true { NSSound.beep() }
+    }
+
+    private static func explainSounds(unplug: Bool) {
+        Run.say("first sound, high (Ping): " + (unplug ? "unplug the second mouse" : "move only the second mouse"))
+        Run.say("second sound, deep (Basso): " + (unplug ? "plug it in again" : "stop, and take the hand off every mouse"))
+        Run.say("third sound, long (Glass): done. Without it, the run was cut off and is repeated")
+    }
+}
+
+/// Whether a movement of the cursor is shown not to come from the seized device.
+private final class PointerExcuse: @unchecked Sendable {
+    private static let around = 0.1
+    private let condition = NSCondition()
+    private var isHeld = false
+    private var otherMovedAt = -Double.infinity
+
+    func setHeld(_ held: Bool) { condition.withLock { isHeld = held } }
+
+    func otherMoved() {
+        condition.withLock {
+            otherMovedAt = ProcessInfo.processInfo.systemUptime
+            condition.broadcast()
+        }
+    }
+
+    /// While the device is held, only a movement of the other mouse at the same time counts. Its report may
+    /// arrive a little later than the event of the cursor.
+    func applies() -> Bool {
+        condition.withLock {
+            let since = ProcessInfo.processInfo.systemUptime - Self.around, until = Date(timeIntervalSinceNow: Self.around)
+            while isHeld && otherMovedAt < since {
+                if !condition.wait(until: until) { return !isHeld || otherMovedAt >= since }
+            }
+            return true
+        }
     }
 }
 

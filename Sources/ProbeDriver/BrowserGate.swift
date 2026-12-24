@@ -117,7 +117,7 @@ enum BrowserGate {
             if options.launches > 0 {
                 let series = try await launches(options.launches, keeps: options.method == .reuse, options, pages, stage)
                 if let kept = series.trials.last?.kept { try await stage.quit(kept) }
-                try await stage.expectQuiet()
+                try await stage.expectQuiet(after: "the last launch")
                 passed = series.passed
             }
             if options.drags > 0 { passed = try await drags(options, pages, stage) && passed }
@@ -154,7 +154,7 @@ enum BrowserGate {
                 try await stage.quit(uncounted)
                 running = nil
             }
-            let holds = ["otherAppFrontmost": await stage.isTargetInFront()]
+            let holds = ["otherAppFrontmost": await stage.isFrontUntouched()]
             guard !holds.values.contains(false) else {
                 stage.log.skip(sub: "launch", preconditions: holds)
                 await stage.bringTargetToFront()
@@ -252,13 +252,13 @@ enum BrowserGate {
         guard let browser = started.trials.last?.kept else { return false }
         try await browser.openWindow(url)
         let page = try await browser.page(url, timeout: 15)
-        try await stage.expectQuiet()  // before the set-up gives the front to ProbeTarget
+        try await stage.expectQuiet(after: "a second window opened")
         try await stage.place(browser, page, for: dragCase)
         try await Drag.prepare(browser.client, page, frame: dragCase.frame, emulatesFocus: options.focusEmulation)
 
         let passed = try await stage.repeated(options.drags) { number in
             let holds = [
-                "otherAppFrontmost": await stage.isTargetInFront(),
+                "otherAppFrontmost": await stage.isFrontUntouched(),
                 dragCase.place: try await stage.isPlaced(browser, page, for: dragCase),
             ]
             let route = dragCase.variants[number % dragCase.variants.count]
@@ -301,7 +301,7 @@ enum BrowserGate {
             return (counted, passed)
         }
         try await stage.quit(browser)
-        try await stage.expectQuiet()
+        try await stage.expectQuiet(after: "the last drag and the end of the browser")
         return passed && started.passed
     }
 
@@ -396,12 +396,13 @@ enum BrowserGate {
         let log: GateLog
         private let windowsOnScreen: @MainActor () -> [Window]
         private var open: [GateBrowser] = []
-        private var lastEnd = 0
+        private var lastEnd: (mark: Int, time: Double)
 
         init(session: any FrontApp, log: GateLog, windows: @escaping @MainActor () -> [Window] = Stage.windowsOnScreen) {
             self.session = session
             self.log = log
             windowsOnScreen = windows
+            lastEnd = (session.mark, ProcessInfo.processInfo.systemUptime)
             Run.atExit { [weak self] in self?.open.forEach { $0.closeOnExit() } }
         }
 
@@ -417,13 +418,29 @@ enum BrowserGate {
             guard await close(browser) else { throw BrowserProbeError.unexpected("the browser did not quit between two trials") }
         }
 
-        /// Throws if the front changed since the last trial. No trial can show that any more, but a run that gives
-        /// up leaves its log without a summary, and such a log blocks a `go`.
-        func expectQuiet() async throws {
-            _ = await session.waitFor(from: lastEnd, timeout: Self.lateChange) { Watch.isFrontChange($0) }
-            guard await isTargetInFront(), !session.events(since: lastEnd).contains(where: Watch.isFrontChange) else {
-                throw BrowserProbeError.unexpected("the front changed between two trials")
-            }
+        /// Waits for a change of the front that comes late, and fails the run for one.
+        func expectQuiet(after step: String) async throws {
+            _ = await session.waitFor(from: lastEnd.mark, timeout: Self.lateChange) { Watch.isFrontChange($0) }
+            try await checkFront(after: step)
+        }
+
+        /// Throws if the front changed since the last trial, also when it came back by itself. It is logged first, as
+        /// a launch whose precondition was lost, which the checker counts as a failure. Only then is it repaired.
+        func checkFront(after step: String) async throws {
+            if await isFrontUntouched() { return }
+            let change = session.events(since: lastEnd.mark).first(where: Watch.isFrontChange)?.fields["t"] as? Double
+            log.note("the front changed between two trials", detail: [
+                "after": step, "msAfterLastTrial": ((change ?? ProcessInfo.processInfo.systemUptime) - lastEnd.time) * 1000,
+            ])
+            log.skip(sub: "launch", preconditions: ["otherAppFrontmost": false])
+            await bringTargetToFront()
+            throw BrowserProbeError.unexpected("the front changed between two trials, after \(step)")
+        }
+
+        /// ProbeTarget is in front and was so ever since the last trial.
+        func isFrontUntouched() async -> Bool {
+            let isInFront = await isTargetInFront()
+            return isInFront && !session.events(since: lastEnd.mark).contains(where: Watch.isFrontChange)
         }
 
         /// Runs `trial` until `planned` of them counted, and gives it the number that counted so far: a trial
@@ -433,7 +450,7 @@ enum BrowserGate {
             var counted = 0, passed = true
             for _ in 0..<(planned + max(2, planned / 10)) where counted < planned {
                 let result = try await trial(counted)
-                lastEnd = session.mark
+                lastEnd = (session.mark, ProcessInfo.processInfo.systemUptime)
                 guard let result else { continue }
                 if result.counted { counted += 1 }
                 passed = passed && result.passed
@@ -490,6 +507,7 @@ enum BrowserGate {
             }
         }
 
+        /// It never gives ProbeTarget the front: nothing here may take it away.
         func place(_ browser: GateBrowser, _ page: GateBrowser.Page, for dragCase: Case) async throws {
             let frame = Self.browserFrame, cover = Self.coverFrame
             try await browser.setWindow(page, [
@@ -506,8 +524,8 @@ enum BrowserGate {
             if dragCase == .otherSpace { try await leaveSpaceOfBrowser() }
             // Minimizing and the change of the Space are animated.
             for _ in 0..<20 {
-                await bringTargetToFront()
-                if await isTargetInFront(), try await isPlaced(browser, page, for: dragCase) { return }
+                try await checkFront(after: "the window was put into place")
+                if try await isPlaced(browser, page, for: dragCase) { return }
                 _ = await session.waitFor(from: session.mark, timeout: 0.25) { _ in false }
             }
             throw BrowserProbeError.unexpected("the window of the browser did not get into place: \(dragCase.place)")

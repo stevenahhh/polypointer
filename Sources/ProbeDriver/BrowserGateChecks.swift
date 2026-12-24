@@ -25,11 +25,24 @@ extension BrowserGate {
                 quiet.isFullScreen ? [] : [Stage.Window(number: 1, pid: kept.pid, frame: CGRect(x: 0, y: 0, width: 9, height: 9))]
             })
             expect("the app in front leaves the Space of the browser", (try? await desktop.place(kept, page, for: .otherSpace)) != nil)
+            let moved = SimulatedFront()
+            moved.losesFrontOn = "frame"
+            let over = Stage(session: moved, log: log, windows: {
+                [Stage.Window(number: 1, pid: moved.pid, frame: CGRect(x: 0, y: 0, width: 9, height: 9)),
+                 Stage.Window(number: 2, pid: kept.pid, frame: CGRect(x: 1, y: 1, width: 5, height: 5))]
+            })
+            expect("a front that is lost in the set-up fails the run", (try? await over.place(kept, page, for: .coveredDrag)) == nil)
             try await stage.quit(kept)
         }
-        expect("a quiet end is accepted", (try? await stage.expectQuiet()) != nil)
+        expect("a quiet end is accepted", (try? await stage.expectQuiet(after: "a check")) != nil)
         quiet.loseFront()
-        expect("a front change after the last trial ends the run", (try? await stage.expectQuiet()) == nil)
+        expect("a front change after the last trial ends the run", (try? await stage.expectQuiet(after: "a check")) == nil)
+        let flicker = SimulatedFront(), watched = Stage(session: flicker, log: log, windows: { [] })
+        let wasUntouched = await watched.isFrontUntouched()
+        flicker.loseFront()
+        flicker.regainFront()
+        let isUntouched = await watched.isFrontUntouched()
+        expect("a front that was lost and came back between two trials is noticed", wasUntouched && !isUntouched)
 
         let robbed = SimulatedFront()
         var looks = 0
@@ -65,6 +78,8 @@ private final class SimulatedFront: FrontApp {
     private var recorded: [ProbeEvent] = []
     private var isInFront = true
     private(set) var isFullScreen = false
+    /// The command that makes another app come to the front.
+    var losesFrontOn: String?
 
     var mark: Int { recorded.count }
     func events(since mark: Int) -> ArraySlice<ProbeEvent> { recorded[min(mark, recorded.count)...] }
@@ -83,6 +98,7 @@ private final class SimulatedFront: FrontApp {
             isFullScreen = on
             record("fullscreen", ["win": "A", "on": on])
         }
+        if let losesFrontOn, command["cmd"] as? String == losesFrontOn { loseFront() }
         return ProbeEvent(index: 0, fields: [
             "ok": true, "active": isInFront, "frontmostPid": isInFront ? Int(pid) : 1, "key": isInFront ? "A" : "none",
         ])
@@ -93,6 +109,12 @@ private final class SimulatedFront: FrontApp {
         record("otherActivation", [:])
         record("active", ["isActive": false])
         record("key", ["isKey": false])
+    }
+
+    /// The app comes back by itself.
+    func regainFront() {
+        isInFront = true
+        record("active", ["isActive": true])
     }
 
     private func record(_ kind: String, _ fields: [String: Any]) {

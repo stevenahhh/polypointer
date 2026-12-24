@@ -63,6 +63,7 @@ final class SteppedCalls: AccessibilityCalls, WindowLocating {
     func element(_ link: AXLink, of element: AXElement) throws(AXCallFailure) -> AXElement? { step("link"); return try app.element(link, of: element) }
     func windows(pid: Int32) throws(AXCallFailure) -> [AXElement] { step("windows"); return try app.windows(pid: pid) }
     func focusedWindow(pid: Int32) throws(AXCallFailure) -> AXElement? { step("focusedWindow"); return try app.focusedWindow(pid: pid) }
+    func mainWindow(pid: Int32) throws(AXCallFailure) -> AXElement? { step("mainWindow"); return try app.mainWindow(pid: pid) }
     func focusedElement(pid: Int32) throws(AXCallFailure) -> AXElement? { step("focusedElement"); return try app.focusedElement(pid: pid) }
     func element(at point: CGPoint, pid: Int32) throws(AXCallFailure) -> AXElement? { step("elementAt"); return try app.element(at: point, pid: pid) }
     func isFrontmost(pid: Int32) throws(AXCallFailure) -> Bool { step("isFrontmost"); return try app.isFrontmost(pid: pid) }
@@ -80,7 +81,7 @@ final class SteppedCalls: AccessibilityCalls, WindowLocating {
 /// One change before every single call between the authorization and the action, for each kind of action.
 @Suite struct SweepTests {
     enum Action: CaseIterable { case press, pressWithin, clickField, insertAtCaret, insertAtEnd, select, scroll }
-    enum Change: CaseIterable { case personEntersWindow, personActivatesApp, newLabel, newValue, reusedRow, replaced }
+    enum Change: CaseIterable { case personEntersWindow, personActivatesApp, otherMain, newLabel, newValue, reusedRow, replaced }
 
     private static let target: Int32 = 11
 
@@ -94,20 +95,16 @@ final class SteppedCalls: AccessibilityCalls, WindowLocating {
         app.add(51, "AXStaticText", value: .text("Carol"), to: 50)
         app.add(30, "AXGroup", label: "Status")
         for id in Int32(31)...40 { app.add(id, "AXStaticText", value: .text("line \(id)"), to: 30) }
-        if change == .personActivatesApp {
-            harness.focus.move(to: .window(WindowRef(pid: 999, windowID: 1)))
-            app.change { state in
-                state.isFrontmost = false
-                state.focused = FakeApp.root
-            }
-        }
+        // The person types in another window of the app, where only what sends no command is pressed.
+        if change == .personEntersWindow { harness.putPersonIntoTheSameApp() }
+        let pressed = change == .personEntersWindow ? "AXCheckBox" : "AXButton"
         let intent: Intent
         switch action {
         case .press:
-            app.addButton(Self.target, "Save", to: 10)
+            app.add(Self.target, pressed, label: "Save", to: 10) { $0.canPress = true }
             intent = .click(.element(try await harness.ref("Save")))
         case .pressWithin:
-            app.addButton(Self.target, "Save", to: 10)
+            app.add(Self.target, pressed, label: "Save", to: 10) { $0.canPress = true }
             let status = try await harness.ref("Status")
             intent = .click(.element(try await harness.ref("Save")), expect: Condition(.textPresent, text: "done", within: status))
         case .clickField:
@@ -140,6 +137,7 @@ final class SteppedCalls: AccessibilityCalls, WindowLocating {
         switch change {
         case .personEntersWindow: state.focused = FakeApp.root
         case .personActivatesApp: state.isFrontmost = true
+        case .otherMain: state.main = FakeApp.humanWindow
         case .newLabel: state.change(target) { $0.attributes.label = "Delete" }
         case .newValue: state.change(target) { $0.value = .text("b.txt") }
         case .reusedRow: state.change(12) { $0.value = .text("Bob") }
@@ -166,7 +164,16 @@ final class SteppedCalls: AccessibilityCalls, WindowLocating {
 
     @Test(arguments: Action.allCases, [Change.personEntersWindow, .personActivatesApp])
     func aPersonWhoArrivesIsNoticedUpToTheCallItself(action: Action, change: Change) async throws {
-        #expect(try await unnoticed(action, change) == ["act"])
+        // A press on a field may send a command, so it does not begin while the person is in the app.
+        let isRefused = action == .clickField && change == .personEntersWindow
+        #expect(try await unnoticed(action, change) == (isRefused ? [] : ["act"]))
+    }
+
+    /// The app makes another window its main one, to which it then sends the command of a button.
+    @Test func anotherMainWindowIsNoticedUntilItsLastRead() async throws {
+        let late = try await unnoticed(.press, .otherMain)
+        #expect(late.last == "act")
+        #expect(late.allSatisfy { ["isFrontmost", "link", "act"].contains($0) }, "\(late)")
     }
 
     /// Only the value of the target and the questions about the person come after its last check.
@@ -176,7 +183,7 @@ final class SteppedCalls: AccessibilityCalls, WindowLocating {
         // The call to a target that is gone fails. A selection calls the row, and scrolling the scroll bar.
         let callsTarget = action != .select && action != .scroll
         #expect(late.contains("act") == (change == .newLabel || !callsTarget))
-        #expect(late.allSatisfy { ["value", "isFrontmost", "focusedWindow", "link", "act"].contains($0) }, "\(late)")
+        #expect(late.allSatisfy { ["value", "isFrontmost", "focusedWindow", "mainWindow", "link", "act"].contains($0) }, "\(late)")
         #expect(late.count <= 8)
     }
 
@@ -184,7 +191,7 @@ final class SteppedCalls: AccessibilityCalls, WindowLocating {
     @Test func anotherValueInAClickedFieldIsNoticedUntilItsLastRead() async throws {
         let late = try await unnoticed(.clickField, .newValue)
         #expect(late.last == "act")
-        #expect(late.allSatisfy { ["isFrontmost", "focusedWindow", "link", "act"].contains($0) }, "\(late)")
+        #expect(late.allSatisfy { ["isFrontmost", "focusedWindow", "mainWindow", "link", "act"].contains($0) }, "\(late)")
     }
 
     @Test(arguments: Action.allCases.filter { $0 != .scroll })

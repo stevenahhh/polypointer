@@ -22,7 +22,7 @@ import Testing
 
     /// The person enters the window while the target is read for the last time.
     private func personArrivesDuringTheLastLook(atEvent event: Int = 1) {
-        harness.validity.during(event) { [app] in app.beforeNext(.attributes) { $0.focused = FakeApp.root } }
+        harness.validity.during(event) { [app] in app.beforeNext(.attributes) { $0.personEnters() } }
     }
 
     @Test func aPersonWhoArrivesDuringTheLastLookPreventsAPress() async throws {
@@ -66,31 +66,12 @@ import Testing
         #expect(app.sets == (step == 1 ? [] : [32]))
     }
 
-    @Test func aMenuItemIsNotPressedOnceItsWindowLostTheCommandsOfTheApp() async throws {
-        app.add(9, "AXMenu")
-        app.add(10, "AXMenuItem", label: "Delete", to: 9) { $0.canPress = true }
-        harness.focus.move(to: .window(WindowRef(pid: 999, windowID: 1)))
-        app.change { state in
-            state.isFrontmost = false
-            state.focused = FakeApp.root
-        }
-        let ref = try await harness.ref("Delete")
-        harness.validity.during(1) { [app] in
-            app.change { state in
-                state.isFrontmost = true
-                state.focused = FakeApp.humanWindow
-            }
-        }
-        _ = try await harness.perform(click(ref))
-        #expect(app.pressed.isEmpty)
-    }
-
     @Test func aPersonInASheetOfASheetIsInTheWindow() async throws {
         addLamp()
         app.add(40, "AXSheet")
         app.add(41, "AXSheet", to: 40)
         let ref = try await harness.ref("Light")
-        app.change { $0.focused = 41 }
+        app.change { ($0.isFrontmost, $0.focused) = (true, 41) }
         #expect(try await harness.perform(click(ref)).error == .notDispatched(.humanPresent))
         #expect(app.pressed.isEmpty)
     }

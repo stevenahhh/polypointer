@@ -23,14 +23,25 @@ extension AccessibilityDriver {
             if case .failure(let failure as AXCallFailure) = gathered, failure != .invalidElement { throw failure }
             let root = try locate(window)
             if let told = target.told, told.isInWebContent != isInWebContent(target) { throw Problem.stale }
+            // Before the last read of the element, so that nothing is asked between that and the person.
+            var needsCommands = false
+            if case .press? = (try? gathered.get())?.act { needsCommands = maySendCommand(target) }
             // An element that is another one by now is stale, whatever else was wrong with it.
             let content = try check(target, root: root, evidence: (try? gathered.get())?.basis.evidence ?? [])
             guard let facts = try gathered.get() else { return nil }
             guard content.isEnabled, !content.isSecure else { throw Problem.unsupported }
             let seen = try facts.seen(content)
-            let isMenuItem = ["AXMenuItem", "AXMenuBarItem"].contains(content.role)
-            let human = try requireHumanElsewhere(root, pid: window.pid, needsCommands: isMenuItem)
-            return LookBefore(act: facts.act, element: facts.element, basis: facts.basis, seen: seen, human: human)
+            var needsMain = false
+            let human: HumanState
+            do {
+                human = try requireHumanElsewhere(root, pid: window.pid, needsCommands: needsCommands)
+            } catch Problem.commandGoesElsewhere where makesWindowMain && first == nil {
+                human = try requireHumanElsewhere(root, pid: window.pid, needsCommands: false)
+                guard !human.mayBeInFront else { throw Problem.commandGoesElsewhere }
+                needsMain = true
+            }
+            return LookBefore(
+                act: facts.act, element: facts.element, basis: facts.basis, seen: seen, human: human, needsMain: needsMain)
         } catch let failure as AXCallFailure where failure == .invalidElement {
             throw Problem.stale
         }
@@ -145,6 +156,11 @@ extension AccessibilityDriver {
         _ operation: Operation, on target: Referenced, in window: WindowRef, expect: Condition?,
         after first: LookBefore, as step: Step, changes: Changes
     ) throws -> Acted {
+        if first.needsMain {
+            guard step.beginActing() else { throw Problem.cancelled }
+            guard try locate(window) == target.window else { throw Problem.stale }
+            try makeMain(target.window, pid: window.pid)
+        }
         let last: LookBefore?
         do {
             last = try look(operation, on: target, in: window, expect: expect, after: first)
@@ -154,7 +170,7 @@ extension AccessibilityDriver {
         }
         guard let last else { throw Problem.stale }
         if case (.text(let before), .text(let now)) = (first.seen, last.seen), before.before != now.before { throw Problem.stale }
-        guard step.beginActing() else { throw Problem.cancelled }
+        guard first.needsMain || step.beginActing() else { throw Problem.cancelled }
         var failure: AXCallFailure?
         do {
             switch last.act {
@@ -242,6 +258,8 @@ struct LookBefore: Sendable {
     let basis: Basis
     let seen: Seen
     let human: AccessibilityDriver.HumanState
+    /// The window has to become the main one of its app before the press.
+    let needsMain: Bool
 }
 
 extension LookBefore.Seen {

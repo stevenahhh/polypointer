@@ -77,9 +77,9 @@ extension WindowCatalog: WindowLocating {}
 /// changed. Any other change in the window can happen by itself, and so can one that is only in the
 /// numbers of a text, except in the value of the element. Without a condition the result is then uncertain.
 ///
-/// Nothing here uses the menu bar. An item of a menu inside the window is pressed only while the
-/// window is the focused one of its app, because an item without a target of its own sends its
-/// command there.
+/// Nothing here uses the menu bar. A native button, an item of a menu inside the window or of a toolbar
+/// is pressed only while the window is the main one of its app, because without a target of its own it
+/// sends its command there. In the app that the person uses that is never this window.
 public final class AccessibilityDriver: Sendable {
     /// Waits between questions while the catalog answers that the window is changing. The lane is
     /// free meanwhile, because the catalog and the focus monitor need it to settle the matter.
@@ -97,6 +97,9 @@ public final class AccessibilityDriver: Sendable {
     let lanes: ProcessLanes
     let clock: any EngineClock
     let limits: WindowTree.Limits
+    /// Off until a measurement shows that it neither activates the app nor moves a window over one of
+    /// another app; see `makeMain`.
+    let makesWindowMain: Bool
     let references = References()
     let steps = StepsInFlight()
 
@@ -108,8 +111,9 @@ public final class AccessibilityDriver: Sendable {
 
     init(
         calls: any AccessibilityCalls, windows: any WindowLocating, focus: any HumanFocusSource, lanes: ProcessLanes,
-        clock: any EngineClock, limits: WindowTree.Limits = WindowTree.Limits()
+        clock: any EngineClock, limits: WindowTree.Limits = WindowTree.Limits(), makesWindowMain: Bool = false
     ) {
+        self.makesWindowMain = makesWindowMain
         self.calls = calls
         self.windows = windows
         self.focus = focus
@@ -295,7 +299,7 @@ public final class AccessibilityDriver: Sendable {
 
 /// Why something could not be read, or why an action did not begin.
 enum Problem: Error, Hashable {
-    case permissionMissing, gone, ambiguous, changing, stale, textsChanged, indistinct, humanPresent, unsupported, noAnswer, cancelled
+    case permissionMissing, gone, ambiguous, changing, stale, textsChanged, indistinct, humanPresent, commandGoesElsewhere, unsupported, noAnswer, cancelled
 
     init(_ error: any Error, isTrusted: Bool) {
         switch error {
@@ -314,7 +318,7 @@ enum Problem: Error, Hashable {
         case .ambiguous: .ambiguousWindow
         case .stale, .textsChanged: .staleElement
         case .indistinct: .indistinctElement
-        case .changing, .humanPresent, .unsupported, .noAnswer, .cancelled: .notReadable
+        case .changing, .humanPresent, .commandGoesElsewhere, .unsupported, .noAnswer, .cancelled: .notReadable
         }
     }
 }

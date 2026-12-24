@@ -85,6 +85,7 @@ private extension Refusal {
         case .leaseLost: "lease_lost"
         case .approvalVoid: "approval_void"
         case .surroundingsUnknown: "surroundings_unknown"
+        case .commandGoesElsewhere: "command_goes_elsewhere"
         }
     }
 }

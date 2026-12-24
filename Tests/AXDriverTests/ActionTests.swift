@@ -393,22 +393,6 @@ private func type(_ text: String, _ ref: ElementRef) -> Intent { .typeText(text,
         #expect(try await harness.perform(click(harness.ref("Inbox"))).isUnverified)
     }
 
-    @Test func aMenuItemIsPressedOnlyWhileItsWindowReceivesTheCommandsOfTheApp() async throws {
-        app.add(9, "AXMenu")
-        app.add(10, "AXMenuItem", label: "Bold", to: 9) { $0.canPress = true }
-        app.change { $0.onPress = { id, state in state.change(id) { $0.attributes.isSelected = true } } }
-        let ref = try await harness.ref("Bold")
-        #expect(try await harness.perform(click(ref)).error == .notDispatched(.unsupported))
-        #expect(app.pressed.isEmpty)
-        // The human is in another app, and the leased window is the focused one of its own.
-        harness.focus.move(to: .window(WindowRef(pid: 999, windowID: 1)))
-        app.change { state in
-            state.isFrontmost = false
-            state.focused = FakeApp.root
-        }
-        #expect(try await harness.perform(click(ref)).isVerified)
-    }
-
     @Test func aPlanThatNeedsAGuardIsRefused() async throws {
         addLamp()
         let ref = try await harness.ref("Light")
@@ -507,7 +491,8 @@ private func type(_ text: String, _ ref: ElementRef) -> Intent { .typeText(text,
     @Test func theFocusedWindowOfTheFrontAppIsNeverTouched() async throws {
         addLamp()
         let ref = try await harness.ref("Light")
-        app.change { $0.focused = FakeApp.root }
+        harness.putPersonIntoTheSameApp()
+        app.change { $0.personEnters() }
         #expect(try await harness.perform(click(ref)).error == .notDispatched(.humanPresent))
         // Any one sign that the app may be in front is enough.
         app.change { $0.isFrontmost = false }
@@ -525,7 +510,7 @@ private func type(_ text: String, _ ref: ElementRef) -> Intent { .typeText(text,
     @Test func aHumanWhoArrivesAfterTheCheckStopsThePress() async throws {
         addLamp()
         let ref = try await harness.ref("Light")
-        harness.validity.during(1) { [app] in app.change { $0.focused = FakeApp.root } }
+        harness.validity.during(1) { [app] in app.change { $0.personEnters() } }
         #expect(try await harness.perform(click(ref)).error == .notDispatched(.humanPresent))
         #expect(app.pressed.isEmpty)
     }
@@ -534,12 +519,14 @@ private func type(_ text: String, _ ref: ElementRef) -> Intent { .typeText(text,
         addLamp()
         app.add(40, "AXSheet")
         let ref = try await harness.ref("Light")
-        app.change { $0.focused = 40 }
+        app.change { ($0.isFrontmost, $0.focused) = (true, 40) }
         #expect(try await harness.perform(click(ref)).error == .notDispatched(.humanPresent))
     }
 
     @Test func aPressThatMovesTheFocusIsReported() async throws {
         addLamp()
+        harness.putPersonIntoTheSameApp()
+        app.change { state in state.change(10) { $0.attributes.role = "AXCheckBox" } }
         let ref = try await harness.ref("Light")
         app.change { $0.onPress = { _, state in
             state.focused = FakeApp.root
@@ -749,7 +736,7 @@ private func type(_ text: String, _ ref: ElementRef) -> Intent { .typeText(text,
         app.change { $0.onSet = { id, attribute, content, state in
             state.change(id) { $0.apply(attribute, content) }
             // After the read that ends the first step.
-            state.before[.match] = { $0.focused = FakeApp.root }
+            state.before[.match] = { $0.personEnters() }
         } }
         guard case .dispatchedUnverified? = try await harness.perform(.scroll(.element(ref), dx: 10, dy: 10)).error else {
             Issue.record("the first step has taken effect")

@@ -59,6 +59,7 @@ extension AccessibilityDriver: InputBackend {
             case .gone, .ambiguous, .changing, .stale: .notDispatched(.staleElement)
             case .textsChanged: .notDispatched(.surroundingsChanged)
             case .humanPresent: .notDispatched(.humanPresent)
+            case .commandGoesElsewhere: .notDispatched(.commandGoesElsewhere)
             // For an element that nothing tells apart too: `staleElement` would ask to observe again.
             case .unsupported, .indistinct, .noAnswer: .notDispatched(.unsupported)
             case .cancelled: .stopped

@@ -71,6 +71,8 @@ public enum NotDispatchedReason: Hashable, Sendable {
     /// The element is there, but the texts that tell which item it is about are not the ones the driver
     /// last gave for it, or could not be read.
     case surroundingsChanged
+    /// The app would carry out the command in another of its windows, its key or main one, or it may.
+    case commandGoesElsewhere
 }
 
 public enum ActionError: Error, Hashable, Sendable {

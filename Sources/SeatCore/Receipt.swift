@@ -13,6 +13,10 @@ public enum Refusal: Hashable, Sendable {
     /// be read, so it could not be approved and was not performed. The human may have allowed the use of
     /// the pointer before. The target was found, and observing it again does not help.
     case surroundingsUnknown
+    /// A native button without a target of its own sends its command to the key or main window of its app.
+    /// That is another window than the leased one, or it is not known, and nobody can see which buttons
+    /// have a target. It works again when the leased window is the main one of its app.
+    case commandGoesElsewhere
 }
 
 public enum StopCause: Hashable, Sendable {

@@ -57,7 +57,7 @@ extension AXAttributes {
 
 typealias AXChildren = Result<(elements: [AXElement], isAll: Bool), AXCallFailure>
 
-enum AXSettable: Hashable, Sendable { case value, selectedText, selected }
+enum AXSettable: Hashable, Sendable { case value, selectedText, selected, main }
 
 enum AXLink: Hashable, Sendable { case parent, defaultButton, verticalScrollBar, horizontalScrollBar }
 
@@ -80,6 +80,7 @@ protocol AccessibilityCalls: Sendable {
     func element(_ link: AXLink, of element: AXElement) throws(AXCallFailure) -> AXElement?
     func windows(pid: Int32) throws(AXCallFailure) -> [AXElement]
     func focusedWindow(pid: Int32) throws(AXCallFailure) -> AXElement?
+    func mainWindow(pid: Int32) throws(AXCallFailure) -> AXElement?
     func focusedElement(pid: Int32) throws(AXCallFailure) -> AXElement?
     /// The element of the app at a global point. A window of the same app that lies in front hides what is behind it.
     func element(at point: CGPoint, pid: Int32) throws(AXCallFailure) -> AXElement?
@@ -249,6 +250,10 @@ struct LiveAccessibilityCalls: AccessibilityCalls {
         Self.element(try copy(kAXFocusedWindowAttribute, of: application(pid)))
     }
 
+    func mainWindow(pid: Int32) throws(AXCallFailure) -> AXElement? {
+        Self.element(try copy(kAXMainWindowAttribute, of: application(pid)))
+    }
+
     func focusedElement(pid: Int32) throws(AXCallFailure) -> AXElement? {
         Self.element(try copy(kAXFocusedUIElementAttribute, of: application(pid)))
     }
@@ -270,7 +275,7 @@ struct LiveAccessibilityCalls: AccessibilityCalls {
     func set(_ attribute: AXSettable, to content: AXContent, of element: AXElement) throws(AXCallFailure) {
         let value: CFTypeRef = switch content {
         case .text(let text): text as CFString
-        case .number(let number): attribute == .selected ? (number != 0) as CFBoolean : number as CFNumber
+        case .number(let number): attribute == .selected || attribute == .main ? (number != 0) as CFBoolean : number as CFNumber
         }
         try check(AXUIElementSetAttributeValue(ready(element), attribute.name as CFString, value))
     }
@@ -349,6 +354,7 @@ private extension AXSettable {
         case .value: kAXValueAttribute
         case .selectedText: kAXSelectedTextAttribute
         case .selected: kAXSelectedAttribute
+        case .main: kAXMainAttribute
         }
     }
 }

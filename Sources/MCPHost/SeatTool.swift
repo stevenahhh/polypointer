@@ -40,7 +40,11 @@ enum SeatTool: String, CaseIterable {
         approved ones any more, or could not be read. Nothing was done and the approval is used up. Observe \
         again; if the action is still right, repeat it, and the person is asked again. surroundings_unknown \
         means that the person would have to approve the action, but the texts that tell which item it is \
-        about cannot be read. Nothing was done, and observing or trying again does not help.
+        about cannot be read. Nothing was done, and observing or trying again does not help. \
+        command_goes_elsewhere means that the app could carry out this button in another of its windows, \
+        because that one is its key or main window. Nothing was done. Trying again does not help until your \
+        window is the main one of its app, for example after the person has left the app or closed the other \
+        window. Typing text, check boxes and selecting rows still work.
         All agents stop when the person stops them (stopped_by_person), when the Mac goes to sleep \
         (mac_went_to_sleep), when its screen is locked (screen_locked), when Polypointer cannot tell whether \
         it is locked (screen_lock_unknown) and when another user takes over (other_user_active). They stay stopped until the person resumes them; trying again or reconnecting \

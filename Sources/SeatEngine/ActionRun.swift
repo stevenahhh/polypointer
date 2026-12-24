@@ -239,6 +239,7 @@ extension SeatEngine {
         switch reason {
         case .unsupported: nil
         case .staleElement, .surroundingsChanged: .staleElement
+        case .commandGoesElsewhere: .commandGoesElsewhere
         case .permissionMissing: .permissionMissing
         case .humanPresent: .humanPresent
         case .leaseLost: .leaseLost

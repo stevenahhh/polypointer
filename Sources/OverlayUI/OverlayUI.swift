@@ -92,6 +92,10 @@ public final class SeatOverlay {
             self?.redraw()
         }
         prompts.beforeAnswer = { [weak self] in self?.redraw() }
+        promptPanel?.hasStopShortcut = { [weak self] in
+            self?.checkStopShortcut()
+            return self?.hotKey.status != .unavailable
+        }
         updateMenu()
     }
 

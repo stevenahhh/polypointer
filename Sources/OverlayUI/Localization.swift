@@ -72,6 +72,7 @@ enum Message: String, CaseIterable, Sendable {
     case promptRisky = "prompt.risky"
     case promptUnclassified = "prompt.unclassified"
     case promptNotProven = "prompt.notProven"
+    case promptNoStopShortcut = "prompt.noStopShortcut"
     case promptTakeoverNote = "prompt.takeover.note"
     case promptTextsChanged = "prompt.textsChanged"
     case promptNewAppSetUp = "prompt.newApp.setUp"

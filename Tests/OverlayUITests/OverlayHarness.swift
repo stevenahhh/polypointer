@@ -14,13 +14,13 @@ final class OverlayHarness {
     private(set) var spoken: [String] = []
     private var traces = SeatTraces()
 
-    /// `engine` replaces the fake engine.
-    init(engine: (any SeatControl)? = nil, language: String = "en", cursors: DeckHarness = DeckHarness()) {
+    /// `engine` replaces the fake engine. `panel` is one that shows nothing.
+    init(engine: (any SeatControl)? = nil, language: String = "en", cursors: DeckHarness = DeckHarness(), panel: PromptPanel? = nil) {
         self.cursors = cursors
         control = FakeControl()
         overlay = SeatOverlay(
             control: engine ?? control, clock: InstantClock(), names: SeatNames(directory: directory, text: Localizer(preferences: [language])),
-            deck: cursors.deck, ticker: cursors.ticker, registrar: registrar, prompts: prompt.center, promptPanel: nil,
+            deck: cursors.deck, ticker: cursors.ticker, registrar: registrar, prompts: prompt.center, promptPanel: panel,
             permissions: PermissionCenter(access: FakePermissionAccess()),
             appItems: { [NSMenuItem(title: "Quit", action: nil, keyEquivalent: "")] },
             announce: { [unowned self] in spoken.append($0) }

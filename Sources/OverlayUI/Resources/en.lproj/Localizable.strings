@@ -78,6 +78,7 @@
 "signer.team" = "Developer team %1$@";
 "signer.unproven" = "No known developer";
 "prompt.resume.note" = "Agents can act in their windows again.";
+"prompt.noStopShortcut" = "No shortcut stops agents right now.\nTo stop them, choose “%1$@” in the menu bar.";
 "prompt.voiceOver" = "Answer by clicking with a real mouse or trackpad. Pressing a button with VoiceOver does not answer. Move VoiceOver to a button and press Fn-Control-Option-Command-F5 to bring the pointer to it, then click. Leave out Fn if your keyboard has none or its function keys work without it.";
 "prompt.allowOnce" = "Allow Once";
 "prompt.allowApp" = "Allow";

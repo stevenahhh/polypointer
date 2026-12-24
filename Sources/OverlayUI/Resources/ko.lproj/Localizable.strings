@@ -78,6 +78,7 @@
 "signer.team" = "개발자 팀 %1$@";
 "signer.unproven" = "확인된 개발자 없음";
 "prompt.resume.note" = "에이전트가 배정된 창에서 다시 작업합니다.";
+"prompt.noStopShortcut" = "지금은 정지 단축키가 작동하지 않습니다.\n정지하려면 메뉴 막대에서 “%1$@”를 선택하세요.";
 "prompt.voiceOver" = "마우스나 트랙패드로 직접 클릭해 응답하세요. VoiceOver로 누른 버튼은 응답으로 받지 않습니다. VoiceOver를 버튼으로 옮기고 Fn, Control, Option, Command, F5를 함께 누르면 포인터가 버튼으로 옮겨집니다. 그다음 클릭하세요. 키보드에 Fn 키가 없거나 기능 키를 Fn 없이 쓰신다면 Fn은 빼고 누르세요.";
 "prompt.allowOnce" = "한 번 허용";
 "prompt.allowApp" = "허용";

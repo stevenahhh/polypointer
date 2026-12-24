@@ -55,6 +55,8 @@ final class PromptPanel: NSObject, PromptSurface, NSWindowDelegate {
     private let voiceOver: VoiceOverWatch
     private var state = PromptState()
     weak var center: PromptCenter?
+    /// Asked when a prompt appears, because it can have waited behind another one.
+    var hasStopShortcut: @MainActor () -> Bool = { true }
 
     init(
         names: SeatNames, displays: @escaping @MainActor () -> [Display] = { Displays.current() },
@@ -95,9 +97,10 @@ final class PromptPanel: NSObject, PromptSurface, NSWindowDelegate {
 
     /// As large as the text styles say, unless the display is too small for that.
     private func view(of subject: PromptSubject, id: UInt64) -> PromptView {
+        let hasStopShortcut = hasStopShortcut()
         func view(_ styles: TextStyles) -> PromptView {
             PromptView(
-                PromptContent(subject, names: names, styles: styles),
+                PromptContent(subject, names: names, styles: styles, hasStopShortcut: hasStopShortcut),
                 isStrong: NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast,
                 onDown: { [weak self] in self?.center?.mouseDown($0, prompt: id, input: $1) },
                 onUp: { [weak self] in self?.center?.mouseUp($0, prompt: id, input: $1) }

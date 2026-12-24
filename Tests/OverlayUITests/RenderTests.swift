@@ -20,12 +20,11 @@ struct RenderTests {
 
     private func prompt(
         _ subject: PromptSubject, _ language: String, long: Bool = false, isUnnamed: Bool = false, title: String? = nil, scale: CGFloat = 1,
-        isStrong: Bool = false, state: PromptState = PromptState(isSettled: true)
+        isStrong: Bool = false, hasStopShortcut: Bool = true, state: PromptState = PromptState(isSettled: true)
     ) -> PromptView {
         let names = names(language, long: long, isUnnamed: isUnnamed, title: title)
-        let view = PromptView(
-            PromptContent(subject, names: names, styles: TextStyles(scale: scale)), isStrong: isStrong, onDown: { _, _ in }, onUp: { _, _ in }
-        )
+        let content = PromptContent(subject, names: names, styles: TextStyles(scale: scale), hasStopShortcut: hasStopShortcut)
+        let view = PromptView(content, isStrong: isStrong, onDown: { _, _ in }, onUp: { _, _ in })
         view.update(state)
         return view
     }
@@ -66,6 +65,7 @@ struct RenderTests {
                 return prompt(.action(Fixture.request(label: label, intent: .pressKey, reason: .risk(.unclassified))), $0)
             },
             Picture.row("Resume after a stop", "prompt-resume") { prompt(.resume, $0) },
+            Picture.row("Resume without a stop shortcut", "prompt-resume-no-shortcut") { prompt(.resume, $0, hasStopShortcut: false) },
         ])
     }
 
@@ -110,17 +110,19 @@ struct RenderTests {
                 return view
             },
             Picture.row("The same with larger text", "connection-larger") { prompt(team, $0, scale: 1.3) },
+            Picture.row("The same without a stop shortcut", "connection-no-shortcut") { prompt(team, $0, hasStopShortcut: false) },
             Picture.row("Signed by Apple", "connection-apple") { prompt(connection(.apple(identifier: "com.apple.Terminal")), $0) },
             Picture.row("No known developer", "connection-unproven") { prompt(connection(.unproven), $0) },
         ])
     }
 
     /// As the app makes it there. Nothing is shown.
-    private func onSmallestDisplay(_ subject: PromptSubject, _ names: SeatNames) throws -> PromptView {
+    private func onSmallestDisplay(_ subject: PromptSubject, _ names: SeatNames, hasStopShortcut: Bool = true) throws -> PromptView {
         let panel = PromptPanel(
             names: names, displays: { [Fixture.smallestDisplay] }, activeDisplay: { nil }, present: { _ in }, announce: { _ in },
             voiceOver: VoiceOverWatch(isOn: false)
         )
+        panel.hasStopShortcut = { hasStopShortcut }
         panel.show(subject, id: 1)
         let view = try #require(panel.panel.contentView as? PromptView)
         view.update(PromptState(isSettled: true))
@@ -177,7 +179,7 @@ struct RenderTests {
         let app = PromptSubject.newApp(Fixture.app(.team(identifier: raw, team: raw), name: raw, path: raw))
         let several = takeover(again: true, names: [raw, raw, raw])
         for (kind, subject) in [("action", takeover(again: false)), ("again", takeover(again: true)), ("several", several), ("app", app)] {
-            let view = try onSmallestDisplay(subject, names)
+            let view = try onSmallestDisplay(subject, names, hasStopShortcut: false)
             // Only three long names with every reason need smaller text there, and hardly.
             #expect(view.content.styles.scale >= (kind == "several" ? 0.95 : 1), "\(kind): \(view.content.styles.scale)")
             func fits() {

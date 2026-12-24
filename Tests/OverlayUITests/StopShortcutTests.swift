@@ -94,6 +94,29 @@ struct StopShortcutTests {
         #expect(registrar.registered == nil)
     }
 
+    /// Read when the prompt appears: it can have waited, and a combination can be free by then.
+    @Test(arguments: [PromptSubject.newApp(Fixture.app(.unproven)), .resume, .action(Fixture.request)])
+    func thePromptsBeforeAgentsActSayThatNoShortcutWorks(_ subject: PromptSubject) throws {
+        let panel = PromptPanel(
+            names: SeatNames(directory: FakeDirectory(), text: Localizer(preferences: ["en"])), displays: { [Fixture.display] },
+            activeDisplay: { nil }, present: { _ in }, announce: { _ in }, voiceOver: VoiceOverWatch(isOn: false)
+        )
+        let harness = OverlayHarness(panel: panel)
+        func saysIt() throws -> Bool {
+            panel.show(subject, id: 1)
+            let view = try #require(panel.panel.contentView as? PromptView)
+            return view.content.lines.contains { $0.hasPrefix("No shortcut stops agents") && $0.contains("“Stop All Agents”") }
+        }
+        // Not started yet, so nothing is known.
+        #expect(try !saysIt())
+        harness.registrar.taken = Set(Self.candidates)
+        harness.overlay.follow()
+        #expect(try saysIt() == (subject.kind != .action))
+        harness.registrar.taken = [Self.candidates[0]]
+        #expect(try !saysIt())
+        #expect(harness.registrar.registered == Self.candidates[1])
+    }
+
     /// The icon in the menu bar has the status as its text.
     @Test func theMenuBarShowsThatNoShortcutWorksWhileAgentsCanAct() throws {
         func model(_ event: CursorEvent?) -> MenuModel {

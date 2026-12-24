@@ -48,8 +48,10 @@ struct PromptContent: Equatable {
     let voiceOverHelp: String
     let buttonHelp: String
 
+    /// `hasStopShortcut` is false when no key combination stops the agents. The person learns it where they decide that
+    /// agents may act, since the icon in the menu bar can be hidden.
     @MainActor
-    init(_ subject: PromptSubject, names: SeatNames, styles: TextStyles = TextStyles()) {
+    init(_ subject: PromptSubject, names: SeatNames, styles: TextStyles = TextStyles(), hasStopShortcut: Bool = true) {
         let text = names.text, width = Self.innerWidth * styles.unit
         (self.text, self.styles) = (text, styles)
         hint = text(.promptHint)
@@ -87,6 +89,7 @@ struct PromptContent: Equatable {
             note = text(.promptResumeNote)
             (deny, approve) = (text(.promptCancel), text(.promptResume))
         }
+        if !hasStopShortcut, subject.kind != .action { lines.append(text(.promptNoStopShortcut, text(.menuStopAll))) }
         if box?.rows.isEmpty == false { note = text(.promptBoxNote) }
         announcement = "\(title) \(text(.promptNeedsClick))"
     }

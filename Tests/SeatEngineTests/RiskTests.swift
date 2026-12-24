@@ -89,11 +89,7 @@ private extension RiskControl {
 @Suite struct RiskTests {
     @Test(arguments: RiskControl.all.filter(\.isRisky), Surface.allCases)
     func riskyControlIsNeverSafe(control: RiskControl, surface: Surface) async {
-        await withKnownIssue("the name of a text view is taken for what a click does") {
-            #expect(await control.assessment(on: surface).level > .safe)
-        } when: {
-            control.traits.contains(.textView) && control.label == "Inbox" && control.act == .click
-        }
+        #expect(await control.assessment(on: surface).level > .safe)
     }
 
     @Test(arguments: [

@@ -80,6 +80,8 @@ private extension RiskTarget {
         // The click only places the caret.
         if isText, clickHandlers == .none, !submitsForm, !isDefaultButton { return .safe }
         if let form, form.asksPayment || form.asksPassword { return .risky }
+        // The label of a text view names its content, not what a click does.
+        if roleOrigin != .native, Self.textRoles.contains(role) { return .risky }
         guard !texts.isEmpty, texts.allSatisfy(RiskWords.isSafe) else { return .risky }
         // What a default button agrees to stands in the dialog, not on the button.
         let hasKnownEffect = submitsForm ? form?.posts == false : !isDefaultButton

@@ -46,7 +46,13 @@ struct RandomList: Sendable {
 
     let name: Name
     let shape: Shape
+    /// The list is inside an item with a title.
     let isNested: Bool
+    let isTitleField: Bool
+    /// Each item has a list inside it, with its parts as the entries.
+    let inner: String
+    /// The items are not built alike.
+    let isUnlike: Bool
     let isDeleteOnOne: Bool
     let summary: String
     private(set) var slots: [Slot] = []
@@ -71,8 +77,15 @@ struct RandomList: Sendable {
         // One group alone says nowhere that it is an item of a list.
         let mayBeSingle = container == "AXList" || container == "AXTable" || shape == .row || shape == .cell
         let count = shape == .beside || !mayBeSingle ? Int.random(in: 2...6, using: &random) : Int.random(in: 1...6, using: &random)
+        inner = shape == .beside ? "" : ["", "", "", "AXList", "AXTable"].randomElement(using: &random)!
+        let isNameOutside = Bool.random(using: &random)
+        isTitleField = isNested && Bool.random(using: &random)
+        let outer = Bool.random(using: &random) ? "AXGroup" : "AXRow"
+        isUnlike = shape != .beside && Int.random(in: 0..<5, using: &random) == 0
+        let isFieldPressable = Bool.random(using: &random)
         summary = "\(shape) in '\(container)', name in \(name), depth \(depth), extras \(extraCount), edit \(hasEdit), "
-            + "one delete \(isDeleteOnOne), sidebar \(hasSidebar), nested \(isNested), items \(count)"
+            + "one delete \(isDeleteOnOne), sidebar \(hasSidebar), items \(count), nested \(isNested) in \(outer), title in field \(isTitleField), "
+            + "inside '\(inner)', name outside of it \(isNameOutside), unlike \(isUnlike)"
 
         var next: Int32 = 100
         func add(_ role: String, _ label: String? = nil, to parent: Int32, _ configure: (inout FakeElement) -> Void = { _ in }) -> Int32 {
@@ -90,8 +103,8 @@ struct RandomList: Sendable {
         for section in 0..<(isNested ? 2 : 1) {
             var parent = pane
             if isNested {
-                parent = add("AXGroup", to: pane)
-                titles.append(add("AXStaticText", to: parent))
+                parent = add(outer, to: pane)
+                titles.append(add(isTitleField ? "AXTextField" : "AXStaticText", to: parent))
             } else {
                 titles.append(nil)
             }
@@ -106,18 +119,27 @@ struct RandomList: Sendable {
                     base = add(role, to: parent) { $0.settable = [.selected] }
                     slot.item = base
                 }
+                let depth = isUnlike ? Int.random(in: 0...2, using: &random) : depth
+                let hasEdit = isUnlike ? Bool.random(using: &random) : hasEdit
+                var entries = inner.isEmpty || isNameOutside ? base : add(inner, to: base)
                 /// A part of its own for each text, or everything side by side.
                 func place() -> Int32 {
-                    var place = base
+                    var place = entries
+                    if entries != base { place = add(inner == "AXTable" ? "AXRow" : "AXGroup", to: place) }
                     for _ in 0..<depth { place = add(shape == .row ? "AXCell" : "AXGroup", to: place) }
                     return place
                 }
                 switch name {
                 case .text: slot.name = add("AXStaticText", to: place()) { $0.canPress = true }
                 case .link: slot.name = add("AXLink", to: place()) { $0.canPress = true }
-                case .field: slot.name = add("AXTextField", to: place()) { $0.settable = [.value] }
+                case .field:
+                    slot.name = add("AXTextField", to: place()) { field in
+                        field.settable = [.value]
+                        field.canPress = isFieldPressable
+                    }
                 case .button: slot.name = add("AXButton", to: place()) { $0.canPress = true }
                 }
+                if !inner.isEmpty, isNameOutside { entries = add(inner, to: base) }
                 let last = place()
                 for _ in 0..<extraCount { slot.extras.append(add("AXStaticText", to: Bool.random(using: &random) ? last : base)) }
                 if hasEdit { _ = add("AXButton", "Edit", to: last) { $0.canPress = true } }
@@ -255,9 +277,13 @@ struct RandomList: Sendable {
                     let own = Set(list.slots[reached].all + [list.titles[list.sectionOf[reached]] ?? 0])
                     let changed = writes.filter { own.contains($0.id) }.map { $0.isLabel ? $0.id : -$0.id }
                     let late = calls.read[index...]
-                    if late.allSatisfy({ !changed.contains($0) }), late.count <= 4 * own.count + 12 { continue }
+                    let section = list.slots.indices.filter { list.sectionOf[$0] == list.sectionOf[reached] }
+                    let size = list.isNested ? section.reduce(4) { $0 + list.slots[$1].all.count } : own.count
+                    if late.allSatisfy({ !changed.contains($0) }), late.count <= 4 * size + 12 { continue }
                 }
                 let kind = "\(isLate ? "late" : "early") \(aim) of \(list.shape), name in \(list.name)"
+                    + (list.inner.isEmpty ? "" : ", with a list inside") + (list.isTitleField ? ", title in a field" : "")
+                    + (list.isUnlike ? ", unlike items" : "")
                 let example = "seed \(seed): \(list.summary); \(list.shown[slot]) became \(after[reached])"
                     + (isLate ? ", \(calls.names.count - index) calls before the end" : "")
                 tally.violations[kind, default: (0, example)].count += 1
@@ -315,8 +341,9 @@ struct RandomList: Sendable {
             }
             let after = try await references(harness)
             let layout = list.shape == .beside ? "texts and buttons side by side"
-                : list.isNested ? "lists in items" : list.name == .button ? "named only by buttons" : Set(list.shown).count < list.shown.count ? "some items equal"
-                : list.isDeleteOnOne ? "a button in one item only" : "plain items"
+                : list.isNested ? "lists in items" : list.name == .button ? "named only by buttons"
+                : Set(list.shown).count < list.shown.count ? "some items equal" : list.isDeleteOnOne ? "a button in one item only"
+                : !list.inner.isEmpty ? "items with a list inside" : list.isUnlike ? "unlike items" : "plain items"
             let kind = "\(change), \(layout)"
             for index in list.slots.indices where index != gone {
                 for id in list.slots[index].all {
@@ -327,6 +354,8 @@ struct RandomList: Sendable {
         }
         let all = tally.kept.values.reduce((0, 0)) { ($0.0 + $1.kept, $0.1 + $1.of) }
         print("REFERENCES LOST: \(all.1 - all.0) of \(all.1), \(100 * (all.1 - all.0) / all.1) %")
+        let plain = tally.kept.filter { $0.key.hasSuffix("plain items") }.values.reduce((0, 0)) { ($0.0 + $1.kept, $0.1 + $1.of) }
+        print("REFERENCES LOST in plain lists: \(plain.1 - plain.0) of \(plain.1), \(Double(1000 * (plain.1 - plain.0) / plain.1) / 10) %")
         for (kind, found) in tally.kept.sorted(by: { $0.key < $1.key }) {
             print("REFERENCES LOST, \(kind): \(found.of - found.kept) of \(found.of), \(100 * (found.of - found.kept) / found.of) %")
         }

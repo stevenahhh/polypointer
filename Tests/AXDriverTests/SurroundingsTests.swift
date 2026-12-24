@@ -131,6 +131,25 @@ import Testing
         #expect(try await press(ref) == .notDispatched(.staleElement))
     }
 
+    /// Two items with a list inside. The name is an entry of it, or a field beside it.
+    @Test(arguments: [("AXGroup", "AXList", "AXGroup"), ("AXGroup", "AXTable", "AXRow"), ("AXRow", "AXList", "AXGroup")], [true, false])
+    func anItemWithAListInsideCountsWhole(roles: (String, String, String), isNamedInside: Bool) async throws {
+        for (id, name) in [(Int32(10), "Alice"), (30, "Carol")] {
+            app.add(id, roles.0)
+            app.add(id + 1, roles.1, to: id)
+            app.add(id + 2, roles.2, to: id + 1)
+            app.add(id + 3, isNamedInside ? "AXStaticText" : "AXTextField", value: .text(name), to: isNamedInside ? id + 2 : id)
+            app.add(id + 4, roles.2, to: id + 1)
+            app.addButton(id + 5, "Delete", to: id + 4)
+        }
+        let ref = try await deleteButtons()[0]
+        #expect(try await !signalsAreStale(ref))
+        app.change { state in state.change(13) { $0.value = .text("Bob") } }
+        #expect(try await signalsAreStale(ref))
+        #expect(try await press(ref) == .notDispatched(.staleElement))
+        #expect(app.pressed.isEmpty)
+    }
+
     @Test func aNewRowOnTopKeepsTheOtherReferences() async throws {
         for row in Int32(1)...20 { addRow(row * 10, "Mail \(row)") }
         let before = try await harness.observe().elements.map(\.ref)

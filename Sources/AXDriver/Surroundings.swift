@@ -4,14 +4,18 @@ import SystemKit
 /// elements, and then nothing but this shows that the target is another one.
 ///
 /// Everything around the target that has a sibling of its kind may be an item: rows, cells, what is
-/// directly in a list, and any other element with a sibling of the same role. All texts and field
-/// values inside the outermost one count. The shape of a row is not guessed.
+/// directly in a list, and any other element with a sibling of the same role. The outermost one that
+/// is a row or that has a sibling holding something like the target counts whole, with all texts and
+/// field values in it, also when a list lies in between. The shape of a row is not guessed.
 ///
-/// An outer element is only a pane, such as the one beside a sidebar, when a list by role is between
-/// it and the target, or when no sibling of it holds anything like the target. A pane would end every
-/// reference with each new mail, so less of it counts: not what fields contain, not the lists in it,
-/// and not its parts that hold something like the target, which are other items. This gives up an item
-/// without siblings of its shape when only a field or such a part names it.
+/// Any other element with a sibling of its role is only a pane, such as the one beside a sidebar. A
+/// pane would end every reference with each new mail, so less of it counts: not what fields contain,
+/// not the lists in it, and not its parts that hold something like the target, which are other items.
+///
+/// Three things are given up. An item without siblings of its shape is not told by a field or by such
+/// a part. An element without a sibling of its role says nowhere that it is an item, such as the only
+/// group beside a list. And windows, sheets, split views, tab groups, scroll areas, web areas and lists
+/// are never items themselves, because two of them side by side are usually panes.
 struct Surroundings: Hashable, Sendable {
     enum Certainty: Hashable, Sendable {
         case known
@@ -199,7 +203,6 @@ final class TreeOutline {
     private func scope(of target: Int) -> Scope {
         let path = Array(sequence(first: target) { [nodes] in nodes[$0].parent }).reversed() as [Int]
         let last = path.count - 1
-        let lastList = path.dropLast().lastIndex { Self.listRoles.contains(nodes[$0].content.role) } ?? 0
         // Buttons with their texts beside them: which text belongs to which button is not said.
         let beside = last > 0 ? children[path[last - 1]].compactMap(repeatable) : []
         let isBesideAlike = Set(beside).count < beside.count
@@ -210,13 +213,12 @@ final class TreeOutline {
             start = min(start ?? level, level)
             let alike = siblings(of: path[level]).filter { nodes[$0].content.role == nodes[path[level]].content.role }
             let isBesideLike = alike.contains { holdsLike(target, $0, path[level...]) }
-            let isListed = isRow(path[level])
-                || alike.contains { !isWhole[$0] || !fields(in: $0).isDisjoint(with: fields(in: path[level])) }
-            if level > lastList, isListed || isBesideLike {
-                if level < whole ?? .max { hasLikeBeside = isBesideLike }
-                whole = min(whole ?? level, level)
-                break
-            }
+            guard isBesideLike || isRow(path[level])
+                || alike.contains(where: { !isWhole[$0] || !fields(in: $0).isDisjoint(with: fields(in: path[level])) })
+            else { continue }
+            if level < whole ?? .max { hasLikeBeside = isBesideLike }
+            whole = min(whole ?? level, level)
+            break
         }
         return Scope(path: path, start: start, whole: whole, hasLikeBeside: hasLikeBeside)
     }

@@ -140,7 +140,7 @@ struct FixedRisk: RiskClassifier {
     let level: RiskLevel
 
     func classify(_ intent: Intent, context: OfferContext) async -> RiskAssessment {
-        RiskAssessment(level: level, identity: "fixed-target")
+        RiskAssessment(level: level, identity: "fixed-target", surroundings: .none)
     }
 }
 
@@ -158,7 +158,7 @@ final class ScriptedClassifier: RiskClassifier {
 
     /// Each label is its own target identity.
     convenience init(level: RiskLevel, labels: [String], onCall: @escaping @Sendable () -> Void = {}) {
-        self.init(labels.map { RiskAssessment(level: level, label: $0, identity: $0) }, onCall: onCall)
+        self.init(labels.map { RiskAssessment(level: level, label: $0, identity: $0, surroundings: .none) }, onCall: onCall)
     }
 
     func classify(_ intent: Intent, context: OfferContext) async -> RiskAssessment {

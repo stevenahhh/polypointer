@@ -73,8 +73,8 @@ private let pointerDrag = Fixture.pointerDrag
         let backend = takeover()
         let gate = RecordingGate()
         let classifier = ScriptedClassifier([
-            RiskAssessment(level: .safe, label: "Save", identity: "button-save"),
-            RiskAssessment(level: .risky, label: "Delete", identity: "button-delete"),
+            RiskAssessment(level: .safe, label: "Save", identity: "button-save", surroundings: .none),
+            RiskAssessment(level: .risky, label: "Delete", identity: "button-delete", surroundings: .none),
         ])
         let h = try Harness([backend], classifier: classifier, gate: gate, guardPolicy: TakeoverPolicy())
 
@@ -89,8 +89,8 @@ private let pointerDrag = Fixture.pointerDrag
         let backend = takeover()
         let gate = RecordingGate()
         let classifier = ScriptedClassifier([
-            RiskAssessment(level: .safe, label: "Drop zone", identity: "zone"),
-            RiskAssessment(level: .risky, label: "Drop zone", identity: "zone"),
+            RiskAssessment(level: .safe, label: "Drop zone", identity: "zone", surroundings: .none),
+            RiskAssessment(level: .risky, label: "Drop zone", identity: "zone", surroundings: .none),
         ])
         let h = try Harness([backend], classifier: classifier, gate: gate, guardPolicy: TakeoverPolicy())
 
@@ -104,8 +104,8 @@ private let pointerDrag = Fixture.pointerDrag
         let backend = FakeBackend(.accessibility)
         let gate = RecordingGate()
         let classifier = ScriptedClassifier([
-            RiskAssessment(level: .unclassified, label: "Send", identity: "button"),
-            RiskAssessment(level: .risky, label: "Send", identity: "button"),
+            RiskAssessment(level: .unclassified, label: "Send", identity: "button", surroundings: .none),
+            RiskAssessment(level: .risky, label: "Send", identity: "button", surroundings: .none),
         ])
         let h = try Harness([backend], classifier: classifier, gate: gate)
 
@@ -129,8 +129,8 @@ private let pointerDrag = Fixture.pointerDrag
     @Test func sameLevelAndLabelOnAnotherTargetVoidsTheApproval() async throws {
         let backend = FakeBackend(.accessibility)
         let classifier = ScriptedClassifier([
-            RiskAssessment(level: .risky, label: "Delete", identity: "row-1"),
-            RiskAssessment(level: .risky, label: "Delete", identity: "row-2"),
+            RiskAssessment(level: .risky, label: "Delete", identity: "row-1", surroundings: .none),
+            RiskAssessment(level: .risky, label: "Delete", identity: "row-2", surroundings: .none),
         ])
         let h = try Harness([backend], classifier: classifier, gate: RecordingGate())
 
@@ -163,7 +163,7 @@ private let pointerDrag = Fixture.pointerDrag
         let backend = FakeBackend(.accessibility)
         let gate = RecordingGate()
         let classifier = ScriptedClassifier([
-            RiskAssessment(level: .risky, label: "Send", identity: "button"), RiskAssessment(level: .risky, label: "Send"),
+            RiskAssessment(level: .risky, label: "Send", identity: "button", surroundings: .none), RiskAssessment(level: .risky, label: "Send"),
         ])
         let h = try Harness([backend], classifier: classifier, gate: gate)
 
@@ -175,7 +175,7 @@ private let pointerDrag = Fixture.pointerDrag
     @Test func promptsPerActionAreBounded() async throws {
         let backend = FakeBackend(.accessibility)
         let gate = RecordingGate()
-        let classifier = ScriptedClassifier((0..<10).map { RiskAssessment(level: .risky, label: "Pay \($0)", identity: "pay") })
+        let classifier = ScriptedClassifier((0..<10).map { RiskAssessment(level: .risky, label: "Pay \($0)", identity: "pay", surroundings: .none) })
         let h = try Harness([backend], classifier: classifier, gate: gate)
 
         #expect(try await h.perform(click, try await h.seat()).outcome == .refused(.staleElement))

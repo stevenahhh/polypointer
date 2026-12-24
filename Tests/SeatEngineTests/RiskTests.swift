@@ -42,9 +42,11 @@ private let spot = Target.point(WindowPoint(x: 10, y: 20))
 private let file = Target.element(ElementRef(token: "file"))
 private let context = OfferContext(seat: SeatID(slot: 0, serial: 1), window: Fixture.agentWindow, proximity: .otherApp)
 
-private func element(_ label: String?, role: String = "button", identity: String = "e1", isSecure: Bool = false) -> RiskTarget {
+private func element(
+    _ label: String?, role: String = "button", identity: String = "e1", surroundings: Surroundings = .none, isSecure: Bool = false
+) -> RiskTarget {
     RiskTarget(
-        identity: identity, role: role, roleOrigin: .native, clickHandlers: .none, takesInsertedText: false, label: label, visibleText: nil, surroundings: .none, isSecure: isSecure,
+        identity: identity, role: role, roleOrigin: .native, clickHandlers: .none, takesInsertedText: false, label: label, visibleText: nil, surroundings: surroundings, isSecure: isSecure,
         isDefaultButton: false, submitsForm: false, form: nil
     )
 }
@@ -241,6 +243,64 @@ private extension RiskControl {
         #expect(try await h.perform(.click(place), seat, risk: .risky).outcome == .denied(.risk(.risky)))
         #expect(gate.requests.count == 2)
         #expect(backend.performCount == 0)
+    }
+
+    @Test(arguments: [Surroundings(["Bob"]), .none])
+    func approvalForAliceDoesNotHoldForBob(changed: Surroundings) async throws {
+        let backend = FakeBackend(.accessibility)
+        let elements = FakeElements([place: element("Delete", surroundings: Surroundings(["Alice"]))])
+        let gate = HumanGate { _ in elements.set(place, to: element("Delete", surroundings: changed)) }
+        let h = try Harness([backend], classifier: ElementRiskClassifier(resolver: elements), gate: gate)
+        let seat = try await h.seat()
+
+        #expect(try await h.perform(.click(place), seat).outcome == .refused(.staleElement))
+        #expect(backend.performCount == 0)
+        #expect(try await h.perform(.click(place), seat).outcome == Fixture.verifiedClick)
+        #expect(gate.requests.map(\.surroundings) == [Surroundings(["Alice"]), changed])
+        #expect(backend.performCount == 1)
+    }
+
+    @Test func surroundingsThatCannotBeReadEndAnApprovalAndPreventTheNext() async throws {
+        let backend = FakeBackend(.accessibility)
+        let elements = FakeElements([place: element("Delete", surroundings: Surroundings(["Alice"]))])
+        let gate = HumanGate { _ in elements.set(place, to: element("Delete", surroundings: .unknown)) }
+        let h = try Harness([backend], classifier: ElementRiskClassifier(resolver: elements), gate: gate)
+        let seat = try await h.seat()
+
+        for _ in 0..<2 { #expect(try await h.perform(.click(place), seat).outcome == .refused(.staleElement)) }
+        #expect(gate.requests.count == 1)
+        #expect(backend.performCount == 0)
+    }
+
+    @Test func safeActionDoesNotNeedReadableSurroundings() async throws {
+        let backend = FakeBackend(.accessibility)
+        let elements = FakeElements([place: element("Save", surroundings: .unknown)])
+        let h = try Harness([backend], classifier: ElementRiskClassifier(resolver: elements), gate: HumanGate(approvals: 0))
+        #expect(try await h.perform(.click(place), try await h.seat()).outcome == Fixture.verifiedClick)
+    }
+
+    @Test func pointerTakeoverApprovedForAliceIsNotUsedForBob() async throws {
+        let backend = FakeBackend(.pointerTakeover, disturbances: [.systemCursor])
+        let elements = FakeElements([place: element("Save", surroundings: Surroundings(["Alice"]))])
+        let gate = HumanGate { _ in elements.set(place, to: element("Save", surroundings: Surroundings(["Bob"]))) }
+        let h = try Harness([backend], classifier: ElementRiskClassifier(resolver: elements), gate: gate, guardPolicy: TakeoverPolicy())
+
+        #expect(try await h.perform(.click(place), try await h.seat()).outcome == .refused(.staleElement))
+        #expect(gate.requests.map(\.reason) == [.pointerTakeover])
+        #expect(backend.performCount == 0)
+    }
+
+    @Test func dragHoldsOnlyWhileBothEndsHaveTheSameSurroundings() async {
+        let other = Target.element(ElementRef(token: "other"))
+        let drag = Intent.drag(from: place, to: other, kind: .html5)
+        func rated(_ from: Surroundings, _ to: Surroundings) async -> Surroundings {
+            let elements = FakeElements([place: element("a", surroundings: from), other: element("b", surroundings: to)])
+            return await ElementRiskClassifier(resolver: elements).classify(drag, context: context).surroundings
+        }
+        let alice = Surroundings(["Alice"]), bob = Surroundings(["Bob"])
+        #expect(await rated(alice, .none) != rated(bob, .none))
+        #expect(await rated(.none, alice) != rated(.none, bob))
+        #expect(await rated(alice, .unknown) == .unknown)
     }
 
     @Test func dragAsksAndKnowsBothEnds() async {

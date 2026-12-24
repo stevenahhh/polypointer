@@ -25,6 +25,7 @@ public final class SeatOverlay {
     private var permissionWindow: PermissionWindow?
     private var board = SeatBoard()
     private let watch: EngineWatch
+    private let announce: @MainActor (String) -> Void
     private var isShutDown = false
     private var observers: [(center: NotificationCenter, token: any NSObjectProtocol)] = []
 
@@ -52,7 +53,7 @@ public final class SeatOverlay {
                 policy: HardwareInputPolicy(), surface: panel
             ),
             promptPanel: panel, permissions: PermissionCenter(access: SystemPermissionAccess()),
-            appItems: appItems
+            appItems: appItems, announce: PromptPanel.postAnnouncement
         )
         panel.center = prompts
     }
@@ -60,8 +61,9 @@ public final class SeatOverlay {
     init(
         control: any SeatControl, clock: any EngineClock, names: SeatNames, deck: CursorDeck, ticker: any FrameTicker,
         registrar: any HotKeyRegistrar, prompts: PromptCenter, promptPanel: PromptPanel?, permissions: PermissionCenter,
-        appItems: @escaping @MainActor () -> [NSMenuItem]
+        appItems: @escaping @MainActor () -> [NSMenuItem], announce: @escaping @MainActor (String) -> Void = { _ in }
     ) {
+        self.announce = announce
         self.names = names
         self.deck = deck
         self.ticker = ticker
@@ -137,10 +139,13 @@ public final class SeatOverlay {
 
     func show(_ state: SeatBoard) {
         guard !isShutDown else { return }
-        let before = board.seats
+        let before = board
         board = state
         if control.noteStops(epoch: state.snapshot?.stopEpoch ?? 0) { prompts.cancelAll() }
-        for seat in before where board[seat.id] == nil { deck.close(seat.id) }
+        if let now = state.snapshot, let old = before.snapshot, now.isStopped != old.isStopped {
+            announce(names.text(now.isStopped ? MenuModel.announcement(of: now.stopCause) : .resumeAnnounced))
+        }
+        for seat in before.seats where board[seat.id] == nil { deck.close(seat.id) }
         placeCursors()
         updateMenu()
     }

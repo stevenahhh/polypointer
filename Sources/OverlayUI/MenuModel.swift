@@ -76,8 +76,14 @@ struct MenuModel: Equatable {
     }
 }
 
-private extension MenuModel {
-    static func reason(_ cause: StopCause?) -> Message {
+extension MenuModel {
+    /// Short after a stop by the person, who knows why.
+    static func announcement(of cause: StopCause?) -> Message {
+        let reason = reason(cause)
+        return reason == .statusStopped ? .stopAnnounced : reason
+    }
+
+    private static func reason(_ cause: StopCause?) -> Message {
         switch cause {
         case .macSlept: .statusStoppedSleep
         case .screenLocked: .statusStoppedLocked

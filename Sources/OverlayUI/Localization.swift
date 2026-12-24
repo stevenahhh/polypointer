@@ -60,6 +60,8 @@ enum Message: String, CaseIterable, Sendable {
     case promptButtonHelp = "prompt.button.help"
     case promptNewAppReach = "prompt.newApp.reach"
     case promptNewAppMore = "prompt.newApp.more"
+    case stopAnnounced = "announce.stopped"
+    case resumeAnnounced = "announce.resumed"
     case promptNewAppTitle = "prompt.newApp.title"
     case promptResumeTitle = "prompt.resume.title"
     case promptRisky = "prompt.risky"

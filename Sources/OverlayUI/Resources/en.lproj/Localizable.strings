@@ -53,6 +53,8 @@
 "prompt.button.help" = "Needs a real click.";
 "prompt.newApp.reach" = "Its agents can read and use any window that is not protected.";
 "prompt.newApp.more" = "More about allowing";
+"announce.stopped" = "Agents stopped.";
+"announce.resumed" = "Agents can act again.";
 "prompt.newApp.title" = "Let this app connect agents?";
 "prompt.resume.title" = "Resume all agents?";
 "prompt.risky" = "This may delete, pay for or send something.";

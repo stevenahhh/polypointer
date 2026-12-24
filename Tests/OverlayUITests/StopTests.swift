@@ -34,6 +34,20 @@ struct StopTests {
         #expect(harness.titles.first?.hasPrefix(start) == true)
     }
 
+    @Test(arguments: [
+        (.humanStop, "Agents stopped."), (.macSlept, "Stopped because the Mac went to sleep. No agent acts until you resume."),
+        (.screenLocked, "Stopped because the screen was locked. No agent acts until you resume."),
+    ] as [(StopCause, String)])
+    func everyStopAndResumeIsAnnouncedOnce(_ cause: StopCause, _ text: String) async throws {
+        harness.showEngine()
+        #expect(harness.spoken.isEmpty)
+        try await within { await overlay.stopAll(for: cause).value }
+        for _ in 0..<2 { harness.showEngine() }
+        #expect(harness.spoken == [text])
+        for _ in 0..<2 { harness.apply(.resumed) }
+        #expect(harness.spoken == [text, "Agents can act again."])
+    }
+
     @Test func aForeignStopTheOverlayHasNotSeenStillWins() async throws {
         try await within { await overlay.stopAll().value }
         harness.showEngine()

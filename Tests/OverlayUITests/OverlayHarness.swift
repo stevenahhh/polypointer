@@ -11,6 +11,7 @@ final class OverlayHarness {
     let registrar = FakeRegistrar()
     let control: FakeControl
     private(set) var overlay: SeatOverlay!
+    private(set) var spoken: [String] = []
     private var traces = SeatTraces()
 
     /// `engine` replaces the fake engine.
@@ -21,7 +22,8 @@ final class OverlayHarness {
             control: engine ?? control, clock: InstantClock(), names: SeatNames(directory: directory, text: Localizer(preferences: [language])),
             deck: cursors.deck, ticker: cursors.ticker, registrar: registrar, prompts: prompt.center, promptPanel: nil,
             permissions: PermissionCenter(access: FakePermissionAccess()),
-            appItems: { [NSMenuItem(title: "Quit", action: nil, keyEquivalent: "")] }
+            appItems: { [NSMenuItem(title: "Quit", action: nil, keyEquivalent: "")] },
+            announce: { [unowned self] in spoken.append($0) }
         )
     }
 

@@ -125,7 +125,7 @@ final class PromptPanel: NSObject, PromptSurface, NSWindowDelegate {
         panel.setFrame(CGRect(x: frame.maxX - size.width, y: frame.maxY - size.height, width: size.width, height: size.height), display: true)
     }
 
-    private static func postAnnouncement(_ announcement: String) {
+    static func postAnnouncement(_ announcement: String) {
         NSAccessibility.post(element: NSApplication.shared, notification: .announcementRequested, userInfo: [
             .announcement: announcement, .priority: NSAccessibilityPriorityLevel.high.rawValue,
         ])

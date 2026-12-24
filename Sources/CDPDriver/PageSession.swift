@@ -174,14 +174,15 @@ final class PageSession: Sendable {
         _ = send("Runtime.callFunctionOn", Self.invocation("cancel", [.string(id)], document, byValue: true))
     }
 
-    private static func invocation(
-        _ method: String, _ arguments: [JSONValue], _ document: PageDocument, byValue: Bool
+    /// `group` names the handles that the answer may create, so that they can be released together.
+    static func invocation(
+        _ method: String, _ arguments: [JSONValue], _ document: PageDocument, byValue: Bool, group: String = ""
     ) -> JSONValue {
         [
             "objectId": .string(document.reader),
             "functionDeclaration": "function(name, args) { return this[name](...args); }",
             "arguments": [["value": .string(method)], ["value": .array(arguments)]],
-            "returnByValue": .bool(byValue), "awaitPromise": true, "silent": true,
+            "returnByValue": .bool(byValue), "awaitPromise": true, "silent": true, "objectGroup": .string(group),
         ]
     }
 }

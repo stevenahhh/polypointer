@@ -35,9 +35,25 @@ public struct ElementSignals: Hashable, Sendable {
         public let defaultButtonLabel: String?
     }
 
+    public enum RoleOrigin: String, Hashable, Sendable {
+        /// The HTML element has this role by itself.
+        case native
+        /// The page claims it with an attribute, whatever the element really does.
+        case page
+        case unknown
+    }
+
+    /// Scripts of the page that hear a click. Many pages listen at the root for everything, which counts
+    /// as an ancestor.
+    public enum ClickHandlers: String, Hashable, Sendable {
+        case none, onElement, onAncestor, unknown
+    }
+
     /// The same for the same element with the same role, label and text, and for nothing else.
     public let identity: String
     public let role: String
+    public let roleOrigin: RoleOrigin
+    public let clickHandlers: ClickHandlers
     /// The name for assistive software. It can differ from what is shown.
     public let label: String?
     /// The text a person sees in the element.
@@ -257,9 +273,11 @@ public final class BrowserDriver: Sendable {
         guard let seen = try? await page.read("signals", [spec], in: document, until: deadline),
               let identity = seen["token"]?.string, let role = seen["role"]?.string
         else { return nil }
+        let clickHandlers = await page.clickHandlers(of: identity, in: document, until: deadline)
         state.withLock { $0.judged[window, default: [:]][target] = identity }
         return ElementSignals(
-            identity: identity, role: role, label: seen["label"]?.string, visibleText: seen["text"]?.string,
+            identity: identity, role: role, roleOrigin: seen["origin"]?.string.flatMap(ElementSignals.RoleOrigin.init) ?? .unknown,
+            clickHandlers: clickHandlers, label: seen["label"]?.string, visibleText: seen["text"]?.string,
             isSecure: seen["secure"]?.bool ?? true, isDefaultButton: seen["isDefault"]?.bool ?? false,
             submitsForm: seen["submits"]?.bool ?? false,
             form: seen["form"].flatMap { form in

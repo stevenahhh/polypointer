@@ -157,6 +157,21 @@ struct PageScriptTests {
         #expect(try await page.read("return r.signals({token: '\(deleted)'})")["problem"] == "stale")
     }
 
+    @Test func aRoleThePageClaimsIsNotNative() async throws {
+        let page = try await ScriptPage("""
+            <input aria-label=a><select aria-label=b></select><div contenteditable aria-label=c>x</div><input role=button aria-label=d>
+            <div role=textfield aria-label=e>x</div><button role=combobox aria-label=f>x</button>
+            <div tabindex=0 aria-label=g>x</div><p>h</p>
+            """)
+        for (label, role, origin) in [
+            ("a", "textfield", "native"), ("b", "combobox", "native"), ("c", "textfield", "native"), ("d", "textfield", "native"),
+            ("e", "textfield", "page"), ("f", "combobox", "page"), ("g", "group", "unknown"), ("h", "text", "unknown"),
+        ] {
+            let seen = try await page.read("return r.signals({token: '\(try await page.token(label))'})")
+            #expect(seen["role"]?.string == role && seen["origin"]?.string == origin, "\(label)")
+        }
+    }
+
     @Test func signalsNameTheFormAndItsDefaultButton() async throws {
         let page = try await ScriptPage("""
             <form method=post><input aria-label=Card autocomplete="billing cc-number"><input type=password aria-label=Pin>

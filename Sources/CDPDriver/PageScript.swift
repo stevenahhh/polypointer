@@ -54,24 +54,29 @@ enum PageScript {
       // MARK: Description of one element
 
       const isEditingHost = (el) => el.isContentEditable && !el.parentElement?.isContentEditable;
-      const roleOf = (el) => {
+      // The role, and whether the element has it by itself. A role from the attribute is a claim of the
+      // page, and one that this reader made up says nothing.
+      const NONE = [null, 'unknown'];
+      const native = (role) => [role, 'native'];
+      const roleAndOrigin = (el) => {
         const explicit = (el.getAttribute('role') || '').trim().split(/\s+/)[0].toLowerCase();
         if (el.localName === 'input') {
-          if (el.type === 'hidden') return null;
-          if (TEXT_INPUTS.has(el.type)) return 'textfield';
-          if (['button', 'submit', 'reset', 'image'].includes(el.type)) return 'button';
-          return { checkbox: 'checkbox', radio: 'radio', range: 'slider', file: 'file' }[el.type] || 'textfield';
+          if (el.type === 'hidden') return NONE;
+          if (TEXT_INPUTS.has(el.type)) return native('textfield');
+          if (['button', 'submit', 'reset', 'image'].includes(el.type)) return native('button');
+          return native({ checkbox: 'checkbox', radio: 'radio', range: 'slider', file: 'file' }[el.type] || 'textfield');
         }
-        if (el.localName === 'textarea' || isEditingHost(el)) return 'textfield';
-        if (el.localName === 'select') return 'combobox';
-        if (FRAMES.has(el.tagName)) return 'iframe';
-        if (explicit && explicit !== 'presentation' && explicit !== 'none') return explicit.slice(0, 40);
-        if (el.localName === 'button' || el.localName === 'summary') return 'button';
-        if (el.localName === 'a' && el.hasAttribute('href')) return 'link';
-        if (el.localName === 'img') return 'image';
-        if (el.getAttribute('draggable') === 'true' || el.hasAttribute('onclick') || el.tabIndex >= 0) return 'group';
-        return null;
+        if (el.localName === 'textarea' || isEditingHost(el)) return native('textfield');
+        if (el.localName === 'select') return native('combobox');
+        if (FRAMES.has(el.tagName)) return native('iframe');
+        if (explicit && explicit !== 'presentation' && explicit !== 'none') return [explicit.slice(0, 40), 'page'];
+        if (el.localName === 'button' || el.localName === 'summary') return native('button');
+        if (el.localName === 'a' && el.hasAttribute('href')) return native('link');
+        if (el.localName === 'img') return native('image');
+        if (el.getAttribute('draggable') === 'true' || el.hasAttribute('onclick') || el.tabIndex >= 0) return ['group', 'unknown'];
+        return NONE;
       };
+      const roleOf = (el) => roleAndOrigin(el)[0];
 
       // The text a person sees in the element, without anything from a secure field.
       const visibleText = (root) => {
@@ -208,6 +213,12 @@ enum PageScript {
       const elementOf = (token) => {
         const el = tokens.get(token)?.ref.deref();
         return el?.isConnected && el.ownerDocument === document ? el : null;
+      };
+      // The nodes that hear a click on the element, from inside to outside. After them comes the window.
+      const pathOf = (token) => {
+        const path = [];
+        for (let node = elementOf(token); node; node = parentOf(node)) path.push(node);
+        return path;
       };
       const itemOf = (el) => describe(el) || { el, role: 'text', label: visibleText(el) || null, value: null, secure: isSecure(el) };
       const resolve = (token) => {
@@ -490,7 +501,7 @@ enum PageScript {
           const defaultButton = fields.find((field) => isSubmit(field)) || null;
           const hint = (field) => (field.getAttribute('autocomplete') || '').toLowerCase();
           return {
-            token: tokenFor(item), role: item.role, label: clip(item.label, MAX_LABEL),
+            token: tokenFor(item), role: item.role, origin: roleAndOrigin(el)[1], label: clip(item.label, MAX_LABEL),
             text: clip(item.role === 'textfield' || item.secure ? null : visibleText(el) || null, MAX_LABEL),
             secure: item.secure, isDefault: defaultButton !== null && defaultButton === el, submits: isSubmit(el) && form !== null,
             form: form && {
@@ -503,6 +514,8 @@ enum PageScript {
         },
         size: () => ({ width: innerWidth, height: innerHeight }),
         element: (token) => elementOf(token),
+        pathLength: (token) => pathOf(token).length,
+        pathNode: (token, index) => pathOf(token)[index],
         focusProblem: (allowsNamedKeysOnly) => {
           const active = deepActive();
           if (active && FRAMES.has(active.tagName)) return { problem: 'frame' };

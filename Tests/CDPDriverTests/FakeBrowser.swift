@@ -182,6 +182,8 @@ final class FakeBrowser: CDPSocketOpening {
         case "Page.createIsolatedWorld": return .result(["executionContextId": 6])
         case "Page.getLayoutMetrics":
             return .result(["cssVisualViewport": ["clientWidth": 800, "clientHeight": 600, "scale": 1, "zoom": 1]])
+        case "Runtime.evaluate" where command.params["expression"] == "window":
+            return .result(["result": ["type": "object", "objectId": "window"]])
         case "Runtime.evaluate":
             let object = "reader-\(command.connection)-\(page.loader)"
             let nonce = command.params["expression"]?.string?.suffix(38).prefix(36) ?? ""
@@ -195,6 +197,8 @@ final class FakeBrowser: CDPSocketOpening {
                 emit(["method": "Input.dragIntercepted", "params": ["data": data], "sessionId": .string(session)], session)
             }
             return .result([:])
+        case "DOMDebugger.getEventListeners":
+            return .result(["listeners": [["type": "drop"]]])
         default:
             return .result([:])
         }
@@ -234,6 +238,7 @@ final class FakeBrowser: CDPSocketOpening {
             return .result(["result": ["value": value]])
         }
         if name == "element" { return .result(["result": ["type": "object", "objectId": "element-1"]]) }
+        if name == "pathNode" { return .result(["result": ["type": "object", "objectId": .string("node-\(given.array?[1].int ?? 9)")]]) }
         return .result(["result": ["value": Self.readerAnswer(name, given, nonce)]])
     }
 
@@ -248,7 +253,7 @@ final class FakeBrowser: CDPSocketOpening {
                 "x": 10, "y": 20, "width": 100, "height": 30,
             ]]]
         case "signals":
-            return ["token": token, "role": "button", "label": "card", "text": "card", "secure": false,
+            return ["token": token, "role": "button", "origin": "native", "label": "card", "text": "card", "secure": false,
                     "isDefault": false, "submits": false, "form": .null]
         case "aim":
             let spec = arguments.array?.first
@@ -258,6 +263,7 @@ final class FakeBrowser: CDPSocketOpening {
             return ["by": "element", "arrived": true, "elsewhere": false, "condition": .null, "before": .null]
         case "textArrived", "untilText", "scrolled", "untilScrolled": return true
         case "untilHolds": return "holds"
+        case "pathLength": return 2
         default: return [:]
         }
     }

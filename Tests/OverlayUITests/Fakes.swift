@@ -23,19 +23,24 @@ struct NoFocus: HumanFocusSource {
 @MainActor
 final class FakeRegistrar: HotKeyRegistrar {
     var taken: Set<KeyCombination> = []
-    private(set) var registered: KeyCombination?
+    /// Every combination held after each change.
+    private(set) var history: [[KeyCombination]] = [[]]
     private var onPress: (@MainActor () -> Void)?
+    var registered: KeyCombination? { history.last?.last }
 
     func register(_ combination: KeyCombination, onPress: @escaping @MainActor () -> Void) -> Bool {
-        guard !taken.contains(combination) else { return false }
-        registered = combination
+        let held = history.last ?? []
+        guard !taken.contains(combination), !held.contains(combination) else { return false }
+        history.append(held + [combination])
         self.onPress = onPress
         return true
     }
 
-    func unregister() {
-        registered = nil
-        onPress = nil
+    func holds(_ combination: KeyCombination) -> Bool { !taken.contains(combination) }
+
+    func unregister(_ combination: KeyCombination) {
+        history.append((history.last ?? []).filter { $0 != combination })
+        if registered == nil { onPress = nil }
     }
 
     func press() { onPress?() }

@@ -5,21 +5,24 @@ import SystemKit
 /// Does the window catalog tell the windows of ProbeTarget apart, and refuse when nobody could?
 ///   catalog   first windows A and B, which differ in title and place: each must match its own
 ///             accessibility window. Then B gets the title and frame of A: both must be ambiguous
-/// Needs the commands `title` and `frame` of ProbeTarget. It posts no event.
+///   catalog tabs   counts nothing: writes down how real tabs look from outside, see TabFacts
+/// Needs the commands `title`, `frame` and `tabs` of ProbeTarget. It posts no event.
 enum Catalog {
     private static let limit = Duration.seconds(2)
     private static let pause = Duration.milliseconds(100)
 
     @MainActor
     static func run(_ arguments: [String]) async -> Int32 {
-        guard arguments.isEmpty else { return ExitCode.usage }
+        let isAboutTabs = arguments == ["tabs"]
+        guard arguments.isEmpty || isAboutTabs else { return ExitCode.usage }
         let missing = Grant.missing
         guard missing.isEmpty else {
             Run.say("missing grants: \(missing.map(\.rawValue).joined(separator: ", ")); run preflight")
             return ExitCode.missingGrant
         }
         let tag = UInt64.random(in: 1...UInt64.max)
-        guard let log = GateLog(gate: "catalog", settings: [:], planned: 2) else { return ExitCode.failure }
+        guard let log = GateLog(gate: "catalog", settings: isAboutTabs ? ["case": "tabs"] : [:], planned: isAboutTabs ? 0 : 2)
+        else { return ExitCode.failure }
         guard await HumanSentinel.guardRun(tag: tag) != nil else { return ExitCode.notRun }
         let session: TargetSession
         do { session = try await TargetSession.launch(tag: tag, log: log) } catch {
@@ -31,6 +34,12 @@ enum Catalog {
         else {
             Run.say("ProbeTarget named no windows")
             return ExitCode.failure
+        }
+        if isAboutTabs {
+            let isDone = await TabFacts(session: session, log: log, numbers: numbers).record()
+            log.finish()
+            Run.say("catalog tabs: \(isDone ? "every step was done" : "ProbeTarget did not do every step"); the facts are in the log")
+            return isDone ? ExitCode.ok : ExitCode.failure
         }
         let clock = SystemEngineClock()
         let services = SystemServices(clock: clock)

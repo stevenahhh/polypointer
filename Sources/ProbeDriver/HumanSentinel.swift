@@ -1,3 +1,4 @@
+import AppKit
 import Carbon
 import CoreGraphics
 import Foundation
@@ -15,6 +16,10 @@ import Foundation
 /// Media keys and trackpad gestures are not in the event mask (Gates/README.md).
 final class HumanSentinel: @unchecked Sendable {
     static let abortGrace = 1.0
+    /// For the log and the page after a run that a touch device ended.
+    static let touchQuestion = "방금 트랙패드를 건드리셨는지 알려 주십시오."
+    /// How long that page stays. gui-run kills the process 5 s after the abort.
+    private static let questionTime = 4.0
     static let heartbeatInterval = 0.25
     static let announcementLifetime = 0.25
     private let tag: Int64
@@ -27,6 +32,8 @@ final class HumanSentinel: @unchecked Sendable {
     private var waitGeneration = 0
     private var beats = 0
     private var excuse: (@Sendable () -> Bool)?
+    private var endedByTouch = false
+    private var isAsking = false
     private var tap: CFMachPort?
     private var runLoop: CFRunLoop?
     private var activity: (any NSObjectProtocol)?
@@ -103,6 +110,18 @@ final class HumanSentinel: @unchecked Sendable {
     /// is shown to have just moved it. Such a movement ends the run as well, but proves nothing about that
     /// device. It is called on the tap thread and may wait for about a tenth of a second.
     func excusePointer(_ excuse: @escaping @Sendable () -> Bool) { lock.withLock { self.excuse = excuse } }
+
+    /// For the last action before the exit, when nothing is held any more. After a touch it shows the question
+    /// for a few seconds, and the hard exit waits as long.
+    @MainActor
+    func ask(_ show: () -> Void) {
+        guard lock.withLock({ () -> Bool in
+            isAsking = endedByTouch
+            return isAsking
+        }) else { return }
+        show()
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: Self.questionTime))
+    }
 
     /// Events of the harness that the tap has seen: those with the tag, and the announced ones.
     var taggedEventsSeen: Int { lock.withLock { taggedSeen } }
@@ -209,21 +228,28 @@ final class HumanSentinel: @unchecked Sendable {
 
     /// Ends the run from the tap thread: the "human" run file first, then a clean exit on the
     /// main thread, and a hard exit with status 75 if the main thread has not exited in time.
-    private func abort(_ reason: String, _ cause: GateLog.AbortCause) {
+    private func abort(_ reason: String, _ cause: GateLog.AbortCause, byTouch: Bool = false) {
         let first = lock.withLock { () -> Bool in
             defer { aborted = true }
+            if !aborted { endedByTouch = byTouch }
             return !aborted
         }
         guard first else { return }
         Run.writeRunFile("human", "\(Date().timeIntervalSince1970) \(cause.rawValue) \(reason)")
         Run.say("aborting: \(reason) (exit 75 means not run)")
-        DispatchQueue.global().asyncAfter(deadline: .now() + Self.abortGrace) {
+        DispatchQueue.global().asyncAfter(deadline: .now() + Self.abortGrace) { [self] in
+            if lock.withLock({ isAsking }) { Thread.sleep(forTimeInterval: Self.questionTime) }
             Run.say("the main thread did not exit in time; exiting from the sentinel")
             Run.writeRunFile("exit", "\(ExitCode.notRun)")
             _exit(ExitCode.notRun)
         }
-        GateLog.abortActive(cause)
+        GateLog.abortActive(cause, detail: byTouch ? ["question": Self.touchQuestion] : [:])
         DispatchQueue.main.async { [onAbort] in onAbort() }
+    }
+
+    /// Whether macOS marks a pointer event as coming from a touch device, such as the trackpad.
+    static func isFromTouchDevice(_ event: CGEvent) -> Bool {
+        event.getIntegerValueField(.mouseEventSubtype) == Int64(NSEvent.EventSubtype.touch.rawValue)
     }
 
     /// Called on the tap thread for every event. Of input without the tag it keeps only whether the
@@ -248,9 +274,12 @@ final class HumanSentinel: @unchecked Sendable {
         if allowed { lock.withLock { countOwnEvent() }?.resume(returning: true) }
         if allowed || Run.attended { return }
         let moves: [CGEventType] = [.mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged]
+        let isMove = moves.contains(type), excuse = lock.withLock { excuse }
+        let isTouch = isMove && excuse != nil && Self.isFromTouchDevice(event)
         // The reason differs, so that a test does not take a changed event for the owner.
-        abort(changed ? "human input, or the announced event with another time or too late" : "human input",
-              !moves.contains(type) ? .humanInput : lock.withLock { excuse }?() == true ? .otherPointer : .pointerMoved)
+        abort(changed ? "human input, or the announced event with another time or too late"
+                : isTouch ? "human input, by a touch device" : "human input",
+              !isMove ? .humanInput : isTouch || excuse?() == true ? .otherPointer : .pointerMoved, byTouch: isTouch)
     }
 
     /// Call it with the lock held, and resume what it returns without the lock.

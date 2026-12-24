@@ -18,7 +18,9 @@ import AppKit
 ///   frame       {win, x, y, w, h}         no animation, may leave the screen; replies the frame really set
 ///   cover       {win, by}                 put `by` over all of `win`; replies whether it is covered
 ///   swap        {win, with}               the two windows trade frames
-///   screens     {}                        id, frame, scale, pixelWidth, nativePixelWidth, scaled (null: unknown)
+///   screens     {}                        id, frame, visible (without menu bar and Dock), scale, pixelWidth, nativePixelWidth, scaled (null: unknown)
+///   tabs        {op, win?}                join makes B and C tabs of one window, select {win} selects one, separate
+///               gives both their frames back and A the keys; ok is false until the tab bar is gone, so repeat it then
 ///   markers     {win, on}                 plain content with five markers; replies center, size and color of each
 ///   fill        {win, color?}             plain content of one color "RRGGBB"; without color, the controls return
 ///   arm         {win, change, afterMs, backAfterMs?, dx?, dy?, dw?, dh?}   close, resize, resizeBack, move,
@@ -54,6 +56,7 @@ extension ProbeApp {
                     "canvas": target.canvasFrame.map { Self.json(Self.flip($0)) } ?? NSNull(),
                 ] as [String: Any])
             })]
+        case "tabs": return tabs(command["op"] as? String, window(command["win"]))
         case "yield":
             guard let pid = command["pid"] as? Int, let app = NSRunningApplication(processIdentifier: pid_t(pid)) else {
                 return ["error": "unknown pid"]
@@ -78,7 +81,6 @@ extension ProbeApp {
         case "arrange":
             guard let like = self.window(command["like"]) else { return ["error": "unknown window"] }
             window.title = like.window.title
-            window.mayLeaveScreen = true
             window.setFrame(like.window.frame, display: true)
             layOut()
             return ["ok": window.frame == like.window.frame]
@@ -95,12 +97,10 @@ extension ProbeApp {
             guard let x = Self.number(command["x"]), let y = Self.number(command["y"]),
                   let w = Self.number(command["w"]), let h = Self.number(command["h"]), w > 0, h > 0
             else { return ["error": "x, y, w and h are needed"] }
-            window.mayLeaveScreen = true
             window.setFrame(Self.flip(NSRect(x: x, y: y, width: w, height: h)), display: true)
             return place(of: window)
         case "cover":
             guard let cover = self.window(command["by"]), cover !== target else { return ["error": "unknown cover"] }
-            cover.window.mayLeaveScreen = true
             cover.window.setFrame(window.frame.insetBy(dx: -40, dy: -40), display: true)
             layOut()
             cover.window.order(.above, relativeTo: window.windowNumber)
@@ -172,6 +172,46 @@ extension ProbeApp {
 
     private func window(_ name: Any?) -> ProbeWindow? { windows.first { $0.name == name as? String } }
 
+    /// Joins them explicitly: automatic tabs stay off, so no other window can become a tab.
+    private func tabs(_ op: String?, _ target: ProbeWindow?) -> [String: Any] {
+        guard let a = window("A"), let b = window("B"), let c = window("C") else { return ["error": "a window is closed"] }
+        var isDone = true
+        switch op {
+        case "join":
+            guard framesBeforeTabs.isEmpty else { return ["error": "B and C are joined already"] }
+            framesBeforeTabs = ["B": b.window.frame, "C": c.window.frame]
+            b.window.addTabbedWindow(c.window, ordered: .above)
+            isDone = b.window.tabbedWindows?.contains(c.window) == true
+        case "select":
+            guard !framesBeforeTabs.isEmpty, let target, let group = target.window.tabGroup, group.windows.count > 1 else {
+                return ["error": "win is not a tab"]
+            }
+            group.selectedWindow = target.window
+            isDone = group.selectedWindow === target.window
+        case "separate":
+            guard let frameOfB = framesBeforeTabs["B"], let frameOfC = framesBeforeTabs["C"] else {
+                return ["error": "B and C are not joined"]
+            }
+            if b.window.tabbedWindows?.contains(c.window) == true { c.window.moveTabToNewWindow(nil) }
+            layOut()
+            b.window.setFrame(frameOfB, display: true)
+            c.window.setFrame(frameOfC, display: true)
+            layOut()
+            for other in [c, b] { other.window.orderFront(nil) }
+            a.window.makeKeyAndOrderFront(nil)
+            let hasTabBar = [b, c].contains { ($0.window.tabbedWindows?.count ?? 0) > 1 || $0.window.tabGroup?.isTabBarVisible == true }
+            isDone = !hasTabBar && b.window.frame == frameOfB && c.window.frame == frameOfC
+            if isDone { framesBeforeTabs = [:] }
+        default: return ["error": "op is join, select or separate"]
+        }
+        layOut()
+        return [
+            "ok": isDone, "tabs": (b.window.tabbedWindows ?? []).map(\.title),
+            "selected": b.window.tabGroup?.selectedWindow?.title ?? NSNull(),
+            "frames": Dictionary(uniqueKeysWithValues: [b, c].map { ($0.name, Self.json(Self.flip($0.window.frame))) }),
+        ]
+    }
+
     private func arm(_ target: ProbeWindow, _ command: [String: Any]) -> [String: Any] {
         guard let change = command["change"] as? String, let after = Self.number(command["afterMs"]), after >= 0 else {
             return ["error": "change and afterMs are needed"]
@@ -197,7 +237,6 @@ extension ProbeApp {
             changed.origin.y += to.visibleFrame.maxY - from.visibleFrame.maxY
         default: return ["error": "unknown change"]
         }
-        window.mayLeaveScreen = true
         schedule(after) { [weak self] in
             self?.run(change, on: target, back: false) {
                 if change == "close" { self?.close(target) } else { window.setFrame(changed, display: true) }
@@ -276,7 +315,7 @@ extension ProbeApp {
         let current = CGDisplayCopyDisplayMode(id)?.pixelWidth
         let scaled = native.flatMap { native in current.map { $0 != native } }
         return [
-            "id": Int(id), "frame": json(flip(screen.frame)), "scale": Double(screen.backingScaleFactor),
+            "id": Int(id), "frame": json(flip(screen.frame)), "visible": json(flip(screen.visibleFrame)), "scale": Double(screen.backingScaleFactor),
             "pixelWidth": current ?? NSNull(), "nativePixelWidth": native ?? NSNull(), "scaled": scaled ?? NSNull(),
         ] as [String: Any]
     }

@@ -185,9 +185,10 @@ public final class AccessibilityDriver: Sendable {
                 (try calls.describe(before.element).content, before.children == nil
                     ? nil : try calls.children(of: before.element, limit: limits.childrenPerElement).elements)
             }
-            guard clock.now < end, children == before.children, TreeOutline.texts(of: now, isInPane: before.isInPane) == before.texts,
+            guard clock.now < end, children == before.children else { throw Problem.stale }
+            guard TreeOutline.texts(of: now, isInPane: before.isInPane) == before.texts,
                   !now.unread.contains(.label), before.isInPane || !now.unread.contains(.value)
-            else { throw Problem.stale }
+            else { throw target.told == nil ? Problem.stale : .textsChanged }
         }
         let content = try unlessGone { () throws(AXCallFailure) in try calls.describe(target.element).content }
         guard content.isSameThing(as: target.content), TreeOutline.isSameText(content, target.content) else { throw Problem.stale }
@@ -199,17 +200,23 @@ public final class AccessibilityDriver: Sendable {
     func checkFingerprint(_ target: Referenced, in tree: WindowTree) throws -> (outline: TreeOutline, index: Int) {
         let outline = TreeOutline(tree)
         guard let index = outline.index(of: target.element) else { throw Problem.stale }
+        try checkFingerprint(target, at: index, in: outline)
+        return (outline, index)
+    }
+
+    private func checkFingerprint(_ target: Referenced, at index: Int, in outline: TreeOutline) throws {
         let now = outline.fingerprint(of: index)
         guard now == target.fingerprint, now.certainty != .unread else { throw Problem.stale }
         guard now.certainty == .known else { throw Problem.indistinct }
-        return (outline, index)
     }
 
     /// The same before an action, which is also not performed when it would not be about what the
     /// person was told.
     func checkItem(_ target: Referenced, in tree: WindowTree) throws -> [Reading] {
-        let (outline, index) = try checkFingerprint(target, in: tree)
-        guard target.told == nil || target.told == outline.surroundings(of: index) else { throw Problem.stale }
+        let outline = TreeOutline(tree)
+        guard let index = outline.index(of: target.element) else { throw Problem.stale }
+        guard target.told == nil || target.told == outline.surroundings(of: index) else { throw Problem.textsChanged }
+        try checkFingerprint(target, at: index, in: outline)
         return outline.evidence(of: index, withTold: target.told != nil)
     }
 
@@ -286,7 +293,7 @@ public final class AccessibilityDriver: Sendable {
 
 /// Why something could not be read, or why an action did not begin.
 enum Problem: Error, Hashable {
-    case permissionMissing, gone, ambiguous, changing, stale, indistinct, humanPresent, unsupported, noAnswer, cancelled
+    case permissionMissing, gone, ambiguous, changing, stale, textsChanged, indistinct, humanPresent, unsupported, noAnswer, cancelled
 
     init(_ error: any Error, isTrusted: Bool) {
         switch error {
@@ -303,7 +310,7 @@ enum Problem: Error, Hashable {
         case .permissionMissing: .permissionMissing
         case .gone: .windowGone
         case .ambiguous: .ambiguousWindow
-        case .stale: .staleElement
+        case .stale, .textsChanged: .staleElement
         case .indistinct: .indistinctElement
         case .changing, .humanPresent, .unsupported, .noAnswer, .cancelled: .notReadable
         }

@@ -49,7 +49,7 @@ import Testing
         #expect(try await !signalsAreStale(refs[0]))
         app.change { state in state.change(12) { $0.value = .text("Bob") } }
         #expect(try await signalsAreStale(refs[0]))
-        #expect(try await press(refs[0]) == .notDispatched(.staleElement))
+        #expect(try await press(refs[0]) == .notDispatched(.surroundingsChanged))
         #expect(app.pressed.isEmpty)
         #expect(harness.validity.events == 0)
         #expect(try await press(refs[1]) == nil)
@@ -97,7 +97,7 @@ import Testing
         #expect(try await !signalsAreStale(ref))
         app.change { state in state.change(15) { $0.value = .text("b.txt") } }
         #expect(try await signalsAreStale(ref))
-        #expect(try await press(ref) == .notDispatched(.staleElement))
+        #expect(try await press(ref) == .notDispatched(.surroundingsChanged))
         #expect(app.pressed.isEmpty)
     }
 
@@ -146,7 +146,7 @@ import Testing
         #expect(try await !signalsAreStale(ref))
         app.change { state in state.change(13) { $0.value = .text("Bob") } }
         #expect(try await signalsAreStale(ref))
-        #expect(try await press(ref) == .notDispatched(.staleElement))
+        #expect(try await press(ref) == .notDispatched(.surroundingsChanged))
         #expect(app.pressed.isEmpty)
     }
 
@@ -263,18 +263,6 @@ import Testing
 
     // MARK: - Texts that change by themselves
 
-    @Test(arguments: [
-        "12:30", "9:05:33", "-2:31", "3:45 PM", "3:45\u{202F}PM", "오후 3:45", "45%", "45 %", "12.5 %", "just now", "3 min ago", "an hour ago",
-        "in 5 minutes", "2h ago", "방금 전", "3분 전", "2시간 후",
-    ])
-    func aTimeOrAPercentageIsRecognised(text: String) { #expect(PassingText.hasForm(text)) }
-
-    @Test(arguments: [
-        "", "12", "3 unread", "today", "yesterday", "Monday", "Alice 12:30", "12:30 Dentist", "Flight 12:30", "45% off", "2:1", "2026-12-25",
-        "a week in Rome", "3 min", "분 전", "50", "$45",
-    ])
-    func everythingElseCounts(text: String) { #expect(!PassingText.hasForm(text)) }
-
     @Test(arguments: ["12", "$45", "2026-12-25", "today", "Monday", "Dec 25, 2026", "25 December", "어제", "12월 25일", "3 unread", "1,024 new messages", "3개"])
     func aDateOrANumberIsRecognised(text: String) { #expect(PassingText.isDateOrNumber(text)) }
 
@@ -308,16 +296,16 @@ import Testing
         app.add(8, "AXRow")
         if isInNamedItem { app.add(7, "AXStaticText", value: .text("Monday"), to: 8) }
         app.add(9, "AXList", to: 8)
-        addRow(10, ["14:00"], in: 9)
+        addRow(10, ["5 min ago"], in: 9)
         #expect(try await isIndistinct(deleteButtons()[0]))
         #expect(try await press(deleteButtons()[0]) != nil)
         #expect(app.pressed.isEmpty)
     }
 
-    /// The next appointment of the day would look the same without its time.
+    /// The next message of the day would look the same without its time.
     @Test func aDateBesideATimeDoesNotNameAnItem() async throws {
         app.add(9, "AXTable")
-        addRow(10, ["14:00", "today", "3 unread"], in: 9)
+        addRow(10, ["5 min ago", "today", "3 unread"], in: 9)
         addRow(30, ["Alice", "today", "3 unread"], in: 9)
         let buttons = try await harness.observe().elements.filter { $0.label == "Delete" }
         #expect(buttons.map(\.isDistinct) == [false, true])
@@ -325,11 +313,19 @@ import Testing
 
     @Test func itemsThatOnlyATimeTellsApartAreIndistinct() async throws {
         app.add(9, "AXTable")
-        addRow(10, ["Dentist", "14:00"], in: 9)
-        addRow(30, ["Dentist", "15:00"], in: 9)
-        addRow(50, ["Meeting", "16:00"], in: 9)
+        addRow(10, ["Dentist", "5 min ago"], in: 9)
+        addRow(30, ["Dentist", "7 min ago"], in: 9)
+        addRow(50, ["Meeting", "9 min ago"], in: 9)
         let buttons = try await harness.observe().elements.filter { $0.label == "Delete" }
         #expect(buttons.map(\.isDistinct) == [false, false, true])
+    }
+
+    /// Neither goes on by itself in a way that is known, and both can tell items apart.
+    @Test(arguments: [["Dentist", "14:00"], ["45%"]]) func aTimeOfDayAndAPercentageCount(texts: [String]) async throws {
+        app.add(9, "AXTable")
+        addRow(10, texts, in: 9)
+        let ref = try await deleteButtons()[0]
+        #expect(try await harness.signals(ref).surroundings.texts?.sorted() == texts.sorted())
     }
 
     @Test func aCellWithATimeIsNamedByTheOtherCellsOfItsRow() async throws {
@@ -338,7 +334,7 @@ import Testing
         app.add(11, "AXCell", to: 10)
         app.add(12, "AXStaticText", value: .text("Alice"), to: 11)
         app.add(13, "AXCell", to: 10)
-        app.add(14, "AXStaticText", value: .text("12:30"), to: 13)
+        app.add(14, "AXStaticText", value: .text("12:30:05"), to: 13)
         app.addButton(15, "Delete", to: 13)
         #expect(try await harness.signals(deleteButtons()[0]).surroundings.texts == ["Alice"])
     }

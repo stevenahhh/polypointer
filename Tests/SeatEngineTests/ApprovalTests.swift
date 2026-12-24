@@ -52,6 +52,14 @@ private let pointerDrag = Fixture.pointerDrag
         #expect(backend.performCount == 0)
     }
 
+    /// The driver saw other texts than the approved ones in its own last look.
+    @Test(arguments: [(RiskLevel.risky, Refusal.approvalVoid), (.safe, .staleElement)])
+    func textsThatChangedForTheDriverVoidAnApproval(level: RiskLevel, refusal: Refusal) async throws {
+        let backend = FakeBackend(.accessibility, script: FakeBackend.failing(.notDispatched(.surroundingsChanged)))
+        let h = try Harness([backend], classifier: FixedRisk(level: level), gate: RecordingGate())
+        #expect(try await h.perform(click, try await h.seat()).outcome == .refused(refusal))
+    }
+
     @Test func unansweredConfirmationDenies() async throws {
         let backend = FakeBackend(.accessibility)
         let gate = SilentGate()

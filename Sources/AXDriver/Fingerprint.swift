@@ -151,7 +151,7 @@ final class TreeOutline {
         let valueKind = isField ? .field : PassingText.roles.contains(content.role) ? .passing : kind
         return [(kind, content.label), (valueKind, value)].compactMap { kind, text in
             guard let text, !text.isEmpty else { return nil }
-            return Fingerprint.Text(kind: kind == .text && PassingText.hasForm(text) ? .passing : kind, text: text)
+            return Fingerprint.Text(kind: kind == .text && Surroundings.changesByItself(text) ? .passing : kind, text: text)
         }
     }
 

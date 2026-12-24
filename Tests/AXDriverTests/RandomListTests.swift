@@ -69,7 +69,7 @@ struct RandomList: Sendable {
     var form: Int32?
 
     static let names = ["Alice", "Bob", "Carol", "Dave", "Erin", "Frank", "Grace"]
-    private static let times = ["12:01", "12:02", "12:03", "12:04", "12:05", "12:06", "12:07"]
+    private static let times = ["1 min ago", "2 min ago", "3 min ago", "4 min ago", "5 min ago", "6 min ago", "7 min ago"]
     private static let dates = ["today", "yesterday", "Monday"]
 
     init(in app: FakeApp, using random: inout SeededGenerator) {
@@ -203,7 +203,7 @@ struct RandomList: Sendable {
             guard let id = slot.ticking, let ticking else { return nil }
             let number = Int.random(in: 10...59, using: &random)
             let text = switch ticking {
-            case .clock: "12:\(number)"
+            case .clock: "12:04:\(number)"
             case .relative: "\(number) min ago"
             case .percentage: "\(number) %"
             case .progress: "Step \(number) of 60"
@@ -421,7 +421,8 @@ struct RandomList: Sendable {
         for ticking in RandomList.Ticking.allCases {
             let found = try #require(asked[ticking])
             print("APPROVALS VOID, \(ticking): \(found.void) of \(found.of), \(100 * found.void / found.of) %")
-            #expect(ticking == .counter || found.void * 20 < found.of)
+            // What a percentage or a counter says can also tell items apart, so it counts.
+            #expect([.percentage, .counter].contains(ticking) || found.void * 20 < found.of)
         }
         for (reason, count) in refused.sorted(by: { $0.key < $1.key }) { print("APPROVALS never asked for, \(reason): \(count)") }
     }

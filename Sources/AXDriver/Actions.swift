@@ -57,6 +57,7 @@ extension AccessibilityDriver: InputBackend {
             found = switch Problem(error, isTrusted: calls.isTrusted) {
             case .permissionMissing: .notDispatched(.permissionMissing)
             case .gone, .ambiguous, .changing, .stale: .notDispatched(.staleElement)
+            case .textsChanged: .notDispatched(.surroundingsChanged)
             case .humanPresent: .notDispatched(.humanPresent)
             // For an element that nothing tells apart too: `staleElement` would ask to observe again.
             case .unsupported, .indistinct, .noAnswer: .notDispatched(.unsupported)

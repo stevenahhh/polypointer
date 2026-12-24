@@ -268,7 +268,7 @@ import Testing
         #expect(try await harness.signals(ref).surroundings.texts == ["Alice"])
         let change: @Sendable () -> Void = { [app] in app.change { state in state.change(10) { $0.value = .text("Bob") } } }
         if isLate { harness.validity.during(1, change) } else { change() }
-        #expect(try await harness.perform(.click(.element(ref))).error == .notDispatched(.staleElement))
+        #expect(try await harness.perform(.click(.element(ref))).error == .notDispatched(.surroundingsChanged))
         #expect(app.pressed.isEmpty)
         // Asked again, the person sees the other name.
         #expect(try await harness.signals(ref).surroundings.texts == ["Bob"])

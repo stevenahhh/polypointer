@@ -90,7 +90,7 @@ final class Composition {
         let keeper = LeaseKeeper(
             host: host, catalog: edges.services.catalog, listings: listings, denyList: denyList,
             // The end of stuck input has no event.
-            windowClosed: { Task { @MainActor in overlay.refresh() } }
+            windowClosed: { Task { @MainActor in overlay.refresh() } }, windowVacated: drivers.windowVacated
         )
 
         server = (try? edges.peers.get()).map { peers in

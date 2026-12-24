@@ -51,6 +51,29 @@ import Testing
         await app.stop()
     }
 
+    /// A browser driver lets go of the page then, so the input there has to be released before.
+    @Test func theDriversHearOfAVacatedWindowAfterItsInputWasReleased() async throws {
+        let vacated = Shared<[WindowRef]>([]), toldBeforeRelease = Shared(false)
+        let backend = HoldingBackend(onRelease: { if !vacated.value.isEmpty { toldBeforeRelease.set(true) } })
+        var drivers = Drivers(backends: [backend], readers: [HarmlessReader()])
+        drivers.windowVacated = { vacated.set(vacated.value + [$0]) }
+        let app = try TestApp(drivers: drivers)
+        try await app.start()
+        let agent = try await app.agent(leasing: Desk.first)
+        try await eventually("the focus is known") { await app.isFocusKnown() }
+        try await eventually("the window is watched") { app.accessibility.isWatching(Desk.shownFirst) }
+        async let receipt = agent.click()
+        try await eventually("input is held") { backend.posted == 1 }
+        // The window closes under the action, whose input can be released only after that.
+        app.server.set(Desk.others)
+        app.accessibility.show([Desk.shownSecond], pid: Desk.first.pid)
+        app.accessibility.destroy(Desk.shownFirst)
+        try await eventually("the driver was told") { vacated.value == [Desk.first] }
+        #expect(backend.released > 0 && !toldBeforeRelease.value)
+        #expect(try await receipt.reason == "window_gone")
+        await app.stop()
+    }
+
     @Test(arguments: ["com.apple.keychainaccess", nil] as [String?])
     func anAppThatTurnsIntoAProtectedOneLosesItsLease(_ identifier: String?) async throws {
         let app = try TestApp()

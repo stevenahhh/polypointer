@@ -308,9 +308,16 @@ def audit(repo, ref_args, needles):
     return sorted(hits, key=lambda hit: (hit[1], hit[2], hit[3], hit[0])), commits, blobs
 
 
-def report(hits, commits, blobs, out):
+def withheld(text, needles):
+    """The text, unless some part of it matches a rule: then none of it is printed."""
+    if any(True for _ in findings(text.encode("utf-8", "replace"), needles)):
+        return "(withheld: it matches a rule)"
+    return text
+
+
+def report(hits, commits, blobs, out, needles):
     for kind, commit, path, line in hits:
-        out.write("hit %-24s commit %s  %s:%d\n" % (kind, commit[:12], path, line))
+        out.write("hit %-24s commit %s  %s:%d\n" % (kind, commit[:12], withheld(path, needles), line))
     if hits:
         out.write("audit-public: %d hit(s); values are not printed. Rewrite the history before publishing.\n" % len(hits))
     else:
@@ -319,12 +326,13 @@ def report(hits, commits, blobs, out):
 
 
 def scan(repo, ref_args, out, identity_required):
+    needles = []
     try:
         needles = local_needles(identity_required)
         hits, commits, blobs = audit(repo, ref_args, needles)
-        return report(hits, commits, blobs, out)
+        return report(hits, commits, blobs, out, needles)
     except Unchecked as problem:
-        out.write("audit-public: could not check: %s\n" % problem)
+        out.write("audit-public: could not check: %s\n" % withheld(str(problem), needles))
         return EXIT_UNCHECKED
 
 
@@ -455,6 +463,13 @@ def self_test():
         code, output = audit_run("--repo", empty)
         check("a repository without commits is unchecked, not clean", code == EXIT_UNCHECKED)
 
+        named = repo_with("named")
+        commit(named, "named", {token + ".txt": "path = /Users/" + person + "/x\n", "mail-" + "a@selftest-mail.org": "x\n"})
+        code, output = audit_run("--repo", named)
+        check("a file name that carries a value is a hit", code == EXIT_HITS and "(file name)" in output)
+        check("no hit line prints a file name that matches a rule", token not in output and token[4:] not in output
+              and "selftest-mail" not in output and person not in output)
+
         fake_mac(identities=False)
         code, output = audit_run("--repo", clean)
         check("no signing identity found is unchecked, not clean", code == EXIT_UNCHECKED and "identity" in output)
@@ -526,5 +541,6 @@ if __name__ == "__main__":
     try:
         sys.exit(main(sys.argv[1:]))
     except Exception as unexpected:  # a crash is never a clean scan
-        sys.stderr.write("audit-public: could not check: %s: %s\n" % (type(unexpected).__name__, unexpected))
+        sys.stderr.write("audit-public: could not check: %s: %s\n"
+                         % (type(unexpected).__name__, withheld(str(unexpected), [])))
         sys.exit(EXIT_UNCHECKED)

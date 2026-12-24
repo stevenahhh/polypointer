@@ -19,6 +19,8 @@ final class GateBrowser {
     struct Page {
         let target: String
         let session: String
+        /// The session of the frame in the page, if the browser runs that frame in a process of its own.
+        let frameSession: String?
         let window: Int
     }
 
@@ -54,6 +56,8 @@ final class GateBrowser {
                 "--user-data-dir=\(profile.path)", "--remote-debugging-port=0", "--no-first-run", "--no-default-browser-check",
             ]
             if antiThrottling { arguments += antiThrottlingSwitches }
+            // Chrome gives each site its own process on a Mac; the headless shell does so only when told.
+            if executable != nil { arguments.append("--site-per-process") }
             arguments.append(method == .noStartupWindow ? "--no-startup-window" : url)
             let port = profile.appending(path: "DevToolsActivePort")
             let written = FileChanges(of: port)
@@ -147,6 +151,9 @@ final class GateBrowser {
         }
         let attached = try await client.call("Target.attachToTarget", ["targetId": target, "flatten": true], timeout: left())
         guard let session = attached["sessionId"] as? String else { throw BrowserProbeError.unexpected("no session") }
+        try await client.call(
+            "Target.setAutoAttach", ["autoAttach": true, "waitForDebuggerOnStart": false, "flatten": true], session: session,
+            timeout: left())
         while true {
             // While the page is still being opened, its first script world can go away under the question.
             if try await isLoaded(session, timeout: left()) { break }
@@ -155,7 +162,12 @@ final class GateBrowser {
         }
         let window = try await client.call("Browser.getWindowForTarget", session: session, timeout: left())
         guard let number = window["windowId"] as? Int else { throw BrowserProbeError.unexpected("no window") }
-        return Page(target: target, session: session, window: number)
+        let frame = client.received { message in
+            message.method == "Target.attachedToTarget" && message.session == session
+                && (message.params["targetInfo"] as? [String: Any])?["type"] as? String == "iframe"
+        }
+        return Page(
+            target: target, session: session, frameSession: frame?.params["sessionId"] as? String, window: number)
     }
 
     private func isLoaded(_ session: String, timeout: Double) async throws -> Bool {

@@ -68,7 +68,7 @@ final class BrowserPages {
     /// A page with a card, a drop zone and, if asked for, a frame that has both as well. `inner` is the
     /// page in that frame; it reports to the page around it.
     ///
-    /// The page offers `reset(payload)`, `dropped()` and `seen()`. It records only what the browser itself
+    /// The page offers `reset(payload)`, `dropped()`, `ended()` and `seen()`. It records only what the browser itself
     /// dispatched (`isTrusted`) apart from what a script could have made up.
     private nonisolated static func html(frame: String, acceptsDrops: Bool) -> String {
         let target = acceptsDrops ? "drop-target" : "no-drop-target"
@@ -86,11 +86,11 @@ final class BrowserPages {
             <div id=card draggable=true>card</div><div id=zone>zone</div>
             <script>
             const isInner = parent !== window, source = \(source);
-            let payload = '', drops = [], ends = 0, waiting = null, ready = null, frame = null;
+            let payload = '', drops = [], ends = 0, waiting = null, ending = null, ready = null, frame = null;
             const note = (what) => {
               if (isInner) return parent.postMessage(what, '*');
               if (what.drop) { drops.push(what.drop); waiting?.(); }
-              if (what.end) ends += 1;
+              if (what.end) { ends += 1; ending?.(); }
               if (what.ready) ready?.();
             };
             card.ondragstart = (e) => e.dataTransfer.setData('text/plain', payload);
@@ -107,7 +107,7 @@ final class BrowserPages {
               }
             });
             const reset = async (text) => {
-              payload = text; drops = []; ends = 0; waiting = null;
+              payload = text; drops = []; ends = 0; waiting = null; ending = null;
               if (!frame) return true;
               const answered = new Promise((done) => { ready = done; });
               frame.contentWindow.postMessage({payload: text}, '*');
@@ -115,6 +115,7 @@ final class BrowserPages {
               return true;
             };
             const dropped = () => drops.length ? true : new Promise((done) => { waiting = () => done(true); });
+            const ended = () => ends ? true : new Promise((done) => { ending = () => done(true); });
             const seen = () => ({drops, ends});
             const loaded = new Promise((done) => {
               if (!source) return addEventListener('load', () => done(true));

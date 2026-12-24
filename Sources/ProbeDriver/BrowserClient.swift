@@ -75,6 +75,9 @@ final class BrowserClient {
 
     var mark: Int { messages.count }
 
+    /// The first message so far that matches.
+    func received(_ matches: (BrowserMessage) -> Bool) -> BrowserMessage? { messages.first(where: matches) }
+
     /// The first message at or after `from` that matches, or nil after `timeout` or when the connection ended.
     func first(from: Int, timeout: Double, _ matches: @escaping (BrowserMessage) -> Bool) async -> BrowserMessage? {
         if let found = messages[min(from, messages.count)...].first(where: matches) { return found }

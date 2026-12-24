@@ -338,6 +338,7 @@
             "trustedDrop": {"range": [0, 1], "integer": true, "bounds": {"min": {"min": 1}}},
             "payloadIntact": {"range": [0, 1], "integer": true, "bounds": {"min": {"min": 1}}},
             "keyWindowChanges": {"range": [0, null], "integer": true, "bounds": {"sum": {"max": 0}}},
+            "dragEnded": {"range": [0, 1], "integer": true, "bounds": {"min": {"min": 1}}},
             "leftPlace": {"range": [0, null], "integer": true, "bounds": {"sum": {"max": 0}}},
             "dragSeconds": {"range": [0, null]}
           }
@@ -356,6 +357,7 @@
             "trustedDrop": {"range": [0, 1], "integer": true, "bounds": {"min": {"min": 1}}},
             "payloadIntact": {"range": [0, 1], "integer": true, "bounds": {"min": {"min": 1}}},
             "keyWindowChanges": {"range": [0, null], "integer": true, "bounds": {"sum": {"max": 0}}},
+            "dragEnded": {"range": [0, 1], "integer": true, "bounds": {"min": {"min": 1}}},
             "leftPlace": {"range": [0, null], "integer": true, "bounds": {"sum": {"max": 0}}},
             "dragSeconds": {"range": [0, null]}
           },
@@ -375,6 +377,7 @@
             "trustedDrop": {"range": [0, 1], "integer": true, "bounds": {"min": {"min": 1}}},
             "payloadIntact": {"range": [0, 1], "integer": true, "bounds": {"min": {"min": 1}}},
             "keyWindowChanges": {"range": [0, null], "integer": true, "bounds": {"sum": {"max": 0}}},
+            "dragEnded": {"range": [0, 1], "integer": true, "bounds": {"min": {"min": 1}}},
             "leftPlace": {"range": [0, null], "integer": true, "bounds": {"sum": {"max": 0}}},
             "dragSeconds": {"range": [0, null]}
           },
@@ -394,6 +397,7 @@
             "trustedDrop": {"range": [0, 1], "integer": true, "bounds": {"min": {"min": 1}}},
             "payloadIntact": {"range": [0, 1], "integer": true, "bounds": {"min": {"min": 1}}},
             "keyWindowChanges": {"range": [0, null], "integer": true, "bounds": {"sum": {"max": 0}}},
+            "dragEnded": {"range": [0, 1], "integer": true, "bounds": {"min": {"min": 1}}},
             "leftPlace": {"range": [0, null], "integer": true, "bounds": {"sum": {"max": 0}}},
             "dragSeconds": {"range": [0, null]}
           }
@@ -412,6 +416,7 @@
             "trustedDrop": {"range": [0, 1], "integer": true, "bounds": {"min": {"min": 1}}},
             "payloadIntact": {"range": [0, 1], "integer": true, "bounds": {"min": {"min": 1}}},
             "keyWindowChanges": {"range": [0, null], "integer": true, "bounds": {"sum": {"max": 0}}},
+            "dragEnded": {"range": [0, 1], "integer": true, "bounds": {"min": {"min": 1}}},
             "leftPlace": {"range": [0, null], "integer": true, "bounds": {"sum": {"max": 0}}},
             "dragSeconds": {"range": [0, null]}
           }

@@ -281,6 +281,57 @@ import Testing
         }
     }
 
+    /// The gesture waits between two events, and the engine is stuck.
+    @Test func aStopLetsGoWithoutTheEngine() async {
+        let (hands, holds, isHanging, wakeUp) = (FakeHands(record), FakeHolds(record), Signal(), Signal())
+        let takeover = takeover(holds: holds, hands: hands)
+        async let result = run(takeover, drag { _, _ in
+            isHanging.fire()
+            await wakeUp.wait()
+        })
+        await isHanging.wait()
+        validity.stop()
+        #expect(holds.hurries == [.milliseconds(250)], "if this app cannot")
+        await hands.returned.wait()
+        takeover.releaseAll(seat: FakeValidity.seat)
+        #expect(record.all == untilTheDrag + undone, "the engine finds nothing left to do")
+        wakeUp.fire()
+        #expect(await result == .failure(.stopped))
+        #expect(record.all == untilTheDrag + undone)
+    }
+
+    @Test func aStopWhileAnEventHangsLeavesTheReleaseToTheWatchdog() async {
+        let (hands, holds) = (FakeHands(record), FakeHolds(record))
+        hands.hangs.store(true, ordering: .releasing)
+        async let result = run(takeover(holds: holds, hands: hands), drag())
+        await hands.isHanging.wait()
+        validity.stop()
+        #expect(record.all == untilTheDrag && holds.hurries == [.milliseconds(250)])
+        hands.goesOn.signal()
+        #expect(await result == .failure(.stopped))
+        #expect(record.all == untilTheDrag + undone)
+    }
+
+    /// Between the answer of the engine and the event.
+    @Test(arguments: [true, false]) func aStopRightBeforeAPressMeansNothingIsPressed(isAnnounced: Bool) async {
+        validity.whileAuthorizing.withLock { [validity] in
+            $0 = { isAnnounced ? validity.stop() : validity.stopUnannounced() }
+        }
+        let result = await run(takeover(), { gesture, permit throws(ActionError) in try await gesture.press(.left, permit, .leftDown) })
+        #expect(result == .failure(.stopped))
+        #expect(record.all == ["will hold button 0", "released 1"])
+    }
+
+    @Test func aStopLeavesThePersonTheirButton() async {
+        let hands = FakeHands(record)
+        _ = await run(takeover(hands: hands), drag { [person, validity] _, _ in
+            person.now { $0.held = [.left] }
+            validity.stop()
+            await hands.returned.wait()
+        })
+        #expect(record.all == untilTheDrag + ["cursor 100,200", "released 1"])
+    }
+
     @Test func releaseAllLetsGoOfAGestureThatHangs() async {
         let (takeover, isHanging, wakeUp) = (takeover(), Signal(), Signal())
         async let result = run(takeover, drag { _, _ in
@@ -299,13 +350,14 @@ import Testing
     }
 
     @Test func anEventThatHangsHoldsUpNoRelease() async {
-        let hands = FakeHands(record)
+        let (hands, holds) = (FakeHands(record), FakeHolds(record))
         hands.hangs.store(true, ordering: .releasing)
-        let takeover = takeover(hands: hands, releaseLimit: .milliseconds(1))
+        let takeover = takeover(holds: holds, hands: hands, releaseLimit: .milliseconds(1))
         async let result = run(takeover, drag())
         await hands.isHanging.wait()
         takeover.releaseAll(seat: FakeValidity.seat)
-        #expect(record.all == untilTheDrag + ["hurry 0.5 seconds"], "the watchdog lets go, because this app cannot")
+        #expect(record.all == untilTheDrag)
+        #expect(holds.hurries == [.milliseconds(250)], "the watchdog lets go, because this app cannot")
         #expect(!focus.isRunning)
         hands.goesOn.signal()
         #expect(await result == .failure(.stopped))

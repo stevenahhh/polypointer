@@ -164,7 +164,10 @@ final class FakeHolds: HoldReporting {
 
     func didRelease(_ hold: HoldID) { record.add("released \(hold.number)") }
 
-    func letGoSoon(within limit: Duration) { record.add("hurry \(limit)") }
+    private let hurried = Mutex<[Duration]>([])
+    /// How soon the watchdog was told to let go by itself.
+    var hurries: [Duration] { hurried.withLock { $0 } }
+    func letGoSoon(within limit: Duration) { hurried.withLock { $0.append(limit) } }
 
     private struct Watch: HoldWatch { func stop() {} }
     private let lost = Mutex<(@Sendable () -> Void)?>(nil)
@@ -213,7 +216,16 @@ final class FakeValidity: PermitValidity {
     var currentEpoch: UInt64 { state.withLock { $0.epoch } }
     var events: Int { state.withLock { $0.events } }
 
-    func stop() { state.withLock { $0.epoch += 1 } }
+    let stopSignal = StopSignal()
+
+    /// A stop while the engine is stuck, so nobody calls `releaseAll`.
+    func stop() {
+        stopUnannounced()
+        stopSignal.raise()
+    }
+
+    /// The moment in which nobody was told yet.
+    func stopUnannounced() { state.withLock { $0.epoch += 1 } }
     func refuse(with error: ActionError) { state.withLock { $0.refusal = error } }
 
     func authorizeEvent(deadline: Moment) throws(ActionError) {

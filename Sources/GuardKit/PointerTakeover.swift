@@ -91,6 +91,9 @@ public final class PointerTakeover: Sendable {
         defer { holdWatch.stop() }
         let spaceWatch = target.watchSpace { gesture.cut(.moved) }
         defer { spaceWatch.stop() }
+        // It does not wait for the engine, which may be stuck.
+        let stopWatch = permit.stopCheck.whenStopped { gesture.stop() }
+        defer { stopWatch.end() }
         guard await isComposing() == false, person.isPressing == false, !gesture.isOver else {
             _ = gesture.end(.finished)
             throw .notDispatched(.humanPresent)
@@ -173,8 +176,8 @@ public final class PointerGesture: Sendable {
 
     /// Longer than the action may take, because the app lets go by itself first.
     private static let grace = Duration.seconds(1)
-    /// How long the watchdog leaves the release to an app that hangs in an event.
-    static let hurry = Duration.milliseconds(500)
+    /// After a stop, how long the watchdog leaves the release to this app, which hangs if it takes that long.
+    static let hurry = Duration.milliseconds(250)
 
     let seat: SeatID
     private let window: WindowRef
@@ -252,6 +255,13 @@ public final class PointerGesture: Sendable {
         if close(cause) { queue.async { [self] in release() } }
     }
 
+    /// Called by the thread that stops, so it waits for nothing.
+    func stop() {
+        guard close(.released) else { return }
+        holds.letGoSoon(within: Self.hurry)
+        queue.async { [self] in release() }
+    }
+
     /// Lets go of everything and returns the cursor, if that did not happen yet. It waits only for a short time.
     func end(_ cause: Cause) -> Ending {
         _ = close(cause == .finished && !holds.isAvailable ? .unguarded : cause)
@@ -307,6 +317,8 @@ public final class PointerGesture: Sendable {
         try permit.authorize()
         guard turn.wait(timeout: .now() + releaseLimit) == .success else { throw .stopped }
         defer { turn.signal() }
+        // A stop that came since the engine was asked.
+        guard !permit.stopCheck.isStopped else { throw .stopped }
         // Whoever ends it from here on waits for this turn, and lets go of what this event presses.
         let isOpen = state.withLock { state in
             guard state.cause == nil else { return false }

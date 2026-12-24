@@ -60,6 +60,7 @@ final class TestApp {
     private(set) var delegate: AppDelegate?
     private(set) var composition: Composition!
     private(set) var quits = 0
+    private var sleepHandler: (@MainActor () -> Void)?
     private let first: TestApp?
 
     init(
@@ -105,6 +106,7 @@ final class TestApp {
         edges.startServices = { $0.focus.appActivated(Desk.person.pid) }
         // The rest of `start` shows the menu bar item.
         edges.startOverlay = { $0.follow() }
+        edges.beforeSleep = { [unowned self] in sleepHandler = $0 }
         edges.endProcess = { [processEnded] in
             processEnded.set(true)
             onProcessEnd()
@@ -156,6 +158,8 @@ final class TestApp {
         }
         return agent
     }
+
+    func sleep() { sleepHandler?() }
 
     /// The engine refuses every action until then.
     func isFocusKnown() async -> Bool {

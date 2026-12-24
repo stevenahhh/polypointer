@@ -203,4 +203,21 @@ final class HoldingBackend: InputBackend {
         #expect(try await refusal != nil)
         await app.stop()
     }
+
+    /// When the handler returns, the Mac sleeps.
+    @Test func beforeSleepTheEngineStopsAndInputIsReleased() async throws {
+        let backend = HoldingBackend()
+        let app = try TestApp(drivers: Drivers(backends: [backend], readers: [HarmlessReader()]))
+        try await app.start()
+        let agent = try await app.agent(leasing: Desk.first)
+        try await eventually("the focus is known") { await app.isFocusKnown() }
+        async let receipt = agent.click()
+        try await eventually("input is held") { backend.posted == 1 }
+        app.sleep()
+        #expect(backend.released == 1)
+        #expect(try await receipt.outcome == "stopped")
+        #expect(try await agent.click().outcome == "stopped")
+        #expect(await app.leases() == [Desk.first])
+        await app.stop()
+    }
 }

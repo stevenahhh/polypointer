@@ -50,6 +50,16 @@ final class EngineControl: SeatControl {
         }
     }
 
+    /// Returns when no action holds input any more.
+    func stopAndRelease() async {
+        let events = host.cursorEvents()
+        await host.stopAll()
+        guard await isActing() else { return }
+        for await _ in events where await !isActing() { return }
+    }
+
+    private func isActing() async -> Bool { await host.snapshot().seats.contains { $0.runningAction != nil } }
+
     /// Closing a seat releases its input, within the engine's own limit.
     private func closeSeats() async {
         let seats = await host.snapshot().seats

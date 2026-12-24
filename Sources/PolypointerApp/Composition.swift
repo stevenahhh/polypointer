@@ -26,6 +26,12 @@ struct AppEdges {
     var makeOverlay: MakeOverlay = { SeatOverlay(control: $0, directory: $1, limits: $2, promptTimeout: $3, appItems: $4) }
     var startServices: @MainActor (SystemServices) -> Void = { $0.start() }
     var startOverlay: @MainActor (SeatOverlay) -> Void = { $0.start() }
+    /// The Mac goes to sleep only after the handler returned.
+    var beforeSleep: @MainActor (@escaping @MainActor () -> Void) -> Void = { handler in
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: nil) { _ in
+            MainActor.assumeIsolated(handler)
+        }
+    }
     /// At once, since whatever would still run at an orderly exit may be what hangs.
     var endProcess: @Sendable () -> Void = { _exit(1) }
 
@@ -95,6 +101,7 @@ final class Composition {
     /// Agents can connect only after everything that protects the person runs.
     func start() async {
         guard !control.isEnding else { return }
+        edges.beforeSleep { [weak self] in self?.willSleep() }
         edges.startServices(edges.services)
         edges.startOverlay(overlay)
         keeper.start()
@@ -112,6 +119,19 @@ final class Composition {
 
     /// Every stop goes through the overlay, which keeps stops and resumes in order.
     func stopAll() { overlay.stopAll() }
+
+    /// Without this an action would go on after waking up, in a window that the person may use by then,
+    /// or its button or key would stay down as long as the Mac sleeps. Leases stay; the person resumes.
+    private func willSleep() {
+        let released = DispatchSemaphore(value: 0)
+        Task.detached(priority: .userInitiated) { [control] in
+            await control.stopAndRelease()
+            released.signal()
+        }
+        // The engine gives a release 2 s.
+        _ = released.wait(timeout: .now() + 3)
+        overlay.stopAll()
+    }
 
     /// For the end of the app. The engine stops first, while the overlay still shows it; then every
     /// agent is told its receipts and its input is released; only then does the overlay go.

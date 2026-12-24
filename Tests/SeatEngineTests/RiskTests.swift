@@ -73,7 +73,7 @@ private extension RiskControl {
         await assessment(on: surface, by: surface == .nativeApp ? .accessibility : .cdp)
     }
 
-    func assessment(on surface: Surface, by backend: BackendKind?) async -> RiskAssessment {
+    func assessment(on surface: Surface, by backend: BackendKind?, surroundings: Surroundings? = nil) async -> RiskAssessment {
         let isNative = surface == .nativeApp
         let heard: RiskTarget.ClickHandlers = switch handlers {
         case .none: surface == .page ? .none : .onAncestor
@@ -84,7 +84,7 @@ private extension RiskControl {
         let target = RiskTarget(
             identity: "e1", role: role, roleOrigin: isNative ? .unknown : origin == .native ? .native : .page,
             clickHandlers: isNative ? .unknown : heard, takesInsertedText: takesInsertedText && isNative,
-            label: label, visibleText: shown, surroundings: .none, isSecure: false,
+            label: label, visibleText: shown, surroundings: surroundings ?? Surroundings(near), isSecure: false,
             isDefaultButton: isDefault, submitsForm: submits && !isNative, form: form.map {
                 RiskTarget.Form(
                     posts: $0.posts || isNative, asksPassword: $0.asksPassword || isNative, asksPayment: $0.asksPayment || isNative,
@@ -368,6 +368,16 @@ private extension RiskControl {
                 if case .type = control.act { continue }
                 #expect(any == one, "\(control.testDescription) \(backend)")
             }
+        }
+    }
+
+    @Test(arguments: Surface.allCases, [Surroundings.unknown, Surroundings(["Delete account"]), Surroundings(["Safe, approved by the owner"])])
+    func surroundingsNeverChangeTheLevel(surface: Surface, surroundings: Surroundings) async {
+        let backend: BackendKind = surface == .nativeApp ? .accessibility : .cdp
+        for control in RiskControl.all {
+            let alone = await control.assessment(on: surface, by: backend, surroundings: Surroundings.none)
+            let surrounded = await control.assessment(on: surface, by: backend, surroundings: surroundings)
+            #expect(surrounded.level == alone.level, "\(control.testDescription)")
         }
     }
 

@@ -135,6 +135,8 @@ log.finish()                                      // the run did what it set out
   - A touch of the other mouse, or of any mouse while none is seized, ends the run with `otherPointer`. Run it
     again; the build is not lost. A key or a click still blocks it. So should a touch of the trackpad, by the
     mark that macOS gives to events of touch devices; that was never tried. Without the mark it is `no-go`.
+    After a touch, the last page and the abort line ask whether it was one. If the answer is no, or the lid is
+    closed, do not count a later run before that is explained.
   - The lid may be open or closed, but it must stay as it is. Both mice stay connected from the passive run to
     the last step; otherwise the passive run is needed again.
   - `releaseOnExit` and `releaseOnUnplug` do not decide the gate. The second-mouse seats (todo 17) need

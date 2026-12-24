@@ -44,6 +44,7 @@ enum SeizeGate {
     private static let restLimit = 600.0
     /// Time to read a page that waits for nothing.
     private static let readingTime = 10.0
+    private static let introTime = 20.0
     /// The first seizure waits this long after the page has appeared.
     private static let noticeTime = 5.0
     @MainActor static let guide = SeizeGuide()
@@ -144,7 +145,7 @@ enum SeizeGate {
         unlink(proofPath)
         explainSounds(unplug: false)
         guide.show(.intro)
-        try? await Task.sleep(for: .seconds(readingTime))
+        try? await Task.sleep(for: .seconds(introTime))
         for (sound, page) in [(Sound.move, SeizePage.highSound), (.stop, .deepSound), (.done, .longSound)] {
             cue(sound, "sample: \(sound.rawValue)", page)
             try? await Task.sleep(for: .seconds(3))
@@ -375,9 +376,13 @@ enum SeizeGate {
         guard let log = GateLog(gate: "mouse-seize", settings: [:], planned: refused == nil && !unplug ? 2 : 1) else {
             return ExitCode.failure
         }
+        // Exit actions run in reverse order, so this one comes after every child was killed.
+        var watcher: HumanSentinel?
+        Run.atExit { watcher?.ask { guide.show(.touched) } }
         guard let sentinel = await HumanSentinel.guardRun(tag: UInt64.random(in: 1...UInt64.max)) else {
             return ExitCode.notRun
         }
+        watcher = sentinel
         sentinel.excusePointer { excuse.applies() }
         log.note("a touch of the trackpad is told from the held mouse only by the mark that macOS gives to events of touch "
             + "devices. That was never tried on this Mac. Without the mark a touch counts as a moved cursor: pointerMoved, no-go")

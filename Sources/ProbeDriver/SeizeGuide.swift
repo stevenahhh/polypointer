@@ -5,6 +5,7 @@ enum SeizePage: String, CaseIterable {
     case intro, highSound, deepSound, longSound, moveCable, pause, moveOther, listened, listenedWithReceiver, listenAgain
     case restBeforeSeize, handsOff, circle, letGo, seizeDone
     case receiverAttached, restBeforeUnplug, unplug, plugIn, allDone
+    case touched
 
     var title: String {
         switch self {
@@ -12,7 +13,7 @@ enum SeizePage: String, CaseIterable {
              .listenAgain:
             "마우스 측정 1단계: 마우스 확인"
         case .restBeforeSeize, .circle, .letGo, .seizeDone: "마우스 측정 2단계: 케이블 마우스"
-        case .handsOff: "마우스 측정"
+        case .handsOff, .touched: "마우스 측정"
         case .receiverAttached, .restBeforeUnplug, .unplug, .plugIn, .allDone: "마우스 측정 3단계: 케이블 분리"
         }
     }
@@ -69,12 +70,6 @@ enum SeizePage: String, CaseIterable {
             건드리시면 1분을 처음부터 다시 셉니다.
             1분이 지나면 이 창이 사라지고 새 창이 나타납니다.
             그동안에도 손을 떼고 계십시오.
-            트랙패드는 건드리지 마십시오.
-            커서가 움직이면 측정이 실패로 기록됩니다.
-
-            높은 소리가 나면 케이블 마우스만 움직입니다.
-            낮은 소리가 나면 모든 마우스에서 손을 떼십시오.
-            긴 소리가 나면 2단계가 끝납니다.
 
             """ + Self.wayOut(keyCost: "키를 누르거나 클릭하면 앱을 새로 빌드하고 이 단계를 반복합니다.")
         case .handsOff: """
@@ -117,11 +112,6 @@ enum SeizePage: String, CaseIterable {
             1분이 지나면 이 창이 사라지고 새 창이 나타납니다.
             그동안에도 손을 떼고 계십시오.
 
-            높은 소리가 나면 케이블 마우스를 뒤집어 놓으십시오.
-            그다음 컴퓨터에서 마우스 케이블을 뽑습니다.
-            낮은 소리가 나면 같은 포트에 케이블을 다시 연결합니다.
-            긴 소리가 나면 모든 측정이 끝납니다.
-
             """ + Self.wayOut(keyCost: "키를 누르거나 클릭하면 이 단계를 한 번 더 진행합니다.")
         case .unplug: """
             먼저 케이블 마우스를 뒤집어 놓으십시오.
@@ -136,6 +126,7 @@ enum SeizePage: String, CaseIterable {
             손을 떼고 긴 소리를 기다리십시오.
 
             """ + Self.cutOff
+        case .touched: HumanSentinel.touchQuestion
         case .allDone: """
             모든 측정이 끝났습니다. 고맙습니다.
             이 창이 사라지면 마우스를 쓰셔도 됩니다.

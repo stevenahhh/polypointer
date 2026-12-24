@@ -153,6 +153,7 @@ public actor SeatEngine: CursorStream {
         if let stuck = stuckInput[window] { hub.emit(.inputStuck(window, unreleased: stuck)) }
         if seats[id] != nil {
             seats[id]?.lease = nil
+            seats[id]?.approvalWithOldTexts = nil
             hub.emit(.leased(id, nil))
         }
     }
@@ -307,7 +308,7 @@ private struct Seat {
     var action: LiveAction?
     /// Set while the lease ends because its app is denied.
     var isLosingLease = false
-    /// Set until the next prompt for the same action.
+    /// Set until the next prompt for the same kind of action on the same name, or until the lease ends.
     var approvalWithOldTexts: UnusedApproval?
 }
 

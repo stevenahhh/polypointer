@@ -34,6 +34,7 @@ private actor FakeWriter: Transport {
 /// A transport over one end of a socket pair, and what it read and reported as written.
 private final class Line: Sendable {
     let transport: BoundedTransport
+    let messages: AsyncThrowingStream<Data, any Error>
     let read = Watched<[String]>([])
     let ended = Signal()
     let failed = Signal()
@@ -43,7 +44,7 @@ private final class Line: Sendable {
 
     init(
         limit: Int, writer: FakeWriter = FakeWriter(), messageBytes: Int = SeatServerLimits().messageBytes,
-        heldBytes: Int = SeatServerLimits().heldBytes
+        heldBytes: Int = SeatServerLimits().heldBytes, iterating: Bool = true
     ) async throws {
         var ends: [Int32] = [0, 0]
         try #require(socketpair(AF_UNIX, SOCK_STREAM, 0, &ends) == 0)
@@ -57,8 +58,9 @@ private final class Line: Sendable {
         transport = BoundedTransport(writer, reading: own, clock: ManualClock(), limits: limits, written: { [written] data in
             written.update { $0.append(data) }
         })
-        let messages = await transport.receive()
-        Task { [read, ended, failed] in
+        messages = await transport.receive()
+        guard iterating else { return }
+        Task { [messages, read, ended, failed] in
             defer { ended.fire() }
             do {
                 for try await message in messages { read.update { $0.append(String(decoding: message, as: UTF8.self)) } }
@@ -257,6 +259,30 @@ private final class Line: Sendable {
         try await within { await line.transport.disconnect() }
         try await line.ended.wait()
         try await line.finish()
+    }
+
+    /// The server was busy when the connection was cut, and asks for the next message afterwards.
+    @Test func nothingThatWaitedStartsAfterTheConnectionWasCut() async throws {
+        let line = try await Line(limit: 1, heldBytes: 1, iterating: false)
+        line.send(Line.request(1))
+        try await within { while await line.transport.isReading { await Task.yield() } }
+        try await within { await line.transport.disconnect() }
+        try await within { for try await message in line.messages { Issue.record("started \(message.count) bytes") } }
+        try await line.finish()
+    }
+
+    /// Cuts the connection at another point of the reading each time.
+    @Test func nothingReadWhileTheConnectionIsCutStarts() async throws {
+        for round in 0..<100 {
+            let line = try await Line(limit: 1, iterating: false)
+            for id in 1...150 { line.send(Line.request(id)) }
+            for _ in 0..<round { await Task.yield() }
+            try await within { await line.transport.disconnect() }
+            let started = Watched(0)
+            try await within { for try await _ in line.messages { started.update { $0 += 1 } } }
+            #expect(started.value == 0)
+            try await line.finish()
+        }
     }
 
     /// The whole line arrives in one read, so it is judged as a complete line.

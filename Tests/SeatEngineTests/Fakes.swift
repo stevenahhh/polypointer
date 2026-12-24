@@ -243,13 +243,17 @@ final class GestureBackend: InputBackend {
 }
 
 final class FakeFocus: HumanFocusSource {
-    private let window: Mutex<WindowRef?>
+    private let log: Mutex<HumanFocusLog>
 
-    init(_ window: WindowRef?) { self.window = Mutex(window) }
+    init(_ focus: HumanFocus) { log = Mutex(HumanFocusLog(focus)) }
 
-    var humanKeyWindow: WindowRef? { window.withLock { $0 } }
+    convenience init(_ window: WindowRef) { self.init(.window(window)) }
 
-    func set(_ window: WindowRef?) { self.window.withLock { $0 = window } }
+    func trail(since mark: HumanFocusMark?) -> HumanFocusTrail { log.withLock { $0.trail(since: mark) } }
+
+    func set(_ focus: HumanFocus) { log.withLock { $0.record(focus) } }
+
+    func set(_ window: WindowRef) { set(.window(window)) }
 }
 
 struct FixedRisk: RiskClassifier {

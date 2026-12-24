@@ -37,7 +37,8 @@ protocol AXObservation: AnyObject, Sendable {}
 /// Blocking calls into another process. Run them only on that process's lane.
 protocol AccessibilitySystem: Sendable {
     func windows(pid: Int32) throws -> [AXWindow]
-    func focusedWindow(pid: Int32) throws -> AXWindow
+    /// Nil when the app answers that it has none.
+    func focusedWindow(pid: Int32) throws -> AXWindow?
     func observeFocus(pid: Int32, _ onChange: @escaping @Sendable () -> Void) throws -> any AXObservation
     func observeClose(of window: AXWindow, pid: Int32, _ onClose: @escaping @Sendable () -> Void) throws -> any AXObservation
 }
@@ -55,8 +56,13 @@ final class LiveAccessibility: AccessibilitySystem {
         return try elements.map(describe)
     }
 
-    func focusedWindow(pid: Int32) throws -> AXWindow {
-        let value = try copy(kAXFocusedWindowAttribute, of: application(pid))
+    func focusedWindow(pid: Int32) throws -> AXWindow? {
+        let value: CFTypeRef
+        do {
+            value = try copy(kAXFocusedWindowAttribute, of: application(pid))
+        } catch let failure as AXFailure where failure.code == AXError.noValue.rawValue {
+            return nil
+        }
         guard CFGetTypeID(value) == AXUIElementGetTypeID() else {
             throw AXFailure(code: AXError.illegalArgument.rawValue)
         }

@@ -160,7 +160,8 @@ final class FakeObservation: AXObservation {}
 final class FakeAccessibility: AccessibilitySystem {
     private struct State {
         var windows: [Int32: [AXWindow]] = [:]
-        var focused: [Int32: AXWindow] = [:]
+        /// No entry: the app does not answer. A nil entry: it answers that it has no focused window.
+        var focused: [Int32: AXWindow?] = [:]
         var blockers: [Int32: Blocker] = [:]
         var focusHandlers: [Int32: @Sendable () -> Void] = [:]
         var closeHandlers: [AXWindow: @Sendable () -> Void] = [:]
@@ -178,7 +179,9 @@ final class FakeAccessibility: AccessibilitySystem {
     var liveCloseObservations: Int { state.withLock { $0.closeObservations.count { $0.observation != nil } } }
 
     func setWindows(_ windows: [AXWindow], pid: Int32) { state.withLock { $0.windows[pid] = windows } }
-    func setFocused(_ window: AXWindow?, pid: Int32) { state.withLock { $0.focused[pid] = window } }
+    func setFocused(_ window: AXWindow, pid: Int32) { state.withLock { $0.focused[pid] = window } }
+    func setNoFocusedWindow(pid: Int32) { state.withLock { $0.focused[pid] = .some(nil) } }
+    func stopAnsweringFocus(pid: Int32) { state.withLock { $0.focused[pid] = nil } }
 
     /// The next call into `pid` blocks.
     func hang(_ pid: Int32) -> Blocker {
@@ -204,7 +207,7 @@ final class FakeAccessibility: AccessibilitySystem {
         return windows
     }
 
-    func focusedWindow(pid: Int32) throws -> AXWindow {
+    func focusedWindow(pid: Int32) throws -> AXWindow? {
         enter(pid)
         let (window, hook) = state.withLock { state in
             state.reads += 1

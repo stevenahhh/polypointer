@@ -153,8 +153,9 @@ public actor SeatEngine: CursorStream {
         if Task.isCancelled { throw .cancelled }
         guard let seat = seats[id] else { throw .unknownSeat }
         guard seat.action == nil else { throw .seatBusy }
-        guard let bundleIdentifier = candidate.bundleIdentifier else { throw .unidentifiedApp }
-        guard !denyList.denies(bundleIdentifier) else { throw .denied }
+        guard !denyList.denies(candidate.bundleIdentifier) else {
+            throw candidate.bundleIdentifier == nil ? .unidentifiedApp : .denied
+        }
         let holder = leaseHolders[candidate.window]
         if let holder, holder != id { throw .heldByAnotherSeat }
         if holder == nil, stuckInput[candidate.window] != nil { throw .inputNotReleased }
@@ -247,9 +248,9 @@ public actor SeatEngine: CursorStream {
         var skipped: Set<BackendKind> = []
         var refusal: Refusal?
         while true {
-            let before = freshContext(seat: seat, window: window)
-            proximity = before.proximity
-            guard before.proximity != .sameWindow else { return finish(.refused(.wouldDivertHumanInput)) }
+            let before = freshContext(seat: seat, window: window)?.context
+            proximity = before?.proximity
+            guard let before, before.proximity != .sameWindow else { return finish(.refused(.wouldDivertHumanInput)) }
             let resolved: RiskAssessment
             switch await classify(intent, context: before, action: action) {
             case .value(let assessment): resolved = assessment
@@ -264,9 +265,11 @@ public actor SeatEngine: CursorStream {
             if let cause = action.interrupted { return stopped(cause) }
             guard !latched, stopEpoch.current == action.validity.epoch else { return stopped(.humanStop) }
             guard seats[seat]?.lease == window else { return finish(.refused(.leaseLost)) }
-            let context = freshContext(seat: seat, window: window)
-            proximity = context.proximity
-            guard context.proximity != .sameWindow else { return finish(.refused(.wouldDivertHumanInput)) }
+            let admitted = freshContext(seat: seat, window: window)
+            proximity = admitted?.context.proximity
+            guard let (context, mark) = admitted, context.proximity != .sameWindow else {
+                return finish(.refused(.wouldDivertHumanInput))
+            }
             if let basis = approvedRisk ?? approvedTakeover {
                 guard let identity = assessed.identity, identity == basis.identity else {
                     return finish(.refused(.staleElement))
@@ -305,7 +308,7 @@ public actor SeatEngine: CursorStream {
             let kind = choice.kind
             let backend = choice.backend
             action.backend = kind
-            action.validity.arm(fits: Self.guardFit(
+            action.validity.arm(since: mark, fits: Self.guardFit(
                 intent: intent, context: context, backend: backend, plan: choice.plan, policy: guardPolicy
             ))
             hub.emit(.acting(seat, window, intent.kind, intent.target, kind))
@@ -344,7 +347,7 @@ public actor SeatEngine: CursorStream {
                 let unreleased = await endAndRelease(kind, seat: seat, window: window, action: action)
                 return finish(.uncertain(Observation("permit deadline passed during dispatch")), kind, unreleased: unreleased)
             case .value(.failure(.stopped)):
-                let cause = action.interrupted ?? (validity.focusLost ? .humanTookFocus : .humanStop)
+                let cause = action.interrupted ?? validity.focusLoss ?? .humanStop
                 return stopped(cause, kind, unreleased: await endAndRelease(kind, seat: seat, window: window, action: action))
             case .deadline:
                 let unreleased = await endAndRelease(kind, seat: seat, window: window, action: action)
@@ -358,8 +361,13 @@ public actor SeatEngine: CursorStream {
         }
     }
 
-    private func freshContext(seat: SeatID, window: WindowRef) -> OfferContext {
-        OfferContext(seat: seat, window: window, proximity: Proximity(target: window, humanKeyWindow: humanFocus.humanKeyWindow))
+    /// Nil when the human may be in the window but that is not known. Backends and the guard policy
+    /// need a context, so neither is ever asked about such a window.
+    private func freshContext(seat: SeatID, window: WindowRef) -> (context: OfferContext, mark: HumanFocusMark)? {
+        let trail = humanFocus.trail(since: nil)
+        return Proximity(target: window, humanFocus: trail.current).map { proximity in
+            (OfferContext(seat: seat, window: window, proximity: proximity), trail.mark)
+        }
     }
 
     private struct Choice {
@@ -386,7 +394,7 @@ public actor SeatEngine: CursorStream {
         return nil
     }
 
-    /// Whether the chosen plan still fits when the human's focus moves during the gesture: the
+    /// Whether the chosen plan also fits a place the human's focus moved to during the gesture: the
     /// backend is asked again for the new proximity and the policy must pick the same plan.
     private static func guardFit(
         intent: Intent, context: OfferContext, backend: any InputBackend, plan: HumanGuard.Plan, policy: any GuardPolicy

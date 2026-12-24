@@ -55,13 +55,19 @@ final class StopEpoch: Sendable {
 }
 
 /// What one action's permit checks before each event: whether the action was sealed, the
-/// deadline and whether the chosen guard plan still fits the human's focus. It counts the events
-/// it authorized under the same lock as the seal, so a count read after `seal` is final.
+/// deadline and whether the chosen guard plan fitted the human's focus ever since the action was
+/// admitted. It counts the events it authorized under the same lock as the seal, so a count read
+/// after `seal` is final.
 final class ActionValidity: PermitValidity {
+    private struct Admission {
+        let mark: HumanFocusMark
+        let fits: @Sendable (Proximity) -> Bool
+    }
+
     private struct State {
         var sealed: ActionError?
-        var fits: (@Sendable (Proximity) -> Bool)?
-        var lostFocus = false
+        var admission: Admission?
+        var focusLoss: StopCause?
         var events = 0
     }
 
@@ -82,25 +88,31 @@ final class ActionValidity: PermitValidity {
 
     var currentEpoch: UInt64 { stop.current }
 
-    /// Sets the guard-fit test for the dispatch about to start.
-    func arm(fits: @escaping @Sendable (Proximity) -> Bool) {
-        state.withLock { $0.fits = fits }
+    /// Admits the dispatch about to start. `mark` is from the focus read that chose the guard plan,
+    /// so no change after that read goes unjudged.
+    func arm(since mark: HumanFocusMark, fits: @escaping @Sendable (Proximity) -> Bool) {
+        state.withLock { $0.admission = Admission(mark: mark, fits: fits) }
     }
 
     func authorizeEvent(deadline: Moment) throws(ActionError) {
         let expired = clock.now >= deadline
-        let proximity = Proximity(target: window, humanKeyWindow: focus.humanKeyWindow)
-        let fits = state.withLock { $0.fits }
-        let planStillFits = fits?(proximity) ?? (proximity != .sameWindow)
+        guard let admission = state.withLock({ $0.admission }) else { throw .stopped }
+        let loss = focusLoss(since: admission)
         try state.withLock { state throws(ActionError) in
             if let sealed = state.sealed { throw sealed }
             if expired { throw .deadline }
-            if !planStillFits {
-                state.lostFocus = true
+            if let loss {
+                state.focusLoss = loss
                 throw .stopped
             }
             state.events += 1
         }
+    }
+
+    private func focusLoss(since admission: Admission) -> StopCause? {
+        let seen = Set(focus.trail(since: admission.mark).focuses.map { Proximity(target: window, humanFocus: $0) })
+        guard seen.allSatisfy({ $0.map(admission.fits) ?? true }) else { return .humanTookFocus }
+        return seen.contains(nil) ? .humanFocusUnknown : nil
     }
 
     /// Refuses every later event with `error`; the first seal wins.
@@ -110,7 +122,7 @@ final class ActionValidity: PermitValidity {
         }
     }
 
-    var focusLost: Bool { state.withLock { $0.lostFocus } }
+    var focusLoss: StopCause? { state.withLock { $0.focusLoss } }
 
     var eventsPosted: Int { state.withLock { $0.events } }
 }

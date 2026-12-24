@@ -6,13 +6,12 @@ public enum BackendKind: String, Hashable, Sendable, CaseIterable {
 public enum Proximity: Hashable, Sendable {
     case otherApp, sameApp, sameWindow
 
-    public init(target: WindowRef, humanKeyWindow: WindowRef?) {
-        if target == humanKeyWindow {
-            self = .sameWindow
-        } else if target.pid == humanKeyWindow?.pid {
-            self = .sameApp
-        } else {
-            self = .otherApp
+    /// Nil when the target may be the human's key window but that is not known.
+    public init?(target: WindowRef, humanFocus: HumanFocus) {
+        switch humanFocus {
+        case .window(target): self = .sameWindow
+        case .unknown(frontApp: nil), .unknown(frontApp: target.pid): return nil
+        default: self = target.pid == humanFocus.frontApp ? .sameApp : .otherApp
         }
     }
 }
@@ -98,17 +97,4 @@ public protocol InputBackend: Sendable {
     /// gets no new action on this backend. Different backends and seats release independently.
     /// The engine bounds the wait and quarantines the window when a release does not return.
     func releaseAll(seat: SeatID) async
-}
-
-/// The window the human is using. The engine reads it before every permit and every posted
-/// event, so an implementation must guarantee:
-/// - Freshness: a key-window or activation change is visible here no later than the system's
-///   notification of it is delivered, and before the human's next key or click can reach the new
-///   window. Todo 8 measures and tests this latency; todo 12 depends on it.
-/// - During a guard's focus borrow it reports the human's window (the one the guard restores),
-///   never the borrowed one.
-/// - Reads are synchronous, non-blocking and safe from any thread; it is kept current by
-///   observers, never by polling.
-public protocol HumanFocusSource: Sendable {
-    var humanKeyWindow: WindowRef? { get }
 }

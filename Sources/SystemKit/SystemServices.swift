@@ -19,7 +19,7 @@ public final class SystemServices: Sendable {
     }
 
     /// Starts following the frontmost app. Call it once, before the engine accepts a seat; until
-    /// then the focus is unknown and `UnknownFocusPolicy` refuses every action. The
+    /// then the focus is unknown and the engine refuses every action. The
     /// notifications arrive on the main run loop, for the life of the app.
     @MainActor public func start() {
         let workspace = NSWorkspace.shared

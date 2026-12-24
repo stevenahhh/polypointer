@@ -6,8 +6,11 @@ public enum Refusal: Hashable, Sendable {
 public enum StopCause: Hashable, Sendable {
     /// The human pressed "stop all", or the engine is stopped until the human resumes it.
     case humanStop
-    /// The target became the human's key window while the action ran.
+    /// While the action ran, the human was in the target window or in another place where the
+    /// guard plan did not fit, even if only between two events.
     case humanTookFocus
+    /// While the action ran, the human may have been in the target window; it is not known.
+    case humanFocusUnknown
     /// The seat closed or its client disconnected.
     case seatClosed
     /// The leased window closed.
@@ -35,6 +38,8 @@ public struct ActionReceipt: Hashable, Sendable {
     public let intent: IntentKind
     public let outcome: Outcome
     public let backend: BackendKind?
+    /// Nil when the action ended before it was judged, or when it was refused because the human's
+    /// focus was not known.
     public let proximity: Proximity?
     public let guardReport: HumanGuard.Report?
     /// Backends whose `releaseAll` did not return in time after this action; their buttons

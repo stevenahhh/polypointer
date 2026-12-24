@@ -13,3 +13,10 @@ import Testing
     #expect(required.isSubset(of: Set(list.bundleIdentifiers)))
     #expect(Set(list.bundleIdentifiers).count == list.bundleIdentifiers.count)
 }
+
+@Test func denyListAnswersForListedOtherAndUnidentifiedApps() throws {
+    let list = try LeaseDenyList.bundled()
+    #expect(list.denies("com.apple.keychainaccess"))
+    #expect(!list.denies("com.example.editor"))
+    #expect(list.denies(nil))
+}

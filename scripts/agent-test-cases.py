@@ -980,12 +980,14 @@ def the_places():
     with tempfile.TemporaryDirectory(dir=t.SCRATCH) as directory:
         home = a_home(f"{directory}/home")
 
-        def why_refused(change):
+        tried = ("5.1.187", "2.1.357")
+
+        def why_refused(change, versions=tried):
             shutil.rmtree(home)
             a_home(home)
             change()
             try:
-                t.require_plain_home(home)
+                t.require_plain_home(home, versions)
                 return ""
             except t.Stop as stop:
                 return str(stop) if stop.code == t.EX_NOT_RUN else "another end"
@@ -1001,7 +1003,14 @@ def the_places():
         for path in [place for place, how, _ in t.PLACES if how in ("closed", "refused") and not place.startswith("/")]:
             told = why_refused(with_file(path, "a secret"))
             yield f"a run is refused while there is ~/{path}, and only its name is told", (path in told and "a secret" not in told) != (
-                path in t.COPES)
+                path in (".omo/omo.jsonc", ".claude/CLAUDE.md"))
+        yield "exactly two files are proven", set(t.PROVEN) == {".omo/omo.jsonc", ".claude/CLAUDE.md"}
+        for path in t.PROVEN:
+            yield f"~/{path} is proven for the tried versions", why_refused(with_file(path)) == ""
+            for name, versions in {"omo": ("99.0.0", tried[1]), "Claude Code": (tried[0], "99.0.0")}.items():
+                yield f"another version of {name} makes ~/{path} unproven again", path in why_refused(with_file(path), versions)
+        for path in [".omo/omo.json", ".omo/agent/omo.jsonc", ".claude/rules", ".omo/agent/mcp.json"]:
+            yield f"~/{path} stays refused", path in why_refused(with_file(path))
         settings, models = ".omo/agent/settings.json", ".omo/agent/models.json"
         for name in t.STARTING:
             told = why_refused(with_file(settings, json.dumps({name: ["a secret"]})))

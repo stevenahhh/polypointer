@@ -188,7 +188,7 @@ RUNTIME = ".omo/binary-runtime"
 POOL = ".omo/agent/credential-pool-state.json"
 # Every place from which omo 5.1.187 or Claude Code 2.1.357 takes something that can start a program or tell the model what to
 # do, read in their packages; look again for another version. Below the home, or absolute. What keeps it out:
-#   closed   both sandboxes refuse to read it, and a run in the real home is refused while it exists, unless it is in COPES
+#   closed   both sandboxes refuse to read it, and a run in the real home is refused while it exists, unless it is in PROVEN
 #   refused  a run in the real home is refused while it exists
 #   checked  `require_plain_home` reads it and refuses what could start a program
 #   switch   an argument, a variable or a setting of this script
@@ -246,8 +246,12 @@ PLACES = [
     ("the address of the account", "open", "with a real login Claude Code can tell the model the email address of the user"),
     ("settings that the service sends for an organization", "open", "come with a real login; noticed at the next run by remote-settings.json"),
 ]
-# The closed files with which a trial has passed.
-COPES = set()
+# The closed files with which a trial has passed: the commit of that trial and the versions of omo and Claude Code in it. With any other
+# version a file is unproven again. omo's mcp.json can never stand here, because omo loads no server at all when it cannot read it.
+PROVEN = {
+    ".omo/omo.jsonc": ("3fab9fd", ("5.1.187", "2.1.357")),
+    ".claude/CLAUDE.md": ("3fab9fd", ("5.1.187", "2.1.357")),
+}
 CLOSED_FILES = [place for place, how, _ in PLACES if how == "closed"]
 STARTING = ["packages", "hooks", "npmCommand", "shellPath", "shellCommandPrefix"]
 ABOVE = [".omo", ".pi", ".senpi", ".agents", ".claude", ".mcp.json", "CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", ".env", "bunfig.toml"]
@@ -356,10 +360,14 @@ def commands_in(value):
     return isinstance(value, str) and value.startswith("!")
 
 
-def require_plain_home(home):
+def is_proven(place, versions):
+    return place in PROVEN and PROVEN[place][1] == versions
+
+
+def require_plain_home(home, versions):
     """Before a run in the real home. It tells only names of files and settings, never what is in them."""
     found = [place for place, how, _ in PLACES
-             if how in ("closed", "refused") and place not in COPES and os.path.lexists(os.path.join(home, place))]
+             if how in ("closed", "refused") and not is_proven(place, versions) and os.path.lexists(os.path.join(home, place))]
     for place, tell in {
         ".omo/agent/settings.json": lambda content: [name for name in STARTING if content.get(name)],
         ".omo/agent/models.json": lambda content: ["a command"] if commands_in(content) else [],
@@ -452,10 +460,10 @@ class Installed:
 
 def isolated_omo(home=pwd.getpwuid(os.getuid()).pw_dir, find=programs):
     """The installed omo as every agent that asks the model gets it."""
-    require_plain_home(home)
     omo, claude = find()
     found = Installed(omo_command(omo, home), environment(claude, home), find)
     require_tried(found.versions)
+    require_plain_home(home, found.versions)
     require_runtime(home, omo, found.versions[0])
     return found
 

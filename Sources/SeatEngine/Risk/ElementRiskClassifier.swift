@@ -63,10 +63,10 @@ private extension RiskTarget {
     /// The only role that makes anything harmless, so it counts only when the driver vouches for it.
     var isText: Bool { roleOrigin == .native && Self.textRoles.contains(role) }
 
-    /// An approval counts for the element in this role and this form only.
+    /// An approval counts for the element in this role and this form, with these scripts, only.
     var approvedIdentity: String {
         let asks = form.map { "\($0.posts) \($0.asksPassword) \($0.asksPayment)" } ?? "no form"
-        return "\(role.utf8.count):\(role) \(roleOrigin) \(submitsForm) \(isDefaultButton) \(asks) \(identity)"
+        return "\(role.utf8.count):\(role) \(roleOrigin) \(clickHandlers) \(submitsForm) \(isDefaultButton) \(asks) \(identity)"
     }
 
     var texts: [String] {

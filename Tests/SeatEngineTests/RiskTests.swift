@@ -216,8 +216,12 @@ private extension RiskControl {
             isSecure: false, isDefaultButton: false, submitsForm: false,
             form: .init(posts: true, asksPassword: false, asksPayment: true, defaultButtonLabel: nil)
         ),
+        RiskTarget(
+            identity: "e1", role: "button", roleOrigin: .native, clickHandlers: .onElement, takesInsertedText: false, label: "저장",
+            visibleText: nil, isSecure: false, isDefaultButton: false, submitsForm: false, form: nil
+        ),
     ])
-    func sameElementInAnotherRoleOrFormNeedsANewPrompt(changed: RiskTarget) async throws {
+    func sameElementInAnotherRoleFormOrScriptNeedsANewPrompt(changed: RiskTarget) async throws {
         let backend = FakeBackend(.accessibility)
         let elements = FakeElements([place: element("저장")])
         let gate = HumanGate(approvals: 1) { _ in elements.set(place, to: changed) }

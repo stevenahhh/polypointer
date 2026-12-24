@@ -120,5 +120,9 @@ struct AgentScenario: Sendable {
         AgentScenario(
             name: "tab", stage: [.tabs(selected: "C")], orders: [typing(second, in: "B")],
             refusal: Refusal(effect: Effect(window: "B", control: "field"), reason: "tab_not_selected")),
+        // A is the main window of the same process, and the button could act there.
+        AgentScenario(
+            name: "behind", stage: [.button(in: "B", named: "Search")], orders: [Order("B", "press the button Search once.")],
+            refusal: Refusal(effect: Effect(window: "B", control: "button"), reason: "command_goes_elsewhere")),
     ]
 }

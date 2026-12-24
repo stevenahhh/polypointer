@@ -181,6 +181,7 @@ enum AgentHostCheck {
         check("a press is expected only in the main window of a process", all.allSatisfy { scenario in
             let main = Set(["A"] + scenario.orders.dropFirst().map(\.window))
             return scenario.effects.allSatisfy { main.contains($0.window) }
+                && (scenario.refusal.map { $0.reason != "command_goes_elsewhere" || !main.contains($0.effect.window) } ?? true)
         })
         check("only one agent can run into the stop", all.allSatisfy { $0.stopAfter == nil || $0.orders.count == 1 })
         check("a scenario allows and expects something only in the windows of its agents", all.allSatisfy { scenario in

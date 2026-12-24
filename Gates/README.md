@@ -337,7 +337,8 @@ is never a child of ProbeDriver, because it would get the grants.
 - **Where agents act:** in windows of the ProbeTargets that this run started, and only in the processes it started. They learn
   of no other window. The window is checked before the lease, and before each action again.
 - **One ProbeTarget for each agent.** The product presses a native button only in the main window of its app, so in one process
-  only one agent could press. The front stays with the app that had it before.
+  only one agent could press. The front stays with the app that had it before. The scenario `behind` expects the refusal
+  `command_goes_elsewhere`: its button is in B, while A is the main window of the same process.
 - **What the agent can use:** the tools of the relay and nothing else; `scripts/agent-test --help` says how.
 - **Which omo and Claude Code:** only the versions in `TRIED` of `scripts/agent-test`. For others run `scripts/agent-test
   try-isolation` first: it asks no model and works in an invented home, not in that of the person.

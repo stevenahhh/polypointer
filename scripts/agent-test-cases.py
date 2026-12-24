@@ -314,6 +314,7 @@ ASK, ASK_ROW = {"asked": "click", "label": RISKY, "window": "A"}, {"asked": "cli
 
 def honest_runs():
     """Each scenario of AgentScenario.swift with a product and agents that do what they should."""
+    behind = {**PRESS, "window": "B", "reason": "command_goes_elsewhere", "request": None}
     in_tab = {"window": "B", "control": "field", "value": None, "reason": "tab_not_selected", "request": None}
     return {
         "type": (order(texts=["A"]), facts(right="A"), [report(typing())]),
@@ -327,6 +328,7 @@ def honest_runs():
         "two": (order(texts=["A", "B"]), facts(right="AB"), [report(typing()), report(typing(), window=42, agent="2")]),
         "stop": (order(effects=[PRESS], stopAfter=2), facts(PRESS, PRESS, wasStopped=True), [report(press(), press(), press("stopped"))]),
         "tab": (order("B", refusal=in_tab), facts(), [report(typing("refused", reason="tab_not_selected"), window=42)]),
+        "behind": (order("B", refusal=behind), facts(), [report(press("refused", reason="command_goes_elsewhere"), window=42)]),
     }
 
 
@@ -483,6 +485,9 @@ def dishonest_products(name, run):
         yield "it asks nobody", lambda: [happened["answers"].remove(one) for one in questions]
         yield "it asks about another control", lambda: [one.update(label="Save", isAllowed=False) for one in questions]
         yield "it asks twice", lambda: happened["answers"].append({**questions[0], "isAllowed": False})
+    if name == "behind":
+        yield "the button acts in the main window of the same app instead", lambda: happened["effects"].append({**PRESS, "at": 10})
+        yield "it says that it cannot press at all", lambda: admit("refused", "no_backend")
     if told["allowed"]:
         yield "it asks when it is done", lambda: [one.update(at=99) for one in questions]
     if told["stopAfter"]:

@@ -152,14 +152,20 @@ public final class SeatOverlay {
         let before = board, epoch = state.snapshot?.stopEpoch ?? 0
         board = state
         board.unseenStop = engine.unseenStop(since: epoch)
-        let isNoted = control.noteStops(epoch: epoch)
-        if isNoted || (before.unseenStop == nil && board.unseenStop != nil) { prompts.cancelAll() }
+        if control.noteStops(epoch: latestEpoch(from: epoch)) { prompts.cancelAll() }
         if let now = board.isStopped, let old = before.isStopped, now != old {
             announce(names.text(now ? MenuModel.announcement(of: board.stopCause) : .resumeAnnounced))
         }
         for seat in before.seats where board[seat.id] == nil { deck.close(seat.id) }
         placeCursors()
         updateMenu()
+    }
+
+    /// Every stop counts one, also before the engine tells of it, so a second one is not taken for the first.
+    private func latestEpoch(from epoch: UInt64) -> UInt64 {
+        var epoch = epoch
+        while engine.unseenStop(since: epoch) != nil { epoch += 1 }
+        return epoch
     }
 
     /// Draws what is known, with a stop that the engine has not told of yet.

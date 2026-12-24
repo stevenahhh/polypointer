@@ -59,12 +59,15 @@ struct StopTests {
         try await within { await resume.value }
         #expect(harness.control.calls == ["stop"])
 
+        // The person decides again and knows of that stop, so the late news of it ends nothing.
         try await harness.prompt.pause()
         let later = try #require(overlay.askToResume())
         try await harness.prompt.surface.shown.wait(for: 2)
         harness.showEngine()
-        #expect(!harness.prompt.surface.isVisible)
+        harness.prompt.settle()
+        harness.prompt.click(.approve)
         try await within { await later.value }
+        #expect(harness.control.calls == ["stop", "resume"])
     }
 
     /// The engine can be stuck, so none of this waits for its news.
@@ -102,6 +105,20 @@ struct StopTests {
         harness.prompt.click(.approve)
         #expect(try await within { await question.value } == .unanswered)
         #expect(harness.titles.first?.hasPrefix("Stopped.") == true)
+    }
+
+    /// The overlay knows the first stop, and the engine has told of neither.
+    @Test(arguments: [true, false])
+    func aSecondStopFromElsewhereEndsAPromptFromAfterTheFirst(isFirstFromHere: Bool) async throws {
+        if isFirstFromHere { overlay.stopAll() } else {
+            _ = harness.control.change(.stopped(epoch: 1))
+            overlay.show(SeatBoard())
+        }
+        let question = try await harness.prompt.ask(.newApp(Fixture.app(.unproven)))
+        harness.prompt.settle()
+        _ = harness.control.change(.stopped(epoch: 2))
+        harness.prompt.click(.approve)
+        #expect(try await within { await question.value } == .unanswered)
     }
 
     @Test func aPromptFromAfterTheStopTakesAnApproval() async throws {

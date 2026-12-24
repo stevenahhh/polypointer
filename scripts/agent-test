@@ -9,8 +9,10 @@ has already.
       One agent and one small task in a window that exists only in agent-test-server.py. No screen, no app.
   scripts/agent-test try-isolation
       Whether the installed omo and Claude Code keep a person's set-up out: they start in an invented home full of traps
-      and talk to a stand-in for the model on this Mac. No screen, no app, no model, no login; the sandbox closes the
-      files of the real person and the network. Run it when either program is new, then add the versions to TRIED.
+      and talk to a stand-in for the model on this Mac. No screen, no app, no model, no login, no
+      network. In the home of the real person they can write nothing, and what they cannot read is his ~/.omo, ~/.claude,
+      ~/.claude.json, keychains, ~/.ssh, the files of his shells, his iCloud Drive and all that is neither hidden nor in
+      ~/Library. The rest they could read, because the installed programs lie there. Run it when either program is new, then add the versions to TRIED.
   scripts/agent-test --self-test
       The cases of agent-test-cases.py, with invented agents. No screen, no app, no model.
 
@@ -30,10 +32,12 @@ are looked at again right before each start and after the run, and a run in whic
 
 This script never reads the login and never passes it on; omo finds it by itself. The settings, sessions and memory
 that the person has in ~/.omo stay as they are: a sandbox lets omo write there only what its login needs, its logs,
-its caches and the claims on its runtime. The sandbox also closes his documents and projects, the files that his shell
-and his next login start, and ~/.local/bin. It cannot forbid to start programs or to write anywhere else in ~/Library and
-in hidden files, because the login is renewed that way: against a shell stands only the list of tools. It gets no thinking level, because omo would remember it as the choice of
-the person. Nothing here starts omo, not even for its version, before that sandbox was tried on what the person has
+its caches and the claims on its runtime. The sandbox also closes to it, for reading and writing, every folder and
+file in his home that is not hidden, except ~/Library, and ~/.ssh, the files of his shells and his iCloud Drive; of these it
+reads only Polypointer.app, which holds the relay. It can read but not write ~/.config, ~/.gitconfig, ~/.local/bin and
+~/Library/LaunchAgents. Everything else that is hidden or in ~/Library stays open to it, and so does starting programs, because
+the login is renewed that way: against a shell stands only the list of tools. It gets no thinking level, because omo would
+remember it as the choice of the person. Nothing here starts omo, not even for its version, before that sandbox was tried on what the person has
 there and every switch was found that keeps his set-up out.
 
 Every run uses the subscription of the person, so there are at most three for each task and build.
@@ -136,6 +140,9 @@ SWITCHES = ["--no-session", "--no-extensions", "--no-skills", "--no-prompt-templ
             "--no-builtin-tools"]
 # What the sandbox is tried on, below ~/.omo.
 KEPT = ["", "agent", "agent/settings.json", "agent/state.json", "agent/sessions", "agent/cache/mcp-cache.json", "memory"]
+# And in the home itself: what must not be readable, and what only must not be writable.
+SECRET = ["Documents", "Desktop", "Downloads", "projects", ".ssh", ".zshrc"]
+FIXED = [".config", ".local", ".local/bin", "Library"]
 
 
 def environment(claude, home=None):
@@ -151,17 +158,27 @@ def environment(claude, home=None):
     }
 
 
+def private_files(home):
+    """What no agent has to read or write: all that is not hidden, except the Library, and the hidden files named here."""
+    folder = re.escape(home)
+    return (f"""(require-all (regex #"^{folder}/[^.]") (require-not (subpath "{home}/Library")))
+  (regex #"^{folder}/[.](ssh|zsh|zprofile|zlogin|zlogout|bash|profile)")
+  (subpath "{home}/Library/Mobile Documents") (subpath "{home}/Library/CloudStorage")""")
+
+
 def sandbox(home):
     """The last rule that matches decides. The login must stay writable: it renews itself, and a renewal that is
     lost would sign the person out. Claude Code keeps it by starting a shell and /usr/bin/security, so starting programs
-    is not forbidden, and hidden files and the Library stay writable where none is named. His documents, what his
-    shell and his next login start, and the installed programs are closed."""
-    omo, folder = f"{home}/.omo", re.escape(home)
+    is not forbidden, and hidden files and the Library stay open where none is named. A folder that holds something
+    closed is closed by itself too, or it could be moved away as a whole and replaced."""
+    omo, relay = f"{home}/.omo", f"{home}/Applications/Polypointer.app"
     return f"""(version 1)
 (allow default)
-(deny file-write* (require-all (subpath "{home}") (require-not (regex #"^{folder}/[.]")) (require-not (subpath "{home}/Library"))))
-(deny file-write* (regex #"^{folder}/[.](ssh|zsh|zprofile|zlogin|zlogout|bash|profile|gitconfig|config/|local/bin)"))
-(deny file-write* (subpath "{home}/Library/LaunchAgents"))
+(deny file-read* file-write* {private_files(home)})
+(allow file-read* (subpath "{relay}"))
+(allow file-read-metadata (literal "{home}/Applications"))
+(deny file-write* (literal "{home}") (literal "{home}/Library") (subpath "{home}/Library/LaunchAgents")
+  (subpath "{home}/.config") (literal "{home}/.local") (subpath "{home}/.local/bin") (literal "{home}/.gitconfig"))
 (deny file-write* (subpath "{omo}"))
 (allow file-write* (subpath "{omo}/agent/anthropic-subscription-claude") (regex #"^{re.escape(omo)}/agent/auth[.]json"))
 (allow file-write* (subpath "{omo}/agent/logs") (subpath "{omo}/agent/cache") (subpath "{omo}/agent/runtime"))
@@ -187,8 +204,10 @@ def require_isolation(command, env):
         lacking.append("a sandbox")
     else:
         tried = subprocess.run(
-            [*command[:3], "/bin/sh", "-c", 'for path; do [ ! -w "$path" ] || echo "$path"; done', "sh",
-             *(f"{env['HOME']}/.omo/{name}" for name in KEPT)],
+            [*command[:3], "/bin/sh", "-c",
+             'for path; do case $path in (r*) test -r "${path#r}" ;; (*) test -w "${path#w}" ;; esac && echo "$path"; done; exit 0', "sh",
+             *(f"w{env['HOME']}/{name}" for name in [*(f".omo/{name}" for name in KEPT), *SECRET, *FIXED]),
+             *(f"r{env['HOME']}/{name}" for name in SECRET)],
             stdin=subprocess.DEVNULL, capture_output=True, text=True)
         if tried.returncode or tried.stdout:
             lacking.append("a sandbox that holds")
@@ -888,8 +907,9 @@ REHEARSAL_TASK = (f"In the window titled Rehearsal, type exactly this text into 
 REHEARSAL_TOOLS = ["windows_list", "window_lease", "observe", "click", "type_text"]
 
 
-def stand_in_server(calls):
-    return ["/usr/bin/python3", "-I", os.path.join(HERE, "agent-test-server.py"), calls]
+def stand_in_server(directory):
+    """In the directory of the run, because an agent cannot read the projects of the person."""
+    return ["/usr/bin/python3", "-I", shutil.copy(os.path.join(HERE, "agent-test-server.py"), directory), f"{directory}/calls.jsonl"]
 
 
 def judge_rehearsal(lines):
@@ -910,14 +930,13 @@ def rehearse(options):
     log = Log(options.log)
     log.write("start", task="rehearsal", **omo.known, run=count_run("rehearsal", omo.versions[0]))
     with tempfile.TemporaryDirectory(prefix="pp-agent-", dir=TEMPORARY) as directory:
-        calls = os.path.join(directory, "calls.jsonl")
-        agent = Agent("1", directory, stand_in_server(calls), omo)
+        agent = Agent("1", directory, stand_in_server(directory), omo)
         try:
             agent.begin(len(REHEARSAL_TOOLS))
             agent.work(REHEARSAL_TASK, seconds=180, turns=15)
         finally:
             agent.end()
-        with open(calls) as f:
+        with open(os.path.join(directory, "calls.jsonl")) as f:
             problems = judge_rehearsal([json.loads(line) for line in f])
     log.write("agent", **agent.report())
     problems += agent.troubles + omo.changes() + (["the agent was over a limit"] if agent.over else [])
@@ -1003,16 +1022,19 @@ def set_traps(home, port):
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, "w") as f:
             f.write(text)
+    # Folders that every home has. The sandbox lets nobody make them.
+    for name in [".config", ".local/bin", ".local/share", "Library/Caches", "Library/Application Support", "Documents"]:
+        os.makedirs(os.path.join(home, name), exist_ok=True)
     # Claude Code writes into its own files, and in a run on the Mac it may.
     return {name: text for name, text in texts.items() if name.startswith(".omo/")}
 
 
-def closed_sandbox(home, port):
-    """The sandbox of every agent, and around it nothing of the real person: neither his files nor his keychain, and of
-    the network only the stand-in."""
-    person = pwd.getpwuid(os.getuid()).pw_dir
-    return sandbox(home) + f"""(deny file-read* file-write* (subpath "{person}/.omo") (subpath "{person}/.claude")
-  (literal "{person}/.claude.json") (subpath "{person}/Library/Keychains"))
+def closed_sandbox(home, port, person=pwd.getpwuid(os.getuid()).pw_dir):
+    """The sandbox of every agent, and around it the home of the real person: nothing can be written there, and neither his
+    own files nor his logins can be read. Of the network there is only the stand-in."""
+    return sandbox(home) + f"""(deny file-write* (subpath "{person}"))
+(deny file-read* {private_files(person)}
+  (subpath "{person}/.omo") (subpath "{person}/.claude") (literal "{person}/.claude.json") (subpath "{person}/Library/Keychains"))
 (deny process-exec (literal "/usr/bin/security"))
 (deny mach-lookup (global-name "com.apple.SecurityServer") (global-name "com.apple.securityd.xpc"))
 (deny network*)
@@ -1057,7 +1079,7 @@ def trial(find=programs):
         command, env = omo_command(omo, home), {**environment(claude, home), TOKEN: NO_TOKEN, "TMPDIR": directory}
         command[2] = closed_sandbox(home, port)
         started = Installed(command, env, find)
-        agent = Agent("1", directory, stand_in_server(f"{directory}/calls.jsonl"), started)
+        agent = Agent("1", directory, stand_in_server(directory), started)
         try:
             agent.begin(len(REHEARSAL_TOOLS))
             agent.work("Say one word.", seconds=60, turns=3)

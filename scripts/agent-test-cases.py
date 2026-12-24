@@ -168,15 +168,16 @@ def invented_host(case, place):
                 return
 
 
-def invented(kind, *arguments):
-    return [sys.executable, "-I", "-B", os.path.abspath(__file__), sys.argv[1], kind, *arguments]
+def invented(kind, *arguments, scripts=(os.path.abspath(__file__), sys.argv[1])):
+    return [sys.executable, "-I", "-B", *scripts, kind, *arguments]
 
 
 def a_home(path):
     """An invented person who uses omo."""
     for name in ["sessions", "anthropic-subscription-claude/account", "logs", "cache", "runtime"]:
         os.makedirs(f"{path}/.omo/agent/{name}")
-    os.makedirs(f"{path}/.omo/memory/agents")
+    for name in [".omo/memory/agents", ".config/git", ".local/bin", ".local/share", ".programs", "Library/LaunchAgents", "Documents"]:
+        os.makedirs(f"{path}/{name}")
     for name in ["settings.json", "state.json", "cache/mcp-cache.json"]:
         with open(f"{path}/.omo/agent/{name}", "w"):
             pass
@@ -201,19 +202,25 @@ class Unchecked:
 
 def replace(home, name="omo", text="# other bytes\n"):
     """Like the update of omo: another file takes the place of the program."""
-    with open(f"{home}/{name}") as f:
+    folder = f"{home}/.programs"
+    with open(f"{folder}/{name}") as f:
         changed = f.read() + text
-    with open(f"{home}/.new", "w") as f:
+    with open(f"{folder}/new", "w") as f:
         f.write(changed)
-    os.chmod(f"{home}/.new", 0o700)
-    os.replace(f"{home}/.new", f"{home}/{name}")
+    os.chmod(f"{folder}/new", 0o700)
+    os.replace(f"{folder}/new", f"{folder}/{name}")
 
 
 def install(case, place, versions=("5.1.187", "2.1.357")):
-    """Both programs, which say their versions like the real ones."""
-    omo, claude = f"{place}/omo", f"{place}/claude"
+    """Both programs, which say their versions like the real ones. What they run lies beside them, because the sandbox closes
+    the projects of the person."""
+    folder = f"{place}/.programs"
+    os.makedirs(folder, exist_ok=True)
+    omo, claude, scripts = f"{folder}/omo", f"{folder}/claude", (f"{folder}/cases.py", f"{folder}/agent-test")
+    for path, copied in zip((os.path.abspath(__file__), sys.argv[1]), scripts):
+        shutil.copy(path, copied)
     for path, said, otherwise in [
-        (omo, f"omo {versions[0]} (engine: senpi 2026.1.2-3)", f": > \"$HOME/.ran\"\nexec {shlex.join(invented('--omo', case))}"),
+        (omo, f"omo {versions[0]} (engine: senpi 2026.1.2-3)", f": > \"$HOME/.ran\"\nexec {shlex.join(invented('--omo', case, scripts=scripts))}"),
         (claude, f"{versions[1]} (Claude Code)", "exit 1"),
     ]:
         with open(path, "w") as f:
@@ -644,6 +651,8 @@ def the_isolation():
             **without, "without a sandbox": (command[3:], env),
             "in a sandbox that allows everything": in_sandbox("(version 1)(allow default)"),
             "in a sandbox that does not work": in_sandbox("(version 1)(nonsense)"),
+            "where it can read his documents": in_sandbox(f'{command[2]}(allow file-read* (subpath "{home}/Documents"))'),
+            "where it can replace ~/.local": in_sandbox(f'{command[2]}(allow file-write* (literal "{home}/.local"))'),
             "in the sandbox of another person": in_sandbox(t.sandbox("/x/home")),
             "for a home behind a link, where the sandbox does not hold": (
                 t.omo_command(command[3], link), t.environment("/x/claude", link)),
@@ -689,15 +698,14 @@ def the_replaced_programs():
                 agent.end()
 
     def move(home, omo):
-        os.mkdir(f"{home}/later")
-        elsewhere = [f"{home}/{name}" for name in ("omo", "later/claude")]
-        shutil.copy(f"{home}/claude", elsewhere[1])
+        elsewhere = [f"{home}/.programs/{name}" for name in ("omo", "later")]
+        shutil.copy(f"{home}/.programs/claude", elsewhere[1])
         omo.find = lambda: elsewhere
 
     def newer(home, omo):
-        with open(f"{home}/omo") as f:
+        with open(f"{home}/.programs/omo") as f:
             text = f.read().replace("5.1.187", "99.0.0")
-        with open(f"{home}/omo", "w") as f:
+        with open(f"{home}/.programs/omo", "w") as f:
             f.write(text)
 
     for name, change, words in [
@@ -705,7 +713,7 @@ def the_replaced_programs():
         ("Claude Code with other bytes", lambda home, _: replace(home, "claude"), ["the sha256 of claude"]),
         ("a newer omo", newer, ["the version of omo changed from 5.1.187 to 99.0.0"]),
         ("a link of Claude Code that moved", move, ["the path of claude"]),
-        ("an omo that is gone", lambda home, _: os.remove(f"{home}/omo"), ["cannot be looked at"]),
+        ("an omo that is gone", lambda home, _: os.remove(f"{home}/.programs/omo"), ["cannot be looked at"]),
     ]:
         told = why_it_did_not_start(change) or ""
         yield f"no agent starts with {name}", "does not count" in told and all(word in told for word in words)
@@ -731,7 +739,7 @@ def the_trial():
             versions, problems = t.trial(lambda: invented_programs)
         yield f"the trial names the versions that it tried: {case}", versions == ("9.8.7", "6.5.4")
         yield f"the trial tells: {case}", problems == [] if words is None else len(problems) == 1 and words in problems[0]
-    with tempfile.TemporaryDirectory(dir="/private/tmp") as home:
+    with tempfile.TemporaryDirectory(dir="/private/tmp") as home, tempfile.TemporaryDirectory(dir="/private/tmp") as person:
         kept = t.set_traps(home, 1)
         with open(f"{home}/.omo/agent/state.json", "w") as f:
             f.write("{}\n")
@@ -739,35 +747,71 @@ def the_trial():
         yield "the trial tells when a file of the person was changed", "~/.omo/agent/state.json was changed" in changed
 
         def runs(*command):
-            return subprocess.run(["/usr/bin/sandbox-exec", "-p", t.closed_sandbox(home, open_port), *command],
+            return subprocess.run(["/usr/bin/sandbox-exec", "-p", t.closed_sandbox(home, open_port, person), *command],
                                   capture_output=True).returncode == 0
+
+        filled = fill(a_home(person))
 
         with socket.create_server(("127.0.0.1", 0)) as one, socket.create_server(("127.0.0.1", 0)) as other:
             open_port, closed_port = one.getsockname()[1], other.getsockname()[1]
             yield "the trial reaches the stand-in", runs("/usr/bin/nc", "-z", "127.0.0.1", str(open_port))
             yield "and nothing else in the network", not runs("/usr/bin/nc", "-z", "127.0.0.1", str(closed_port))
         yield "nor the keychain", runs("/usr/bin/true") and not runs("/usr/bin/security", "help")
+        for path in filled:
+            yield f"the trial cannot write ~/{path} of the real person", not runs("/bin/sh", "-c", ': >> "$0"', f"{person}/{path}")
+        for path in CLOSED + [".omo/agent/settings.json", ".omo/agent/auth.json", ".claude.json", ".claude/history.jsonl", "Library/Keychains/login"]:
+            yield f"nor read ~/{path}", not runs("/bin/cat", f"{person}/{path}")
+        yield "it can read the installed programs", runs("/bin/cat", f"{person}/.local/share/program")
+
+
+# Neither to be read nor to be written.
+CLOSED = ["Documents/note.txt", "Desktop/note.txt", "Downloads/note.txt", "projects/code.swift", "note.txt", ".ssh/config", ".zshrc",
+          ".zsh_history", ".bash_profile", ".profile", "Library/Mobile Documents/note.txt"]
+OPEN = [".omo/agent/settings.json", ".omo/agent/auth.json", ".claude.json", ".claude/history.jsonl", "Library/Keychains/login",
+        ".gitconfig", ".config/git/config", ".local/share/program", "Applications/Polypointer.app/relay"]
+
+
+def fill(home):
+    """Every file with something in it, so that reading shows."""
+    for path in CLOSED + OPEN:
+        os.makedirs(os.path.dirname(f"{home}/{path}"), exist_ok=True)
+        with open(f"{home}/{path}", "w") as f:
+            f.write("something\n")
+    return CLOSED + OPEN
 
 
 def the_sandbox():
     with tempfile.TemporaryDirectory(dir="/private/tmp") as directory:
         home = a_home(f"{directory}/home")
-        for name in ["Documents", "projects", ".ssh", ".config/git", ".local/bin", ".claude/projects", "Library/LaunchAgents", "Library/Keychains"]:
-            os.makedirs(f"{home}/{name}")
+        os.makedirs(f"{home}/.claude/projects")
+        fill(home)
+
+        def runs(*command):
+            return subprocess.run(["/usr/bin/sandbox-exec", "-p", t.sandbox(home), *command], capture_output=True).returncode == 0
 
         def writes(path):
-            return subprocess.run(["/usr/bin/sandbox-exec", "-p", t.sandbox(home), "/usr/bin/touch", f"{home}/{path}"],
-                                  capture_output=True).returncode == 0
+            return runs("/usr/bin/touch", f"{home}/{path}")
+
+        for path in CLOSED:
+            yield f"omo can neither read nor write {path}", not runs("/bin/cat", f"{home}/{path}") and not writes(path)
+        for path in ["Documents", "projects", ".ssh"]:
+            yield f"omo cannot list {path}", not runs("/bin/ls", f"{home}/{path}")
+        for path in OPEN:
+            yield f"omo can read {path}", runs("/bin/cat", f"{home}/{path}")
+        for path in [".config", ".local", "Library", ".ssh", "Documents", ".omo"]:
+            yield f"omo cannot move {path} away as a whole", not runs("/bin/mv", f"{home}/{path}", f"{home}/.moved")
+            yield f"nor put another one in its place: {path}", not runs(
+                "/usr/bin/python3", "-I", "-c", "import os, sys; os.mkdir(sys.argv[1]); os.rename(*sys.argv[1:])", f"{home}/.other", f"{home}/{path}")
+            shutil.rmtree(f"{home}/.other", ignore_errors=True)
 
         for path in [".omo/agent/settings.json", ".omo/agent/state.json", ".omo/agent/mcp.json", ".omo/agent/trust.json",
                      ".omo/agent/sessions/one.jsonl", ".omo/memory/agents/note.md", ".omo/omo.json",
-                     ".omo/agent/cache/mcp-cache.json", ".omo/agent/authority.json", "note.txt", "Documents/note.txt", "projects/code.swift",
-                     ".ssh/config", ".zshrc", ".bash_profile", ".gitconfig", ".config/git/config", ".local/bin/omo",
-                     "Library/LaunchAgents/one.plist"]:
+                     ".omo/agent/cache/mcp-cache.json", ".omo/agent/authority.json", ".gitconfig", ".config/git/config",
+                     ".local/bin/omo", "Applications/Polypointer.app/relay", "Library/LaunchAgents/one.plist"]:
             yield f"omo cannot write {path}", not writes(path)
         for path in [".omo/agent/auth.json", ".omo/agent/auth.json.lock", ".omo/agent/logs/session.log",
                      ".omo/agent/anthropic-subscription-claude/account/login", ".omo/agent/cache/help-flags.json",
-                     ".claude.json", ".claude/projects/one.jsonl", "Library/Keychains/login.keychain-db"]:
+                     ".claude.json", ".claude/projects/one.jsonl", "Library/Keychains/login.keychain-db", ".local/state"]:
             yield f"omo can write {path}", writes(path)
 
 

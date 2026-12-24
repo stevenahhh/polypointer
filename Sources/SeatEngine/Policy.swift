@@ -4,8 +4,9 @@ import SeatCore
 /// Rates an intent before it runs; agent-declared risk is applied on top and can only raise it.
 public protocol RiskClassifier: Sendable {
     /// Resolves the target and rates it. The engine calls this again before every permit, so
-    /// also after every approval: a different identity, or a missing one after an approval, voids
-    /// it (`staleElement`); a higher level or a new label needs a new approval.
+    /// also after every approval: a different or missing identity voids it (`staleElement`); a
+    /// higher level or a new label needs a new approval. An action that needs an approval is
+    /// refused with `staleElement`, without a prompt, while the identity is unknown.
     func classify(_ intent: Intent, context: OfferContext) async -> RiskAssessment
 }
 
@@ -25,7 +26,7 @@ public struct RiskAssessment: Hashable, Sendable {
 }
 
 /// The default classifier: only hover and scroll are known safe; everything else is
-/// unclassified, which the default gate denies.
+/// unclassified. It resolves no target identity, so the engine refuses those without a prompt.
 public struct IntentRiskClassifier: RiskClassifier {
     public init() {}
 

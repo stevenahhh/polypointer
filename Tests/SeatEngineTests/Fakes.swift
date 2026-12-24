@@ -126,6 +126,7 @@ typealias Script = @Sendable (Intent, borrowing ActionPermit) async throws(Actio
 
 final class FakeBackend: InputBackend {
     let kind: BackendKind
+    let released = Signal()
     private let disturbances: Set<Disturbance>
     private let script: Script
     private let calls = Mutex<(performs: Int, releases: [SeatID])>((0, []))
@@ -143,7 +144,10 @@ final class FakeBackend: InputBackend {
         return try await script(intent, permit)
     }
 
-    func releaseAll(seat: SeatID) async { calls.withLock { $0.releases.append(seat) } }
+    func releaseAll(seat: SeatID) async {
+        calls.withLock { $0.releases.append(seat) }
+        released.fire()
+    }
 
     var performCount: Int { calls.withLock { $0.performs } }
     var releases: [SeatID] { calls.withLock { $0.releases } }
@@ -180,6 +184,7 @@ final class GestureBackend: InputBackend {
     private let releaseGate: Signal?
     private let sameAppDisturbances: Set<Disturbance>
     private let log = Mutex<(events: [String], lateError: ActionError?, releases: [SeatID], inFlight: Bool)>(([], nil, [], false))
+    private let releaseEntries = Mutex(0)
 
     /// `releaseGate`, when given, holds every `releaseAll` until it fires. `sameAppDisturbances`
     /// is what the offer reports when the human is in another window of the target's app.
@@ -224,6 +229,7 @@ final class GestureBackend: InputBackend {
     }
 
     func releaseAll(seat: SeatID) async {
+        releaseEntries.withLock { $0 += 1 }
         releaseEntered.fire()
         await releaseGate?.wait()
         log.withLock { $0.releases.append(seat) }
@@ -232,6 +238,8 @@ final class GestureBackend: InputBackend {
     var events: [String] { log.withLock { $0.events } }
     var lateError: ActionError? { log.withLock { $0.lateError } }
     var releases: [SeatID] { log.withLock { $0.releases } }
+    /// Calls to `releaseAll`, including one that has not returned.
+    var releaseCalls: Int { releaseEntries.withLock { $0 } }
 }
 
 final class FakeFocus: HumanFocusSource {

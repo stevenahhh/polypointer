@@ -115,14 +115,6 @@ final class ActionValidity: PermitValidity {
     var eventsPosted: Int { state.withLock { $0.events } }
 }
 
-final class KindSet: Sendable {
-    private let kinds = Mutex<Set<BackendKind>>([])
-
-    func insert(_ kind: BackendKind) { kinds.withLock { _ = $0.insert(kind) } }
-
-    var value: Set<BackendKind> { kinds.withLock { $0 } }
-}
-
 final class CursorHub: Sendable {
     private let state = Mutex<(next: UInt64, subscribers: [UInt64: AsyncStream<CursorEvent>.Continuation])>(
         (0, [:])

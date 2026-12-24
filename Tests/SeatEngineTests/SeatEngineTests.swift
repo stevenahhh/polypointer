@@ -357,6 +357,13 @@ private let pointerDrag = Intent.drag(from: .point(WindowPoint(x: 1, y: 1)), to:
 @Suite struct Risk {
     @Test func defaultGateDeniesUnclassifiedActions() async throws {
         let backend = FakeBackend(.accessibility)
+        let h = try Harness([backend], classifier: FixedRisk(level: .unclassified), gate: DenyingConfirmationGate())
+        #expect(try await h.perform(click, try await h.seat()).outcome == .denied(.risk(.unclassified)))
+        #expect(backend.performCount == 0)
+    }
+
+    @Test func defaultsRefuseEverythingButHoverAndScroll() async throws {
+        let backend = FakeBackend(.accessibility)
         let host = SeatHost(
             backends: [backend], humanFocus: FakeFocus(Fixture.humanWindow),
             denyList: try LeaseDenyList.bundled(), clock: FakeClock(), limits: Fixture.limits
@@ -364,7 +371,7 @@ private let pointerDrag = Intent.drag(from: .point(WindowPoint(x: 1, y: 1)), to:
         let seat = try await within { try await host.engine.openSeat() }
         try await within { try await host.engine.lease(Fixture.candidate(Fixture.agentWindow), for: seat) }
 
-        #expect(try await within { await host.engine.perform(click, seat: seat) }.outcome == .denied(.risk(.unclassified)))
+        #expect(try await within { await host.engine.perform(click, seat: seat) }.outcome == .refused(.staleElement))
         #expect(backend.performCount == 0)
         let scroll = Intent.scroll(.point(WindowPoint(x: 0, y: 0)), dx: 0, dy: 40)
         #expect(try await within { await host.engine.perform(scroll, seat: seat) }.outcome == verifiedClick)
@@ -615,6 +622,21 @@ private let pointerDrag = Intent.drag(from: .point(WindowPoint(x: 1, y: 1)), to:
         #expect(backend.performCount == 1)
     }
 
+    @Test func riskThatRoseAfterARiskApprovalNeedsANewApproval() async throws {
+        let backend = FakeBackend(.accessibility)
+        let gate = RecordingGate()
+        let classifier = ScriptedClassifier([
+            RiskAssessment(level: .unclassified, label: "Send", identity: "button"),
+            RiskAssessment(level: .risky, label: "Send", identity: "button"),
+        ])
+        let h = try Harness([backend], classifier: classifier, gate: gate)
+
+        let receipt = try await h.perform(click, try await h.seat())
+        #expect(gate.reasons == [.risk(.unclassified), .risk(.risky)])
+        #expect(receipt.outcome == verifiedClick)
+        #expect(backend.performCount == 1)
+    }
+
     @Test func focusChangeDuringTakeoverApprovalIsRefused() async throws {
         let backend = takeover()
         let focus = FakeFocus(Fixture.humanWindow)
@@ -638,10 +660,34 @@ private let pointerDrag = Intent.drag(from: .point(WindowPoint(x: 1, y: 1)), to:
         #expect(backend.performCount == 0)
     }
 
-    @Test func unknownTargetAfterAnApprovalIsRefused() async throws {
+    @Test func unknownTargetIsRefusedBeforeARiskPrompt() async throws {
         let backend = FakeBackend(.accessibility)
         let gate = RecordingGate()
         let h = try Harness([backend], classifier: ScriptedClassifier([RiskAssessment(level: .risky, label: "Send")]), gate: gate)
+
+        #expect(try await h.perform(click, try await h.seat()).outcome == .refused(.staleElement))
+        #expect(gate.reasons.isEmpty)
+        #expect(backend.performCount == 0)
+    }
+
+    @Test func unknownTargetIsRefusedBeforeATakeoverPrompt() async throws {
+        let backend = takeover()
+        let gate = RecordingGate()
+        let classifier = ScriptedClassifier([RiskAssessment(level: .safe, label: "Drop zone")])
+        let h = try Harness([backend], classifier: classifier, gate: gate, guardPolicy: TakeoverPolicy())
+
+        #expect(try await h.perform(pointerDrag, try await h.seat()).outcome == .refused(.staleElement))
+        #expect(gate.reasons.isEmpty)
+        #expect(backend.performCount == 0)
+    }
+
+    @Test func targetThatBecomesUnknownAfterAnApprovalIsRefused() async throws {
+        let backend = FakeBackend(.accessibility)
+        let gate = RecordingGate()
+        let classifier = ScriptedClassifier([
+            RiskAssessment(level: .risky, label: "Send", identity: "button"), RiskAssessment(level: .risky, label: "Send"),
+        ])
+        let h = try Harness([backend], classifier: classifier, gate: gate)
 
         #expect(try await h.perform(click, try await h.seat()).outcome == .refused(.staleElement))
         #expect(gate.reasons == [.risk(.risky)])
@@ -708,10 +754,75 @@ private let pointerDrag = Intent.drag(from: .point(WindowPoint(x: 1, y: 1)), to:
         try await h.lease(Fixture.agentWindow, for: other)
     }
 
-    @Test func releasesForOneSeatNeverOverlap() async throws {
+    /// Runs a click whose backend hangs in `perform` and then in `releaseAll`, past both bounds.
+    private func hangRelease(of backend: GestureBackend, _ h: Harness, _ seat: SeatID) async throws {
+        let action = h.start(click, seat)
+        try await wait(backend.started)
+        h.clock.advance(by: Fixture.limits.actionTimeout)
+        try await wait(backend.releaseEntered)
+        try await within { await h.clock.waitForSleepers(1) }
+        h.clock.advance(by: Fixture.limits.releaseTimeout)
+        #expect(try await value(action).unreleased == [.cdp])
+    }
+
+    @Test func hungReleaseDoesNotBlockALaterActionsReleaseOnAnotherBackend() async throws {
+        let hung = GestureBackend(.cdp, releaseGate: Signal())
+        let other = FakeBackend(.pointerTakeover, script: FakeBackend.failingAfterDispatch(.deadline))
+        let h = try Harness([hung, other])
+        let seat = try await h.seat()
+        try await hangRelease(of: hung, h, seat)
+
+        let receipt = try await h.perform(pointerDrag, seat)
+        #expect(receipt.outcome == .uncertain(Observation("permit deadline passed during dispatch")))
+        #expect(receipt.unreleased.isEmpty)
+        #expect(other.releases == [seat])
+    }
+
+    @Test func hungReleaseDoesNotBlockCloseFromReleasingOtherBackends() async throws {
+        let gate = Signal()
+        let hung = GestureBackend(.cdp, releaseGate: gate)
+        let other = FakeBackend(.accessibility)
+        let h = try Harness([hung, other])
+        let seat = try await h.seat()
+        try await hangRelease(of: hung, h, seat)
+
+        let closing = Task { try await h.close(seat) }
+        try await wait(other.released)
+        #expect(hung.releases.isEmpty)
+        #expect(hung.releaseCalls == 1)
+        gate.fire()
+        #expect(try await within { try await closing.value } == .closed(unreleased: []))
+        try await h.lease(Fixture.agentWindow, for: try await h.open())
+    }
+
+    @Test func backendStillReleasingGetsNoNewActionFromTheSeat() async throws {
+        let hung = GestureBackend(.cdp, releaseGate: Signal())
+        let h = try Harness([hung])
+        let seat = try await h.seat()
+        try await hangRelease(of: hung, h, seat)
+
+        #expect(try await h.perform(click, seat).outcome == .refused(.busy))
+        #expect(hung.events == ["down"])
+    }
+
+    @Test func lateReleaseDoesNotLiftTheQuarantineOfAWindowThatLeftTheSeat() async throws {
+        let gate = Signal()
+        let hung = GestureBackend(.cdp, releaseGate: gate)
+        let h = try Harness([hung])
+        let seat = try await h.seat()
+        try await hangRelease(of: hung, h, seat)
+        try await h.lease(Fixture.otherAgentWindow, for: seat)
+
+        gate.fire()
+        #expect(try await h.close(seat) == .closed(unreleased: []))
+        let other = try await h.open()
+        await #expect(throws: LeaseError.inputNotReleased) { try await h.lease(Fixture.agentWindow, for: other) }
+        try await h.lease(Fixture.otherAgentWindow, for: other)
+    }
+
+    @Test func releasesOfOneBackendForOneSeatNeverOverlap() async throws {
         let held = GestureBackend(.cdp, releaseGate: Signal())
-        let instant = FakeBackend(.accessibility)
-        let h = try Harness([held, instant])
+        let h = try Harness([held])
         let seat = try await h.seat()
 
         let action = h.start(click, seat)
@@ -722,8 +833,8 @@ private let pointerDrag = Intent.drag(from: .point(WindowPoint(x: 1, y: 1)), to:
         try await within { await h.clock.waitForSleepers(2) }
         h.clock.advance(by: Fixture.limits.releaseTimeout)
 
-        #expect(try await within { try await closing.value } == .closed(unreleased: [.cdp, .accessibility]))
-        #expect(instant.releases.isEmpty)
+        #expect(try await within { try await closing.value } == .closed(unreleased: [.cdp]))
+        #expect(held.releaseCalls == 1)
         let receipt = try await value(action)
         #expect(receipt.outcome == .stopped(.humanStop, eventsPosted: 1))
         #expect(receipt.unreleased == [.cdp])

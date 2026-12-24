@@ -94,8 +94,9 @@ public actor SeatEngine: CursorStream {
     /// Input not confirmed released, per window. Such a window is never leased to another seat,
     /// and once it leaves its seat it stays out of leasing until the window closes.
     private var stuckInput: [WindowRef: Set<BackendKind>] = [:]
-    /// The latest release task per seat; each release waits for the one before it.
-    private var releaseChains: [SeatID: Task<Void, Never>] = [:]
+    /// Releases still running, at most one per seat and backend, with the callers waiting for each.
+    /// While one runs, that backend gets no new action from that seat.
+    private var releasing: [ReleaseKey: [ReleaseWait]] = [:]
     private var latched = false
     private var nextSerial: UInt64 = 0
     private var nextActionID: UInt64 = 0
@@ -141,7 +142,10 @@ public actor SeatEngine: CursorStream {
         let unreleased = await releaseInput(seat: id, window: seat.lease, kinds: Array(backends.keys))
         let stuck = seat.lease.flatMap { stuckInput[$0] } ?? []
         if let window = seat.lease { vacate(window, from: id) }
-        releaseChains[id] = nil
+        // A closed seat never releases again, so a release that hangs forever leaves no entry here.
+        for kind in backends.keys {
+            for wait in releasing.removeValue(forKey: ReleaseKey(seat: id, kind: kind)) ?? [] { wait.arbiter.settle(()) }
+        }
         return .closed(unreleased: unreleased.union(stuck))
     }
 
@@ -269,8 +273,10 @@ public actor SeatEngine: CursorStream {
                 }
             }
 
+            // An approval of an unknown target could never be honored, so neither prompt asks for one.
+            let mayPrompt = assessed.identity != nil && prompts < EngineLimits.maxPromptsPerAction
             if assessed.level > .safe, !(approvedRisk.map { $0.covers(assessed) } ?? false) {
-                guard prompts < EngineLimits.maxPromptsPerAction else { return finish(.refused(.staleElement)) }
+                guard mayPrompt else { return finish(.refused(.staleElement)) }
                 prompts += 1
                 switch await confirm(.risk(assessed.level), label: assessed.label, context: context, intent: intent, action: action) {
                 case .approved: approvedRisk = assessed
@@ -284,7 +290,7 @@ public actor SeatEngine: CursorStream {
                 return finish(.refused(refusal ?? .noBackend))
             }
             if choice.plan == .takeOverPointer, approvedTakeover == nil {
-                guard prompts < EngineLimits.maxPromptsPerAction else { return finish(.refused(.staleElement)) }
+                guard mayPrompt else { return finish(.refused(.staleElement)) }
                 prompts += 1
                 switch await confirm(.pointerTakeover, label: assessed.label, context: context, intent: intent, action: action) {
                 case .approved: approvedTakeover = assessed
@@ -347,7 +353,7 @@ public actor SeatEngine: CursorStream {
                 return stopped(.seatClosed, kind)
             case .interrupted(let cause):
                 // The interruption already sealed the permit; release what the backend may hold.
-                return stopped(cause, kind, unreleased: await releaseInput(seat: seat, window: window, kinds: [kind]))
+                return stopped(cause, kind, unreleased: await releaseAfterAction(kind, seat: seat, window: window))
             }
         }
     }
@@ -367,6 +373,10 @@ public actor SeatEngine: CursorStream {
     ) -> Choice? {
         for kind in Self.backendOrder(for: intent) where !skipped.contains(kind) {
             guard let backend = backends[kind], let offer = backend.offer(intent, context: context) else { continue }
+            guard releasing[ReleaseKey(seat: context.seat, kind: kind)] == nil else {
+                refusal = refusal ?? .busy
+                continue
+            }
             guard let plan = guardPolicy.plan(for: offer, context: context) else {
                 refusal = refusal ?? (offer.disturbances.contains(.systemCursor) ? .needsPointerTakeover : .wouldDivertHumanInput)
                 continue
@@ -393,6 +403,16 @@ public actor SeatEngine: CursorStream {
     /// Ends the permit after a backend failed or overran, then releases what it may hold.
     private func endAndRelease(_ kind: BackendKind, seat: SeatID, window: WindowRef, action: LiveAction) async -> Set<BackendKind> {
         action.validity.seal(.deadline)
+        return await releaseAfterAction(kind, seat: seat, window: window)
+    }
+
+    /// Releases what an ended action's backend may hold. When the seat closed meanwhile,
+    /// `closeSeat` has already released every backend: this joins that release, or reads its
+    /// recorded result once it is over.
+    private func releaseAfterAction(_ kind: BackendKind, seat: SeatID, window: WindowRef) async -> Set<BackendKind> {
+        if seats[seat] == nil, releasing[ReleaseKey(seat: seat, kind: kind)] == nil {
+            return (stuckInput[window] ?? []).intersection([kind])
+        }
         return await releaseInput(seat: seat, window: window, kinds: [kind])
     }
 
@@ -488,29 +508,30 @@ public actor SeatEngine: CursorStream {
         return result
     }
 
-    /// The only caller of `releaseAll`. Releases for one seat run one after another, in a task
-    /// the caller cannot cancel, and the wait is bounded by `releaseTimeout`. Input not confirmed
-    /// released is recorded against the window while the seat still holds it.
+    /// The only caller of `releaseAll`. Every backend releases in its own task, which the caller
+    /// cannot cancel, so a hung one holds up no other; the wait is bounded by `releaseTimeout`.
+    /// A release of a backend that is still releasing this seat joins the running call: the permit
+    /// was sealed before that call started and none is minted while it runs, so it covers all of
+    /// the seat's input. Input not confirmed released is recorded against the window while the
+    /// seat still holds it.
     private func releaseInput(seat: SeatID, window: WindowRef?, kinds: [BackendKind]) async -> Set<BackendKind> {
-        let targets = kinds.compactMap { backends[$0] }
-        guard !targets.isEmpty else { return [] }
+        guard !kinds.isEmpty else { return [] }
         let clock = self.clock
         let deadline = clock.now + limits.releaseTimeout
-        let finished = KindSet()
-        let arbiter = Arbiter<Void>()
-        let previous = releaseChains[seat]
-        releaseChains[seat] = Task.detached {
-            await previous?.value
-            await withTaskGroup(of: BackendKind.self) { group in
-                for backend in targets {
-                    group.addTask {
-                        await backend.releaseAll(seat: seat)
-                        return backend.kind
-                    }
-                }
-                for await kind in group { finished.insert(kind) }
+        let wait = ReleaseWait(pending: Set(kinds))
+        let arbiter = wait.arbiter
+        for kind in kinds {
+            guard let backend = backends[kind] else { preconditionFailure("release of an unknown backend") }
+            let key = ReleaseKey(seat: seat, kind: kind)
+            if releasing[key] != nil {
+                releasing[key]?.append(wait)
+                continue
             }
-            arbiter.settle(())
+            releasing[key] = [wait]
+            Task.detached { [weak self] in
+                await backend.releaseAll(seat: seat)
+                await self?.releaseFinished(key)
+            }
         }
         let timer = Task.detached {
             guard (try? await clock.sleep(until: deadline)) != nil else { return }
@@ -518,14 +539,40 @@ public actor SeatEngine: CursorStream {
         }
         await arbiter.wait()
         timer.cancel()
-        let released = finished.value
-        let unreleased = Set(targets.map(\.kind)).subtracting(released)
-        if let window, leaseHolders[window] == seat {
-            let stuck = (stuckInput[window] ?? []).subtracting(released).union(unreleased)
-            stuckInput[window] = stuck.isEmpty ? nil : stuck
+        let unreleased = wait.pending
+        for kind in unreleased { releasing[ReleaseKey(seat: seat, kind: kind)]?.removeAll { $0 === wait } }
+        if let window, !unreleased.isEmpty, leaseHolders[window] == seat {
+            stuckInput[window, default: []].formUnion(unreleased)
         }
         return unreleased
     }
+
+    /// A backend's release returned, in time or late. The window the seat still holds is no longer
+    /// stuck for it; a window that already left the seat stays quarantined until it closes.
+    private func releaseFinished(_ key: ReleaseKey) {
+        guard let waits = releasing.removeValue(forKey: key) else { return }
+        if let window = leaseHolders.first(where: { $0.value == key.seat })?.key {
+            stuckInput[window]?.remove(key.kind)
+            if stuckInput[window]?.isEmpty == true { stuckInput[window] = nil }
+        }
+        for wait in waits {
+            wait.pending.remove(key.kind)
+            if wait.pending.isEmpty { wait.arbiter.settle(()) }
+        }
+    }
+}
+
+private struct ReleaseKey: Hashable {
+    let seat: SeatID
+    let kind: BackendKind
+}
+
+/// Actor-confined state of one caller waiting for releases to return.
+private final class ReleaseWait {
+    var pending: Set<BackendKind>
+    let arbiter = Arbiter<Void>()
+
+    init(pending: Set<BackendKind>) { self.pending = pending }
 }
 
 private struct Seat {

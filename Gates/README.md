@@ -325,8 +325,9 @@ and what ProbeTarget must have logged. The script starts the agents, and `ProbeD
 is never a child of ProbeDriver, because it would get the grants.
 
 - **The wiring is the app's own.** `Sources/ProbeDriver/App` holds links to the files of the app, `Composition.swift` among
-  them, so a guard that is added to the app is here as well, or ProbeDriver does not build. When the app gets a new file that
-  these need, link it too. Only `Prompts.swift` is not linked: ProbeDriver has a type of that name of its own.
+  them, so a guard that is added to one of these is here as well, or ProbeDriver does not build. When the app gets a new file that
+  these need, link it too. Three files are not linked, and a guard in them is not tested here: `Prompts.swift`, for which
+  ProbeDriver has a type of that name of its own, `AppDelegate.swift` and `main.swift`.
 - **Nobody answers prompts there, so ProbeDriver does.** In Polypointer.app only the click of a person allows a
   connection or an action, and nothing in the app can change that. The approver exists only in ProbeDriver. It allows what
   the scenario lists, each entry once, and denies everything else. Every answer is in the log.
@@ -338,7 +339,9 @@ is never a child of ProbeDriver, because it would get the grants.
 - **What the agent can use:** the tools of the relay and nothing else; `scripts/agent-test --help` says how.
 - **Which omo and Claude Code:** only the versions in `TRIED` of `scripts/agent-test`. For others run `scripts/agent-test
   try-isolation` first: it asks no model and works in an invented home, not in that of the person.
-- **What it does not prove:** the prompts of the installed app, its own grants, and anything about the hand of a person.
+- **How it ends:** the script gives the host 15 s, then it kills ProbeDriver and ProbeTarget, and the run has failed.
+- **What it does not prove:** the prompts of the installed app with their texts and limits, a connection that is held or not
+  answered, quitting, its own grants, and anything about the hand of a person.
 
 `scripts/agent-test --self-test` and `ProbeDriver agent-host --self-check` try the rules without a screen, an app or a model.
 A log of `scripts/agent-test` holds what the agent did and said and stays out of the repository.

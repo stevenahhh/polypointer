@@ -439,6 +439,16 @@ import Testing
         #expect(hands.cursor == FakeHands.start)
     }
 
+    @Test func aMovementWithSomethingHeldNeedsTheApprovedWindow() async {
+        let result = await run(takeover(), { [target] gesture, permit throws(ActionError) in
+            try await gesture.press(.shift, permit, .key(56, isDown: true))
+            target.cover()
+            try gesture.post(permit, .move)
+        })
+        #expect(record.all == ["will hold key 56", "down key 56", "up key 56", "cursor 100,200", "released 1"])
+        guard case .failure(.dispatchedUnverified) = result else { return #expect(Bool(false), "\(result)") }
+    }
+
     @Test func thereIsOneGestureAtATime() async {
         let takeover = takeover(focus: FakeFocus(refusesASecond: false))
         let inner = Record()

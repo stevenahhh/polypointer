@@ -9,7 +9,6 @@ import SystemKit
 @MainActor
 final class CaptureCases {
     static let names = (1...12).map { "S\($0)" }
-    private static let base = CGRect(x: 200, y: 160, width: 480, height: 400)
     private static let coverColor = "FF8000", attachedColor = "00FFFF"
     /// The plan: a marker is found within one point.
     private static let markerLimit = 1.0
@@ -39,6 +38,8 @@ final class CaptureCases {
     private struct Display {
         let id: Int
         let frame: CGRect
+        /// Without menu bar and Dock.
+        let visible: CGRect
         let scale: Double
         let isScaled: Bool?
     }
@@ -67,6 +68,8 @@ final class CaptureCases {
     private var summary: [String: Any] = [:]
     private var previousEnd = 0
     private var placed: Scene?
+    /// Where B goes on the main display.
+    private var base = CGRect.zero
 
     init(
         name: String, trials: Int?, picture: String?, session: TargetSession, log: GateLog, input: SyntheticInput
@@ -84,6 +87,8 @@ final class CaptureCases {
         try await ask("fill", ["win": "A", "color": Self.coverColor])
         previousEnd = session.mark
         do {
+            guard let main = try await displays().first else { throw Failure(description: "no display") }
+            base = try placeOfB(on: main)
             try await runCase(change: change, state: state, copy: copy)
         } catch let missing as Untested {
             untested.append(missing.what)
@@ -127,8 +132,7 @@ final class CaptureCases {
         let displays = try await displays()
         if !displays.contains(where: { $0.isScaled == true }) { untested.append("a scaled mode") }
         for display in displays {
-            let origin = CGPoint(x: display.frame.minX + 120, y: display.frame.minY + 120)
-            let scene = try await place(CGRect(origin: origin, size: Self.base.size))
+            let scene = try await place(try placeOfB(on: display))
             let isCovered = try await ask("cover", ["win": "B", "by": "A"]).bool("covered") == true
             try await focus("A")
             let variant = "scale \(display.scale)\(display.isScaled == true ? ", scaled mode" : "")"
@@ -155,7 +159,7 @@ final class CaptureCases {
                 guard !NSScreen.screensHaveSeparateSpaces else {
                     throw Untested(what: "a window on two displays: every display has its own Space (Mission Control setting)")
                 }
-                let scene = try await place(CGRect(origin: origin, size: Self.base.size))
+                let scene = try await place(CGRect(origin: origin, size: CaptureRules.sizeOfB))
                 try await focus("A")
                 return try await repeated(limit ?? 5, key: "A") { trial in await self.expectImage(scene, trial) }
             }
@@ -165,7 +169,7 @@ final class CaptureCases {
 
     private func partlyOffScreen() async throws {
         let displays = try await displays()
-        let size = Self.base.size
+        let size = CaptureRules.sizeOfB
         for display in displays {
             let f = display.frame
             let places: [(CGPoint, CGPoint)] = [
@@ -184,8 +188,13 @@ final class CaptureCases {
 
     private func large() async throws {
         guard let display = try await displays().first else { throw Failure(description: "no display") }
-        let size = CGSize(width: (3200 / display.scale).rounded(), height: (2000 / display.scale).rounded())
-        let scene = try await place(CGRect(origin: CGPoint(x: display.frame.minX + 40, y: display.frame.minY + 60), size: size))
+        // A little more than the 2560 pixels that a picture may have on a side.
+        let size = CGSize(width: (2800 / display.scale).rounded(), height: (1750 / display.scale).rounded())
+        let frame = CGRect(origin: display.visible.origin, size: size)
+        if !display.visible.contains(frame) {
+            summary["partlyOffScreen"] = "B at \(CaptureRules.text(frame)), the display shows \(CaptureRules.text(display.visible))"
+        }
+        let scene = try await place(frame)
         try await focus("A")
         try await repeated(limit ?? 5, key: "A") { trial in
             var outcome = await self.expectImage(scene, trial)
@@ -199,7 +208,7 @@ final class CaptureCases {
     }
 
     private func shadow() async throws {
-        let scene = try await place(Self.base)
+        let scene = try await place(base)
         for isActive in [false, true] {
             let look = isActive ? "active" : "inactive", key = isActive ? "B" : "A"
             try await focus(key)
@@ -221,7 +230,7 @@ final class CaptureCases {
 
     private func closedBefore() async throws {
         for _ in 0..<(limit ?? 5) {
-            let scene = try await place(Self.base)
+            let scene = try await place(base)
             try await focus("A")
             try await repeated(1, key: "A") { trial in
                 let mark = self.session.mark
@@ -241,7 +250,7 @@ final class CaptureCases {
             "close": [.leaseLost], "resize": [.geometryUncertain], "resizeBack": [.geometryUncertain], "move": [], "moveDisplay": [],
         ]
         guard let errorsAllowed = allowed[change] else { throw Failure(description: "--change is needed") }
-        var scene = try await place(Self.base)
+        var scene = try await place(base)
         if change == "moveDisplay" {
             guard try await displays().count > 1 else { return untested.append("a second display") }
         }
@@ -250,7 +259,7 @@ final class CaptureCases {
         guard var call = Self.call(in: first) else { throw Failure(description: "the first capture gave no picture") }
         for index in 0..<(limit ?? 50) {
             if change == "close", index > 0 { try await ask("restore", ["win": "B"]) }
-            scene = try await place(Self.base)
+            scene = try await place(base)
             let share = Double(index % 9 + 1) / 10
             try await repeated(1, variant: change, key: "A") { trial in
                 let back = max(2, call.length * 0.3)
@@ -316,7 +325,7 @@ final class CaptureCases {
         let states = all.filter { only == nil || $0 == only }
         guard !states.isEmpty else { throw Failure(description: "--state is minimized, hidden or otherSpace") }
         for state in states {
-            let scene = try await place(Self.base)
+            let scene = try await place(base)
             try await focus("A")
             let mark = session.mark
             let isOver: (ProbeEvent) -> Bool
@@ -362,8 +371,7 @@ final class CaptureCases {
         guard all.count > 1, let display = all.last(where: { CGDisplayIsBuiltin(CGDirectDisplayID($0.id)) == 0 }) else {
             throw Untested(what: "a second display that can be unplugged")
         }
-        let origin = CGPoint(x: display.frame.minX + 120, y: display.frame.minY + 120)
-        let scene = try await place(CGRect(origin: origin, size: Self.base.size))
+        let scene = try await place(try placeOfB(on: display))
         guard isInPlace(scene) else { throw Untested(what: "B on the second display") }
         await run(variant: "before", holds: ["displayPresent": Self.activeDisplays().contains(display.id)]) { trial in
             var outcome = await self.expectImage(scene, trial)
@@ -444,7 +452,7 @@ final class CaptureCases {
             throw Failure(description: "--copy APP is needed; run scripts/capture-without-grant")
         }
         let url = URL(filePath: copy)
-        let scene = try await place(Self.base)
+        let scene = try await place(base)
         try await focus("A")
         try await repeated(1, key: "A") { trial in
             let output = (Run.runDirectory ?? NSTemporaryDirectory()) + "/without-grant-\(UUID().uuidString).json"
@@ -485,7 +493,7 @@ final class CaptureCases {
     private func attached() async throws {
         for (what, size) in [("sheet", CGSize(width: 640, height: 520)), ("popover", CGSize(width: 300, height: 200)),
                              ("menu", CGSize(width: 200, height: 120))] {
-            let scene = try await place(Self.base)
+            let scene = try await place(base)
             try await focus("B")
             let mark = session.mark, before = Self.windowsOnScreen()
             try await ask("attach", [
@@ -527,7 +535,7 @@ final class CaptureCases {
     }
 
     private func whileTyping() async throws {
-        let scene = try await place(Self.base)
+        let scene = try await place(base)
         try await focus("A")
         let keys = 3
         var last = await shoot(scene)
@@ -755,7 +763,9 @@ final class CaptureCases {
         guard let real = Self.rect(reply.fields), let number = reply.int("windowNumber") else {
             throw Failure(description: "markers: no frame")
         }
-        guard CaptureRules.isSame(real, frame) else { throw Untested(what: "B at its place") }
+        guard CaptureRules.isSame(real, frame) else {
+            throw Untested(what: "B at its place: wanted \(CaptureRules.text(frame)), has \(CaptureRules.text(real))")
+        }
         let markers = (reply.fields["markers"] as? [[String: Any]] ?? []).compactMap { entry -> Marker? in
             guard let x = entry["x"] as? Double, let y = entry["y"] as? Double, let side = entry["side"] as? Double,
                   let color = (entry["color"] as? String).flatMap(Color.init(hex:)) else { return nil }
@@ -773,9 +783,19 @@ final class CaptureCases {
         let entries = try await ask("screens", [:]).fields["screens"] as? [[String: Any]] ?? []
         return entries.compactMap { entry in
             guard let id = entry["id"] as? Int, let scale = entry["scale"] as? Double,
-                  let frame = (entry["frame"] as? [String: Any]).flatMap(Self.rect) else { return nil }
-            return Display(id: id, frame: frame, scale: scale, isScaled: entry["scaled"] as? Bool)
+                  let frame = (entry["frame"] as? [String: Any]).flatMap(Self.rect),
+                  let visible = (entry["visible"] as? [String: Any]).flatMap(Self.rect) else { return nil }
+            return Display(id: id, frame: frame, visible: visible, scale: scale, isScaled: entry["scaled"] as? Bool)
         }
+    }
+
+    private func placeOfB(on display: Display) throws -> CGRect {
+        guard let frame = CaptureRules.placeOfB(in: display.visible) else {
+            let room = CaptureRules.room
+            throw Untested(what: "room for B: needs \(room.width) x \(room.height), "
+                + "the display shows \(CaptureRules.text(display.visible))")
+        }
+        return frame
     }
 
     /// By the window server, not by what the target says.

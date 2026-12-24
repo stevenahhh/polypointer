@@ -16,6 +16,7 @@ enum ProbeError: Error, CustomStringConvertible {
     case socket(String)
     case launch(String)
     case notReady
+    case places(String)
 
     var description: String {
         switch self {
@@ -23,6 +24,7 @@ enum ProbeError: Error, CustomStringConvertible {
         case .socket(let detail): "control socket: \(detail)"
         case .launch(let detail): "cannot launch ProbeTarget: \(detail)"
         case .notReady: "ProbeTarget did not report ready in time"
+        case .places(let detail): "ProbeTarget's windows are not in place: \(detail)"
         }
     }
 }
@@ -86,9 +88,10 @@ final class TargetSession {
         let session = TargetSession(pid: app.processIdentifier, log: log, socketPath: path, listenFD: listenFD)
         Run.writeRunFile("target.pid", "\(session.pid)")
         Run.atExit { session.shutdown(restorePid: Run.restorePid) }
-        guard await session.waitFor(from: 0, timeout: readyTimeout, { $0.kind == "ready" }) != nil else {
+        guard let ready = await session.waitFor(from: 0, timeout: readyTimeout, { $0.kind == "ready" }) else {
             throw ProbeError.notReady
         }
+        if let problem = ready.string("problem") { throw ProbeError.places(problem) }
         return session
     }
 

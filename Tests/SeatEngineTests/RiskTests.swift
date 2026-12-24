@@ -313,6 +313,19 @@ private extension RiskControl {
         #expect(gate.requests.map(\.textsChangedAfterApproval) == [false, false, false, false])
     }
 
+    @Test func unusedApprovalIsForgottenWithTheLease() async throws {
+        let elements = FakeElements([place: element("Delete", surroundings: Surroundings(["Alice"]))])
+        let gate = HumanGate { _ in elements.set(place, to: element("Delete", surroundings: Surroundings(["Bob"]))) }
+        let h = try Harness([FakeBackend(.accessibility)], classifier: ElementRiskClassifier(resolver: elements), gate: gate)
+        let seat = try await h.seat()
+
+        #expect(try await h.perform(.click(place), seat).outcome == .refused(.approvalVoid))
+        try await h.lease(Fixture.otherAgentWindow, for: seat)
+        try await h.lease(Fixture.agentWindow, for: seat)
+        #expect(try await h.perform(.click(place), seat).outcome == Fixture.verifiedClick)
+        #expect(gate.requests.map(\.textsChangedAfterApproval) == [false, false])
+    }
+
     @Test func approvalVoidForAnotherReasonDoesNotSayThatTheTextsChanged() async throws {
         let elements = FakeElements([place: element("Delete")])
         let gate = HumanGate { _ in elements.set(place, to: element("Delete", role: "link")) }

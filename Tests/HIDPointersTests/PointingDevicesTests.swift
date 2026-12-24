@@ -21,55 +21,82 @@ private let wiredMouse = HIDInterface(registryID: 20, name: mouse, location: 6, 
 private let combinedMouse = HIDInterface(
     registryID: 30, name: combined, location: 7, usages: mousePair.union([Usage(1, 6)]))
 
-private func refusal(_ name: DeviceName, _ all: [HIDInterface]) -> SeizeRefusal? {
+private let everything = [trackpad, builtInKeyboard, wiredMouse] + receiverInterfaces()
+private let receiverMoved: Set<UInt64> = [11]
+
+private func refusal(
+    _ name: DeviceName, staying: DeviceName? = receiver, moved: Set<UInt64> = receiverMoved, _ all: [HIDInterface]
+) -> SeizeRefusal? {
     do throws(SeizeRefusal) {
-        _ = try SeizePolicy.interfaces(of: name, among: all)
+        _ = try SeizePolicy.interfaces(of: name, staying: staying, moved: moved, among: all)
         return nil
     } catch { return error }
 }
 
 struct SeizePolicyTests {
-    @Test func onlyTheMouseInterfaceOfAReceiverIsTaken() throws {
-        let all = [trackpad, builtInKeyboard, wiredMouse] + receiverInterfaces()
-        #expect(try SeizePolicy.interfaces(of: receiver, among: all).map(\.registryID) == [11])
-        #expect(SeizePolicy.deviceCount(all) == 3)
+    @Test func onlyTheMouseInterfaceIsTakenWhileAnotherMouseWasSeenToMove() throws {
+        let keys = HIDInterface(registryID: 21, name: mouse, location: 6, usages: [Usage(1, 6), Usage(12, 1)])
+        let taken = try SeizePolicy.interfaces(of: mouse, staying: receiver, moved: receiverMoved, among: everything + [keys])
+        #expect(taken.map(\.registryID) == [20])
     }
 
-    @Test func keyboardIsRefusedAlsoWhenItsInterfaceIsAMouseToo() {
+    /// This Mac with its lid closed, and a receiver that serves only a keyboard.
+    @Test func anAttachedDeviceProvesNothing() {
+        #expect(refusal(mouse, staying: trackpad.name, moved: [20], [trackpad, wiredMouse]) == .noOtherMouse)
+        #expect(refusal(mouse, staying: trackpad.name, moved: [1, 20], [trackpad, wiredMouse]) == .noOtherMouse)
+        #expect(refusal(mouse, moved: [20], everything) == .noOtherMouse)
+        #expect(refusal(mouse, moved: [], everything) == .noOtherMouse)
+        #expect(SeizePolicy.deviceCount(moved: [20], among: everything) == 1)
+        #expect(SeizePolicy.deviceCount(moved: [11, 20], among: everything) == 2)
+    }
+
+    @Test func mouseThatStaysMustBeNamedAnotherAndAttached() {
+        #expect(refusal(mouse, staying: nil, moved: [11, 20], everything) == .noOtherMouse)
+        #expect(refusal(mouse, staying: mouse, moved: [11, 20], everything) == .noOtherMouse)
+        #expect(refusal(mouse, [trackpad, wiredMouse]) == .noOtherMouse, "it was unplugged")
+        #expect(refusal(mouse, [wiredMouse] + receiverInterfaces(from: 80)) == .noOtherMouse, "it was plugged in again")
+    }
+
+    @Test func deviceWithKeysIsRefused() {
         let keyboard = HIDInterface(registryID: 40, name: mouse, location: 8, usages: [Usage(1, 6)])
-        #expect(refusal(mouse, [trackpad, keyboard]) == .keyboard)
-        #expect(refusal(combined, [trackpad, combinedMouse]) == .keyboard)
+        #expect(refusal(mouse, [keyboard] + receiverInterfaces()) == .keyboard)
+        #expect(refusal(combined, [combinedMouse] + receiverInterfaces()) == .keyboard)
+        #expect(refusal(receiver, staying: mouse, moved: [11, 20], everything) == .hasKeys)
+        for key in [Usage(12, 1), Usage(1, 128)] {
+            let extra = HIDInterface(registryID: 22, name: mouse, location: 6, usages: mousePair.union([key]))
+            #expect(refusal(mouse, everything + [extra]) == .hasKeys, "one mouse interface with keys is enough")
+        }
     }
 
     @Test func trackpadIsRefused() {
-        #expect(refusal(trackpad.name, [trackpad, wiredMouse]) == .trackpad)
+        #expect(refusal(trackpad.name, [trackpad] + receiverInterfaces()) == .trackpad)
         let builtIn = HIDInterface(registryID: 41, name: combined, location: 3, usages: mousePair, isBuiltIn: true)
-        #expect(refusal(combined, [builtIn, wiredMouse]) == .trackpad)
-    }
-
-    @Test func onlyPointingDeviceIsRefused() {
-        #expect(refusal(mouse, [wiredMouse, builtInKeyboard]) == .onlyPointingDevice)
-        #expect(refusal(receiver, receiverInterfaces()) == .onlyPointingDevice, "its own touchpad interface is no other device")
-        #expect(refusal(mouse, [wiredMouse, combinedMouse]) == .onlyPointingDevice, "it may come without a mouse")
-        let virtual = HIDInterface(registryID: 42, name: receiver, location: 4, usages: mousePair, isVirtual: true)
-        #expect(refusal(mouse, [wiredMouse, virtual]) == .onlyPointingDevice)
-        #expect(refusal(mouse, [wiredMouse, trackpad]) == nil)
+        #expect(refusal(combined, [builtIn] + receiverInterfaces()) == .trackpad)
     }
 
     @Test func nameThatFitsTwoDevicesOrNoneIsRefused() {
-        #expect(refusal(receiver, [trackpad] + receiverInterfaces() + receiverInterfaces(location: 50, from: 60)) == .severalMatch)
-        #expect(refusal(receiver, [trackpad, wiredMouse]) == .notAttached)
         let twins = [70, 71].map { HIDInterface(registryID: $0, name: mouse, location: 0, usages: mousePair) }
-        #expect(refusal(mouse, [trackpad] + twins) == .severalMatch, "without a location they are not known to be one")
+        #expect(refusal(mouse, twins + receiverInterfaces()) == .severalMatch, "without a location they are not known to be one")
+        #expect(refusal(mouse, receiverInterfaces()) == .notAttached)
     }
 
-    /// The last guard: even a caller that skips the policy cannot open anything but a pointer.
-    @MainActor @Test func readerOpensNothingButPointers() {
-        for interface in [builtInKeyboard, trackpad, combinedMouse] {
-            #expect(throws: PointerReader.Failure.notAPointer) {
-                _ = try PointerReader([wiredMouse, interface], seize: true) { _ in }
-            }
+    /// The last guard: even a caller that skips the policy cannot seize anything but a mouse without keys.
+    @MainActor @Test func readerSeizesNothingButMiceWithoutKeys() {
+        let keyed = receiverInterfaces()[1]
+        for (interface, seize) in [(builtInKeyboard, true), (trackpad, true), (combinedMouse, true), (keyed, true),
+                                   (builtInKeyboard, false), (trackpad, false), (combinedMouse, false)] {
+            #expect(throws: PointerReader.Failure.notAPointer) { _ = try PointerReader([interface], seize: seize) { _ in } }
         }
+    }
+
+    @Test func proofEndsWithTimeAndWithTheBoot() {
+        let proof = MovementProof(interfaces: [7], boot: "a", madeAt: 100)
+        #expect(proof.interfaces(within: 60, boot: "a", now: 160) == [7])
+        #expect(proof.interfaces(within: 60, boot: "a", now: 160.1).isEmpty)
+        #expect(proof.interfaces(within: 60, boot: "a", now: 99).isEmpty)
+        #expect(proof.interfaces(within: 60, boot: "b", now: 101).isEmpty)
+        #expect(MovementProof(interfaces: [7], boot: "", madeAt: 100).interfaces(within: 60, boot: "", now: 101).isEmpty)
+        #expect(MovementProof(interfaces: [7]).interfaces(within: 60) == [7], "this Mac names its boot")
     }
 
     @Test(arguments: ["046d:c548", "046D:C548"]) func nameIsRead(_ text: String) throws {

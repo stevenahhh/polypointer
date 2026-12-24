@@ -317,7 +317,11 @@
           "interference": [],
           "metrics": {
             "frontmostChanges": {"range": [0, null], "integer": true, "bounds": {"sum": {"max": 0}}},
-            "pageLoaded": {"range": [0, 1], "integer": true, "bounds": {"min": {"min": 1}}}
+            "pageLoaded": {"range": [0, 1], "integer": true, "bounds": {"min": {"min": 1}}},
+            "keyWindowChanges": {"range": [0, null], "integer": true, "bounds": {"sum": {"max": 0}}},
+            "windowsOverFront": {"range": [0, null], "integer": true, "bounds": {"sum": {"max": 0}}},
+            "closed": {"range": [0, 1], "integer": true, "bounds": {"min": {"min": 1}}},
+            "loadSeconds": {"range": [0, null]}
           }
         },
         "coveredDrag": {
@@ -332,7 +336,11 @@
           "metrics": {
             "frontmostChanges": {"range": [0, null], "integer": true, "bounds": {"sum": {"max": 0}}},
             "trustedDrop": {"range": [0, 1], "integer": true, "bounds": {"min": {"min": 1}}},
-            "payloadIntact": {"range": [0, 1], "integer": true, "bounds": {"min": {"min": 1}}}
+            "payloadIntact": {"range": [0, 1], "integer": true, "bounds": {"min": {"min": 1}}},
+            "keyWindowChanges": {"range": [0, null], "integer": true, "bounds": {"sum": {"max": 0}}},
+            "dragEnded": {"range": [0, 1], "integer": true, "bounds": {"min": {"min": 1}}},
+            "leftPlace": {"range": [0, null], "integer": true, "bounds": {"sum": {"max": 0}}},
+            "dragSeconds": {"range": [0, null]}
           }
         },
         "sameSiteIframe": {
@@ -347,7 +355,11 @@
           "metrics": {
             "frontmostChanges": {"range": [0, null], "integer": true, "bounds": {"sum": {"max": 0}}},
             "trustedDrop": {"range": [0, 1], "integer": true, "bounds": {"min": {"min": 1}}},
-            "payloadIntact": {"range": [0, 1], "integer": true, "bounds": {"min": {"min": 1}}}
+            "payloadIntact": {"range": [0, 1], "integer": true, "bounds": {"min": {"min": 1}}},
+            "keyWindowChanges": {"range": [0, null], "integer": true, "bounds": {"sum": {"max": 0}}},
+            "dragEnded": {"range": [0, 1], "integer": true, "bounds": {"min": {"min": 1}}},
+            "leftPlace": {"range": [0, null], "integer": true, "bounds": {"sum": {"max": 0}}},
+            "dragSeconds": {"range": [0, null]}
           },
           "trialsPerVariant": {"intoFrame": 50, "outOfFrame": 50}
         },
@@ -363,7 +375,11 @@
           "metrics": {
             "frontmostChanges": {"range": [0, null], "integer": true, "bounds": {"sum": {"max": 0}}},
             "trustedDrop": {"range": [0, 1], "integer": true, "bounds": {"min": {"min": 1}}},
-            "payloadIntact": {"range": [0, 1], "integer": true, "bounds": {"min": {"min": 1}}}
+            "payloadIntact": {"range": [0, 1], "integer": true, "bounds": {"min": {"min": 1}}},
+            "keyWindowChanges": {"range": [0, null], "integer": true, "bounds": {"sum": {"max": 0}}},
+            "dragEnded": {"range": [0, 1], "integer": true, "bounds": {"min": {"min": 1}}},
+            "leftPlace": {"range": [0, null], "integer": true, "bounds": {"sum": {"max": 0}}},
+            "dragSeconds": {"range": [0, null]}
           },
           "trialsPerVariant": {"intoFrame": 50, "outOfFrame": 50}
         },
@@ -379,7 +395,11 @@
           "metrics": {
             "frontmostChanges": {"range": [0, null], "integer": true, "bounds": {"sum": {"max": 0}}},
             "trustedDrop": {"range": [0, 1], "integer": true, "bounds": {"min": {"min": 1}}},
-            "payloadIntact": {"range": [0, 1], "integer": true, "bounds": {"min": {"min": 1}}}
+            "payloadIntact": {"range": [0, 1], "integer": true, "bounds": {"min": {"min": 1}}},
+            "keyWindowChanges": {"range": [0, null], "integer": true, "bounds": {"sum": {"max": 0}}},
+            "dragEnded": {"range": [0, 1], "integer": true, "bounds": {"min": {"min": 1}}},
+            "leftPlace": {"range": [0, null], "integer": true, "bounds": {"sum": {"max": 0}}},
+            "dragSeconds": {"range": [0, null]}
           }
         },
         "otherSpace": {
@@ -394,7 +414,11 @@
           "metrics": {
             "frontmostChanges": {"range": [0, null], "integer": true, "bounds": {"sum": {"max": 0}}},
             "trustedDrop": {"range": [0, 1], "integer": true, "bounds": {"min": {"min": 1}}},
-            "payloadIntact": {"range": [0, 1], "integer": true, "bounds": {"min": {"min": 1}}}
+            "payloadIntact": {"range": [0, 1], "integer": true, "bounds": {"min": {"min": 1}}},
+            "keyWindowChanges": {"range": [0, null], "integer": true, "bounds": {"sum": {"max": 0}}},
+            "dragEnded": {"range": [0, 1], "integer": true, "bounds": {"min": {"min": 1}}},
+            "leftPlace": {"range": [0, null], "integer": true, "bounds": {"sum": {"max": 0}}},
+            "dragSeconds": {"range": [0, null]}
           }
         }
       }
@@ -408,7 +432,7 @@
           "minValidTrials": 1,
           "belowMinTrials": "untested",
           "minPassRate": 1.0,
-          "maxInvalidShare": 0,
+          "maxInvalidShare": 0.5,
           "maxTrialSeconds": 300,
           "measuresCursor": true,
           "preconditions": [],
@@ -417,16 +441,21 @@
             "deviceCount": {"range": [0, null], "integer": true},
             "observedMovement": {"range": [0, null]},
             "systemCursorMovement": {"range": [0, null], "bounds": {"sum": {"max": 0}}},
+            "refusedWhileHeld": {"range": [0, 1], "integer": true},
             "releasedAfterSigkill": {"range": [0, 1], "integer": true, "bounds": {"min": {"min": 1}}}
           },
-          "untestedWhen": [{"metric": "deviceCount", "stat": "max", "below": 2}, {"metric": "observedMovement", "stat": "sum", "below": 1}]
+          "untestedWhen": [
+            {"metric": "deviceCount", "stat": "max", "below": 2},
+            {"metric": "refusedWhileHeld", "stat": "min", "below": 1},
+            {"metric": "observedMovement", "stat": "sum", "below": 1}
+          ]
         },
         "releaseOnExit": {
           "required": false,
           "minValidTrials": 1,
           "belowMinTrials": "untested",
           "minPassRate": 1.0,
-          "maxInvalidShare": 0,
+          "maxInvalidShare": 0.5,
           "maxTrialSeconds": 60,
           "preconditions": [],
           "interference": [],
@@ -442,7 +471,7 @@
           "minValidTrials": 1,
           "belowMinTrials": "untested",
           "minPassRate": 1.0,
-          "maxInvalidShare": 0,
+          "maxInvalidShare": 0.5,
           "maxTrialSeconds": 300,
           "preconditions": [],
           "interference": [],

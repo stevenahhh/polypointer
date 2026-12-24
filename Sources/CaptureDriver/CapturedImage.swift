@@ -88,6 +88,9 @@ enum WindowBorder {
     /// Of 255. A translucent window lies above it.
     private static let faint: UInt8 = 25
 
+    /// Nothing at all was drawn, not even a shadow, as for a window that has not drawn itself yet.
+    static func isBlank(_ image: CGImage) -> Bool { strongestAlpha(in: image) == 0 }
+
     /// True when all four outermost lines are nearly transparent: a shadow, or a window that draws
     /// nothing up to its frame, which looks the same. Also true when it cannot be told.
     static func isEmpty(in image: CGImage) -> Bool {

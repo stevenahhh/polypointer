@@ -76,6 +76,19 @@ enum SeizeGate {
 
     // MARK: - Before the gate
 
+    /// The mouse with the cable goes on by radio when its cable is pulled, if this receiver is attached.
+    private static let radioReceiver = DeviceName(vendor: 0x046D, product: 0xC539)
+
+    /// Tells the person as well, because step 3 cannot start then.
+    @MainActor
+    private static func isRadioAttached() async -> Bool {
+        guard HIDInterface.attached().contains(where: { $0.name == radioReceiver }) else { return false }
+        Run.say("the receiver \(radioReceiver) is attached, so the mouse would go on by radio; remove it before --unplug")
+        guide.show(.receiverAttached)
+        try? await Task.sleep(for: .seconds(readingTime))
+        return true
+    }
+
     @MainActor
     private static func rest(unplug: Bool) async -> Int32 {
         guard Run.attended else {
@@ -83,6 +96,7 @@ enum SeizeGate {
             return ExitCode.usage
         }
         guard await HumanSentinel.guardRun(tag: UInt64.random(in: 1...UInt64.max)) != nil else { return ExitCode.notRun }
+        if unplug, await isRadioAttached() { return ExitCode.failure }
         guide.show(unplug ? .restBeforeUnplug : .restBeforeSeize)
         let limit = Deadline(restLimit)
         while limit.left > 0 {
@@ -133,8 +147,11 @@ enum SeizeGate {
             Run.say("cannot store which mice moved")
             return ExitCode.failure
         }
+        let hasRadio = all.contains { $0.name == radioReceiver }
+        if hasRadio { Run.say("the receiver \(radioReceiver) is attached; remove it before --unplug") }
         Run.write(["type": "mice", "seize": "\(seize)", "keep": "\(keep)"], to: STDOUT_FILENO)
-        cue(.done, "if both are right, confirm them within 30 minutes: \(variable)=\(seize) \(keepVariable)=\(keep)", .listened)
+        cue(.done, "if both are right, confirm them within 30 minutes: \(variable)=\(seize) \(keepVariable)=\(keep)",
+            hasRadio ? .listenedWithReceiver : .listened)
         try? await Task.sleep(for: .seconds(readingTime))
         return ExitCode.ok
     }
@@ -321,6 +338,7 @@ enum SeizeGate {
             Run.say(refused)
             return ExitCode.usage
         }
+        if unplug, await isRadioAttached() { return ExitCode.failure }
         guard let log = GateLog(gate: "mouse-seize", settings: [:], planned: refused == nil && !unplug ? 2 : 1) else {
             return ExitCode.failure
         }
@@ -505,7 +523,7 @@ enum SeizeGate {
             await holder?.dismiss()
             return await end(false)
         }
-        cue(.move, "\(pair.seize) is seized. Unplug it now, without moving a mouse", .unplug)
+        cue(.move, "\(pair.seize) is seized. Turn it over, then unplug it. Move no other mouse", .unplug)
         metrics["unplugged"] = await becomes(attached: false) ? 1 : 0
         guard metrics["unplugged"] == 1 else {
             await holder.end()
@@ -517,7 +535,7 @@ enum SeizeGate {
             trial.fail(["childEnded": 0])
             await holder.dismiss()
         }
-        cue(.stop, "unplugged. Turn it over, plug it in again, and touch no mouse until the third sound", .plugIn)
+        cue(.stop, "unplugged. Leave it turned over, plug it in again, and touch no mouse until the third sound", .plugIn)
         metrics["replugged"] = await becomes(attached: true) ? 1 : 0
         guard metrics["replugged"] == 1 else { return await end(false) }
         let released = await isReleased(pair, log)
@@ -583,8 +601,8 @@ enum SeizeGate {
     }
 
     private static func explainSounds(unplug: Bool) {
-        Run.say("first sound, high (Ping): " + (unplug ? "unplug the second mouse" : "move only the second mouse"))
-        Run.say("second sound, deep (Basso): " + (unplug ? "turn it over and plug it in again" : "stop, and take the hand off every mouse"))
+        Run.say("first sound, high (Ping): " + (unplug ? "turn the second mouse over, then unplug it" : "move only the second mouse"))
+        Run.say("second sound, deep (Basso): " + (unplug ? "plug it in again" : "stop, and take the hand off every mouse"))
         Run.say("third sound, long (Glass): done. Without it, the run was cut off and is repeated")
     }
 }

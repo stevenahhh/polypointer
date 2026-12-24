@@ -119,7 +119,8 @@ log.finish()                                      // the run did what it set out
   - Then `scripts/gui-run --attended ProbeDriver seize-gate --rest && POLY_SEIZE_DEVICE=<seize>
     POLY_KEEP_DEVICE=<keep> scripts/gui-run ProbeDriver seize-gate`. The first command explains the step and
     ends after a minute without input.
-  - Then both again with `--unplug` at the end of each. After that the passive run is needed again.
+  - Then both again with `--unplug` at the end of each. After that the passive run is needed again. Both
+    refuse while the receiver 046d:c539 is attached, because the mouse would go on by radio.
   - A mouse with media or sleep keys, such as a receiver, is refused, because a seizure takes the keys too.
   - A touch of the other mouse, or of any mouse while none is seized, ends the run with `otherPointer`. Run it
     again; the build is not lost. A key or a click still blocks it.
@@ -253,7 +254,8 @@ Per gate:
   `--update` again after the required gate changed.
 - `replaysKeys`: the thing under test posts key events itself; see `humanInput` above.
 - `causeRequired`, and `causeSupport`: a `go` needs one passing and one failing variant with enough
-  trials each, in a sub-verdict that is itself `go`.
+  trials each, in a sub-verdict that is itself `go`. The two must be one of its `pairs`, which differ in
+  one factor.
 - `like`: the rules of another gate, except for the keys given here. `key-hold-private` is the
   key-hold gate of todo 19: the same rules with accelerators on, on top of same-app-focus-private.
 

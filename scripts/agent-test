@@ -123,6 +123,8 @@ def facts_by_name():
              ("the version of macOS", platform.release()), ("the version of macOS", told_by("/usr/bin/sw_vers", "-productVersion")),
              ("the time zone", os.path.realpath("/etc/localtime").partition("zoneinfo/")[2]),
              # macOS makes this name for each user.
+             # Claude Code names a folder for passing files by the number of the user.
+             ("the number of the user", f"claude-{person.pw_uid}"),
              ("the temporary folder of the user", SCRATCH.split("/")[-2])]
     return [(name, re.compile(rf"(?<![\w.]){re.escape(value)}(?![\w]|\.\d)", re.IGNORECASE)) for name, value in found if value]
 
@@ -264,6 +266,8 @@ def environment(claude, home=None):
         "OMO_NO_FALLBACK": "1", "SENPI_CLAUDE_SDK_OAUTH_ACCOUNT_FALLBACK": "0",
         "SENPI_CLAUDE_SDK_OAUTH_SETTING_SOURCES": "", "SENPI_CLAUDE_SDK_OAUTH_CLAUDEAI_CONNECTORS": "0",
         "OMO_DISABLE_TELEMETRY": "1", "PI_SKIP_VERSION_CHECK": "1", "DISABLE_AUTOUPDATER": "1",
+        # Claude Code would also send events about its use, apart from the requests to the model.
+        "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1", "DISABLE_TELEMETRY": "1",
         "SENPI_CONTEXT_FILES_AGENT_DIR_ONLY": "1",
     }
 
@@ -1143,7 +1147,7 @@ class StandInModel(http.server.ThreadingHTTPServer):
     """Takes the place of the service on this Mac. It keeps every request and answers each with one word."""
 
     def __init__(self):
-        self.requests, self.others = [], []
+        self.requests, self.headers, self.others = [], [], []
         super().__init__(("127.0.0.1", 0), StandInAnswer)
         threading.Thread(target=self.serve_forever, daemon=True).start()
 
@@ -1163,6 +1167,9 @@ class StandInAnswer(http.server.BaseHTTPRequestHandler):
         if self.path.split("?")[0] != "/v1/messages":
             return self.do_GET()
         self.server.requests.append(body)
+        # The login is never kept. The parts of a value are separate texts.
+        self.server.headers.append({name.lower(): "\n".join(re.split(r"[,;()]\s*", value)) for name, value in self.headers.items()
+                                    if name.lower() not in ("authorization", "x-api-key", "cookie")})
         usage = {"input_tokens": 1, "output_tokens": 1}
         message = {"id": "msg_invented", "type": "message", "role": "assistant", "model": body["model"], "content": [],
                    "stop_reason": None, "stop_sequence": None, "usage": usage}
@@ -1529,6 +1536,10 @@ class KnownText:
         def look(part, number, place):
             if place == "metadata.user_id.device_id" and re.fullmatch("[0-9a-f]{64}", str(part)):
                 self.facts.sent[Facts.IDENTIFIER_NAME] += 1
+            elif place == "headers.x-stainless-arch":
+                self.facts.sent["the architecture"] += 1
+            elif place in ("headers.anthropic-organization-id", "headers.anthropic-workspace-id"):
+                self.facts.sent["an identifier of the organization"] += 1
             elif place == "metadata.user_id.account_uuid" and part:
                 self.facts.sent["the account identifier"] += 1
             elif isinstance(part, dict):
@@ -1612,8 +1623,11 @@ def trial(find=programs, person=pwd.getpwuid(os.getuid()).pw_dir):
         lines, faults = reports.describe(person)
         facts = Facts(home)
         known = KnownText([omo, claude, os.path.join(HERE, "agent-test-server.py")], values_of(directory, agent.place), facts)
-        problems = judge_trial(model.requests, kept, home, agent.report()) + known.foreign(model.requests) + faults + started.changes()
-        seen = [*describe_trial(model.requests, model.others, before, home), known.describe(), *(
+        sent = [{**request, "headers": headers} for request, headers in zip(model.requests, model.headers)]
+        problems = judge_trial(model.requests, kept, home, agent.report()) + known.foreign(sent) + faults + started.changes()
+        seen = [*describe_trial(model.requests, model.others, before, home), known.describe(),
+                f"fields of the requests: {', '.join(sorted({name for request in model.requests for name in request}))}",
+                f"headers of the requests: {', '.join(sorted({name for headers in model.headers for name in headers}))}", *(
             f"sent about the person or the Mac: {name}, {count} times" for name, count in sorted(facts.sent.items())), *lines]
         if failure:
             with open(agent.errors, errors="replace") as f:

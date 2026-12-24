@@ -240,7 +240,7 @@ def install(case, place, versions=("5.1.187", "2.1.357")):
     ]:
         with open(path, "w") as f:
             # The text of the invented program, like the instructions that the real ones hold.
-            f.write(f"#!/bin/sh\n# You are an agent. Today is DATE, and you work in PLACE. type object ephemeral\nif [ \"$1\" = --version ]; then /bin/pwd -P > /dev/null || exit 1; echo '{said}'; exit; fi\n{otherwise}\n")
+            f.write(f"#!/bin/sh\n# You are an agent. Today is DATE, and you work in PLACE. type object ephemeral. Python-urllib identity close application/x-www-form-urlencoded\nif [ \"$1\" = --version ]; then /bin/pwd -P > /dev/null || exit 1; echo '{said}'; exit; fi\n{otherwise}\n")
         os.chmod(path, 0o700)
     return omo, claude
 
@@ -934,6 +934,12 @@ def the_facts():
             yield f"named: {name}", look(text) == (
                 [name], [] if name in t.Facts.ALLOWED else [f"{name} was sent, and the person was not asked about it"])
         yield "the temporary folder is not on the list", folder not in t.Facts.ALLOWED
+        for name, headers in {"the architecture": {"x-stainless-arch": "arm64"},
+                              "an identifier of the organization": {"anthropic-organization-id": "0f8fad5b-d9cb-469f-a165-70867728950e"}}.items():
+            yield f"named in a header: {name}", look("", headers=headers) == (
+                [name], [] if name in t.Facts.ALLOWED else [f"{name} was sent, and the person was not asked about it"])
+        yield "a header with another text is foreign", len(look("", headers={"x-other": "somebody else"})[1]) == 1
+        yield "the number of the user is foreign", len(look(f"/private/tmp/claude-{person.pw_uid}/x")[1]) == 1
         sent, foreign = look(f"- CPU: {processor} ({os.cpu_count()} cores)")
         yield "the processor and the number of cores have a name each", sent == ["the number of cores", "the processor"] and foreign == []
         yield "the address of the account is named", look("The user's email address is someone@example.com. ") == (["the address of the account"], [])

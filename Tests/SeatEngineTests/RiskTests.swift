@@ -98,6 +98,8 @@ private extension RiskControl {
         RiskControl(label: "Save", isRisky: true, form: .init(asksPassword: true)),
         RiskControl(label: "Save", isRisky: true, submits: true, form: .init()),
         RiskControl(label: "Show and incinerate", isRisky: true),
+        RiskControl(label: "이전", isRisky: true, why: "back, or transfer"),
+        RiskControl(label: "설정", isRisky: true, why: "settings, or apply"),
     ])
     func harmlessWordsDoNotOutweighOtherSignals(control: RiskControl) async {
         #expect(await control.assessment(on: .page).level > .safe)

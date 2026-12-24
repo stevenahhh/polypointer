@@ -4,7 +4,7 @@ import Foundation
 /// or longer one never does. Any other label counts as risky when a part of it is, after undoing disguises.
 enum RiskWords {
     private static let safeLabels: Set<String> = [
-        "저장", "취소", "닫기", "검색", "찾기", "복사", "새로고침", "뒤로", "이전", "도움말", "설정", "편집", "미리보기", "확대", "축소",
+        "저장", "취소", "닫기", "검색", "찾기", "복사", "새로고침", "뒤로", "도움말", "편집", "미리보기", "확대", "축소",
         "펼치기", "접기", "정렬", "필터", "홈", "메뉴", "재생", "일시 정지", "보낸 편지함", "받은 편지함", "보낸 메일함", "받은 메일함",
         "save", "cancel", "close", "search", "find", "copy", "refresh", "reload", "back", "previous", "help", "settings", "edit",
         "preview", "zoom in", "zoom out", "expand", "collapse", "sort", "filter", "home", "menu", "play", "pause",

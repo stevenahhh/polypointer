@@ -24,7 +24,7 @@ struct GuidePage: Sendable {
             """, buttons: [.start], clicks: 1...1)
     }
     static let clicksDuration = "5분 정도 걸리고, 클릭은 12~17번입니다. 끝에 창을 닫을 때 한 번 더 클릭합니다. 두 번 클릭은 2번으로 셌습니다."
-    static let screenDuration = "5분 정도 걸리고, 클릭은 10번 안팎입니다. 끝에 창을 닫을 때 한 번 더 클릭합니다."
+    static let screenDuration = "10분 정도 걸리고, 클릭은 10번 안팎입니다. 끝에 창을 닫을 때 한 번 더 클릭합니다."
     static let wait = GuidePage(title: "준비 중", text: "잠시 기다려 주세요.")
     /// `touched` are the settings the session asked the owner to change.
     static func end(touched: [String]) -> GuidePage {
@@ -99,14 +99,14 @@ struct GuidePage: Sendable {
         title: "11단계: 들어 보기", text: """
         곧 화면 오른쪽 위에 승인 창이 열립니다. 열릴 때 제목과 응답하는 방법을 읽어 주는지 들어 보세요.
 
-        승인 창의 제목 위에 포인터를 올리세요. 클릭하지 말고 Control, Option, Shift, F5를 함께 누르세요. 노트북 키보드에서는 Fn도 함께 \
-        누르세요. 그다음 Control과 Option을 누른 채로 오른쪽 화살표 키를 누를 때마다 다음 항목으로 넘어갑니다. 모든 항목과 두 버튼의 \
+        승인 창의 제목 위에 포인터를 올리세요. 클릭하지 말고 Fn, Control, Option, Shift, F5를 함께 누르세요. 키보드에 Fn 키가 없거나 \
+        기능 키를 Fn 없이 쓰신다면 Fn은 빼고 누르세요. 그다음 Control과 Option을 누른 채로 오른쪽 화살표 키를 누를 때마다 다음 항목으로 넘어갑니다. 모든 항목과 두 버튼의 \
         이름을 읽어 주는지 들어 보세요.
 
         이제 메뉴 막대의 Polypointer 아이콘을 클릭하세요. 아래쪽 화살표 키로 옮겨 가며 메뉴 항목도 읽어 주는지 들어 보세요. Esc 키를 \
         누르면 메뉴가 닫힙니다.
 
-        Command와 F5를 다시 누르면 VoiceOver가 꺼집니다. 노트북 키보드에서는 이때도 Fn을 함께 누르세요. 끝으로 "모두 들렸음"이나 \
+        Command와 F5를 다시 누르면 VoiceOver가 꺼집니다. 켤 때 Fn을 함께 누르셨다면 이때도 함께 누르세요. 끝으로 "모두 들렸음"이나 \
         "안 들린 것이 있음"을 고르세요.
         """, buttons: [.heard, .notHeard], clicks: 2...2)
 

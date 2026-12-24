@@ -36,7 +36,7 @@ public protocol ConfirmationGate: Sendable {
     func decide(_ request: ConfirmationRequest) async -> ConfirmationAnswer
 }
 
-/// The human-facing prompt; an implementation accepts only hardware input.
+/// The human-facing prompt; an implementation refuses every input it can tell is not the human's.
 public protocol ConfirmationPrompt: Sendable {
     func ask(_ request: ConfirmationRequest) async -> ConfirmationAnswer
 }

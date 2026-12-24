@@ -140,6 +140,17 @@ private final class WatchingBackend: InputBackend {
         #expect(next.isStopped && !next.told.hasFired)
     }
 
+    /// Its news has not reached the engine yet, but nobody can act any more.
+    @Test func aSnapshotShowsAStopThatIsOnItsWay() async throws {
+        let h = try Harness([])
+        #expect(h.host.unseenStop(since: 0) == nil)
+        let epoch = await h.engine.stopEpoch.request(.macSlept)
+        #expect(h.host.unseenStop(since: 0) == .macSlept)
+        let now = try await within { await h.host.snapshot() }
+        #expect(now.isStopped && now.stopCause == .macSlept && now.stopEpoch == epoch)
+        #expect(h.host.unseenStop(since: now.stopEpoch) == nil)
+    }
+
     @Test func everyPermitIsVoidBeforeAnybodyIsTold() {
         let stop = StopEpoch(), rounds = (0..<4).map { _ in Round(stop) }, seenVoid = Mutex<[Bool]>([])
         let checks = rounds.map { $0.permit().stopCheck }

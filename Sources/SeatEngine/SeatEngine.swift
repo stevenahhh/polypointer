@@ -57,9 +57,12 @@ public actor SeatEngine: CursorStream {
     public var isStopped: Bool { stopCause != nil }
 
     /// Offered by `SeatHost` only: the MCP host has no use for the seats of other clients.
+    /// A stop that is on its way counts, because no permit is valid any more.
     func snapshot() -> EngineSnapshot {
-        EngineSnapshot(
-            position: hub.position, isStopped: isStopped, stopCause: stopCause, stopEpoch: stopEpoch.current,
+        // Read first, so that a stop in between is not hidden by an epoch that seems to include it.
+        let epoch = stopEpoch.current, requested = stopEpoch.requested
+        return EngineSnapshot(
+            position: hub.position, isStopped: isStopped || requested != nil, stopCause: stopCause ?? requested, stopEpoch: epoch,
             seats: seats.sorted { $0.key.slot < $1.key.slot }.map { id, seat in
                 EngineSnapshot.Seat(id: id, lease: seat.lease, runningAction: seat.action?.intent)
             },
@@ -234,7 +237,7 @@ public actor SeatEngine: CursorStream {
         guard !isStopped else { return }
         let cause = session()
         takeRequestedStop()
-        if !isStopped, let cause { latch(cause, epoch: stopEpoch.advance()) }
+        if !isStopped, let cause { latch(cause, epoch: stopEpoch.advance(for: cause)) }
     }
 
     /// A stop that is on its way counts already, so a receipt tells it although the action ended first.

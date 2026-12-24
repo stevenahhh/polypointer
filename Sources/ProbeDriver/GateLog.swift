@@ -261,14 +261,16 @@ final class GateLog: @unchecked Sendable {
 
     /// Closes the log of the current run, if there is one, with the cause that ended it. Any thread
     /// may call it; it gives up after 0.2 s rather than wait for a thread that hangs while writing.
-    static func abortActive(_ cause: AbortCause) {
+    static func abortActive(_ cause: AbortCause, detail: [String: Any] = [:]) {
         let now = uptime().awake
         guard let log = active.withLock({ $0 }), log.lock.lock(before: Date(timeIntervalSinceNow: 0.2)) else { return }
         defer { log.lock.unlock() }
         guard !log.closed else { return }
         log.closed = true
         log.closedAt = now
-        log.emit(log.clock().merging(["type": "abort", "cause": cause.rawValue]) { $1 })
+        var line: [String: Any] = ["type": "abort", "cause": cause.rawValue]
+        if !detail.isEmpty { line["detail"] = detail }
+        log.emit(log.clock().merging(line) { $1 })
     }
 
     /// Records that the harness is about to post an event without its tag. False when that cannot be

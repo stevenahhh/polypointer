@@ -455,17 +455,15 @@ final class CaptureCases {
         let scene = try await place(base)
         try await focus("A")
         try await repeated(1, key: "A") { trial in
-            let output = (Run.runDirectory ?? NSTemporaryDirectory()) + "/without-grant.json"
+            let output = (Run.runDirectory ?? NSTemporaryDirectory()) + "/without-grant-\(UUID().uuidString).json"
             let windows = Self.windowsOnScreen()
-            let configuration = NSWorkspace.OpenConfiguration()
-            configuration.arguments = [
+            let arguments = [
                 "capture", "--without-grant", "--pid", "\(scene.window.pid)", "--window", "\(scene.window.windowID)",
                 "--output", output,
             ]
-            configuration.activates = false
-            configuration.createsNewApplicationInstance = true
-            configuration.addsToRecentItems = false
-            guard let app = try? await NSWorkspace.shared.openApplication(at: url, configuration: configuration) else {
+            guard let app = try? await AppLaunch.open(
+                url, as: AppLaunch.driverWithoutGrant, arguments: arguments, activates: false)
+            else {
                 return self.harnessFailure(trial, "the copy did not start")
             }
             self.log.process(app.processIdentifier, role: .app)
@@ -633,7 +631,7 @@ final class CaptureCases {
         if !missed.isEmpty { trial.fail(missed) }
         if missed.isEmpty, let path = picture {
             picture = nil
-            if (try? image.data.write(to: URL(filePath: path), options: .atomic)) == nil { Run.say("cannot write the picture") }
+            if !Run.create(image.data, at: path) { Run.say("cannot write the picture, or it exists already") }
         }
         return Outcome(pass: missed.isEmpty, metrics: metrics, detail: numbers(shot.seen))
     }

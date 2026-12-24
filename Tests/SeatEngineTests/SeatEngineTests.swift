@@ -57,6 +57,21 @@ private let pointerDrag = Intent.drag(from: .point(WindowPoint(x: 1, y: 1)), to:
         #expect(try await h.leased(seat) == nil)
     }
 
+    @Test func anActionForAnotherWindowThanTheLeasedOneIsRefused() async throws {
+        let backend = FakeBackend(.accessibility)
+        let h = try Harness([backend])
+        let seat = try await h.seat()
+        try await h.lease(Fixture.otherAgentWindow, for: seat)
+
+        for expected in [Fixture.agentWindow, nil] {
+            let receipt = try await within { await h.engine.perform(click, seat: seat, in: expected) }
+            #expect(receipt.outcome == .refused(.leaseLost))
+        }
+        #expect(backend.performCount == 0)
+        let receipt = try await within { await h.engine.perform(click, seat: seat, in: Fixture.otherAgentWindow) }
+        #expect(receipt.outcome == verifiedClick)
+    }
+
     @Test func closedWindowEndsTheLease() async throws {
         let backend = FakeBackend(.accessibility)
         let h = try Harness([backend])

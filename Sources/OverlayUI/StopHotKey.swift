@@ -83,6 +83,7 @@ final class SystemHotKeyRegistrar: HotKeyRegistrar {
 
     private var hotKeys: [KeyCombination: EventHotKeyRef] = [:]
     private var handler: EventHandlerRef?
+    private var tracking: CFRunLoopObserver?
     private var onPress: (@MainActor () -> Void)?
 
     func register(_ combination: KeyCombination, onPress: @escaping @MainActor () -> Void) -> Bool {
@@ -104,7 +105,8 @@ final class SystemHotKeyRegistrar: HotKeyRegistrar {
     private func removeUnusedHandler() {
         guard hotKeys.isEmpty else { return }
         if let handler { RemoveEventHandler(handler) }
-        (handler, onPress) = (nil, nil)
+        if let tracking { CFRunLoopObserverInvalidate(tracking) }
+        (handler, tracking, onPress) = (nil, nil, nil)
     }
 
     /// Exclusive, so a combination another app holds exclusively is reported and not shared.
@@ -126,7 +128,25 @@ final class SystemHotKeyRegistrar: HotKeyRegistrar {
             MainActor.assumeIsolated { registrar.onPress?() }
             return noErr
         }, 1, &pressed, Unmanaged.passUnretained(self).toOpaque(), &handler)
-        return status == noErr
+        guard status == noErr else { return false }
+        tracking = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue, true, 0) { _, _ in
+            MainActor.assumeIsolated { Self.deliverPresses() }
+        }
+        CFRunLoopAddObserver(CFRunLoopGetMain(), tracking, CFRunLoopMode(RunLoop.Mode.eventTracking.rawValue as CFString))
+        return true
+    }
+
+    /// An open menu, also a submenu, fetches the events and leaves a press of the shortcut in the queue until it
+    /// closes. A menu item cannot hear it either, because the system makes this event of the key before any menu
+    /// sees it. This asks for no other event, so it learns of no other key.
+    private static func deliverPresses() {
+        var pressed = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
+        let queue = GetMainEventQueue()
+        while let event = AcquireFirstMatchingEventInQueue(queue, 1, &pressed, OptionBits(kEventQueueOptionsNone)) {
+            defer { ReleaseEvent(event) }
+            guard RemoveEventFromQueue(queue, event) == noErr else { return }
+            SendEventToEventTarget(event, GetEventDispatcherTarget())
+        }
     }
 
     /// Whether an enabled shortcut from System Settings uses the combination.

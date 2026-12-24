@@ -34,6 +34,31 @@ import Testing
         #expect(try await Self.vacated(events, h) == [.vacated(seat, window)])
     }
 
+    enum End: CaseIterable { case limitPassed, windowClosed }
+
+    /// The engine stops waiting for the release, but the backend is still at work in the window.
+    @Test(arguments: End.allCases) func aReleaseThatStillRunsDelaysTheNews(_ end: End) async throws {
+        let gate = Signal(), backend = GestureBackend(releaseGate: gate), h = try Harness([backend])
+        let events = h.engine.cursorEvents(), window = Fixture.agentWindow
+        let seat = try await h.seat()
+        let closing = Task { try await h.close(seat) }
+        try await wait(backend.releaseEntered)
+        switch end {
+        case .limitPassed:
+            try await within { await h.clock.waitForSleepers(1) }
+            h.clock.advance(by: Fixture.limits.releaseTimeout)
+            #expect(try await within { try await closing.value } == .closed(unreleased: [backend.kind]))
+        case .windowClosed: try await h.windowClosed(window)
+        }
+        #expect(try await Self.vacated(events, h).isEmpty)
+        #expect(try await within { await h.host.snapshot().leaving } == [window])
+        let told = Task { await events.first { if case .vacated = $0.event { true } else { false } }?.event }
+        gate.fire()
+        #expect(try await within { await told.value } == .vacated(seat, window))
+        #expect(try await within { await h.host.snapshot().leaving }.isEmpty)
+        if end == .windowClosed { _ = try await within { try await closing.value } }
+    }
+
     @Test func aWindowThatClosesDuringAnActionIsVacatedAfterTheRelease() async throws {
         let gate = Signal(), backend = GestureBackend(releaseGate: gate), h = try Harness([backend])
         let events = h.engine.cursorEvents()

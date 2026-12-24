@@ -26,6 +26,19 @@ struct CaptureProbeTests {
         #expect(seen.error == nil && seen.refusal == nil)
     }
 
+    /// The second lookup comes right before the picture and the third right after it.
+    @Test func theLookupsAroundThePictureAreTimed() async throws {
+        let desk = Desk(), listed = Mutex<UInt64>(0), last = Mutex<UInt64>(0)
+        desk.during(.listing) { listed.withLock { $0 = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW) } }
+        desk.during(.lookup(4)) { last.withLock { $0 = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW) } }
+        let seen = try await measure(desk).1
+        let before = try #require(seen.lookupBeforePicture), after = try #require(seen.lookupAfterPicture)
+        #expect(listed.withLock { $0 } <= before)
+        #expect(try before <= #require(seen.pictureStart))
+        #expect(try after >= #require(seen.pictureEnd))
+        #expect(after <= last.withLock { $0 })
+    }
+
     @Test(arguments: ["listing", "filter", "conversion", "pictureSize", "screenRect", "border"])
     func theRefusingCheckIsNamed(name: String) async throws {
         let refusal = try #require(CaptureMeasurement.Refusal(rawValue: name))

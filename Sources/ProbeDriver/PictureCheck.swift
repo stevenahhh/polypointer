@@ -12,6 +12,16 @@ struct Color: Equatable, Sendable {
         self.init(value >> 16, value >> 8 & 0xFF, value & 0xFF)
     }
 
+    var hex: String { [red, green, blue].map { ($0 < 16 ? "0" : "") + String($0, radix: 16, uppercase: true) }.joined() }
+
+    /// Whether the parts that are full in `other` stand out from those that are empty, however dark both are.
+    func hasHue(of other: Color) -> Bool {
+        let parts = [(red, other.red), (green, other.green), (blue, other.blue)]
+        guard let low = parts.filter({ $0.1 == 255 }).map(\.0).min(), let high = parts.filter({ $0.1 == 0 }).map(\.0).max()
+        else { return false }
+        return low - high > 24
+    }
+
     func isNear(_ other: Color, _ tolerance: Int) -> Bool {
         abs(red - other.red) <= tolerance && abs(green - other.green) <= tolerance && abs(blue - other.blue) <= tolerance
     }
@@ -31,17 +41,45 @@ enum PictureCheck {
         /// For every marker how far it is from its place, in window points; nil when it was not found.
         let distances: [Double?]
         /// Pixels in a color that belongs to something else, such as the covering window.
-        let forbidden: Int
+        var forbidden: Int { strangers.reduce(0) { $0 + $1.count } }
+        /// Where they are, for each such color that was found.
+        let strangers: [Stranger]
+        /// The color in the middle of every marker's place.
+        let centers: [Color]
         /// Pixels inside the content that are neither background nor marker: a sheet, a menu, a cursor.
         let foreign: Int
     }
 
+    /// Pixels near one forbidden color: how many, the box around them from the top left in pixels, and their
+    /// mean color. This says what they are without a picture.
+    struct Stranger: Sendable {
+        let near: Color
+        var count = 0
+        var box = (left: Int.max, top: Int.max, right: 0, bottom: 0)
+        var sum = (0, 0, 0)
+
+        mutating func add(_ color: Color, _ x: Int, _ y: Int) {
+            count += 1
+            box = (min(box.left, x), min(box.top, y), max(box.right, x), max(box.bottom, y))
+            sum = (sum.0 + color.red, sum.1 + color.green, sum.2 + color.blue)
+        }
+
+        var json: [String: Any] {
+            ["near": near.hex, "count": count, "box": [box.left, box.top, box.right, box.bottom],
+             "mean": Color(sum.0 / count, sum.1 / count, sum.2 / count).hex]
+        }
+    }
+
+    static let forbiddenTolerance = 60
     /// A parent of a sheet can be dimmed, so the tolerance is wide. Colors of markers and of other
     /// windows differ from each other by 128 or more in some part.
     private static let tolerance = 100
     private static let reach = 36.0
 
-    static func read(_ png: Data, scale: Double, markers: [Marker], forbidden: [Color]) -> Reading? {
+    /// `isDimmed`: the window may be darker than any tolerance, so its markers are known by their hue.
+    static func read(
+        _ png: Data, scale: Double, markers: [Marker], forbidden: [Color], isDimmed: Bool = false
+    ) -> Reading? {
         guard let source = CGImageSourceCreateWithData(png as CFData, nil),
               let image = CGImageSourceCreateImageAtIndex(source, 0, nil),
               let space = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
@@ -68,7 +106,7 @@ enum PictureCheck {
                 var (sumX, sumY, count) = (0.0, 0.0, 0.0)
                 for y in rows(marker.center.y - reach, marker.center.y + reach) {
                     for x in columns(marker.center.x - reach, marker.center.x + reach)
-                    where color(x, y).isNear(marker.color, tolerance) {
+                    where isDimmed ? color(x, y).hasHue(of: marker.color) : color(x, y).isNear(marker.color, tolerance) {
                         sumX += Double(x) + 0.5
                         sumY += Double(y) + 0.5
                         count += 1
@@ -79,16 +117,23 @@ enum PictureCheck {
                 return hypot(sumX / count / scale - marker.center.x, sumY / count / scale - marker.center.y)
             }
 
-            var strangers = 0
+            var strangers = forbidden.map { Stranger(near: $0) }
             for y in 0..<height {
-                for x in 0..<width where forbidden.contains(where: { color(x, y).isNear($0, 60) }) { strangers += 1 }
+                for x in 0..<width {
+                    let c = color(x, y)
+                    if let index = forbidden.firstIndex(where: { c.isNear($0, forbiddenTolerance) }) { strangers[index].add(c, x, y) }
+                }
+            }
+            strangers.removeAll { $0.count == 0 }
+            let centers = markers.map { marker in
+                color(min(max(Int(marker.center.x * scale), 0), width - 1), min(max(Int(marker.center.y * scale), 0), height - 1))
             }
 
             // The markers sit 36 points inside the content. A margin of 24 leaves out the title bar and
             // the rounded corners.
             let xs = markers.map(\.center.x), ys = markers.map(\.center.y)
             guard let left = xs.min(), let right = xs.max(), let top = ys.min(), let bottom = ys.max() else {
-                return Reading(distances: distances, forbidden: strangers, foreign: 0)
+                return Reading(distances: distances, strangers: strangers, centers: centers, foreign: 0)
             }
             let area = (x: columns(left - 12, right + 12), y: rows(top - 12, bottom + 12))
             var counts: [Int: Int] = [:]
@@ -110,7 +155,7 @@ enum PictureCheck {
                     if !isMarker { foreign += 1 }
                 }
             }
-            return Reading(distances: distances, forbidden: strangers, foreign: foreign)
+            return Reading(distances: distances, strangers: strangers, centers: centers, foreign: foreign)
         }
     }
 
@@ -128,7 +173,7 @@ enum PictureCheck {
         let markers = zip(centers, colors).map { Marker(center: CGPoint(x: $0.0, y: $0.1), side: 24, color: $1) }
         let orange = Color(255, 128, 0)
 
-        func picture(_ scale: Double, shift: Double = 0, dim: Double = 1, extra: (CGRect, Color)? = nil) -> Reading? {
+        func picture(_ scale: Double, shift: Double = 0, dim: Double = 1, isDimmed: Bool = false, extra: (CGRect, Color)? = nil) -> Reading? {
             let (w, h) = (Int(size.width * scale), Int(size.height * scale))
             guard let space = CGColorSpace(name: CGColorSpace.sRGB), let context = CGContext(
                 data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: space,
@@ -150,7 +195,7 @@ enum PictureCheck {
                   let output = CGImageDestinationCreateWithData(data, "public.png" as CFString, 1, nil) else { return nil }
             CGImageDestinationAddImage(output, image, nil)
             guard CGImageDestinationFinalize(output) else { return nil }
-            return read(data as Data, scale: scale, markers: markers, forbidden: [orange])
+            return read(data as Data, scale: scale, markers: markers, forbidden: [orange], isDimmed: isDimmed)
         }
         func worst(_ reading: Reading?) -> Double {
             reading.map { $0.distances.map { $0 ?? .infinity }.max() ?? .infinity } ?? .infinity
@@ -161,6 +206,10 @@ enum PictureCheck {
             ("clean", picture(2).map { $0.foreign == 0 && $0.forbidden == 0 } ?? false),
             ("a shift of 2 points", (1.8...2.2).contains(worst(picture(2, shift: 2)))),
             ("a dimmed parent", worst(picture(2, dim: 0.7)) < 0.1),
+            ("a parent dimmed beyond the tolerance", worst(picture(2, dim: 0.4)) == .infinity && worst(picture(2, dim: 0.4, isDimmed: true)) < 0.1),
+            ("a dimmed parent whose markers are shifted", (1.8...2.2).contains(worst(picture(2, shift: 2, dim: 0.4, isDimmed: true)))),
+            ("where the covering window is", picture(2, extra: (CGRect(x: 100, y: 20, width: 10, height: 5), orange))
+                .map { $0.strangers.count == 1 && $0.strangers[0].box == (200, 40, 219, 49) } ?? false),
             ("a missing marker", worst(picture(2, extra: (CGRect(x: 20, y: 40, width: 40, height: 50), orange))) == .infinity),
             ("the covering window", (picture(2, extra: (CGRect(x: 0, y: 0, width: 10, height: 10), orange))?.forbidden ?? 0) == 400),
             ("a cursor", (picture(2, extra: (CGRect(x: 150, y: 150, width: 8, height: 12), Color(0, 0, 0)))?.foreign ?? 0) > 300),

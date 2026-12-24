@@ -30,7 +30,9 @@ enum SeatTool: String, CaseIterable {
         call: each ended as it says, and the same number is the same action.
         Some reasons in receipts: person_focus_unknown means that the person may be in your window and it \
         is not known. no_backend means that Polypointer has no way to do this in this window, and trying \
-        again does not help. stale_element means that the element you named changed or is gone, so observe \
+        again does not help. app_not_responding means that the app gave no usable answer in time, perhaps \
+        because it is busy. Nothing was done. Wait a moment, observe again, and repeat the action if it is \
+        still right. stale_element means that the element you named changed or is gone, so observe \
         again. target_unknown means that Polypointer cannot tell what is at the point you named or has the \
         focus: name an element from observe instead, if the tool takes one. ambiguous_window means that \
         your window cannot be told apart from another one of its app, as tabs with equal titles cannot. \

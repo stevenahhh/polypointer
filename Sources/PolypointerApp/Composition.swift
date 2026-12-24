@@ -135,13 +135,7 @@ final class Composition {
     private func sessionEnds(_ cause: StopCause) {
         overlay.stopAll(for: cause)
         guard cause == .macSlept else { return }
-        let released = DispatchSemaphore(value: 0)
-        Task.detached(priority: .userInitiated) { [control] in
-            await control.stopAndReleaseEnded()
-            released.signal()
-        }
-        // The engine gives a release 2 s.
-        _ = released.wait(timeout: .now() + 3)
+        control.waitForRelease()
     }
 
     /// For the end of the app. The engine stops first, while the overlay still shows it; then every

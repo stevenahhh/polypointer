@@ -13,7 +13,7 @@ final class EngineControl: SeatControl {
     /// Longer than an orderly shutdown takes at worst: releasing input and telling every agent its
     /// receipts, each within its own limit. Like the limits of the agents it counts awake time only.
     static let endLimit = Duration.seconds(10)
-    /// For each of the two attempts to release input after that. The engine gives a release 2 s.
+    /// For each of the two attempts to release input after that, and before sleep. The engine gives a release 2 s.
     static let releaseLimit = Duration.seconds(3)
 
     private let host: SeatHost
@@ -45,8 +45,8 @@ final class EngineControl: SeatControl {
         if let cause = session.stopCause() { await host.stopAll(for: cause) }
     }
 
-    /// The first step of every way to quit. It stops the engine, waits for nothing and works on any
-    /// thread. If the process is still there after `endLimit`, it releases what is held and ends it. That
+    /// The first step of every way to quit. No event is allowed any more when it returns, also while the
+    /// engine is stuck. It waits for nothing and works on any thread. If the process is still there after `endLimit`, it releases what is held and ends it. That
     /// runs on a thread of its own: tasks need the engine or a free thread, which may be what hangs.
     func beginEnd() {
         let isFirst = ending.withLock { ending in
@@ -54,7 +54,7 @@ final class EngineControl: SeatControl {
             return !ending
         }
         guard isFirst else { return }
-        Task.detached(priority: .userInitiated) { [host] in await host.stopAll() }
+        host.beginStop(for: .humanStop)
         Thread.detachNewThread { [self] in
             _ = wait(DispatchSemaphore(value: 0), Self.endLimit)
             if !finishes({ [self] in await closeSeats() }) { _ = finishes { [host] in await host.releaseAtOnce() } }
@@ -71,8 +71,11 @@ final class EngineControl: SeatControl {
         return wait(done, Self.releaseLimit)
     }
 
-    /// Returns when a stop has arrived and no action holds input any more.
-    func stopAndReleaseEnded() async {
+    /// Before the Mac sleeps. Returns when a stop has arrived and no action holds input any more, or when
+    /// the engine took longer than it gives a release.
+    func waitForRelease() { _ = finishes { [self] in await stopAndReleaseEnded() } }
+
+    private func stopAndReleaseEnded() async {
         let events = host.cursorEvents()
         guard await !isAtRest() else { return }
         for await _ in events where await isAtRest() { return }

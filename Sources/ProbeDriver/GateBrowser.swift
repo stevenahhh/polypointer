@@ -202,9 +202,10 @@ final class GateBrowser {
         let hasExited = await ProcessExit.wait(pid, timeout: 10)
         client.disconnect()
         guard hasExited else { return false }
-        for _ in 0..<2 {
-            // Helper processes may write once more after the browser has gone.
+        for _ in 0..<20 {
+            // Helper processes may write once more after the browser has gone, so the profile must stay away.
             try? FileManager.default.removeItem(at: profile)
+            try? await Task.sleep(for: .milliseconds(100))
             if !FileManager.default.fileExists(atPath: profile.path) {
                 standby.dismiss()
                 return true
@@ -226,7 +227,7 @@ private final class Standby {
         read -r word
         [ "$word" = done ] && exit 0
         waited=0
-        while [ ! -s "$profile/browser-pid" ] && [ ! -L "$profile/SingletonLock" ] && [ $waited -lt 100 ]; do
+        while [ ! -s "$profile/browser-pid" ] && [ ! -L "$profile/SingletonLock" ] && [ $waited -lt 600 ]; do
           sleep 0.1; waited=$((waited + 1))
         done
         pid=$(cat "$profile/browser-pid" || readlink "$profile/SingletonLock"); pid=${pid##*-}

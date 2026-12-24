@@ -16,7 +16,6 @@ enum Overlay {
     @MainActor
     static func run(_ arguments: [String]) async -> Int32 {
         if arguments == ["--hold-shortcut"] { return await OverlayCases.holdShortcut() }
-        if arguments == ["--post-clicks"] { return await OverlayHelper.postClicks() }
         if arguments.first == "--self-check" { return await OverlayCheck.run(imagesIn: arguments.dropFirst().first) }
         guard let mode = mode(arguments) else {
             Run.say("usage: overlay --cases N[,N] (at most 50 trials, 4a and 4b only with 3 or 3w) | --seats 4 | --guide clicks|screen [--shortcut-by-hand]")
@@ -77,7 +76,7 @@ enum Overlay {
         let field = ClickField()
         let receiver = ClickReceiver(tag: tag, inbox: inbox) { place(of: $0, stage, [field.field]) }
         defer { withExtendedLifetime(receiver) {} }
-        let poster = OverlayPoster(tag: tag, sentinel: sentinel, log: log)
+        let poster = OverlayPoster(tag: tag, sentinel: sentinel)
         if cases.contains(where: { [.plainClick, .forgedClick].contains($0) }) {
             field.show(beside: .zero)
             _ = await OverlayStage.wait(1) { OverlayStage.center(of: field.field).map { OverlayPoster.windowOnTop(at: $0) } == field.windowNumber }
@@ -114,7 +113,7 @@ enum Overlay {
             withExtendedLifetime(receiver) {}
         }
         let session = OverlaySession(
-            log: log, stage: stage, poster: OverlayPoster(tag: tag, sentinel: sentinel, log: log), inbox: inbox, guide: guide)
+            log: log, stage: stage, poster: OverlayPoster(tag: tag, sentinel: sentinel), inbox: inbox, guide: guide)
         return await session.run(part, shortcutByHand: byHand) { try await TargetSession.launch(tag: tag, log: log) }
     }
 

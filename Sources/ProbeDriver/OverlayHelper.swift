@@ -1,16 +1,15 @@
 import AppKit
 
-/// A second ProbeDriver process for what another program would do. It ends when its input closes, also
-/// when this process dies.
+/// A second ProbeDriver process that holds the stop shortcut, as another program could. It posts nothing. It
+/// ends when its input closes, also when this process dies.
 @MainActor
 final class OverlayHelper {
-    let pid: pid_t
     /// What it said when it was ready.
     let firstLine: String
     private let input: FileHandle
 
-    private init(pid: pid_t, firstLine: String, input: FileHandle) {
-        (self.pid, self.firstLine, self.input) = (pid, firstLine, input)
+    private init(firstLine: String, input: FileHandle) {
+        (self.firstLine, self.input) = (firstLine, input)
     }
 
     /// Nil when it does not start or says nothing within 5 s.
@@ -34,30 +33,14 @@ final class OverlayHelper {
             try? input.fileHandleForWriting.close()
             return nil
         }
-        return OverlayHelper(pid: process.processIdentifier, firstLine: said.items[index], input: input.fileHandleForWriting)
+        return OverlayHelper(firstLine: said.items[index], input: input.fileHandleForWriting)
     }
-
-    func send(_ line: Data) -> Bool { (try? input.write(contentsOf: line + Data([0x0A]))) != nil }
 
     func close() { try? input.close() }
-
-    /// `overlay --post-clicks`: posts one half of a click for every line until its input closes.
-    static func postClicks() async -> Int32 {
-        print("ready")
-        fflush(stdout)
-        await Task.detached {
-            while let line = readLine() {
-                if let half = try? JSONDecoder().decode(ClickHalfOrder.self, from: Data(line.utf8)) {
-                    await MainActor.run { _ = half.event().map(half.post) }
-                }
-            }
-        }.value
-        return ExitCode.ok
-    }
 }
 
-/// One half of a posted click, complete enough for another process to post it.
-struct ClickHalfOrder: Codable {
+/// One half of a posted click.
+struct ClickHalfOrder {
     var isDown: Bool
     /// Global, with the origin at the top left.
     let point: CGPoint
@@ -130,14 +113,11 @@ extension TargetSession {
     /// way ends in ProbeTarget. It is logged and changes no verdict.
     func reach(by way: PostWay, from poster: OverlayPoster) async -> String {
         let state = await request(["cmd": "state"])
-        let frame = (state?.fields["frames"] as? [String: [String: Any]])?["A"]
-        guard let area = await canvas(), let window = (state?.fields["windowNumbers"] as? [String: Int])?["A"],
-              let x = (frame?["x"] as? NSNumber)?.doubleValue, let y = (frame?["y"] as? NSNumber)?.doubleValue
-        else { return "not tried" }
-        let point = CGPoint(x: area.midX, y: area.midY), corner = CGPoint(x: x, y: y)
+        guard let area = await canvas(), let window = (state?.fields["windowNumbers"] as? [String: Int])?["A"] else { return "not tried" }
+        let point = CGPoint(x: area.midX, y: area.midY)
         let start = mark
-        guard poster.half(isDown: true, at: point, on: window, .tagged, way, owner: (pid, corner)) else { return "not posted" }
-        _ = poster.half(isDown: false, at: point, on: window, .tagged, way, owner: (pid, corner))
+        guard poster.half(isDown: true, at: point, on: window, .tagged, way, owner: pid) else { return "not posted" }
+        _ = poster.half(isDown: false, at: point, on: window, .tagged, way, owner: pid)
         let arrived = await waitFor(from: start, timeout: 1) {
             $0.kind == "event" && $0.string("at") == "app" && $0.string("type") == "leftMouseUp" && $0.bool("tagged") == true
         }

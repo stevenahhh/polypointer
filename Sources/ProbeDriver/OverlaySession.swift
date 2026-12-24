@@ -259,7 +259,6 @@ final class OverlaySession {
     /// Finds the ways that keep forged fields, without a click of the owner. A way on which clicks do not
     /// arrive stays untested, and so does the session.
     private func survivingWays(_ session: TargetSession) async throws -> [PostWay] {
-        await poster.prepare()
         guide.show(.wait)
         // A forged click close to a real one would measure something else.
         try await pause(1)

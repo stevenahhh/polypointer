@@ -12,7 +12,8 @@ enum OverlayCheck {
         check("a batch has at most 50 trials", OverlayCase.parse("2,3") == nil && OverlayCase.parse("3,4a") == [.forgedClick, .forgedAfterMove])
         check("case 4 needs case 3", OverlayCase.parse("4a") == nil && OverlayCase.parse("4b,5") == nil)
         check("unknown and repeated cases are refused", OverlayCase.parse("5,99") == nil && OverlayCase.parse("5,5") == nil)
-        check("case 4 can follow case 3w", OverlayCase.parse("3w,4b") == [.forgedInWindow, .forgedWhileTyping])
+        check("case 4 can follow case 3w", OverlayCase.parse("3w,4b") == [.forgedInWindow, .forgedWhileTyping]
+            && OverlayCase.parse("3,3w,4a") == [.forgedClick, .forgedInWindow, .forgedAfterMove])
         check("case 11 comes last", OverlayCase.parse("11,12")?.last == .shortcutTaken)
         check("one failure fails", Tally(passed: 5, failed: 1).verdict(planned: 5) == "fail")
         check("a missing trial is not a pass", Tally(passed: 4, invalid: 1).verdict(planned: 5) == "untested")
@@ -139,12 +140,14 @@ enum OverlayCheck {
 
     /// The events are made and read, not posted.
     private static func checkEvents(_ check: (String, Bool) -> Void) {
+        check("a click that names its window goes to no tap", PostWay.allCases.allSatisfy { !$0.namesWindow || $0.tap == nil })
+        check("a window of nobody or of somebody else is no target", OverlayPoster.frame(of: 0, owner: getpid()) == nil
+            && OverlayPoster.frame(of: -1, owner: getpid()) == nil && OverlayPoster.frame(of: 1, owner: getpid()) == nil)
         for way in PostWay.allCases where !way.passesSentinel {
             let half = ClickHalfOrder(
                 isDown: true, point: CGPoint(x: 530, y: 440), window: 4321, inWindow: CGPoint(x: 30, y: 40), style: .forged, way: way,
                 pid: 77, tag: 5, time: 9_000_000)
-            let sent = (try? JSONEncoder().encode(half)).flatMap { try? JSONDecoder().decode(ClickHalfOrder.self, from: $0) }
-            guard let event = sent?.event(), let read = NSEvent(cgEvent: event) else { return check("\(way.rawValue): an event", false) }
+            guard let event = half.event(), let read = NSEvent(cgEvent: event) else { return check("\(way.rawValue): an event", false) }
             check("\(way.rawValue): \(way.namesWindow ? "names its window and the point in it" : "names no window")",
                 way.namesWindow
                     ? read.windowNumber == 4321 && abs(event.location.x - 30) <= 1 && abs(event.location.y - 40) <= 1

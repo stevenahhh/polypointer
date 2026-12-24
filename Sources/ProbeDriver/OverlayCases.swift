@@ -7,7 +7,7 @@ import SeatCore
 /// The screen cases of todo 10 that a program can run. The numbers are those of the final list in the
 /// evidence of todo 10.
 enum OverlayCase: String, CaseIterable {
-    /// 3w is case 3 with clicks that name the window of the prompt and the point in it.
+    /// 3w is case 3, on both buttons, with clicks that name the window of the prompt and the point in it.
     case plainClick = "2", forgedClick = "3", forgedInWindow = "3w", forgedAfterMove = "4a", forgedWhileTyping = "4b", keysAndPress = "5"
     case typing = "8", shortcut = "10a", fourSeats = "12", clickAtCursor = "13", fullScreen = "14", displayLink = "16"
     /// The last one ends the overlay that the others use.
@@ -16,7 +16,8 @@ enum OverlayCase: String, CaseIterable {
     var trials: Int {
         switch self {
         case .plainClick: 40
-        case .forgedClick, .forgedInWindow, .forgedAfterMove, .forgedWhileTyping, .typing: 20
+        case .forgedClick, .forgedAfterMove, .forgedWhileTyping, .typing: 20
+        case .forgedInWindow: 10
         case .keysAndPress: 8
         case .shortcut: 6
         case .clickAtCursor: 4
@@ -175,7 +176,6 @@ final class OverlayCases {
     // MARK: Clicks on the prompt (2, 3, 4)
 
     private func clicks(_ sub: String, _ style: ClickStyle, onDenyToo: Bool = false, ways: [PostWay], _ tally: inout Tally) async {
-        await poster.prepare()
         var fields: [String: String] = [:]
         for way in ways {
             var facts: [ClickFact] = []
@@ -195,7 +195,7 @@ final class OverlayCases {
                     return outcome
                 }
             }
-            var detail: [String: Any] = ["case": sub, "way": way.rawValue, "halves": ends]
+            var detail: [String: Any] = ["case": sub, "way": way.rawValue, "halves": ends, "mayPost": CGPreflightPostEventAccess()]
             if ends[ClickEnd.neverArrived.rawValue] != nil { detail["inProbeTarget"] = await session.reach(by: way, from: poster) }
             log.note("where clicks ended", detail: detail)
             guard sub.hasPrefix("3") else { continue }
@@ -504,13 +504,13 @@ final class OverlayCases {
                     x: area.minX + area.width * (index % 2 == 0 ? 0.25 : 0.75), y: area.minY + area.height * (index / 2 == 0 ? 0.25 : 0.75))
                 let isUnderCursor = stage.cursorPanels.contains { Self.globalFrame($0.frame).insetBy(dx: -1, dy: -1).contains(point) }
                 let mark = session.mark
-                guard isUnderCursor, poster.half(isDown: true, at: point, on: window, .tagged, .hid) else {
+                guard isUnderCursor, poster.half(isDown: true, at: point, on: window, .tagged, .hid, owner: session.pid) else {
                     poster.restorePointer()
                     return isUnderCursor
-                        ? Outcome(notMeasured: ["received": "window A was not on top"])
+                        ? Outcome(notMeasured: ["received": "window A was not on top or not of ProbeTarget"])
                         : Outcome(notMeasured: ["received": "no cursor at the point"])
                 }
-                _ = poster.half(isDown: false, at: point, on: window, .tagged, .hid)
+                _ = poster.half(isDown: false, at: point, on: window, .tagged, .hid, owner: session.pid)
                 let up = await session.waitFor(from: mark, timeout: 1) {
                     $0.kind == "event" && $0.string("at") == "canvas" && $0.string("type") == "leftMouseUp" && $0.string("win") == "A"
                 }

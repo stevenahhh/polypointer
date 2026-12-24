@@ -138,7 +138,7 @@ final class ClickReceiver {
         let origin: ClickFact.Origin = switch source?.getIntegerValueField(.eventSourceUnixProcessID) {
         case nil: .unknown
         case 0?: .device
-        case let pid? where OverlayPoster.pids.contains(pid): .harness
+        case Int64(getpid())?: .harness
         default: .other
         }
         let data = source?.getIntegerValueField(.eventSourceUserData) ?? 0
@@ -153,19 +153,20 @@ final class ClickReceiver {
 }
 
 /// Where a program can hand an event to the system.
-enum PostWay: String, CaseIterable, Codable, Sendable {
+enum PostWay: String, CaseIterable, Sendable {
     case hid, session, annotated, process
-    /// The same two, with the number of the window and the point in it, as an attacker would do it. AppKit
-    /// finds no window for the events of the other two.
-    case annotatedWindow = "annotated window", processWindow = "process window"
+    /// To a process, with the number of the window and the point in it, as an attacker would do it. AppKit finds
+    /// no window for the events of the last two. Such an event has the point in the window as its global point,
+    /// so it may not go to a tap, where it could reach a window of the owner.
+    case processWindow = "process window"
 
-    var namesWindow: Bool { self == .annotatedWindow || self == .processWindow }
+    var namesWindow: Bool { self == .processWindow }
 
     var tap: CGEventTapLocation? {
         switch self {
         case .hid: .cghidEventTap
         case .session: .cgSessionEventTap
-        case .annotated, .annotatedWindow: .cgAnnotatedSessionEventTap
+        case .annotated: .cgAnnotatedSessionEventTap
         case .process, .processWindow: nil
         }
     }
@@ -174,7 +175,7 @@ enum PostWay: String, CaseIterable, Codable, Sendable {
     var passesSentinel: Bool { self == .hid || self == .session }
 }
 
-enum ClickStyle: String, Codable, Sendable {
+enum ClickStyle: String, Sendable {
     /// Nothing about the origin is set.
     case plain
     /// The fields say that a device sent it.
@@ -184,65 +185,66 @@ enum ClickStyle: String, Codable, Sendable {
 }
 
 /// Posts left clicks, one half at a time, and keys. A click goes only to a window of ProbeDriver or
-/// ProbeTarget that is on top at that point, checked directly before posting. What skips the window server
-/// is posted by a helper, because an attacker would not be the process that shows the prompt.
+/// ProbeTarget that is on top at that point, checked directly before posting. Only the run itself posts: a
+/// second process that posts on request would lend the permission of ProbeDriver to whoever starts it.
 @MainActor
 final class OverlayPoster {
     private let tag: Int64
     private let sentinel: HumanSentinel
     private let keySource = CGEventSource(stateID: .privateState)
-    private let log: GateLog
-    private var helper: OverlayHelper?
     /// The press that was posted and not released yet.
     private var held: ClickHalfOrder?
     private var pointerBefore: CGPoint?
-    /// The processes that post for the harness.
-    private(set) static var pids: Set<Int64> = [Int64(getpid())]
     private static var times: Set<CGEventTimestamp> = []
     /// Ways on which macOS gives a posted event another time. The sentinel cannot match an announced
     /// event there, so such a click is posted only in an attended run.
     private(set) var changedTime: Set<PostWay> = []
 
-    init(tag: UInt64, sentinel: HumanSentinel, log: GateLog) {
+    init(tag: UInt64, sentinel: HumanSentinel) {
         self.tag = Int64(bitPattern: tag)
         self.sentinel = sentinel
-        self.log = log
         Run.atExit { [self] in
             releaseHeld()
             restorePointer()
-            helper?.close()
         }
     }
 
     /// The time of an event says nothing about its origin to the product.
     static func isOwn(_ event: CGEvent) -> Bool { times.contains(event.timestamp) }
 
-    /// Starts the helper. Without it nothing is posted on the ways that need it.
-    func prepare() async {
-        guard helper == nil else { return }
-        helper = await OverlayHelper.start("--post-clicks", log: log)
-        if let helper { Self.pids.insert(Int64(helper.pid)) }
-    }
-
     func canPost(_ style: ClickStyle, _ way: PostWay) -> Bool {
         style == .tagged || Run.attended || !way.passesSentinel || !changedTime.contains(way)
     }
 
     /// `point` is global with the origin at the top left. False when nothing was posted. A release that ends
-    /// a posted press goes to the window of that press; every other half needs `window` on top. `owner` is
-    /// needed for a window of another process: the process and the upper left corner of the window.
+    /// a posted press goes where that press went; every other half needs `window` on top. `owner` is the
+    /// process that must own the window, because the number of a window comes from ProbeTarget.
     func half(
-        isDown: Bool, at point: CGPoint, on window: Int, _ style: ClickStyle, _ way: PostWay,
-        owner: (pid: pid_t, corner: CGPoint)? = nil, time: CGEventTimestamp? = nil
+        isDown: Bool, at point: CGPoint, on window: Int, _ style: ClickStyle, _ way: PostWay, owner: pid_t = getpid(),
+        time: CGEventTimestamp? = nil
     ) -> Bool {
         if pointerBefore == nil { pointerBefore = CGEvent(source: nil)?.location }
-        guard canPost(style, way), !isDown && held != nil || Self.windowOnTop(at: point) == window else { return false }
-        guard let corner = owner?.corner ?? NSApp?.window(withWindowNumber: window).map({ Self.flip(CGPoint(x: $0.frame.minX, y: $0.frame.maxY)) })
-        else { return false }
+        guard canPost(style, way) else { return false }
+        let time = time ?? clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
+        if !isDown, var half = held {
+            (half.isDown, half.style, half.time) = (false, style, time)
+            return post(half)
+        }
+        guard let frame = Self.frame(of: window, owner: owner), Self.windowOnTop(at: point) == window else { return false }
         return post(ClickHalfOrder(
-            isDown: isDown, point: point, window: window, inWindow: CGPoint(x: point.x - corner.x, y: point.y - corner.y), style: style,
-            way: way, pid: owner?.pid ?? getpid(), tag: tag,
-            time: time ?? clock_gettime_nsec_np(CLOCK_UPTIME_RAW)))
+            isDown: isDown, point: point, window: window, inWindow: CGPoint(x: point.x - frame.minX, y: point.y - frame.minY), style: style,
+            way: way, pid: owner, tag: tag, time: time))
+    }
+
+    /// The frame of a window, global with the origin at the top left. Nil unless `owner` owns it.
+    static func frame(of window: Int, owner: pid_t) -> CGRect? {
+        guard let id = CGWindowID(exactly: window), id != 0,
+              let list = CGWindowListCopyWindowInfo([.optionIncludingWindow], id) as? [[String: Any]],
+              let info = list.first(where: { ($0[kCGWindowNumber as String] as? NSNumber)?.uint32Value == id }),
+              (info[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == owner,
+              let bounds = info[kCGWindowBounds as String] as? NSDictionary
+        else { return nil }
+        return CGRect(dictionaryRepresentation: bounds)
     }
 
     /// After clicks between those of the owner, whose pointer stays where it is.
@@ -271,14 +273,13 @@ final class OverlayPoster {
     }
 
     private func post(_ half: ClickHalfOrder) -> Bool {
+        guard let event = half.event() else { return false }
+        // A tap may deliver by the point of the event itself. The release of a posted press must go out anyway.
+        let endsPress = !half.isDown && held != nil
+        if half.way.tap != nil, !endsPress, Self.windowOnTop(at: event.location) != half.window { return false }
         Self.times.insert(half.time)
-        if half.way.passesSentinel {
-            guard let event = half.event() else { return false }
-            if half.style != .tagged, !Run.attended, !sentinel.announce(event) { return false }
-            half.post(event)
-        } else {
-            guard let helper, let line = try? JSONEncoder().encode(half), helper.send(line) else { return false }
-        }
+        if half.style != .tagged, half.way.passesSentinel, !Run.attended, !sentinel.announce(event) { return false }
+        half.post(event)
         held = half.isDown ? half : nil
         return true
     }

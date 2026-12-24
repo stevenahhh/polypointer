@@ -55,30 +55,73 @@ import Testing
     @Test func aLeasedTabKeepsItsLeaseWhileAnotherOneIsSelected() async throws {
         let backend = FakeBackend()
         let app = try TestApp(drivers: Drivers(backends: [backend], readers: [HarmlessReader()]))
-        func select(_ selected: WindowRef) {
-            let isFirst = selected == Desk.first, front = isFirst ? Desk.shownFirst : Desk.shownSecondAsTab
-            app.server.set(Desk.tabs(selected: selected))
-            app.accessibility.show([front], pid: Desk.first.pid)
-            app.accessibility.setTabs([AXTab(title: "A", isSelected: isFirst), AXTab(title: "B", isSelected: !isFirst)], of: front)
-        }
-        select(Desk.first)
+        app.selectTab(Desk.first)
         try await app.start()
         let agent = try await app.agent(leasing: Desk.first)
         try await eventually("the window is watched") { app.accessibility.isWatching(Desk.shownFirst) }
         try await eventually("the focus is known") { await app.isFocusKnown() }
-        select(Desk.second)
+        app.selectTab(Desk.second)
         app.accessibility.destroy(Desk.shownFirst)
         try await eventually("the watch was given up") {
-            app.composition.keeper.unwatchedTabs.withLock { $0 } == [Desk.first]
+            app.rememberedTabs == [Desk.first]
         }
         let click: [String: Any] = ["target": ["element": "e1"]]
         #expect(try await agent.call("click", click)["reason"] as? String == "tab_not_selected")
         #expect(await app.leases() == [Desk.first])
-        select(Desk.first)
+        app.selectTab(Desk.first)
         #expect(try await agent.call("click", click)["outcome"] as? String == "done")
         try await eventually("the window is watched again") { app.accessibility.isWatching(Desk.shownFirst) }
         #expect(backend.performed == [Desk.first])
         await app.stop()
+    }
+
+    /// The tab was leased while hidden, and the person selects it. With equal titles it cannot be told from
+    /// the other one, and with different ones the app may still show the other.
+    @Test(arguments: ["A", "B"])
+    func aLeasedTabKeepsItsLeaseWhenItIsSelected(titleOfSecond: String) async throws {
+        let app = try TestApp()
+        let agent = try await leaseHiddenTab(app, titleOfSecond)
+        try await failToWatchSelectedTab(app, agent, titleOfSecond)
+        #expect(await app.leases() == [Desk.first])
+
+        app.selectTab(Desk.first, titleOfSecond: "B")
+        _ = try await agent.call("windows_list")
+        try await eventually("the window is watched") { app.accessibility.isWatching(Desk.shownFirst) }
+        #expect(await app.leases() == [Desk.first])
+        await app.stop()
+    }
+
+    @Test(arguments: [false, true])
+    func aRememberedTabThatClosesEndsTheLease(afterAFailedWatch: Bool) async throws {
+        let app = try TestApp()
+        let agent = try await leaseHiddenTab(app, "B")
+        if afterAFailedWatch { try await failToWatchSelectedTab(app, agent, "B") }
+        app.server.set(Desk.tabs(selected: Desk.second).filter { $0.window != Desk.first })
+        _ = try await agent.call("windows_list")
+        try await eventually("the lease ended") { await app.leases().isEmpty }
+        #expect(app.rememberedTabs.isEmpty)
+        #expect(try await agent.call("observe")["error"] as? String == "lease_lost")
+        await app.stop()
+    }
+
+    private func leaseHiddenTab(_ app: TestApp, _ titleOfSecond: String) async throws -> Agent {
+        app.selectTab(Desk.second, titleOfSecond: titleOfSecond)
+        try await app.start()
+        let agent = try await app.agent(leasing: Desk.first)
+        try await eventually("the tab is remembered") { app.rememberedTabs == [Desk.first] }
+        return agent
+    }
+
+    /// The list takes the tab out of the remembered ones before it is answered, so what is waited for
+    /// comes after the new watch.
+    private func failToWatchSelectedTab(_ app: TestApp, _ agent: Agent, _ titleOfSecond: String) async throws {
+        app.selectTab(Desk.first, titleOfSecond: titleOfSecond, appIsLate: titleOfSecond != "A")
+        _ = try await agent.call("windows_list")
+        try await eventually("the watch failed") {
+            let hasEnded = await app.leases().isEmpty
+            return hasEnded || app.rememberedTabs == [Desk.first]
+        }
+        #expect(!app.accessibility.isWatching(Desk.shownFirst))
     }
 
     @Test(arguments: ["com.apple.keychainaccess", nil] as [String?])

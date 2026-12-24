@@ -16,6 +16,24 @@ struct WindowWatchTests {
         #expect(try await harness.next(of: catalog.closedWindows) == Fixture.a)
     }
 
+    @Test func onlyResizesOfAWatchedWindowAreCounted() async throws {
+        harness.accessibility.notifyResize(Fixture.shownA)
+        #expect(catalog.resizes(of: Fixture.a) == 0)
+        #expect(try await harness.watch(Fixture.a) == .watching)
+        harness.accessibility.notifyResize(Fixture.shownA)
+        harness.accessibility.notifyResize(Fixture.shownA)
+        #expect(catalog.resizes(of: Fixture.a) == 2 && catalog.resizes(of: Fixture.b) == 0)
+        try catalog.windows()
+        #expect(catalog.resizes(of: Fixture.a) == 2)
+    }
+
+    @Test func anAppThatDoesNotReportResizesIsWatchedAllTheSame() async throws {
+        harness.accessibility.refuseResizeObservers()
+        #expect(try await harness.watch(Fixture.a) == .watching)
+        harness.accessibility.notifyClose(Fixture.shownA)
+        #expect(harness.accessibility.liveCloseObservations == 0)
+    }
+
     /// `isKept`: the app keeps the closed window for later, so the server goes on listing it off screen.
     @Test(arguments: [false, true])
     func closeIsReportedWhenTheServerListsTheWindowALittleLonger(isKept: Bool) async throws {

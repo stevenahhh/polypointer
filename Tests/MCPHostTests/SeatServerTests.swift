@@ -113,7 +113,7 @@ import Testing
 
     @Test(arguments: [
         (.windowNotVisible, "window_not_visible"), (.notReadable, "not_readable"), (.notCapturable, "not_capturable"),
-        (.noElements, "no_elements"), (.indistinctElement, "indistinct_element"),
+        (.noElements, "no_elements"), (.indistinctElement, "indistinct_element"), (.windowTooLarge, "window_too_large"),
     ] as [(PerceptionError, String)])
     func aWindowThatCannotBeReadSaysWhyAndHasNoImage(_ failure: PerceptionError, _ code: String) async throws {
         let image = ObservedImage(data: Data([1]), mimeType: "image/png", scale: 2)
@@ -482,6 +482,7 @@ import Testing
     @Test(arguments: [
         ["guard_plan": "takeOverPointer"], ["window_id": 11], ["resume": true], ["risky": "no"],
         ["target": ["x": 1]], ["target": ["element": "e1", "x": 1, "y": 2]], ["expect": "Saved"],
+        ["target": ["element": "e1", "button": "right"]],
         ["expect": ["text": "Saved"]], ["expect": ["kind": "text_matches", "text": "Saved"]],
         ["expect": ["kind": "text_present"]], ["expect": ["kind": "text_absent", "text": ""]],
         ["expect": ["kind": "text_present", "text": "Saved", "within": ""]],

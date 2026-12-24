@@ -175,19 +175,20 @@ extension AccessibilityCalls {
     /// With `describe(_:limit:)` the only place that reads the value of an element for its content.
     func describe(_ element: AXElement) throws(AXCallFailure) -> (content: NodeContent, frame: CGRect?) {
         let attributes = try attributes(of: element)
-        let value: Result<AXContent?, AXCallFailure> = attributes.isSecure
-            ? .success(nil) : Result { () throws(AXCallFailure) in try self.value(of: element) }
-        return (try NodeContent(attributes, value), attributes.frame)
+        return (try content(of: element, attributes), attributes.frame)
+    }
+
+    private func content(of element: AXElement, _ attributes: AXAttributes) throws(AXCallFailure) -> NodeContent {
+        guard !attributes.isSecure else { return NodeContent(attributes, value: nil) }
+        return try NodeContent(attributes, Result { () throws(AXCallFailure) in try value(of: element) })
     }
 
     /// The same with the children. Nil for a secure text field, whose parts would tell the length of its value.
     func describe(
         _ element: AXElement, limit: Int
-    ) throws(AXCallFailure) -> (content: NodeContent, frame: CGRect?, children: Result<(elements: [AXElement], isAll: Bool), AXCallFailure>?) {
-        let attributes = try attributes(of: element)
-        guard !attributes.isSecure else { return (NodeContent(attributes, value: nil), attributes.frame, nil) }
-        let inside = try inside(of: element, limit: limit)
-        return (try NodeContent(attributes, inside.value), attributes.frame, inside.children)
+    ) throws(AXCallFailure) -> (content: NodeContent, frame: CGRect?, children: AXChildren?) {
+        let (attributes, children) = try attributesAndChildren(of: element, limit: limit)
+        return (try content(of: element, attributes), attributes.frame, children)
     }
 
     func attributesUnlessGone(of element: AXElement) throws(AXCallFailure) -> AXAttributes? {

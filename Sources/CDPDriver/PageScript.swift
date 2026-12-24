@@ -8,27 +8,62 @@ enum PageScript {
     (nonce) => {
       'use strict';
       const MAX_NODES = 30000, MAX_ELEMENTS = 1500, MAX_LABEL = 500, MAX_VALUE = 2000, MAX_TOKENS = 20000;
-      const SKIPPED = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'HEAD', 'META', 'LINK']);
-      const FRAMES = new Set(['IFRAME', 'FRAME', 'OBJECT', 'EMBED', 'FENCEDFRAME']);
+      const SKIPPED = new Set(['script', 'style', 'noscript', 'template', 'head', 'meta', 'link']);
+      const FRAMES = new Set(['iframe', 'frame', 'object', 'embed', 'fencedframe']);
       const TEXT_INPUTS = new Set(['text', 'search', 'url', 'tel', 'email', 'number', 'password', 'date', 'time',
         'datetime-local', 'month', 'week', 'color']);
+      const BUTTON_INPUTS = new Set(['button', 'submit', 'reset', 'image']);
 
-      // MARK: Tree
+      // MARK: Reading the DOM
 
-      const parentOf = (node) => node.assignedSlot || node.parentNode || node.host || null;
+      // A form answers with its fields and a document with its named elements before their own
+      // properties do, in this world too: <input name=parentNode> hides the parentNode of its form. So
+      // nothing in this script reads a property of a node from the node itself. `get` and `call` take
+      // it from the prototypes, which belong to this world and hold no names of the page.
+      const known = new WeakMap();
+      const find = (object, name) => {
+        const first = Object.getPrototypeOf(object);
+        if (!known.has(first)) known.set(first, new Map());
+        const names = known.get(first);
+        if (!names.has(name)) {
+          let proto = first, found;
+          while (proto && !(found = Object.getOwnPropertyDescriptor(proto, name))) proto = Object.getPrototypeOf(proto);
+          names.set(name, found);
+        }
+        return names.get(name);
+      };
+      const get = (object, name) => {
+        const property = find(object, name);
+        return property?.get ? Reflect.apply(property.get, object, []) : property?.value;
+      };
+      const call = (object, name, ...values) => Reflect.apply(get(object, name), object, values);
+      const list = (collection) => {
+        const length = collection ? get(collection, 'length') : 0;
+        return Array.from({ length }, (_, index) => call(collection, 'item', index));
+      };
+      const attribute = (el, name) => call(el, 'getAttribute', name);
+      const has = (el, name) => call(el, 'hasAttribute', name);
+      const isElement = (node) => get(node, 'nodeType') === 1;
+      const isText = (node) => get(node, 'nodeType') === 3;
+      const tagOf = (el) => get(el, 'localName');
+      const isFrame = (el) => FRAMES.has(tagOf(el));
+
+      const parentOf = (node) => get(node, 'assignedSlot') || get(node, 'parentNode')
+        || (get(node, 'nodeType') === 11 ? get(node, 'host') : null) || null;
       const contains = (outer, inner) => {
         for (let node = inner; node; node = parentOf(node)) if (node === outer) return true;
         return false;
       };
       const childrenOf = (el) => {
-        if (el.shadowRoot) return el.shadowRoot.childNodes;
-        const assigned = el.localName === 'slot' ? el.assignedNodes() : [];
-        return assigned.length ? assigned : el.childNodes;
+        const root = get(el, 'shadowRoot');
+        if (root) return list(get(root, 'childNodes'));
+        const assigned = tagOf(el) === 'slot' ? call(el, 'assignedNodes') : [];
+        return assigned.length ? assigned : list(get(el, 'childNodes'));
       };
-      const styleOf = (el) => el.ownerDocument.defaultView.getComputedStyle(el);
+      const styleOf = (el) => get(get(el, 'ownerDocument'), 'defaultView').getComputedStyle(el);
       const squash = (text) => text.replace(/\s+/g, ' ').trim();
       const clip = (text, limit) => text === null ? null : text.toWellFormed().slice(0, limit).toWellFormed();
-      const frameDocument = (el) => { try { return el.contentDocument || null; } catch { return null; } };
+      const frameDocument = (el) => { try { return get(el, 'contentDocument') || null; } catch { return null; } };
 
       // MARK: Secure fields
 
@@ -37,9 +72,9 @@ enum PageScript {
       const masks = (style) => (style.webkitTextSecurity || 'none') !== 'none';
       const isSecure = (el) => {
         if (everSecure.has(el)) return true;
-        const hint = (el.getAttribute('autocomplete') || '').toLowerCase();
-        const secure = (el.localName === 'input' && el.type === 'password') || /\b(current|new)-password\b/.test(hint)
-          || masks(styleOf(el));
+        const hint = (attribute(el, 'autocomplete') || '').toLowerCase();
+        const secure = (tagOf(el) === 'input' && get(el, 'type') === 'password')
+          || /\b(current|new)-password\b/.test(hint) || masks(styleOf(el));
         if (secure) everSecure.add(el);
         return secure;
       };
@@ -53,42 +88,54 @@ enum PageScript {
 
       // MARK: Description of one element
 
-      const isEditingHost = (el) => el.isContentEditable && !el.parentElement?.isContentEditable;
+      const isEditingHost = (el) => {
+        const parent = get(el, 'parentElement');
+        return get(el, 'isContentEditable') && !(parent && get(parent, 'isContentEditable'));
+      };
       // The role, and whether the element has it by itself. A role from the attribute is a claim of the
       // page, and one that this reader made up says nothing.
       const NONE = [null, 'unknown'];
       const native = (role) => [role, 'native'];
       const roleAndOrigin = (el) => {
-        const explicit = (el.getAttribute('role') || '').trim().split(/\s+/)[0].toLowerCase();
-        if (el.localName === 'input') {
-          if (el.type === 'hidden') return NONE;
-          if (TEXT_INPUTS.has(el.type)) return native('textfield');
-          if (['button', 'submit', 'reset', 'image'].includes(el.type)) return native('button');
-          return native({ checkbox: 'checkbox', radio: 'radio', range: 'slider', file: 'file' }[el.type] || 'textfield');
+        const tag = tagOf(el), explicit = (attribute(el, 'role') || '').trim().split(/\s+/)[0].toLowerCase();
+        if (tag === 'input') {
+          const type = get(el, 'type');
+          if (type === 'hidden') return NONE;
+          if (TEXT_INPUTS.has(type)) return native('textfield');
+          if (BUTTON_INPUTS.has(type)) return native('button');
+          return native({ checkbox: 'checkbox', radio: 'radio', range: 'slider', file: 'file' }[type] || 'textfield');
         }
-        if (el.localName === 'textarea' || isEditingHost(el)) return native('textfield');
-        if (el.localName === 'select') return native('combobox');
-        if (FRAMES.has(el.tagName)) return native('iframe');
+        if (tag === 'textarea' || isEditingHost(el)) return native('textfield');
+        if (tag === 'select') return native('combobox');
+        if (isFrame(el)) return native('iframe');
         if (explicit && explicit !== 'presentation' && explicit !== 'none') return [explicit.slice(0, 40), 'page'];
-        if (el.localName === 'button' || el.localName === 'summary') return native('button');
-        if (el.localName === 'a' && el.hasAttribute('href')) return native('link');
-        if (el.localName === 'img') return native('image');
-        if (el.getAttribute('draggable') === 'true' || el.hasAttribute('onclick') || el.tabIndex >= 0) return ['group', 'unknown'];
+        if (tag === 'button' || tag === 'summary') return native('button');
+        if (tag === 'a' && has(el, 'href')) return native('link');
+        if (tag === 'img') return native('image');
+        if (attribute(el, 'draggable') === 'true' || has(el, 'onclick') || get(el, 'tabIndex') >= 0) return ['group', 'unknown'];
         return NONE;
       };
       const roleOf = (el) => roleAndOrigin(el)[0];
+
+      // What an input of the kind of a button shows, or null for any other element.
+      const buttonText = (el) => {
+        if (tagOf(el) !== 'input' || !BUTTON_INPUTS.has(get(el, 'type'))) return null;
+        const type = get(el, 'type');
+        return type === 'image' ? get(el, 'alt') : get(el, 'value') || { submit: 'Submit', reset: 'Reset' }[type] || '';
+      };
 
       // The text a person sees in the element, without anything from a secure field.
       const visibleText = (root) => {
         let text = '', nodes = 0;
         const visit = (node, shown) => {
           if (++nodes > MAX_NODES || text.length > 20000) return;
-          if (node.nodeType === 3) { if (shown) text += node.data; return; }
-          if (node.nodeType !== 1 || SKIPPED.has(node.tagName) || FRAMES.has(node.tagName)) return;
-          const style = styleOf(node);
+          if (isText(node)) { if (shown) text += get(node, 'data'); return; }
+          if (!isElement(node) || SKIPPED.has(tagOf(node)) || isFrame(node)) return;
+          const style = styleOf(node), button = buttonText(node);
           if (style.display === 'none' || isSecure(node)) return;
-          if (['input', 'textarea', 'select'].includes(node.localName)) return;
-          if (node.localName === 'img') { text += ' ' + (node.alt || '') + ' '; return; }
+          if (button !== null) { text += ' ' + button + ' '; return; }
+          if (['input', 'textarea', 'select'].includes(tagOf(node))) return;
+          if (tagOf(node) === 'img') { text += ' ' + (get(node, 'alt') || '') + ' '; return; }
           const block = !style.display.startsWith('inline') && style.display !== 'contents';
           if (block) text += ' ';
           for (const child of childrenOf(node)) visit(child, style.visibility === 'visible');
@@ -99,37 +146,37 @@ enum PageScript {
       };
 
       const nameOf = (el, role) => {
-        const ids = (el.getAttribute('aria-labelledby') || '').split(/\s+/).filter(Boolean);
-        const referenced = ids.map((id) => el.getRootNode().getElementById?.(id)).filter(Boolean);
-        const named = squash(referenced.map(visibleText).join(' ')) || squash(el.getAttribute('aria-label') || '')
-          || squash([...(el.labels || [])].map(visibleText).join(' '));
+        const root = call(el, 'getRootNode');
+        const ids = isElement(root) ? [] : (attribute(el, 'aria-labelledby') || '').split(/\s+/).filter(Boolean);
+        const referenced = ids.map((id) => call(root, 'getElementById', id)).filter(Boolean);
+        const named = squash(referenced.map(visibleText).join(' ')) || squash(attribute(el, 'aria-label') || '')
+          || squash(list(get(el, 'labels')).map(visibleText).join(' '));
         if (named) return named;
-        if (el.localName === 'img') return squash(el.alt || el.title || '') || null;
-        if (el.localName === 'input' && role === 'button') {
-          const shown = el.type === 'image' ? el.alt : el.value || { submit: 'Submit', reset: 'Reset' }[el.type];
-          return squash(shown || el.title || '') || null;
-        }
-        const fallback = squash(el.getAttribute('placeholder') || '') || squash(el.title || '') || null;
+        const title = attribute(el, 'title') || '';
+        if (tagOf(el) === 'img') return squash(get(el, 'alt') || title) || null;
+        if (buttonText(el) !== null) return squash(buttonText(el) || title) || null;
+        const fallback = squash(attribute(el, 'placeholder') || '') || squash(title) || null;
         if (['textfield', 'combobox', 'iframe', 'slider', 'file'].includes(role)) return fallback;
         return visibleText(el) || fallback;
       };
 
       const valueOf = (el, role) => {
-        if (el.localName === 'select') return squash([...el.selectedOptions].map((option) => option.text).join(', '));
+        const tag = tagOf(el);
+        if (tag === 'select') return squash(list(get(el, 'selectedOptions')).map((option) => get(option, 'text')).join(', '));
         if (role === 'checkbox' || role === 'radio') {
-          return (el.localName === 'input' ? el.checked : el.getAttribute('aria-checked') === 'true') ? '1' : '0';
+          return (tag === 'input' ? get(el, 'checked') : attribute(el, 'aria-checked') === 'true') ? '1' : '0';
         }
-        if (el.localName === 'input') return ['button', 'file'].includes(role) ? null : el.value;
-        if (el.localName === 'textarea') return el.value;
-        return role === 'textfield' && el.isContentEditable ? editedText(el) : null;
+        if (tag === 'input') return ['button', 'file'].includes(role) ? null : get(el, 'value');
+        if (tag === 'textarea') return get(el, 'value');
+        return role === 'textfield' && get(el, 'isContentEditable') ? editedText(el) : null;
       };
 
       // The text of an editing host, read node by node so that a masked part stays out.
       const editedText = (host) => {
         let text = '';
         const visit = (node) => {
-          if (node.nodeType === 3) text += node.data;
-          else if (node.nodeType === 1 && !isSecure(node)) for (const child of node.childNodes) visit(child);
+          if (isText(node)) text += get(node, 'data');
+          else if (isElement(node) && !isSecure(node)) for (const child of list(get(node, 'childNodes'))) visit(child);
         };
         visit(host);
         return text.replace(/\u00a0/g, ' ');
@@ -159,30 +206,30 @@ enum PageScript {
         };
         const visit = (node, box, shown, spoken) => {
           if (++nodes > MAX_NODES) { found.truncated = true; return; }
-          if (node.nodeType === 3) {
-            if (shown && !spoken) { run ??= { el: box, text: '' }; run.text += node.data; }
+          if (isText(node)) {
+            if (shown && !spoken) { run ??= { el: box, text: '' }; run.text += get(node, 'data'); }
             return;
           }
-          if (node.nodeType !== 1 || SKIPPED.has(node.tagName)) return;
-          const style = styleOf(node);
+          if (!isElement(node) || SKIPPED.has(tagOf(node))) return;
+          const style = styleOf(node), shadow = get(node, 'shadowRoot');
           if (style.display === 'none') return;
           const inline = style.display.startsWith('inline') || style.display === 'contents';
           if (!inline) flush();
           const item = describe(node);
           if (item) { flush(); found.items.push(item); }
-          if (node.shadowRoot && watched.size < 500) watched.add(node.shadowRoot);
+          if (shadow && watched.size < 500) watched.add(shadow);
           if (isSecure(node)) { found.secure += 1; flush(); return; }
-          if (FRAMES.has(node.tagName)) {
-            const inner = frameDocument(node);
-            const area = node.getBoundingClientRect();
-            if (inner?.documentElement && withFrames) visit(inner.documentElement, inner.documentElement, true, false);
+          if (isFrame(node)) {
+            const inner = frameDocument(node), start = inner && get(inner, 'documentElement');
+            const area = call(node, 'getBoundingClientRect');
+            if (start && withFrames) visit(start, start, true, false);
             else if (!inner && area.width > 1 && area.height > 1) found.opaque = true;
             flush();
             return;
           }
-          if (['textarea', 'select'].includes(node.localName)) { flush(); return; }
+          if (['textarea', 'select'].includes(tagOf(node))) { flush(); return; }
           if (item && item.role === 'textfield') { flush(); return; }
-          const own = item && item.label !== null && !node.hasAttribute('aria-label') && !node.hasAttribute('aria-labelledby');
+          const own = item && item.label !== null && !has(node, 'aria-label') && !has(node, 'aria-labelledby');
           for (const child of childrenOf(node)) {
             visit(child, inline ? box : node, style.visibility === 'visible', spoken || own);
           }
@@ -202,17 +249,17 @@ enum PageScript {
       const printOf = (item) => JSON.stringify([item.role, item.label, item.role === 'text' ? '' : visibleText(item.el)]);
       const tokenFor = (item) => {
         const print = printOf(item);
-        const known = latest.get(item.el)?.find((token) => tokens.get(token)?.print === print);
-        if (known) return known;
+        const recent = latest.get(item.el)?.find((token) => tokens.get(token)?.print === print);
+        if (recent) return recent;
         const token = `${nonce}-${++issued}`;
-        tokens.set(token, { ref: new WeakRef(item.el), role: item.role, label: item.label, print });
+        tokens.set(token, { ref: new WeakRef(item.el), role: item.role, print });
         latest.set(item.el, [...(latest.get(item.el) || []).slice(-7), token]);
         if (tokens.size > MAX_TOKENS) tokens.delete(tokens.keys().next().value);
         return token;
       };
       const elementOf = (token) => {
         const el = tokens.get(token)?.ref.deref();
-        return el?.isConnected && el.ownerDocument === document ? el : null;
+        return el && get(el, 'isConnected') && get(el, 'ownerDocument') === document ? el : null;
       };
       // The nodes that hear a click on the element, from inside to outside. After them comes the window.
       const pathOf = (token) => {
@@ -229,14 +276,17 @@ enum PageScript {
       };
 
       const deepActive = () => {
-        let el = document.activeElement;
-        while (el?.shadowRoot?.activeElement) el = el.shadowRoot.activeElement;
+        let el = get(document, 'activeElement');
+        for (let root = el && get(el, 'shadowRoot'); root && get(root, 'activeElement'); root = get(el, 'shadowRoot')) {
+          el = get(root, 'activeElement');
+        }
         return el;
       };
+      const isBody = (el) => el === get(document, 'body');
       const hitAt = (x, y) => {
-        let el = document.elementFromPoint(x, y);
-        while (el?.shadowRoot) {
-          const inner = el.shadowRoot.elementFromPoint(x, y);
+        let el = call(document, 'elementFromPoint', x, y);
+        for (let root = el && get(el, 'shadowRoot'); root; root = get(el, 'shadowRoot')) {
+          const inner = call(root, 'elementFromPoint', x, y);
           if (!inner || inner === el) break;
           el = inner;
         }
@@ -244,14 +294,14 @@ enum PageScript {
       };
       // What a click at `el` acts on: the closest element that means something, or `el` itself.
       const actionable = (el) => {
-        for (let node = el; node; node = parentOf(node)) if (node.nodeType === 1 && roleOf(node)) return node;
+        for (let node = el; node; node = parentOf(node)) if (isElement(node) && roleOf(node)) return node;
         return el;
       };
-      const isEditable = (el) => !el.disabled && !el.readOnly && (el.isContentEditable
-        || el.localName === 'textarea' || (el.localName === 'input' && TEXT_INPUTS.has(el.type)));
+      const isEditable = (el) => !get(el, 'disabled') && !get(el, 'readOnly') && (get(el, 'isContentEditable')
+        || tagOf(el) === 'textarea' || (tagOf(el) === 'input' && TEXT_INPUTS.has(get(el, 'type'))));
       const hostOf = (el) => {
         let host = el;
-        while (host.isContentEditable && host.parentElement?.isContentEditable) host = host.parentElement;
+        while (get(host, 'isContentEditable') && !isEditingHost(host)) host = get(host, 'parentElement');
         return host;
       };
 
@@ -259,7 +309,7 @@ enum PageScript {
       const locate = (spec, exact = false) => {
         if (spec === null) {
           const active = deepActive();
-          return active && active !== document.body ? itemOf(hostOf(active)) : null;
+          return active && !isBody(active) ? itemOf(hostOf(active)) : null;
         }
         if (spec.token !== undefined) return resolve(spec.token);
         const hit = hitAt(spec.x, spec.y);
@@ -270,7 +320,7 @@ enum PageScript {
 
       const spotsOf = (el) => {
         const width = innerWidth, height = innerHeight, spots = [];
-        for (const rect of el.getClientRects()) {
+        for (const rect of list(call(el, 'getClientRects'))) {
           const left = Math.max(rect.left, 0), right = Math.min(rect.right, width);
           const top = Math.max(rect.top, 0), bottom = Math.min(rect.bottom, height);
           if (right - left < 1 || bottom - top < 1) continue;
@@ -281,7 +331,7 @@ enum PageScript {
         }
         return spots;
       };
-      const reaches = (hit, el) => hit && (contains(el, hit) || [...(el.labels || [])].some((label) => contains(label, hit)));
+      const reaches = (hit, el) => hit && (contains(el, hit) || list(get(el, 'labels')).some((label) => contains(label, hit)));
 
       const aim = (spec, exact) => {
         const item = locate(spec, exact);
@@ -295,8 +345,8 @@ enum PageScript {
         }
         const hit = hitAt(...spot);
         let draggable = false;
-        for (let node = hit; node && !draggable; node = parentOf(node)) draggable = node.draggable === true;
-        const frame = !FRAMES.has(hit.tagName) ? 'none' : frameDocument(hit) ? 'sameSite' : 'crossOrigin';
+        for (let node = hit; node && !draggable; node = parentOf(node)) draggable = get(node, 'draggable') === true;
+        const frame = !isFrame(hit) ? 'none' : frameDocument(hit) ? 'sameSite' : 'crossOrigin';
         // What `signals` answers for the same target, so that an approval can be compared.
         const judged = spec.token === undefined ? itemOf(actionable(hit)) : item;
         return {
@@ -308,7 +358,7 @@ enum PageScript {
 
       const composed = (text) => text.normalize('NFC');
       const judge = (condition) => {
-        const root = condition.within === null ? document.documentElement : elementOf(condition.within);
+        const root = condition.within === null ? get(document, 'documentElement') : elementOf(condition.within);
         if (!root) return 'gone';
         const found = scan(root, true);
         const readable = found.items.some((item) => !item.secure && item.value !== null);
@@ -357,19 +407,20 @@ enum PageScript {
       // MARK: Proof
 
       const digest = (root) => JSON.stringify(scan(root).items.map((item) => [item.role, item.label, item.value]));
-      const pageDigest = () => location.href + '\n' + document.title + '\n' + digest(document.documentElement);
+      const pageDigest = () => location.href + '\n' + get(document, 'title') + '\n' + digest(get(document, 'documentElement'));
       const stateOf = (el) => {
         const secure = isSecure(el);
         const aria = ['aria-expanded', 'aria-pressed', 'aria-selected', 'aria-checked', 'aria-current', 'aria-disabled'];
         return JSON.stringify([
-          el.isConnected, secure ? null : el.checked, el.disabled, el.open, aria.map((name) => el.getAttribute(name)),
+          get(el, 'isConnected'), secure ? null : get(el, 'checked'), get(el, 'disabled'), get(el, 'open'),
+          aria.map((name) => attribute(el, name)),
           secure ? null : valueOf(el, roleOf(el)), secure ? null : visibleText(el),
           isEditable(el) && contains(el, deepActive()),
         ]);
       };
       const caretOf = (el) => {
         if (!el || isSecure(el)) return '';
-        try { return JSON.stringify([el.selectionStart, el.selectionEnd]); } catch { return ''; }
+        try { return JSON.stringify([get(el, 'selectionStart'), get(el, 'selectionEnd')]); } catch { return ''; }
       };
 
       let armed = null;
@@ -416,7 +467,7 @@ enum PageScript {
         if (now === 'holds' && before.condition === 'fails') return report('expect');
         if (!arrived) return report(null);
         if (kind === 'drop') {
-          const reached = contains(el, hit) && !elementMoves && el.isConnected && digest(el) !== before.content;
+          const reached = contains(el, hit) && !elementMoves && get(el, 'isConnected') && digest(el) !== before.content;
           return report(reached ? 'dropTarget' : null);
         }
         if (el && !elementMoves && stateOf(el) !== before.element) return report('element');
@@ -429,21 +480,21 @@ enum PageScript {
 
       let expected = null;
       const plain = (text) => composed(text.replace(/\r\n?/g, '\n').replace(/\u00a0/g, ' '));
-      const textOf = (el) => el.isContentEditable ? editedText(el) : el.value;
+      const textOf = (el) => get(el, 'isContentEditable') ? editedText(el) : get(el, 'value');
       // Whether text can go to the focused element, and what it must hold afterwards.
       const prepareText = (token, text) => {
         const active = deepActive();
-        if (!active || active === document.body) return { problem: 'unfocused' };
-        if (FRAMES.has(active.tagName)) return { problem: 'frame' };
+        if (!active || isBody(active)) return { problem: 'unfocused' };
+        if (isFrame(active)) return { problem: 'frame' };
         const el = hostOf(active);
         if (token !== null && resolve(token)?.el !== el) return { problem: 'unfocused' };
         if (isSecure(el) || isSecure(active)) return { problem: 'secure' };
         if (!isEditable(el)) return { problem: 'notEditable' };
         let before = null, after = null;
-        if (el.isContentEditable) {
+        if (get(el, 'isContentEditable')) {
           const selection = getSelection();
           if (selection.rangeCount && contains(el, selection.getRangeAt(0).commonAncestorContainer)) {
-            const range = selection.getRangeAt(0), part = document.createRange();
+            const range = selection.getRangeAt(0), part = call(document, 'createRange');
             part.selectNodeContents(el);
             part.setEnd(range.startContainer, range.startOffset);
             before = part.toString();
@@ -451,11 +502,11 @@ enum PageScript {
             part.setStart(range.endContainer, range.endOffset);
             after = part.toString();
           }
-        } else if (el.value === '') {
+        } else if (get(el, 'value') === '') {
           before = after = '';
-        } else if (el.selectionStart !== null) {
-          before = el.value.slice(0, el.selectionStart);
-          after = el.value.slice(el.selectionEnd);
+        } else if (get(el, 'selectionStart') !== null) {
+          before = get(el, 'value').slice(0, get(el, 'selectionStart'));
+          after = get(el, 'value').slice(get(el, 'selectionEnd'));
         }
         expected = { el, text: before === null ? null : plain(before + text + after) };
         return {};
@@ -465,23 +516,49 @@ enum PageScript {
       // MARK: Scrolling
 
       let places = [];
+      const placeOf = (el) => [el, get(el, 'scrollLeft'), get(el, 'scrollTop')];
       const armScroll = (x, y) => {
         places = [];
-        for (let node = hitAt(x, y); node; node = parentOf(node)) {
-          if (node.nodeType === 1) places.push([node, node.scrollLeft, node.scrollTop]);
-        }
-        const page = document.scrollingElement;
-        if (page && !places.some(([node]) => node === page)) places.push([page, page.scrollLeft, page.scrollTop]);
+        for (let node = hitAt(x, y); node; node = parentOf(node)) if (isElement(node)) places.push(placeOf(node));
+        const page = get(document, 'scrollingElement');
+        if (page && !places.some(([node]) => node === page)) places.push(placeOf(page));
       };
-      const scrolled = () => places.some(([node, left, top]) => node.scrollLeft !== left || node.scrollTop !== top);
+      const scrolled = () => places.some(([el, left, top]) => get(el, 'scrollLeft') !== left || get(el, 'scrollTop') !== top);
+
+      // MARK: Forms
+
+      const formOf = (el) => get(el, 'form') || call(el, 'closest', 'form') || null;
+      const isSubmit = (el) => (tagOf(el) === 'button' && get(el, 'type') === 'submit')
+        || (tagOf(el) === 'input' && ['submit', 'image'].includes(get(el, 'type')));
+      // The first submit button of the form is the one that Return presses.
+      const defaultButtonOf = (form) => list(call(call(form, 'getRootNode'), 'querySelectorAll', 'button, input'))
+        .find((el) => isSubmit(el) && get(el, 'form') === form) || null;
+      // How the form is sent by `button`, whose own attributes come before those of the form. A script,
+      // or a place that only this button sends to, can do anything.
+      const methodOf = (form, button) => {
+        const overrides = (name) => button !== null && has(button, name);
+        const method = overrides('formmethod') ? get(button, 'formMethod') : get(form, 'method');
+        if (method === 'post') return 'post';
+        const action = overrides('formaction') ? get(button, 'formAction') : get(form, 'action');
+        return overrides('formaction') || action.startsWith('javascript:') ? 'unknown' : 'get';
+      };
+      const describeForm = (form, el) => {
+        const fields = list(get(form, 'elements')), button = defaultButtonOf(form);
+        return {
+          method: methodOf(form, isSubmit(el) ? el : button),
+          asksPassword: fields.some((field) => isSecure(field)),
+          asksPayment: fields.some((field) => /\bcc-/.test((attribute(field, 'autocomplete') || '').toLowerCase())),
+          defaultLabel: button && clip(nameOf(button, 'button'), MAX_LABEL),
+        };
+      };
 
       return {
         observe() {
-          const { items, truncated } = scan(document.documentElement);
+          const { items, truncated } = scan(get(document, 'documentElement'));
           const elements = [];
           let isCut = truncated;
           for (const item of items) {
-            const rect = item.el.getBoundingClientRect();
+            const rect = call(item.el, 'getBoundingClientRect');
             if (rect.width < 1 || rect.height < 1) continue;
             if (elements.length === MAX_ELEMENTS) { isCut = true; break; }
             elements.push({
@@ -494,22 +571,12 @@ enum PageScript {
         signals(spec) {
           const item = locate(spec);
           if (!item) return { problem: 'stale' };
-          const el = item.el, form = el.form || el.closest?.('form') || null;
-          const isSubmit = (field) => (field.localName === 'button' && field.type === 'submit')
-            || (field.localName === 'input' && ['submit', 'image'].includes(field.type));
-          const fields = form ? [...form.elements] : [];
-          const defaultButton = fields.find((field) => isSubmit(field)) || null;
-          const hint = (field) => (field.getAttribute('autocomplete') || '').toLowerCase();
+          const el = item.el, form = formOf(el);
           return {
             token: tokenFor(item), role: item.role, origin: roleAndOrigin(el)[1], label: clip(item.label, MAX_LABEL),
             text: clip(item.role === 'textfield' || item.secure ? null : visibleText(el) || null, MAX_LABEL),
-            secure: item.secure, isDefault: defaultButton !== null && defaultButton === el, submits: isSubmit(el) && form !== null,
-            form: form && {
-              method: form.getAttribute('method')?.toLowerCase() === 'post' ? 'post' : 'get',
-              asksPassword: fields.some((field) => isSecure(field)),
-              asksPayment: fields.some((field) => /\bcc-/.test(hint(field))),
-              defaultLabel: defaultButton && clip(nameOf(defaultButton, 'button'), MAX_LABEL),
-            },
+            secure: item.secure, isDefault: form !== null && defaultButtonOf(form) === el, submits: isSubmit(el) && form !== null,
+            form: form && describeForm(form, el),
           };
         },
         size: () => ({ width: innerWidth, height: innerHeight }),
@@ -518,7 +585,7 @@ enum PageScript {
         pathNode: (token, index) => pathOf(token)[index],
         focusProblem: (allowsNamedKeysOnly) => {
           const active = deepActive();
-          if (active && FRAMES.has(active.tagName)) return { problem: 'frame' };
+          if (active && isFrame(active)) return { problem: 'frame' };
           return active && !allowsNamedKeysOnly && isSecure(active) ? { problem: 'secure' } : {};
         },
         aim, arm, confirm, proof, prepareText, textArrived, armScroll, scrolled, judge,

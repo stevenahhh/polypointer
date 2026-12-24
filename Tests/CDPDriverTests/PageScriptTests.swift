@@ -73,6 +73,30 @@ struct PageScriptTests {
         #expect(try await page.observe().compactMap { $0["label"]?.string } == ["Real"])
     }
 
+    /// A form answers with its fields before its own properties, and a document with its named elements.
+    @Test func namesInThePageHideNothing() async throws {
+        let names = [
+            "parentNode", "parentElement", "childNodes", "getAttribute", "hasAttribute", "shadowRoot", "assignedSlot", "ownerDocument",
+            "localName", "nodeType", "elements", "method", "action", "isContentEditable", "tabIndex", "closest", "getRootNode",
+            "getClientRects", "getBoundingClientRect", "isConnected", "querySelectorAll", "title", "form", "labels", "contains",
+        ]
+        let documentNames = ["body", "documentElement", "activeElement", "elementFromPoint", "createRange", "title", "defaultView", "scrollingElement"]
+        func html(_ fields: String, _ images: String) -> String {
+            "<div onclick=1><form method=post aria-label=Pay role=group>\(fields)<button>Go</button></form></div>\(images)"
+        }
+        let hostile = try await ScriptPage(html(
+            names.map { "<input type=hidden name=\($0)>" }.joined(), documentNames.map { "<img name=\($0) hidden><form name=\($0)></form>" }.joined()))
+        let plain = try await ScriptPage(html("", ""))
+        for label in ["Pay", "Go"] {
+            var seen: [JSONValue] = []
+            for page in [hostile, plain] {
+                let token = try await page.token(label)
+                seen.append(try await page.read("const s = r.signals({token: '\(token)'}); delete s.token; return [s, r.pathLength('\(token)'), r.aim({token: '\(token)'}, false).x]"))
+            }
+            #expect(seen[0] == seen[1], "\(label)")
+        }
+    }
+
     @Test(arguments: [
         "<input type=password aria-label=Secret value=hunter2>",
         "<input aria-label=Secret value=hunter2 autocomplete='section-a current-password'>",
@@ -187,6 +211,20 @@ struct PageScriptTests {
         #expect(try await signals("Help")["submits"] == false)
         #expect(try await signals("Card")["form"]?["defaultLabel"] == "결제")
         #expect(try await signals("Alone")["form"] == .null)
+    }
+
+    @Test(arguments: [
+        ("<form><button>Go</button></form>", "get"), ("<form method=post><button>Go</button></form>", "post"),
+        ("<form><button formmethod=post>Go</button></form>", "post"), ("<form method=post><button formmethod=get>Go</button></form>", "get"),
+        ("<form action=/a><button formaction=/pay>Go</button></form>", "unknown"),
+        ("<form action=/a><button formaction='javascript:pay()'>Go</button></form>", "unknown"),
+        ("<form action='javascript:pay()'><button>Go</button></form>", "unknown"),
+        ("<form><input name=method value=x><button>Go</button></form>", "get"),
+    ])
+    func theAttributesOfTheButtonDecideHowAFormIsSent(html: String, method: String) async throws {
+        let page = try await ScriptPage(html)
+        let form = try await page.read("return r.signals({token: '\(try await page.token("Go"))'}).form")
+        #expect(form["method"]?.string == method)
     }
 
     @Test func thePointerAimsOnlyAtWhatItReaches() async throws {

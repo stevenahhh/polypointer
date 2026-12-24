@@ -5,9 +5,10 @@ import Synchronization
 import Testing
 @testable import CDPDriver
 
-private let shellPath = ProcessInfo.processInfo.environment["POLY_HEADLESS_SHELL"]
+/// The windowless browser for the tests that need a real one; nil skips them.
+let headlessShell = ProcessInfo.processInfo.environment["POLY_HEADLESS_SHELL"]
 
-private struct LiveClock: EngineClock {
+struct LiveClock: EngineClock {
     private let origin = ContinuousClock.now
 
     var now: Moment { Moment(sinceOrigin: ContinuousClock.now - origin) }
@@ -20,10 +21,10 @@ private struct LiveClock: EngineClock {
 /// The whole driver against a real browser. Runs only when POLY_HEADLESS_SHELL names a
 /// chrome-headless-shell, a build of Chrome that has no windows at all. It proves protocol facts,
 /// not that anything works in a covered window.
-@Suite(.serialized, .enabled(if: shellPath != nil))
+@Suite(.serialized, .enabled(if: headlessShell != nil))
 struct HeadlessTests {
     /// One browser with its own profile and one page.
-    private final class Live: Sendable {
+    final class Live: Sendable {
         let directory: URL
         let clock = LiveClock()
         let host: BrowserHost
@@ -40,7 +41,7 @@ struct HeadlessTests {
             let process = Process()
             self.process = process
             let launcher = FakeLauncher { arguments in
-                process.executableURL = URL(filePath: shellPath!)
+                process.executableURL = URL(filePath: headlessShell!)
                 process.arguments = arguments + [page.absoluteString]
                 process.standardError = FileHandle.nullDevice
                 process.standardOutput = FileHandle.nullDevice

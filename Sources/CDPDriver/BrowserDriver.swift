@@ -28,6 +28,7 @@ public struct PageObservation: Hashable, Sendable {
 /// can raise a risk but never lower it.
 public struct ElementSignals: Hashable, Sendable {
     public struct Form: Hashable, Sendable {
+        /// Sends its fields to be stored. Also true when a script or an address of its own decides.
         public let posts: Bool
         public let asksPassword: Bool
         public let asksPayment: Bool
@@ -283,7 +284,7 @@ public final class BrowserDriver: Sendable {
             form: seen["form"].flatMap { form in
                 form["method"]?.string.map { method in
                     ElementSignals.Form(
-                        posts: method == "post", asksPassword: form["asksPassword"]?.bool ?? true,
+                        posts: method != "get", asksPassword: form["asksPassword"]?.bool ?? true,
                         asksPayment: form["asksPayment"]?.bool ?? true, defaultButtonLabel: form["defaultLabel"]?.string
                     )
                 }

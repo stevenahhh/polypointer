@@ -377,6 +377,8 @@ final class SimulatedTarget: FocusStage, FocusHands, ServerWatch {
     var activatesLate: Double?
     var passesLate: Double?
     var losesFrontLate: Double?
+    /// Seconds after which a click arrives.
+    var clicksArriveAfter: Double?
     var listIsBlind = false
     var serverIsSilent = false
     /// The window server shows B in front all the time.
@@ -471,7 +473,9 @@ final class SimulatedTarget: FocusStage, FocusHands, ServerWatch {
     func click(_ shape: FocusShape, at spot: FocusSpot) async -> Bool {
         if dropsClicks { return true }
         let namesWindow = shape.address == .window && !losesWindow
-        if delaysClicks { delayed.append { self.land(namesWindow) } } else { land(namesWindow) }
+        if let clicksArriveAfter {
+            due.append((now + clicksArriveAfter, { [self] in land(namesWindow) }))
+        } else if delaysClicks { delayed.append { self.land(namesWindow) } } else { land(namesWindow) }
         return true
     }
 

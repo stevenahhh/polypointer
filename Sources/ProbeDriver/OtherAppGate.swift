@@ -379,7 +379,7 @@ extension FocusTrial {
                     notMeasured[name] = why
                 }
             }
-            let passes = wanted.allSatisfy { metrics[$0.key] == $0.value }
+            let passes = reported.isEmpty && wanted.allSatisfy { metrics[$0.key] == $0.value }
             return FocusOutcome(pass: passes, metrics: metrics, notMeasured: notMeasured, detail: detail)
         }
 

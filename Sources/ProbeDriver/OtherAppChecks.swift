@@ -49,6 +49,9 @@ enum OtherAppChecks {
             check("\(name) fails the click", !late.outcome.pass && late.missed.contains(metric))
             check("\(name): the log has the time", (late.outcome.detail[time] as? Double).map { (100...600).contains($0) } == true)
         }
+        let tardy = await attempt(click) { $0.clicksArriveAfter = 0.4 }
+        check("a click that was reported as missed fails, also when it arrives later",
+              tardy.missed.contains("deliveries") && !tardy.outcome.pass)
         let inside = await attempt(click) { $0.clickRaisesB = true }
         check("an order that changes only inside the target passes and is logged",
               inside.outcome.pass && (inside.outcome.detail["orders"] as? [String: Any])?["serverChanged"] as? Bool == true)

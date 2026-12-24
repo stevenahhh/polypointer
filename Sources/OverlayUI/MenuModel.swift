@@ -24,7 +24,7 @@ struct MenuModel: Equatable {
     let symbol: Symbol
     let status: String
     let canResume: Bool
-    let stopShortcut: String?
+    let stopShortcut: KeyCombination?
     /// Something about the stop shortcut the human must know.
     let notice: String?
     let stuck: [Row]
@@ -68,7 +68,7 @@ struct MenuModel: Equatable {
         case .off:
             (stopShortcut, notice) = (nil, nil)
         case .registered(let combination, let wanted):
-            stopShortcut = combination.symbols
+            stopShortcut = combination
             notice = combination == wanted ? nil : text(.hotKeyAlternate, wanted.symbols, combination.symbols)
         case .unavailable:
             (stopShortcut, notice) = (nil, text(.hotKeyUnavailable))

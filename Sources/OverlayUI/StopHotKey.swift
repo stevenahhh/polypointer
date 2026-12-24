@@ -1,3 +1,4 @@
+import AppKit
 import Carbon.HIToolbox
 
 struct KeyCombination: Hashable, Sendable {
@@ -5,14 +6,23 @@ struct KeyCombination: Hashable, Sendable {
     /// Carbon modifier flags.
     let modifiers: UInt32
     let symbols: String
+    /// The same key as `NSMenuItem.keyEquivalent` names it.
+    let menuKey: String
 
     /// Keys that have the same position and meaning on every layout, so what the menu shows is
     /// what the human presses. The first free one is used.
     static let stopCandidates = [
-        KeyCombination(keyCode: UInt32(kVK_Escape), modifiers: UInt32(controlKey | optionKey | cmdKey), symbols: "\u{2303}\u{2325}\u{2318}\u{238B}"),
-        KeyCombination(keyCode: UInt32(kVK_Delete), modifiers: UInt32(controlKey | optionKey | cmdKey), symbols: "\u{2303}\u{2325}\u{2318}\u{232B}"),
-        KeyCombination(keyCode: UInt32(kVK_Escape), modifiers: UInt32(controlKey | shiftKey | cmdKey), symbols: "\u{2303}\u{21E7}\u{2318}\u{238B}"),
+        KeyCombination(keyCode: UInt32(kVK_Escape), modifiers: UInt32(controlKey | optionKey | cmdKey), symbols: "\u{2303}\u{2325}\u{2318}\u{238B}", menuKey: "\u{1B}"),
+        KeyCombination(keyCode: UInt32(kVK_Delete), modifiers: UInt32(controlKey | optionKey | cmdKey), symbols: "\u{2303}\u{2325}\u{2318}\u{232B}", menuKey: "\u{8}"),
+        KeyCombination(keyCode: UInt32(kVK_Escape), modifiers: UInt32(controlKey | shiftKey | cmdKey), symbols: "\u{2303}\u{21E7}\u{2318}\u{238B}", menuKey: "\u{1B}"),
     ]
+
+    var menuModifiers: NSEvent.ModifierFlags {
+        let pairs = [(controlKey, NSEvent.ModifierFlags.control), (optionKey, .option), (shiftKey, .shift), (cmdKey, .command)]
+        return pairs.reduce(into: []) { flags, pair in
+            if modifiers & UInt32(pair.0) != 0 { flags.insert(pair.1) }
+        }
+    }
 }
 
 /// Registers one global shortcut with the system. It needs no permission, because the system

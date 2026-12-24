@@ -247,6 +247,7 @@ private enum ConnectionRefusal: Error {
     var message: String {
         switch self {
         case .peer(.notTheRelay): "Only the signed Polypointer relay may connect."
+        case .peer(.relayNotHardened): "Other programs could change this copy of the Polypointer relay. Install Polypointer again."
         case .peer(.launcherExited): "The program that started the relay has exited."
         case .peer(.launcherChanged): "The program that started the relay has become another program."
         case .peer(.launcherUnidentified): "The program that started the relay could not be identified."

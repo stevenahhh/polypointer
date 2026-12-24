@@ -7,8 +7,7 @@ import SystemKit
 final class AppMenu {
     enum Connections: Equatable {
         case starting, open
-        /// The app has no team signature, so it could not tell its own relay from another program.
-        case notSigned
+        case refused(HostRefusal)
         case failed(EndpointError)
     }
 

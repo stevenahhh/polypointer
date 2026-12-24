@@ -68,7 +68,7 @@ final class TestApp {
     private let first: TestApp?
 
     init(
-        drivers: Drivers = Drivers(), isSigned: Bool = true, capabilities: CapabilityReport = CapabilityReport(json: nil, osBuild: "X"),
+        drivers: Drivers = Drivers(), refusal: HostRefusal? = nil, capabilities: CapabilityReport = CapabilityReport(json: nil, osBuild: "X"),
         environment: [String: String] = [:], delegated: Bool = false, beside first: TestApp? = nil,
         onProcessEnd: @escaping @Sendable () -> Void = {}
     ) throws {
@@ -85,7 +85,7 @@ final class TestApp {
             capture: WindowCapture(
                 screen: ForbiddenScreen(), lookup: LiveWindowLookup(catalog: services.catalog), clock: clock, timeout: .seconds(5)
             ),
-            peers: isSigned ? peers : nil
+            peers: refusal.map { .failure($0) } ?? .success(peers)
         )
         edges.endpoint = SocketEndpoint(path: (first?.directory ?? directory) + "/run/s")
         edges.capabilities = capabilities

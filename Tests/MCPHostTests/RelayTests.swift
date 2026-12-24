@@ -152,6 +152,42 @@ import Testing
         try await host.stop()
     }
 
+    /// The signature is the right one in every case. In the last ones an entitlement opens the runtime again.
+    @Test(arguments: [
+        nil, "com.apple.security.cs.disable-library-validation", "com.apple.security.cs.allow-dyld-environment-variables",
+        "com.apple.security.get-task-allow",
+    ])
+    func aRelayThatOtherProgramsCanLoadCodeIntoIsRefused(_ entitlement: String?) async throws {
+        let relay = try await SignedRelay(isHardened: entitlement != nil, entitlement: entitlement)
+        let prompt = FakePrompt()
+        let host = try await Host(peers: relay.verifier, prompt: prompt)
+        let run = try RelayRun(relay.path, host.scratch.endpoint.path)
+        #expect(try await run.exitCode() == 1)
+        #expect(run.output.value.contains("Install Polypointer again"))
+        #expect(relay.verdicts.value == [.relayNotHardened])
+        #expect(prompt.requests.value.isEmpty)
+        try await host.stop()
+    }
+
+    /// Running programs stand in for the app, since a test runs in a program that it cannot sign.
+    @Test func anAppThatIsNotHardenedOrHasNoTeamLetsNobodyConnect() async throws {
+        for (isHardened, entitlement, refusal) in [
+            (false, nil, .notHardened), (true, "com.apple.security.get-task-allow", .notHardened), (true, nil, .notSigned),
+        ] as [(Bool, String?, HostRefusal)] {
+            let program = try await SignedRelay(isHardened: isHardened, entitlement: entitlement)
+            let scratch = try Scratch()
+            let accepted = Watched<[Int32]>([])
+            let listener = try ListeningSocket(scratch.endpoint) { descriptor in accepted.update { $0.append(descriptor) } }
+            let run = try RelayRun(program.path, scratch.endpoint.path)
+            let descriptor = try #require(try await accepted.wait { !$0.isEmpty }.first)
+            let code = try #require(PeerToken(socket: descriptor).flatMap(SignedRelayVerifier.process))
+            #expect(throws: refusal) { _ = try SignedRelayVerifier(host: code) }
+            close(descriptor)
+            _ = try await run.exitCode()
+            listener.close()
+        }
+    }
+
     @Test func anAdHocRelayDoesNotPassForTheRelayOfATeam() async throws {
         let relay = try await SignedRelay()
         let requirement = try #require(LaunchIdentity.team(identifier: SignedRelayVerifier.relayIdentifier, team: "ABCDE12345").requirement)
@@ -242,6 +278,11 @@ private let launcherSource = """
 /// The standard error of a tool that must succeed.
 @discardableResult
 private func output(of tool: String, _ arguments: String...) async throws -> String {
+    try await output(of: tool, arguments)
+}
+
+@discardableResult
+private func output(of tool: String, _ arguments: [String]) async throws -> String {
     let process = Process()
     process.executableURL = URL(filePath: tool)
     process.arguments = arguments
@@ -262,12 +303,18 @@ struct SignedRelay {
     let verifier: RecordingVerifier
     var verdicts: Watched<[PeerRefusal]> { verifier.refusals }
 
-    init(identifier: String = SignedRelayVerifier.relayIdentifier) async throws {
+    init(identifier: String = SignedRelayVerifier.relayIdentifier, isHardened: Bool = true, entitlement: String? = nil) async throws {
         scratch = try Scratch()
         path = scratch.path + "/SeatRelay"
         let products = Bundle(for: Scratch.self).bundleURL.deletingLastPathComponent()
         try FileManager.default.copyItem(at: products.appending(path: "SeatRelay"), to: URL(filePath: path))
-        try await output(of: "/usr/bin/codesign", "--force", "--sign", "-", "--identifier", identifier, path)
+        var options = isHardened ? ["--options", "runtime"] : []
+        if let entitlement {
+            let file = path + ".plist"
+            try PropertyListSerialization.data(fromPropertyList: [entitlement: true], format: .xml, options: 0).write(to: URL(filePath: file))
+            options += ["--entitlements", file]
+        }
+        try await output(of: "/usr/bin/codesign", ["--force", "--sign", "-", "--identifier", identifier] + options + [path])
         let details = try await output(of: "/usr/bin/codesign", "-d", "-vvv", path)
         let hash = try #require(details.split(separator: "\n").first { $0.hasPrefix("CDHash=") }).dropFirst(7)
         verifier = RecordingVerifier(SignedRelayVerifier(

@@ -15,8 +15,8 @@ struct AppEdges {
     var clock: any EngineClock
     var services: SystemServices
     var capture: WindowCapture
-    /// Nil when the app has no team signature. Then nobody can connect.
-    var peers: (any PeerVerifying)?
+    /// Without it nobody can connect.
+    var peers: Result<any PeerVerifying, HostRefusal>
     var endpoint = SocketEndpoint.standard
     var capabilities = CapabilityReport.bundled()
     var environment = ProcessInfo.processInfo.environment
@@ -40,7 +40,7 @@ struct AppEdges {
         let services = SystemServices(clock: clock)
         return AppEdges(
             clock: clock, services: services, capture: WindowCapture(catalog: services.catalog, clock: clock),
-            peers: SignedRelayVerifier()
+            peers: Result { () throws(HostRefusal) in try SignedRelayVerifier() }
         )
     }
 }
@@ -90,7 +90,7 @@ final class Composition {
             windowClosed: { Task { @MainActor in overlay.refresh() } }
         )
 
-        server = edges.peers.map { peers in
+        server = (try? edges.peers.get()).map { peers in
             SeatServer(
                 engine: host.engine, denyList: denyList, windows: AgentWindows(listings: listings, keeper: keeper),
                 observer: Observer(drivers: drivers, capture: edges.capture, host: host), peers: peers, prompt: prompts,
@@ -112,7 +112,7 @@ final class Composition {
         keeper.start()
         if let cause = session.stopCause() { await overlay.stopAll(for: cause).value }
         guard let server else {
-            menu.connections = .notSigned
+            if case .failure(let refusal) = edges.peers { menu.connections = .refused(refusal) }
             return
         }
         do throws(EndpointError) {

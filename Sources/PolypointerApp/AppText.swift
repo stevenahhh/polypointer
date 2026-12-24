@@ -37,7 +37,12 @@ struct AppText: Sendable {
     func problem(_ connections: AppMenu.Connections) -> Line? {
         switch connections {
         case .starting, .open: nil
-        case .notSigned:
+        case .refused(.notHardened):
+            line(
+                ("Agents cannot connect", "Other programs could use the permissions of this copy of Polypointer."),
+                ("에이전트 연결 불가", "다른 프로그램이 이 Polypointer의 권한을 사용할 수 있습니다.")
+            )
+        case .refused(.notSigned):
             line(
                 ("Agents cannot connect", "This copy of Polypointer has no developer signature."),
                 ("에이전트 연결 불가", "이 Polypointer에는 개발자 서명이 없습니다.")

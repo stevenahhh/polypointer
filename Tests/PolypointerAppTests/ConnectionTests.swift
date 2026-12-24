@@ -56,12 +56,14 @@ import Testing
         #expect(app == ConnectingApp(signer: signer, claimedName: "Agent", path: "/Applications/Agent.app"))
     }
 
-    @Test func withoutATeamSignatureNobodyCanConnectAndTheMenuSaysWhy() async throws {
-        let app = try TestApp(isSigned: false)
+    @Test(arguments: [(.notSigned, "no developer signature"), (.notHardened, "use the permissions")] as [(HostRefusal, String)])
+    func anAppThatMustNotLetAnybodyConnectSaysWhy(_ refusal: HostRefusal, _ why: String) async throws {
+        let app = try TestApp(refusal: refusal)
         await app.composition.start()
-        #expect(app.composition.menu.connections == .notSigned)
+        #expect(app.composition.menu.connections == .refused(refusal))
         #expect(!FileManager.default.fileExists(atPath: app.socket))
-        #expect(app.menuTitles.contains("Agents cannot connect"))
+        let item = try #require(app.composition.menu.items().first { $0.title == "Agents cannot connect" })
+        #expect(item.subtitle?.contains(why) == true)
         await app.stop()
     }
 }

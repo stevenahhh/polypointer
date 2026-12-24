@@ -387,7 +387,7 @@ struct RandomList: Sendable {
         #expect(tally.during > Self.lists / 2)
     }
 
-    /// The button does nothing, and meanwhile a text goes on that changes by itself.
+    /// The button does nothing, and meanwhile a text goes on that changes by itself or counts.
     @Test func aPressThatDoesNothingIsNeverToldAsDone() async throws {
         var tried = 0, done: [RandomList.Ticking: Int] = [:]
         for seed in 0..<Self.lists {
@@ -395,7 +395,7 @@ struct RandomList: Sendable {
             let app = FakeApp()
             let harness = Harness(app: app, calls: app, windows: app)
             let list = RandomList(in: app, using: &random)
-            guard let ticking = list.ticking, [.clock, .relative, .progress].contains(ticking),
+            guard let ticking = list.ticking,
                   let button = list.slots.compactMap(\.delete).randomElement(using: &random), let ref = try await references(harness)[button]
             else { continue }
             let ticks = list.ticks(using: &random)

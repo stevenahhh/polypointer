@@ -34,17 +34,33 @@ enum PassingText {
 }
 
 extension NodeContent {
-    /// With what changes by itself as not known, so that it is no effect of an action.
-    var withoutPassingTexts: NodeContent {
+    /// Roles whose number is a state that a person sets, and no measure that goes on by itself.
+    private static let stateRoles: Set<String> = ["AXCheckBox", "AXRadioButton", "AXSwitch", "AXDisclosureTriangle"]
+    private static let number = {
+        // The pattern is a constant.
+        try! NSRegularExpression(pattern: "\\p{Nd}+(?:[.,:]\\p{Nd}+)*")
+    }()
+
+    /// What can prove an action. What changes by itself is not known, and numbers are all the same: "0:41",
+    /// "41 of 90 MB" and "3 unread" go on without an action too. Only the value of the target itself
+    /// counts with its numbers, such as the one of a stepper.
+    func asProof(isTarget: Bool = false) -> NodeContent {
         var content = self
-        if let label, Surroundings.changesByItself(label) {
-            content.label = nil
-            content.unread.insert(.label)
+        if let label {
+            if Surroundings.changesByItself(label) { content.unread.insert(.label) }
+            content.label = content.unread.contains(.label) ? nil : Self.withoutNumbers(label)
         }
-        if let value, PassingText.roles.contains(role) || Surroundings.changesByItself(value.string) {
+        guard let value else { return content }
+        if PassingText.roles.contains(role) || Surroundings.changesByItself(value.string) {
             content.value = nil
             content.unread.insert(.value)
+        } else if !isTarget, !Self.stateRoles.contains(role) {
+            content.value = .text(Self.withoutNumbers(value.string))
         }
         return content
+    }
+
+    private static func withoutNumbers(_ text: String) -> String {
+        number.stringByReplacingMatches(in: text, range: NSRange(location: 0, length: text.utf16.count), withTemplate: "#")
     }
 }

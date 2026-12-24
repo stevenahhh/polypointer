@@ -107,7 +107,7 @@ extension AccessibilityDriver {
         return LookBefore.Basis(evidence: outline.evidence(of: index, withTold: target.told != nil), vicinity: outline.vicinity(of: index))
     }
 
-    /// What is around an element now, without what changes by itself. Something that is gone has no content.
+    /// What is around an element now, as far as it can prove an action. Something that is gone has no content.
     /// Nil when not all of it was read, or when it is not known whether it is gone.
     func read(_ vicinity: Vicinity) throws(AXCallFailure) -> (nodes: [Node], contents: [NodeContent])? {
         do {
@@ -119,7 +119,7 @@ extension AccessibilityDriver {
         }
         do {
             let tree = try readTree(vicinity.member)
-            return tree.end == .complete ? (tree.nodes, tree.readingOrder.map { tree.nodes[$0].content.withoutPassingTexts }) : nil
+            return tree.end == .complete ? (tree.nodes, tree.readingOrder.map { tree.nodes[$0].content.asProof() }) : nil
         } catch {
             guard error == .invalidElement else { throw error }
             return ([], [])

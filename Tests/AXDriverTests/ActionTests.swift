@@ -152,6 +152,9 @@ private func type(_ text: String, _ ref: ElementRef) -> Intent { .typeText(text,
     @Test(arguments: [
         ("AXStaticText", .text("5 s ago"), .text("6 s ago")), ("AXStaticText", .text("23 hours ago"), .text("1 day ago")),
         ("AXStaticText", .text("10:30:05"), .text("10:30:06")), ("AXProgressIndicator", .number(0.4), .number(0.5)),
+        ("AXStaticText", .text("0:41"), .text("0:42")), ("AXStaticText", .text("0:59"), .text("1:00:00")), ("AXStaticText", .text("9 %"), .text("10 %")),
+        ("AXStaticText", .text("41 of 90 MB"), .text("42.5 of 90 MB")), ("AXStaticText", .text("3 unread"), .text("4 unread")),
+        ("AXStaticText", .number(3), .number(4)), ("AXSlider", .number(0.4), .number(0.5)),
     ] as [(String, AXContent, AXContent)])
     func whatChangesByItselfProvesNothing(role: String, before: AXContent, after: AXContent) async throws {
         app.add(8, "AXTable")
@@ -162,6 +165,21 @@ private func type(_ text: String, _ ref: ElementRef) -> Intent { .typeText(text,
         app.change { $0.onPress = { _, state in state.change(21) { $0.value = after } } }
         #expect(try await harness.perform(click(harness.ref("Light"))).isUnverified)
         #expect(app.pressed == [10])
+    }
+
+    /// A number in the value of the target counts, and so does a state beside it or another word.
+    @Test(arguments: [
+        (true, "AXIncrementor", .number(3), .number(4)), (true, "AXSlider", .text("3 pt"), .text("4 pt")),
+        (false, "AXCheckBox", .number(0), .number(1)), (false, "AXStaticText", .text("3 unread"), .text("3 read")),
+    ] as [(Bool, String, AXContent, AXContent)])
+    func whatDoesNotGoOnByItselfProvesThePress(isTarget: Bool, role: String, before: AXContent, after: AXContent) async throws {
+        app.add(8, "AXTable")
+        app.add(9, "AXRow", to: 8)
+        app.add(20, "AXStaticText", value: .text("a.zip"), to: 9)
+        app.add(21, role, label: "Size", value: before, to: 9) { $0.canPress = true }
+        app.addButton(10, "Light", to: 9)
+        app.change { $0.onPress = { _, state in state.change(21) { $0.value = after } } }
+        #expect(try await harness.perform(click(harness.ref(isTarget ? "Size" : "Light"))).isVerified)
     }
 
     /// A clock ticks once after a press that did nothing.

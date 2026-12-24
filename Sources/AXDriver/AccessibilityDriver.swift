@@ -74,8 +74,8 @@ extension WindowCatalog: WindowLocating {}
 ///
 /// A click is done when its expected condition came true, or when the element, the row or group it is in,
 /// or the set of windows of the app and of the sheets, popovers and menus directly in the leased one
-/// changed. Any other change in the window can happen by itself, so without a condition the result is
-/// then uncertain.
+/// changed. Any other change in the window can happen by itself, and so can one that is only in the
+/// numbers of a text, except in the value of the element. Without a condition the result is then uncertain.
 ///
 /// Nothing here uses the menu bar. An item of a menu inside the window is pressed only while the
 /// window is the focused one of its app, because an item without a target of its own sends its

@@ -78,7 +78,7 @@ extension AccessibilityDriver {
                 try self.change(after: acted, elementBefore, vicinityBefore, openingsBefore, in: window)
             }
             guard let expect else {
-                guard let change = try change() else { return .nothing("no change was seen at the element or around it") }
+                guard let change = try change() else { return .nothing("no change that proves the action was seen; name the text it should lead to in expect") }
                 return .proven(change)
             }
             do {
@@ -99,13 +99,13 @@ extension AccessibilityDriver {
 
     /// The changes that prove an action without a condition: of the element, of the row or group it is
     /// in, or a window, sheet or menu of the app that opened or closed. A change elsewhere in the
-    /// window proves nothing, and neither does a text that changes by itself, such as a clock, or the
-    /// value of a progress indicator. Only what was read counts; an error is no change.
+    /// window proves nothing, and neither does a text that changes by itself or only in its numbers, unless
+    /// it is the value of the target. Only what was read counts; an error is no change.
     /// When the app refused the action, only the element itself and the end of its window count.
     private func change(
         after acted: Acted, _ element: NodeContent?, _ vicinity: [NodeContent]?, _ openings: Set<AXElement>?, in window: WindowRef
     ) throws -> String? {
-        if let element, let now = try calls.contentUnlessGone(of: acted.element), now.withoutPassingTexts.differs(from: element.withoutPassingTexts) {
+        if let element, let now = try calls.contentUnlessGone(of: acted.element), now.asProof(isTarget: true).differs(from: element.asProof(isTarget: true)) {
             return "the element changed"
         }
         do {

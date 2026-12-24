@@ -105,6 +105,7 @@ private extension StopCause {
         case .macSlept: "mac_went_to_sleep"
         case .screenLocked: "screen_locked"
         case .otherUser: "other_user_active"
+        case .screenLockUnknown: "screen_lock_unknown"
         case .humanTookFocus: "person_took_focus"
         case .humanFocusUnknown: "person_focus_unknown"
         case .seatClosed: "seat_closed"

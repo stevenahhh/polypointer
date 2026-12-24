@@ -41,6 +41,8 @@ final class EngineControl: SeatControl {
         session.personResumes()
         await host.resume()
         if isEnding { await host.stopAll() }
+        // The menu would say that agents may act until one tries.
+        if let cause = session.stopCause() { await host.stopAll(for: cause) }
     }
 
     /// The first step of every way to quit. It stops the engine, waits for nothing and works on any

@@ -19,6 +19,9 @@ public enum StopCause: Hashable, Sendable {
     /// The Mac went to sleep, the screen was locked or another user took over. As after `humanStop`,
     /// every agent stays stopped until the human resumes.
     case macSlept, screenLocked, otherUser
+    /// The system did not say whether the screen is locked, so it may be. Every agent stays stopped as after
+    /// `screenLocked`.
+    case screenLockUnknown
     /// While the action ran, the human was in the target window or in another place where the
     /// guard plan did not fit, even if only between two events.
     case humanTookFocus
@@ -36,7 +39,7 @@ public enum StopCause: Hashable, Sendable {
     /// Whether it ends the actions of all seats and not only one.
     public var isForEveryone: Bool {
         switch self {
-        case .humanStop, .macSlept, .screenLocked, .otherUser: true
+        case .humanStop, .macSlept, .screenLocked, .otherUser, .screenLockUnknown: true
         case .humanTookFocus, .humanFocusUnknown, .seatClosed, .windowClosed, .leaseDenied, .cancelled: false
         }
     }

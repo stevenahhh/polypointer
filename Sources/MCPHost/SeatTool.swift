@@ -40,8 +40,8 @@ enum SeatTool: String, CaseIterable {
         texts that would tell the person which item it is about cannot be read, so nobody was asked. \
         Observing or trying again does not help.
         All agents stop when the person stops them (stopped_by_person), when the Mac goes to sleep \
-        (mac_went_to_sleep), when its screen is locked (screen_locked) and when another user takes over \
-        (other_user_active). They stay stopped until the person resumes them; trying again or reconnecting \
+        (mac_went_to_sleep), when its screen is locked (screen_locked), when Polypointer cannot tell whether \
+        it is locked (screen_lock_unknown) and when another user takes over (other_user_active). They stay stopped until the person resumes them; trying again or reconnecting \
         does not change that.
         Cancelling a call acts at once, also while many calls are open, and a call that has not started \
         then never starts. Only when about a megabyte of your calls waits to start must a cancellation \

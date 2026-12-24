@@ -29,11 +29,12 @@ final class ClickOnlyButton: NSButton {
     override func performClick(_ sender: Any?) {}
 
     override func mouseDown(with event: NSEvent) {
+        guard isEnabled else { return }
         highlight(true)
         onDown(InputFacts(event))
     }
 
-    override func mouseDragged(with event: NSEvent) { highlight(contains(event)) }
+    override func mouseDragged(with event: NSEvent) { highlight(isEnabled && contains(event)) }
 
     override func mouseUp(with event: NSEvent) {
         highlight(false)
@@ -52,6 +53,7 @@ final class PromptPanel: NSObject, PromptSurface, NSWindowDelegate {
     private let present: @MainActor (NSPanel) -> Void
     private let announce: @MainActor (String) -> Void
     private let voiceOver: VoiceOverWatch
+    private var state = PromptState()
     weak var center: PromptCenter?
 
     init(
@@ -79,6 +81,7 @@ final class PromptPanel: NSObject, PromptSurface, NSWindowDelegate {
     private var view: PromptView? { panel.contentView as? PromptView }
 
     func show(_ subject: PromptSubject, id: UInt64) {
+        state = PromptState()
         let view = PromptView(
             PromptContent(subject, names: names),
             onDown: { [weak self] in self?.center?.mouseDown($0, prompt: id, input: $1) },
@@ -89,6 +92,13 @@ final class PromptPanel: NSObject, PromptSurface, NSWindowDelegate {
         reposition()
         present(panel)
         announce(view.content.announcement)
+    }
+
+    func update(_ state: PromptState) {
+        guard let view else { return }
+        if state.isClickRefused, !self.state.isClickRefused { announce(view.content.refusal) }
+        self.state = state
+        view.update(state)
     }
 
     /// The view grew or shrank on its left side. What is on the right stays where it is.

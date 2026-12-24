@@ -20,6 +20,16 @@ struct PromptPanelTests {
         all(try #require(panel.panel.contentView)).compactMap { $0 as? ClickOnlyButton }
     }
 
+    @Test func theButtonsOfANewPromptAreNotReady() throws {
+        let panel = panel()
+        for id in 1...2 {
+            panel.show(.action(Fixture.request), id: UInt64(id))
+            #expect(try buttons(panel).map(\.isEnabled) == [false, false])
+            panel.update(PromptState(isSettled: true))
+            #expect(try buttons(panel).map(\.isEnabled) == [true, true])
+        }
+    }
+
     @Test func theDetailsMoveNoButton() throws {
         let panel = panel()
         panel.show(app, id: 1)

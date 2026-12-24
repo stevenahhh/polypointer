@@ -13,7 +13,8 @@ struct OverlayTests {
         #expect(overlay.activity == OverlayActivity(displayLinks: 0, timers: 0))
         let marker = try await harness.prompt.ask()
         let waiting = try await harness.prompt.ask()
-        #expect(overlay.activity.timers == 1)
+        // Until the prompt closes, and until a click on it counts.
+        #expect(overlay.activity.timers == 2)
         let control = harness.control
         control.emit(.opened(seat))
         control.emit(.leased(seat, Fixture.window))

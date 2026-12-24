@@ -156,7 +156,8 @@ struct PromptTests {
         let app = PromptSubject.newApp(Fixture.app(.unproven))
         let first = try await prompt.ask(app)
         let second = try await prompt.ask(.newApp(Fixture.app(.team(identifier: "com.example.other", team: "OTHERTEAM1"))))
-        #expect(prompt.center.timers.count == 1)
+        // Of the first one: its end, and the time in which no click counts.
+        #expect(prompt.center.timers.count == 2)
         prompt.clock.advance(by: .seconds(60))
         #expect(try await answer(first) == .unanswered)
         prompt.clock.advance(by: .seconds(59))
@@ -187,6 +188,38 @@ struct PromptTests {
         #expect(prompt.surface.isVisible)
         prompt.clock.advance(by: .seconds(30))
         #expect(try await answer(waiting) == .unanswered)
+    }
+
+    private func isSettled(_ expected: Bool) async throws {
+        try await within { [surface = prompt.surface] in while await surface.state.isSettled != expected { await Task.yield() } }
+    }
+
+    @Test func theSurfaceKnowsWhenAClickCounts() async throws {
+        let task = try await prompt.ask()
+        #expect(!prompt.surface.state.isSettled)
+        prompt.clock.advance(by: .milliseconds(500))
+        try await isSettled(true)
+        prompt.center.promptMoved()
+        #expect(!prompt.surface.state.isSettled)
+        prompt.clock.advance(by: .milliseconds(500))
+        try await isSettled(true)
+        prompt.center.cancelAll()
+        _ = try await answer(task)
+    }
+
+    @Test func onlyAWholeClickOnAReadyButtonIsSaidNotToCount() async throws {
+        let task = try await prompt.ask()
+        prompt.click(.approve, input: prompt.hardware.postedClick())
+        #expect(!prompt.surface.state.isClickRefused)
+        prompt.settle()
+        let id = prompt.surface.current
+        prompt.center.mouseDown(.approve, prompt: id, input: prompt.hardware.postedClick())
+        prompt.center.mouseUp(nil, prompt: id, input: prompt.hardware.postedClick())
+        #expect(!prompt.surface.state.isClickRefused)
+        prompt.click(.approve, input: prompt.hardware.postedClick())
+        #expect(prompt.surface.state.isClickRefused)
+        prompt.click(.approve)
+        #expect(try await answer(task) == .approved)
     }
 
     @Test func aClosedCenterShowsNothing() async throws {

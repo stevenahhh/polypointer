@@ -7,7 +7,9 @@ final class PromptView: NSView {
 
     let content: PromptContent
     private let column = NSStackView()
+    private let hint: NSTextField
     private let more = DetailsButton()
+    private var buttons: [ClickOnlyButton] = []
     /// Left of the column, so no button moves when it opens.
     private var details: NSView?
     private var width: NSLayoutConstraint!
@@ -22,6 +24,10 @@ final class PromptView: NSView {
         onUp: @escaping @MainActor (PromptChoice?, InputFacts) -> Void
     ) {
         self.content = content
+        hint = .wrapping(
+            content.hint, font: content.styles.font(.subheadline), color: .secondaryLabelColor,
+            width: PromptContent.innerWidth * content.styles.unit
+        )
         super.init(frame: .zero)
         column.orientation = .vertical
         column.alignment = .leading
@@ -42,10 +48,17 @@ final class PromptView: NSView {
         setAccessibilityRole(.group)
         setAccessibilityLabel(content.title)
         setAccessibilityHelp(content.hint)
+        update(PromptState())
         setFrameSize(fittingSize)
     }
 
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError("not used") }
+
+    func update(_ state: PromptState) {
+        for button in buttons { button.isEnabled = state.isSettled }
+        hint.stringValue = state.isClickRefused ? content.refusal : content.hint
+        hint.textColor = state.isClickRefused ? .labelColor : .secondaryLabelColor
+    }
 
     private func add(_ view: NSView, below gap: CGFloat) {
         if let last = column.arrangedSubviews.last { column.setCustomSpacing(gap * styles.unit, after: last) }
@@ -152,8 +165,11 @@ final class PromptView: NSView {
     private func addAnswer(
         onDown: @escaping @MainActor (PromptChoice, InputFacts) -> Void, onUp: @escaping @MainActor (PromptChoice?, InputFacts) -> Void
     ) {
-        add(content.hint, small, .secondaryLabelColor, below: 14)
-        let buttons = [(PromptChoice.deny, content.deny), (.approve, content.approve)].map { choice, title in
+        // The refusal takes the place of the hint, and no button may move then.
+        let refusal = NSTextField.wrapping(content.refusal, font: small, color: .labelColor, width: innerWidth)
+        hint.heightAnchor.constraint(equalToConstant: max(hint.fittingSize.height, refusal.fittingSize.height)).isActive = true
+        add(hint, below: 14)
+        buttons = [(PromptChoice.deny, content.deny), (.approve, content.approve)].map { choice, title in
             ClickOnlyButton(
                 title: title, help: content.voiceOverHelp, onDown: { onDown(choice, $0) },
                 onUp: { inside, input in onUp(inside ? choice : nil, input) }

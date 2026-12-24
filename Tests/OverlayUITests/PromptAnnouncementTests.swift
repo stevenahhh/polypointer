@@ -83,6 +83,12 @@ struct PromptAnnouncementTests {
         }
     }
 
+    @Test func aRefusedClickIsAnnouncedOnce() {
+        panel.show(.action(Fixture.request), id: 1)
+        for _ in 0..<2 { panel.update(PromptState(isSettled: true, isClickRefused: true)) }
+        #expect(spoken.texts.count == 2 && spoken.texts.last?.hasPrefix("That click did not count.") == true)
+    }
+
     private static func all(in view: NSView) -> [NSView] { view.subviews.flatMap { [$0] + all(in: $0) } }
 
     /// AppKit announces changes of the property under this name only.

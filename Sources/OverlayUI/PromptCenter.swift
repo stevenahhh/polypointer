@@ -58,9 +58,19 @@ enum PromptSubject: Hashable, Sendable {
 
 enum PromptChoice: Hashable, Sendable { case approve, deny }
 
+/// What changes about a prompt while it is on screen.
+struct PromptState: Equatable {
+    /// By now a click counts; see `PromptCenter.settleTime`.
+    var isSettled = false
+    /// The last click on a button that was ready did not count.
+    var isClickRefused = false
+}
+
 @MainActor
 protocol PromptSurface: AnyObject {
+    /// Shows it in the state `PromptState()`.
     func show(_ subject: PromptSubject, id: UInt64)
+    func update(_ state: PromptState)
     func hide()
 }
 
@@ -86,6 +96,17 @@ public final class PromptCenter: ConfirmationPrompt {
         let prompt: UInt64
         let choice: PromptChoice
         let timestamp: TimeInterval
+        /// Whether this half of the click passed the policy.
+        let counts: Bool
+    }
+
+    private struct Shown {
+        let id: UInt64
+        var since: TimeInterval
+        /// Ends the prompt without an answer.
+        let timeout: UInt64
+        /// Ends the time in which no click counts.
+        var settling: UInt64
     }
 
     private let clock: any EngineClock
@@ -94,7 +115,8 @@ public final class PromptCenter: ConfirmationPrompt {
     private let policy: HardwareInputPolicy
     private let surface: any PromptSurface
     private var pending: [Pending] = []
-    private var shown: (id: UInt64, since: TimeInterval)?
+    private var shown: Shown?
+    private var state = PromptState() { didSet { if state != oldValue { surface.update(state) } } }
     private var press: Press?
     private var nextID: UInt64 = 0
     private var isClosed = false
@@ -105,6 +127,7 @@ public final class PromptCenter: ConfirmationPrompt {
     var onChange: (@MainActor () -> Void)?
     /// Timers that have not ended yet. A cancelled one stays until its task is really over.
     private(set) var timers: [UInt64: Task<Void, Never>] = [:]
+    private var nextTimer: UInt64 = 0
 
     /// `timeout` counts from the moment a prompt is shown. `engineTimeout` is the engine's
     /// `confirmationTimeout` and counts from the moment it asks.
@@ -200,40 +223,48 @@ public final class PromptCenter: ConfirmationPrompt {
 
     /// The prompt changed its place or size, so what is under the pointer is new again.
     func promptMoved() {
-        shown?.since = policy.uptime()
+        guard let shown else { return }
+        timers[shown.settling]?.cancel()
+        self.shown?.since = policy.uptime()
+        self.shown?.settling = startSettling()
         press = nil
     }
 
     func mouseDown(_ choice: PromptChoice, prompt: UInt64, input: InputFacts) {
         press = nil
         // A click time in the future would shorten the settle time.
-        guard let shown, shown.id == prompt, policy.accepts(input, .down),
-              min(input.timestamp, policy.uptime()) - shown.since >= Self.settleTime
-        else { return }
-        press = Press(prompt: prompt, choice: choice, timestamp: input.timestamp)
+        guard let shown, shown.id == prompt, min(input.timestamp, policy.uptime()) - shown.since >= Self.settleTime else { return }
+        press = Press(prompt: prompt, choice: choice, timestamp: input.timestamp, counts: policy.accepts(input, .down))
     }
 
     /// `choice` is nil when the button was released outside the control it was pressed on.
     func mouseUp(_ choice: PromptChoice?, prompt: UInt64, input: InputFacts) {
         defer { press = nil }
-        guard let press, press.choice == choice, press.prompt == prompt,
-              input.timestamp >= press.timestamp, policy.accepts(input, .up)
-        else { return }
+        guard let press, press.choice == choice, press.prompt == prompt, shown?.id == prompt else { return }
+        guard press.counts, input.timestamp >= press.timestamp, policy.accepts(input, .up) else {
+            state.isClickRefused = true
+            return
+        }
         settle(prompt, press.choice == .approve ? .approved : .denied)
     }
 
     private func settle(_ id: UInt64, _ answer: PromptAnswer) {
         guard let index = pending.firstIndex(where: { $0.id == id }) else { return }
         let request = pending.remove(at: index)
-        timers[id]?.cancel()
-        if shown?.id == id {
+        if let shown, shown.id == id {
+            for timer in [shown.timeout, shown.settling] { timers[timer]?.cancel() }
             // The only place where a question on screen ends, so no way to end it can avoid the bound.
             if case .newApp(let app) = request.subject { pace.ended(app, approved: answer == .approved, at: clock.now) }
-            shown = nil
+            self.shown = nil
             showNext()
         }
         request.continuation.resume(returning: answer)
         onChange?()
+    }
+
+    private func startSettling() -> UInt64 {
+        state.isSettled = false
+        return startTimer(until: clock.now + .seconds(Self.settleTime)) { [weak self] in self?.state.isSettled = true }
     }
 
     /// Requests from seats and the human's own resume come before connecting apps. One that can no
@@ -254,16 +285,24 @@ public final class PromptCenter: ConfirmationPrompt {
                 settle(next.id, .unanswered)
                 continue
             }
-            shown = (next.id, policy.uptime())
-            startTimer(next.id, until: min(now + timeout, next.answerBy ?? now + timeout))
+            let end = min(now + timeout, next.answerBy ?? now + timeout)
             surface.show(next.subject, id: next.id)
+            state = PromptState()
+            shown = Shown(
+                id: next.id, since: policy.uptime(), timeout: startTimer(until: end) { [weak self] in self?.settle(next.id, .unanswered) },
+                settling: startSettling()
+            )
         }
     }
 
-    private func startTimer(_ id: UInt64, until deadline: Moment) {
+    @discardableResult
+    private func startTimer(until deadline: Moment, _ action: @escaping @MainActor () -> Void) -> UInt64 {
+        nextTimer += 1
+        let id = nextTimer
         timers[id] = Task { [clock] in
-            if (try? await clock.sleep(until: deadline)) != nil { settle(id, .unanswered) }
+            if (try? await clock.sleep(until: deadline)) != nil { action() }
             timers[id] = nil
         }
+        return id
     }
 }

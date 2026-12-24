@@ -196,6 +196,7 @@ final class FakeCursorSurface: CursorSurface {
 final class FakePromptSurface: PromptSurface {
     private(set) var current: (id: UInt64, subject: PromptSubject)?
     func show(_ subject: PromptSubject, id: UInt64) { current = (id, subject) }
+    func update(_ state: PromptState) {}
     func hide() { current = nil }
 }
 

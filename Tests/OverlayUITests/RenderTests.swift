@@ -18,10 +18,13 @@ struct RenderTests {
     }
 
     private func prompt(
-        _ subject: PromptSubject, _ language: String, long: Bool = false, isUnnamed: Bool = false, scale: CGFloat = 1
+        _ subject: PromptSubject, _ language: String, long: Bool = false, isUnnamed: Bool = false, scale: CGFloat = 1,
+        state: PromptState = PromptState(isSettled: true)
     ) -> PromptView {
         let content = PromptContent(subject, names: names(language, long: long, isUnnamed: isUnnamed), styles: TextStyles(scale: scale))
-        return PromptView(content, onDown: { _, _ in }, onUp: { _, _ in })
+        let view = PromptView(content, onDown: { _, _ in }, onUp: { _, _ in })
+        view.update(state)
+        return view
     }
 
     private func action(
@@ -39,6 +42,10 @@ struct RenderTests {
         try Picture.sheet("prompts", rows: [
             Picture.row("Risky click", "prompt-typical") { prompt(action($0), $0) },
             Picture.row("Risky click, larger text", "prompt-larger") { prompt(action($0), $0, scale: 1.3) },
+            Picture.row("In the first half second", "prompt-unsettled") { prompt(action($0), $0, state: PromptState()) },
+            Picture.row("After a click that does not count", "prompt-refused") {
+                prompt(action($0), $0, state: PromptState(isSettled: true, isClickRefused: true))
+            },
             Picture.row("Click with an unknown effect", "prompt-unclassified") { prompt(action($0, reason: .risk(.unclassified)), $0) },
             Picture.row("Asked again after changed texts", "prompt-again") { prompt(action($0, textsChanged: true), $0) },
             Picture.row("Drag with the person's pointer", "prompt-drag") {

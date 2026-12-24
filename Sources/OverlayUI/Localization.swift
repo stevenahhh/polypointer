@@ -52,6 +52,7 @@ enum Message: String, CaseIterable, Sendable {
     case placeWindow = "place.window"
     case promptQuoteNote = "prompt.quoteNote"
     case promptHint = "prompt.hint"
+    case promptRefused = "prompt.refused"
     case promptCancel = "prompt.cancel"
     case promptNewAppReach = "prompt.newApp.reach"
     case promptNewAppMore = "prompt.newApp.more"

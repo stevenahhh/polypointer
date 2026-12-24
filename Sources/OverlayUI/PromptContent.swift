@@ -48,6 +48,7 @@ struct PromptContent: Equatable {
     private(set) var details: [String] = []
     let more: String
     let hint: String
+    let refusal: String
     let approve: String
     let deny: String
     let announcement: String
@@ -59,6 +60,7 @@ struct PromptContent: Equatable {
         let text = names.text, width = Self.innerWidth * styles.unit
         self.styles = styles
         hint = text(.promptHint)
+        refusal = text(.promptRefused)
         voiceOverHelp = text(.promptVoiceOver)
         more = text(.promptNewAppMore)
         switch subject {

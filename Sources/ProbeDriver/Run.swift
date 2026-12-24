@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 enum ExitCode {
@@ -9,12 +10,15 @@ enum ExitCode {
     static let missingGrant: Int32 = 77
 }
 
-/// Process lifecycle shared by every subcommand. When scripts/gui-run launches the app it
-/// sets POLY_RUN_DIR (pid, target.pid and exit status files), POLY_RESTORE_PID (the app
-/// to give the front back to) and POLY_RUNNER_PID (the runner; its exit aborts this run).
+/// Process lifecycle shared by every subcommand. When scripts/gui-run launches the app it sets
+/// POLY_RUN_DIR, POLY_RESTORE_PID (the app to give the front back to) and POLY_RUNNER_PID (the
+/// runner; its exit aborts this run). Run files in POLY_RUN_DIR, the protocol with gui-run:
+///   pid, target.pid   written by this process          exit       exit status
+///   sentinel          HumanSentinel is watching          heartbeat  sentinel heartbeat (mtime)
+///   human             "<epoch> <reason>", run aborted    handoff    written by gui-run: go ahead
 @MainActor
 enum Run {
-    static let runDirectory = ProcessInfo.processInfo.environment["POLY_RUN_DIR"].map(URL.init(fileURLWithPath:))
+    nonisolated static let runDirectory = ProcessInfo.processInfo.environment["POLY_RUN_DIR"]
     static let restorePid = ProcessInfo.processInfo.environment["POLY_RESTORE_PID"].flatMap { pid_t($0) }
     private static var exitActions: [() -> Void] = []
     private static var sources: [any DispatchSourceProtocol] = []
@@ -61,15 +65,47 @@ enum Run {
         exit(code)
     }
 
-    static func writeRunFile(_ name: String, _ contents: String) {
+    /// Atomic and async-signal-tolerant (plain POSIX calls), so any thread may use it.
+    nonisolated static func writeRunFile(_ name: String, _ contents: String) {
         guard let runDirectory else { return }
-        let final = runDirectory.appendingPathComponent(name)
-        let staging = runDirectory.appendingPathComponent(".\(name).tmp")
-        do {
-            try Data("\(contents)\n".utf8).write(to: staging)
-            _ = try FileManager.default.replaceItemAt(final, withItemAt: staging)
-        } catch {
-            say("cannot write run file \(name): \(error)")
+        let final = "\(runDirectory)/\(name)"
+        let staging = "\(runDirectory)/.\(name).\(pthread_mach_thread_np(pthread_self())).tmp"
+        let fd = open(staging, O_WRONLY | O_CREAT | O_TRUNC, 0o600)
+        guard fd >= 0 else { return say("cannot write run file \(name)") }
+        let bytes = Array("\(contents)\n".utf8)
+        let written = bytes.withUnsafeBytes { write(fd, $0.baseAddress, $0.count) }
+        close(fd)
+        if written != bytes.count || rename(staging, final) != 0 {
+            unlink(staging)
+            say("cannot write run file \(name)")
+        }
+    }
+
+    /// Waits for gui-run to create a run file, watching the directory instead of polling.
+    /// True at once without a run directory (a run that gui-run did not start).
+    static func waitForRunFile(_ name: String, timeout: Double) async -> Bool {
+        guard let runDirectory else { return true }
+        let path = "\(runDirectory)/\(name)"
+        let fd = open(runDirectory, O_EVTONLY)
+        guard fd >= 0 else { return false }
+        return await withCheckedContinuation { continuation in
+            var resumed = false
+            let watch = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fd, eventMask: .write, queue: .main)
+            let timer = DispatchSource.makeTimerSource(queue: .main)
+            let settle: (Bool) -> Void = { found in
+                guard !resumed else { return }
+                resumed = true
+                watch.cancel()
+                timer.cancel()
+                continuation.resume(returning: found)
+            }
+            watch.setEventHandler { if access(path, F_OK) == 0 { settle(true) } }
+            watch.setCancelHandler { close(fd) }
+            timer.setEventHandler { settle(access(path, F_OK) == 0) }
+            timer.schedule(deadline: .now() + timeout)
+            watch.resume()
+            timer.resume()
+            if access(path, F_OK) == 0 { settle(true) }
         }
     }
 
@@ -85,5 +121,15 @@ enum Run {
     static func notImplemented(_ name: String, todo: Int) -> Int32 {
         say("\(name) is not implemented yet (plan todo \(todo))")
         return ExitCode.notImplemented
+    }
+
+    /// Test hook: POLY_STALL_MAIN_MS blocks the main thread once, to prove the abort path does
+    /// not depend on it. It can only make a run fail or abort.
+    static func stallMainIfRequested() {
+        guard let ms = ProcessInfo.processInfo.environment["POLY_STALL_MAIN_MS"].flatMap({ Int($0) }), ms > 0 else {
+            return
+        }
+        say("stalling the main thread for \(ms) ms (POLY_STALL_MAIN_MS)")
+        Thread.sleep(forTimeInterval: Double(ms) / 1000)
     }
 }

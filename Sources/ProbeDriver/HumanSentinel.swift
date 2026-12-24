@@ -1,45 +1,52 @@
+import Carbon
 import CoreGraphics
 import Foundation
 
-/// The in-run human input detector. The system idle clocks cannot be used during a run,
-/// because harness activity can reset them (seen in some `selftest` runs, cause not isolated). This
-/// listen-only session tap, on its own thread, treats every keyboard, mouse or scroll event
-/// without the harness tag as human input; its callback only compares a field and dispatches.
+/// The in-run human input detector, a listen-only session event tap on its own thread. Every
+/// keyboard, mouse or scroll event without the harness tag counts as human input. The system
+/// idle clocks are not used during a run, because harness start-up can reset them (selftest
+/// records when). Everything that ends a run happens on the tap thread, so a hung main thread
+/// cannot delay it:
+///   - human input, a disabled tap or secure event input writes the "human" run file, asks the
+///     main thread for a clean exit, and exits the process itself after `abortGrace` seconds;
+///   - a heartbeat every `heartbeatInterval` seconds refreshes the "heartbeat" run file, so
+///     gui-run notices a dead tap thread or a frozen process.
 final class HumanSentinel: @unchecked Sendable {
+    static let abortGrace = 1.0
+    static let heartbeatInterval = 0.5
     private let tag: Int64
-    private let onHuman: @MainActor @Sendable () -> Void
+    private let onAbort: @MainActor @Sendable () -> Void
     private let lock = NSLock()
-    private var fired = false
-    private var lastHumanInput = 0.0
+    private var aborted = false
     private var taggedSeen = 0
     private var taggedWait: (target: Int, generation: Int, continuation: CheckedContinuation<Bool, Never>)?
     private var waitGeneration = 0
+    private var beats = 0
     private var tap: CFMachPort?
     private var runLoop: CFRunLoop?
 
-    init(tag: UInt64, onHuman: @escaping @MainActor @Sendable () -> Void) {
+    init(tag: UInt64, onAbort: @escaping @MainActor @Sendable () -> Void) {
         self.tag = Int64(bitPattern: tag)
-        self.onHuman = onHuman
+        self.onAbort = onAbort
     }
 
-    /// Starts the sentinel for a run that posts events: human input ends the run with exit 75
-    /// and a "human" run file, and the "sentinel" run file tells scripts/gui-run to stop
-    /// sampling the system idle clock. Returns nil when the tap cannot be created.
+    /// Starts the sentinel for a run that posts events and waits until gui-run has taken its
+    /// final idle sample and written "handoff"; nothing may be posted before that. Returns nil
+    /// when the tap cannot be created or gui-run does not acknowledge in time.
     @MainActor
-    static func guardRun(tag: UInt64) -> HumanSentinel? {
-        let sentinel = HumanSentinel(tag: tag) {
-            Run.writeRunFile("human", "1")
-            Run.say("human input detected; aborting (exit 75 means not run)")
-            Run.finish(ExitCode.notRun)
+    static func guardRun(tag: UInt64) async -> HumanSentinel? {
+        let sentinel = HumanSentinel(tag: tag) { Run.finish(ExitCode.notRun) }
+        guard sentinel.start() else {
+            Run.say("cannot create the input sentinel tap")
+            return nil
         }
-        guard sentinel.start() else { return nil }
         Run.atExit { sentinel.stop() }
         Run.writeRunFile("sentinel", "on")
+        guard await Run.waitForRunFile("handoff", timeout: 5) else {
+            Run.say("gui-run did not acknowledge the sentinel handoff")
+            return nil
+        }
         return sentinel
-    }
-
-    var secondsSinceHumanInput: Double {
-        ProcessInfo.processInfo.systemUptime - lock.withLock { lastHumanInput }
     }
 
     var taggedEventsSeen: Int { lock.withLock { taggedSeen } }
@@ -78,17 +85,28 @@ final class HumanSentinel: @unchecked Sendable {
             userInfo: Unmanaged.passUnretained(self).toOpaque())
         else { return false }
         self.tap = tap
-        lastHumanInput = ProcessInfo.processInfo.systemUptime - IdleReading.hidIdleSeconds()
+        let simulatedAfter = ProcessInfo.processInfo.environment["POLY_FAKE_HUMAN_AFTER"].flatMap { Double($0) }
         let ready = DispatchSemaphore(value: 0)
         let thread = Thread { [self] in
             guard let tap = self.tap else {
                 ready.signal()
                 return
             }
-            let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0)
-            lock.withLock { runLoop = CFRunLoopGetCurrent() }
-            CFRunLoopAddSource(CFRunLoopGetCurrent(), source, .commonModes)
+            let loop = CFRunLoopGetCurrent()
+            lock.withLock { runLoop = loop }
+            CFRunLoopAddSource(loop, CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0), .commonModes)
             CGEvent.tapEnable(tap: tap, enable: true)
+            heartbeat()
+            let beat = CFRunLoopTimerCreateWithHandler(
+                kCFAllocatorDefault, CFAbsoluteTimeGetCurrent() + Self.heartbeatInterval, Self.heartbeatInterval, 0, 0
+            ) { [self] _ in heartbeat() }
+            CFRunLoopAddTimer(loop, beat, .commonModes)
+            if let simulatedAfter {
+                let fake = CFRunLoopTimerCreateWithHandler(
+                    kCFAllocatorDefault, CFAbsoluteTimeGetCurrent() + simulatedAfter, 0, 0, 0
+                ) { [self] _ in abort("simulated human input (POLY_FAKE_HUMAN_AFTER)") }
+                CFRunLoopAddTimer(loop, fake, .commonModes)
+            }
             ready.signal()
             CFRunLoopRun()
         }
@@ -100,20 +118,50 @@ final class HumanSentinel: @unchecked Sendable {
 
     func stop() {
         guard let tap else { return }
+        lock.withLock { aborted = true }  // disabling our own tap must not read as a dead tap
         CGEvent.tapEnable(tap: tap, enable: false)
         CFMachPortInvalidate(tap)
         if let loop = lock.withLock({ runLoop }) { CFRunLoopStop(loop) }
         self.tap = nil
     }
 
+    private func heartbeat() {
+        if let tap, !CGEvent.tapIsEnabled(tap: tap) {
+            return abort("the event tap is disabled")
+        }
+        if IsSecureEventInputEnabled() {
+            return abort("secure event input is on, so key events are hidden from the tap")
+        }
+        let count = lock.withLock { () -> Int in
+            beats += 1
+            return beats
+        }
+        Run.writeRunFile("heartbeat", "\(count)")
+    }
+
+    /// Ends the run from the tap thread: the "human" run file first, then a clean exit on the
+    /// main thread, and a hard exit with status 75 if the main thread has not exited in time.
+    private func abort(_ reason: String) {
+        let first = lock.withLock { () -> Bool in
+            defer { aborted = true }
+            return !aborted
+        }
+        guard first else { return }
+        Run.writeRunFile("human", "\(Date().timeIntervalSince1970) \(reason)")
+        Run.say("aborting: \(reason) (exit 75 means not run)")
+        DispatchQueue.main.async { [onAbort] in onAbort() }
+        DispatchQueue.global().asyncAfter(deadline: .now() + Self.abortGrace) {
+            Run.say("the main thread did not exit in time; exiting from the sentinel")
+            Run.writeRunFile("exit", "\(ExitCode.notRun)")
+            _exit(ExitCode.notRun)
+        }
+    }
+
     fileprivate func handle(_ type: CGEventType, _ event: CGEvent) {
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
-            if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
-            return
+            return abort("the event tap was disabled (\(type == .tapDisabledByTimeout ? "timeout" : "user input"))")
         }
-        let now = ProcessInfo.processInfo.systemUptime
-        let tagged = event.getIntegerValueField(.eventSourceUserData) == tag
-        if tagged {
+        if event.getIntegerValueField(.eventSourceUserData) == tag {
             let satisfied = lock.withLock { () -> CheckedContinuation<Bool, Never>? in
                 taggedSeen += 1
                 guard let wait = taggedWait, taggedSeen >= wait.target else { return nil }
@@ -123,12 +171,7 @@ final class HumanSentinel: @unchecked Sendable {
             satisfied?.resume(returning: true)
             return
         }
-        let first = lock.withLock { () -> Bool in
-            lastHumanInput = now
-            defer { fired = true }
-            return !fired
-        }
-        if first { DispatchQueue.main.async { [onHuman] in onHuman() } }
+        abort("human input")
     }
 }
 

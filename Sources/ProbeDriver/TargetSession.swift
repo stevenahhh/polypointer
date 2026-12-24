@@ -134,6 +134,17 @@ final class TargetSession {
         events[min(mark, events.count)...]
     }
 
+    /// Activations of processes outside the harness that the target recorded since `mark`: the
+    /// only interference that makes a trial invalid (Gates/README.md).
+    func interference(since mark: Int) -> [GateLog.Interference] {
+        events(since: mark).compactMap { event in
+            guard event.kind == "otherActivation", let other = event.int("pid").map({ pid_t($0) }),
+                  other != pid, other != getpid()
+            else { return nil }
+            return .otherProcessActivation(pid: other)
+        }
+    }
+
     /// Asks the target to hand the front back and quit, then makes sure it is gone.
     /// Synchronous and bounded, so it is safe on every exit path.
     func shutdown(restorePid: pid_t?) {

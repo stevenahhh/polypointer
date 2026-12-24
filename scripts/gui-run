@@ -6,32 +6,48 @@ usage: scripts/gui-run [--timeout SECONDS] COMMAND [ARGS...]
 COMMAND "ProbeDriver" launches the installed ~/Applications/PolypointerProbes/ProbeDriver.app
 through LaunchServices, so macOS judges the app's own permission grants rather than the
 terminal's. Its stdout and stderr come back through FIFOs, its exit code through a status file,
-and SIGINT, SIGTERM and SIGHUP are forwarded to it. Any other COMMAND runs as a child process
-group.
+and SIGINT, SIGTERM and SIGHUP are forwarded to it. Any other COMMAND (scripts/e2e, CompatSuite)
+runs as a child process group, watched by a ProbeDriver `sentinel` instance; the child must tag
+the events it posts with POLY_EVENT_TAG (or post them to a process, which the tap never sees).
 
 Rules ("Verification strategy" in the plan):
   - one run at a time: an exclusive flock, released by the kernel when a run dies, so a stale
     lock never blocks and a live run's lock is never taken;
   - exit 75 before doing anything if the keyboard or mouse was used in the last 60 s;
-  - abort on hardware input during the run. The system idle clocks are sampled until
-    ProbeDriver reports that its tag-aware event tap is running (run file "sentinel"), because
-    events it posts reset those clocks; from then on the tap decides (run file "human");
-  - give the front back to the app that had it before, on success, failure and abort.
+  - abort on hardware input during the run, with no unwatched gap. The idle baseline is the same
+    reading the 60 s decision used. The system idle clocks are sampled until ProbeDriver's
+    tag-aware event tap reports that it is running (run file "sentinel"); then one final sample
+    covers the time up to that point and only then does gui-run write "handoff", before which
+    ProbeDriver posts nothing. From then on the tap decides (run file "human"), and a stale
+    "heartbeat" (older than 2 s) also ends the run;
+  - give the front back to the app that had it before, on success, failure and abort;
+  - leave nothing behind: if gui-run itself is killed, ProbeDriver notices its runner is gone,
+    and a guardian process kills a child command's process group.
 
-Exit codes: 75 not run (lock busy, human input before or during the run), 69 installed app
-missing or wrongly signed, 70 the command ended without an exit status, 124 timed out,
-128+N stopped by signal N; otherwise the command's own code. A failed front restore turns 0
-into 1. Exit 75 means "not run", never "passed".
+Bounds: human input to abort is at most the tap's 1 s grace (the tap thread exits the driver
+itself if its main thread hangs) plus one 0.25 s sample; a driver that never reports its pid is
+stopped after 15 s; a command that ignores SIGTERM is killed 5 s later.
+
+Exit codes: 75 not run (lock busy, human input before or during the run, the tap stopped), 69
+installed app missing or wrongly signed, 70 the command ended without an exit status or the
+driver never started, 77 missing permission grant, 124 timed out, 128+N stopped by signal N;
+otherwise the command's own code. A failed front restore turns 0 into 1. Exit 75 means
+"not run", never "passed".
 
 Test hooks, which can only make a run more cautious:
   POLY_FAKE_IDLE=SECONDS         the idle time used is min(measured, SECONDS)
   POLY_FAKE_INPUT_AFTER=SECONDS  treat the run as interrupted by hardware input after SECONDS
+  POLY_FAKE_HUMAN_AFTER=SECONDS  passed to ProbeDriver: its tap reports human input
+  POLY_STALL_MAIN_MS=MS          passed to ProbeDriver: block its main thread once
+  POLY_HANG_BEFORE_PID_MS=MS     passed to ProbeDriver: hang before it reports its pid
 """
 import ctypes
 import fcntl
+import glob
 import json
 import os
 import re
+import secrets
 import select
 import shutil
 import signal
@@ -45,6 +61,9 @@ IDLE_REQUIRED = 60.0
 WATCH_INTERVAL = 0.25
 INPUT_TOLERANCE = 0.5
 KILL_GRACE = 5.0
+PID_WAIT = 15.0
+SENTINEL_WAIT = 15.0
+HEARTBEAT_STALE = 2.0
 DEFAULT_TIMEOUT = 1800.0
 EX_UNAVAILABLE, EX_SOFTWARE, EX_NOT_RUN, EX_TIMEOUT = 69, 70, 75, 124
 PROBE_DIR = os.path.expanduser("~/Applications/PolypointerProbes")
@@ -53,7 +72,29 @@ DRIVER_EXECUTABLE = os.path.join(DRIVER_APP, "Contents/MacOS/ProbeDriver")
 DRIVER_ID = "local.polypointer.probe-driver"
 HARNESS_PREFIX = "local.polypointer."
 SCREEN_FREE = {("ProbeDriver", "preflight")}
+FORWARDED_HOOKS = ("POLY_FAKE_HUMAN_AFTER", "POLY_STALL_MAIN_MS", "POLY_HANG_BEFORE_PID_MS")
 LOCK_PATH = os.path.join(tempfile.gettempdir(), "polypointer-gui-run.lock")
+RUN_DIR_PREFIX = "pp-run-"  # run directories left by a run that died are removed under the lock
+
+GUARDIAN = r"""
+import os, select, signal, sys
+runner, group = int(sys.argv[1]), int(sys.argv[2])
+signal.signal(signal.SIGTERM, lambda *_: os._exit(0))
+def wait_exit(pid, timeout):
+    kq = select.kqueue()
+    try:
+        kq.control([select.kevent(pid, select.KQ_FILTER_PROC, select.KQ_EV_ADD | select.KQ_EV_ONESHOT,
+                                  select.KQ_NOTE_EXIT)], 1, timeout)
+    except OSError:
+        pass
+wait_exit(runner, None)
+for sig in (signal.SIGTERM, signal.SIGKILL):
+    try:
+        os.killpg(group, sig)
+    except ProcessLookupError:
+        break
+    wait_exit(group, 5.0)
+"""
 
 
 def say(message):
@@ -127,38 +168,9 @@ def seconds_from_env(name):
         return 0.0
 
 
-def measured_idle():
-    real = real_idle()
+def decided_idle(real):
     fake = seconds_from_env("POLY_FAKE_IDLE")
     return real if fake is None else min(real, fake)
-
-
-class InputWatch(threading.Thread):
-    """Detects hardware input after the start: idle time can only grow with the clock unless an
-    input event resets it. Sampled, because an event-driven tap would need the terminal's own
-    Input Monitoring grant; ProbeDriver adds an event tap of its own."""
-
-    def __init__(self, on_input, handoff=None):
-        super().__init__(daemon=True)
-        self.on_input = on_input
-        self.handoff = handoff
-        self.halt = threading.Event()
-        self.simulated_after = seconds_from_env("POLY_FAKE_INPUT_AFTER")
-        self.baseline = real_idle()
-        self.start_time = time.monotonic()
-
-    def run(self):
-        while not self.halt.wait(WATCH_INTERVAL):
-            elapsed = time.monotonic() - self.start_time
-            if self.simulated_after is not None and elapsed >= self.simulated_after:
-                return self.on_input("simulated hardware input (POLY_FAKE_INPUT_AFTER)")
-            if self.handoff and os.path.exists(self.handoff):
-                if self.simulated_after is None:
-                    return
-                continue
-            idle = real_idle()
-            if idle + INPUT_TOLERANCE < self.baseline + elapsed:
-                return self.on_input(f"hardware input {idle:.1f} s ago, {elapsed:.1f} s into the run")
 
 
 # --- frontmost application ------------------------------------------------------------------
@@ -269,6 +281,12 @@ def read_int(path):
         return None
 
 
+def signing_identifier(path):
+    out = subprocess.run(["codesign", "-dv", path], capture_output=True, text=True)
+    match = re.search(r"^Identifier=(.+)$", out.stderr, re.MULTILINE)
+    return match.group(1) if match else None
+
+
 # --- the run --------------------------------------------------------------------------------
 
 def acquire_lock():
@@ -285,19 +303,31 @@ def acquire_lock():
 
 
 class Run:
-    def __init__(self):
+    def __init__(self, run_dir):
+        self.run_dir = run_dir
         self.signal = None
         self.human = None
+        self.human_at = None
+        self.failure = None
         self.timed_out = False
         self.deadline = None
-        self.lock = threading.Lock()
+        self.launched_at = None
+        self.handed_off = threading.Event()
+        self.aborted = threading.Event()
+        self.lock = threading.RLock()  # a signal handler may interrupt the main thread holding it
         self.target = None  # callable(sig): deliver a signal to the command
 
+    def file(self, name):
+        return os.path.join(self.run_dir, name)
+
     def stop(self, sig):
+        self.aborted.set()
         with self.lock:
             if self.target:
                 self.target(sig)
-        threading.Timer(KILL_GRACE, self.escalate).start()
+        timer = threading.Timer(KILL_GRACE, self.escalate)
+        timer.daemon = True
+        timer.start()
 
     def escalate(self):
         with self.lock:
@@ -310,15 +340,86 @@ class Run:
             say(f"received signal {sig}; stopping the command")
         self.stop(signal.SIGTERM if sig == signal.SIGHUP else sig)
 
-    def on_input(self, why):
-        self.human = why
-        say(f"aborting: {why}")
+    def on_input(self, why, at=None):
+        if self.human is None:
+            self.human, self.human_at = why, at
+            say(f"aborting: {why}")
+        self.stop(signal.SIGTERM)
+
+    def on_failure(self, why):
+        if self.failure is None:
+            self.failure = why
+            say(f"aborting: {why}")
         self.stop(signal.SIGTERM)
 
     def on_timeout(self):
         self.timed_out = True
         say("timed out; stopping the command")
         self.stop(signal.SIGTERM)
+
+    def read_human(self):
+        try:
+            with open(self.file("human")) as f:
+                stamp, _, reason = f.read().strip().partition(" ")
+            return float(stamp), reason
+        except (FileNotFoundError, ValueError):
+            return None
+
+
+class Monitor(threading.Thread):
+    """Watches for human input from the idle decision to the end of the run (see the module doc).
+    The system idle clock is sampled, because an event-driven tap would need the terminal's own
+    Input Monitoring grant; after the handoff ProbeDriver's tap decides."""
+
+    def __init__(self, run, baseline_idle, baseline_time):
+        super().__init__(daemon=True)
+        self.state = run
+        self.baseline_idle = baseline_idle
+        self.baseline_time = baseline_time
+        self.halt = threading.Event()
+        self.simulated_after = seconds_from_env("POLY_FAKE_INPUT_AFTER")
+
+    def input_since_baseline(self):
+        idle = real_idle()
+        elapsed = time.monotonic() - self.baseline_time
+        if idle + INPUT_TOLERANCE < self.baseline_idle + elapsed:
+            return f"hardware input {idle:.1f} s ago, {elapsed:.1f} s after the idle check"
+        return None
+
+    def run(self):
+        try:
+            self.watch()
+        except Exception as error:  # an unwatched run must not continue
+            self.state.on_failure(f"the input monitor failed: {error!r}")
+
+    def watch(self):
+        run = self.state
+        while not self.halt.wait(WATCH_INTERVAL):
+            if self.simulated_after is not None and time.monotonic() - self.baseline_time >= self.simulated_after:
+                return run.on_input("simulated hardware input (POLY_FAKE_INPUT_AFTER)")
+            human = run.read_human()
+            if human:
+                return run.on_input(f"ProbeDriver's event tap: {human[1]}", human[0])
+            if not run.handed_off.is_set():
+                # Look for the tap first, then sample: input between the two is seen by both.
+                tap_running = os.path.exists(run.file("sentinel"))
+                seen = self.input_since_baseline()
+                if seen:
+                    return run.on_input(seen)
+                if tap_running:
+                    with open(run.file("handoff"), "w") as f:
+                        f.write("go\n")
+                    run.handed_off.set()
+                elif run.launched_at and read_int(run.file("pid")) is None \
+                        and time.monotonic() - run.launched_at > PID_WAIT:
+                    return run.on_failure(f"ProbeDriver did not report its pid within {PID_WAIT:.0f} s")
+                continue
+            try:
+                age = time.time() - os.stat(run.file("heartbeat")).st_mtime
+            except FileNotFoundError:
+                age = float("inf")
+            if age > HEARTBEAT_STALE:
+                return run.on_input(f"the event tap's heartbeat is {age:.1f} s old; input may go unseen")
 
 
 class FifoPump(threading.Thread):
@@ -333,6 +434,7 @@ class FifoPump(threading.Thread):
         self.keeper = os.open(path, os.O_WRONLY)
         fcntl.fcntl(self.reader, fcntl.F_SETFL, fcntl.fcntl(self.reader, fcntl.F_GETFL) & ~os.O_NONBLOCK)
         self.stream = stream
+        self.start()
 
     def run(self):
         while True:
@@ -348,75 +450,108 @@ class FifoPump(threading.Thread):
         self.join(KILL_GRACE)
 
 
-def signing_identifier(path):
-    out = subprocess.run(["codesign", "-dv", path], capture_output=True, text=True)
-    match = re.search(r"^Identifier=(.+)$", out.stderr, re.MULTILINE)
-    return match.group(1) if match else None
+class DriverApp:
+    """One LaunchServices launch of the installed ProbeDriver.app, waited on through `open -W`."""
 
-
-def run_driver(arguments, previous_pid, run, run_dir):
-    if not os.path.isdir(DRIVER_APP) or signing_identifier(DRIVER_APP) != DRIVER_ID:
-        say("the installed ProbeDriver.app is missing or not signed as " + DRIVER_ID + "; run scripts/build-app")
-        return EX_UNAVAILABLE
-    try:
-        out = FifoPump(os.path.join(run_dir, "out"), sys.stdout.buffer)
-        err = FifoPump(os.path.join(run_dir, "err"), sys.stderr.buffer)
-        out.start()
-        err.start()
-        env = [f"POLY_RUN_DIR={run_dir}", f"POLY_RUNNER_PID={os.getpid()}"]
-        if previous_pid is not None:
-            env.append(f"POLY_RESTORE_PID={previous_pid}")
-        command = ["/usr/bin/open", "-n", "-W", "-g", "-o", out.path, "--stderr", err.path]
-        for item in env:
+    def __init__(self, run, arguments, env, stdout):
+        self.run = run
+        self.out = FifoPump(run.file("out"), stdout)
+        self.err = FifoPump(run.file("err"), sys.stderr.buffer)
+        command = ["/usr/bin/open", "-n", "-W", "-g", "-o", self.out.path, "--stderr", self.err.path]
+        for item in [f"POLY_RUN_DIR={run.run_dir}", f"POLY_RUNNER_PID={os.getpid()}", *env]:
             command += ["--env", item]
+        for hook in FORWARDED_HOOKS:
+            if hook in os.environ:
+                command += ["--env", f"{hook}={os.environ[hook]}"]
         command += ["-a", DRIVER_APP, "--args", *arguments]
+        self.launcher = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                         stderr=subprocess.PIPE, start_new_session=True)
+        run.launched_at = time.monotonic()
 
-        def deliver(sig):
-            pid = read_int(os.path.join(run_dir, "pid"))
-            if pid and alive(pid) and executable_of(pid) == DRIVER_EXECUTABLE:
-                os.kill(pid, sig)
+    @property
+    def pid(self):
+        return read_int(self.run.file("pid"))
 
-        with run.lock:
-            run.target = deliver
-        launcher = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                    stderr=subprocess.PIPE, start_new_session=True)
-        launcher_errors = launcher.communicate()[1].decode(errors="replace")
-        driver = read_int(os.path.join(run_dir, "pid"))
-        if driver and alive(driver):
-            wait_exit(driver, max(0.0, run.deadline - time.monotonic()) + KILL_GRACE)
-        with run.lock:
-            run.target = None
-        out.finish()
-        err.finish()
-        for line in launcher_errors.splitlines():
-            if line.strip() and "Xcode platforms folder" not in line:
+    def deliver(self, sig):
+        pid = self.pid
+        if pid and alive(pid) and executable_of(pid) == DRIVER_EXECUTABLE:
+            os.kill(pid, sig)
+        elif pid is None and self.launcher.poll() is None:
+            self.launcher.send_signal(sig)
+
+    def wait(self):
+        """Waits for the app to end; returns its exit status or None, and when it ended."""
+        errors = self.launcher.communicate()[1].decode(errors="replace")
+        pid = self.pid
+        if pid and alive(pid):
+            wait_exit(pid, max(0.0, self.run.deadline - time.monotonic()) + KILL_GRACE)
+        if pid and alive(pid):
+            stop_harness_process(pid, signal.SIGKILL)
+        ended = time.time()
+        self.out.finish()
+        self.err.finish()
+        for line in errors.splitlines():
+            if line.strip() and "Xcode platforms folder" not in line and "Unable to block on application" not in line:
                 say(f"open: {line}")
-        if driver and alive(driver):
-            stop_harness_process(driver, signal.SIGKILL)
-        target = read_int(os.path.join(run_dir, "target.pid"))
-        if target and alive(target):
-            say(f"ProbeTarget {target} outlived the driver; stopping it")
-            stop_harness_process(target)
-        if os.path.exists(os.path.join(run_dir, "human")):
-            run.human = "hardware input seen by ProbeDriver's event tap"
-        code = read_int(os.path.join(run_dir, "exit"))
-        if code is None:
-            say(f"ProbeDriver ended without an exit status (open exited {launcher.returncode})")
-        return code
-    finally:
+        return read_int(self.run.file("exit")), ended
+
+
+def run_driver(arguments, run):
+    restore = [] if run.previous_pid is None else [f"POLY_RESTORE_PID={run.previous_pid}"]
+    app = DriverApp(run, arguments, restore, sys.stdout.buffer)
+    with run.lock:
+        run.target = app.deliver
+    code, ended = app.wait()
+    with run.lock:
+        run.target = None
+    human = run.read_human()
+    if human:
+        run.human = run.human or f"ProbeDriver's event tap: {human[1]}"
+        run.human_at = human[0]
+        run.ended_at = ended
+    target = read_int(run.file("target.pid"))
+    if target and alive(target):
+        say(f"ProbeTarget {target} outlived the driver; stopping it")
+        stop_harness_process(target)
+    if code is None:
+        say("ProbeDriver ended without an exit status")
+    return code
+
+
+def run_child(command, run):
+    if shutil.which(command[0]) is None:
+        say(f"cannot start {command[0]}: not found or not executable")
+        return EX_UNAVAILABLE
+    tag = secrets.randbits(63) or 1
+    sentinel = DriverApp(run, ["sentinel"], [f"POLY_EVENT_TAG={tag}"], sys.stderr.buffer)
+    with run.lock:
+        run.target = sentinel.deliver
+    while not run.handed_off.wait(0.1):
+        if run.aborted.is_set() or sentinel.launcher.poll() is not None \
+                or time.monotonic() - run.launched_at > SENTINEL_WAIT:
+            break
+    if not run.handed_off.is_set() or run.aborted.is_set():
+        sentinel.deliver(signal.SIGTERM)
+        code, _ = sentinel.wait()
         with run.lock:
             run.target = None
+        if run.aborted.is_set():
+            return None
+        say(f"the sentinel did not start (exit {code}); the command was not run")
+        return code if code == 77 else EX_UNAVAILABLE
 
-
-def run_child(command, previous_pid, run):
-    env = dict(os.environ)
-    if previous_pid is not None:
-        env["POLY_RESTORE_PID"] = str(previous_pid)
-    try:
-        child = subprocess.Popen(command, start_new_session=True, env=env)
-    except OSError as error:
-        say(f"cannot start {command[0]}: {error}")
-        return EX_UNAVAILABLE
+    env = dict(os.environ, POLY_EVENT_TAG=str(tag))
+    if run.previous_pid is not None:
+        env["POLY_RESTORE_PID"] = str(run.previous_pid)
+    # The command starts only once the guardian exists and the run is not aborted: until then a
+    # shell waits on a pipe, and it exits without running the command if gui-run dies first.
+    gate_read, gate_write = os.pipe()
+    child = subprocess.Popen(
+        ["/bin/sh", "-c", f'read _ <&{gate_read} || exit 70; exec "$@" {gate_read}<&-', "sh", *command],
+        start_new_session=True, env=env, pass_fds=(gate_read,))
+    os.close(gate_read)
+    guardian = subprocess.Popen(["/usr/bin/python3", "-I", "-c", GUARDIAN, str(os.getpid()), str(child.pid)],
+                                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, start_new_session=True)
 
     def deliver(sig):
         try:
@@ -426,10 +561,22 @@ def run_child(command, previous_pid, run):
 
     with run.lock:
         run.target = deliver
+        if not run.aborted.is_set():
+            os.write(gate_write, b"go\n")
+    os.close(gate_write)
     code = child.wait()
+    deliver(signal.SIGKILL)
+    guardian.terminate()
+    guardian.wait()
+    with run.lock:
+        run.target = sentinel.deliver
+    sentinel.deliver(signal.SIGTERM)
+    sentinel.wait()
     with run.lock:
         run.target = None
-    deliver(signal.SIGKILL)
+    human = run.read_human()
+    if human and not run.human:
+        run.human, run.human_at = f"ProbeDriver's event tap: {human[1]}", human[0]
     return code if code >= 0 else 128 - code
 
 
@@ -451,50 +598,53 @@ def main(argv):
     timeout, command = parse(argv)
     is_driver = command[0] == "ProbeDriver"
     screen_free = tuple(command[:2]) in SCREEN_FREE
+    if not os.path.isdir(DRIVER_APP) or signing_identifier(DRIVER_APP) != DRIVER_ID:
+        say("the installed ProbeDriver.app is missing or not signed as " + DRIVER_ID + "; run scripts/build-app")
+        return EX_UNAVAILABLE
     lock_fd = acquire_lock()
-
-    leftovers = harness_processes()
-    for pid in leftovers:
+    for pid in harness_processes():
         say(f"stopping harness process {pid} left by a run that died")
         stop_harness_process(pid)
+    for stale in glob.glob(os.path.join(tempfile.gettempdir(), RUN_DIR_PREFIX + "*")):
+        shutil.rmtree(stale, ignore_errors=True)
 
+    baseline_idle, baseline_time = real_idle(), time.monotonic()
     if not screen_free:
-        idle = measured_idle()
+        idle = decided_idle(baseline_idle)
         if idle < IDLE_REQUIRED:
             say(f"not run: keyboard or mouse used {idle:.1f} s ago (needs {IDLE_REQUIRED:.0f} s idle)")
+            os.close(lock_fd)
             return EX_NOT_RUN
 
-    run = Run()
+    run = Run(tempfile.mkdtemp(prefix=RUN_DIR_PREFIX))
+    run.ended_at = None
+    run.deadline = time.monotonic() + timeout
+    monitor = None if screen_free else Monitor(run, baseline_idle, baseline_time)
+    if monitor:
+        monitor.start()
     for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
         signal.signal(sig, run.on_signal)
-    previous_pid = front_app()[0]
-    run_dir = tempfile.mkdtemp(prefix="pp-run-") if is_driver else None
-    handoff = os.path.join(run_dir, "sentinel") if run_dir else None
-    watch = None if screen_free else InputWatch(run.on_input, handoff)
-    run.deadline = time.monotonic() + timeout
+    run.previous_pid = front_app()[0]
     timer = threading.Timer(timeout, run.on_timeout)
     timer.daemon = True
     code = None
     try:
-        if watch:
-            watch.start()
         timer.start()
-        if is_driver:
-            code = run_driver(command[1:], previous_pid, run, run_dir)
-        else:
-            code = run_child(command, previous_pid, run)
+        code = run_driver(command[1:], run) if is_driver else run_child(command, run)
     finally:
         timer.cancel()
-        if watch:
-            watch.halt.set()
-        front = restore_front(previous_pid, run.human is not None) if not screen_free else "not touched"
+        if monitor:
+            monitor.halt.set()
+        front = restore_front(run.previous_pid, run.human is not None) if not screen_free else "not touched"
         reason = "completed"
         if run.human:
-            code, reason = EX_NOT_RUN, "human input during the run"
+            code, reason = EX_NOT_RUN, run.human
         elif run.signal:
             code, reason = 128 + run.signal, f"signal {run.signal}"
         elif run.timed_out:
             code, reason = EX_TIMEOUT, "timed out"
+        elif run.failure:
+            code, reason = EX_SOFTWARE, run.failure
         elif code is None:
             code, reason = EX_SOFTWARE, "no exit status"
         if front == "failed" and code == 0:
@@ -502,10 +652,12 @@ def main(argv):
         left = harness_processes()
         for pid in left:
             stop_harness_process(pid)
-        say("result " + json.dumps({"exit": code, "reason": reason, "front": front,
-                                    "previousFrontPid": previous_pid, "harnessLeft": len(left)}))
-        if run_dir:
-            shutil.rmtree(run_dir, ignore_errors=True)
+        result = {"exit": code, "reason": reason, "front": front, "previousFrontPid": run.previous_pid,
+                  "harnessLeft": len(left)}
+        if run.human_at and run.ended_at:
+            result["abortSeconds"] = round(run.ended_at - run.human_at, 3)
+        say("result " + json.dumps(result))
+        shutil.rmtree(run.run_dir, ignore_errors=True)
         os.close(lock_fd)
     return code
 

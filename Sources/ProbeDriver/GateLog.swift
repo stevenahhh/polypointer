@@ -1,10 +1,24 @@
 import CryptoKit
 import Foundation
 
-/// Writes the JSONL log format that scripts/check-gates recomputes verdicts from.
-/// The format is specified in Gates/README.md.
+/// Writes the JSONL log format that scripts/check-gates recomputes verdicts from
+/// (specified in Gates/README.md). Every gate writes trials through `trial`, which applies the
+/// one validity rule: a trial is invalid only when a precondition checked before it acted
+/// failed or interference attributed to another process was recorded. check-gates recomputes
+/// the same rule from the logged facts and rejects any log that disagrees.
 struct GateLog {
+    enum Interference {
+        case otherProcessActivation(pid: pid_t)
+
+        var json: [String: Any] {
+            switch self {
+            case .otherProcessActivation(let pid): ["kind": "otherProcessActivation", "pid": Int(pid)]
+            }
+        }
+    }
+
     let handle: FileHandle
+    let runID = UUID().uuidString
 
     func meta(gate: String, settings: [String: Any], batch: Int = 1) {
         write([
@@ -14,19 +28,26 @@ struct GateLog {
             "build": Self.build,
             "settings": settings,
             "batch": batch,
+            "runId": runID,
         ])
     }
 
+    @discardableResult
     func trial(
-        sub: String, index: Int, valid: Bool, pass: Bool, metrics: [String: Double],
-        reason: String? = nil, detail: [String: Any] = [:]
-    ) {
+        sub: String, index: Int, preconditions: [String: Bool], interference: [Interference] = [],
+        pass: Bool, metrics: [String: Double], variant: String? = nil, detail: [String: Any] = [:]
+    ) -> Bool {
+        precondition(!preconditions.isEmpty, "a trial must record the preconditions it checked before acting")
+        let valid = preconditions.values.allSatisfy { $0 } && interference.isEmpty
         var line: [String: Any] = [
-            "type": "trial", "sub": sub, "index": index, "valid": valid, "pass": pass, "metrics": metrics,
+            "type": "trial", "sub": sub, "index": index, "t": Date().timeIntervalSince1970,
+            "preconditions": preconditions, "interference": interference.map(\.json),
+            "valid": valid, "pass": valid && pass, "metrics": metrics,
         ]
-        if let reason { line["reason"] = reason }
+        if let variant { line["variant"] = variant }
         if !detail.isEmpty { line["detail"] = detail }
         write(line)
+        return valid
     }
 
     func note(_ text: String, detail: [String: Any] = [:]) {

@@ -1,11 +1,13 @@
 import AppKit
 
 /// Control trials: A is key, a tagged key is posted to ProbeTarget, and A must stay key and
-/// receive it. Each trial is checked for validity before and after (the target active and
-/// frontmost, no other process activated); invalid trials are logged and never counted.
-/// Every trial also records whether the generated event reset each idle clock; only the
-/// human clock (HumanSentinel) must stay unreset, since it is the detector during a run.
+/// receive it.
 ///   selftest [--trials N]   N valid trials, 1...50 (default 20)
+/// Validity follows GateLog's rule: the preconditions are checked before the key is posted,
+/// and only an activation by another process during the trial is interference. Losing key
+/// focus, a missing key or a stray key is a failure, never an invalid trial.
+/// Each trial also posts one tagged event through the session tap; `tapSawGeneratedEvent`
+/// records that the human detector saw it without counting it as human input.
 enum Selftest {
     @MainActor
     static func run(_ arguments: [String]) async -> Int32 {
@@ -27,21 +29,15 @@ enum Selftest {
         let log = GateLog(handle: .standardOutput)
         log.meta(gate: "selftest", settings: ["trials": trials])
         log.note("identity", detail: Identity.report)
-
-        guard let sentinel = HumanSentinel.guardRun(tag: tag) else {
-            Run.say("cannot create the input sentinel tap")
-            return ExitCode.missingGrant
-        }
-
+        guard let sentinel = await HumanSentinel.guardRun(tag: tag) else { return ExitCode.notRun }
         let input = SyntheticInput(tag: tag)
-        let probePosted = input.sessionTapProbe()
-        let probeSeen = probePosted ? await sentinel.waitForTaggedEvents(atLeast: 1, timeout: 2) : false
-        guard probeSeen else {
+
+        let beforeProbe = IdleReading.now()
+        guard input.sessionTapProbe(), await sentinel.waitForTaggedEvents(atLeast: 1, timeout: 2) else {
             Run.say("the input sentinel did not observe its tagged probe event; human input detection is unproven")
             return ExitCode.failure
         }
-        log.note("sentinel live: observed and ignored a tagged session event")
-
+        let afterProbe = IdleReading.now()
         let session: TargetSession
         do {
             session = try await TargetSession.launch(tag: tag)
@@ -49,26 +45,42 @@ enum Selftest {
             Run.say("\(error)")
             return ExitCode.failure
         }
-        let runStart = IdleReading.now(sentinel)
-        var valid = 0, invalid = 0, passes = 0, attempts = 0
+        let afterLaunch = IdleReading.now()
+        log.note("startup idle reset", detail: [
+            "probeResetHid": !beforeProbe.notReset(by: afterProbe, \.hid),
+            "probeResetCoreGraphics": !beforeProbe.notReset(by: afterProbe, \.coreGraphics),
+            "launchResetHid": !afterProbe.notReset(by: afterLaunch, \.hid),
+            "launchResetCoreGraphics": !afterProbe.notReset(by: afterLaunch, \.coreGraphics),
+            "hidSeconds": [beforeProbe.hid, afterProbe.hid, afterLaunch.hid],
+            "coreGraphicsSeconds": [beforeProbe.coreGraphics, afterProbe.coreGraphics, afterLaunch.coreGraphics],
+        ])
 
-        while valid < trials && attempts < trials * 2 {
+        var valid = 0, invalid = 0, passes = 0, attempts = 0
+        let maxAttempts = trials + max(2, trials / 10)
+        while valid < trials && attempts < maxAttempts {
             attempts += 1
             guard let before = await session.request(["cmd": "state"]) else {
                 Run.say("ProbeTarget stopped answering")
                 break
             }
-            if let reason = invalidity(before, pid: session.pid) {
+            let preconditions: [String: Bool] = [
+                "targetActive": before.bool("active") == true,
+                "targetFrontmost": before.int("frontmostPid") == Int(session.pid),
+                "aKey": before.string("key") == "A",
+                "aFront": (before.fields["order"] as? [String])?.first == "A",
+            ]
+            if preconditions.values.contains(false) {
                 invalid += 1
-                log.trial(sub: "control", index: attempts, valid: false, pass: false, metrics: [:], reason: "before: \(reason)")
+                log.trial(sub: "control", index: attempts, preconditions: preconditions, pass: false, metrics: [:])
                 _ = await session.request(["cmd": "focus", "win": "A"])
                 _ = await session.waitFor(from: session.mark, timeout: 2) { $0.kind == "active" && $0.bool("isActive") == true }
                 continue
             }
 
             let mark = session.mark
+            let untaggedBefore = before.int("untaggedKeyEvents") ?? 0
             let code = SyntheticInput.letterKeys[(attempts - 1) % SyntheticInput.letterKeys.count]
-            let idleBefore = IdleReading.now(sentinel)
+            let idleBefore = IdleReading.now()
             guard input.key(code, to: session.pid) else {
                 Run.say("cannot create a keyboard event")
                 return ExitCode.failure
@@ -81,61 +93,45 @@ enum Selftest {
             _ = await session.waitFor(from: mark, timeout: 1) {
                 $0.kind == "event" && $0.string("type") == "keyUp" && $0.int("keyCode") == Int(code)
             }
+            let idleAfter = IdleReading.now()
+            let seenBefore = sentinel.taggedEventsSeen
+            let tapSaw = input.sessionTapProbe()
+                ? await sentinel.waitForTaggedEvents(atLeast: seenBefore + 1, timeout: 1) : false
             let after = await session.request(["cmd": "state"])
-            let idleAfter = IdleReading.now(sentinel)
 
             let during = session.events(since: mark)
-            var reason = after.flatMap { invalidity($0, pid: session.pid) } ?? (after == nil ? "no state reply" : nil)
-            if reason == nil, during.contains(where: { $0.kind == "otherActivation" }) {
-                reason = "another process activated"
-            }
-            if let reason {
-                invalid += 1
-                log.trial(sub: "control", index: attempts, valid: false, pass: false, metrics: [:], reason: "after: \(reason)")
-                continue
-            }
-            let keyChanged = during.contains { $0.kind == "key" }
-            let pass = received?.string("win") == "A" && after?.string("key") == "A" && !keyChanged
-            valid += 1
-            if pass { passes += 1 }
-            log.trial(
-                sub: "control", index: attempts, valid: true, pass: pass,
+            let keyChanges = during.filter { $0.kind == "key" }.count
+            let untagged = max(0, (after?.int("untaggedKeyEvents") ?? untaggedBefore) - untaggedBefore)
+            let delivered = received?.string("win") == "A"
+            let pass = delivered && after?.string("key") == "A" && after?.bool("active") == true
+                && keyChanges == 0 && untagged == 0 && tapSaw
+            let counted = log.trial(
+                sub: "control", index: attempts, preconditions: preconditions,
+                interference: session.interference(since: mark), pass: pass,
                 metrics: [
                     "latencyMs": latency * 1000,
-                    "keyChanges": Double(during.filter { $0.kind == "key" }.count),
-                    "humanIdleReset": idleBefore.notReset(by: idleAfter, \.human) ? 0 : 1,
+                    "delivered": delivered ? 1 : 0,
+                    "keyChanges": Double(keyChanges),
+                    "untaggedKeyEvents": Double(untagged),
+                    "tapSawGeneratedEvent": tapSaw ? 1 : 0,
                     "hidIdleReset": idleBefore.notReset(by: idleAfter, \.hid) ? 0 : 1,
                     "cgIdleReset": idleBefore.notReset(by: idleAfter, \.coreGraphics) ? 0 : 1,
                 ],
                 detail: ["receivedIn": received?.string("win") ?? "none", "keyAfter": after?.string("key") ?? "none"])
+            if counted {
+                valid += 1
+                if pass { passes += 1 }
+            } else {
+                invalid += 1
+            }
+            if attempts == 1 { Run.stallMainIfRequested() }
         }
 
-        let runEnd = IdleReading.now(sentinel)
-        let summary: [String: Any] = [
-            "type": "summary",
-            "trialsRequested": trials,
-            "valid": valid,
-            "invalid": invalid,
-            "passes": passes,
-            "humanIdleNotResetOverRun": runStart.notReset(by: runEnd, \.human),
-            "sentinelSawTaggedEvents": sentinel.taggedEventsSeen,
-            "hidIdleNotResetOverRun": runStart.notReset(by: runEnd, \.hid),
-            "cgIdleNotResetOverRun": runStart.notReset(by: runEnd, \.coreGraphics),
-            "hidIdleSeconds": [runStart.hid, runEnd.hid],
-            "cgIdleSeconds": [runStart.coreGraphics, runEnd.coreGraphics],
-        ]
-        log.write(summary)
+        log.write([
+            "type": "summary", "trialsRequested": trials, "attempts": attempts, "valid": valid, "invalid": invalid,
+            "passes": passes, "sentinelSawTaggedEvents": sentinel.taggedEventsSeen,
+        ])
         Run.say("selftest: \(valid)/\(trials) valid, \(passes) passed, \(invalid) invalid")
         return valid == trials && passes == trials ? ExitCode.ok : ExitCode.failure
-    }
-
-    @MainActor
-    private static func invalidity(_ state: ProbeEvent, pid: pid_t) -> String? {
-        if state.bool("active") != true { return "target not active" }
-        if state.int("frontmostPid") != Int(pid) { return "target not frontmost" }
-        if state.string("key") != "A" { return "A not key" }
-        if (state.fields["order"] as? [String])?.first != "A" { return "A not front" }
-        if state.int("untaggedKeyEvents") != 0 { return "untagged key events reached the target" }
-        return nil
     }
 }

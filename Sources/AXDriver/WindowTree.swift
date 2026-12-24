@@ -49,7 +49,14 @@ struct WindowTree: Sendable {
         var childrenPerElement = 300
     }
 
-    enum End: Sendable { case complete, size, time }
+    enum End: Sendable {
+        case complete
+        /// Cut off by a limit, at the same place each time.
+        case size
+        /// An element did not say what it is, so two trees may differ although nothing changed.
+        case unreadable
+        case time
+    }
 
     private(set) var nodes: [Node] = []
     private(set) var end = End.complete
@@ -76,10 +83,10 @@ struct WindowTree: Sendable {
                 // The parts of a secure text field would tell the length of its value.
                 if content.isSecure { continue }
                 let (children, isAll) = try calls.children(of: element, limit: limits.childrenPerElement)
-                if !isAll { end = .size }
+                if !isAll { cut() }
                 for child in children where !seen.contains(child) {
                     guard pending.count < limits.elements, depth < limits.depth else {
-                        end = .size
+                        cut()
                         break
                     }
                     seen.insert(child)
@@ -87,10 +94,17 @@ struct WindowTree: Sendable {
                 }
             } catch {
                 guard parent != nil, error != .cannotComplete, error != .permissionMissing else { throw error }
-                end = .size
+                end = .unreadable
             }
         }
     }
+
+    private mutating func cut() {
+        if end == .complete { end = .size }
+    }
+
+    /// Nil when a difference to another tree would not mean that the window changed.
+    var comparableContents: [NodeContent]? { end == .complete || end == .size ? contents : nil }
 
     var contents: [NodeContent] { nodes.map(\.content) }
 

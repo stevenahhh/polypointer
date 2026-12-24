@@ -172,10 +172,36 @@ private func type(_ text: String, _ ref: ElementRef) -> Intent { .typeText(text,
 
     @Test func aPressThatClosesTheWindowIsVerified() async throws {
         app.addButton(10, "Close")
-        app.change { $0.onPress = { _, state in state.elements[FakeApp.root] = nil } }
+        app.change { $0.onPress = { _, state in
+            state.elements[FakeApp.root] = nil
+            state.match = .notFound
+        } }
         let result = try await harness.perform(click(harness.ref("Close")))
         #expect(result.summary == "the window closed")
         #expect(result.isVerified)
+    }
+
+    @Test func aWindowThatOnlyCannotBeReadDidNotClose() async throws {
+        app.addButton(10, "Close")
+        app.change { $0.onPress = { _, state in state.elements[FakeApp.root] = nil } }
+        #expect(try await harness.perform(click(harness.ref("Close"))).isUnverified)
+    }
+
+    @Test(arguments: [AXCallFailure(.failure), AXCallFailure(.noValue), .invalidElement])
+    func anElementThatCannotBeReadOnceIsNoEffect(error: AXCallFailure) async throws {
+        app.addButton(10, "Light")
+        app.add(20, "AXStaticText", value: .text("off"))
+        let ref = try await harness.ref("Light")
+        app.change { state in
+            state.onPress = { _, state in
+                // The target, the window and the button are read before the text.
+                state.before[.attributes] = { $0.before[.attributes] = { $0.before[.attributes] = { $0.before[.attributes] = {
+                    $0.failures[.attributes] = error
+                } } } }
+            }
+        }
+        #expect(try await harness.perform(click(ref)).isUnverified)
+        #expect(app.pressed == [10])
     }
 
     @Test func anAppThatQuitsProvesNothing() async throws {

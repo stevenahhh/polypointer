@@ -78,7 +78,7 @@ extension AccessibilityDriver {
                 preconditionFailure("a click was prepared without a look at the window")
             }
             guard let expect else {
-                guard let change = try change(after: acted, windowBefore, elementBefore, pid: window.pid) else {
+                guard let change = try change(after: acted, windowBefore, elementBefore, in: window) else {
                     return .nothing("no change was seen")
                 }
                 return .proven(change)
@@ -92,28 +92,29 @@ extension AccessibilityDriver {
             } catch let failure as AXCallFailure where failure == .invalidElement {
                 // The window is gone, which `change` reports.
             }
-            guard let change = try change(after: acted, windowBefore, elementBefore, pid: window.pid) else {
+            guard let change = try change(after: acted, windowBefore, elementBefore, in: window) else {
                 return .nothing("the expected condition was not met by the action, and no change was seen")
             }
             return .otherChange(change + ", but the expected condition was not met by the action")
         }
     }
 
-    /// When the app refused the action, a change elsewhere in the window is no sign of its effect.
+    /// Only what was read counts; an error is no change. When the app refused the action, a change
+    /// elsewhere in the window is no sign of its effect.
     private func change(
-        after acted: Acted, _ windowBefore: [NodeContent]?, _ elementBefore: NodeContent?, pid: Int32
+        after acted: Acted, _ windowBefore: [NodeContent]?, _ elementBefore: NodeContent?, in window: WindowRef
     ) throws -> String? {
         let wasRefused = acted.failure != nil && acted.failure != .cannotComplete
         if let elementBefore, let now = try calls.contentUnlessGone(of: acted.element), now != elementBefore {
             return "the element changed"
         }
         do {
-            let tree = try readTree(acted.root)
-            guard let windowBefore, !wasRefused, tree.end != .time, tree.contents != windowBefore else { return nil }
+            let now = try readTree(acted.root).comparableContents
+            guard let windowBefore, !wasRefused, let now, now != windowBefore else { return nil }
             return "the window changed"
         } catch where error == .invalidElement {
-            // An app that quit does not answer this.
-            _ = try calls.isFrontmost(pid: pid)
+            // Neither the window server nor the app may list it any more. An app that quit does not answer.
+            guard case .notFound = try windows.match(window) else { return nil }
             return "the window closed"
         }
     }

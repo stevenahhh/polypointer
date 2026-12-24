@@ -28,9 +28,9 @@ extension AccessibilityDriver {
             let (tree, state) = (try readTree(root), try calls.describe(element).content)
             // Read twice: what changes by itself proves nothing later.
             let (treeAgain, stateAgain) = (try readTree(root), try calls.describe(element).content)
-            let isSteady = tree.end != .time && treeAgain.end != .time && tree.contents == treeAgain.contents
+            let isSteady = tree.comparableContents == treeAgain.comparableContents
             return ready(act, on: element, .look(
-                window: isSteady ? tree.contents : nil, element: state == stateAgain ? state : nil, expectFailed: judged == .fails))
+                window: isSteady ? tree.comparableContents : nil, element: state == stateAgain ? state : nil, expectFailed: judged == .fails))
 
         case .insert(let text):
             _ = try insertion(of: text, into: target.element, content: content)

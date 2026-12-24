@@ -29,10 +29,8 @@ struct KeyCombination: Hashable, Sendable {
 /// reports only that one combination.
 @MainActor
 protocol HotKeyRegistrar: AnyObject {
-    /// Beside those registered already. False when the combination is taken or the system refuses it.
+    /// False when the combination is taken or the system refuses it.
     func register(_ combination: KeyCombination, onPress: @escaping @MainActor () -> Void) -> Bool
-    /// Whether a registered combination is still this app's.
-    func holds(_ combination: KeyCombination) -> Bool
     func unregister(_ combination: KeyCombination)
 }
 
@@ -53,26 +51,19 @@ final class StopHotKey {
     func enable(onPress: @escaping @MainActor () -> Void) {
         disable()
         self.onPress = onPress
-        status = .unavailable
-        check()
+        renew()
     }
 
-    /// The system does not tell when a combination is lost or becomes free. One that works is given up only
-    /// after a better one was registered.
-    func check() {
+    /// The system tells neither when a combination becomes free nor whether a registered one still arrives, and
+    /// nothing documented answers that. So this does not look: it lets go of the shortcut and registers the best one
+    /// that is free now. Presses arrive on the main thread too, so none comes in between.
+    func renew() {
         guard let onPress else { return }
-        var held = registered
-        if let lost = held, !registrar.holds(lost) {
-            registrar.unregister(lost)
-            (held, status) = (nil, .unavailable)
-        }
+        if let registered { registrar.unregister(registered) }
+        status = .unavailable
         let candidates = KeyCombination.stopCandidates
-        for candidate in candidates {
-            if candidate == held { return }
-            guard registrar.register(candidate, onPress: onPress) else { continue }
-            if let held { registrar.unregister(held) }
-            status = .registered(candidate, wanted: candidates[0])
-            return
+        if let free = candidates.first(where: { registrar.register($0, onPress: onPress) }) {
+            status = .registered(free, wanted: candidates[0])
         }
     }
 
@@ -102,17 +93,6 @@ final class SystemHotKeyRegistrar: HotKeyRegistrar {
             return false
         }
         self.onPress = onPress
-        return true
-    }
-
-    /// An exclusive combination cannot be registered twice, so when that succeeds the first one was lost, and
-    /// the new one takes its place.
-    func holds(_ combination: KeyCombination) -> Bool {
-        guard let hotKey = hotKeys[combination], !Self.isSystemShortcut(combination) else { return false }
-        if let again = Self.registerExclusively(combination) {
-            UnregisterEventHotKey(hotKey)
-            hotKeys[combination] = again
-        }
         return true
     }
 

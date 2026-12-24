@@ -78,6 +78,10 @@ struct CaptureProbeTests {
         #expect(asked.shadows.withLock { $0 } == [true, false])
     }
 
+    @Test func theProductDoesNotAskForTheShadow() {
+        #expect(!LiveCaptureSystem().includesShadow)
+    }
+
     private final class Asked: Sendable { let shadows = Mutex<[Bool]>([]) }
 
     @Test func theAttachmentsOfAFrameAreRead() throws {

@@ -161,6 +161,7 @@ final class TestApp {
     deinit { try? FileManager.default.removeItem(atPath: directory) }
 
     var host: SeatHost { composition.host }
+    var catalog: WindowCatalog { edges.services.catalog }
     var overlay: SeatOverlay { composition.overlay }
     var socket: String { (first?.directory ?? directory) + "/run/s" }
     var menuTitles: [String] { composition.menu.items().map(\.title) }

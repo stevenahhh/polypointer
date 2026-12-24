@@ -4,6 +4,7 @@
 "status.stopped.sleep" = "Mac이 잠자기 상태가 되어 정지했습니다. 재개할 때까지 에이전트는 작업하지 않습니다.";
 "status.stopped.locked" = "화면이 잠겨 정지했습니다. 재개할 때까지 에이전트는 작업하지 않습니다.";
 "status.stopped.otherUser" = "다른 사용자로 전환해 정지했습니다. 재개할 때까지 에이전트는 작업하지 않습니다.";
+"status.stopped.lockUnknown" = "화면이 잠겼는지 확인할 수 없어 정지했습니다. 다시 확인할 수 있을 때 재개하세요. 그때까지 에이전트는 작업하지 않습니다.";
 "menu.stopAll" = "모든 에이전트 정지";
 "menu.resume" = "에이전트 작업 재개…";
 "menu.permissions" = "권한…";
@@ -41,6 +42,7 @@
 "prompt.title.pointerDrag" = "%1$@ 사용자의 포인터로 드래그하려고 합니다";
 "prompt.title.html5Drag" = "%1$@ 항목을 드래그해서 놓으려고 합니다";
 "target.unnamed" = "대상에 이름이 없습니다.";
+"target.also" = "한 번 누르면 다음도 함께 작동합니다:";
 "place.app" = "앱 %1$@";
 "place.window" = "창 %1$@";
 "prompt.quoteNote" = "따옴표 안의 텍스트는 앱이 제공한 값이며 실제와 다를 수 있습니다.";
@@ -88,8 +90,9 @@
 "field.location" = "위치";
 "nearby.label" = "앱이 대상 주변에 표시한 텍스트입니다.";
 "nearby.label.drag" = "앱이 시작점이나 끝점 주변에 표시한 텍스트입니다.";
+"nearby.label.several" = "앱이 위 항목 중 하나 이상의 주변에 표시한 텍스트입니다.";
 "nearby.none" = "앱이 추가로 제공한 텍스트가 없습니다.";
-"nearby.unknown" = "대상 주변의 텍스트를 읽지 못했습니다.";
+"nearby.unknown" = "주변 텍스트를 읽지 못했습니다.";
 "nearby.unreadable" = "읽을 수 없는 텍스트";
 "nearby.spoken" = "앱 텍스트: %1$@";
 "permission.title" = "권한";

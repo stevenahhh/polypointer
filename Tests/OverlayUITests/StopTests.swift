@@ -26,7 +26,7 @@ struct StopTests {
 
     @Test(arguments: [
         (.humanStop, "Stopped. No"), (.macSlept, "Stopped because the Mac"), (.screenLocked, "Stopped because the screen"),
-        (.otherUser, "Stopped because another user"),
+        (.otherUser, "Stopped because another user"), (.screenLockUnknown, "Stopped because Polypointer cannot tell"),
     ] as [(StopCause, String)])
     func theMenuSaysWhyTheAgentsAreStopped(_ cause: StopCause, _ start: String) async throws {
         try await within { await overlay.stopAll(for: cause).value }

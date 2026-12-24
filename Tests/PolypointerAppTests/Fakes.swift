@@ -36,9 +36,43 @@ final class TestClock: EngineClock {
         try Task.checkCancellation()
     }
 
+    var isIdle: Bool { sleepers.withLock { $0.isEmpty } }
+
     /// Ends every running limit of at most `length`.
     func expire(upTo length: Duration) {
         for sleeper in sleepers.withLock({ $0.values.filter { $0.length <= length } }) { sleeper.wake.yield() }
+    }
+}
+
+/// The waits of the thread that ends the process. None passes by itself.
+final class FakeWaits: Sendable {
+    private let state = Mutex<(running: [(Duration, DispatchSemaphore)], over: [Duration])>(([], []))
+
+    func wait(for signal: DispatchSemaphore, _ limit: Duration) -> Bool {
+        let isOver = state.withLock { state in
+            if let place = state.over.firstIndex(of: limit) {
+                state.over.remove(at: place)
+                return true
+            }
+            state.running.append((limit, signal))
+            return false
+        }
+        if isOver { return false }
+        signal.wait()
+        // Whoever ended the limit took the entry.
+        return state.withLock { state in
+            guard let place = state.running.firstIndex(where: { $0.1 === signal }) else { return false }
+            state.running.remove(at: place)
+            return true
+        }
+    }
+
+    /// Ends one wait of this length, the running one or else the next.
+    func expire(_ limit: Duration) {
+        state.withLock { state in
+            guard let place = state.running.firstIndex(where: { $0.0 == limit }) else { return state.over.append(limit) }
+            state.running.remove(at: place).1.signal()
+        }
     }
 }
 
@@ -64,6 +98,7 @@ final class FakeAccessibility: AccessibilitySystem {
     private struct State {
         var windows: [Int32: [AXWindow]] = [:]
         var closeHandlers: [AXWindow: @Sendable () -> Void] = [:]
+        var tabs: [AXElement: [AXTab]] = [:]
     }
 
     private let state = Mutex(State())
@@ -75,6 +110,8 @@ final class FakeAccessibility: AccessibilitySystem {
     func windows(pid: Int32) throws -> [AXWindow] { state.withLock { $0.windows[pid] ?? [] } }
     func focusedWindow(pid: Int32) throws -> AXWindow? { state.withLock { $0.windows[pid]?.first } }
     func isPutAway(_ window: AXWindow, pid: Int32) -> Bool { false }
+    func setTabs(_ tabs: [AXTab], of window: AXWindow) { state.withLock { $0.tabs[window.element] = tabs } }
+    func tabBars(of window: AXWindow) throws -> [[AXTab]] { state.withLock { $0.tabs[window.element] }.map { [$0] } ?? [] }
     func observeFocus(pid: Int32, _ onChange: @escaping @Sendable () -> Void) throws -> any AXObservation { Observation() }
     func observeLayout(pid: Int32, _ onChange: @escaping @Sendable () -> Void) throws -> any AXObservation { Observation() }
     func observeClose(of window: AXWindow, pid: Int32, _ onClose: @escaping @Sendable () -> Void) throws -> any AXObservation {
@@ -147,15 +184,18 @@ struct FakeReader: WindowReader {
 
 /// Knows one button whose click needs no prompt, or one that nothing tells apart from others.
 struct HarmlessReader: WindowReader {
-    var isIndistinct = false
+    /// Instead of what is known about the button.
+    var answer: TargetAnswer?
+    var asked = Shared(0)
 
     func reads(_ window: WindowRef) -> Bool { true }
     func elements(of window: WindowRef) async throws(PerceptionError) -> [ObservedElement] { [] }
     func waitFor(_ condition: Condition, in window: WindowRef) async throws(PerceptionError) -> Observation { Observation("holds") }
     func facts(about target: Target?, in window: WindowRef) async -> TargetAnswer {
-        isIndistinct ? .indistinct : .known(TargetFacts(
+        asked.set(asked.value + 1)
+        return answer ?? .known(TargetFacts(
             identity: "e1", role: "AXButton", roleOrigin: .native, clickHandlers: RiskTarget.ClickHandlers.none, label: "Search",
-            visibleText: "Search", inItem: .no, isSecure: false, isDefaultButton: false, submitsForm: false, form: .none
+            visibleText: "Search", inItem: false, isSecure: false, isDefaultButton: false, submitsForm: false, form: .none
         ))
     }
 }

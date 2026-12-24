@@ -5,6 +5,7 @@ enum SeizePage: String, CaseIterable {
     case intro, highSound, deepSound, longSound, moveCable, pause, moveOther, listened, listenedWithReceiver, listenAgain
     case restBeforeSeize, handsOff, circle, letGo, seizeDone
     case receiverAttached, restBeforeUnplug, unplug, plugIn, allDone
+    case touched
 
     var title: String {
         switch self {
@@ -12,7 +13,7 @@ enum SeizePage: String, CaseIterable {
              .listenAgain:
             "마우스 측정 1단계: 마우스 확인"
         case .restBeforeSeize, .circle, .letGo, .seizeDone: "마우스 측정 2단계: 케이블 마우스"
-        case .handsOff: "마우스 측정"
+        case .handsOff, .touched: "마우스 측정"
         case .receiverAttached, .restBeforeUnplug, .unplug, .plugIn, .allDone: "마우스 측정 3단계: 케이블 분리"
         }
     }
@@ -21,7 +22,9 @@ enum SeizePage: String, CaseIterable {
         switch self {
         case .intro: """
             전체 측정은 5분 정도 소요됩니다.
-            노트북 덮개는 끝날 때까지 닫아 두십시오.
+            노트북 덮개는 열어 두셔도 되고 닫아 두셔도 됩니다.
+            측정이 끝날 때까지 덮개를 열거나 닫지 마십시오.
+            외부 모니터와 USB 허브도 연결하거나 분리하지 마십시오.
 
             1단계는 1분 정도입니다.
             먼저 소리 세 가지를 들려 드립니다.
@@ -62,32 +65,32 @@ enum SeizePage: String, CaseIterable {
             한 번에 하나만 움직이십시오.
             """
         case .restBeforeSeize: """
-            키보드와 모든 마우스에서 손을 떼십시오.
+            키보드와 트랙패드, 모든 마우스에서 손을 떼십시오.
             1분 정도 그대로 기다립니다.
             건드리시면 1분을 처음부터 다시 셉니다.
             1분이 지나면 이 창이 사라지고 새 창이 나타납니다.
             그동안에도 손을 떼고 계십시오.
 
-            높은 소리가 나면 케이블 마우스만 움직입니다.
-            낮은 소리가 나면 모든 마우스에서 손을 떼십시오.
-            긴 소리가 나면 2단계가 끝납니다.
-
             """ + Self.wayOut(keyCost: "키를 누르거나 클릭하면 앱을 새로 빌드하고 이 단계를 반복합니다.")
         case .handsOff: """
-            손을 떼고 기다리십시오.
+            키보드와 트랙패드, 모든 마우스에서 손을 떼십시오.
             높은 소리가 나면 시작합니다.
+            이 측정을 요청하지 않으셨다면 아무 키나 누르십시오.
 
             """ + Self.cutOff
         case .circle: """
             케이블 마우스만 크게 원을 그리며 움직이십시오.
             낮은 소리가 날 때까지 계속합니다.
             화면의 커서는 멈춰 있어야 정상입니다.
+            트랙패드는 건드리지 마십시오.
+            커서가 움직이면 측정이 실패로 기록됩니다.
 
             그만두려면 다른 마우스를 움직이십시오.
+            그 마우스가 작동하지 않으면 아무 키나 누르십시오.
             """ + "\n" + Self.cutOff
         case .letGo: """
             멈추십시오.
-            모든 마우스에서 손을 떼십시오.
+            키보드와 트랙패드, 모든 마우스에서 손을 떼십시오.
             긴 소리가 날 때까지 기다립니다.
 
             """ + Self.cutOff
@@ -103,21 +106,17 @@ enum SeizePage: String, CaseIterable {
             다른 마우스의 수신기는 그대로 두십시오.
             """
         case .restBeforeUnplug: """
-            키보드와 모든 마우스에서 손을 떼십시오.
+            키보드와 트랙패드, 모든 마우스에서 손을 떼십시오.
             1분 정도 그대로 기다립니다.
             건드리시면 1분을 처음부터 다시 셉니다.
             1분이 지나면 이 창이 사라지고 새 창이 나타납니다.
             그동안에도 손을 떼고 계십시오.
 
-            높은 소리가 나면 케이블 마우스를 뒤집어 놓으십시오.
-            그다음 컴퓨터에서 마우스 케이블을 뽑습니다.
-            낮은 소리가 나면 같은 포트에 케이블을 다시 연결합니다.
-            긴 소리가 나면 모든 측정이 끝납니다.
-
             """ + Self.wayOut(keyCost: "키를 누르거나 클릭하면 이 단계를 한 번 더 진행합니다.")
         case .unplug: """
             먼저 케이블 마우스를 뒤집어 놓으십시오.
             그다음 컴퓨터에서 마우스 케이블을 뽑습니다.
+            마우스 케이블만 뽑고 허브나 모니터의 케이블은 그대로 두십시오.
             다른 마우스는 건드리지 마십시오.
 
             """ + Self.cutOff
@@ -127,6 +126,7 @@ enum SeizePage: String, CaseIterable {
             손을 떼고 긴 소리를 기다리십시오.
 
             """ + Self.cutOff
+        case .touched: HumanSentinel.touchQuestion
         case .allDone: """
             모든 측정이 끝났습니다. 고맙습니다.
             이 창이 사라지면 마우스를 쓰셔도 됩니다.
@@ -176,6 +176,26 @@ final class SeizeGuide {
         for panel in old { panel.close() }
     }
 
+    /// Whether the window server shows the page on every display, and the screen is on and unlocked. A window
+    /// of another program can still lie above it.
+    var isOnScreen: Bool {
+        guard !panels.isEmpty, !ScreenLock.isOn, CGDisplayIsAsleep(CGMainDisplayID()) == 0,
+              let listed = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]]
+        else { return false }
+        let shown = listed.filter { ($0[kCGWindowAlpha as String] as? Double ?? 0) >= 1 }
+            .compactMap { $0[kCGWindowNumber as String] as? Int }
+        return Set(panels.map(\.windowNumber)).isSubset(of: shown)
+    }
+
+    /// Gives the window server a moment to show the page.
+    func appears() async -> Bool {
+        for _ in 0..<20 {
+            if isOnScreen { return true }
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        return isOnScreen
+    }
+
     /// Writes every page as an image and shows no window.
     static func draw(in directory: String) -> Bool {
         SeizePage.allCases.enumerated().allSatisfy { index, page in
@@ -187,7 +207,7 @@ final class SeizeGuide {
             view.cacheDisplay(in: view.bounds, to: bitmap)
             let name = String(format: "%02d-%@.png", index + 1, page.rawValue)
             let url = URL(fileURLWithPath: directory).appendingPathComponent(name)
-            return (try? bitmap.representation(using: .png, properties: [:])?.write(to: url)) != nil
+            return bitmap.representation(using: .png, properties: [:]).map { Run.create($0, at: url.path) } ?? false
         }
     }
 

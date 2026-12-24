@@ -47,7 +47,7 @@ struct AppTextsTests {
 
     @Test func theTextsFollowTheTargetNearestFirst() throws {
         let content = content(Surroundings(["Alice Kim", "Design team"]))
-        #expect(content.target?.shown == quoted("Delete"))
+        #expect(content.targets.map(\.shown) == [quoted("Delete")])
         let nearby = try #require(content.nearby)
         #expect(nearby.label == "What the app shows around the target")
         #expect(nearby.lines.map(\.shown) == [quoted("Alice Kim"), quoted("Design team")])
@@ -57,7 +57,7 @@ struct AppTextsTests {
     @Test func noTextUnknownTextsAndAnUnreadableTextAreToldApart() throws {
         let (none, unknown) = (try nearby(.none), try nearby(.unknown))
         #expect(none.label == "The app gives no further text." && none.lines.isEmpty)
-        #expect(unknown.label == "The texts around the target could not be read." && unknown.lines.isEmpty)
+        #expect(unknown.label == "The texts nearby could not be read." && unknown.lines.isEmpty)
         // `Surroundings` leaves such a text out. The line is for the case that the two ever clean differently.
         let lines = [Self.unreadable, "Alice"].map {
             AppText($0, missing: .nearbyUnreadable, width: 300, font: .systemFont(ofSize: 13), text: Localizer(preferences: ["en"]))
@@ -77,13 +77,13 @@ struct AppTextsTests {
     @Test(arguments: hostile)
     func noTextChangesWhatThePromptItselfSays(raw: String) throws {
         func own(_ content: PromptContent) -> [String] {
-            let ofOthers = ["target", "nearby", "place", "rows"]
+            let ofOthers = ["targets", "nearby", "place", "rows"]
             return Mirror(reflecting: content).children.filter { !ofOthers.contains($0.label ?? "") }.map { "\($0.label ?? ""): \($0.value)" }
         }
         let (plain, other) = (content(.none), content(Surroundings([raw, raw, raw])))
         #expect(own(other) == own(plain) && own(plain).contains("title: Agent 1 wants to click"))
         #expect(other.announcement == plain.announcement)
-        #expect(other.target == plain.target && other.place == plain.place)
+        #expect(other.targets == plain.targets && other.place == plain.place)
         let lines = try #require(other.nearby).lines
         #expect(lines.count == 3)
         for line in lines {
@@ -91,6 +91,22 @@ struct AppTextsTests {
             #expect(line.shown.allSatisfy { !$0.isNewline })
             #expect(line.shown.dropFirst().dropLast().unicodeScalars.allSatisfy { !$0.properties.isQuotationMark || $0 == "'" })
             #expect(line.spoken.hasPrefix("From the app: "))
+        }
+    }
+
+    /// The label holds them all in one line, and behind a long first name the others would be cut off.
+    @Test(arguments: hostile)
+    func everyControlOfAPressIsInSightWhateverTheOthersAreCalled(raw: String) throws {
+        let request = Fixture.request(label: "\(raw) + Delete + \(raw)", names: [raw, "Delete", raw])
+        let names = SeatNames(directory: FakeDirectory(), text: Localizer(preferences: ["en"]))
+        let view = PromptView(PromptContent(.action(request), names: names), onDown: { _, _ in }, onUp: { _, _ in })
+        view.layoutSubtreeIfNeeded()
+        let labels = all(view).compactMap { $0 as? NSTextField }.filter { $0.stringValue.hasPrefix("\u{201C}") }
+        #expect(labels.count == 3 && labels.contains { $0.stringValue == quoted("Delete") })
+        for label in labels {
+            #expect(label.stringValue.hasSuffix("\u{201D}"))
+            #expect(label.attributedStringValue.size().width + 4 <= label.bounds.width, "\(label.stringValue)")
+            #expect(label.maximumNumberOfLines == 1)
         }
     }
 

@@ -1,3 +1,4 @@
+import CoreGraphics
 import CryptoKit
 import Darwin
 import Foundation
@@ -12,7 +13,8 @@ import os
 final class GateLog: @unchecked Sendable {
     enum Role: String { case driver, target, app }
     enum AbortCause: String {
-        case pointerMoved, otherPointer, humanInput, screenLocked, secureInput, tapLost, signal, runnerGone, timeout, driverStopped
+        case pointerMoved, otherPointer, humanInput, screenLocked, secureInput, tapLost, signal, runnerGone, timeout, driverStopped,
+             displaysChanged
     }
 
     /// An activation by a process shown to be outside the harness; see `outsideActivation`.
@@ -73,10 +75,16 @@ final class GateLog: @unchecked Sendable {
     private var closed = false
     private var finished = false
     private let file: Int32?
+    private let readDisplays: () -> [Display]
+    private var displays: [Display]
+    private var changedSinceStart = false
+    private var changedEver = false
 
     /// `planned` is the number of valid trials this run sets out to record: trials that acted without
     /// interference. Nil when the log file cannot be created; then nothing may be measured.
-    init?(gate: String, settings: [String: Any], planned: Int) {
+    init?(gate: String, settings: [String: Any], planned: Int, displays read: @escaping () -> [Display] = Display.current) {
+        readDisplays = read
+        displays = read()
         var number = 1
         if let directory = ProcessInfo.processInfo.environment["POLY_LOG_DIR"] {
             guard let created = Self.createFile(gate: gate, in: directory) else {
@@ -96,7 +104,40 @@ final class GateLog: @unchecked Sendable {
         if Run.attended { meta["attended"] = true }
         write(meta)
         process(getpid(), role: .driver)
+        note("displays", detail: Display.detail(displays))
         Self.active.withLock { $0 = self }
+        // On the main run loop, before and after each change; it also notices one that is undone at once.
+        CGDisplayRegisterReconfigurationCallback({ _, flags, _ in
+            guard !flags.contains(.beginConfigurationFlag), let log = GateLog.active.withLock({ $0 }) else { return }
+            let now = log.readDisplays()
+            log.lock.withLock { log.look(at: now, isReconfigured: true) }
+        }, nil)
+    }
+
+    /// Whether the displays changed since the log began. Points on the screen that were measured before no
+    /// longer hold then.
+    var displaysChanged: Bool {
+        let now = readDisplays()
+        return lock.withLock {
+            look(at: now)
+            return changedEver
+        }
+    }
+
+    /// Call it with the lock held, but read the displays before, because that asks the window server.
+    private func look(at now: [Display], isReconfigured: Bool = false) {
+        guard !closed, isReconfigured || now != displays else { return }
+        displays = now
+        changedSinceStart = true
+        changedEver = true
+        emit(["type": "note", "text": "displays changed", "detail": Display.detail(now)])
+    }
+
+    /// The line of a trial, marked when the displays changed since the last trial started.
+    private func marked(_ line: [String: Any]) -> [String: Any] {
+        guard changedSinceStart else { return line }
+        let others = line["interference"] as? [[String: Any]] ?? []
+        return line.merging(["interference": others + [["kind": "displaysChanged"]]]) { $1 }
     }
 
     /// Declares a process the harness launched or activates on purpose. What it does is an outcome.
@@ -132,8 +173,10 @@ final class GateLog: @unchecked Sendable {
         line["sub"] = sub
         line["preconditions"] = preconditions
         if let variant { line["variant"] = variant }
+        let now = readDisplays()
         let begun = lock.withLock { () -> Int? in
             guard !closed else { return nil }
+            look(at: now)
             precondition(!running, "the previous trial has not ended")
             let index = lastIndex[sub, default: 0] + 1
             lastIndex[sub] = index
@@ -141,6 +184,8 @@ final class GateLog: @unchecked Sendable {
             running = fields["type"] as? String == "start"
             failedLate = nil
             line["index"] = index
+            if !running { line = marked(line) }
+            changedSinceStart = false
             emit(line.merging(clock()) { $1 })
             asleepAtStart = asleep
             return index
@@ -172,8 +217,9 @@ final class GateLog: @unchecked Sendable {
     /// A failed trial that ends after an abort leaves a fail line behind the abort line, because nothing
     /// shows that the abort came first. `late` names the bounds for which `fail` has shown it.
     private func end(_ line: [String: Any], pass: Bool) -> Bool {
-        let locked = ScreenLock.isOn
+        let locked = ScreenLock.isOn, now = readDisplays()
         return lock.withLock {
+            look(at: now)
             guard !closed else {
                 Run.say("a trial ended (pass \(pass)) after its log was closed, which shows it as unfinished")
                 if !pass && running {
@@ -188,8 +234,8 @@ final class GateLog: @unchecked Sendable {
             }
             running = false
             if pass { passes += 1 }
-            emit(stamped(line, locked))
-            return !locked && asleep - asleepAtStart < Self.sleepSeconds
+            emit(stamped(marked(line), locked))
+            return !locked && !changedSinceStart && asleep - asleepAtStart < Self.sleepSeconds
         }
     }
 
@@ -215,14 +261,16 @@ final class GateLog: @unchecked Sendable {
 
     /// Closes the log of the current run, if there is one, with the cause that ended it. Any thread
     /// may call it; it gives up after 0.2 s rather than wait for a thread that hangs while writing.
-    static func abortActive(_ cause: AbortCause) {
+    static func abortActive(_ cause: AbortCause, detail: [String: Any] = [:]) {
         let now = uptime().awake
         guard let log = active.withLock({ $0 }), log.lock.lock(before: Date(timeIntervalSinceNow: 0.2)) else { return }
         defer { log.lock.unlock() }
         guard !log.closed else { return }
         log.closed = true
         log.closedAt = now
-        log.emit(log.clock().merging(["type": "abort", "cause": cause.rawValue]) { $1 })
+        var line: [String: Any] = ["type": "abort", "cause": cause.rawValue]
+        if !detail.isEmpty { line["detail"] = detail }
+        log.emit(log.clock().merging(line) { $1 })
     }
 
     /// Records that the harness is about to post an event without its tag. False when that cannot be

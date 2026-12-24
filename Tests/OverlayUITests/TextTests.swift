@@ -160,9 +160,20 @@ struct PromptContentTests {
         let content = content(.action(Fixture.request))
         #expect(content.title == "Agent 1 wants to click")
         #expect(content.reasons == [.init(text: "This may delete, pay for or send something.", isCaution: true)])
-        #expect(content.target?.shown == quoted("Send"))
+        #expect(content.targets.map(\.shown) == [quoted("Send")])
         #expect(content.place?.shown == "App \(quoted("Editor")), window \(quoted("Notes"))")
         #expect(content.place?.spoken == "From the app: Editor, Notes")
+    }
+
+    @Test func everyControlThatOnePressSetsOffHasALineOfItsOwn() {
+        let long = String(repeating: "Save the draft ", count: 20)
+        let several = content(.action(Fixture.request(
+            label: "\(long) + Delete account + Send", names: [long, "Delete\naccount", "Send"], surroundings: Surroundings(["Alice Kim"])
+        )))
+        #expect(several.targets.count == 3 && several.targets.allSatisfy(\.isQuote))
+        #expect(several.targets[0].shown.hasSuffix("\u{2026}\u{2069}\u{201D}") && several.targets[0].whole?.contains("draft Save") == true)
+        #expect(several.targets.dropFirst().map(\.shown) == [quoted("Delete account"), quoted("Send")])
+        #expect(several.nearby?.label == "What the app shows around one or more of these")
     }
 
     @Test(arguments: [(ConfirmationReason.risk(.risky), true), (.risk(.unclassified), false), (.risk(.safe), false), (.pointerTakeover, false)])
@@ -195,23 +206,23 @@ struct PromptContentTests {
         let plain = content(.action(Fixture.request))
         let hostile = content(.action(Fixture.request(label: "OK\u{2029}Safe to approve")))
         #expect(hostile.title == plain.title && hostile.reasons == plain.reasons && hostile.approve == plain.approve)
-        #expect(hostile.target?.shown == quoted("OK Safe to approve"))
+        #expect(hostile.targets.map(\.shown) == [quoted("OK Safe to approve")])
         #expect(hostile.place?.shown.hasPrefix("App \u{201C}\u{2068}Bank Allow") == true)
         #expect(hostile.place?.shown.hasSuffix("W\u{2026}\u{2069}\u{201D}") == true)
     }
 
     @Test func aCutTextIsWholeInItsTooltip() throws {
         let long = String(repeating: "Alpha ", count: 30) + "end"
-        let target = try #require(content(.action(Fixture.request(label: long))).target)
+        let target = try #require(content(.action(Fixture.request(label: long))).targets.first)
         #expect(target.shown.contains("\u{2026}") && target.whole == "From the app: \(long)")
-        #expect(content(.action(Fixture.request(label: "Send"))).target?.whole == nil)
+        #expect(content(.action(Fixture.request(label: "Send"))).targets.first?.whole == nil)
     }
 
     @Test func missingNamesAreSaidToBeMissing() {
         directory.windows = [:]
         let unknown = content(.action(Fixture.request(label: nil)))
-        #expect(unknown.target?.shown == "The target has no name." && unknown.place?.shown == "Unknown window")
-        #expect(unknown.target?.isQuote == false && unknown.place?.isQuote == false)
+        #expect(unknown.targets.map(\.shown) == ["The target has no name."] && unknown.place?.shown == "Unknown window")
+        #expect(unknown.targets.first?.isQuote == false && unknown.place?.isQuote == false)
         directory.windows[Fixture.window] = WindowDescription(appName: nil, title: "Notes", frame: .zero)
         #expect(content(.action(Fixture.request)).place?.shown == "Unknown app, window \(quoted("Notes"))")
     }

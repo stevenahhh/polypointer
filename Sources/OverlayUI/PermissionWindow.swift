@@ -135,6 +135,7 @@ final class PermissionWindow: NSObject, NSWindowDelegate {
         let window = NSWindow(contentRect: .zero, styleMask: [.titled, .closable], backing: .buffered, defer: true)
         window.title = text(.permissionTitle)
         window.isReleasedWhenClosed = false
+        window.tabbingMode = .disallowed
         window.delegate = self
         return window
     }

@@ -28,13 +28,13 @@ struct RenderTests {
     }
 
     private func action(
-        _ language: String, _ texts: Surroundings? = nil, intent: IntentKind = .click, reason: ConfirmationReason = .risk(.risky),
-        textsChanged: Bool = false
+        _ language: String, _ texts: Surroundings? = nil, names: [String] = [], intent: IntentKind = .click,
+        reason: ConfirmationReason = .risk(.risky), textsChanged: Bool = false
     ) -> PromptSubject {
         let typical = language == "ko" ? ["홍길동", "디자인팀", "2026년 하반기 제안서"] : ["Alice Kim", "Design team", "Proposal 2026"]
         return .action(Fixture.request(
-            label: language == "ko" ? "삭제" : "Delete", intent: intent, reason: reason, surroundings: texts ?? Surroundings(typical),
-            textsChanged: textsChanged
+            label: language == "ko" ? "삭제" : "Delete", names: names, intent: intent, reason: reason,
+            surroundings: texts ?? Surroundings(typical), textsChanged: textsChanged
         ))
     }
 
@@ -47,6 +47,9 @@ struct RenderTests {
                 prompt(action($0), $0, state: PromptState(isSettled: true, isClickRefused: true, waiting: 2))
             },
             Picture.row("Click with an unknown effect", "prompt-unclassified") { prompt(action($0, reason: .risk(.unclassified)), $0) },
+            Picture.row("One press sets off three controls", "prompt-several") {
+                prompt(action($0, names: $0 == "ko" ? ["저장", "계정 삭제", "모두에게 전송"] : ["Save", "Delete account", "Send to everyone"]), $0)
+            },
             Picture.row("Asked again after changed texts", "prompt-again") { prompt(action($0, textsChanged: true), $0) },
             Picture.row("Drag with the person's pointer", "prompt-drag") {
                 prompt(action($0, intent: .pointerDrag, reason: .pointerTakeover), $0)
@@ -100,13 +103,15 @@ struct RenderTests {
         directory.names[Fixture.seat(0)] = raw
         directory.windows[Fixture.window] = WindowDescription(appName: raw, title: raw, frame: .zero)
         let names = SeatNames(directory: directory, text: Localizer(preferences: [language]))
-        func takeover(again: Bool) -> PromptSubject {
+        func takeover(again: Bool, names: [String] = []) -> PromptSubject {
             .action(Fixture.request(
-                label: raw, intent: .pointerDrag, reason: .pointerTakeover, surroundings: Surroundings([raw, raw, raw]), textsChanged: again
+                label: raw, names: names, intent: names.isEmpty ? .pointerDrag : .click, reason: .pointerTakeover,
+                surroundings: Surroundings([raw, raw, raw]), textsChanged: again
             ))
         }
         let app = PromptSubject.newApp(Fixture.app(.team(identifier: raw, team: raw), name: raw, path: raw))
-        for (kind, subject) in [("action", takeover(again: false)), ("again", takeover(again: true)), ("app", app)] {
+        let several = takeover(again: true, names: [raw, raw, raw])
+        for (kind, subject) in [("action", takeover(again: false)), ("again", takeover(again: true)), ("several", several), ("app", app)] {
             let view = PromptView(PromptContent(subject, names: names), onDown: { _, _ in }, onUp: { _, _ in })
             func fits() {
                 let frame = PromptContent.frame(size: view.fittingSize, on: Fixture.smallestDisplay)

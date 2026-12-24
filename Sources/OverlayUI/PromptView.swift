@@ -127,9 +127,11 @@ final class PromptView: NSView {
     }
 
     private func addFacts() {
-        if let target = content.target {
-            let font = target.isQuote ? PromptContent.targetFont(styles) : styles.font(.body)
-            add(target.label(font: font, width: innerWidth, maxLines: 2), below: 14)
+        let isOne = content.targets.count == 1
+        for (index, target) in content.targets.enumerated() {
+            if index == 1 { add(content.also, styles.font(.callout), below: 4) }
+            let font = target.isQuote ? PromptContent.targetFont(styles, isOne: isOne) : styles.font(.body)
+            add(target.label(font: font, width: innerWidth, maxLines: isOne ? 2 : 1), below: index == 0 ? 14 : 4)
         }
         if let nearby = content.nearby {
             add(nearby.label, small, .secondaryLabelColor, below: 8)

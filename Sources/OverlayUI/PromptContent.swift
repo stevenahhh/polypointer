@@ -1,7 +1,7 @@
 import AppKit
 import SeatCore
 
-/// The texts of one prompt. Only `target`, `nearby`, `place` and `rows` hold texts of others, each marked as such.
+/// The texts of one prompt. Only `targets`, `nearby`, `place` and `rows` hold texts of others, each marked as such.
 struct PromptContent: Equatable {
     /// One fact about an app that wants to connect.
     struct Row: Equatable {
@@ -25,7 +25,7 @@ struct PromptContent: Equatable {
     /// fuller than one line, so a path of this width never needs more than three.
     static let pathWidth: CGFloat = 460
 
-    @MainActor static func targetFont(_ styles: TextStyles) -> NSFont { styles.font(.title2, .semibold) }
+    @MainActor static func targetFont(_ styles: TextStyles, isOne: Bool) -> NSFont { styles.font(isOne ? .title2 : .title3, .semibold) }
     @MainActor static func valueFont(_ styles: TextStyles) -> NSFont { styles.font(.body, .medium) }
 
     private let text: Localizer
@@ -36,7 +36,9 @@ struct PromptContent: Equatable {
     private(set) var slot: Int?
     /// Right below the title. Why the prompt appears again comes first.
     private(set) var reasons: [Reason] = []
-    private(set) var target: AppText?
+    /// What the action is aimed at and, below `also`, whatever else the same press sets off.
+    private(set) var targets: [AppText] = []
+    let also: String
     private(set) var nearby: AppTexts?
     private(set) var place: AppText?
     private(set) var rows: [Row] = []
@@ -66,6 +68,7 @@ struct PromptContent: Equatable {
         voiceOverHelp = text(.promptVoiceOver)
         buttonHelp = text(.promptButtonHelp)
         more = text(.promptNewAppMore)
+        also = text(.targetAlso)
         switch subject {
         case .action(let request):
             title = text(request.intent.title, names.subject(request.seat))
@@ -77,11 +80,18 @@ struct PromptContent: Equatable {
             }
             // The agent may have gone to the same button of another item, so this speaks only of the earlier approval.
             reasons = (request.textsChangedAfterApproval ? [Reason(text: text(.promptTextsChanged))] : []) + [reason]
-            let target = AppText(request.label, missing: .targetUnnamed, width: width, lines: 2, font: Self.targetFont(styles), text: text)
+            if request.names.isEmpty {
+                let font = Self.targetFont(styles, isOne: true)
+                targets = [AppText(request.label, missing: .targetUnnamed, width: width, lines: 2, font: font, text: text)]
+            } else {
+                // Each has a line of its own, so none is hidden behind the cut of another.
+                let font = Self.targetFont(styles, isOne: false)
+                targets = request.names.map { AppText($0, missing: .nearbyUnreadable, width: width, font: font, text: text) }
+            }
             let nearby = AppTexts(request, styles: styles, width: width, text: text)
             let place = AppText(names.directory.describe(request.window), width: width, font: styles.font(.callout), text: text)
-            (self.target, self.nearby, self.place) = (target, nearby, place)
-            note = target.isQuote || place.isQuote || !nearby.lines.isEmpty ? text(.promptQuoteNote) : nil
+            (self.nearby, self.place) = (nearby, place)
+            note = targets.contains(where: \.isQuote) || place.isQuote || !nearby.lines.isEmpty ? text(.promptQuoteNote) : nil
             (deny, approve) = (text(.promptDeny), text(.promptAllowOnce))
         case .newApp(let app):
             title = text(.promptNewAppTitle)

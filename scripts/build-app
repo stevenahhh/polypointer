@@ -88,9 +88,6 @@ assemble_app() { # bundle-name product identifier is_accessory
 sign() { # path [identifier]
   local args=(--force --sign "$IDENTITY" --timestamp=none)
   [[ $# -gt 1 ]] && args+=(--identifier "$2")
-  # ProbeDriver holds grants that no other program may borrow. Without the hardened runtime, `open --env
-  # DYLD_INSERT_LIBRARIES=...` would load the code of any program into it.
-  [[ "$1" == */ProbeDriver.app ]] && args+=(--options runtime)
   codesign "${args[@]}" "$1"
 }
 
@@ -157,6 +154,11 @@ for app in Polypointer ProbeDriver ProbeTarget; do
   sign "$BUILD/$app.app"
   codesign --verify --strict --deep "$BUILD/$app.app"
 done
+# ProbeDriver holds grants that no other program may borrow. Without the hardened runtime, `open --env
+# DYLD_INSERT_LIBRARIES=...` would load the code of any program into it. Once sign() uses the runtime for
+# every bundle, these lines can go.
+codesign --force --sign "$IDENTITY" --timestamp=none --options runtime "$BUILD/ProbeDriver.app"
+codesign --verify --strict --deep "$BUILD/ProbeDriver.app"
 [[ "$(codesign -d --verbose=2 "$BUILD/ProbeDriver.app" 2>&1)" == *"(runtime)"* ]] ||
   die "ProbeDriver.app is not signed with the hardened runtime"
 

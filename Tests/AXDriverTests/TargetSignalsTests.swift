@@ -240,6 +240,30 @@ import Testing
         #expect(try await surroundings() == ["Alice"])
     }
 
+    /// The name of a link is not around it, also when a text in the link has it.
+    @Test(arguments: [true, false]) func aLinkInALoneGroupIsToldByTheGroup(hasTextInside: Bool) async throws {
+        app.add(9, "AXGroup")
+        app.add(10, "AXStaticText", value: .text("Alice"), to: 9)
+        app.add(11, "AXLink", label: "Delete", to: 9) { $0.canPress = true }
+        if hasTextInside { app.add(12, "AXStaticText", value: .text("Delete"), to: 11) }
+        let ref = try #require(try await harness.observe().elements.first { $0.role == "AXLink" }).ref
+        #expect(try await harness.signals(ref).surroundings.texts == ["Alice"])
+        app.change { state in state.change(10) { $0.value = .text("Bob") } }
+        #expect(try await harness.perform(.click(.element(ref))).error == .notDispatched(.surroundingsChanged))
+    }
+
+    /// The name is the first text and the button is at the end, and the name can have a label of its own.
+    @Test(arguments: [nil, "Sender"]) func theFirstTextOfTheItemIsAlwaysTold(label: String?) async throws {
+        app.add(9, "AXTable")
+        app.add(10, "AXRow", to: 9)
+        app.add(11, "AXStaticText", label: label, value: .text("Alice"), to: 10)
+        for (id, text) in [(Int32(12), "Invoice"), (13, "Dear all"), (14, "2 MB"), (15, "Inbox")] {
+            app.add(id, "AXStaticText", value: .text(text), to: 10)
+        }
+        app.addButton(16, "Delete", to: 10)
+        #expect(try await surroundings() == ["Inbox", "2 MB", "Alice"])
+    }
+
     @Test func aTextFarFromTheTargetIsNotTold() async throws {
         app.add(9, "AXToolbar")
         app.addButton(10, "Delete", to: 9)

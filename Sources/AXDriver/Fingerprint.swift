@@ -194,32 +194,42 @@ final class TreeOutline {
 
     /// The texts that tell a person which item the target belongs to. With `withTold`, `evidence` has all of them.
     func surroundings(of target: Int) -> Surroundings {
-        telling(target).map { found in
-            Surroundings(found.flatMap { Self.texts(of: nodes[$0].content) }.filter { $0.kind != .control }.map(\.text))
-        } ?? .unknown
+        guard let found = telling(target) else { return .unknown }
+        var texts = found.map { Self.texts(of: nodes[$0].content).filter { $0.kind != .control }.map(\.text) }
+        // The last element can be the first of the item, whose text must not be cut off.
+        if texts.joined().count > Surroundings.maxTexts, let last = texts.popLast()?.last {
+            texts = [Array(texts.joined().prefix(Surroundings.maxTexts - 1)), [last]] + texts
+        }
+        return Surroundings(Array(texts.joined()))
     }
 
-    /// The nearest elements with a text: in the items of the target, and without an item in the closest
-    /// element around it that shows one. Of a window or a list only what is directly beside the target
-    /// counts then. Nil when something so near was not read.
+    /// The nearest elements with a text, but as the last one the first in the item, which often is its
+    /// name: in the items of the target, and without an item in the closest element around it that shows
+    /// one. Of a window or a list only what is directly beside the target counts then. The label of the
+    /// target is not among them. Nil when something so near was not read.
     private func telling(_ target: Int) -> [Int]? {
         let scope = scope(of: target), path = scope.path
         let counted = Set(parts(of: scope).map(\.index))
-        var found = isControl(target) ? [] : subtree(of: target).filter(tells)
-        for level in path.indices.dropLast().reversed() where found.count < Surroundings.maxTexts {
+        let own = isControl(target) || nodes[target].content.label != nil ? [] : subtree(of: target).dropFirst().filter(tells)
+        var around: [Int] = []
+        for level in path.indices.dropLast().reversed() {
             let siblings = children[path[level]], place = siblings.firstIndex(of: path[level + 1])!
             let isCounted = scope.start.map { level >= $0 } ?? false
             let isContainer = Self.containerRoles.contains(nodes[path[level]].content.role)
-            guard isCounted || found.isEmpty && (!isContainer || level == path.count - 2) else { break }
+            guard isCounted || around.isEmpty && (own.isEmpty || scope.whole == nil) && (!isContainer || level == path.count - 2) else { break }
             let near = siblings.indices.filter { $0 != place }.sorted { (abs($0 - place), $0) < (abs($1 - place), $1) }
                 .flatMap { subtree(of: siblings[$0]) } + (isContainer ? [] : [path[level]])
             let candidates = near.filter { isCounted ? counted.contains($0) : !isContainer || children[$0].isEmpty }
             guard tree.end != .time, candidates.allSatisfy({ index in
                 (nodes[index].isWhole || index == path[level]) && nodes[index].content.unread.isDisjoint(with: [.label, .value])
             }) else { return nil }
-            found += candidates.filter(tells)
+            around += candidates.filter(tells)
         }
-        return Array(found.prefix(Surroundings.maxTexts))
+        let found = own + around, most = Surroundings.maxTexts
+        guard found.count > most, let first = subtree(of: 0).first(where: Set(found).contains), !found.prefix(most).contains(first) else {
+            return Array(found.prefix(most))
+        }
+        return found.prefix(most - 1) + [first]
     }
 
     private func tells(_ index: Int) -> Bool {

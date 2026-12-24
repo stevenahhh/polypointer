@@ -516,9 +516,14 @@ final class CaptureCases {
     }
 
     private func attached() async throws {
+        // B goes to the pointer, because the pointer belongs to the person.
+        let pointer = CGEvent(source: nil)?.location
+        let under = try await displays().lazy.compactMap { display in
+            pointer.flatMap { display.visible.contains($0) ? CaptureRules.placeOfB(under: $0, in: display.visible) : nil }
+        }.first
         for (what, size) in [("sheet", CGSize(width: 640, height: 520)), ("popover", CGSize(width: 300, height: 200)),
                              ("menu", CGSize(width: 200, height: 120))] {
-            let scene = try await place(base)
+            let scene = try await place(under ?? base)
             try await focus("B")
             let mark = session.mark, before = Self.windowsOnScreen()
             try await ask("attach", [
@@ -557,7 +562,7 @@ final class CaptureCases {
             try await ask("detach", [:])
             await settle()
         }
-        if tally["cursorOverB"] == nil { untested.append("the cursor over B") }
+        if tally["cursorOverB"] == nil { untested.append("the cursor over B: it rests too near to an edge") }
     }
 
     private func whileTyping() async throws {

@@ -1,0 +1,17 @@
+{"build":"497fbee6dbc591d7","gate":"browser-background","number":3,"osBuild":"26C62","planned":3,"settings":{"antiThrottling":true,"focusEmulation":true,"launchMethod":"open-g-j","page":"drop-target"},"startedAt":1798133470.194999,"type":"meta"}
+{"pid":37079,"role":"driver","type":"process"}
+{"detail":{"count":1,"displays":[{"height":1169,"hz":120,"main":true,"scale":2,"width":1800}]},"text":"displays","type":"note"}
+{"pid":37084,"role":"target","type":"process"}
+{"asleep":0,"awake":0.51200000000000001,"index":1,"preconditions":{"otherAppFrontmost":true},"sub":"launch","t":1798133470.706522,"type":"start"}
+{"pid":37116,"role":"app","type":"process"}
+{"asleep":-0,"awake":1.7889999999999999,"index":1,"metrics":{"windowsOverFront":1},"sub":"launch","t":1798133471.9836259,"type":"fail"}
+{"asleep":0,"awake":2.3639999999999999,"detail":{"opened":"browser","problem":"none"},"index":1,"interference":[],"metrics":{"closed":1,"frontmostChanges":0,"keyWindowChanges":0,"loadSeconds":0.76471075002336875,"pageLoaded":1,"windowsOverFront":1},"pass":false,"sub":"launch","t":1798133472.5585241,"type":"end"}
+{"asleep":-0,"awake":2.3639999999999999,"index":2,"preconditions":{"otherAppFrontmost":true},"sub":"launch","t":1798133472.559412,"type":"start"}
+{"pid":37229,"role":"app","type":"process"}
+{"asleep":-0,"awake":3.6179999999999999,"index":2,"metrics":{"windowsOverFront":1},"sub":"launch","t":1798133473.813014,"type":"fail"}
+{"asleep":-0,"awake":3.8799999999999999,"detail":{"opened":"browser","problem":"none"},"index":2,"interference":[],"metrics":{"closed":1,"frontmostChanges":0,"keyWindowChanges":0,"loadSeconds":0.75164550001500174,"pageLoaded":1,"windowsOverFront":1},"pass":false,"sub":"launch","t":1798133474.0751929,"type":"end"}
+{"asleep":0,"awake":3.8839999999999999,"index":3,"preconditions":{"otherAppFrontmost":true},"sub":"launch","t":1798133474.07866,"type":"start"}
+{"pid":37311,"role":"app","type":"process"}
+{"asleep":-0,"awake":5.1559999999999997,"index":3,"metrics":{"windowsOverFront":1},"sub":"launch","t":1798133475.350605,"type":"fail"}
+{"asleep":-0,"awake":5.4299999999999997,"detail":{"opened":"browser","problem":"none"},"index":3,"interference":[],"metrics":{"closed":1,"frontmostChanges":0,"keyWindowChanges":0,"loadSeconds":0.7700722916633822,"pageLoaded":1,"windowsOverFront":1},"pass":false,"sub":"launch","t":1798133475.624572,"type":"end"}
+{"asleep":0,"awake":5.9320000000000004,"passes":0,"t":1798133476.1265459,"trials":3,"type":"summary"}

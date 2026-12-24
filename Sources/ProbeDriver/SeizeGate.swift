@@ -319,7 +319,9 @@ enum SeizeGate {
             trial.end(pass: false, metrics: metrics, notMeasured: Dictionary(uniqueKeysWithValues: missing.map { ($0, why) }))
             Run.say(why)
         }
-        guard let holder = SeizeHolder(pair, log: log), await holder.next(within: answerTime) == .seized else {
+        let holder = SeizeHolder(pair, log: log)
+        guard let holder, await holder.next(within: answerTime) == .seized else {
+            await holder?.dismiss()
             await end(["seized": 0], "the device was not seized")
             return false
         }
@@ -328,8 +330,7 @@ enum SeizeGate {
         metrics["refusedWhileHeld"] = refused
         holder.letGo()
         guard await holder.hasExited(within: answerTime) else {
-            holder.kill()
-            _ = await holder.hasExited(within: answerTime)
+            await holder.dismiss()
             await end(metrics, "the child did not exit")
             return false
         }
@@ -372,8 +373,9 @@ enum SeizeGate {
         let holder = SeizeHolder(pair, log: log)
         let answer = await holder?.next(within: answerTime)
         guard let holder, answer == .seized else {
-            trial.fail([:])  // the device may be seized, and macOS did not allow it
-            return await end(false, answer.map { "\($0)" } ?? "no answer")
+            if case .refused = answer { trial.fail([:]) }  // macOS itself does not allow it
+            await holder?.dismiss()
+            return await end(false, answer.map { "\($0)" } ?? "no answer in time")
         }
         excuse.setHeld(true)
         func letGo() async {
@@ -393,6 +395,7 @@ enum SeizeGate {
         let limit = Deadline(personTime)
         hold: while true {
             let event = await holder.next(within: moved == 0 ? limit.left : quietTime)
+            if case .moved? = event {} else if event != nil { excuse.setHeld(false) }  // the mouse is free again
             await readCursor()
             switch event {
             case .moved(let distance):
@@ -453,7 +456,10 @@ enum SeizeGate {
         }
         let holder = SeizeHolder(pair, log: log)
         metrics["seized"] = await holder?.next(within: answerTime) == .seized ? 1 : 0
-        guard let holder, metrics["seized"] == 1 else { return await end(false) }
+        guard let holder, metrics["seized"] == 1 else {
+            await holder?.dismiss()
+            return await end(false)
+        }
         cue(.move, "\(pair.seize) is seized. Unplug it now, without moving a mouse")
         metrics["unplugged"] = await becomes(attached: false) ? 1 : 0
         guard metrics["unplugged"] == 1 else {
@@ -483,7 +489,7 @@ enum SeizeGate {
     private static func probe(_ pair: Pair, _ log: GateLog) async -> Probe {
         guard let child = SeizeHolder(pair, once: true, log: log) else { return .unknown("the child did not start") }
         let answer = await child.next(within: answerTime)
-        if await !child.hasExited(within: answerTime) { child.kill() }
+        if await !child.hasExited(within: answerTime) { await child.dismiss() }
         return switch answer {
         case .seized: .seized
         case .refused(let code): .refused(code)
@@ -545,7 +551,12 @@ private final class PointerExcuse: @unchecked Sendable {
     private var isHeld = false
     private var otherMovedAt = -Double.infinity
 
-    func setHeld(_ held: Bool) { condition.withLock { isHeld = held } }
+    func setHeld(_ held: Bool) {
+        condition.withLock {
+            isHeld = held
+            condition.broadcast()
+        }
+    }
 
     func otherMoved() {
         condition.withLock {
@@ -658,6 +669,12 @@ private final class SeizeHolder {
 
     func kill() {
         if !exited { Darwin.kill(process.processIdentifier, SIGKILL) }
+    }
+
+    /// Without this, a child that answers too late would still take the mouse.
+    func dismiss() async {
+        kill()
+        _ = await hasExited(within: 5)
     }
 
     func hasExited(within seconds: Double) async -> Bool {

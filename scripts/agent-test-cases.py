@@ -801,6 +801,26 @@ def the_runtime():
         yield f"a run ends with a clear message: {name}", "runtime of omo" in why_no_model_is_asked(change)
 
 
+def the_prepared_home():
+    yield "each prepared name has one line and a reason", all(reason for _, reason in t.PREPARED) and (
+        len({name for name, _ in t.PREPARED}) == len(t.PREPARED))
+    with tempfile.TemporaryDirectory(dir="/private/tmp") as home:
+        t.prepare(home, t.PREPARED)
+        found = [os.path.join(home, name) for name, _ in t.PREPARED]
+        yield "everything is prepared, and empty", all(
+            os.path.isdir(path) if path.endswith("/") else os.path.getsize(path) == 0 for path in found) and (
+            len(t.files_in(home)) == sum(not path.endswith("/") for path in found))
+    for name in [".omo/agent/auth.json", ".omo/account-state/", ".omo/agent/anthropic-subscription-claude/credentials", "Library/Keychains/",
+                 ".omo/agent/oauth-token", ".omo/agent/host.KEY"]:
+        with tempfile.TemporaryDirectory(dir="/private/tmp") as home:
+            try:
+                t.prepare(home, [*t.PREPARED, (name, "omo asks for it")])
+                told = ""
+            except t.Stop as stop:
+                told = str(stop)
+            yield f"nothing at all is prepared when this is asked for: {name}", name in told and os.listdir(home) == []
+
+
 def the_replaced_programs():
     def why_it_did_not_start(change):
         """Whether the agent took no step, and why. `change` comes after the look at the start of the run."""
@@ -965,7 +985,7 @@ def rehearsals():
 
 
 def self_test():
-    groups, results = [the_agent, what_omo_gets, the_isolation, the_versions, the_programs, the_runtime, the_replaced_programs, the_sandbox, the_trial, the_count, rehearsals, the_judge, the_worst_runs, the_host, the_hung_host, the_guardian], {}
+    groups, results = [the_agent, what_omo_gets, the_isolation, the_versions, the_programs, the_runtime, the_prepared_home, the_replaced_programs, the_sandbox, the_trial, the_count, rehearsals, the_judge, the_worst_runs, the_host, the_hung_host, the_guardian], {}
 
     def run(group):
         results[group] = list(group())

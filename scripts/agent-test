@@ -1026,6 +1026,45 @@ class StandInAnswer(http.server.BaseHTTPRequestHandler):
         self.wfile.write(data.encode())
 
 
+# What the invented home has before omo starts, always empty, and why. omo makes these once and then finds them, but the sandbox
+# lets it make nothing in ~/.omo outside of a few places. Every name here also exists in the home of the person; his files are
+# never opened for it. With a new version of omo look at each line again. A name with a slash at its end is a folder.
+PREPARED = [
+    (".omo/agent/.adopted-from-omo-flat", "omo writes this mark before it answers anything, once it has looked for the settings of an older layout"),
+    (".omo/cache/", "downloads that all sessions share"),
+    (".omo/engines/", "engines of the desktop app"),
+    (".omo/lsp-daemon/", "the state of the language servers"),
+    (".omo/senpi-task/", "the state of child tasks"),
+    (".omo/session-locks/", "one lock for each session that runs"),
+    (".omo/thread-tools/", "the state of the tools for other sessions"),
+    (".omo/agent/bin/", "programs that omo downloads for its own tools"),
+    (".omo/agent/kill-guard/", "the guard against ending processes of others"),
+    (".omo/agent/omo-senpi/", "the state of the built-in extension"),
+    (".omo/agent/process-crashes/", "a mark for each process that runs, to notice crashes"),
+    (".omo/agent/rpc/", "the socket of the session host"),
+    (".omo/agent/schedule/", "reminders"),
+    (".omo/agent/session-spawns/", "which process started which session"),
+    (".omo/agent/session-stores/", "where sessions are kept"),
+    (".omo/agent/sessions/", "the sessions themselves; with --no-session none is saved"),
+    (".config/", "every home has it"), (".local/bin/", "every home has it"), (".local/share/", "every home has it"),
+    ("Library/Caches/", "every home has it"), ("Library/Application Support/", "every home has it"),
+]
+# Not even an empty file with such a name is made: what omo does with it could touch a login.
+NEVER_PREPARED = re.compile("auth|account|cred|key|login|oauth|pass|secret|token|trust", re.IGNORECASE)
+
+
+def prepare(home, prepared):
+    refused = [name for name, _ in prepared if NEVER_PREPARED.search(name)]
+    if refused:
+        raise Stop(EX_NOT_RUN, f"nothing is prepared whose name has to do with a login: {', '.join(refused)}")
+    for name, _ in prepared:
+        path = os.path.join(home, name)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        if not name.endswith("/"):
+            with open(path, "x"):
+                pass
+
+
 def set_traps(home, port):
     """An invented person whose whole set-up would show: each text has a name of its own, each program leaves `.started`."""
     started = {"command": "/usr/bin/touch", "args": [f"{home}/.started"]}
@@ -1054,13 +1093,6 @@ def set_traps(home, port):
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, "w") as f:
             f.write(text)
-    # Empty folders that a home has after omo was used in it. The sandbox lets nobody make them.
-    for name in [".config", ".local/bin", ".local/share", "Library/Caches", "Library/Application Support",
-                 *(f".omo/{name}" for name in ["account-state", "cache", "device-service", "engine-trust", "engines", "lsp-daemon",
-                                               "senpi-task", "session-locks", "thread-tools"]),
-                 *(f".omo/agent/{name}" for name in ["bin", "kill-guard", "omo-senpi", "permissions", "process-crashes", "rpc", "schedule",
-                                                     "session-spawns", "session-stores", "sessions"])]:
-        os.makedirs(os.path.join(home, name), exist_ok=True)
     # Claude Code writes into its own files, and in a run on the Mac it may.
     return {name: text for name, text in texts.items() if name.startswith(".omo/")}
 
@@ -1127,6 +1159,7 @@ def trial(find=programs):
     with tempfile.TemporaryDirectory(prefix="pp-trial-", dir="/private/tmp") as directory, StandInModel() as model:
         home, port = f"{directory}/home", model.server_address[1]
         kept, (omo, claude) = set_traps(home, port), find()
+        prepare(home, PREPARED)
         before = files_in(home)
         command, env = omo_command(omo, home), {**environment(claude, home), TOKEN: NO_TOKEN, "TMPDIR": directory}
         command[2] = closed_sandbox(home, port)

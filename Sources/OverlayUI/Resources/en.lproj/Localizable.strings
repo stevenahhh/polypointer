@@ -147,11 +147,11 @@
 "permission.title" = "Permissions";
 "permission.intro" = "Polypointer needs these permissions to work in other apps' windows.";
 "permission.accessibility" = "Accessibility";
-"permission.accessibility.use" = "Reads and operates the window you assign to an agent.";
-"permission.screenRecording" = "Screen Recording";
-"permission.screenRecording.use" = "Captures the assigned window. Images stay in memory.";
+"permission.accessibility.use" = "Lets agents read and use windows, and lets Polypointer see which window you type in, so that they keep out of it. No agent can act without it.";
+"permission.screenRecording" = "Screen & System Audio Recording";
+"permission.screenRecording.use" = "Lets agents see pictures and titles of windows. No sound is recorded.";
 "permission.inputMonitoring" = "Input Monitoring";
-"permission.inputMonitoring.use" = "Reads the second mouse you enabled.";
+"permission.inputMonitoring.use" = "Lets a second mouse move a cursor of its own. Your typing is not recorded.";
 "permission.granted" = "Allowed";
 "permission.missing" = "Not allowed";
 "permission.request" = "Allow…";

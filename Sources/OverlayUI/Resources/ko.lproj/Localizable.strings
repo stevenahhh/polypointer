@@ -147,11 +147,11 @@
 "permission.title" = "권한";
 "permission.intro" = "다른 앱의 창에서 작업하려면 다음 권한이 필요합니다.";
 "permission.accessibility" = "손쉬운 사용";
-"permission.accessibility.use" = "에이전트에 배정한 창의 내용을 읽고 조작합니다.";
-"permission.screenRecording" = "화면 기록";
-"permission.screenRecording.use" = "배정한 창을 캡처합니다. 이미지는 메모리에만 저장합니다.";
+"permission.accessibility.use" = "에이전트가 창을 읽고 조작할 때 필요합니다. 사용자가 입력 중인 창을 에이전트가 피하게 할 때도 사용합니다. 허용하지 않으면 에이전트가 작업하지 못합니다.";
+"permission.screenRecording" = "화면 및 시스템 오디오 녹음";
+"permission.screenRecording.use" = "에이전트가 창의 이미지와 제목을 볼 때 필요합니다. 소리는 녹음하지 않습니다.";
 "permission.inputMonitoring" = "입력 모니터링";
-"permission.inputMonitoring.use" = "활성화한 두 번째 마우스의 입력을 읽습니다.";
+"permission.inputMonitoring.use" = "두 번째 마우스로 별도의 커서를 움직일 때 필요합니다. 입력한 내용은 기록하지 않습니다.";
 "permission.granted" = "허용됨";
 "permission.missing" = "허용되지 않음";
 "permission.request" = "허용…";

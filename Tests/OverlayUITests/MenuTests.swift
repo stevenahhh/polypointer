@@ -259,14 +259,14 @@ struct MenuTests {
             ))
             return menu.menu.items.dropFirst(4).prefix { !$0.isSeparatorItem }.filter { $0.image != nil }
         }
-        #expect(warnings().map(\.title) == ["Accessibility is not allowed", "Screen Recording is not allowed"])
+        #expect(warnings().map(\.title) == ["Accessibility is not allowed", "Screen & System Audio Recording is not allowed"])
         for item in warnings() {
             #expect(item.isEnabled)
             _ = item.target?.perform(item.action, with: item)
         }
         #expect(opened == 2)
         access.granted = [.accessibility]
-        #expect(warnings().map(\.title) == ["Screen Recording is not allowed"])
+        #expect(warnings().map(\.title) == ["Screen & System Audio Recording is not allowed"])
         access.granted = [.accessibility, .screenRecording]
         #expect(warnings().isEmpty)
     }

@@ -17,6 +17,8 @@ final class RunningActions: Sendable {
 
     func remove(_ validity: ActionValidity) { entries.withLock { _ = $0.removeValue(forKey: ObjectIdentifier(validity)) } }
 
+    var isEmpty: Bool { entries.withLock { $0.isEmpty } }
+
     func endAll(for cause: StopCause) { end(for: cause) { _ in true } }
     func end(of seat: SeatID, for cause: StopCause) { end(for: cause) { $0.seat == seat } }
     func end(in window: WindowRef, for cause: StopCause) { end(for: cause) { $0.window == window } }

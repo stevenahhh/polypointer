@@ -18,7 +18,7 @@ import Testing
     }
 
     /// The input is released when the handler returns, because the Mac sleeps then.
-    @Test(arguments: causes)
+    @Test(arguments: causes + [(.notResponding, "polypointer_not_responding", "Stopped because Polypointer did not respond")])
     func theNewsStopsTheAgentsUntilThePersonResumes(_ cause: StopCause, _ reason: String, _ title: String) async throws {
         let backend = HoldingBackend(), app = try Self.app(backend)
         try await app.start()
@@ -95,12 +95,12 @@ import Testing
         #expect(SessionEdge.stopCause(session: session, consoleLocked: lock.value) == cause)
     }
 
-    @Test func theStopShortcutIsCheckedWhenThePersonIsBack() async throws {
+    @Test func theStopShortcutIsRegisteredAgainWhenThePersonIsBack() async throws {
         let app = try TestApp()
         try await app.start()
-        #expect(app.registrar.checks == 0)
+        #expect(app.registrar.registrations == 1)
         app.reportThatThePersonIsBack()
-        #expect(app.registrar.checks == 1 && app.registrar.isRegistered)
+        #expect(app.registrar.registrations == 2 && app.registrar.isRegistered)
         await app.stop()
         app.reportThatThePersonIsBack()
         #expect(!app.registrar.isRegistered)

@@ -3,7 +3,8 @@ import HIDPointers
 import MCPHost
 
 /// `seize-gate --self-check`: what another program could try, with invented devices. It opens no device and
-/// shows no window.
+/// shows no window. The first part starts child processes, so it does not run in the installed app, nor
+/// wherever a grant is held; the result is then "not run".
 @MainActor
 enum SeizeCheck {
     static func run() async -> Int32 {
@@ -13,13 +14,9 @@ enum SeizeCheck {
             Run.say("\(holds ? "PASS" : "FAIL")  \(name)")
         }
 
-        check("a child of this program is proven", await answer(of: .simulated) == .seized)
-        let held = SeizeHolder(.simulated, log: nil)
-        _ = await held?.next(within: 5)
-        held?.letGo()
-        check("it ends when the socket closes", await held?.hasExited(within: 5) == true)
-        check("a child with a plain pipe is refused", await said(directly: true) == OwnParent.Refusal.otherEnd.rawValue)
-        check("a child of another program is refused", await said(directly: false) == OwnParent.Refusal.otherProgram.rawValue)
+        var refusal: SelfCheck.Refusal?
+        do { _ = try SelfCheck.now() } catch { refusal = error }
+        if let refusal { Run.say("the child processes are not checked here: \(refusal.rawValue)") } else { await children(check) }
         let real = HoldOrder(seize: "ffff:0001", keep: "ffff:0002", moved: [2], once: true)
         check("without the window no child starts", SeizeHolder(real, log: nil) == nil)
         check("without the window no mouse is opened", isRefusedWithoutWindow(seize: true) && isRefusedWithoutWindow(seize: false))
@@ -44,8 +41,22 @@ enum SeizeCheck {
         for (name, path) in [("another name", other), ("readable by others", wide), ("a link", alias), ("none", place + "/pp-run-x")] {
             check("a run directory is refused: \(name)", !Run.isRunDirectory(path))
         }
-        Run.say(failures == 0 ? "self-check passed; no device was opened" : "\(failures) checks FAILED")
-        return failures == 0 ? ExitCode.ok : ExitCode.failure
+        guard failures == 0 else {
+            Run.say("\(failures) checks FAILED")
+            return ExitCode.failure
+        }
+        Run.say(refusal == nil ? "self-check passed; no device was opened" : "the other checks passed; no device was opened")
+        return refusal == nil ? ExitCode.ok : ExitCode.notRun
+    }
+
+    private static func children(_ check: (String, Bool) -> Void) async {
+        check("a child of this program is proven", await answer(of: .simulated) == .seized)
+        let held = SeizeHolder(.simulated, log: nil)
+        _ = await held?.next(within: 5)
+        held?.letGo()
+        check("it ends when the socket closes", await held?.hasExited(within: 5) == true)
+        check("a child with a plain pipe is refused", await said(directly: true) == OwnParent.Refusal.otherEnd.rawValue)
+        check("a child of another program is refused", await said(directly: false) == OwnParent.Refusal.otherProgram.rawValue)
     }
 
     private static func answer(of order: HoldOrder) async -> SeizeHolder.Event? {
@@ -65,10 +76,11 @@ enum SeizeCheck {
 
     /// What `--hold` answers when it is started without the socket: by this process, or by a shell.
     private static func said(directly: Bool) async -> String? {
-        guard let executable = Bundle.main.executableURL else { return nil }
-        let process = Process(), output = Pipe(), input = Pipe()
-        process.executableURL = directly ? executable : URL(filePath: "/bin/sh")
-        process.arguments = directly ? ["seize-gate", "--hold"] : ["-c", "\"$0\" seize-gate --hold; true", executable.path]
+        let hold = ["seize-gate", "--hold"], output = Pipe(), input = Pipe()
+        guard let executable = Bundle.main.executableURL,
+              let process = try? directly ? ChildProcess.make(.own, hold)
+                : ChildProcess.make(.shell, ["-c", "\"$0\" seize-gate --hold; true", executable.path])
+        else { return nil }
         (process.standardInput, process.standardOutput) = (input, output)
         guard (try? process.run()) != nil else { return nil }
         let data = await Task.detached { output.fileHandleForReading.readDataToEndOfFile() }.value

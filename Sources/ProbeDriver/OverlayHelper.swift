@@ -1,4 +1,5 @@
 import AppKit
+import MCPHost
 
 /// A second ProbeDriver process that holds the stop shortcut, as another program could. It posts nothing. It
 /// ends when its input closes, also when this process dies.
@@ -14,11 +15,7 @@ final class OverlayHelper {
 
     /// Nil when it does not start or says nothing within 5 s.
     static func start(_ argument: String, log: GateLog) async -> OverlayHelper? {
-        let process = Process()
-        process.executableURL = Bundle.main.executableURL
-        process.arguments = ["overlay", argument]
-        // It is not a run of its own.
-        process.environment = ProcessInfo.processInfo.environment.filter { !$0.key.hasPrefix("POLY_") }
+        guard let process = try? ChildProcess.make(.own, ["overlay", argument]) else { return nil }
         let output = Pipe(), input = Pipe()
         (process.standardOutput, process.standardInput) = (output, input)
         let said = OverlayEventInbox<String>()

@@ -751,7 +751,7 @@ final class SeizeHolder {
     enum Event: Equatable, Sendable { case seized, refused(String), notOpened(String), moved(Int), removed, gaveUp(String), ended }
 
     private(set) var exited = false
-    private let process = Process()
+    private let process: Process
     /// The parent's end of the socket. The kernel closes it when this process dies.
     private var link: Int32 = -1
     private let output = Pipe()
@@ -763,16 +763,13 @@ final class SeizeHolder {
     /// Nil also when the person cannot see the page.
     init?(_ order: HoldOrder, log: GateLog?) {
         var ends: [Int32] = [-1, -1]
-        guard order.isSimulated || SeizeGate.guide.isOnScreen, let executable = Bundle.main.executableURL,
-              let data = try? JSONEncoder().encode(order), socketpair(AF_UNIX, SOCK_STREAM, 0, &ends) == 0
+        guard order.isSimulated || SeizeGate.guide.isOnScreen,
+              let child = try? ChildProcess.make(.own, ["seize-gate", "--hold"]), let data = try? JSONEncoder().encode(order), socketpair(AF_UNIX, SOCK_STREAM, 0, &ends) == 0
         else { return nil }
+        process = child
         for end in ends { _ = fcntl(end, F_SETFD, FD_CLOEXEC) }
         link = ends[0]
         defer { close(ends[1]) }
-        process.executableURL = executable
-        process.arguments = ["seize-gate", "--hold"]
-        // The run files belong to this process alone.
-        process.environment = ProcessInfo.processInfo.environment.filter { !$0.key.hasPrefix("POLY_") }
         process.standardInput = FileHandle(fileDescriptor: ends[1], closeOnDealloc: false)
         process.standardOutput = output
         process.terminationHandler = { [weak self] _ in

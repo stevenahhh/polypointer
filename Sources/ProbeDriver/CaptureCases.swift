@@ -449,15 +449,13 @@ final class CaptureCases {
         try await repeated(1, key: "A") { trial in
             let output = (Run.runDirectory ?? NSTemporaryDirectory()) + "/without-grant-\(UUID().uuidString).json"
             let windows = Self.windowsOnScreen()
-            let configuration = NSWorkspace.OpenConfiguration()
-            configuration.arguments = [
+            let arguments = [
                 "capture", "--without-grant", "--pid", "\(scene.window.pid)", "--window", "\(scene.window.windowID)",
                 "--output", output,
             ]
-            configuration.activates = false
-            configuration.createsNewApplicationInstance = true
-            configuration.addsToRecentItems = false
-            guard let app = try? await NSWorkspace.shared.openApplication(at: url, configuration: configuration) else {
+            guard let app = try? await AppLaunch.open(
+                url, as: AppLaunch.driverWithoutGrant, arguments: arguments, activates: false)
+            else {
                 return self.harnessFailure(trial, "the copy did not start")
             }
             self.log.process(app.processIdentifier, role: .app)

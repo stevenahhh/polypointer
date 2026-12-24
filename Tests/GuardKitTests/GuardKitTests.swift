@@ -35,7 +35,8 @@ import Testing
     ) -> PointerTakeover {
         PointerTakeover(
             hands: hands ?? FakeHands(record), person: person, monitor: monitor ?? self.monitor, holds: holds ?? FakeHolds(record),
-            focus: focus ?? self.focus, target: target, clock: clock, releaseLimit: releaseLimit
+            focus: focus ?? self.focus, target: target, clock: clock, releaseLimit: releaseLimit,
+            isReleaseAfterDeathShown: true
         )
     }
 
@@ -104,7 +105,7 @@ import Testing
             let record = Record()
             let takeover = PointerTakeover(
                 hands: FakeHands(record), person: person, monitor: monitor, holds: FakeHolds(record), focus: focus, target: target, clock: clock,
-                releaseLimit: .seconds(5)
+                releaseLimit: .seconds(5), isReleaseAfterDeathShown: true
             )
             let result = await run(takeover, { [monitor, person] gesture, permit throws(ActionError) in
                 try await gesture.press(.left, permit, .leftDown)
@@ -134,7 +135,7 @@ import Testing
             person.now(change)
             let takeover = PointerTakeover(
                 hands: FakeHands(record), person: person, monitor: monitor, holds: FakeHolds(record), focus: focus, target: target, clock: clock,
-                releaseLimit: .seconds(5)
+                releaseLimit: .seconds(5), isReleaseAfterDeathShown: true
             )
             #expect(await run(takeover, drag()) == .failure(.notDispatched(.humanPresent)))
         }
@@ -144,6 +145,14 @@ import Testing
             #expect(await run(takeover(), drag(), plan: plan) == .failure(.notDispatched(.unsupported)))
         }
         #expect(record.all == [] && validity.events == 0 && !focus.isRunning && !monitor.isWatching)
+    }
+
+    /// As the app makes it. It is refused before it looks at anything of the person.
+    @Test func theProductOffersNoTakeoverUntilAReleaseAfterItsDeathWasSeen() async {
+        let product = PointerTakeover(tag: 42, holds: FakeHolds(record), focus: focus, clock: clock)
+        #expect(!product.isAvailable && product.unavailability != nil)
+        #expect(await run(product, drag()) == .failure(.notDispatched(.unsupported)))
+        #expect(record.all == [] && !focus.isRunning)
     }
 
     @Test func aMainThreadThatHangsMeansNoTakeover() async {
@@ -256,7 +265,7 @@ import Testing
             let (record, validity) = (Record(), FakeValidity())
             let takeover = PointerTakeover(
                 hands: FakeHands(record), person: person, monitor: monitor, holds: FakeHolds(record), focus: focus, target: target, clock: clock,
-                releaseLimit: .seconds(5)
+                releaseLimit: .seconds(5), isReleaseAfterDeathShown: true
             )
             let result: Result<Void, ActionError>
             do throws(ActionError) {
@@ -326,7 +335,7 @@ import Testing
             let record = Record()
             let takeover = PointerTakeover(
                 hands: FakeHands(record), person: person, monitor: monitor, holds: FakeHolds(record), focus: focus, target: target, clock: clock,
-                releaseLimit: .seconds(5)
+                releaseLimit: .seconds(5), isReleaseAfterDeathShown: true
             )
             async let result = run(takeover, { [monitor] gesture, permit throws(ActionError) in
                 Task.detached { monitor.send(.input) }

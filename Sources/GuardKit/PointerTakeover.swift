@@ -20,6 +20,9 @@ extension HumanFocusMonitor: TakeoverFocus {}
 /// go and the cursor returns to where it was. Then the action is never `done`.
 public final class PointerTakeover: Sendable {
     static let answerTimeout = Duration.seconds(1)
+    /// When the app is dead, macOS no longer counts its child as a part of it, and whether the watchdog may then
+    /// still post is not known. True only after a screen run of `ProbeDriver guard` has shown it.
+    private static let isReleaseAfterDeathShown = false
 
     private let hands: any PointerHands
     private let person: any PersonInput
@@ -29,6 +32,7 @@ public final class PointerTakeover: Sendable {
     private let target: any PointerTarget
     private let clock: any EngineClock
     private let releaseLimit: DispatchTimeInterval
+    private let isReleaseAfterDeathShown: Bool
     /// There is one cursor, so there is one gesture at a time.
     private let current = Mutex<PointerGesture?>(nil)
 
@@ -36,21 +40,30 @@ public final class PointerTakeover: Sendable {
     public convenience init(tag: Int64, holds: any HoldReporting, focus: any TakeoverFocus, clock: any EngineClock) {
         self.init(
             hands: SystemPointerHands(tag: tag), person: SystemPersonInput(), monitor: TapPersonMonitor(tag: tag), holds: holds,
-            focus: focus, target: SystemPointerTarget(), clock: clock, releaseLimit: .milliseconds(100)
+            focus: focus, target: SystemPointerTarget(), clock: clock, releaseLimit: .milliseconds(100),
+            isReleaseAfterDeathShown: Self.isReleaseAfterDeathShown
         )
     }
 
     init(
         hands: any PointerHands, person: any PersonInput, monitor: any PersonMonitor, holds: any HoldReporting,
-        focus: any TakeoverFocus, target: any PointerTarget, clock: any EngineClock, releaseLimit: DispatchTimeInterval
+        focus: any TakeoverFocus, target: any PointerTarget, clock: any EngineClock, releaseLimit: DispatchTimeInterval,
+        isReleaseAfterDeathShown: Bool
     ) {
         (self.hands, self.person, self.monitor) = (hands, person, monitor)
         (self.holds, self.focus, self.target) = (holds, focus, target)
         (self.clock, self.releaseLimit) = (clock, releaseLimit)
+        self.isReleaseAfterDeathShown = isReleaseAfterDeathShown
     }
 
     /// Whether to offer it at all. It waits for nothing.
-    public var isAvailable: Bool { holds.isAvailable }
+    public var isAvailable: Bool { unavailability == nil }
+
+    /// Why it is not offered.
+    public var unavailability: String? {
+        if !isReleaseAfterDeathShown { return "no screen run has shown yet that a held button is let go when the app is dead" }
+        return holds.isAvailable ? nil : "the watchdog does not run"
+    }
 
     /// Runs `body` once, which posts only through the gesture. The report goes into the `Delivery`.
     public func run<T: Sendable>(

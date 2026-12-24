@@ -25,13 +25,14 @@ final class Listings: Sendable {
 struct AgentWindows: WindowListing {
     let listings: Listings
     let keeper: LeaseKeeper
+    let hides: @Sendable (WindowRef) -> Bool
 
     func windows() async throws(PerceptionError) -> [MCPHost.WindowDescription] {
         let listed: [WindowInfo]
         do throws(WindowCatalogError) { listed = try listings.take() } catch { throw .notReadable }
         await keeper.look(at: listed)
         // Panels, menus and the Dock have other layers; none of them is a window to work in.
-        return listed.filter { $0.layer == 0 }.map {
+        return listed.filter { $0.layer == 0 && !hides($0.window) }.map {
             MCPHost.WindowDescription(
                 window: $0.window, bundleIdentifier: $0.bundleIdentifier, appName: $0.appName, title: $0.title
             )

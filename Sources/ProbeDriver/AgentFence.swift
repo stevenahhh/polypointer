@@ -46,17 +46,16 @@ final class TestWindows: Sendable {
     }
 }
 
-/// Before the lease: agents see and get only the test windows. Titles of the person never leave this Mac.
-struct FencedWindows: WindowListing {
-    let all: any WindowListing
-    let fence: TestWindows
-
-    func windows() async throws(PerceptionError) -> [WindowDescription] {
-        try await all.windows().filter { fence.name(of: $0.window) != nil }
+extension AppEdges {
+    /// Agents learn of the test windows and get no other, so no title of the person leaves this Mac. Whatever the app acts
+    /// and reads with looks at the window again.
+    mutating func confine(to fence: TestWindows) {
+        hides = { fence.name(of: $0) == nil }
+        drivers.backends = drivers.backends.map { FencedBackend(backend: $0, fence: fence) }
+        drivers.readers = drivers.readers.map { FencedReader(reader: $0, fence: fence) }
     }
 }
 
-/// Again before each action.
 struct FencedBackend: InputBackend {
     let backend: any InputBackend
     let fence: TestWindows
@@ -75,17 +74,25 @@ struct FencedBackend: InputBackend {
     func releaseAll(seat: SeatID) async { await backend.releaseAll(seat: seat) }
 }
 
-struct FencedObserver: WindowObserving {
-    let observer: any WindowObserving
+/// The app reads the elements before it takes a picture, so this holds for pictures too.
+struct FencedReader: WindowReader {
+    let reader: any WindowReader
     let fence: TestWindows
 
-    func observe(_ window: WindowRef, includeImage: Bool) async throws(PerceptionError) -> WindowObservation {
+    func reads(_ window: WindowRef) -> Bool { reader.reads(window) }
+
+    func elements(of window: WindowRef) async throws(PerceptionError) -> [ObservedElement] {
         guard fence.admits(window) else { throw .windowGone }
-        return try await observer.observe(window, includeImage: includeImage)
+        return try await reader.elements(of: window)
     }
 
     func waitFor(_ condition: Condition, in window: WindowRef) async throws(PerceptionError) -> Observation {
         guard fence.admits(window) else { throw .windowGone }
-        return try await observer.waitFor(condition, in: window)
+        return try await reader.waitFor(condition, in: window)
+    }
+
+    func facts(about target: Target?, in window: WindowRef) async -> TargetAnswer {
+        guard fence.admits(window) else { return .unknown }
+        return await reader.facts(about: target, in: window)
     }
 }

@@ -24,6 +24,21 @@ import Testing
         await app.stop()
     }
 
+    /// The edge does not hide the password app, which stays hidden all the same.
+    @Test func aWindowThatTheEdgeHidesDoesNotExistForAgents() async throws {
+        let app = try TestApp(hiding: [Desk.second])
+        try await app.start()
+        let agent = try await app.agent()
+        let listed = try #require(try await agent.call("windows_list")["windows"] as? [[String: Any]])
+        #expect(listed.compactMap { $0["window_id"] as? Int }.sorted() == [1, 9])
+        for hidden in [Desk.second, Desk.passwords] {
+            let answer = try await agent.call("window_lease", ["window_id": Int(hidden.windowID)])
+            #expect(answer["error"] as? String == "window_gone")
+        }
+        #expect(await app.leases().isEmpty)
+        await app.stop()
+    }
+
     /// Nobody lists the windows here, so only the watch can have told.
     @Test func aLeasedWindowIsWatchedAndItsCloseEndsTheLease() async throws {
         let app = try TestApp()

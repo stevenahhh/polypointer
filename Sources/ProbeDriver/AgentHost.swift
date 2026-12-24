@@ -1,8 +1,10 @@
 import Foundation
 import MCPHost
+import OverlayUI
 
-/// `agent-host SCENARIO`: the product with ProbeTarget in front of it, for real agents. scripts/agent-test starts it
-/// and starts the agents. That must not happen here: a child process would get the grants of ProbeDriver.
+/// `agent-host SCENARIO`: the product, put together by the app's own `Composition`, with ProbeTarget in front of it, for
+/// real agents. scripts/agent-test starts it and starts the agents. That must not happen here: a child process would get
+/// the grants of ProbeDriver.
 ///   agent-host --self-check   the rules, with invented processes, windows and requests; no screen, no grant
 /// It writes who asked for what and what the answer was into the log, and tells the script what ProbeTarget logged. Exit
 /// code 0 means only that it served; the script judges.
@@ -61,12 +63,20 @@ enum AgentHost {
         let names = Dictionary(uniqueKeysWithValues: numbers.map { (UInt32($0.value), $0.key) })
         let fence = TestWindows(of: process, names: names)
         let approver = AgentApprover(allowed: scenario.allowed, windows: fence) { log.note("answer", detail: $0.json) }
-        let relays = RunRelays(signed: try SignedRelayVerifier(), runner: link.runner)
-        let product = try AgentProduct(fence: fence, approver: approver, peers: relays)
-        Run.atExit { product.beginEnd() }
-
         let socket = (Run.runDirectory ?? "") + "/mcp/relay.sock"
-        try await product.start(at: SocketEndpoint(path: socket))
+        var edges = AppEdges.live()
+        let relays = RunRelays(signed: try edges.peers.get(), runner: link.runner)
+        edges.peers = .success(relays)
+        edges.endpoint = SocketEndpoint(path: socket)
+        edges.confine(to: fence)
+        Prompts.approver = approver
+        let product = try Composition(edges, quit: { Run.finish(ExitCode.notRun) })
+        Run.atExit { product.control.beginEnd() }
+
+        await product.start()
+        guard product.menu.connections == .open else {
+            throw Failure(description: "no agent can connect: \(product.menu.connections)")
+        }
         let start = target.mark, stop = StopMark()
         if let count = scenario.stopAfter {
             Task {
@@ -74,7 +84,7 @@ enum AgentHost {
                     AgentFacts.effects(in: target.events(since: start)).count >= count
                 }
                 guard reached != nil else { return }
-                await product.stopAll()
+                await product.overlay.stopAll().value
                 stop.time = ProcessInfo.processInfo.systemUptime
                 log.note("stop all was pressed", detail: ["effects": count])
                 link.tell("stopped")

@@ -324,6 +324,9 @@ is at the Mac. The scenarios are in `AgentScenario.swift`: the task and its limi
 and what ProbeTarget must have logged. The script starts the agents, and `ProbeDriver agent-host` runs the product; an agent
 is never a child of ProbeDriver, because it would get the grants.
 
+- **The wiring is the app's own.** `Sources/ProbeDriver/App` holds links to the files of the app, `Composition.swift` among
+  them, so a guard that is added to the app is here as well, or ProbeDriver does not build. When the app gets a new file that
+  these need, link it too. Only `Prompts.swift` is not linked: ProbeDriver has a type of that name of its own.
 - **Nobody answers prompts there, so ProbeDriver does.** In Polypointer.app only the click of a person allows a
   connection or an action, and nothing in the app can change that. The approver exists only in ProbeDriver. It allows what
   the scenario lists, each entry once, and denies everything else. Every answer is in the log.

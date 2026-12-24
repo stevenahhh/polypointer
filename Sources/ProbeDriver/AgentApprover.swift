@@ -1,5 +1,6 @@
 import Darwin
 import MCPHost
+import OverlayUI
 import SeatCore
 import Synchronization
 
@@ -62,6 +63,21 @@ final class AgentApprover: ConfirmationGate, LaunchPrompt {
         state.withLock { $0.given.append(answer) }
         onAnswer(answer)
     }
+}
+
+/// The wiring of the product is the app's own file Composition.swift, compiled into ProbeDriver as well. For the type
+/// `Prompts` it finds this one here. In the app that name stands for Prompts.swift, which is not linked: there nobody but
+/// the person answers, and nothing in the app takes another one in his place. Nothing else in the wiring differs.
+final class Prompts: ConfirmationGate, LaunchPrompt {
+    /// Set it before the product is put together. Without one every answer is no.
+    @MainActor static var approver: AgentApprover?
+    private let approver: AgentApprover?
+
+    @MainActor init(connectionLimit: Duration) { approver = Self.approver }
+
+    func connect(to center: PromptCenter) {}
+    func decide(_ request: ConfirmationRequest) async -> ConfirmationAnswer { await approver?.decide(request) ?? .denied }
+    func ask(_ request: LaunchRequest) async -> LaunchAnswer { await approver?.ask(request) ?? .denied }
 }
 
 /// Lets only the relays of this run connect. The product checks that a peer is the signed relay, as in the app. This

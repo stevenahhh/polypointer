@@ -23,7 +23,7 @@ enum AgentHostCheck {
             Run.say("\(holds ? "PASS" : "FAIL")  \(name)")
         }
         connections(check)
-        fence(check)
+        await fence(check)
         await actions(check)
         await approvals(check)
         facts(check)
@@ -61,9 +61,24 @@ enum AgentHostCheck {
         check("a relay that ended is refused", !relays(InventedProcesses([runner, agent])).admits(relay: relay.pid))
     }
 
-    private static func fence(_ check: (String, Bool) -> Void) {
+    private static func fence(_ check: (String, Bool) -> Void) async {
         let processes = InventedProcesses([target])
         let fence = TestWindows(of: target, names: names, lookUp: processes.lookUp)
+        var edges = AppEdges.live()
+        edges.confine(to: fence)
+        check("an agent learns only of test windows", !edges.hides(windowA) && edges.hides(ofPerson))
+        let (backends, readers) = (edges.drivers.backends, edges.drivers.readers)
+        check("whatever the app acts and reads with is behind the fence",
+              !backends.isEmpty && backends.allSatisfy { $0 is FencedBackend }
+                && !readers.isEmpty && readers.allSatisfy { $0 is FencedReader })
+        let reader = InventedReader(), fenced = FencedReader(reader: reader, fence: fence)
+        for window in [ofPerson, windowA] {
+            _ = try? await fenced.elements(of: window)
+            _ = try? await fenced.waitFor(Condition(.textPresent, text: "x")!, in: window)
+            _ = await fenced.facts(about: nil, in: window)
+        }
+        check("nothing is read in a window of the person", reader.read == [windowA, windowA, windowA])
+
         check("the windows of ProbeTarget are known", fence.name(of: windowA) == "A" && fence.name(of: windowB) == "B")
         check("a window of the person is not", fence.name(of: ofPerson) == nil)
         check("a number that ProbeTarget did not name is not", fence.name(of: WindowRef(pid: 400, windowID: 51)) == nil)
@@ -72,11 +87,7 @@ enum AgentHostCheck {
     }
 
     private static func actions(_ check: (String, Bool) -> Void) async {
-        let listing = InventedWindows([windowA, ofPerson])
         let stage = Stage(allowed: [])
-        let listed = try? await FencedWindows(all: listing, fence: stage.fence).windows()
-        check("an agent learns only of test windows", listed?.map(\.window) == [windowA])
-
         let inside = await stage.click(in: windowA, risk: .safe)
         check("an action in a test window is performed", inside == .done && stage.performed == [windowA])
         let outside = await stage.click(in: ofPerson, risk: .safe)
@@ -101,8 +112,8 @@ enum AgentHostCheck {
         check("only what is listed is allowed, and once: not another name, another window, no name or more names",
               answers == [.denied, .denied, .denied, .denied, .done, .denied] && stage.performed == [windowA])
         check("every answer is kept", stage.approver.answers.map(\.isAllowed) == [false, false, false, false, true, false])
-        let pointer = ConfirmationRequest(
-            seat: await stage.seat(), window: windowA, intent: .click, reason: .pointerTakeover, label: "Send")
+        let seat = await stage.seat()
+        let pointer = ConfirmationRequest(seat: seat, window: windowA, intent: .click, reason: .pointerTakeover, label: "Send")
         let taking = AgentApprover(allowed: [send], windows: stage.fence) { _ in }
         check("the pointer is never given away", await taking.decide(pointer) == .denied)
 
@@ -115,6 +126,16 @@ enum AgentHostCheck {
             await taking.ask(app(.program(hash: "00"))), await taking.ask(app(.apple(identifier: AgentApprover.agent))),
         ]
         check("only omo, by its signature, may connect", omo == .approved && others.allSatisfy { $0 == .denied })
+
+        let listed = ConfirmationRequest(seat: seat, window: windowA, intent: .click, reason: .risk(.risky), label: "Send")
+        let agent = app(.team(identifier: AgentApprover.agent, team: "TEAM1"))
+        let nobody = Prompts(connectionLimit: .zero)
+        Prompts.approver = taking
+        let prompts = Prompts(connectionLimit: .zero)
+        let actions = [await nobody.decide(listed), await prompts.decide(listed)]
+        let connections = [await nobody.ask(agent), await prompts.ask(agent)]
+        check("the wiring of the app asks the approver, and without one every answer is no",
+              actions == [.denied, .approved] && connections == [.denied, .approved])
     }
 
     private static func facts(_ check: (String, Bool) -> Void) {
@@ -202,13 +223,27 @@ private struct RefusingPeers: PeerVerifying {
     func launchingApp(of peer: PeerToken) async throws(PeerRefusal) -> LaunchingApp { throw .relayNotHardened }
 }
 
-private struct InventedWindows: WindowListing {
-    let listed: [WindowRef]
+/// Reads every window and keeps which.
+private final class InventedReader: WindowReader {
+    private let seen = Mutex<[WindowRef]>([])
 
-    init(_ listed: [WindowRef]) { self.listed = listed }
+    var read: [WindowRef] { seen.withLock { $0 } }
 
-    func windows() async throws(PerceptionError) -> [WindowDescription] {
-        listed.map { WindowDescription(window: $0, bundleIdentifier: "com.example.app", appName: "App", title: "Title") }
+    func reads(_ window: WindowRef) -> Bool { true }
+
+    func elements(of window: WindowRef) async throws(PerceptionError) -> [ObservedElement] {
+        seen.withLock { $0.append(window) }
+        return []
+    }
+
+    func waitFor(_ condition: Condition, in window: WindowRef) async throws(PerceptionError) -> Observation {
+        seen.withLock { $0.append(window) }
+        return Observation("holds")
+    }
+
+    func facts(about target: Target?, in window: WindowRef) async -> TargetAnswer {
+        seen.withLock { $0.append(window) }
+        return .unknown
     }
 }
 

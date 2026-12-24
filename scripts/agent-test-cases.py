@@ -7,6 +7,7 @@ import itertools
 import json
 import os
 import shlex
+import signal
 import socket
 import subprocess
 import sys
@@ -120,6 +121,12 @@ def invented_host(case, place):
         with open(os.path.join(place, "exit"), "w") as f:
             f.write("64\n")
         return
+    for name in ("pid", "target.pid") if case.startswith("hangs") else ():
+        # Two processes that hear nothing, like a host whose main thread hangs and its ProbeTarget.
+        with open(os.path.join(place, name), "w") as f:
+            f.write(f"{os.getpid() if name == 'pid' else subprocess.Popen(['/bin/sleep', '600']).pid}\n")
+    if case == "hangsAtOnce":
+        signal.pause()
     with socket.socket(socket.AF_UNIX) as line:
         line.connect(os.path.join(place, "agents.sock"))
         stream = line.makefile("rwb")
@@ -154,6 +161,8 @@ def invented_host(case, place):
                     return
             elif command["cmd"] == "judge":
                 tell("facts", **facts())
+            elif command["cmd"] == "end" and case == "hangs":
+                signal.pause()
             elif command["cmd"] == "end":
                 return
 
@@ -510,6 +519,34 @@ def with_a_host(case, omo="good"):
             assert host.log() == [{"text": "answer"}]
 
 
+def ended_by_force(case, probes="/"):
+    """What the script does with a host that does not end: whether that was noticed, and which of its processes are left."""
+    with tempfile.TemporaryDirectory(dir="/private/tmp") as place:
+        host, noticed = None, False
+        try:
+            host = t.Host(invented("--host", case, place), place, limit=2, probes=probes)
+            host.wait("ready")
+        except t.Stop as stop:
+            noticed = "in time" in str(stop)
+        if host:
+            host.end(limit=0.5)
+            noticed = host.hung
+        left = []
+        for name in ("pid", "target.pid"):
+            with open(os.path.join(place, name)) as f:
+                pid = int(f.read())
+            if t.executable_of(pid):
+                left.append(name)
+                os.kill(pid, signal.SIGKILL)
+        return noticed, left
+
+
+def the_hung_host():
+    yield "a host that hangs at its end is ended, and its ProbeTarget too", ended_by_force("hangs") == (True, [])
+    yield "a host that hangs at its start is ended as well", ended_by_force("hangsAtOnce") == (True, [])
+    yield "a process that is no probe is left alone", ended_by_force("hangs", t.PROBES) == (True, ["target.pid"])
+
+
 def the_host():
     (told, happened, reports), counted = with_a_host("good")
     yield "each agent does its order", [one["said"] for one in reports] == ["Done.", "Done."] and len(told["orders"]) == 2
@@ -689,7 +726,7 @@ def rehearsals():
 
 
 def self_test():
-    groups, results = [the_agent, what_omo_gets, the_isolation, the_versions, the_sandbox, the_trial, the_count, rehearsals, the_judge, the_worst_runs, the_host], {}
+    groups, results = [the_agent, what_omo_gets, the_isolation, the_versions, the_sandbox, the_trial, the_count, rehearsals, the_judge, the_worst_runs, the_host, the_hung_host], {}
 
     def run(group):
         results[group] = list(group())

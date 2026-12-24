@@ -75,7 +75,8 @@ RUNS_PER_BUILD = 3
 TEMPORARY, CACHES = os.confstr(65537), os.confstr(65538)
 RUNS = os.path.join(CACHES, "polypointer-agent-runs.json")
 APPS = os.path.expanduser("~/Applications")
-DRIVER = os.path.join(APPS, "PolypointerProbes", "ProbeDriver.app")
+PROBES = os.path.join(APPS, "PolypointerProbes") + os.sep
+DRIVER = os.path.join(PROBES, "ProbeDriver.app")
 RELAY = os.path.join(APPS, "Polypointer.app", "Contents", "Helpers", "SeatRelay")
 HOST_LIMIT = 60
 EX_UNAVAILABLE, EX_NOT_RUN = 69, 75
@@ -417,11 +418,16 @@ def host_command(scenario, place):
     return [*command, "-a", DRIVER, "--args", "agent-host", scenario]
 
 
-class Host:
-    """ProbeDriver with the product in it. It ends by itself when this process does."""
+def executable_of(pid):
+    return subprocess.run(["/bin/ps", "-p", str(pid), "-o", "comm="], capture_output=True, text=True).stdout.strip()
 
-    def __init__(self, command, place):
+
+class Host:
+    """ProbeDriver with the product in it. It ends by itself when this process does, unless its main thread hangs."""
+
+    def __init__(self, command, place, limit=HOST_LIMIT, probes=PROBES):
         self.place, self.told, self.ended, self.changed = place, [], False, threading.Condition()
+        self.limit, self.probes, self.hung = limit, probes, False
         self.at_end = []
         # `open` connects the first two to ProbeDriver. The third lets it act: gui-run started this script only after it
         # had seen that nobody is at the Mac.
@@ -437,7 +443,7 @@ class Host:
         threading.Thread(target=self._read, daemon=True).start()
 
     def _accept(self, server):
-        until = time.monotonic() + HOST_LIMIT
+        until = time.monotonic() + self.limit
         while time.monotonic() < until:
             has_ended = self.launcher.poll() is not None
             try:
@@ -445,7 +451,7 @@ class Host:
             except socket.timeout:
                 if has_ended:
                     raise self.failure() from None
-        self.launcher.terminate()
+        self.kill()
         raise Stop(1, "ProbeDriver did not start in time")
 
     def failure(self):
@@ -476,16 +482,31 @@ class Host:
         self.connection.sendall(json.dumps(command).encode() + b"\n")
         return self.wait(event)
 
-    def end(self):
+    def end(self, limit=None):
         try:
             self.connection.sendall(b'{"cmd": "end"}\n')
         except OSError:
             pass  # It has ended already.
         try:
-            self.launcher.wait(END_LIMIT)
+            self.launcher.wait(END_LIMIT if limit is None else limit)
         except subprocess.TimeoutExpired:
-            say("ProbeDriver did not end in time; it ends with this script")
+            self.hung = True
+            self.kill()
         self.connection.close()
+
+    def kill(self):
+        """Ends ProbeDriver without its help, and ProbeTarget with it. The product sends keys and buttons only to
+        ProbeTarget, and the approver never gives it the pointer, so nothing stays held down once both are gone."""
+        for name in ("pid", "target.pid"):
+            pid = int(self._text(name) or 0)
+            # The number may belong to another program by now.
+            if pid and executable_of(pid).startswith(self.probes):
+                try:
+                    os.kill(pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+        self.launcher.terminate()
+        self.launcher.wait()
 
     def log(self):
         """What ProbeDriver wrote down, with every answer of the approver. It is complete once the host has ended."""
@@ -809,6 +830,8 @@ def run(options):
     for kind, fields in [("order", order), ("facts", facts), *(("agent", report) for report in reports)]:
         log.write(kind, **{name: value for name, value in fields.items() if name != "ev"})
     found = judge(order, facts, reports)
+    if host.hung:
+        found["product"].append("ProbeDriver did not end in time, so its main thread hung")
     failed = [whose for whose in ("harness", "product", "agent") if found[whose]]
     log.write("result", passed=not failed, **found)
     for whose in failed:
@@ -1013,6 +1036,13 @@ def try_isolation(options):
     return 1 if problems else 0
 
 
+def hurry(number, _):
+    """A signal ends the run the same way as everything else, so that nothing stays behind. gui-run waits 5 s for that."""
+    global END_LIMIT
+    END_LIMIT = 0.5
+    sys.exit(128 + number)
+
+
 def main():
     if sys.argv[1:] == ["--self-test"]:
         cases = os.path.join(HERE, "agent-test-cases.py")
@@ -1029,9 +1059,8 @@ def main():
     for each in (parser, alone, screen, isolation):
         each.error = lambda message: (say(message), sys.exit(64))
     options = parser.parse_args()
-    # A signal ends the run through the same way as everything else, so that no agent stays behind.
     for number in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
-        signal.signal(number, lambda number, _: sys.exit(128 + number))
+        signal.signal(number, hurry)
     try:
         return options.action(options)
     except Stop as failure:

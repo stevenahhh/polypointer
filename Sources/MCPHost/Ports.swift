@@ -27,7 +27,8 @@ public enum PerceptionError: Error, Hashable, Sendable {
     case staleElement
 }
 
-/// The list of windows on screen. The app adapts the window catalog to it.
+/// The list of windows. The app adapts the window catalog to it and passes on every window with its
+/// bundle identifier; the server hides the ones an agent may not know of.
 public protocol WindowListing: Sendable {
     func windows() async throws(PerceptionError) -> [WindowDescription]
 }
@@ -146,5 +147,7 @@ public struct LaunchRequest: Hashable, Sendable {
 /// Asks the human whether a launching app may connect agents. An implementation accepts only
 /// hardware input and closes the prompt when its task is cancelled.
 public protocol LaunchPrompt: Sendable {
-    func ask(_ request: LaunchRequest) async -> ConfirmationAnswer
+    /// Nil when nobody answered, for example because too many questions were open. That refuses this
+    /// connection, but unlike a denial it is not remembered.
+    func ask(_ request: LaunchRequest) async -> ConfirmationAnswer?
 }

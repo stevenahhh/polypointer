@@ -23,6 +23,7 @@ actor SeatSession {
 
     private let seat: SeatID
     private let engine: SeatEngine
+    private let denyList: LeaseDenyList
     private let windows: any WindowListing
     private let observer: any WindowObserving
     private let clock: any EngineClock
@@ -36,11 +37,12 @@ actor SeatSession {
     private var undelivered: [Int: ActionReceipt] = [:]
 
     init(
-        seat: SeatID, engine: SeatEngine, windows: any WindowListing, observer: any WindowObserving,
+        seat: SeatID, engine: SeatEngine, denyList: LeaseDenyList, windows: any WindowListing, observer: any WindowObserving,
         clock: any EngineClock, limits: SeatServerLimits
     ) {
         self.seat = seat
         self.engine = engine
+        self.denyList = denyList
         self.windows = windows
         self.observer = observer
         self.clock = clock
@@ -151,11 +153,13 @@ actor SeatSession {
         return Outcome(fields: Self.fields(receipt, number: number), receipt: number, isError: !receipt.succeeded)
     }
 
+    /// The windows an agent may know of. The others are left out here, before anything else looks at
+    /// them, so a hidden window cannot be told from one that does not exist.
     private func catalog() async throws(ToolProblem) -> [WindowDescription] {
         let raced = await race(until: clock.now + limits.readTimeout, on: clock, { [windows] in
             await Result { () async throws(PerceptionError) in try await windows.windows() }
         })
-        return try Self.value(raced)
+        return try Self.value(raced).filter { !denyList.denies($0.bundleIdentifier) }
     }
 
     private func listWindows() async throws(ToolProblem) -> Outcome {
@@ -218,8 +222,8 @@ actor SeatSession {
         let raced = await race(
             until: clock.now + duration, on: clock,
             { [seat] () -> Result<T, PerceptionError>? in
-                for await event in events {
-                    switch event {
+                for await update in events {
+                    switch update.event {
                     case .leased(seat, let now) where now != window: return nil
                     case .closed(seat): return nil
                     default: continue

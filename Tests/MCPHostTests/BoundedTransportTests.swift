@@ -140,6 +140,21 @@ private final class Line: Sendable {
         try await line.finish()
     }
 
+    @Test func aBatchAtTheLimitIsReadAndALargerOneIsRefused() async throws {
+        let line = try await Line(limit: 2)
+        let allowed = "[" + [Line.request(1), Line.request(2)].joined(separator: ",") + "]"
+        let refused = "[" + [Line.request(3), Line.cancel(1), Line.request(4)].joined(separator: ",") + "]"
+        line.send(allowed, refused, Line.request(5))
+        try await line.paused(after: 1)
+        try await line.answer(1, 2)
+        try await line.read.wait { $0.count == 2 }
+        #expect(line.read.value == [allowed, Line.request(5)])
+        let answer = try JSONDecoder().decode([Value].self, from: #require(line.written.value.last))
+        #expect(answer.map { $0.objectValue?["id"] } == [3, 4])
+        #expect(answer.allSatisfy { $0.objectValue?["error"]?.objectValue?["code"] == -32600 })
+        try await line.finish()
+    }
+
     @Test func messagesThatNeedNoAnswerDoNotCount() async throws {
         let line = try await Line(limit: 1)
         let notification = #"{"jsonrpc":"2.0","method":"notifications/initialized"}"#

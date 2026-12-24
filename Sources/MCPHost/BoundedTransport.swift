@@ -50,10 +50,30 @@ actor BoundedTransport: TransportWrapper {
     var isPaused: Bool { pause != nil }
 
     private func next() async throws -> Data? {
-        while isFull, !ended { await waitForRoom() }
-        guard !ended, let message = try await socket.next() else { return nil }
-        note(message)
-        return message
+        while true {
+            while isFull, !ended { await waitForRoom() }
+            guard !ended, let message = try await socket.next() else { return nil }
+            let parts = Envelope.parts(of: message)
+            guard parts.count > unansweredLimit else {
+                note(parts)
+                return message
+            }
+            await refuseBatch(parts)
+        }
+    }
+
+    private func refuseBatch(_ parts: [Envelope]) async {
+        let error: Value = [
+            "code": -32600,
+            "message": .string("A batch may hold at most \(unansweredLimit) messages. Nothing in this one was performed."),
+        ]
+        let answers = parts.compactMap { part in
+            part.method == nil ? nil : part.id.map { Value.object(["jsonrpc": "2.0", "id": $0.value, "error": error]) }
+        }
+        let answer = answers.isEmpty ? Value.object(["jsonrpc": "2.0", "id": .null, "error": error]) : .array(answers)
+        // A failed send ends the connection, which the next round of the caller sees.
+        guard let data = try? JSONEncoder().encode(answer) else { return }
+        try? await send(data, options: TransportSendOptions())
     }
 
     private var isFull: Bool { unanswered.reduce(sending) { $0 + $1.count } >= unansweredLimit }
@@ -75,8 +95,7 @@ actor BoundedTransport: TransportWrapper {
         pause = nil
     }
 
-    private func note(_ message: Data) {
-        let parts = Envelope.parts(of: message)
+    private func note(_ parts: [Envelope]) {
         let requests = Set(parts.compactMap { $0.method == nil ? nil : $0.id })
         if !requests.isEmpty { unanswered.append(requests) }
         // The SDK sends no answer to a cancelled request, unless it is already being written.
@@ -135,6 +154,15 @@ actor BoundedTransport: TransportWrapper {
         end()
         await socket.close()
         await wrapped.disconnect()
+    }
+}
+
+private extension ID {
+    var value: Value {
+        switch self {
+        case .string(let text): .string(text)
+        case .number(let number): .int(number)
+        }
     }
 }
 

@@ -24,7 +24,10 @@ extension ActionReceipt {
             fields["may_have_taken_effect"] = true
         case .refused(let refusal):
             fields["outcome"] = "refused"
-            fields["reason"] = .string(refusal.toolName)
+            // The engine leaves out the proximity when it refused because it does not know where
+            // the person is. That is not the same as knowing that the person is in the window.
+            let focusUnknown = refusal == .wouldDivertHumanInput && proximity == nil
+            fields["reason"] = .string(focusUnknown ? StopCause.humanFocusUnknown.toolName : refusal.toolName)
         case .denied(let reason):
             fields["outcome"] = "denied"
             fields["reason"] = .string(reason.toolName)
@@ -97,6 +100,7 @@ private extension StopCause {
         switch self {
         case .humanStop: "stopped_by_person"
         case .humanTookFocus: "person_took_focus"
+        case .humanFocusUnknown: "person_focus_unknown"
         case .seatClosed: "seat_closed"
         case .windowClosed: "window_closed"
         case .cancelled: "cancelled"
@@ -110,15 +114,15 @@ extension ToolProblem {
     static let cancelled = ToolProblem(code: "cancelled", message: "The call was cancelled.")
     static let windowGone = ToolProblem(code: "window_gone", message: "There is no such window. Call windows_list again.")
 
+    /// The engine refuses windows of denied apps too. `SeatSession` hides them before it asks, and
+    /// this keeps the answer the same should one ever get that far.
     init(_ error: LeaseError) {
         switch error {
         case .unknownSeat: self.init(code: "seat_closed", message: "This connection has ended.")
         case .seatBusy: self.init(code: "busy", message: "An action of yours is still running.")
-        case .denied: self.init(code: "app_not_allowed", message: "Windows of this app can never be leased.")
+        case .denied, .unidentifiedApp: self = .windowGone
         case .heldByAnotherSeat: self.init(code: "held_by_another_agent", message: "Another agent holds this window.")
         case .cancelled: self = .cancelled
-        case .unidentifiedApp:
-            self.init(code: "unidentified_app", message: "The app of this window cannot be identified, so it cannot be leased.")
         case .inputNotReleased:
             self.init(
                 code: "input_not_released",

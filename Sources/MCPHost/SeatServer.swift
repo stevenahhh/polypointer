@@ -22,15 +22,18 @@ public struct SeatServerLimits: Sendable {
     public var backlogBytes = 64 << 20
     public var concurrentCalls = 8
     /// Requests of one client that may wait for their answer, which includes answers still being
-    /// written. At this number the server stops reading from the connection
-    /// and goes on as answers are written. Nothing is dropped: what the client sent stays in the
-    /// socket, and its own writes block once that is full. So a client has to read while it writes;
-    /// one that never reads is cut off after `sendTimeout`.
+    /// written. At this number the server stops reading from the connection and goes on as answers
+    /// are written. Nothing is dropped: what the client sent stays in the socket, and its own writes
+    /// block once that is full. So a client has to read while it writes; one that never reads is
+    /// cut off after `sendTimeout`.
     ///
     /// A `notifications/cancelled` waits in the same line. The limit is far above the calls that can
     /// run for long, so a pause means that answers wait for the client: as soon as it reads, the
-    /// cancellation arrives. The exception is a batch with more requests than this: it is taken
-    /// whole, and nothing behind it is read until its one answer is written. Keep it above `concurrentCalls` plus `subscriptionStreams`.
+    /// cancellation arrives. Keep it above `concurrentCalls` plus `subscriptionStreams`.
+    ///
+    /// It also limits the messages in one batch. Only protocol 2025-03-26 has batches; it says that
+    /// a server must support receiving them and names no size. So every request of a larger batch
+    /// is answered, with an error, and nothing in it is performed.
     public var unansweredRequests = 64
     /// Connections in any state, including those that wait for the human.
     public var connections = 16
@@ -57,6 +60,7 @@ public actor SeatServer {
     }
 
     private let engine: SeatEngine
+    private let denyList: LeaseDenyList
     private let windows: any WindowListing
     private let observer: any WindowObserving
     private let peers: any PeerVerifying
@@ -69,11 +73,14 @@ public actor SeatServer {
     private var connections: [UInt64: Task<Void, Never>] = [:]
     private var nextConnection: UInt64 = 0
 
+    /// `denyList` must be the one the engine was made with. The server only asks it; nobody can
+    /// change it. Windows it denies do not exist for an agent.
     public init(
-        engine: SeatEngine, windows: any WindowListing, observer: any WindowObserving, peers: any PeerVerifying,
+        engine: SeatEngine, denyList: LeaseDenyList, windows: any WindowListing, observer: any WindowObserving, peers: any PeerVerifying,
         prompt: any LaunchPrompt, clock: any EngineClock = SystemEngineClock(), limits: SeatServerLimits = SeatServerLimits()
     ) {
         self.engine = engine
+        self.denyList = denyList
         self.windows = windows
         self.observer = observer
         self.peers = peers
@@ -156,7 +163,7 @@ public actor SeatServer {
         let seat: SeatID
         do throws(SeatError) { seat = try await engine.openSeat() } catch { return .noFreeSeat }
         let session = SeatSession(
-            seat: seat, engine: engine, windows: windows, observer: observer, clock: clock, limits: limits
+            seat: seat, engine: engine, denyList: denyList, windows: windows, observer: observer, clock: clock, limits: limits
         )
         let server = await Self.server(for: session)
         // The SDK's transport only writes here; `BoundedTransport` reads.

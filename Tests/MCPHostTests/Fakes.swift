@@ -130,8 +130,11 @@ final class ManualClock: EngineClock {
     }
 }
 
-struct FakeFocus: HumanFocusSource {
-    var humanKeyWindow: WindowRef? { WindowRef(pid: 1, windowID: 1) }
+final class FakeFocus: HumanFocusSource {
+    private let log = Mutex(HumanFocusLog(.window(WindowRef(pid: 1, windowID: 1))))
+
+    func trail(since mark: HumanFocusMark?) -> HumanFocusTrail { log.withLock { $0.trail(since: mark) } }
+    func move(to focus: HumanFocus) { log.withLock { $0.record(focus) } }
 }
 
 struct FixedRisk: RiskClassifier {
@@ -192,8 +195,8 @@ struct FakeCatalog: WindowListing {
         [
             WindowDescription(window: Self.first, bundleIdentifier: "com.example.editor", appName: "Editor", title: Self.hostileTitle),
             WindowDescription(window: Self.second, bundleIdentifier: "com.example.editor", appName: "Editor", title: "B"),
-            WindowDescription(window: Self.passwords, bundleIdentifier: "com.apple.keychainaccess", appName: nil, title: nil),
-            WindowDescription(window: Self.nameless, bundleIdentifier: nil, appName: nil, title: nil),
+            WindowDescription(window: Self.passwords, bundleIdentifier: "com.apple.keychainaccess", appName: "Vault", title: "Vault"),
+            WindowDescription(window: Self.nameless, bundleIdentifier: nil, appName: "Ghost", title: "Ghost"),
         ]
     }
 }
@@ -247,15 +250,15 @@ final class FakePeers: PeerVerifying {
 final class FakePrompt: LaunchPrompt {
     let requests = Watched<[LaunchRequest]>([])
     let cancelled = Signal()
-    private let answer: ConfirmationAnswer
+    private let answer: ConfirmationAnswer?
     private let gate: Signal?
 
-    init(_ answer: ConfirmationAnswer = .approved, gate: Signal? = nil) {
+    init(_ answer: ConfirmationAnswer? = .approved, gate: Signal? = nil) {
         self.answer = answer
         self.gate = gate
     }
 
-    func ask(_ request: LaunchRequest) async -> ConfirmationAnswer {
+    func ask(_ request: LaunchRequest) async -> ConfirmationAnswer? {
         requests.update { $0.append(request) }
         await withTaskCancellationHandler { await gate?.hold() } onCancel: { cancelled.fire() }
         return answer
@@ -281,6 +284,7 @@ struct Host: Sendable {
     let app: SeatHost
     let server: SeatServer
     let scratch: Scratch
+    let focus = FakeFocus()
     let clock = ManualClock()
     let events = Watched<[CursorEvent]>([])
 
@@ -291,15 +295,15 @@ struct Host: Sendable {
     ) async throws {
         scratch = try Scratch()
         app = SeatHost(
-            backends: [backend], humanFocus: FakeFocus(), denyList: try LeaseDenyList.bundled(), clock: clock,
+            backends: [backend], humanFocus: focus, denyList: try LeaseDenyList.bundled(), clock: clock,
             classifier: FixedRisk(level: risk)
         )
         server = SeatServer(
-            engine: app.engine, windows: FakeCatalog(), observer: observer, peers: peers, prompt: prompt, clock: clock,
+            engine: app.engine, denyList: try LeaseDenyList.bundled(), windows: FakeCatalog(), observer: observer, peers: peers, prompt: prompt, clock: clock,
             limits: limits
         )
         let stream = app.engine.cursorEvents()
-        Task { [events] in for await event in stream { events.update { $0.append(event) } } }
+        Task { [events] in for await update in stream { events.update { $0.append(update.event) } } }
         try await server.start(at: scratch.endpoint)
     }
 
@@ -356,6 +360,7 @@ final class TestClient: Sendable {
     private struct Received {
         var messages: [Value] = []
         var garbage: [String] = []
+        var text = ""
         var ended = false
     }
 
@@ -400,7 +405,11 @@ final class TestClient: Sendable {
                 let line = Data(pending[pending.startIndex..<newline])
                 pending = Data(pending[(newline + 1)...])
                 received.update { state in
-                    if let value = try? JSONDecoder().decode(Value.self, from: line), value.objectValue != nil {
+                    state.text += String(decoding: line, as: UTF8.self)
+                    let value = try? JSONDecoder().decode(Value.self, from: line)
+                    if let batch = value?.arrayValue {
+                        state.messages += batch
+                    } else if let value, value.objectValue != nil {
                         state.messages.append(value)
                     } else {
                         state.garbage.append(String(decoding: line, as: UTF8.self))
@@ -544,4 +553,7 @@ final class TestClient: Sendable {
 
     /// Lines that were not JSON objects.
     var garbage: [String] { received.value.garbage }
+
+    /// Whether anything the server sent contains `word`.
+    func said(_ word: String) -> Bool { received.value.text.localizedCaseInsensitiveContains(word) }
 }

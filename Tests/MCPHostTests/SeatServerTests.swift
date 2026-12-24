@@ -45,14 +45,31 @@ import Testing
         try await host.stop()
     }
 
-    @Test func deniedAndUnidentifiedAppsCannotBeLeased() async throws {
+    /// Neither the list nor the answer to a lease tells a hidden window from one that does not exist.
+    @Test func windowsOfDeniedAndUnidentifiedAppsDoNotExistForAnAgent() async throws {
         let host = try await Host()
-        let client = try await host.seated()
-        #expect(try await client.lease(FakeCatalog.passwords)["error"] == "app_not_allowed")
-        #expect(try await client.lease(FakeCatalog.nameless)["error"] == "unidentified_app")
-        #expect(try await client.lease(WindowRef(pid: 1, windowID: 99))["error"] == "window_gone")
-        #expect(try await client.click()["reason"] == "lease_lost")
+        let client = try await host.seated(FakeCatalog.first)
+        let listed = try await client.call("windows_list")
+        let ids = listed["windows"]?.arrayValue?.compactMap { $0.objectValue?["window_id"] }
+        #expect(ids == [.int(Int(FakeCatalog.first.windowID)), .int(Int(FakeCatalog.second.windowID))])
+        #expect(Set(listed.keys) == ["windows"])
+
+        let missing = try await client.lease(WindowRef(pid: 1, windowID: 99))
+        #expect(missing["error"] == "window_gone")
+        for hidden in [FakeCatalog.passwords, FakeCatalog.nameless] {
+            #expect(try await client.lease(hidden) == missing)
+        }
+        // The refused lease took nothing away.
+        #expect(try await client.click()["outcome"] == "done")
+        for word in ["Vault", "Ghost", "keychain"] { #expect(!client.said(word)) }
         try await host.stop()
+    }
+
+    @Test func theEnginesRefusalOfAHiddenWindowSaysNoMore() {
+        for error in [LeaseError.denied, .unidentifiedApp] {
+            #expect(ToolProblem(error).code == ToolProblem.windowGone.code)
+            #expect(ToolProblem(error).message == ToolProblem.windowGone.message)
+        }
     }
 
     @Test func aFifthClientIsRefusedUntilASeatIsFree() async throws {
@@ -103,6 +120,34 @@ import Testing
         #expect(try await client.response(id)["result"]?.objectValue?["isError"] == true)
     }
 
+    @Test func aPersonInTheWindowAndAnUnknownPlaceAreToldApart() async throws {
+        let host = try await Host()
+        let client = try await host.seated(FakeCatalog.first)
+        host.focus.move(to: .window(FakeCatalog.first))
+        #expect(try await client.click()["reason"] == "would_divert_human_input")
+        host.focus.move(to: .unknown(frontApp: FakeCatalog.first.pid))
+        let refused = try await client.click()
+        #expect(refused["outcome"] == "refused")
+        #expect(refused["reason"] == "person_focus_unknown")
+        try await host.stop()
+    }
+
+    @Test func losingTrackOfThePersonStopsAnActionAndSaysSo() async throws {
+        let started = Signal(), resume = Signal()
+        let host = try await Host(backend: FakeBackend(script: FakeBackend.pausing(started, resume)))
+        let client = try await host.seated(FakeCatalog.first)
+        let id = try client.startCall("click", .object(TestClient.clickArguments))
+        try await started.wait()
+        host.focus.move(to: .unknown(frontApp: nil))
+        resume.fire()
+        let receipt = try await client.result(id)
+        #expect(receipt["outcome"] == "stopped")
+        #expect(receipt["reason"] == "person_focus_unknown")
+        #expect(receipt["events_posted"] == 1)
+        #expect(receipt["may_have_taken_effect"] == true)
+        try await host.stop()
+    }
+
     @Test func cancellingACallStopsItsAction() async throws {
         let started = Signal(), never = Signal()
         let host = try await Host(backend: FakeBackend(script: FakeBackend.pausing(started, never)))
@@ -122,7 +167,8 @@ import Testing
         let engine = host.app.engine
         let seat = try await engine.openSeat()
         let session = SeatSession(
-            seat: seat, engine: engine, windows: FakeCatalog(), observer: FakeObserver(), clock: host.clock, limits: SeatServerLimits()
+            seat: seat, engine: engine, denyList: try LeaseDenyList.bundled(), windows: FakeCatalog(),
+            observer: FakeObserver(), clock: host.clock, limits: SeatServerLimits()
         )
         _ = try await session.call(.windowLease, ["window_id": 10])
         let action = Task { try await session.call(.click, TestClient.clickArguments) }
@@ -155,8 +201,8 @@ import Testing
         let host = try await Host(backend: FakeBackend(script: FakeBackend.pausing(started, resume)))
         let engine = host.app.engine
         let session = SeatSession(
-            seat: try await engine.openSeat(), engine: engine, windows: FakeCatalog(), observer: FakeObserver(),
-            clock: host.clock, limits: SeatServerLimits()
+            seat: try await engine.openSeat(), engine: engine, denyList: try LeaseDenyList.bundled(), windows: FakeCatalog(),
+            observer: FakeObserver(), clock: host.clock, limits: SeatServerLimits()
         )
         _ = try await session.call(.windowLease, ["window_id": 10])
         let action = Task { try await session.call(.click, TestClient.clickArguments) }
@@ -180,8 +226,8 @@ import Testing
         let host = try await Host(backend: backend)
         let engine = host.app.engine
         let session = SeatSession(
-            seat: try await engine.openSeat(), engine: engine, windows: FakeCatalog(), observer: FakeObserver(),
-            clock: host.clock, limits: SeatServerLimits()
+            seat: try await engine.openSeat(), engine: engine, denyList: try LeaseDenyList.bundled(), windows: FakeCatalog(),
+            observer: FakeObserver(), clock: host.clock, limits: SeatServerLimits()
         )
         _ = try await session.call(.windowLease, ["window_id": 10])
         for _ in 0..<SeatSession.keptReceipts { _ = try await session.call(.click, TestClient.clickArguments) }
@@ -399,6 +445,22 @@ import Testing
 
     // MARK: Broken clients
 
+    @Test func aBatchAboveTheLimitIsAnsweredWithErrorsAndNotPerformed() async throws {
+        let backend = FakeBackend()
+        let host = try await Host(backend: backend)
+        let client = try host.client()
+        try await client.initialize(version: "2025-03-26")
+        _ = try await client.lease(FakeCatalog.first)
+        let ids = Array(1000...1000 + SeatServerLimits().unansweredRequests)
+        try client.send(.array(ids.map { id in
+            ["jsonrpc": "2.0", "id": .int(id), "method": "tools/call", "params": ["name": "click", "arguments": .object(TestClient.clickArguments)]]
+        }))
+        for id in ids { #expect(try await client.response(id)["error"]?.objectValue?["code"] == -32600) }
+        #expect(backend.seen.value.isEmpty)
+        #expect(try await client.click()["outcome"] == "done")
+        try await host.stop()
+    }
+
     @Test func malformedInputGetsAnErrorAndTheServerGoesOn() async throws {
         let host = try await Host()
         let client = try await host.seated(FakeCatalog.first)
@@ -539,6 +601,16 @@ import Testing
         }
         #expect(prompt.requests.value.count == 1)
         #expect(host.events.value.isEmpty)
+        try await host.stop()
+    }
+
+    @Test func aPromptThatEndsWithoutAnAnswerIsNotADenial() async throws {
+        let prompt = FakePrompt(nil)
+        let host = try await Host(prompt: prompt)
+        for round in 1...2 {
+            #expect(try await host.client().refusal() == "The person did not answer the connection request.")
+            #expect(prompt.requests.value.count == round)
+        }
         try await host.stop()
     }
 

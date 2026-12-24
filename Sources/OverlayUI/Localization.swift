@@ -10,6 +10,7 @@ enum Message: String, CaseIterable, Sendable {
     case statusStoppedLocked = "status.stopped.locked"
     case statusStoppedOtherUser = "status.stopped.otherUser"
     case statusStoppedLockUnknown = "status.stopped.lockUnknown"
+    case statusStoppedNotResponding = "status.stopped.notResponding"
     case menuStopAll = "menu.stopAll"
     case menuResume = "menu.resume"
     case menuPermissions = "menu.permissions"

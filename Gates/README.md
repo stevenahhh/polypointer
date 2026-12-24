@@ -81,6 +81,12 @@ log.finish()                                      // the run did what it set out
 - Never sit in a blocking call while a bound may already be missed, and keep every blocking call, such
   as an accessibility request, short. If the owner acts during it and the trial then ends with a bare
   `end(pass: false)`, that counts as a failure and costs the whole series: no `go` for this build.
+- `trial.fail` is a failure in every sub-verdict, also in variants and negative controls, whatever its
+  metrics. A trial that is expected to fail, such as a losing variant or the Korean negative control,
+  records its outcome only with `end(pass: false, metrics: ...)`. So does a mouse-seize trial that
+  could not measure anything. In a variant that is expected to pass, report a miss with `trial.fail`.
+  If a sleep, a lock or an abort cuts off a trial that ends with `pass: false` where trials may be
+  expected to fail, the log cannot tell which it was: the trial is `unclear` and blocks `go`.
 - A trial that crashed, hung or went wrong ends with `pass: false`. Give every wait inside a trial a
   timeout below `maxTrialSeconds`.
 - A run that has to give up returns its exit code without `finish()`.
@@ -129,7 +135,7 @@ started or how long it slept before the run. Keep anything else about the owner 
 | `process` | `pid`, `role`: `driver` (auto), `target` (auto) or `app`. One line for every process the harness launches or activates on purpose. |
 | `start` | `sub`, `index` (auto, 1, 2, 3... per sub), clock, `preconditions`, optional `variant`. Written before the trial acts. |
 | `end` | `sub`, `index`, clock, `pass`, `metrics`, `interference`; optional `notMeasured`, `detail`, and `locked: true` (auto) when the screen is locked |
-| `fail` | `sub`, `index`, clock, `metrics` (those that missed a bound); optional `notMeasured`, `detail` and `locked` (auto). The running trial has failed. Behind an abort line also `late` (auto): the bounds that `trial.fail` reported only after the abort. |
+| `fail` | `sub`, `index`, clock, `metrics` (those that missed a bound); optional `notMeasured`, `detail` and `locked` (auto). The running trial has failed. Behind an abort line also `atEnd: true` (auto) when `end` wrote it, and then `late` (auto): the bounds that `trial.fail` reported only after the abort. |
 | `skip` | like `start`, with `interference` and optional `locked` (auto): a precondition failed, so the trial did not act |
 | `note` | `text`, optional `detail`. The checker only counts notes, so a failure never goes there alone. |
 | `summary`, last line | clock, `trials`, `passes` (auto); optional `detail` |
@@ -152,7 +158,7 @@ metric was not measured.
 | failed | a failure is on record that is not shown to be later than a sleep, a lock or the abort; this comes before every other state | a failure, with its metrics |
 | lost | a precondition failed after an earlier trial acted, without accepted interference | a failure: a late effect of that trial looks the same |
 | cut | it was cut off by a cause from outside, or the Mac slept or its screen was locked before it ended | not counted, nor are its metrics |
-| unclear | the same in a sub-verdict with `measuresCursor`, or by `humanInput` in a gate with `replaysKeys` | not counted, and blocks a `go` |
+| unclear | the same in a sub-verdict with `measuresCursor`, or by `humanInput` in a gate with `replaysKeys`, or a trial that need not pass (`minPassRate` 0) ended with `pass: false` | not counted, and blocks a `go` |
 | setup | a precondition failed before any trial of the log acted | not counted |
 | explained | a precondition failed later, with accepted interference, or after a sleep or with the screen locked | not counted |
 
@@ -225,7 +231,7 @@ Per gate:
   `--update` again after the required gate changed.
 - `replaysKeys`: the thing under test posts key events itself; see `humanInput` above.
 - `causeRequired`, and `causeSupport`: a `go` needs one passing and one failing variant with enough
-  trials each.
+  trials each, in a sub-verdict that is itself `go`.
 - `like`: the rules of another gate, except for the keys given here. `key-hold-private` is the
   key-hold gate of todo 19: the same rules with accelerators on, on top of same-app-focus-private.
 

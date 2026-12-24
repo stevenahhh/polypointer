@@ -28,7 +28,8 @@ final class GateLog: @unchecked Sendable {
 
         /// Records a missed bound. Call it for every one, as soon as it is known and before anything else is
         /// awaited, also directly before `end`: a sleep, a lock or an abort that comes later then does not
-        /// excuse the trial, and one that came earlier is shown to have done so. `end` still follows.
+        /// excuse the trial, and one that came earlier is shown to have done so. `end` still follows. It is a
+        /// failure in every sub-verdict: a trial that is expected to fail only ends with `pass: false`.
         func fail(_ metrics: [String: Double], detail: [String: Any] = [:]) {
             var line: [String: Any] = ["type": "fail", "sub": sub, "index": index, "metrics": metrics]
             if !detail.isEmpty { line["detail"] = detail }
@@ -178,6 +179,7 @@ final class GateLog: @unchecked Sendable {
                 if !pass && running {
                     var kept = line.filter { !["pass", "interference"].contains($0.key) }
                     kept["type"] = "fail"
+                    kept["atEnd"] = true
                     if let failedLate { kept["late"] = failedLate }
                     emit(stamped(kept, locked))
                 }

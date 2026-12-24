@@ -70,9 +70,9 @@ extension SeatEngine {
             }
             if let basis = approvedRisk ?? approvedTakeover {
                 guard let identity = assessed.identity, identity == basis.identity,
-                      assessed.surroundings == basis.surroundings
+                      assessed.surroundings.stillShows(basis.surroundings)
                 else {
-                    if assessed.surroundings.texts != nil, assessed.surroundings != basis.surroundings {
+                    if assessed.surroundings.texts != nil, !assessed.surroundings.stillShows(basis.surroundings) {
                         remember(UnusedApproval(window: window, intent: intent.kind, label: basis.label), for: seat)
                     }
                     return finish(.refused(.approvalVoid))

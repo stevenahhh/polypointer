@@ -69,7 +69,7 @@ struct Vicinity: Hashable, Sendable {
 
 /// A tree with its elements by parent.
 final class TreeOutline {
-    private static let controlRoles = AccessibilityDriver.textRoles.union([
+    static let controlRoles = AccessibilityDriver.textRoles.union([
         "AXSecureTextField", "AXButton", "AXCheckBox", "AXRadioButton", "AXSwitch", "AXPopUpButton", "AXMenuButton",
         "AXSlider", "AXIncrementor", "AXDisclosureTriangle", "AXColorWell", "AXScrollBar", "AXMenu", "AXMenuItem",
     ])
@@ -88,6 +88,8 @@ final class TreeOutline {
         /// The outermost level that counts, and the one from which on everything counts.
         let start: Int?
         let whole: Int?
+        /// False when `whole` is only a row of buttons or links with the target in it.
+        let isInItem: Bool
     }
 
     private struct Part {
@@ -182,8 +184,7 @@ final class TreeOutline {
     }
 
     /// All that the fingerprint of the target comes from, except the target itself.
-    /// With `section`, also all that `section(of:isOutsideOfWeb:)` comes from.
-    func evidence(of target: Int, withTold: Bool, section isOutsideOfWeb: Bool? = nil) -> [Reading] {
+    func evidence(of target: Int, withTold: Bool) -> [Reading] {
         let scope = scope(of: target)
         func reading(_ part: Part) -> Reading {
             Reading(
@@ -195,46 +196,47 @@ final class TreeOutline {
             let others = twins.places.filter { $0 != twins.place }.flatMap { subtree(of: children[parent][$0]) }
             return [reading(Part(index: parent, isInPane: true))] + others.map { reading(Part(index: $0, isInPane: false)) }
         }
-        // The parts of an item are read anyway.
-        let section = scope.whole == nil ? isOutsideOfWeb.map { sectionParts(of: scope, isOutsideOfWeb: $0) } ?? [] : []
-        let inSection = Set(section.map(\.index))
-        let parts = parts(of: scope).filter { $0.index != target && !inSection.contains($0.index) }
-        let counted = inSection.union(parts.filter { !$0.isInPane }.map(\.index) + [target])
+        let parts = parts(of: scope).filter { $0.index != target }
+        let counted = Set(parts.filter { !$0.isInPane }.map(\.index) + [target])
         let told = (withTold ? telling(target) ?? [] : []).filter { !counted.contains($0) }.map { index in
             Reading(element: nodes[index].element, texts: ownTexts[index], isInPane: false, children: nil)
         }
-        return twins + told + (section.filter { $0.index != target } + parts).map(reading)
+        return twins + told + parts.map(reading)
     }
 
     // MARK: - What must stay the same after an approval
 
-    /// All texts and field values that the action can be about, without those of buttons, those that change by
-    /// themselves and the value of the target: of the item, or without one of the sheet, the popover or the part of a
-    /// split view around the target, of the web page, or else of the whole window, lists included. A page can claim
-    /// any role, so nothing smaller than the page counts there. Nil when not all of it was read. The value of
-    /// a secure field is never read, so nobody notices when it changes.
-    func section(of target: Int, isOutsideOfWeb: Bool) -> [String]? {
-        let parts = sectionParts(of: scope(of: target), isOutsideOfWeb: isOutsideOfWeb)
-        guard tree.end != .time, !parts.contains(where: { isUnread($0, target: target) }) else { return nil }
-        return parts.flatMap { texts(of: $0, target: target) }.filter { $0.kind != .control }.map(\.text)
-    }
-
-    private func sectionParts(of scope: Scope, isOutsideOfWeb: Bool) -> [Part] {
-        guard scope.whole == nil else { return parts(of: scope) }
-        let path = scope.path.dropLast()
+    /// See `Section`. A row of buttons or links beside the target is no item here, or it would hide the rest of a dialog.
+    func section(of target: Int, isInWebContent: Bool?, isInDialogWindow: Bool) -> Section {
+        let scope = scope(of: target), around = scope.path.dropLast()
         func role(_ index: Int) -> String { nodes[index].content.role }
-        let around = isOutsideOfWeb ? path.last { index in
-            ["AXSheet", "AXPopover", "AXDrawer"].contains(role(index)) || nodes[index].parent.map { parent in
+        func settings(_ parts: [Int]) -> [AXElement] { parts.filter { Section.settingRoles.contains(role($0)) }.map { nodes[$0].element } }
+
+        if isInWebContent == false {
+            if let dialog = around.last(where: { ["AXSheet", "AXPopover", "AXDrawer"].contains(role($0)) }) { return .whole(nodes[dialog].element) }
+            if isInDialogWindow { return .whole(nodes[0].element) }
+        }
+        if scope.isInItem {
+            let parts = parts(of: scope)
+            guard !parts.contains(where: { isUnread($0, target: target) }) else { return .unknown }
+            let texts = parts.flatMap { texts(of: $0, target: target) }.filter { $0.kind != .control }.map(\.text)
+            return .item(texts, settings: settings(parts.map(\.index)))
+        }
+        guard isInWebContent == false else { return .page(nodes[around.first { role($0) == "AXWebArea" } ?? 0].element) }
+
+        let lists = nodes.indices.filter { Self.listRoles.contains(role($0)) }
+        guard nodes.contains(where: { Self.listRoles.union(["AXSplitGroup", "AXScrollArea", "AXWebArea"]).contains($0.content.role) }) else {
+            return .whole(nodes[0].element)
+        }
+        // What is missing in a list are more rows. Anywhere else it can be a list that nobody knows of.
+        let inLists = Set(lists.flatMap(subtree))
+        guard nodes.indices.allSatisfy({ nodes[$0].isWhole || inLists.contains($0) }) else { return .unknown }
+        let pane = around.last { index in
+            ["AXToolbar", "AXScrollArea"].contains(role(index)) || nodes[index].parent.map { parent in
                 role(parent) == "AXSplitGroup" || children[parent].contains { role($0) == "AXSplitter" }
             } ?? false
-        } : path.first { role($0) == "AXWebArea" }
-        var found: [Part] = [], open = [around ?? 0]
-        while let index = open.popLast() {
-            guard index == scope.path.last || !isControl[index] || isField[index] else { continue }
-            found.append(Part(index: index, isInPane: false))
-            if !isField[index] { open += children[index].reversed() }
         }
-        return found
+        return .pane(window: nodes[0].element, lists: lists.map { nodes[$0].element }, settings: settings(subtree(of: pane ?? 0)))
     }
 
     // MARK: - What the person is told
@@ -307,6 +309,7 @@ final class TreeOutline {
         // Buttons with their texts beside them: which text belongs to which button is not said.
         var start = last > 0 && hasAlike(path[last - 1]) ? last - 1 : nil
         var whole = start
+        var isInItem = false
         for level in path.indices.dropFirst() where !(level == last && isControl[target]) {
             let index = path[level]
             let isListed = isRow[index] || isBesideLike(target, path[level...])
@@ -314,9 +317,10 @@ final class TreeOutline {
             start = min(start ?? level, level)
             guard isListed || alike(index).contains(where: { !isWhole[$0] || !fields(in: $0).isDisjoint(with: fields(in: index)) }) else { continue }
             whole = min(whole ?? level, level)
+            isInItem = true
             break
         }
-        return Scope(path: path, start: start, whole: whole)
+        return Scope(path: path, start: start, whole: whole, isInItem: isInItem)
     }
 
     /// Whether the target is, or belongs to, an item of a list. Nil when that cannot be told: not all around

@@ -117,6 +117,7 @@ final class FakeAccessibleApp: AccessibilityCalls {
     func focusedElement(pid: Int32) throws(AXCallFailure) -> AXElement? { nil }
     func element(at point: CGPoint, pid: Int32) throws(AXCallFailure) -> AXElement? { nil }
     /// The person is in another app.
+    func selectedRows(of list: AXElement, limit: Int) throws(AXCallFailure) -> [AXElement] { [] }
     func isModal(_ window: AXElement) throws(AXCallFailure) -> Bool { false }
     func isFrontmost(pid: Int32) throws(AXCallFailure) -> Bool { false }
 

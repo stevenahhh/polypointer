@@ -20,6 +20,8 @@ public struct Surroundings: Hashable, Sendable {
     public let texts: [String]?
     /// Stands for everything that was given, so a change behind a cut is noticed too.
     private let whole: Int
+    /// How often texts are there of which none may go, by their hashes.
+    private let kept: [Int: Int]
 
     /// Texts without a visible character are left out.
     public init(_ texts: [String]) {
@@ -27,14 +29,23 @@ public struct Surroundings: Hashable, Sendable {
         self.init(texts: Self.shortened(given.map(\.visible)), whole: given.map(\.whole).hashValue)
     }
 
-    private init(texts: [String]?, whole: Int) {
+    private init(texts: [String]?, whole: Int, kept: [Int: Int] = [:]) {
         self.texts = texts
         self.whole = whole
+        self.kept = kept
     }
 
-    /// The same texts to show, but standing for `others` as well, so that a change of one of those is noticed too.
-    public func including(_ others: [String]) -> Surroundings {
-        texts == nil ? .unknown : Surroundings(texts: texts, whole: [whole, others.hashValue].hashValue)
+    /// The same texts to show, but standing for `fixed` as well, which must stay the same, and for `kept`, of
+    /// which none may go while others may come. Only hashes of both are held.
+    public func including(_ fixed: [String], keeping kept: [String] = []) -> Surroundings {
+        guard texts != nil else { return .unknown }
+        let counts = Dictionary(kept.map { ($0.hashValue, 1) }, uniquingKeysWith: +)
+        return Surroundings(texts: texts, whole: [whole, fixed.hashValue].hashValue, kept: self.kept.merging(counts, uniquingKeysWith: +))
+    }
+
+    /// Whether an approval that was given for `before` still counts for these.
+    public func stillShows(_ before: Surroundings) -> Bool {
+        texts == before.texts && whole == before.whole && before.kept.allSatisfy { (kept[$0.key] ?? 0) >= $0.value }
     }
 
     /// Of an action with two ends, such as a drag: the nearest texts of both take turns. Not known
@@ -48,7 +59,8 @@ public struct Surroundings: Hashable, Sendable {
         let turns = (0..<maxTexts).flatMap { place in
             texts.filter { place < $0.count }.map { $0[place] }
         }
-        return Surroundings(texts: shortened(turns), whole: all.map(\.whole).hashValue)
+        let kept = all.reduce(into: [:]) { $0.merge($1.kept, uniquingKeysWith: +) }
+        return Surroundings(texts: shortened(turns), whole: all.map(\.whole).hashValue, kept: kept)
     }
 
     /// Whether the whole text is a time that goes on by itself: seconds, minutes or hours ago or left, or a

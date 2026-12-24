@@ -154,6 +154,10 @@ private func type(_ text: String, _ ref: ElementRef) -> Intent { .typeText(text,
         ("AXStaticText", .text("10:30:05"), .text("10:30:06")), ("AXProgressIndicator", .number(0.4), .number(0.5)),
         ("AXStaticText", .text("0:41"), .text("0:42")), ("AXStaticText", .text("0:59"), .text("1:00:00")), ("AXStaticText", .text("9 %"), .text("10 %")),
         ("AXStaticText", .text("41 of 90 MB"), .text("42.5 of 90 MB")), ("AXStaticText", .text("3 unread"), .text("4 unread")),
+        ("AXStaticText", .text("1 item"), .text("2 items")), ("AXStaticText", .text("1 new reply"), .text("12 new replies")),
+        ("AXStaticText", .text("1 box"), .text("2 boxes")), ("AXStaticText", .text("1 class left"), .text("2 classes left")),
+        ("AXStaticText", .text("11:59 AM"), .text("12:00 PM")), ("AXStaticText", .text("11:59 a.m."), .text("12:00 p.m.")),
+        ("AXStaticText", .text("오전 11:59"), .text("오후 12:00")),
         ("AXStaticText", .number(3), .number(4)), ("AXSlider", .number(0.4), .number(0.5)),
     ] as [(String, AXContent, AXContent)])
     func whatChangesByItselfProvesNothing(role: String, before: AXContent, after: AXContent) async throws {
@@ -171,6 +175,7 @@ private func type(_ text: String, _ ref: ElementRef) -> Intent { .typeText(text,
     @Test(arguments: [
         (true, "AXIncrementor", .number(3), .number(4)), (true, "AXSlider", .text("3 pt"), .text("4 pt")),
         (false, "AXCheckBox", .number(0), .number(1)), (false, "AXStaticText", .text("3 unread"), .text("3 read")),
+        (false, "AXStaticText", .text("Files"), .text("File")), (false, "AXStaticText", .text("1 item"), .text("1 folder")),
     ] as [(Bool, String, AXContent, AXContent)])
     func whatDoesNotGoOnByItselfProvesThePress(isTarget: Bool, role: String, before: AXContent, after: AXContent) async throws {
         app.add(8, "AXTable")

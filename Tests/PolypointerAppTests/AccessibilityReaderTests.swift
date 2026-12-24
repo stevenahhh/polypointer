@@ -107,7 +107,7 @@ import Testing
     /// Whatever the driver leaves open stays open.
     @Test func whatTheDriverCannotSayTakesTheRiskyValue() {
         let target = RiskTarget(TargetFacts(TargetSignals(
-            role: "AXButton", label: nil, visibleText: nil, surroundings: .unknown, isInListItem: nil, isInDialogOrBar: nil,
+            role: "AXButton", label: nil, visibleText: nil, surroundings: .unknown, surroundingsWithValues: .unknown, isInListItem: nil, isInDialogOrBar: nil,
             isInWebContent: nil, isSecure: true, takesInsertedText: false, isDefaultButton: true, defaultButtonLabel: nil,
             isInForm: false, asksPassword: nil, identity: "a1"
         )))

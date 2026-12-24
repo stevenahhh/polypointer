@@ -45,7 +45,8 @@ extension SeatEngine {
             }
             let assessed = RiskAssessment(
                 level: max(resolved.level, declaredRisk), label: resolved.label, names: resolved.names, identity: resolved.identity,
-                surroundings: resolved.surroundings, isNotProven: resolved.isNotProven, saves: resolved.saves
+                surroundings: resolved.surroundings, isNotProven: resolved.isNotProven, isUnnamed: resolved.isUnnamed,
+                saves: resolved.saves
             )
 
             // Admission: synchronous from here until the permit is minted or a prompt is shown.
@@ -241,7 +242,7 @@ extension SeatEngine {
     ) async -> Confirmation {
         let request = ConfirmationRequest(
             seat: context.seat, window: context.window, intent: intent.kind, reason: reason, label: target.label,
-            names: target.names, surroundings: target.surroundings, isNotProven: target.isNotProven,
+            names: target.names, surroundings: target.surroundings, isNotProven: target.isNotProven, isUnnamed: target.isUnnamed,
             textsChangedAfterApproval: takeUnused(
                 UnusedApproval(window: context.window, intent: intent.kind, label: target.label), for: context.seat
             )

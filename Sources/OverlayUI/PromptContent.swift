@@ -63,7 +63,7 @@ struct PromptContent: Equatable {
             case .pointerTakeover: .promptTakeoverNote
             }
             // It says of the effect and of the names what the two other sentences say, only more plainly.
-            let notProven = text(UntrustedText.clean(request.label) == nil ? .promptNotProvenUnnamed : .promptNotProven)
+            let notProven = text(request.isUnnamed || UntrustedText.clean(request.label) == nil ? .promptNotProvenUnnamed : .promptNotProven)
             notes = if !request.isNotProven {
                 [text(reason), text(.promptNamesNote)]
             } else if reason == .promptUnclassified {

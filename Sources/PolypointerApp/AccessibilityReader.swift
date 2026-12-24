@@ -51,7 +51,8 @@ extension TargetFacts {
     init(_ signals: TargetSignals) {
         self.init(
             identity: signals.identity, role: signals.role, takesInsertedText: signals.takesInsertedText, label: signals.label,
-            visibleText: signals.visibleText, surroundings: signals.surroundings, inItem: signals.isInListItem,
+            visibleText: signals.visibleText, surroundings: signals.surroundings,
+            surroundingsWithValues: signals.surroundingsWithValues, inItem: signals.isInListItem,
             inDialogOrBar: signals.isInDialogOrBar, isSecure: signals.isSecure, isDefaultButton: signals.isDefaultButton
         )
         setForm(isInWebContent: signals.isInWebContent, asksPassword: signals.asksPassword, defaultButtonLabel: signals.defaultButtonLabel)

@@ -69,6 +69,25 @@ import Testing
         await app.stop()
     }
 
+    /// Send is rated by the words of the rating. OK asks as well, but nobody knows what it does.
+    @Test(arguments: [("Send", "To", ["To", "alice@example.com"]), ("OK", "To", ["To"]), ("Send", "PIN", ["PIN"])])
+    func theValueOfAFieldIsShownOnlyBesideAButtonThatSends(button: String, label: String, expected: [String]) async throws {
+        let window = FakeAccessibleApp()
+        window.add(30, .init(role: "AXGroup"))
+        window.add(31, .init(role: "AXTextField", label: label, value: .text("alice@example.com"), isField: true), to: 30)
+        window.addButton(32, button, to: 30)
+        let (app, agent) = try await Self.start(window)
+        let ref = try #require(try await Self.refs(button, agent).first)
+        async let answer = agent.call("click", ["target": ["element": ref]]) as [String: Any]
+        guard case .action(let request) = try await app.answer(.deny) else {
+            Issue.record("another prompt was shown")
+            return
+        }
+        #expect(request.surroundings.texts == expected)
+        #expect(try await answer["outcome"] as? String == "denied")
+        await app.stop()
+    }
+
     /// The app would carry out the button in its main window. As the instructions for agents say, typing goes on.
     @Test func aButtonThatCouldActInAnotherWindowIsRefusedAndTypingIsNot() async throws {
         let window = Self.app(), (app, agent) = try await Self.start(window)

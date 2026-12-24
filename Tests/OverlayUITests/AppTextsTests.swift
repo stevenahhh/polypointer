@@ -55,6 +55,13 @@ struct AppTextsTests {
         #expect(nearby.lines.map(\.spoken) == ["From the app: Alice Kim", "From the app: Design team"])
     }
 
+    @Test(arguments: ["Alice", String(repeating: "wide ", count: 30), "say \"yes\" now"])
+    func whatIsSpokenIsWhatIsDrawn(raw: String) throws {
+        let line = try #require(try nearby(Surroundings([raw])).lines.first)
+        let drawn = line.shown.filter { !"\u{201C}\u{201D}\u{2068}\u{2069}".contains($0) }
+        #expect(line.spoken == "From the app: \(drawn)")
+    }
+
     @Test func noTextUnknownTextsAndAnUnreadableTextAreToldApart() throws {
         let (none, unknown) = (try nearby(.none), try nearby(.unknown))
         #expect(none.label == "The app gives no further text." && none.lines.isEmpty)

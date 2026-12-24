@@ -69,6 +69,8 @@ struct TargetFacts: Sendable {
     var label: String?
     var visibleText: String?
     var surroundings = Surroundings.unknown
+    /// Nil when no value of a field was left out of `surroundings`.
+    var surroundingsWithValues: Surroundings?
     /// Whether it belongs to an item of a list.
     var inItem: Bool?
     /// Whether it stands in a dialog, sheet, popover or toolbar, or closes the window.
@@ -120,7 +122,7 @@ extension RiskTarget {
             inDialogOrBar: facts.inDialogOrBar.map { $0 ? .yes : .no } ?? .unknown,
             isSecure: facts.isSecure ?? true, isDefaultButton: facts.isDefaultButton ?? true, submitsForm: facts.submitsForm ?? true,
             form: form, alsoActs: facts.alsoActs?.map { RiskTarget($0) }, unproven: facts.unproven,
-            mayBeSecret: facts.mayBeSecret
+            mayBeSecret: facts.mayBeSecret, surroundingsWithValues: facts.surroundingsWithValues
         )
     }
 }

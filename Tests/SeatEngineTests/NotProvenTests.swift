@@ -54,12 +54,12 @@ private func rate(_ intent: Intent, _ control: RiskTarget, by backend: BackendKi
 private func control(
     _ label: String?, role: String = "button", identity: String = "c", inItem: RiskTarget.InItem = .no, submits: Bool = false,
     form: RiskTarget.Form? = nil, isSecure: Bool = false, alsoActs: [RiskTarget]? = [], unproven: RiskTarget.Unproven? = nil,
-    mayBeSecret: Bool = false
+    mayBeSecret: Bool = false, surroundingsWithValues: Surroundings? = nil
 ) -> RiskTarget {
     RiskTarget(
         identity: identity, role: role, roleOrigin: .native, clickHandlers: .none, takesInsertedText: false, label: label, visibleText: label ?? "",
         surroundings: .none, inItem: inItem, inDialogOrBar: .yes, isSecure: isSecure, isDefaultButton: false, submitsForm: submits, form: form,
-        alsoActs: alsoActs, unproven: unproven, mayBeSecret: mayBeSecret
+        alsoActs: alsoActs, unproven: unproven, mayBeSecret: mayBeSecret, surroundingsWithValues: surroundingsWithValues
     )
 }
 
@@ -250,6 +250,52 @@ private func control(
         #expect(await label(KeyPress(key: "7"), control("Name", role: "textfield")) == "7 · Name")
         #expect(await label(KeyPress(key: "a", modifiers: [.command]), Self.code) == "⌘a · Code")
         #expect(await label(KeyPress(key: "Return"), Self.code) == "Return · Code")
+    }
+}
+
+@Suite struct FieldValuesTests {
+    private static let values = Surroundings(["To", "alice@example.com"])
+
+    private static func shows(_ intent: Intent, _ target: RiskTarget) async -> Bool { await rate(intent, target).surroundings == values }
+
+    @Test(arguments: [("Send", true), ("보내기", true), ("Pay now", true), ("Delete", true), ("OK", false), ("Continue", false), ("Save", false), ("Copy", false)])
+    func valuesAreShownWhenTheWordsOfTheRatingSaySo(word: String, isShown: Bool) async {
+        let button = control(word, surroundingsWithValues: Self.values)
+        #expect(await Self.shows(click, button) == isShown)
+        #expect(await Self.shows(.pressKey(KeyPress(key: "Space")), button) == isShown)
+        #expect(await Self.shows(enter, button) == isShown)
+        #expect(await Self.shows(.pressKey(KeyPress(key: "Tab")), button) == false)
+        #expect(await Self.shows(.hover(place), button) == false)
+
+        let form = RiskTarget.Form(posts: true, asksPassword: false, asksPayment: false, defaultButtonLabel: word)
+        let field = control("Order note", role: "textfield", form: form, surroundingsWithValues: Self.values)
+        #expect(await Self.shows(enter, field) == isShown)
+        #expect(await Self.shows(.typeText("a\n", into: place), field) == isShown)
+        #expect(await Self.shows(.typeText("a", into: place), field) == false)
+        #expect(await Self.shows(click, field) == false)
+    }
+
+    @Test func valuesAreShownWhenAnyControlOfThePressSends() async {
+        let send = control("Send", identity: "b", surroundingsWithValues: Self.values)
+        let card = control("Copy", alsoActs: [send], surroundingsWithValues: Self.values)
+        #expect(await Self.shows(click, card))
+    }
+
+    @Test func personIsToldThatOnlyTheKeyHasAName() async throws {
+        func request(_ intent: Intent, _ target: RiskTarget) async throws -> ConfirmationRequest {
+            let person = Person(approvals: 0)
+            let h = try Harness([FakeBackend(.cdp)], classifier: ElementRiskClassifier(resolver: Shown(target)), gate: person)
+            _ = try await h.perform(intent, try await h.seat(), risk: .risky)
+            return try #require(person.requests.first)
+        }
+        let unnamed = control(nil, alsoActs: nil, unproven: .otherFocus)
+        for intent in [enter, .pressKey(KeyPress(key: "Space")), click, .typeText("a\n", into: place)] {
+            #expect(try await request(intent, unnamed).isUnnamed, "\(intent)")
+            #expect(try await request(intent, control("Copy", alsoActs: nil, unproven: .otherFocus)).isUnnamed == false, "\(intent)")
+        }
+        #expect(try await request(enter, unnamed).label == "Return")
+        let form = RiskTarget.Form(posts: true, asksPassword: false, asksPayment: false, defaultButtonLabel: "Go")
+        #expect(try await request(enter, control(nil, role: "textfield", form: form)).isUnnamed == false)
     }
 }
 

@@ -417,9 +417,14 @@
             "deviceCount": {"range": [0, null], "integer": true},
             "observedMovement": {"range": [0, null]},
             "systemCursorMovement": {"range": [0, null], "bounds": {"sum": {"max": 0}}},
+            "refusedWhileHeld": {"range": [0, 1], "integer": true},
             "releasedAfterSigkill": {"range": [0, 1], "integer": true, "bounds": {"min": {"min": 1}}}
           },
-          "untestedWhen": [{"metric": "deviceCount", "stat": "max", "below": 2}, {"metric": "observedMovement", "stat": "sum", "below": 1}]
+          "untestedWhen": [
+            {"metric": "deviceCount", "stat": "max", "below": 2},
+            {"metric": "refusedWhileHeld", "stat": "min", "below": 1},
+            {"metric": "observedMovement", "stat": "sum", "below": 1}
+          ]
         },
         "releaseOnExit": {
           "required": false,

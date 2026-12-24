@@ -30,8 +30,9 @@ MISSED = dict(RECIPE, deliveries=0)
 KEYS = {"keysInB": 0, "missing": 0, "duplicated": 0, "reordered": 0}
 DRAG = {"frontmostChanges": 0, "trustedDrop": 1, "payloadIntact": 1}
 LAUNCH = {"frontmostChanges": 0, "pageLoaded": 1}
-SEIZE = {"deviceCount": 2, "observedMovement": 5.0, "systemCursorMovement": 0.0, "releasedAfterSigkill": 1}
-NOT_SEIZED = ("observedMovement", "systemCursorMovement", "releasedAfterSigkill")
+SEIZE = {"deviceCount": 2, "observedMovement": 5.0, "systemCursorMovement": 0.0, "refusedWhileHeld": 1,
+         "releasedAfterSigkill": 1}
+NOT_SEIZED = ("observedMovement", "systemCursorMovement", "refusedWhileHeld", "releasedAfterSigkill")
 
 
 def build(gate, groups, number=1, settings=None, build_id="b" * 16, os_build="TEST", end="summary", planned=None,
@@ -1151,6 +1152,10 @@ def all_cases(checker):
        seize({k: v for k, v in SEIZE.items() if k != "releasedAfterSigkill"},
              notMeasured={"releasedAfterSigkill": "helper missing"}, **{"pass": False})(), "no-go")
     go("mouse seize with movement and release", "mouse-seize", seize(SEIZE)(), "go")
+    go("mouse seize: a second seizure was not refused", "mouse-seize", seize(dict(SEIZE, refusedWhileHeld=0))(), "untested")
+    go("mouse seize: the second seizure was not judged", "mouse-seize",
+       seize({k: v for k, v in SEIZE.items() if k != "refusedWhileHeld"},
+             notMeasured={"refusedWhileHeld": "no answer in time"}, **{"pass": False})(), "untested")
 
     go("same-app-focus with too few trials", "same-app-focus", focus(count=500), "no-go")
     go("same-app-focus without a trial that acted", "same-app-focus",

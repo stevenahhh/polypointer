@@ -151,8 +151,11 @@ enum SeizeGate {
                 case .removed: ends.send(.removed)
                 }
             }
+        } catch PointerReader.Failure.refused(let code) {
+            Run.write(["ev": "refused", "why": String(format: "0x%08x", UInt32(bitPattern: code))], to: STDOUT_FILENO)
+            return ExitCode.failure
         } catch {
-            Run.write(["ev": "refused", "why": "\(error)"], to: STDOUT_FILENO)
+            Run.write(["ev": "notOpened", "why": "\(error)"], to: STDOUT_FILENO)
             return ExitCode.failure
         }
         Run.write(["ev": "seized"], to: STDOUT_FILENO)
@@ -201,9 +204,7 @@ enum SeizeGate {
             let why = refused ?? "no device"
             let trial = log.start(sub: "seize", preconditions: [:])
             await Task.yield()
-            trial.end(pass: false, metrics: ["deviceCount": count], notMeasured: [
-                "observedMovement": why, "systemCursorMovement": why, "releasedAfterSigkill": why,
-            ])
+            trial.end(pass: false, metrics: ["deviceCount": count], notMeasured: unmeasured(["deviceCount": count], why))
             log.finish()
             Run.say("untested: \(why); no device was opened")
             return ExitCode.failure
@@ -221,34 +222,42 @@ enum SeizeGate {
         return passed ? ExitCode.ok : ExitCode.failure
     }
 
-    /// Needs nobody. Nil when a second seizure succeeds while the device is held: then no trial can show a
-    /// release, and the person is not asked to move anything.
+    /// Needs nobody. Nil when macOS does not refuse the held device to another process: then no trial can
+    /// show a release, and the person is not asked to move anything.
     @MainActor
     private static func exitTrial(_ name: DeviceName, _ log: GateLog) async -> Bool? {
         let trial = log.start(sub: "releaseOnExit", preconditions: [:])
-        guard let holder = SeizeHolder(name, log: log), await holder.next(within: answerTime) == .seized else {
+        func end(_ metrics: [String: Double], _ why: String) async {
+            let missing = ["refusedWhileHeld", "releasedAfterExit"].filter { metrics[$0] == nil }
             await Task.yield()
-            trial.end(pass: false, metrics: ["seized": 0], notMeasured: [
-                "refusedWhileHeld": "the device was not seized", "releasedAfterExit": "the device was not seized",
-            ])
+            trial.end(pass: false, metrics: metrics, notMeasured: Dictionary(uniqueKeysWithValues: missing.map { ($0, why) }))
+            Run.say(why)
+        }
+        guard let holder = SeizeHolder(name, log: log), await holder.next(within: answerTime) == .seized else {
+            await end(["seized": 0], "the device was not seized")
             return false
         }
-        let refused = await !canSeize(name, log)
+        var metrics = ["seized": 1.0]
+        let (refused, why) = await refusesOthers(name, log)
+        metrics["refusedWhileHeld"] = refused
         holder.letGo()
-        let ended = await holder.hasExited(within: answerTime)
-        guard refused, ended else {
+        guard await holder.hasExited(within: answerTime) else {
             holder.kill()
             _ = await holder.hasExited(within: answerTime)
-            await Task.yield()
-            trial.end(pass: false, metrics: ["seized": 1, "refusedWhileHeld": refused ? 1 : 0], notMeasured: [
-                "releasedAfterExit": refused ? "the child did not exit" : "a second seizure is not refused",
-            ])
-            Run.say(refused ? "the child did not exit" : "a second seizure is not refused, so a release cannot be shown")
-            return refused ? false : nil
+            await end(metrics, "the child did not exit")
+            return false
         }
-        let released = await isReleased(name, log)
+        guard refused == 1 else {
+            await end(metrics, why)
+            return nil
+        }
+        guard let released = await isReleased(name, log) else {
+            await end(metrics, "it is unknown whether the device was released")
+            return false
+        }
         if !released { trial.fail(["releasedAfterExit": 0]) }
-        trial.end(pass: released, metrics: ["seized": 1, "refusedWhileHeld": 1, "releasedAfterExit": released ? 1 : 0])
+        metrics["releasedAfterExit"] = released ? 1 : 0
+        trial.end(pass: released, metrics: metrics, detail: ["second": why])
         return released
     }
 
@@ -268,9 +277,18 @@ enum SeizeGate {
         guard let holder, answer == .seized else {
             trial.fail([:])  // the device may be seized, and macOS did not allow it
             let why = answer.map { "\($0)" } ?? "no answer"
-            trial.end(pass: false, metrics: ["deviceCount": count], notMeasured: [
-                "observedMovement": why, "systemCursorMovement": why, "releasedAfterSigkill": why,
-            ])
+            trial.end(pass: false, metrics: ["deviceCount": count], notMeasured: unmeasured(["deviceCount": count], why))
+            return false
+        }
+        var metrics = ["deviceCount": count]
+        let (refused, second) = await refusesOthers(name, log)
+        metrics["refusedWhileHeld"] = refused
+        guard refused == 1 else {
+            holder.letGo()
+            _ = await holder.hasExited(within: answerTime)
+            await Task.yield()
+            trial.end(pass: false, metrics: metrics, notMeasured: unmeasured(metrics, second))
+            Run.say(second)
             return false
         }
         cue("\(name) is seized. Move ONLY the second mouse now, until you are told to stop")
@@ -291,7 +309,7 @@ enum SeizeGate {
             isResting = event == nil  // else the child ended, at the latest after `holdLimit`
             break
         }
-        var metrics = ["deviceCount": count, "observedMovement": Double(moved)]
+        metrics["observedMovement"] = Double(moved)
         // A mouse that still moves would rightly move the cursor after a release.
         guard moved > 0, isResting else {
             let why = moved > 0 ? "the child ended early" : "no movement was observed"
@@ -307,12 +325,12 @@ enum SeizeGate {
         holder.kill()
         let ended = await holder.hasExited(within: answerTime)
         let released = ended ? await isReleased(name, log) : false
-        if !released { trial.fail(["releasedAfterSigkill": 0]) }
+        if released == false { trial.fail(["releasedAfterSigkill": 0]) }
         readCursor()
         metrics["systemCursorMovement"] = cursor
-        metrics["releasedAfterSigkill"] = released ? 1 : 0
-        let pass = released && cursor == 0
-        trial.end(pass: pass, metrics: metrics)
+        metrics["releasedAfterSigkill"] = released.map { $0 ? 1 : 0 }
+        let pass = released == true && cursor == 0
+        trial.end(pass: pass, metrics: metrics, notMeasured: unmeasured(metrics, "it is unknown whether the device was released"))
         return pass
     }
 
@@ -359,27 +377,54 @@ enum SeizeGate {
         metrics["replugged"] = await becomes(attached: true) ? 1 : 0
         guard metrics["replugged"] == 1 else { return await end(false) }
         let released = await isReleased(name, log)
-        metrics["releasedAfterReplug"] = released ? 1 : 0
-        if !released { trial.fail(["releasedAfterReplug": 0]) }
-        return await end(childEnded && released)
+        metrics["releasedAfterReplug"] = released.map { $0 ? 1 : 0 }
+        if released == false { trial.fail(["releasedAfterReplug": 0]) }
+        return await end(childEnded && released == true)
     }
 
-    /// Whether another process can take the device now. That process gives it back at once.
+    private enum Probe { case seized, refused(String), unknown(String) }
+
+    /// Another process tries to take the device now, and gives it back at once. No answer in time is unknown.
     @MainActor
-    private static func canSeize(_ name: DeviceName, _ log: GateLog) async -> Bool {
-        guard let probe = SeizeHolder(name, once: true, log: log) else { return false }
-        let answer = await probe.next(within: answerTime)
-        if await !probe.hasExited(within: answerTime) { probe.kill() }
-        return answer == .seized
+    private static func probe(_ name: DeviceName, _ log: GateLog) async -> Probe {
+        guard let child = SeizeHolder(name, once: true, log: log) else { return .unknown("the child did not start") }
+        let answer = await child.next(within: answerTime)
+        if await !child.hasExited(within: answerTime) { child.kill() }
+        return switch answer {
+        case .seized: .seized
+        case .refused(let code): .refused(code)
+        case .notOpened(let why): .unknown(why)
+        default: .unknown("no answer in time")
+        }
     }
 
+    /// 1 when macOS refuses the device to another process, 0 when it does not, nil when that is unknown.
     @MainActor
-    private static func isReleased(_ name: DeviceName, _ log: GateLog) async -> Bool {
+    private static func refusesOthers(_ name: DeviceName, _ log: GateLog) async -> (Double?, String) {
+        switch await probe(name, log) {
+        case .refused(let code): (1, "refused with " + code)
+        case .seized: (0, "a second seizure is not refused, so a release cannot be shown")
+        case .unknown(let why): (nil, "the second seizure was not judged: " + why)
+        }
+    }
+
+    /// Nil when it is unknown.
+    @MainActor
+    private static func isReleased(_ name: DeviceName, _ log: GateLog) async -> Bool? {
         let limit = Deadline(releaseTime)
+        var last: Probe
         repeat {
-            if await canSeize(name, log) { return true }
+            last = await probe(name, log)
+            if case .seized = last { return true }
         } while limit.left > 0
-        return false
+        if case .refused = last { return false }
+        return nil
+    }
+
+    /// What `seize` must measure and `metrics` lacks.
+    private static func unmeasured(_ metrics: [String: Double], _ why: String) -> [String: String] {
+        let needed = ["observedMovement", "systemCursorMovement", "refusedWhileHeld", "releasedAfterSigkill"]
+        return Dictionary(uniqueKeysWithValues: needed.filter { metrics[$0] == nil }.map { ($0, why) })
     }
 
     /// The person looks at the mouse and not at the terminal.
@@ -432,7 +477,8 @@ private final class Inbox<Event: Sendable> {
 /// The child process that holds the device; see `SeizeGate.hold`.
 @MainActor
 private final class SeizeHolder {
-    enum Event: Equatable, Sendable { case seized, refused(String), moved(Int), removed, ended }
+    /// `refused` is the answer of macOS; `notOpened` means that it was not asked.
+    enum Event: Equatable, Sendable { case seized, refused(String), notOpened(String), moved(Int), removed, ended }
 
     private(set) var exited = false
     private let process = Process()
@@ -496,6 +542,7 @@ private final class SeizeHolder {
             switch fields["ev"] as? String {
             case "seized": events.send(.seized)
             case "refused": events.send(.refused(fields["why"] as? String ?? ""))
+            case "notOpened": events.send(.notOpened(fields["why"] as? String ?? ""))
             case "moved": events.send(.moved(fields["by"] as? Int ?? 0))
             case "removed": events.send(.removed)
             default: break

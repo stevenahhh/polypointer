@@ -101,7 +101,7 @@ enum UntrustedText {
     /// Puts cleaned text in quotation marks and cuts it so that all of it, with both marks, takes no more than
     /// `lines` lines of a label of this width. Marks of the text itself become apostrophes, so it does not
     /// seem to end its quote.
-    static func quoted(_ text: String, width: CGFloat, lines: Int = 1, font: NSFont) -> String {
+    static func quoted(_ text: String, width: CGFloat, lines: Int = 1, font: NSFont) -> (text: String, isCut: Bool) {
         var inner = String.UnicodeScalarView()
         for scalar in text.unicodeScalars {
             let isMark = scalar.properties.isQuotationMark
@@ -116,9 +116,9 @@ enum UntrustedText {
             return drawn.boundingRect(with: size, options: .usesLineFragmentOrigin).height <= CGFloat(lines) * NSTextField.lineHeight(font) + 1
         }
         var kept = String(inner)
-        if fits(kept) { return quote(kept) }
+        if fits(kept) { return (quote(kept), kept.hasSuffix(ellipsis)) }
         while !kept.isEmpty, !fits(kept + ellipsis) { kept.removeLast() }
-        return quote(kept + ellipsis)
+        return (quote(kept + ellipsis), true)
     }
 
     /// Keeps the direction of `text` from affecting the sentence it is placed in.

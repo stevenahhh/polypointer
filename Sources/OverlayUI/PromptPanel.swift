@@ -71,6 +71,7 @@ final class PromptPanel: NSObject, PromptSurface, NSWindowDelegate {
         super.init()
         panel.hasShadow = true
         panel.isMovableByWindowBackground = true
+        panel.allowsToolTipsWhenApplicationIsInactive = true
         panel.delegate = self
         // What was announced before VoiceOver was on, nobody heard.
         voiceOver.onTurnedOn = { [weak self] in

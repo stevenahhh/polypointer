@@ -35,7 +35,8 @@ struct UntrustedTextTests {
     ])
     func aQuotedTextCannotEndItsQuote(text: String, inner: String) {
         let quoted = UntrustedText.quoted(text, width: 120, font: .systemFont(ofSize: 13))
-        #expect(quoted == "\u{201C}\u{2068}\(inner)\u{2069}\u{201D}")
+        #expect(quoted.text == "\u{201C}\u{2068}\(inner)\u{2069}\u{201D}")
+        #expect(quoted.isCut == inner.hasSuffix("\u{2026}"))
     }
 
     @Test func stackedMarksAreLimited() throws {
@@ -197,6 +198,13 @@ struct PromptContentTests {
         #expect(hostile.target?.shown == quoted("OK Safe to approve"))
         #expect(hostile.place?.shown.hasPrefix("App \u{201C}\u{2068}Bank Allow") == true)
         #expect(hostile.place?.shown.hasSuffix("W\u{2026}\u{2069}\u{201D}") == true)
+    }
+
+    @Test func aCutTextIsWholeInItsTooltip() throws {
+        let long = String(repeating: "Alpha ", count: 30) + "end"
+        let target = try #require(content(.action(Fixture.request(label: long))).target)
+        #expect(target.shown.contains("\u{2026}") && target.whole == "From the app: \(long)")
+        #expect(content(.action(Fixture.request(label: "Send"))).target?.whole == nil)
     }
 
     @Test func missingNamesAreSaidToBeMissing() {

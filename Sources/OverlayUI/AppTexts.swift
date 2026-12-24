@@ -6,17 +6,21 @@ struct AppText: Equatable {
     let shown: String
     /// For VoiceOver. Read out alone, the text could sound like the prompt.
     let spoken: String
+    /// All of it, when `shown` is cut.
+    let whole: String?
     /// False when there is nothing to read and the prompt says so.
     let isQuote: Bool
 
     @MainActor
     init(_ raw: String?, missing: Message, width: CGFloat, lines: Int = 1, font: NSFont, text: Localizer) {
         guard let clean = UntrustedText.clean(raw) else {
-            (shown, spoken, isQuote) = (text(missing), text(missing), false)
+            (shown, spoken, whole, isQuote) = (text(missing), text(missing), nil, false)
             return
         }
-        shown = UntrustedText.quoted(clean, width: width, lines: lines, font: font)
+        let quote = UntrustedText.quoted(clean, width: width, lines: lines, font: font)
+        shown = quote.text
         spoken = text(.nearbySpoken, clean)
+        whole = quote.isCut ? text(.nearbySpoken, UntrustedText.clean(raw, maxLength: Surroundings.maxLength) ?? clean) : nil
         isQuote = true
     }
 
@@ -24,7 +28,7 @@ struct AppText: Equatable {
     @MainActor
     init(_ window: WindowDescription?, width: CGFloat, font: NSFont, text: Localizer) {
         guard let window else {
-            (shown, spoken, isQuote) = (text(.windowUnknown), text(.windowUnknown), false)
+            (shown, spoken, whole, isQuote) = (text(.windowUnknown), text(.windowUnknown), nil, false)
             return
         }
         func drawn(_ text: String) -> CGFloat { (text as NSString).size(withAttributes: [.font: font]).width }
@@ -33,8 +37,11 @@ struct AppText: Equatable {
         let room = width - drawn(appPart + ", " + text(.placeWindow, ""))
         let title = AppText(window.title, missing: .windowUntitled, width: room, font: font, text: text)
         shown = "\(appPart), \(title.isQuote ? text(.placeWindow, title.shown) : title.shown)"
-        let names = [window.appName, window.title].compactMap { UntrustedText.clean($0) }
-        spoken = names.isEmpty ? shown : text(.nearbySpoken, names.joined(separator: ", "))
+        func names(_ length: Int) -> [String] { [window.appName, window.title].compactMap { UntrustedText.clean($0, maxLength: length) } }
+        let known = names(UntrustedText.maxLength)
+        spoken = known.isEmpty ? shown : text(.nearbySpoken, known.joined(separator: ", "))
+        let isCut = app.whole != nil || title.whole != nil
+        whole = isCut ? text(.nearbySpoken, names(Surroundings.maxLength).joined(separator: ", ")) : nil
         isQuote = app.isQuote || title.isQuote
     }
 
@@ -44,6 +51,7 @@ struct AppText: Equatable {
         let label = NSTextField.bounded(shown, font: font, color: color, width: width, maxLines: maxLines)
         // The accessibility tree has the cell and not the field.
         label.cell?.setAccessibilityValue(spoken)
+        label.toolTip = whole
         return label
     }
 }

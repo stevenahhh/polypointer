@@ -28,6 +28,7 @@ enum OverlayCheck {
         checkInk(check)
         let clicks = GuidePage.clickPages.map(\.clicks)
         check("the clicks of the script are 12 to 17", clicks.map(\.lowerBound).reduce(0, +) == 12 && clicks.map(\.upperBound).reduce(0, +) == 17)
+        check("closing the last page is one click more", GuidePage.end(touched: []).clicks == 1...1)
         if let directory { drawGuide(in: directory) }
         Run.say(failures == 0 ? "self-check passed" : "\(failures) checks failed")
         return failures == 0 ? ExitCode.ok : ExitCode.failure
@@ -128,7 +129,7 @@ enum OverlayCheck {
 
     private static func drawGuide(in directory: String) {
         let guide = GuideWindow(onButton: { _ in }, onClose: {})
-        for (index, page) in (GuidePage.clickPages + GuidePage.screenPages.dropFirst() + [.wait, .end]).enumerated() {
+        for (index, page) in (GuidePage.clickPages + GuidePage.screenPages.dropFirst() + [GuidePage.screenPages[0], .wait, .end(touched: []), .end(touched: [GuidePage.motionReminder, GuidePage.voiceReminder])]).enumerated() {
             guide.set(page)
             guide.askAgain(page.hasField)
             for (name, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {

@@ -13,16 +13,26 @@ struct GuidePage: Sendable {
     /// How often the owner clicks here, buttons of the guide included.
     var clicks = 0...0
 
-    static let start = GuidePage(
-        title: "승인 창 시험 안내", text: """
-        "시작"을 클릭하세요. 그다음부터 이 창이 할 일을 하나씩 보여 줍니다.
+    static func start(_ duration: String) -> GuidePage {
+        GuidePage(
+            title: "승인 창 시험 안내", text: """
+            "시작"을 클릭하세요. 그다음부터 이 창이 할 일을 하나씩 보여 줍니다. \(duration)
 
-        승인 창은 화면 오른쪽 위에 나타납니다. 시험용이라서 무엇을 눌러도 실제 작업은 실행하지 않습니다.
+            승인 창은 화면 오른쪽 위에 나타납니다. 시험용이라서 무엇을 눌러도 실제 작업은 실행하지 않습니다.
 
-        "다시"가 보이면 같은 동작을 한 번 더 해 주세요. 그만두려면 이 창을 닫으세요.
-        """, buttons: [.start], clicks: 1...1)
+            "다시"가 보이면 같은 동작을 한 번 더 해 주세요.
+            """, buttons: [.start], clicks: 1...1)
+    }
+    static let clicksDuration = "5분 정도 걸리고, 클릭은 12~17번입니다. 끝에 창을 닫을 때 한 번 더 클릭합니다. 두 번 클릭은 2번으로 셌습니다."
+    static let screenDuration = "5분 정도 걸리고, 클릭은 10번 안팎입니다. 끝에 창을 닫을 때 한 번 더 클릭합니다."
     static let wait = GuidePage(title: "준비 중", text: "잠시 기다려 주세요.")
-    static let end = GuidePage(title: "끝", text: "시험이 끝났습니다. 고맙습니다.", buttons: [.close])
+    /// `touched` are the settings the session asked the owner to change.
+    static func end(touched: [String]) -> GuidePage {
+        let reminder = touched.isEmpty ? "" : "\n\n" + touched.joined(separator: "\n\n")
+        return GuidePage(title: "끝", text: "시험이 끝났습니다. 고맙습니다." + reminder, buttons: [.close], clicks: 1...1)
+    }
+    static let motionReminder = "\"동작 줄이기\"를 시험 전과 같게 돌려놓으셨는지 확인하세요."
+    static let voiceReminder = "VoiceOver를 시험 전과 같게 돌려놓으셨는지 확인하세요."
 
     static let press = GuidePage(
         title: "1단계", text: "트랙패드를 눌러 \"한 번 허용\"을 클릭하세요. 승인 창이 사라집니다.", clicks: 1...1)
@@ -45,13 +55,13 @@ struct GuidePage: Sendable {
         승인 창이 남아 있으면 정상입니다.
         """, clicks: 1...1)
     static let field = GuidePage(
-        title: "5단계", text: "큰 네모를 클릭하세요. 승인 창이 저절로 사라지더라도 그대로 두세요. 결과는 프로그램이 기록합니다.",
+        title: "5단계", text: "큰 네모를 짧게 한 번 클릭하세요. 승인 창이 저절로 사라지더라도 그대로 두세요. 결과는 프로그램이 기록합니다.",
         hasField: true, clicks: 0...4)
     static let double = GuidePage(
         title: "6단계", text: """
         큰 네모를 빠르게 두 번 클릭하세요. 모두 세 번 합니다.
 
-        승인 창이 나타나거나 움직여도 남아 있으면 정상입니다.
+        승인 창이 나타나거나 움직여도 남아 있으면 정상입니다. 포인터가 옮겨져도 괜찮습니다.
         """, hasField: true, clicks: 6...6)
     static let warped = GuidePage(
         title: "7단계", text: "큰 네모를 한 번 클릭하세요. 포인터가 갑자기 다른 곳으로 옮겨져도 괜찮습니다.", hasField: true, clicks: 1...1)
@@ -68,7 +78,7 @@ struct GuidePage: Sendable {
 
         이제 "동작 줄이기"를 끄고 "계속"을 다시 누르세요. 이번에는 에이전트 커서가 미끄러지듯 움직이면 정상입니다.
 
-        평소에 켜 두셨다면 시험이 끝난 뒤 다시 켜세요.
+        평소에 켜 두셨다면 시험이 끝난 뒤 다시 켜세요. 중간에 그만두실 때도 원래대로 돌려놓으세요.
         """, buttons: [.goOn], clicks: 2...2)
     static let voice = GuidePage(
         title: "11단계", text: """
@@ -79,7 +89,7 @@ struct GuidePage: Sendable {
         읽어 주는지 들어 보세요.
 
         Command와 F5를 다시 누르면 VoiceOver가 꺼집니다. 노트북 키보드에서는 이때도 Fn을 함께 누르세요. 끝으로 "모두 들렸음"이나 \
-        "안 들린 것이 있음"을 고르세요.
+        "안 들린 것이 있음"을 고르세요. 중간에 그만두실 때도 VoiceOver를 원래대로 돌려놓으세요.
         """, buttons: [.heard, .notHeard], clicks: 2...2)
 
     /// Step 8 names the shortcut that is registered.
@@ -96,8 +106,8 @@ struct GuidePage: Sendable {
 
     static let shortcutKeys = ["Control, Option, Command, Esc", "Control, Option, Command, Delete", "Control, Shift, Command, Esc"]
 
-    static let clickPages = [start, press, tap, mouse, hold, field, double, warped, shortcut(shortcutKeys[0])]
-    static let screenPages = [start, display, motion, voice]
+    static let clickPages = [start(clicksDuration), press, tap, mouse, hold, field, double, warped, shortcut(shortcutKeys[0])]
+    static let screenPages = [start(screenDuration), display, motion, voice]
 }
 
 /// Tells the owner one step at a time. It never activates ProbeDriver, and closing it ends the session.
@@ -109,6 +119,7 @@ final class GuideWindow: NSObject, NSWindowDelegate {
     private let text = NSTextField(wrappingLabelWithString: "")
     private let again = NSTextField(labelWithString: "다시")
     private let buttons = NSStackView()
+    private let stop = NSTextField(labelWithString: "그만두려면 언제든 이 창을 닫으세요.")
     private let onButton: @MainActor (GuideButton) -> Void
     private let onClose: @MainActor () -> Void
     private static let width: CGFloat = 540
@@ -128,7 +139,9 @@ final class GuideWindow: NSObject, NSWindowDelegate {
         again.font = .systemFont(ofSize: 26, weight: .bold)
         again.textColor = .systemOrange
         buttons.spacing = 10
-        let stack = NSStackView(views: [title, text, field, again, buttons])
+        stop.font = .systemFont(ofSize: 13)
+        stop.textColor = .secondaryLabelColor
+        let stack = NSStackView(views: [title, text, field, again, buttons, stop])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 14
@@ -155,6 +168,7 @@ final class GuideWindow: NSObject, NSWindowDelegate {
             buttons.addArrangedSubview(button)
         }
         buttons.isHidden = page.buttons.isEmpty
+        stop.isHidden = page.buttons.contains(.close)
         fit()
     }
 

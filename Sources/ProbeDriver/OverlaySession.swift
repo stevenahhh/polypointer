@@ -46,7 +46,7 @@ final class OverlaySession {
         // Closing the guide after this one is no early end.
         let lastStep = part == .screen ? "17" : shortcutByHand ? "10b menu" : "9"
         do {
-            try await button(on: .start)
+            try await button(on: .start(part == .clicks ? GuidePage.clicksDuration : GuidePage.screenDuration))
             switch part {
             case .clicks:
                 NSApplication.shared.activate()
@@ -73,7 +73,7 @@ final class OverlaySession {
                 try await step("20", .motion) { try await reduceMotion() }
                 try await step("17", .voice) { try await voiceOver(session) }
             }
-            guide.show(.end)
+            guide.show(.end(touched: part == .clicks ? [] : [GuidePage.motionReminder, GuidePage.voiceReminder]))
             _ = try await next(from: inbox.mark, timeout: 120) { if case .button(.close) = $0 { true } else { false } }
         } catch is Closed {
             end = "closed by the owner"

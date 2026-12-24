@@ -101,9 +101,12 @@ enum OverlayCheck {
         check("7: a late second click is repeated (G2)", isInvalid(double(0.7)) && isInvalid(double(0.7, open: false)))
         check("7: both halves must hit Allow", isInvalid(double(0.3, .field, .field)) && isInvalid(double(0.3, .allow, .prompt)))
         func voice(_ heard: Bool = true, on: Bool = true, menu: Bool = true, prompt: Bool = true, _ before: String? = "A textView", _ after: String? = "A textView") -> ClickRules.Verdict {
-            ClickRules.voice(heard: heard, voiceOverWasOn: on, menuOpened: menu, promptStayed: prompt, focus: (before, after))
+            let focus = [before, after].map { $0.map { $0.split(separator: " ") }.map { ClickRules.Focus(key: String($0[0]), responder: String($0[1])) } }
+            return ClickRules.voice(heard: heard, voiceOverWasOn: on, menuOpened: menu, promptStayed: prompt, focus: (focus[0], focus[1]))
         }
-        check("17: all heard and the focus is where it was", voice() == .pass && voice(false) == .fail && voice(true, "A textView", "B textView") == .fail)
+        check("17: all heard and the focus is where it was", voice() == .pass && voice(false) == .fail && voice(true, "A textView", "A button") == .fail)
+        check("17: window A must be key before and after (J1)", isInvalid(voice(true, "none textView", "none textView"))
+            && isInvalid(voice(true, "A textView", "none textView")) && isInvalid(voice(true, "B textView", "B textView")))
         check("17: a missing answer of ProbeTarget is no pass (H2)", isInvalid(voice(true, nil, nil)) && isInvalid(voice(true, "A textView", nil)) && isInvalid(voice(true, nil, "A textView")))
         check("17: nothing to hear is no pass", isInvalid(voice(on: false)) && isInvalid(voice(menu: false)) && isInvalid(voice(prompt: false)))
         check("9: only a click on Allow after the jump counts (G5)", ClickRules.warped(click, hasJumped: true) == .pass

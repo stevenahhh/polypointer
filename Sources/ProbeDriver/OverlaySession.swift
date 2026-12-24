@@ -540,16 +540,32 @@ final class OverlaySession {
         return Step(result: links == [false, true] ? .pass : .fail, detail: detail)
     }
 
+    /// The key window of ProbeTarget, "none" while another app is in front, and what has the focus in window A.
+    private func focus(of session: TargetSession) async -> ClickRules.Focus? {
+        let state = await session.request(["cmd": "state"])
+        guard let key = state?.string("key"), let responder = (state?.fields["firstResponder"] as? [String: String])?["A"] else { return nil }
+        return ClickRules.Focus(key: key, responder: responder)
+    }
+
+    /// Makes window A of ProbeTarget the key window. macOS may ignore an app that activates itself while
+    /// the owner uses another one, so it is asked through accessibility too.
+    private func bringForward(_ session: TargetSession) async -> Bool {
+        _ = await session.request(["cmd": "focus", "win": "A"])
+        let app = AXUIElementCreateApplication(session.pid)
+        AXUIElementSetMessagingTimeout(app, 1)
+        AXUIElementSetAttributeValue(app, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
+        return await OverlayStage.wait(2) { await self.focus(of: session)?.key == "A" }
+    }
+
     /// Case 17: the owner heard everything, and the text cursor of ProbeTarget is where it was.
     private func voiceOver(_ session: TargetSession) async throws -> Step {
-        func focus() async -> String? {
-            let state = await session.request(["cmd": "state"])
-            guard let key = state?.string("key"), let responder = (state?.fields["firstResponder"] as? [String: String])?["A"] else { return nil }
-            return key + " " + responder
+        // The step before sent the owner to System Settings.
+        guard await bringForward(session) else {
+            return Step(result: .untested, detail: ["reason": "ProbeTarget did not come to the front"])
         }
         let mark = inbox.mark
         let question = try await ask()
-        let before = await focus()
+        let before = await focus(of: session)
         var wasOn = false, answer: Int?
         while answer == nil {
             answer = try await next(from: mark, timeout: 0.3) {
@@ -563,12 +579,12 @@ final class OverlaySession {
         let promptStayed = stage.promptPanel != nil
         _ = await stage.withdraw(question)
         // The welcome window of VoiceOver may take the focus for a while, so only the end counts.
-        let after = await focus()
+        let after = await focus(of: session)
         guard let answer, case .button(let kind) = inbox.items[answer] else { throw Closed() }
         let menuOpened = inbox.items.dropFirst(mark).contains { if case .menuOpened = $0 { true } else { false } }
         let verdict = ClickRules.voice(
             heard: kind == .heard, voiceOverWasOn: wasOn, menuOpened: menuOpened, promptStayed: promptStayed, focus: (before, after))
-        let detail: [String: Any] = ["heard": kind == .heard, "focus": [before ?? "no answer", after ?? "no answer"]]
+        let detail: [String: Any] = ["heard": kind == .heard, "focus": [before, after].map { $0.map { "\($0.key) \($0.responder)" } ?? "no answer" }]
         switch verdict {
         case .pass: return Step(result: .pass, detail: detail)
         case .fail: return Step(result: .fail, detail: detail)
@@ -630,12 +646,18 @@ enum ClickRules {
         return isOpen ? .pass : .fail
     }
 
+    struct Focus: Equatable {
+        let key: String
+        let responder: String
+    }
+
     /// Case 17. The answer of the owner counts only if there was something to hear, and the focus only if
-    /// ProbeTarget named it both times.
-    static func voice(heard: Bool, voiceOverWasOn: Bool, menuOpened: Bool, promptStayed: Bool, focus: (String?, String?)) -> Verdict {
+    /// window A of ProbeTarget was key both times: otherwise it had none that could move.
+    static func voice(heard: Bool, voiceOverWasOn: Bool, menuOpened: Bool, promptStayed: Bool, focus: (Focus?, Focus?)) -> Verdict {
         guard voiceOverWasOn else { return .invalid("VoiceOver was never on") }
         guard promptStayed else { return .invalid("the prompt was gone") }
         guard let before = focus.0, let after = focus.1 else { return .invalid("ProbeTarget did not name its focus") }
+        guard before.key == "A", after.key == "A" else { return .invalid("window A of ProbeTarget was not key") }
         if !heard || before != after { return .fail }
         return menuOpened ? .pass : .invalid("the menu was not opened")
     }

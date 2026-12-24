@@ -2,6 +2,7 @@ import Foundation
 import SeatCore
 
 extension PageSession {
+    /// What makes an element inside another one a control of its own.
     static let clickEvents: Set<String> = [
         "click", "mousedown", "mouseup", "pointerdown", "pointerup", "touchstart", "touchend",
     ]
@@ -15,8 +16,10 @@ extension PageSession {
         do {
             let count = try await read("pathLength", [.string(token)], in: document, until: deadline).int ?? 0
             guard (1...Self.maxDepth).contains(count) else { return .unknown }
+            let events = try await read("events", [.string(token)], in: document, until: deadline).array ?? []
+            guard !events.isEmpty else { return .unknown }
             let hears = try await listeners(
-                "pathNode", token, count: count, to: Self.clickEvents, withWindow: true, in: document, until: deadline
+                "pathNode", token, count: count, to: Set(events.compactMap(\.string)), withWindow: true, in: document, until: deadline
             )
             guard let hears else { return .unknown }
             return hears[0] ? .onElement : hears.contains(true) ? .onAncestor : .none

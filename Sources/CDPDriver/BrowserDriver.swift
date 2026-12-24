@@ -44,8 +44,10 @@ public struct ElementSignals: Hashable, Sendable {
         case unknown
     }
 
-    /// Scripts of the page that hear a click. Many pages listen at the root for everything, which counts
-    /// as an ancestor.
+    /// Scripts of the page that a click sets off, by what it does: it presses, focuses, and changes or
+    /// sends what is made for that. The labels and the form of the element count as around it. Many pages
+    /// listen at the root for everything, which counts as an ancestor. Scripts that only follow the
+    /// pointer are not reported.
     public enum ClickHandlers: String, Hashable, Sendable {
         case none, onElement, onAncestor, unknown
     }

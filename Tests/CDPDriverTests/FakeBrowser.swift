@@ -275,6 +275,7 @@ final class FakeBrowser: CDPSocketOpening {
         case "textArrived", "untilText", "scrolled", "untilScrolled": return true
         case "untilHolds": return "holds"
         case "pathLength": return 2
+        case "events": return ["click", "focus"]
         case "untold": return 0
         default: return [:]
         }

@@ -298,11 +298,21 @@ enum PageScript {
         const el = tokens.get(token)?.ref.deref();
         return el && get(el, 'isConnected') && get(el, 'ownerDocument') === document ? el : null;
       };
-      // The nodes that hear a click on the element, from inside to outside. After them comes the window.
+      // Every node at which a click on the element can set off a script: the element first, everything
+      // around it, and the same for its labels and its form. After them comes the window.
       const pathOf = (token) => {
-        const path = [];
-        for (let node = elementOf(token); node; node = parentOf(node)) path.push(node);
-        return path;
+        const el = elementOf(token), path = new Set();
+        if (!el) return [];
+        for (const start of [el, ...list(get(el, 'labels')), formOf(el)]) {
+          for (let node = start; node; node = parentOf(node)) path.add(node);
+        }
+        return [...path];
+      };
+      // A click also focuses, and it changes or sends what is made for that.
+      const eventsOf = (token) => {
+        const el = elementOf(token), changes = el && ['input', 'select'].includes(tagOf(el)) && !TEXT_INPUTS.has(get(el, 'type'));
+        return ['click', 'mousedown', 'mouseup', 'pointerdown', 'pointerup', 'touchstart', 'touchend', 'focus', 'focusin',
+          ...(changes ? ['input', 'change'] : []), ...(el && formOf(el) ? ['submit', 'reset'] : [])];
       };
       const itemOf = (el) => describe(el) || { el, role: 'text', label: visibleText(el) || null, value: null, secure: isSecure(el) };
       const resolve = (token) => {
@@ -708,6 +718,7 @@ enum PageScript {
         },
         pathLength: (token) => pathOf(token).length,
         pathNode: (token, index) => pathOf(token)[index],
+        events: (token) => eventsOf(token),
         focusProblem: (token, allowsNamedKeysOnly) => {
           const active = deepActive();
           if (token !== null && resolve(token)?.el !== (active && hostOf(active))) return { problem: 'moved' };

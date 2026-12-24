@@ -83,7 +83,8 @@ struct ReadingTests {
         #expect(try await signals().roleOrigin == .native)
         let click: JSONValue = ["listeners": [["type": "click"]]]
         let cases: [(JSONValue, FakeBrowser.Reaction, ElementSignals.ClickHandlers)] = [
-            ("node-0", .result(click), .onElement), ("node-1", .result(click), .onAncestor), ("window", .result(click), .onAncestor),
+            ("node-0", .result(click), .onElement), ("node-0", .result(["listeners": [["type": "focus"]]]), .onElement),
+            ("node-0", .result(["listeners": [["type": "keydown"]]]), .none), ("node-1", .result(click), .onAncestor), ("window", .result(click), .onAncestor),
             ("node-1", .result([:]), .unknown),
             ("node-0", .error(-32601, "'DOMDebugger.getEventListeners' wasn't found"), .unknown),
         ]

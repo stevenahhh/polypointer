@@ -6,12 +6,15 @@ import SystemKit
 struct AXCallFailure: Error, Hashable {
     let code: Int32
 
-    init(_ error: AXError) { code = error.rawValue }
+    init(_ error: AXError) { self.init(code: error.rawValue) }
+    private init(code: Int32) { self.code = code }
 
     /// The app did not answer in time, or messaging failed.
     static let cannotComplete = AXCallFailure(.cannotComplete)
     static let invalidElement = AXCallFailure(.invalidUIElement)
     static let permissionMissing = AXCallFailure(.apiDisabled)
+    /// Not a code of the system.
+    static let ownProcess = AXCallFailure(code: .min)
 
     /// Whether the element simply does not have what was asked for.
     var isAbsence: Bool {
@@ -80,6 +83,8 @@ protocol AccessibilityCalls: Sendable {
     func observeChanges(pid: Int32, _ onChange: @escaping @Sendable () -> Void) throws(AXCallFailure) -> any Sendable
 }
 
+/// It never asks the own process, like `LiveAccessibility` and for the same reason: AppKit would answer on the
+/// thread of the caller, which can end the app.
 struct LiveAccessibilityCalls: AccessibilityCalls {
     /// Below the deadlines of the callers, so a stalled app normally returns an error and frees its lane.
     private static let messagingTimeout: Float = 0.5
@@ -249,7 +254,7 @@ struct LiveAccessibilityCalls: AccessibilityCalls {
 
     func element(at point: CGPoint, pid: Int32) throws(AXCallFailure) -> AXElement? {
         var found: AXUIElement?
-        let error = AXUIElementCopyElementAtPosition(ready(application(pid)), Float(point.x), Float(point.y), &found)
+        let error = try AXUIElementCopyElementAtPosition(ready(application(pid)), Float(point.x), Float(point.y), &found)
         return try answers(error) ? found.map(AXElement.init) : nil
     }
 
@@ -270,13 +275,17 @@ struct LiveAccessibilityCalls: AccessibilityCalls {
     }
 
     func observeChanges(pid: Int32, _ onChange: @escaping @Sendable () -> Void) throws(AXCallFailure) -> any Sendable {
-        try ChangeObservation(pid: pid, application: application(pid).raw, handler: onChange)
+        try ChangeObservation(pid: pid, application: ready(application(pid)), handler: onChange)
     }
 
     private func application(_ pid: Int32) -> AXElement { AXElement(AXUIElementCreateApplication(pid)) }
 
-    /// The timeout belongs to one reference, not to every reference of the same element.
-    private func ready(_ element: AXElement) -> AXUIElement {
+    /// Every call takes its element from here. The timeout belongs to one reference, not to every reference of
+    /// the same element.
+    private func ready(_ element: AXElement) throws(AXCallFailure) -> AXUIElement {
+        var pid: pid_t = 0
+        try check(AXUIElementGetPid(element.raw, &pid))
+        guard pid != getpid() else { throw .ownProcess }
         AXUIElementSetMessagingTimeout(element.raw, Self.messagingTimeout)
         return element.raw
     }
@@ -299,7 +308,7 @@ struct LiveAccessibilityCalls: AccessibilityCalls {
 
     private func list(_ name: String, of element: AXElement, limit: Int) throws(AXCallFailure) -> [AXElement] {
         var values: CFArray?
-        let error = AXUIElementCopyAttributeValues(ready(element), name as CFString, 0, limit, &values)
+        let error = try AXUIElementCopyAttributeValues(ready(element), name as CFString, 0, limit, &values)
         if error == .illegalArgument {
             // An empty list has no index 0, which some apps answer like this.
             var count: CFIndex = -1
@@ -379,7 +388,6 @@ private final class ChangeObservation: @unchecked Sendable {
         guard error == .success, let created else { throw AXCallFailure(error == .success ? .failure : error) }
         subscription = Subscription(observer: created, handler: Handler(handler))
         CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(created), .commonModes)
-        AXUIElementSetMessagingTimeout(application, 0.5)
         let context = Unmanaged.passUnretained(subscription.handler).toOpaque()
         var accepted = false
         for name in Self.notifications {

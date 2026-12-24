@@ -157,6 +157,19 @@ import Testing
         #expect(reader.asked.value == 2)
     }
 
+    /// What wakes by itself costs battery, so an app that waits has no limit and no display link running.
+    @Test func anAppThatWaitsHasNoTimerAndNoDisplayLink() async throws {
+        let app = try TestApp(drivers: Drivers(backends: [FakeBackend()], readers: [HarmlessReader()]))
+        try await app.start()
+        let agent = try await app.agent(leasing: Desk.first)
+        try await eventually("a click works") { try await agent.click().outcome == "done" }
+        try await eventually("nothing runs") {
+            app.clock.isIdle && app.overlay.activity == OverlayActivity(displayLinks: 0, timers: 0)
+        }
+        withExtendedLifetime(agent) {}
+        await app.stop()
+    }
+
     /// The default policy allows no disturbance at all.
     @Test(arguments: [true, false]) func theGuardPolicyOfTheDriversDecides(_ allows: Bool) async throws {
         struct Allowing: GuardPolicy {

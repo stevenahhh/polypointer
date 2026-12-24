@@ -36,6 +36,8 @@ final class TestClock: EngineClock {
         try Task.checkCancellation()
     }
 
+    var isIdle: Bool { sleepers.withLock { $0.isEmpty } }
+
     /// Ends every running limit of at most `length`.
     func expire(upTo length: Duration) {
         for sleeper in sleepers.withLock({ $0.values.filter { $0.length <= length } }) { sleeper.wake.yield() }

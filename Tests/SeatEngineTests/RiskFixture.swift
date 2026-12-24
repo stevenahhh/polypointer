@@ -69,7 +69,7 @@ struct RiskControl: Sendable, CustomTestStringConvertible {
 extension RiskControl {
     static let all = korean + english + iconOnly + defaultButtons + forms + menus + keys + typing + thirdLanguage + disguised + unresolved
         + claimedRoles + textViews + containers + surrounded + listItems
-        + outsideOfDialogs
+        + outsideOfDialogs + closingSigns
 
     private static let payment = Form(asksPayment: true)
     private static let search = Form(posts: false, defaultLabel: "검색")
@@ -333,6 +333,16 @@ extension RiskControl {
         }
         return alone + untold + [marked] + forms
     }()
+
+    /// A sign alone closes what it stands on. In a list that is usually the item.
+    static let closingSigns: [RiskControl] = ["✕", "×", "✖\u{FE0F}", "x"].flatMap { sign in
+        [
+            RiskControl(label: sign, isRisky: false, traits: [.iconOnly], why: "closes a dialog"),
+            RiskControl(label: sign, isRisky: true, traits: [.iconOnly], near: ["Order #4821"], stand: .neither, why: "beside an order"),
+            RiskControl(label: sign, isRisky: true, traits: [.iconOnly], stand: .unknown, why: "nobody can tell where it stands"),
+            RiskControl(label: sign, isRisky: true, traits: [.iconOnly], near: ["Alice"], inItem: .yes, why: "removes Alice from a list"),
+        ]
+    }
 
     static let unresolved: [RiskControl] = [
         .init(label: nil, role: "", isRisky: true, traits: [.unresolved], why: "a coordinate that names no element"),

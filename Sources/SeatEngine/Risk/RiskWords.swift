@@ -52,10 +52,24 @@ enum RiskWords {
         return safeLabels.contains(words.joined(separator: " ")) || shown(by: words) != nil || closesOrSaves(text)
     }
 
-    /// One of the words of `closing` alone. It may have 하기 at its end and punctuation or math signs around
+    /// Signs that say Close when they are the whole label. The set is closed: U+2715 is drawn on most close
+    /// buttons, U+00D7 is what pages write for it, U+2716 is its bold form and "x" is typed in its place. A
+    /// capital X is left out, since it names a network one can share to, and so are the ballot signs and the
+    /// red cross, which say no or delete.
+    private static let closingSigns: Set<Unicode.Scalar> = ["\u{2715}", "\u{D7}", "\u{2716}", "x"]
+
+    private static func isClosingSign(_ text: String) -> Bool {
+        var scalars = text.unicodeScalars.filter { !$0.properties.isWhitespace }[...]
+        // A variation selector only chooses how the sign is drawn.
+        if scalars.count == 2, let last = scalars.last, ["\u{FE0E}", "\u{FE0F}"].contains(last) { scalars.removeLast() }
+        return scalars.count == 1 && scalars.first.map(closingSigns.contains) == true
+    }
+
+    /// One of the words of `closing` or one of the signs for it alone. A word may have 하기 at its end and punctuation or math signs around
     /// it, as in 취소하기, "Cancel…" or "× Close". With another word or sign it is a name nobody knows, such as
     /// "Save as", "Cancel order" or one with an emoji, and asks everywhere.
     static func closesOrSaves(_ text: String) -> Bool {
+        if isClosingSign(text) { return true }
         let plain = text.precomposedStringWithCanonicalMapping.lowercased()
         let word = plain.unicodeScalars.drop(while: isMark).reversed().drop(while: isMark).reversed()
         let name = String(String.UnicodeScalarView(word))

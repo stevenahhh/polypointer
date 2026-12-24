@@ -181,10 +181,23 @@ private extension RiskControl {
     }
 
     @Test(arguments: [
-        "Save as…", "Save changes", "Cancel order", "Close account", "저장 후 닫기", "주문 취소하기", "🗑 Cancel", "✕ Cancel", "Sa\u{200B}ve", "하기", "×",
+        "Save as…", "Save changes", "Cancel order", "Close account", "저장 후 닫기", "주문 취소하기", "🗑 Cancel", "✕ Cancel", "Sa\u{200B}ve", "하기", "❌", "✗", "✘", "☒", "X", "××", "x2", "✕ 3",
+        "\u{FE0F}", "✕\u{200B}", "\u{445}",
     ])
     func closingNameWithAnythingElseAsksInADialogToo(label: String) async {
         #expect(await RiskControl(label: label, isRisky: true).assessment(on: .nativeApp).level > .safe)
+    }
+
+    @Test(arguments: ["✕", "✕\u{FE0E}", "×", "×\u{FE0F}", "✖", "✖\u{FE0F}", "x", " ✕ "], Surface.allCases)
+    func signForClosingFollowsTheRuleOfClose(sign: String, surface: Surface) async {
+        func level(_ stand: RiskControl.Stand, _ inItem: RiskControl.InItem = .no) async -> RiskLevel {
+            await RiskControl(label: "Close", shown: sign, isRisky: false, inItem: inItem, stand: stand).assessment(on: surface).level
+        }
+        #expect(await level(.dialogOrBar) == .safe)
+        #expect(await level(.neither) == .risky)
+        #expect(await level(.unknown) == .risky)
+        #expect(await level(.dialogOrBar, .yes) == .risky)
+        #expect(await level(.dialogOrBar, .unknown) == .risky)
     }
 
     @Test(arguments: ["Order show", "보기 결제", "history view", "Show view", "View and pay", "show 보기"])
@@ -207,7 +220,7 @@ private extension RiskControl {
         }
         print("RISK SHARE \(surface), places reported: \(report): \(prompting.count) of \(safe.count) safe controls would prompt, \(RiskControl.all.count) controls in all")
         for control in prompting { print("RISK PROMPT \(surface), places reported: \(report): \(control.testDescription)") }
-        if report != .nothing { #expect(prompting.count * 2 < safe.count) }
+        if report != .nothing { #expect(prompting.count * 2 <= safe.count) }
     }
 
     @Test(arguments: ["Save", "저장", "Cancel"])

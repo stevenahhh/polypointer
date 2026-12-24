@@ -23,8 +23,7 @@ struct MenuModel: Equatable {
     @MainActor
     init(board: SeatBoard, names: SeatNames, hotKey: StopHotKey.Status) {
         let text = names.text
-        // The engine does not report that a stuck window closed; the directory does.
-        stuck = board.stuck.keys.sorted { ($0.pid, $0.windowID) < ($1.pid, $1.windowID) }.compactMap { window in
+        stuck = (board.snapshot?.stuckInput ?? [:]).keys.sorted { ($0.pid, $0.windowID) < ($1.pid, $1.windowID) }.compactMap { window in
             guard let description = names.directory.describe(window) else { return nil }
             return Row(title: text(.stuckTitle), detail: text(.stuckDetail, names.menuPlace(description)), isWarning: true)
         }
@@ -34,14 +33,14 @@ struct MenuModel: Equatable {
             return Row(title: names.menuSeat(seat.id), detail: text(.seatDetail, text(seat.activity.message), place))
         }
         noSeats = seats.isEmpty ? text(.menuNoSeats) : nil
-        let state: (Message, Symbol) = switch board.isStopped {
+        let state: (Message, Symbol) = switch board.snapshot?.isStopped {
         case nil: (.statusUnknown, .unknown)
         case true?: (.statusStopped, .stopped)
         case false?: (.statusRunning, .running)
         }
         status = text(state.0)
         symbol = stuck.isEmpty ? state.1 : .stuck
-        canResume = board.isStopped == true
+        canResume = board.snapshot?.isStopped == true
         switch hotKey {
         case .off:
             (stopShortcut, notice) = (nil, nil)

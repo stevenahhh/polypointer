@@ -78,6 +78,7 @@ public final class SeatOverlay {
                 self?.updateMenu()
             }
         )
+        prompts.onRequest = { [watch] in watch.refresh() }
         updateMenu()
     }
 
@@ -117,7 +118,7 @@ public final class SeatOverlay {
     func show(_ state: SeatBoard) {
         guard !isShutDown else { return }
         let before = board.seats
-        let isNewStop = state.stopEpoch > board.stopEpoch || (state.isStopped == true && board.isStopped != true)
+        let isNewStop = (state.snapshot?.stopEpoch ?? 0) > (board.snapshot?.stopEpoch ?? 0)
         board = state
         if isNewStop {
             control.noteStop()
@@ -146,7 +147,7 @@ public final class SeatOverlay {
     /// through the prompt, which only a device click can approve.
     @discardableResult
     func askToResume() -> Task<Void, Never>? {
-        guard board.isStopped == true else { return nil }
+        guard board.snapshot?.isStopped == true else { return nil }
         let mark = control.mark
         return Task {
             guard await prompts.answer(.resume) == .approved else { return }

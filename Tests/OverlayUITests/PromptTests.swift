@@ -220,8 +220,6 @@ private struct RiskyButton: RiskClassifier {
     }
 }
 
-private struct NoFocus: HumanFocusSource { let humanKeyWindow: SeatCore.WindowRef? = nil }
-
 private struct WorkingBackend: InputBackend {
     let kind = BackendKind.cdp
     let performed = Counter()

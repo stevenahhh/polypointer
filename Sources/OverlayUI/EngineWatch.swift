@@ -6,26 +6,28 @@ import Synchronization
 public protocol SeatControl: CursorStream {
     func stopAll() async
     func resume() async
-    var isStopped: Bool { get async }
-    func leasedWindow(for seat: SeatID) async -> WindowRef?
+    func snapshot() async -> EngineSnapshot
 }
 
 extension SeatHost: SeatControl {
-    public var isStopped: Bool { get async { await engine.isStopped } }
-    public func leasedWindow(for seat: SeatID) async -> WindowRef? { await engine.leasedWindow(for: seat) }
-    public nonisolated func cursorEvents() -> AsyncStream<CursorEvent> { engine.cursorEvents() }
+    public func cursorEvents() -> AsyncStream<CursorUpdate> { engine.cursorEvents() }
 }
 
-/// Follows the engine. The event stream loses its oldest events when its reader is slow, so it is
-/// only a hint: events are read off the main actor, where a busy app cannot hold them up, and
-/// after them the engine itself is asked for the stop state and the leases. Questions are asked
-/// one after another, so an older answer never replaces a newer one.
+/// Follows the engine. The state is always a snapshot; an event only says that there is a newer
+/// one. The stream loses its oldest events when its reader is slow, so an event follows every loss
+/// and corrects it. Snapshots are taken one after another, so an older one never replaces a newer.
 ///
-/// The engine does not list its seats or its stuck windows. A lost event about an idle seat
-/// opening or closing, or about stuck input, therefore cannot be made up for here.
+/// A snapshot is taken at the start and after:
+/// - every event. Input that gets stuck is always followed by one: the action's receipt, or
+///   `inputStuck` when its window leaves the seat;
+/// - every stop and resume from the overlay, every confirmation request and every opening of the
+///   menu.
+///
+/// Only one change can stay unseen for longer: stuck input that ends without an event. The menu
+/// shows it as soon as it is opened. Nothing here waits on a clock, so nothing runs at rest.
 final class EngineWatch: Sendable {
     private let control: any SeatControl
-    private let board = Mutex(SeatBoard())
+    private let traces = Mutex(SeatTraces())
     private let changes: AsyncStream<Void>
     private let changed: AsyncStream<Void>.Continuation
 
@@ -34,27 +36,25 @@ final class EngineWatch: Sendable {
         (changes, changed) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(1))
     }
 
-    /// Asks the engine again; many calls in a row cause one question.
+    /// Asks for a new snapshot; many calls in a row cause one.
     func refresh() { changed.yield() }
 
     /// Subscribes before it returns, so no later event is missed. Call once.
     func start(onState: @escaping @MainActor @Sendable (SeatBoard) -> Void) -> [Task<Void, Never>] {
-        let events = control.cursorEvents()
+        let updates = control.cursorEvents()
+        // Off the main actor, where a busy app cannot make this reader slow.
         let reader = Task.detached(priority: .userInitiated) { [self] in
-            for await event in events {
-                board.withLock { $0.apply(event) }
+            for await update in updates {
+                traces.withLock { $0.apply(update) }
                 refresh()
             }
         }
         let asker = Task.detached(priority: .userInitiated) { [self] in
             for await _ in changes {
-                var state = board.withLock { $0 }
-                let isStopped = await control.isStopped
-                var leases: [SeatID: WindowRef] = [:]
-                for seat in state.mentioned { leases[seat] = await control.leasedWindow(for: seat) }
-                state.reconcile(isStopped: isStopped, leases: leases)
+                let snapshot = await control.snapshot()
+                let board = SeatBoard(snapshot: snapshot, traces: traces.withLock { $0 })
                 guard !Task.isCancelled else { return }
-                await onState(state)
+                await onState(board)
             }
         }
         refresh()

@@ -83,6 +83,8 @@ public final class PromptCenter: ConfirmationPrompt {
     private var press: Press?
     private var nextID: UInt64 = 0
     private var isClosed = false
+    /// The engine sends no event when an action starts to wait for an answer.
+    var onRequest: (@MainActor () -> Void)?
     /// Timers that have not ended yet. A cancelled one stays until its task is really over.
     private(set) var timers: [UInt64: Task<Void, Never>] = [:]
 
@@ -117,6 +119,7 @@ public final class PromptCenter: ConfirmationPrompt {
             await withCheckedContinuation { continuation in
                 pending.append(Pending(id: id, subject: subject, continuation: continuation, answerBy: answerBy))
                 showNext()
+                onRequest?()
             }
         } onCancel: {
             // Runs after the request was added: nothing above gives up the main actor.

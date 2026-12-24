@@ -14,7 +14,7 @@ private final class OverlayHarness {
     let registrar = FakeRegistrar()
     let control: FakeControl
     private(set) var overlay: SeatOverlay!
-    private var board = SeatBoard()
+    private var traces = SeatTraces()
 
     /// `engine` replaces the fake engine.
     init(engine: (any SeatControl)? = nil) {
@@ -27,23 +27,10 @@ private final class OverlayHarness {
         )
     }
 
-    /// Shows the state after `event`, with an engine that agrees with the event.
+    /// The change happens in the engine, and the overlay shows the state after it.
     func apply(_ event: CursorEvent) {
-        let state = control.state.withLock { state in
-            switch event {
-            case .leased(let seat, let window): state.leases[seat] = window
-            case .acting(let seat, let window, _, _, _): state.leases[seat] = window
-            case .closed(let seat): state.leases[seat] = nil
-            case .stopped: state.isStopped = true
-            case .resumed: state.isStopped = false
-            case .opened, .finished, .inputStuck: break
-            }
-            return state
-        }
-        board.apply(event)
-        var shown = board
-        shown.reconcile(isStopped: state.isStopped, leases: state.leases)
-        overlay.show(shown)
+        traces.apply(control.change(event))
+        overlay.show(SeatBoard(snapshot: control.truth, traces: traces))
     }
 
     var titles: [String] { overlay.menuItems.map(\.title) }
@@ -191,12 +178,11 @@ struct OverlayTests {
         let marker = try await harness.prompt.ask()
         let waiting = try await harness.prompt.ask()
         #expect(overlay.activity.timers == 1)
-        harness.control.state.withLock { $0.leases[seat] = Fixture.window }
-        let send = harness.control.send
-        send.yield(.opened(seat))
-        send.yield(.leased(seat, Fixture.window))
-        send.yield(Fixture.acting(seat, .point(WindowPoint(x: 10, y: 20))))
-        send.yield(.stopped(epoch: 1))
+        let control = harness.control
+        control.emit(.opened(seat))
+        control.emit(.leased(seat, Fixture.window))
+        control.emit(Fixture.acting(seat, .point(WindowPoint(x: 10, y: 20))))
+        control.emit(.stopped(epoch: 1))
         overlay.follow()
         // Events may arrive in several steps. The last one closes the prompts, so all are shown now.
         _ = try await within { await marker.value }
@@ -256,6 +242,19 @@ struct OverlayTests {
         #expect(overlay.activity == OverlayActivity(displayLinks: 0, timers: 0))
     }
 
+    @Test func openingTheMenuAndAConfirmationRequestAskTheEngine() async throws {
+        overlay.follow()
+        let asked = harness.control.asked
+        try await asked.wait()
+        let menu = try #require(overlay.menuItems[0].menu)
+        menu.delegate?.menuNeedsUpdate?(menu)
+        try await asked.wait(for: 2)
+        let request = try await harness.prompt.ask()
+        try await asked.wait(for: 3)
+        overlay.prompts.cancelAll()
+        _ = try await within { await request.value }
+    }
+
     @Test func aStopThatChangesNothingStillAsksTheEngine() async throws {
         overlay.follow()
         try await harness.control.asked.wait()
@@ -299,42 +298,10 @@ struct OverlayTests {
     }
 }
 
-private struct NoFocus: HumanFocusSource { let humanKeyWindow: SeatCore.WindowRef? = nil }
-
-/// The real engine with a stream whose reader was too slow.
-private struct LateReader: SeatControl {
-    let host: SeatHost
-    let events: AsyncStream<CursorEvent>
-
-    func stopAll() async { await host.stopAll() }
-    func resume() async { await host.resume() }
-    var isStopped: Bool { get async { await host.isStopped } }
-    func leasedWindow(for seat: SeatID) async -> SeatCore.WindowRef? { await host.leasedWindow(for: seat) }
-    func cursorEvents() -> AsyncStream<CursorEvent> { events }
-}
-
 @MainActor
-struct RealEngineTests {
-    private func host() throws -> SeatHost {
-        SeatHost(backends: [], humanFocus: NoFocus(), denyList: try .bundled(), clock: FakeClock())
-    }
-
-    /// More events than the engine keeps for a slow reader.
-    private func flood(_ host: SeatHost, _ seat: SeatID) async throws {
-        try await within {
-            for _ in 0..<300 { _ = await host.engine.perform(.hover(.point(WindowPoint(x: 0, y: 0))), seat: seat) }
-        }
-    }
-
-    private func firstState(_ control: any SeatControl) async throws -> SeatBoard {
-        let (states, shown) = AsyncStream<SeatBoard>.makeStream()
-        let tasks = EngineWatch(control: control).start { shown.yield($0) }
-        defer { for task in tasks { task.cancel() } }
-        return try #require(try await within { await states.first { _ in true } })
-    }
-
+struct RealEngineStopTests {
     @Test func aStopRightAfterTheApprovingClickWins() async throws {
-        let host = try host()
+        let host = SeatHost(backends: [], humanFocus: NoFocus(), denyList: try .bundled(), clock: FakeClock())
         let harness = OverlayHarness(engine: host)
         await host.stopAll()
         harness.apply(.stopped(epoch: 1))
@@ -345,33 +312,7 @@ struct RealEngineTests {
         let stop = harness.overlay.stopAll()
         try await within { await stop.value }
         try await within { await resume.value }
-        #expect(await host.isStopped)
-    }
-
-    @Test(arguments: [true, false])
-    func theStopStateIsRightAfterItsEventWasLost(isStopped: Bool) async throws {
-        let host = try host()
-        if !isStopped { await host.stopAll() }
-        let seat = try await host.engine.openSeat()
-        let events = host.cursorEvents()
-        if isStopped { await host.stopAll() } else { await host.resume() }
-        try await flood(host, seat)
-        #expect(try await firstState(LateReader(host: host, events: events)).isStopped == isStopped)
-    }
-
-    @Test func aLeasedSeatIsShownAfterItsOpeningWasLost() async throws {
-        let host = try host()
-        let events = host.cursorEvents()
-        let seat = try await host.engine.openSeat()
-        try await host.engine.lease(LeaseCandidate(window: Fixture.window, bundleIdentifier: "com.example.editor"), for: seat)
-        try await flood(host, seat)
-        let control = LateReader(host: host, events: events)
-        let (states, shown) = AsyncStream<SeatBoard>.makeStream()
-        let tasks = EngineWatch(control: control).start { shown.yield($0) }
-        defer { for task in tasks { task.cancel() } }
-        let state = try await within { await states.first { !$0.seats.isEmpty } }
-        #expect(state?.seats.map(\.id) == [seat])
-        #expect(state?.seats.map(\.lease) == [Fixture.window])
+        #expect(await host.snapshot().isStopped)
     }
 }
 
@@ -451,55 +392,47 @@ struct StopControlTests {
     }
 }
 
-struct SeatBoardTests {
-    @Test func onlyTheEngineSaysWhetherItIsStopped() {
-        var board = SeatBoard()
-        board.apply(.stopped(epoch: 3))
-        #expect(board.isStopped == nil)
-        board.reconcile(isStopped: false, leases: [:])
-        board.apply(.stopped(epoch: 4))
-        #expect(board.isStopped == false)
-        #expect(board.stopEpoch == 4)
+struct SeatTracesTests {
+    private let seat = Fixture.seat(0)
+    private let target = Target.point(WindowPoint(x: 1, y: 1))
+
+    private func board(_ events: [CursorEvent], skipping lost: Set<Int> = []) -> SeatBoard {
+        var truth = EngineTruth()
+        var traces = SeatTraces()
+        for (index, event) in events.enumerated() {
+            let update = truth.apply(event)
+            if !lost.contains(index) { traces.apply(update) }
+        }
+        return SeatBoard(snapshot: truth.snapshot, traces: traces)
     }
 
-    @Test func leasesAndStuckInputFollowTheEngine() {
-        var board = SeatBoard()
-        let seat = Fixture.seat(0)
-        board.apply(Fixture.acting(seat, .point(WindowPoint(x: 1, y: 1))))
-        board.apply(.inputStuck(Fixture.otherWindow, unreleased: [.cdp]))
-        board.reconcile(isStopped: false, leases: [seat: Fixture.otherWindow])
-        #expect(board[seat] == SeatBoard.Seat(id: seat, lease: Fixture.otherWindow))
-        #expect(board.stuck.isEmpty)
-        board.reconcile(isStopped: false, leases: [:])
-        #expect(board[seat]?.lease == nil)
+    @Test func resultsAndTargetsComeFromTheEvents() {
+        let acting = Fixture.acting(seat, target)
+        #expect(board([.opened(seat), acting]).seats == [.init(id: seat, lease: Fixture.window, activity: .acting(.click), target: target)])
+        let done = CursorEvent.finished(Fixture.receipt(seat, .refused(.busy)))
+        #expect(board([.opened(seat), acting, done]).seats == [.init(id: seat, lease: Fixture.window, activity: .refused, target: target)])
+        #expect(board([.opened(seat), acting, done, Fixture.acting(seat, nil)])[seat]?.target == target)
     }
 
-    @Test func aReceiptAfterClosingDoesNotBringTheSeatBack() {
-        var board = SeatBoard()
-        board.apply(.opened(Fixture.seat(0)))
-        board.apply(.closed(Fixture.seat(0)))
-        board.apply(.finished(Fixture.receipt(Fixture.seat(0), .refused(.busy))))
-        board.apply(.leased(Fixture.seat(0), nil))
-        #expect(board.mentioned == [Fixture.seat(0)])
-        board.reconcile(isStopped: false, leases: [:])
-        #expect(board.seats.isEmpty)
-    }
-
-    @Test func droppedEventsAreMadeUpForByLaterOnes() {
-        var board = SeatBoard()
-        board.apply(.leased(Fixture.seat(0), Fixture.window))
-        #expect(board.seats.map(\.lease) == [Fixture.window])
-        board.apply(Fixture.acting(Fixture.seat(0, serial: 9), nil))
-        #expect(board.seats.map(\.id) == [Fixture.seat(0, serial: 9)])
+    @Test func nothingFromBeforeAGapIsShown() {
+        let done = CursorEvent.finished(Fixture.receipt(seat, .refused(.busy)))
+        let events = [.opened(seat), Fixture.acting(seat, target), done, Fixture.acting(seat, nil), done, .resumed]
+        #expect(board(events, skipping: [4])[seat] == .init(id: seat, lease: Fixture.window))
     }
 
     @Test func aNewLeaseForgetsTheOldTarget() {
-        var board = SeatBoard()
-        let seat = Fixture.seat(0)
-        board.apply(Fixture.acting(seat, .point(WindowPoint(x: 1, y: 1))))
-        #expect(board[seat]?.target != nil)
-        board.apply(.leased(seat, Fixture.otherWindow))
-        #expect(board[seat] == SeatBoard.Seat(id: seat, lease: Fixture.otherWindow))
+        let done = CursorEvent.finished(Fixture.receipt(seat, .refused(.busy)))
+        let events = [.opened(seat), Fixture.acting(seat, target), done, .leased(seat, Fixture.otherWindow)]
+        #expect(board(events)[seat] == .init(id: seat, lease: Fixture.otherWindow))
+        // The snapshot can be ahead of the events.
+        #expect(board(events, skipping: [3])[seat]?.target == nil)
+    }
+
+    @Test func aLateReceiptDoesNotTouchTheNextSeatInItsSlot() {
+        let next = Fixture.seat(0, serial: 9)
+        let late = CursorEvent.finished(Fixture.receipt(seat, .refused(.busy)))
+        let events = [.opened(seat), .closed(seat), .opened(next), Fixture.acting(next, target), late]
+        #expect(board(events).seats == [.init(id: next, lease: Fixture.window, activity: .acting(.click), target: target)])
     }
 }
 

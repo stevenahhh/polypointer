@@ -1,6 +1,49 @@
 import SeatCore
 
-/// What the overlay knows about the engine: events say what happened, `reconcile` says what is.
+/// What the last actions of the open seats left behind. The engine's snapshot has no results and
+/// no targets, so these come from the event stream, and after a gap in it nothing older is kept.
+struct SeatTraces: Equatable, Sendable {
+    struct Trace: Equatable, Sendable {
+        let seat: SeatID
+        /// The window the trace belongs to; nil when only a receipt was seen.
+        var window: WindowRef?
+        var outcome: SeatBoard.Activity?
+        var target: Target?
+    }
+
+    private var bySlot: [Int: Trace] = [:]
+    private var position: UInt64?
+
+    subscript(seat: SeatID) -> Trace? { bySlot[seat.slot].flatMap { $0.seat == seat ? $0 : nil } }
+
+    mutating func apply(_ update: CursorUpdate) {
+        if let position, update.position != position + 1 { bySlot = [:] }
+        position = update.position
+        switch update.event {
+        case .leased(let seat, let window):
+            keep(Trace(seat: seat, window: window))
+        case .acting(let seat, let window, _, let target, _):
+            var trace = self[seat] ?? Trace(seat: seat)
+            if trace.window != window { trace = Trace(seat: seat, window: window) }
+            if let target { trace.target = target }
+            keep(trace)
+        case .finished(let receipt):
+            var trace = self[receipt.seat] ?? Trace(seat: receipt.seat)
+            trace.outcome = SeatBoard.Activity(receipt.outcome)
+            keep(trace)
+        case .opened, .closed, .stopped, .resumed, .inputStuck:
+            break
+        }
+    }
+
+    /// A receipt can follow the closing of its seat, when the slot may have a newer one.
+    private mutating func keep(_ trace: Trace) {
+        if let other = bySlot[trace.seat.slot], other.seat.serial > trace.seat.serial { return }
+        bySlot[trace.seat.slot] = trace
+    }
+}
+
+/// What the overlay shows: the state is the engine's snapshot and nothing else.
 struct SeatBoard: Equatable, Sendable {
     enum Activity: Equatable, Sendable {
         case idle
@@ -22,67 +65,26 @@ struct SeatBoard: Equatable, Sendable {
         let id: SeatID
         var lease: WindowRef?
         var activity = Activity.idle
-        /// Where the last action went; nil until there is one that has a place.
+        /// Where the last action in this window went; nil until there is one that has a place.
         var target: Target?
     }
 
-    /// The engine's own answer; nil until it has given one. Events never change it.
-    private(set) var isStopped: Bool?
-    /// The newest stop an event reported.
-    private(set) var stopEpoch: UInt64 = 0
-    private(set) var stuck: [WindowRef: Set<BackendKind>] = [:]
-    private var bySeat: [SeatID: Seat] = [:]
-    /// Per slot, a seat named only by a receipt: it closed, or its earlier events were lost.
-    private var doubtful: [Int: SeatID] = [:]
+    /// Nil until the engine has given one.
+    let snapshot: EngineSnapshot?
+    /// By slot.
+    let seats: [Seat]
 
-    var seats: [Seat] { bySeat.values.sorted { ($0.id.slot, $0.id.serial) < ($1.id.slot, $1.id.serial) } }
-
-    /// Every seat whose lease the engine should be asked for.
-    var mentioned: [SeatID] { Array(bySeat.keys) + doubtful.values }
-
-    subscript(id: SeatID) -> Seat? { bySeat[id] }
-
-    mutating func apply(_ event: CursorEvent) {
-        switch event {
-        case .opened(let id):
-            adopt(id)
-        case .closed(let id):
-            bySeat[id] = nil
-        case .leased(let id, let window):
-            if window != nil { adopt(id) }
-            guard bySeat[id] != nil else { return }
-            bySeat[id] = Seat(id: id, lease: window)
-        case .acting(let id, let window, let kind, let target, _):
-            adopt(id)
-            bySeat[id]?.lease = window
-            bySeat[id]?.activity = .acting(kind)
-            if let target { bySeat[id]?.target = target }
-        case .finished(let receipt):
-            if bySeat[receipt.seat] == nil { doubtful[receipt.seat.slot] = receipt.seat }
-            bySeat[receipt.seat]?.activity = Activity(receipt.outcome)
-        case .stopped(let epoch):
-            stopEpoch = max(stopEpoch, epoch)
-        case .resumed:
-            break
-        case .inputStuck(let window, let unreleased):
-            stuck[window, default: []].formUnion(unreleased)
+    init(snapshot: EngineSnapshot? = nil, traces: SeatTraces = SeatTraces()) {
+        self.snapshot = snapshot
+        seats = (snapshot?.seats ?? []).map { seat in
+            let trace = traces[seat.id]
+            return Seat(
+                id: seat.id, lease: seat.lease,
+                activity: seat.runningAction.map(Activity.acting) ?? trace?.outcome ?? .idle,
+                target: trace?.window == seat.lease ? trace?.target : nil
+            )
         }
     }
 
-    /// Takes the engine's answers, given after every event applied so far. Only an open seat has a
-    /// lease, and a window with stuck input is never leased.
-    mutating func reconcile(isStopped: Bool, leases: [SeatID: WindowRef]) {
-        self.isStopped = isStopped
-        for id in doubtful.values where leases[id] != nil { adopt(id) }
-        for (id, seat) in bySeat where seat.lease != leases[id] { bySeat[id] = Seat(id: id, lease: leases[id]) }
-        for window in leases.values { stuck[window] = nil }
-    }
-
-    /// A slot holds one seat, so a newer seat in it means the older one closed.
-    private mutating func adopt(_ id: SeatID) {
-        doubtful[id.slot] = nil
-        guard bySeat[id] == nil else { return }
-        bySeat = bySeat.filter { $0.key.slot != id.slot }
-        bySeat[id] = Seat(id: id)
-    }
+    subscript(id: SeatID) -> Seat? { seats.first { $0.id == id } }
 }

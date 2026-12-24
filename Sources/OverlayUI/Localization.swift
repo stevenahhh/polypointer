@@ -4,6 +4,7 @@ import Foundation
 enum Message: String, CaseIterable, Sendable {
     case statusUnknown = "status.unknown"
     case statusRunning = "status.running"
+    case statusRunningNoShortcut = "status.running.noShortcut"
     case statusStopped = "status.stopped"
     case statusStoppedSleep = "status.stopped.sleep"
     case statusStoppedLocked = "status.stopped.locked"
@@ -70,6 +71,7 @@ enum Message: String, CaseIterable, Sendable {
     case promptResumeTitle = "prompt.resume.title"
     case promptRisky = "prompt.risky"
     case promptUnclassified = "prompt.unclassified"
+    case promptNotProven = "prompt.notProven"
     case promptTakeoverNote = "prompt.takeover.note"
     case promptTextsChanged = "prompt.textsChanged"
     case promptNewAppSetUp = "prompt.newApp.setUp"

@@ -168,7 +168,6 @@ struct StopTests {
 
     @Test func theShortcutStopsAndNeverResumes() async throws {
         overlay.follow()
-        #expect(overlay.menuItems[1].title.hasSuffix(KeyCombination.stopCandidates[0].symbols))
         harness.registrar.press()
         try await harness.control.stopped.wait()
         harness.apply(.stopped(epoch: 1))

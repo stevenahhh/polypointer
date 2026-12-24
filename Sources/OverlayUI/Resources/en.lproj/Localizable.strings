@@ -1,5 +1,6 @@
 "status.unknown" = "Checking whether agents can act…";
 "status.running" = "Agents can act";
+"status.running.noShortcut" = "Agents can act, but the stop shortcut does not work";
 "status.stopped" = "Stopped. No agent acts until you resume.";
 "status.stopped.sleep" = "Stopped because the Mac went to sleep. No agent acts until you resume.";
 "status.stopped.locked" = "Stopped because the screen was locked. No agent acts until you resume.";
@@ -10,7 +11,7 @@
 "menu.permissions" = "Permissions…";
 "menu.noSeats" = "No agents connected";
 "hotKey.alternate" = "%1$@ is already in use. The stop shortcut is %2$@.";
-"hotKey.unavailable" = "No stop shortcut: every combination is in use. Stop from this menu.";
+"hotKey.unavailable" = "Every combination for the stop shortcut is in use. To stop, choose “%1$@” in this menu.";
 "seat.defaultName" = "Agent %1$@";
 "seat.noWindow" = "No window assigned";
 "seat.detail" = "%1$@: %2$@";
@@ -63,6 +64,7 @@
 "prompt.resume.title" = "Resume all agents?";
 "prompt.risky" = "This may delete, pay for or send something.";
 "prompt.unclassified" = "Polypointer cannot tell what this does.";
+"prompt.notProven" = "Polypointer cannot tell what this does. It may be something other than its name says.";
 "prompt.takeover.note" = "The agent uses your real pointer for one gesture. Move the mouse to interrupt it.";
 "prompt.textsChanged" = "You approved an action like this in this window before. It was not carried out, because the texts around it had changed. Check which item this one is about.";
 "prompt.newApp.setUp" = "Allow only if you set this up yourself.";

@@ -562,7 +562,7 @@ struct Harness: Sendable {
         Task.detached { [self] in
             let permit = ActionPermit(
                 seat: Self.seat, window: FakeApp.leased, guardPlan: plan, epoch: 1, deadline: clock.now + Self.timeout,
-                validity: validity)
+                textsMustBeUnchanged: false, validity: validity)
             do throws(ActionError) {
                 return .success(try await driver.perform(intent, permit: permit))
             } catch {

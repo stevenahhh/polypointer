@@ -61,19 +61,12 @@ struct PromptContent: Equatable {
         case .action(let request):
             title = text(request.intent.title, names.subject(request.seat))
             slot = request.seat.slot
-            let reason = switch request.reason {
-            case .risk(.risky): Reason(text: text(.promptRisky), isCaution: true)
-            case .risk(.unclassified), .risk(.safe): Reason(text: text(.promptUnclassified))
-            case .pointerTakeover: Reason(text: text(.promptTakeoverNote))
-            }
-            // The agent may have gone to the same button of another item, so this speaks only of the earlier approval.
-            reasons = (request.textsChangedAfterApproval ? [Reason(text: text(.promptTextsChanged))] : []) + [reason]
             let window = names.directory.describe(request.window)
             let box = AppBox(Self.fields(request, window), width: width, styles: styles, text: text)
-            if !box.gaps.isDisjoint(with: [.fieldTarget, .fieldAlso]) {
-                reasons.append(Reason(text: text(request.names.isEmpty ? .targetUnnamed : .targetOneUnnamed)))
-            }
             self.box = box
+            reasons = Self.reasons(request, isNameMissing: !box.gaps.isDisjoint(with: [.fieldTarget, .fieldAlso])).map {
+                Reason(text: text($0), isCaution: $0 == .promptRisky)
+            }
             gaps = Self.gaps(request, window, box.gaps).map { text($0) }
             (deny, approve) = (text(.promptDeny), text(.promptAllowOnce))
         case .newApp(let app):
@@ -100,6 +93,23 @@ struct PromptContent: Equatable {
 
     func waiting(_ count: Int) -> String {
         count == 1 ? text(.promptWaitingOne) : text(.promptWaitingMore, String(count))
+    }
+
+    /// Why the prompt appears again, what the action does, and how sure it is what the target is.
+    private static func reasons(_ request: ConfirmationRequest, isNameMissing: Bool) -> [Message] {
+        // The agent may have gone to the same button of another item, so this speaks only of the earlier approval.
+        var reasons: [Message] = request.textsChangedAfterApproval ? [.promptTextsChanged] : []
+        var isEffectUnknown = request.isNotProven
+        switch request.reason {
+        case .risk(.risky): reasons.append(.promptRisky)
+        case .risk(.unclassified), .risk(.safe): isEffectUnknown = true
+        case .pointerTakeover: reasons.append(.promptTakeoverNote)
+        }
+        let isUnnamed = isNameMissing && request.names.isEmpty
+        // Of a target that is not proven even the name can be wrong, if it has one. One sentence says both.
+        if isEffectUnknown { reasons.append(request.isNotProven && !isUnnamed ? .promptNotProven : .promptUnclassified) }
+        if isNameMissing { reasons.append(isUnnamed ? .targetUnnamed : .targetOneUnnamed) }
+        return reasons
     }
 
     /// The target first, then what tells which one it is.

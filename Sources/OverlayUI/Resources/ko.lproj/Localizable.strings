@@ -1,5 +1,6 @@
 "status.unknown" = "에이전트 상태를 확인하는 중입니다…";
 "status.running" = "에이전트가 작업할 수 있습니다";
+"status.running.noShortcut" = "에이전트는 작업할 수 있지만 정지 단축키가 작동하지 않습니다";
 "status.stopped" = "정지했습니다. 재개할 때까지 에이전트는 작업하지 않습니다.";
 "status.stopped.sleep" = "Mac이 잠자기 상태가 되어 정지했습니다. 재개할 때까지 에이전트는 작업하지 않습니다.";
 "status.stopped.locked" = "화면이 잠겨 정지했습니다. 재개할 때까지 에이전트는 작업하지 않습니다.";
@@ -10,7 +11,7 @@
 "menu.permissions" = "권한…";
 "menu.noSeats" = "연결된 에이전트가 없습니다";
 "hotKey.alternate" = "%1$@ 단축키는 이미 사용 중입니다. 정지 단축키는 %2$@입니다.";
-"hotKey.unavailable" = "사용 가능한 정지 단축키가 없습니다. 이 메뉴에서 정지하세요.";
+"hotKey.unavailable" = "정지 단축키로 쓸 키 조합이 모두 사용 중입니다. 정지하려면 이 메뉴에서 “%1$@”를 선택하세요.";
 "seat.defaultName" = "에이전트 %1$@";
 "seat.noWindow" = "배정된 창 없음";
 "seat.detail" = "%1$@: %2$@";
@@ -63,6 +64,7 @@
 "prompt.resume.title" = "모든 에이전트의 작업을 재개할까요?";
 "prompt.risky" = "삭제, 결제, 전송으로 이어질 수 있는 작업입니다.";
 "prompt.unclassified" = "이 작업의 결과를 예측할 수 없습니다.";
+"prompt.notProven" = "이 작업의 결과를 예측할 수 없습니다. 표시된 이름과 다른 작업일 수 있습니다.";
 "prompt.takeover.note" = "에이전트가 실제 포인터로 동작을 한 번 실행합니다. 마우스를 움직이면 중단합니다.";
 "prompt.textsChanged" = "앞서 이 창에서 비슷한 작업을 승인하셨습니다. 주변 텍스트가 바뀌어 실행하지 않았습니다. 이번에는 어떤 항목인지 확인하세요.";
 "prompt.newApp.setUp" = "직접 설정한 경우에만 허용하세요.";

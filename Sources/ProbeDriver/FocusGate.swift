@@ -5,7 +5,7 @@ import Foundation
 ///     --part      survey    every case twice, under the setting "survey": which ones are worth more trials
 ///                 cause     the variants of FocusShape.causes, which differ from "baseline" in one factor
 ///                 restore   the shape of the recipe with each way of restoring
-///                 recipe    the recipe itself (default)
+///                 recipe    the recipe itself (default), every fifth trial on a view that accepts the first click
 ///                 inactive, scroll, hover, command
 ///     --recipe    a shape of FocusShape.causes and a restore, such as keyAXMain+axMain (the default).
 ///                 It must click once on every view, so keyPrimer and clickState2 are refused
@@ -31,7 +31,7 @@ enum FocusGate {
 
         var variant: String? {
             switch self {
-            case .click(let sub, let variant): sub == "recipe" ? nil : variant.name
+            case .click(_, let variant): variant.name
             case .inactive(let name, _), .pointer(_, let name, _, _): name
             case .command: nil
             }
@@ -85,7 +85,7 @@ enum FocusGate {
                   let shape = FocusShape.causes.first(where: { $0.name == halves[0] })?.shape,
                   shape.canBeRecipe
             else { return refuse("not a recipe: \(options.recipe)") }
-            guard var chosen = cases(part, shape, restore, options.recipe) else { return refuse("unknown part \(part)") }
+            guard var chosen = cases(part, shape, restore) else { return refuse("unknown part \(part)") }
             if let names {
                 let known = chosen
                 chosen = names.compactMap { name in known.first { $0.variant == name } }
@@ -105,7 +105,7 @@ enum FocusGate {
             return nil
         }
 
-        private static func cases(_ part: String, _ shape: FocusShape, _ restore: FocusRestore, _ recipe: String) -> [Case]? {
+        private static func cases(_ part: String, _ shape: FocusShape, _ restore: FocusRestore) -> [Case]? {
             let causes = FocusShape.causes.map {
                 Case.click(sub: "variants", FocusVariant(name: $0.name, shape: $0.shape, restore: restore))
             }
@@ -124,7 +124,13 @@ enum FocusGate {
                     + inactive
             case "cause": return causes
             case "restore": return restores
-            case "recipe": return [.click(sub: "recipe", FocusVariant(name: recipe, shape: shape, restore: restore))]
+            case "recipe":
+                var eager = shape
+                eager.acceptsFirstMouse = true
+                let plain = Case.click(
+                    sub: "recipe", FocusVariant(name: "refusesFirstMouse", shape: shape, restore: restore))
+                return [.click(sub: "recipe", FocusVariant(name: "acceptsFirstMouse", shape: eager, restore: restore))]
+                    + Array(repeating: plain, count: 4)
             case "inactive": return inactive
             case "scroll": return scroll
             case "hover": return hover

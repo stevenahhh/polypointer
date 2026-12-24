@@ -55,7 +55,8 @@
             "wrongWindowClicks": {"range": [0, null], "integer": true, "bounds": {"sum": {"max": 0}}},
             "selectionChanged": {"range": [0, 1], "integer": true, "bounds": {"sum": {"max": 0}}},
             "firstResponderChanged": {"range": [0, 1], "integer": true, "bounds": {"sum": {"max": 0}}}
-          }
+          },
+          "trialsPerVariant": {"acceptsFirstMouse": 200, "refusesFirstMouse": 700}
         },
         "variants": {
           "required": false,
@@ -164,7 +165,8 @@
             "wrongWindowClicks": {"range": [0, null], "integer": true, "bounds": {"sum": {"max": 0}}},
             "selectionChanged": {"range": [0, 1], "integer": true, "bounds": {"sum": {"max": 0}}},
             "firstResponderChanged": {"range": [0, 1], "integer": true, "bounds": {"sum": {"max": 0}}}
-          }
+          },
+          "trialsPerVariant": {"acceptsFirstMouse": 200, "refusesFirstMouse": 700}
         }
       }
     },

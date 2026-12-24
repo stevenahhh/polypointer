@@ -56,7 +56,10 @@ def build(gate, groups, number=1, settings=None, build_id="b" * 16, os_build="TE
         line = {"type": kind, "sub": sub, "index": index[sub], **clock(),
                 "preconditions": {k: k not in without for k in (
                     PRECONDITIONS.get(sub, IN_A) if preconditions is None else preconditions)}, **fields}
-        lines.append({**line, "variant": extra["variant"]} if "variant" in extra else line)
+        variant = extra.get("variant")
+        if sub == "recipe" and variant is None:
+            variant = "refusesFirstMouse" if index[sub] % 5 else "acceptsFirstMouse"
+        lines.append(line if variant is None else {**line, "variant": variant})
 
     def missed(sub, extra, when):
         if "missed" in extra and extra.get("when", "before") == when:
@@ -1151,6 +1154,8 @@ def all_cases(checker):
         "cause: empty, but this go verdict needs one")
     go("same-app-focus go with a cause and both variants", "same-app-focus", focus(), "go")
     go("same-app-focus without variants", "same-app-focus", focus(variants=False), "no-go")
+    go("a recipe that never met a view that accepts the first click", "same-app-focus", focus(count=0, extra=[
+        ("recipe", 1000, RECIPE, {"variant": "refusesFirstMouse"})]), "no-go", recipe="no-go")
     go("same-app-focus with only passing variants", "same-app-focus", focus(variants=False, extra=[
         ("variants", 20, RECIPE, {"variant": v}) for v in ("one", "two")]), "no-go")
     go("a trial that took too long does not make a passing variant", "same-app-focus", focus(variants=False, extra=[

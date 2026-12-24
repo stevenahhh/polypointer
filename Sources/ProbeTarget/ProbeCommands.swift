@@ -502,7 +502,9 @@ final class Attachment: NSObject, NSPopoverDelegate, NSMenuDelegate {
                 canClose = attachment.close != nil
             }
         }
-        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.1))
+        // Until the second one opens; the limit only ends a check that fails.
+        let limit = Date(timeIntervalSinceNow: 5)
+        while opened < 2, limit.timeIntervalSinceNow > 0 { RunLoop.main.run(mode: .default, before: limit) }
         let isGood = opened == 2 && canClose
         print("\(isGood ? "ok" : "FAILED"): menu: one that is ordered while the last one closes still opens, and can be closed")
         return isGood

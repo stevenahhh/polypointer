@@ -78,6 +78,8 @@ struct TargetFacts: Sendable {
     var form = Form.unknown
     /// The other controls that the same press sets off, all of them; empty only when the driver looked.
     var alsoActs: [TargetFacts]?
+    /// Only from a driver that works by proof.
+    var unproven: RiskTarget.Unproven?
 }
 
 extension TargetFacts {
@@ -114,7 +116,7 @@ extension RiskTarget {
             inItem: facts.inItem.map { $0 ? .yes : .no } ?? .unknown,
             inDialogOrBar: facts.inDialogOrBar.map { $0 ? .yes : .no } ?? .unknown,
             isSecure: facts.isSecure ?? true, isDefaultButton: facts.isDefaultButton ?? true, submitsForm: facts.submitsForm ?? true,
-            form: form, alsoActs: facts.alsoActs?.map { RiskTarget($0) }
+            form: form, alsoActs: facts.alsoActs?.map { RiskTarget($0) }, unproven: facts.unproven
         )
     }
 }

@@ -37,12 +37,13 @@ public struct ElementRiskClassifier: RiskClassifier {
             return RiskAssessment(
                 level: found.pressed.map(\.clickLevel).max() ?? .risky, label: Self.join(found.pressed.map(\.shownName), " + "),
                 names: found.others.isEmpty ? [] : found.pressed.compactMap(\.shownName),
-                identity: found.pressedIdentity, surroundings: found.pressedSurroundings
+                identity: found.pressedIdentity, surroundings: found.pressedSurroundings,
+                isNotProven: found.pressed.contains { $0.unproven != nil }
             )
         case .typeText(let text, let target):
             let found = await resolve(target)
             let isInserted = backend == .accessibility
-            if let found, found.alsoActs != [], !(isInserted && found.alsoActs == nil) { return Self.setsOffOthers }
+            if let found, found.mayReachOthers, !(isInserted && found.alsoActs == nil) { return Self.setsOffOthers }
             let presses = text.unicodeScalars.contains { CharacterSet.controlCharacters.union(.newlines).contains($0) }
             return RiskAssessment(
                 level: presses ? .risky : found?.typingLevel(by: backend) ?? .risky,
@@ -51,22 +52,24 @@ public struct ElementRiskClassifier: RiskClassifier {
             )
         case .pressKey(let press, _):
             let found = await resolve(nil)
-            if let found, found.alsoActs != [] { return Self.setsOffOthers }
+            if let found, found.mayReachOthers { return Self.setsOffOthers }
             let isReturn = press.isReturn
             return RiskAssessment(
                 level: press.level(on: found),
                 label: Self.join([press.shownName, found?.shownName, isReturn ? found?.form?.defaultButtonLabel : nil], " · "),
-                identity: found?.approvedIdentity, surroundings: found?.surroundings ?? .unknown
+                identity: found?.approvedIdentity, surroundings: found?.surroundings ?? .unknown,
+                isNotProven: found.map { press.presses($0) && $0.unproven != nil } ?? false
             )
         case .drag(let from, let to, let kind, _):
             guard let source = await resolve(from), let end = await resolve(to) else { return RiskAssessment(level: .risky) }
             // A pointer that is released where it was pressed clicks.
-            if kind == .pointer, source.alsoActs != [] || end.alsoActs != [] { return Self.setsOffOthers }
+            if kind == .pointer, source.mayReachOthers || end.mayReachOthers { return Self.setsOffOthers }
             return RiskAssessment(
                 level: source.saysRisky || end.saysRisky ? .risky : .unclassified,
                 label: Self.join([source.shownName ?? source.role, end.shownName ?? end.role], " → "),
                 identity: "\(source.approvedIdentity.utf8.count):\(source.approvedIdentity)\(end.approvedIdentity)",
-                surroundings: source.surroundings.joined(with: end.surroundings)
+                surroundings: source.surroundings.joined(with: end.surroundings),
+                isNotProven: source.unproven != nil || end.unproven != nil
             )
         }
     }
@@ -110,10 +113,14 @@ private extension RiskTarget {
 
     var others: [RiskTarget] { alsoActs ?? [] }
 
-    /// Whether a person could judge the press: all it sets off is known, at most three controls, each with a
+    /// Typing and keys are refused for several controls, and when nobody can tell whether there are others. A
+    /// driver that says why it could not prove it leaves that to the person.
+    var mayReachOthers: Bool { alsoActs.map { !$0.isEmpty } ?? (unproven == nil) }
+
+    /// Whether a person could judge the press: all it sets off is known or said to be not proven, at most three controls, each with a
     /// name that shows, and none that brings further ones.
     var canBeJudged: Bool {
-        guard let alsoActs else { return false }
+        guard let alsoActs else { return unproven != nil }
         return alsoActs.isEmpty || (alsoActs.count <= 2 && alsoActs.allSatisfy { $0.alsoActs == [] } && pressed.allSatisfy {
             Surroundings($0.texts) != .none
         })
@@ -155,7 +162,9 @@ private extension RiskTarget {
             && visibleText != nil && !texts.isEmpty && texts.allSatisfy(RiskWords.onlyCloses)
     }
 
-    var clickLevel: RiskLevel {
+    var clickLevel: RiskLevel { unproven == nil ? provenLevel : max(provenLevel, .unclassified) }
+
+    private var provenLevel: RiskLevel {
         // The click only places the caret. The name tells what to write there, not what the click does.
         if isText, clickHandlers == .none, !submitsForm, !isDefaultButton { return .safe }
         if saysRisky { return .risky }
@@ -182,7 +191,7 @@ private extension RiskTarget {
             identity: identity, role: "button", roleOrigin: .unknown, clickHandlers: .unknown, takesInsertedText: false,
             label: form.defaultButtonLabel, visibleText: "", surroundings: .none, inItem: inItem,
             inDialogOrBar: inDialogOrBar, isSecure: false,
-            isDefaultButton: true, submitsForm: true, form: form
+            isDefaultButton: true, submitsForm: true, form: form, unproven: unproven
         ).clickLevel
     }
 }
@@ -201,6 +210,9 @@ private extension KeyPress {
     var name: String { key == " " ? "space" : key.lowercased() }
 
     var isReturn: Bool { ["return", "enter"].contains(name) }
+
+    /// Whether the key presses a control instead of entering a character or moving.
+    func presses(_ target: RiskTarget) -> Bool { isReturn || (name == "space" && !target.isText) }
 
     /// The agent writes the key, so only a known name or one character is shown.
     var shownName: String {

@@ -32,18 +32,21 @@ public struct RiskAssessment: Hashable, Sendable {
     public let identity: String?
     /// The texts around the target, shown in the prompt too.
     public let surroundings: Surroundings
+    /// The driver could not prove which control the action reaches.
+    public let isNotProven: Bool
     /// Why the action must not run, whoever would approve it.
     public let refusal: Refusal?
 
     public init(
         level: RiskLevel, label: String? = nil, names: [String] = [], identity: String? = nil, surroundings: Surroundings = .unknown,
-        refusal: Refusal? = nil
+        isNotProven: Bool = false, refusal: Refusal? = nil
     ) {
         self.level = level
         self.label = label
         self.names = names
         self.identity = identity
         self.surroundings = surroundings
+        self.isNotProven = isNotProven
         self.refusal = refusal
     }
 }

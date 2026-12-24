@@ -113,7 +113,7 @@ import Testing
 
     @Test(arguments: [
         (.windowNotVisible, "window_not_visible"), (.notReadable, "not_readable"), (.notCapturable, "not_capturable"),
-        (.noElements, "no_elements"),
+        (.noElements, "no_elements"), (.indistinctElement, "indistinct_element"),
     ] as [(PerceptionError, String)])
     func aWindowThatCannotBeReadSaysWhyAndHasNoImage(_ failure: PerceptionError, _ code: String) async throws {
         let image = ObservedImage(data: Data([1]), mimeType: "image/png", scale: 2)
@@ -122,6 +122,16 @@ import Testing
         let answer = try await client.call("observe", ["include_image": true])
         #expect(answer["error"] == .string(code))
         #expect(answer["image_pixels_per_point"] == nil)
+        try await host.stop()
+    }
+
+    @Test(arguments: [
+        (["target": ["element": "e1"]], "stale_element"), (["target": ["x": 1, "y": 1]], "target_unknown"),
+    ] as [(Value, Value)])
+    func onlyAnAgentThatNamedAnElementIsToldToObserveAgain(_ arguments: Value, _ reason: Value) async throws {
+        let host = try await Host(backend: FakeBackend(script: { _ throws(ActionError) in throw .notDispatched(.staleElement) }))
+        let client = try await host.seated(FakeCatalog.first)
+        #expect(try await client.call("click", arguments)["reason"] == reason)
         try await host.stop()
     }
 

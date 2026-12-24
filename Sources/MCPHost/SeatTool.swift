@@ -30,9 +30,12 @@ enum SeatTool: String, CaseIterable {
         call: each ended as it says, and the same number is the same action.
         Some reasons in receipts: person_focus_unknown means that the person may be in your window and it \
         is not known. no_backend means that Polypointer has no way to do this in this window, and trying \
-        again does not help. stale_element means that the target changed or could not be identified, so observe \
-        again. After the person stops all agents, actions stay stopped until the \
-        person resumes; reconnecting does not change that.
+        again does not help. stale_element means that the element you named changed or is gone, so observe \
+        again. target_unknown means that Polypointer cannot tell what is at the point you named or has the \
+        focus: name an element from observe instead, if the tool takes one. indistinct_element means that \
+        nothing tells the element apart from others, and observing again does not change that. After the \
+        person stops all agents, actions stay stopped until the person resumes; reconnecting does not \
+        change that.
         Cancelling a call acts at once, also while many calls are open, and a call that has not started \
         then never starts. Only when about a megabyte of your calls waits to start must a cancellation \
         wait as well, until you have read answers and earlier calls could start. When your input ends, \

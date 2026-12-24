@@ -25,6 +25,8 @@ public enum PerceptionError: Error, Hashable, Sendable {
     case ambiguousWindow
     /// The element that limits the condition of `wait_for` can no longer be found.
     case staleElement
+    /// Nothing tells the element that limits the condition of `wait_for` apart from others.
+    case indistinctElement
     /// Minimized, hidden or on another Space, so there is no current picture of it.
     case windowNotVisible
     /// It could not be read this time; another try can succeed.

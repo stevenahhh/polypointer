@@ -147,6 +147,11 @@ extension ToolProblem {
             self.init(code: "ambiguous_window", message: "This window cannot be told apart from another one.")
         case .staleElement:
             self.init(code: "stale_element", message: "The element named by 'within' is gone. Call observe again.")
+        case .indistinctElement:
+            self.init(
+                code: "indistinct_element",
+                message: "The element named by 'within' cannot be told apart from others. Observing again does not help. Leave out 'within' or name another element."
+            )
         case .windowNotVisible:
             self.init(
                 code: "window_not_visible",

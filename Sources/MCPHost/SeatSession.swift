@@ -34,7 +34,7 @@ actor SeatSession {
     private var closed = false
     private var actionsEnded: CheckedContinuation<Void, Never>?
     private var lastReceipt = 0
-    private var undelivered: [Int: ActionReceipt] = [:]
+    private var undelivered: [Int: [String: Value]] = [:]
 
     init(
         seat: SeatID, engine: SeatEngine, denyList: LeaseDenyList, windows: any WindowListing, observer: any WindowObserving,
@@ -94,11 +94,15 @@ actor SeatSession {
     private func undeliveredFields(except own: Int?) -> [String: Value] {
         let others = undelivered.filter { $0.key != own }.sorted { $0.key < $1.key }
         guard !others.isEmpty else { return [:] }
-        return ["earlier_receipts": .array(others.map { .object(Self.fields($0.value, number: $0.key)) })]
+        return ["earlier_receipts": .array(others.map { .object($0.value) })]
     }
 
-    private static func fields(_ receipt: ActionReceipt, number: Int) -> [String: Value] {
-        receipt.fields.merging(["receipt": .int(number)]) { own, _ in own }
+    private static func fields(_ receipt: ActionReceipt, of intent: Intent, number: Int) -> [String: Value] {
+        var fields = receipt.fields
+        fields["receipt"] = .int(number)
+        // Observing again helps only an agent that named an element.
+        if case .refused(.staleElement) = receipt.outcome, !intent.namesElements { fields["reason"] = "target_unknown" }
+        return fields
     }
 
     private func run(_ tool: SeatTool, _ arguments: ToolArguments, in window: WindowRef?) async throws(ToolProblem) -> Outcome {
@@ -152,12 +156,13 @@ actor SeatSession {
         acting -= 1
         lastReceipt += 1
         let number = lastReceipt
-        undelivered[number] = receipt
+        let fields = Self.fields(receipt, of: intent, number: number)
+        undelivered[number] = fields
         if acting == 0 {
             actionsEnded?.resume()
             actionsEnded = nil
         }
-        return Outcome(fields: Self.fields(receipt, number: number), receipt: number, isError: !receipt.succeeded)
+        return Outcome(fields: fields, receipt: number, isError: !receipt.succeeded)
     }
 
     /// The windows an agent may know of. The others are left out here, before anything else looks at
@@ -273,6 +278,12 @@ actor SeatSession {
         case .timedOut: throw .timedOut
         case .cancelled: throw .cancelled
         }
+    }
+}
+
+private extension Intent {
+    var namesElements: Bool {
+        allTargets.allSatisfy { if case .element? = $0 { true } else { false } }
     }
 }
 

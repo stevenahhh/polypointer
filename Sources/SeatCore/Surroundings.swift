@@ -34,12 +34,16 @@ public struct Surroundings: Hashable, Sendable {
 
     /// Of an action with two ends, such as a drag: the nearest texts of both take turns. Not known
     /// when one of them is not.
-    public func joined(with other: Surroundings) -> Surroundings {
-        guard let texts, let others = other.texts else { return .unknown }
-        let turns = (0..<Self.maxTexts).flatMap { place in
-            [texts, others].filter { place < $0.count }.map { $0[place] }
+    public func joined(with other: Surroundings) -> Surroundings { .joined([self, other]) }
+
+    /// The same for an action that reaches several controls.
+    public static func joined(_ all: [Surroundings]) -> Surroundings {
+        let texts = all.compactMap(\.texts)
+        guard texts.count == all.count else { return .unknown }
+        let turns = (0..<maxTexts).flatMap { place in
+            texts.filter { place < $0.count }.map { $0[place] }
         }
-        return Surroundings(texts: Self.shortened(turns), whole: [whole, other.whole].hashValue)
+        return Surroundings(texts: shortened(turns), whole: all.map(\.whole).hashValue)
     }
 
     /// Whether the whole text is a time that goes on by itself: seconds, minutes or hours ago or left, or a

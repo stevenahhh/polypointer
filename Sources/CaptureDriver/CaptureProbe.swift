@@ -11,7 +11,7 @@ import SystemKit
 @_spi(CaptureProbe) public struct CaptureMeasurement: Sendable {
     /// Which check refused the picture.
     public enum Refusal: String, Sendable {
-        case lookup, listing, filter, conversion, pictureSize, noScreenRect, screenRect, border
+        case lookup, listing, filter, conversion, pictureSize, screenRect, border
     }
 
     /// What ScreenCaptureKit attached to the picture.
@@ -22,6 +22,8 @@ import SystemKit
         public let scaleFactor: Double?
         /// The raw value of `SCFrameStatus`; 0 is complete.
         public let status: Int?
+        /// What was attached at all. Nil when nothing was, which differs from values that could not be read.
+        public let keys: [String]?
     }
 
     public fileprivate(set) var error: CaptureError?
@@ -129,6 +131,7 @@ extension CaptureMeasurement.Frame {
         contentScale = details?[.contentScale] as? Double
         scaleFactor = details?[.scaleFactor] as? Double
         status = details?[.status] as? Int
+        keys = (attachments as? [NSDictionary])?.first.map { $0.allKeys.map { "\($0)" }.sorted() }
     }
 }
 
@@ -192,7 +195,7 @@ private extension CaptureMeasurement {
         if differs(contentSize) { return .filter }
         guard let askedPixels else { return .conversion }
         if picturePixels != askedPixels { return .pictureSize }
-        return capturedSize == nil ? .noScreenRect : .screenRect
+        return .screenRect
     }
 }
 

@@ -6,8 +6,10 @@ public enum Refusal: Hashable, Sendable {
     case tabNotSelected
     /// Nothing tells the element apart from others, and observing it again does not change that.
     case indistinctElement
-    /// A press there would set off another control than the named one, or more than one: something covers the
-    /// target, which can go away, or the target contains or lies in another control, which stays so.
+    /// A press there would set off another control than the named one, or more than a person could judge:
+    /// something covers the target, which can go away, or the target contains or lies in another control,
+    /// which stays so. Or it is not known what a press sets off, as everywhere in web content that is read
+    /// through accessibility.
     case otherControl
     /// The human approved, but right before the action the target or the texts around it were not the
     /// approved ones any more, or could not be read. The approval is used up. Observing again helps: the

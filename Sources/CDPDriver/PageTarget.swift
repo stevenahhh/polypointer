@@ -85,9 +85,10 @@ extension PageAction {
 
     /// The last look before the event that matters: the same window, the same page, the same document,
     /// and at that point still the same element and nothing else. Only the event itself comes after it.
+    @discardableResult
     func confirm(
         _ aim: Aim, for use: PointerUse = .press, _ document: PageDocument, _ permit: borrowing ActionPermit
-    ) async throws(ActionError) {
+    ) async throws(ActionError) -> Aim {
         try await checkBinding(document, permit)
         let pointing: Pointing
         do {
@@ -95,7 +96,7 @@ extension PageAction {
         } catch {
             throw failure(error)
         }
-        _ = try met(pointing)
+        return try met(pointing)
     }
 
     func checkBinding(_ document: PageDocument, _ permit: borrowing ActionPermit) async throws(ActionError) {

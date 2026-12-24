@@ -14,9 +14,9 @@ extension PageAction {
 
     enum Settled {
         case answer(JSONValue)
-        /// The page navigated.
+        /// The page navigated, which it may have been about to do anyway.
         case pageChanged
-        /// The page closed, crashed, does not answer, or navigated before the event was seen to arrive.
+        /// The page closed, crashed or does not answer.
         case silent
     }
 
@@ -27,7 +27,6 @@ extension PageAction {
     ) async throws(ActionError) -> Settled {
         let id = UUID().uuidString
         do {
-            // Asked at once as well: a page that navigates soon could not answer later.
             let first = try await page.read(check, in: document, until: limit(permit))
             if isDone(first) { return .answer(first) }
             do {
@@ -35,43 +34,65 @@ extension PageAction {
             } catch .noAnswer {
                 page.cancelWait(id, in: document)
                 return .answer(try await page.read(check, in: document, until: limit(permit)))
-            } catch .documentGone {
-                return first["arrived"]?.bool == true ? .pageChanged : .silent
             }
         } catch {
-            return .silent
+            return error == .documentGone ? .pageChanged : .silent
         }
     }
 
+    /// `before` is how the expected condition stood right before the event.
     func proof(
-        of name: String, _ expect: Condition?, _ document: PageDocument, _ permit: borrowing ActionPermit
+        of name: String, _ expect: Condition?, before: String?, _ document: PageDocument, _ permit: borrowing ActionPermit
     ) async throws(ActionError) -> Proof {
         let time = expect == nil ? Self.settleTime : Self.expectTime
         let settled = try await settled("untilProof", checking: "proof", for: time, document, permit) { $0["by"]?.string != nil }
         switch settled {
         case .pageChanged:
-            // An element of the old page is gone with it, and that proves nothing.
-            if expect?.within != nil { return .unverified(Observation("the page navigated; the element named by 'within' is gone")) }
-            return .verified(Observation("the \(name) reached its target and the page navigated"))
+            guard let expect else {
+                return .unverified(Observation("the \(name) was sent and the page navigated, which can have another cause"))
+            }
+            guard expect.within == nil else {
+                return .unverified(Observation("the page navigated; the element named by 'within' is gone"))
+            }
+            guard before == "fails", await holds(expect, until: min(permit.deadline, clock.now + time)) else {
+                return .unverified(Observation("the page navigated, and the expected condition was not seen to become true"))
+            }
+            return .verified(Observation("the expected condition holds now and did not before"))
         case .silent:
-            return .unverified(Observation("the \(name) was sent, but the page navigated, closed or did not answer before it could be checked"))
+            return .unverified(Observation("the \(name) was sent, but the page closed or did not answer before it could be checked"))
         case .answer(let report):
             switch report["by"]?.string {
             case "expect": return .verified(Observation("the expected condition holds now and did not before"))
             case "element": return .verified(Observation("the \(name) reached its target and the state of the element changed"))
+            case "container": return .verified(Observation("the \(name) reached its target and what belongs to the element changed"))
+            case "overlay": return .verified(Observation("the \(name) reached its target and a dialog or menu opened or closed"))
             case "dropTarget": return .verified(Observation("a trusted drop arrived and the element at the drop point changed"))
             case "focus": return .verified(Observation("the key reached the page and the focus or the text cursor moved"))
-            case "page": return .verified(Observation("the \(name) reached its target and the page changed"))
             case "gone": return .unverified(Observation("the element named by 'within' is gone after the \(name)"))
             default: return .unverified(Observation(Self.missing(name, report)))
             }
         }
     }
 
+    /// Whether the condition comes to hold in the page that is there now, or in one that follows it.
+    private func holds(_ condition: Condition, until deadline: Moment) async -> Bool {
+        while clock.now < deadline {
+            let id = UUID().uuidString
+            do {
+                let document = try await page.document(until: deadline)
+                return try await page.read("untilHolds", [.string(id), BrowserDriver.value(of: condition)], in: document, until: deadline)
+                    .string == "holds"
+            } catch {
+                guard error == .documentGone else { return false }
+            }
+        }
+        return false
+    }
+
     /// Says what was seen without the text of the condition or of the page.
     private static func missing(_ name: String, _ report: JSONValue) -> String {
         let delivery = if report["arrived"]?.bool == true {
-            "the \(name) reached its target, but no change was seen"
+            "the \(name) reached its target, but nothing that belongs to it was seen to change"
         } else if report["elsewhere"]?.bool == true {
             "the \(name) reached another element than its target"
         } else {

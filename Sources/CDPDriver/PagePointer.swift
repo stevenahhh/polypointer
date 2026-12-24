@@ -14,6 +14,8 @@ struct Aim: Hashable, Sendable {
     let node: Int?
     let isDraggable: Bool
     let isSecure: Bool
+    /// How the expected condition stood at the last look.
+    var condition: String?
 }
 
 enum Pointing: Sendable {
@@ -90,7 +92,10 @@ extension PageSession {
             guard verdicts.allows(frame: frame) else { return .frame }
             var node: Int?
             if let seen { node = try await nodeNumber(seen, until: deadline) }
-            if now["moved"]?.bool == false, node == aim.node { return .met(aim) }
+            if now["moved"]?.bool == false, node == aim.node {
+                aim.condition = now["condition"]?.string
+                return .met(aim)
+            }
             let again = try await point(
                 at: ["token": .string(aim.token), "x": .number(aim.x), "y": .number(aim.y)], for: use, verdicts, in: document,
                 until: deadline

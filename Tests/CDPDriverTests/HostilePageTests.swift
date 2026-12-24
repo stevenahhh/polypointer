@@ -131,6 +131,52 @@ struct HostilePageTests {
         }
     }
 
+    // MARK: What proves an action
+
+    @Test func navigationAloneProvesNothing() async throws {
+        let drop = "<div id=card draggable=true class=at style='width:100px;height:50px'>card</div>"
+            + "<div id=zone style='position:absolute;left:300px;top:100px;width:200px;height:100px'>zone</div>"
+            + "<button id=b style='position:absolute;left:10px;top:200px' onclick='leave()'>Leave</button>"
+            + "<script>const leave=()=>setTimeout(()=>location.href='second.html',150);card.ondragstart=e=>e.dataTransfer.setData('text/plain','x');"
+            + "zone.ondragover=e=>e.preventDefault();zone.ondrop=e=>{e.preventDefault();leave()}</script>"
+        for (text, isProven) in [(nil, false), ("card is in the zone", false), ("second page", true)] as [(String?, Bool)] {
+            for isDrag in [true, false] {
+                try await Self.on(drop) { live in
+                    let expect = text.flatMap { Condition(.textPresent, text: $0) }
+                    let card = try await live.element("card"), zone = try await live.element("zone"), leave = try await live.element("Leave")
+                    let intent: Intent = isDrag
+                        ? .drag(from: .element(card.ref), to: .element(zone.ref), kind: .html5, expect: expect)
+                        : .click(.element(leave.ref), expect: expect)
+                    let result = try await live.perform(intent)
+                    #expect(result.isVerified == isProven, "\(text ?? "none"), drag \(isDrag): \(result.text)")
+                }
+            }
+        }
+    }
+
+    @Test(arguments: [
+        ("this.textContent='Saved'", true), ("this.disabled=true", true), ("item.append('!')", true), ("menu.hidden=false", true),
+        ("box.showModal()", true), ("out.textContent='saved'", false), ("0", false), ("secret.value='x'", false),
+    ])
+    func onlyWhatBelongsToTheTargetProvesAClick(script: String, isProven: Bool) async throws {
+        try await Self.on("""
+            <ul class=at><li id=item><button onclick="\(script)">Save</button><input id=secret type=password></li></ul>
+            <div id=menu role=menu hidden style="position:absolute;top:300px">Menu</div><dialog id=box>Sure?</dialog>
+            """) { live in
+            let save = try await live.element("Save")
+            let result = try await live.perform(.click(.element(save.ref)))
+            #expect(result.isVerified == isProven, "\(result.text)")
+        }
+    }
+
+    @Test func aChangeDoesNotReplaceTheExpectedOne() async throws {
+        try await Self.on("<button class=at onclick=\"out.textContent='failed'\">Save</button>") { live in
+            let save = try await live.element("Save")
+            let result = try await live.perform(.click(.element(save.ref), expect: Condition(.textPresent, text: "saved")))
+            #expect(result.isUnverified, "\(result.text)")
+        }
+    }
+
     // MARK: What the reader sees
 
     @Test(arguments: ["harmless", "parentNode", "getAttribute", "elements"])

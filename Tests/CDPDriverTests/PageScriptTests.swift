@@ -318,6 +318,14 @@ struct PageScriptTests {
         }
     }
 
+    @Test func aPageThatIsLoadingIsNotCalledEmpty() async throws {
+        let page = try await ScriptPage("<p>Here</p>")
+        #expect(try await page.judge("Gone", present: false) == "holds")
+        try await page.page("document.open(); document.write('<p>next')")
+        #expect(try await page.judge("Gone", present: false) == "unknown")
+        try await page.page("document.close()")
+    }
+
     @Test func aWaitEndsWithTheChange() async throws {
         let page = try await ScriptPage("<p id=out>wait</p>")
         try await page.read("globalThis.waiting = r.untilHolds('w', {present: true, text: 'ready', within: null}); return null")

@@ -77,21 +77,34 @@ struct ActionTests {
         #expect(reads.suffix(4) == ["proof", "untilProof", "cancel", "proof"])
     }
 
-    @Test func aNavigationProvesOnlyAClickThatWasSeenToArrive() async throws {
-        for arrived in [true, false] {
-            let harness = try await Harness()
-            harness.browser.onRead { name, _ in
-                switch name {
-                case "proof": .result(["by": .null, "arrived": .bool(arrived), "elsewhere": false, "condition": .null])
-                case "untilProof": .error(-32000, "Inspected target navigated or closed")
-                default: nil
+    @Test func aNavigationProvesOnlyWhatWasExpected() async throws {
+        let expect = Condition(.textPresent, text: "x")
+        for (before, condition, after, isProven) in [
+            ("fails", expect, "holds", true), ("holds", expect, "holds", false), ("fails", expect, "gone", false), ("fails", nil, "holds", false),
+        ] as [(String, Condition?, String, Bool)] {
+            for intent in [Intent.click(Fixture.point, expect: condition), .drag(from: Fixture.point, to: Fixture.farPoint, kind: .html5, expect: condition)] {
+                let harness = try await Harness()
+                harness.browser.onRead { name, _ in
+                    switch name {
+                    case "confirm": .result(["frame": "none", "moved": false, "condition": .string(before)])
+                    case "proof": .result(["by": .null, "arrived": true, "elsewhere": false, "condition": "fails"])
+                    case "untilProof": .error(-32000, "Inspected target navigated or closed")
+                    case "untilHolds": .result(.string(after))
+                    default: nil
+                    }
                 }
+                let result = try await harness.perform(intent)
+                #expect(result.isVerified == isProven && result.isUncertain == !isProven, "\(result.text)")
             }
-            #expect(try await harness.perform(.click(Fixture.point)).isVerified == arrived)
-            let ref = try #require(try await harness.observe().elements.first?.ref)
-            let within = Condition(.textPresent, text: "x", within: ref)
-            #expect(try await harness.perform(.click(Fixture.point, expect: within)).isUnverified)
         }
+    }
+
+    @Test func anElementOfThePageBeforeProvesNothingInTheNext() async throws {
+        let harness = try await Harness()
+        let ref = try #require(try await harness.observe().elements.first?.ref)
+        harness.browser.onRead { name, _ in name == "proof" ? .error(-32000, "Inspected target navigated or closed") : nil }
+        let within = Condition(.textPresent, text: "x", within: ref)
+        #expect(try await harness.perform(.click(Fixture.point, expect: within)).isUnverified)
     }
 
     @Test func aCommandWithoutAnAnswerMayHaveWorked() async throws {

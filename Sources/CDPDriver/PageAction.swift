@@ -54,10 +54,10 @@ struct PageAction: Sendable {
         let aim = try await reachable(target, document, permit)
         try await arm(aim.token, "click", expect, document, permit)
         try await mouse("mouseMoved", aim.x, aim.y, holding: .nothing, permit)
-        try await confirm(aim, document, permit)
+        let last = try await confirm(aim, document, permit)
         try await mouse("mousePressed", aim.x, aim.y, holding: .button, permit)
         try await mouse("mouseReleased", aim.x, aim.y, holding: .nothing, permit)
-        return try await proof(of: "click", expect, document, permit)
+        return try await proof(of: "click", expect, before: last.condition, document, permit)
     }
 
     private func hover(
@@ -67,7 +67,7 @@ struct PageAction: Sendable {
         try await arm(aim.token, "mousemove", nil, document, permit)
         try await confirm(aim, document, permit)
         try await mouse("mouseMoved", aim.x, aim.y, holding: .nothing, permit)
-        return try await proof(of: "pointer", nil, document, permit)
+        return try await proof(of: "pointer", nil, before: nil, document, permit)
     }
 
     private func type(
@@ -111,7 +111,7 @@ struct PageAction: Sendable {
         let token = try await focused(document, permit)
         try await arm(nil, "keydown", expect, document, permit)
         try await checkBinding(document, permit)
-        _ = try await read("confirm", [.null], document, permit)
+        let last = try await read("confirm", [.null], document, permit)
         // Asked last: the page can move the focus to a button or into a password field at any time.
         let focus = try await read(
             "focusProblem", [token.map { .string($0) } ?? .null, .bool(!stroke.entersText)], document, permit
@@ -123,7 +123,7 @@ struct PageAction: Sendable {
         }
         try await event("Input.dispatchKeyEvent", stroke.down, holding: .key(stroke.up), permit)
         try await event("Input.dispatchKeyEvent", stroke.up, holding: .nothing, permit)
-        return try await proof(of: "key", expect, document, permit)
+        return try await proof(of: "key", expect, before: last["condition"]?.string, document, permit)
     }
 
     private func scroll(
@@ -179,10 +179,10 @@ struct PageAction: Sendable {
         try await confirm(end, for: .drop, document, permit)
         try await dragEvent("dragEnter", end, data, permit)
         try await dragEvent("dragOver", end, data, permit)
-        try await confirm(end, for: .drop, document, permit)
+        let last = try await confirm(end, for: .drop, document, permit)
         try await dragEvent("drop", end, data, permit)
         try await mouse("mouseReleased", end.x, end.y, holding: .interception, permit)
-        return try await proof(of: "drop", expect, document, permit)
+        return try await proof(of: "drop", expect, before: last.condition, document, permit)
     }
 
     /// Chrome lets a page read the files named in a drop. A page has no business naming any.

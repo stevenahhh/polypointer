@@ -441,7 +441,9 @@ enum PageScript {
         const isPresent = found.items.some((item) => (item.label !== null && composed(item.label).includes(needle))
           || (item.value !== null && composed(item.value).includes(needle)));
         if (condition.present) return isPresent ? 'holds' : found.truncated ? 'unknown' : 'fails';
-        return isPresent ? 'fails' : found.truncated || found.opaque ? 'unknown' : 'holds';
+        // A page that is still loading does not show yet what it will hold.
+        const isWhole = !found.truncated && !found.opaque && get(document, 'readyState') === 'complete';
+        return isPresent ? 'fails' : isWhole ? 'holds' : 'unknown';
       };
 
       // MARK: Waiting for changes
@@ -481,7 +483,26 @@ enum PageScript {
       // MARK: Proof
 
       const digest = (root) => JSON.stringify(scan(root).items.map((item) => [item.role, item.label, item.value]));
-      const pageDigest = () => location.href + '\n' + get(document, 'title') + '\n' + digest(get(document, 'documentElement'));
+      // The part of the page that belongs to the element: the closest item, row, form or dialog around
+      // it, or else its parent. The page as a whole belongs to nothing.
+      const ITEMS = 'li, tr, form, fieldset, dialog, article, details, [role=row], [role=listitem], [role=option], [role=group], '
+        + '[role=treeitem], [role=dialog], [role=alertdialog], [role=form], [role=article]';
+      const containerOf = (el) => {
+        const parent = get(el, 'parentElement');
+        const container = parent && (call(parent, 'closest', ITEMS) || parent);
+        return container && ![get(document, 'body'), get(document, 'documentElement')].includes(container) ? container : null;
+      };
+      // Which dialogs and menus are open.
+      const OVERLAYS = 'dialog, [popover], [role=dialog], [role=alertdialog], [role=menu], [role=listbox], [aria-modal=true]';
+      const numbers = new WeakMap();
+      let numbered = 0;
+      const overlays = () => [...followed].flatMap((root) => list(call(root, 'querySelectorAll', OVERLAYS))).filter((el) => {
+        const area = call(el, 'getBoundingClientRect');
+        return area.width > 1 && area.height > 1 && styleOf(el).visibility === 'visible';
+      }).map((el) => {
+        if (!numbers.has(el)) numbers.set(el, ++numbered);
+        return numbers.get(el);
+      }).join(' ');
       const stateOf = (el) => {
         const secure = isSecure(el);
         const aria = ['aria-expanded', 'aria-pressed', 'aria-selected', 'aria-checked', 'aria-current', 'aria-disabled'];
@@ -504,17 +525,20 @@ enum PageScript {
       for (const kind of ['click', 'keydown', 'drop', 'mousemove', 'wheel']) {
         addEventListener(kind, seen(kind), { capture: true, passive: true });
       }
-      const baseline = (el, condition) => ({
-        element: el && stateOf(el), content: el && digest(el), page: pageDigest(), active: deepActive(), caret: caretOf(el),
-        condition: condition && judge(condition),
-      });
+      const baseline = (el, condition) => {
+        const container = el && containerOf(el);
+        return {
+          element: el && stateOf(el), content: el && digest(el), container, around: container && digest(container),
+          overlays: overlays(), active: deepActive(), caret: caretOf(el), condition: condition && judge(condition),
+        };
+      };
       // Remembers how things are before the action. `kind` is the event that must arrive.
       const arm = (token, kind, condition) => {
         const el = token === null ? deepActive() : elementOf(token);
         if (token !== null && !el) return { problem: 'stale' };
         const before = baseline(el, condition);
         if (before.condition === 'gone') return { problem: 'stale' };
-        armed = { el, kind, condition, before, hit: null, elementMoves: false, pageMoves: false };
+        armed = { el, kind, condition, before, hit: null, moves: {} };
         return {};
       };
       // Called right before the event that matters. What changed since `arm` changes by itself, or
@@ -532,8 +556,12 @@ enum PageScript {
         if (!armed) return answer;
         const now = baseline(armed.el, armed.condition);
         if (now.condition === 'gone') return { problem: 'stale' };
-        armed.elementMoves = now.element !== armed.before.element || now.content !== armed.before.content;
-        armed.pageMoves = now.page !== armed.before.page;
+        answer.condition = now.condition;
+        const before = armed.before;
+        armed.moves = {
+          element: now.element !== before.element || now.content !== before.content,
+          around: now.container !== before.container || now.around !== before.around, overlays: now.overlays !== before.overlays,
+        };
         armed.before = now;
         armed.hit = null;
         return answer;
@@ -542,21 +570,24 @@ enum PageScript {
         if (kind === 'keydown') return true;
         return belongsTo(el, { node, control: controlAt(node) }, kind === 'drop' ? 'drop' : 'press');
       };
+      // With a condition only the condition proves. Without one it takes a change of the target, of what
+      // belongs to it, or a dialog or menu that opened or closed; a change elsewhere may be anyone's.
       const proof = () => {
-        const { el, kind, condition, before, hit, elementMoves, pageMoves } = armed;
+        const { el, kind, condition, before, hit, moves } = armed;
         const arrived = hit !== null && received(el, hit, kind);
         const now = condition && judge(condition);
         const report = (by) => ({ by, arrived, elsewhere: hit !== null && !arrived, condition: now, before: before.condition });
         if (now === 'gone') return report('gone');
-        if (now === 'holds' && before.condition === 'fails') return report('expect');
+        if (condition) return report(now === 'holds' && before.condition === 'fails' ? 'expect' : null);
         if (!arrived) return report(null);
         if (kind === 'drop') {
-          const reached = !elementMoves && get(el, 'isConnected') && digest(el) !== before.content;
-          return report(reached ? 'dropTarget' : null);
+          return report(!moves.element && get(el, 'isConnected') && digest(el) !== before.content ? 'dropTarget' : null);
         }
-        if (el && !elementMoves && stateOf(el) !== before.element) return report('element');
-        if (kind === 'keydown' && (deepActive() !== before.active || caretOf(el) !== before.caret)) return report('focus');
-        if (!pageMoves && pageDigest() !== before.page) return report('page');
+        if (el && !moves.element && stateOf(el) !== before.element) return report('element');
+        if (kind === 'keydown' && el && (deepActive() !== before.active || caretOf(el) !== before.caret)) return report('focus');
+        if (!moves.overlays && overlays() !== before.overlays) return report('overlay');
+        const { container } = before;
+        if (container && !moves.around && get(container, 'isConnected') && digest(container) !== before.around) return report('container');
         return report(null);
       };
 

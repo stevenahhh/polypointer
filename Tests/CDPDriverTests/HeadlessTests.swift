@@ -170,7 +170,11 @@ struct HeadlessTests {
             let idle = try await live.element("Idle")
             #expect(try await live.perform(.click(.element(idle.ref))).isUnverified)
             let far = try await live.element("Far")
-            #expect(try await live.perform(.click(.element(far.ref))).isVerified)
+            let away = Condition(.textPresent, text: "far away")
+            #expect(try await live.perform(.click(.element(far.ref), expect: away)).isVerified)
+            _ = try await live.page("out.textContent=''")
+            // The same change, but nobody said to expect it there.
+            #expect(try await live.perform(.click(.element(far.ref))).isUnverified)
             #expect(try await live.page("out.textContent") == "far away")
         }
     }
@@ -181,17 +185,16 @@ struct HeadlessTests {
             let target = Target.point(WindowPoint(x: frame.midX, y: frame.midY))
             let signals = try #require(await live.driver.signals(for: target, in: live.window))
             #expect(signals.label == "Save")
-            #expect(try await live.perform(.click(target)).isVerified)
+            #expect(try await live.perform(.click(target, expect: Condition(.textPresent, text: "saved"))).isVerified)
             #expect(try await live.page("out.textContent") == "saved")
         }
     }
 
-    /// Whether the click was seen to arrive before the page went away is up to the browser.
-    @Test func aClickThatNavigatesIsNeverCalledUndelivered() async throws {
+    @Test func aClickThatNavigatesIsUncertain() async throws {
         try await Self.withBoard { live in
             let leave = try await live.element("Leave")
             let result = try await live.perform(.click(.element(leave.ref)))
-            #expect(result.isVerified || result.isUncertain, "\(result.text)")
+            #expect(result.isUncertain, "\(result.text)")
             try await live.wait(for: "second page")
             #expect(try await live.perform(.click(.element(leave.ref))).error == .notDispatched(.staleElement))
         }
@@ -284,7 +287,7 @@ struct HeadlessTests {
             #expect(result.isUncertain, "\(result.text)")
             #expect(try await live.page("log.includes('drop@zone')") == "false")
             let save = try await live.element("Save")
-            #expect(try await live.perform(.click(.element(save.ref))).isVerified)
+            #expect(try await live.perform(.click(.element(save.ref), expect: Condition(.textPresent, text: "saved"))).isVerified)
         }
     }
 

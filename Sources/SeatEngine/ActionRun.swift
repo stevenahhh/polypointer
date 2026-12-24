@@ -45,7 +45,7 @@ extension SeatEngine {
             }
             let assessed = RiskAssessment(
                 level: max(resolved.level, declaredRisk), label: resolved.label, names: resolved.names, identity: resolved.identity,
-                surroundings: resolved.surroundings
+                surroundings: resolved.surroundings, isNotProven: resolved.isNotProven, saves: resolved.saves
             )
 
             // Admission: synchronous from here until the permit is minted or a prompt is shown.
@@ -135,10 +135,11 @@ extension SeatEngine {
             let deadline = clock.now + limits.actionTimeout
             let validity = action.validity
             let plan = choice.plan
+            let textsMustBeUnchanged = approvedRisk != nil || approvedTakeover != nil || assessed.saves
             var raced = await bounded(action, until: deadline) { () -> Result<Delivery, ActionError> in
                 let permit = ActionPermit(
                     seat: seat, window: window, guardPlan: plan, epoch: validity.epoch, deadline: deadline,
-                    validity: validity
+                    textsMustBeUnchanged: textsMustBeUnchanged, validity: validity
                 )
                 do throws(ActionError) {
                     return .success(try await backend.perform(intent, permit: permit))
@@ -235,7 +236,7 @@ extension SeatEngine {
     ) async -> Confirmation {
         let request = ConfirmationRequest(
             seat: context.seat, window: context.window, intent: intent.kind, reason: reason, label: target.label,
-            names: target.names, surroundings: target.surroundings,
+            names: target.names, surroundings: target.surroundings, isNotProven: target.isNotProven,
             textsChangedAfterApproval: takeUnused(
                 UnusedApproval(window: context.window, intent: intent.kind, label: target.label), for: context.seat
             )
@@ -279,8 +280,10 @@ extension SeatEngine {
 private extension RiskAssessment {
     /// An approval of `self` also covers `other` when it is the same target, shown with the same
     /// label, at the same or a lower level. That includes a fallback to another backend, for example
-    /// from inserted text to key events, because the prompt would have been the same.
+    /// from inserted text to key events, because the prompt would have been the same. An approval that did not
+    /// tell the person that the target is not proven does not count once it is not.
     func covers(_ other: RiskAssessment) -> Bool {
         identity != nil && identity == other.identity && label == other.label && names == other.names && level >= other.level
+            && (isNotProven || !other.isNotProven)
     }
 }

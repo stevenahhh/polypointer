@@ -54,6 +54,7 @@
 "signer.unproven" = "확인된 개발자 없음";
 "prompt.resume.note" = "에이전트가 배정된 창에서 다시 작업합니다.";
 "prompt.namesNote" = "이름은 앱이 제공한 값이며 실제와 다를 수 있습니다.";
+"prompt.notProven" = "이 작업이 무엇을 실행하는지 Polypointer가 확인하지 못했습니다. 표시된 이름과 다른 작업일 수 있습니다.";
 "prompt.hardwareOnly" = "마우스나 트랙패드로 직접 클릭해 응답하세요.";
 "prompt.voiceOver" = "마우스나 트랙패드로 직접 클릭해 응답하세요. VoiceOver로 누른 버튼은 응답으로 받지 않습니다. VoiceOver를 버튼으로 옮기고 Fn, Control, Option, Command, F5를 함께 누르면 포인터가 버튼으로 옮겨집니다. 그다음 클릭하세요. 키보드에 Fn 키가 없거나 기능 키를 Fn 없이 쓰신다면 Fn은 빼고 누르세요.";
 "prompt.allowOnce" = "한 번 허용";

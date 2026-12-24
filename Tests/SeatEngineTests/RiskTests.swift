@@ -118,7 +118,7 @@ private extension RiskControl {
             isDefaultButton: isDefault, submitsForm: submits, form: form.map {
                 RiskTarget.Form(
                     posts: $0.posts || isNative, asksPassword: $0.asksPassword || isNative, asksPayment: $0.asksPayment || isNative,
-                    defaultButtonLabel: $0.defaultLabel
+                    defaultButtonLabel: $0.defaultLabel, opensAddress: $0.opensAddress && !isNative
                 )
             },
             alsoActs: alsoActs.enumerated().map { $1.target(on: surface, report: report, surroundings: nil, identity: "also\($0)") }

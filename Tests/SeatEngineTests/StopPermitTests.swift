@@ -204,7 +204,7 @@ private struct Round {
     func permit() -> ActionPermit {
         ActionPermit(
             seat: Self.seat, window: Fixture.agentWindow, guardPlan: .verifyOnly, epoch: validity.epoch,
-            deadline: Moment(sinceOrigin: .seconds(5)), validity: validity
+            deadline: Moment(sinceOrigin: .seconds(5)), textsMustBeUnchanged: false, validity: validity
         )
     }
 }

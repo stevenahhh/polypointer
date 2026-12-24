@@ -28,6 +28,7 @@ struct PromptContent: Equatable {
     @MainActor static func targetFont(_ styles: TextStyles) -> NSFont { styles.font(.title2, .semibold) }
     @MainActor static func valueFont(_ styles: TextStyles) -> NSFont { styles.font(.body, .medium) }
 
+    private let text: Localizer
     let styles: TextStyles
     /// Only words of ours, because it is read aloud too.
     let title: String
@@ -58,7 +59,7 @@ struct PromptContent: Equatable {
     @MainActor
     init(_ subject: PromptSubject, names: SeatNames, styles: TextStyles = TextStyles()) {
         let text = names.text, width = Self.innerWidth * styles.unit
-        self.styles = styles
+        (self.text, self.styles) = (text, styles)
         hint = text(.promptHint)
         refusal = text(.promptRefused)
         voiceOverHelp = text(.promptVoiceOver)
@@ -96,6 +97,10 @@ struct PromptContent: Equatable {
             (deny, approve) = (text(.promptCancel), text(.promptResume))
         }
         announcement = "\(title) \(voiceOverHelp)"
+    }
+
+    func waiting(_ count: Int) -> String {
+        count == 1 ? text(.promptWaitingOne) : text(.promptWaitingMore, String(count))
     }
 
     @MainActor

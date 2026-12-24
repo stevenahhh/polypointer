@@ -43,8 +43,8 @@ struct RenderTests {
             Picture.row("Risky click", "prompt-typical") { prompt(action($0), $0) },
             Picture.row("Risky click, larger text", "prompt-larger") { prompt(action($0), $0, scale: 1.3) },
             Picture.row("In the first half second", "prompt-unsettled") { prompt(action($0), $0, state: PromptState()) },
-            Picture.row("After a click that does not count", "prompt-refused") {
-                prompt(action($0), $0, state: PromptState(isSettled: true, isClickRefused: true))
+            Picture.row("After a click that does not count, two more wait", "prompt-refused") {
+                prompt(action($0), $0, state: PromptState(isSettled: true, isClickRefused: true, waiting: 2))
             },
             Picture.row("Click with an unknown effect", "prompt-unclassified") { prompt(action($0, reason: .risk(.unclassified)), $0) },
             Picture.row("Asked again after changed texts", "prompt-again") { prompt(action($0, textsChanged: true), $0) },

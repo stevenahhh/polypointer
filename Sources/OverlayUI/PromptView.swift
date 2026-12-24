@@ -7,6 +7,7 @@ final class PromptView: NSView {
 
     let content: PromptContent
     private let column = NSStackView()
+    private let waiting = NSTextField(labelWithString: "")
     private let hint: NSTextField
     private let more = DetailsButton()
     private var buttons: [ClickOnlyButton] = []
@@ -58,6 +59,8 @@ final class PromptView: NSView {
         for button in buttons { button.isEnabled = state.isSettled }
         hint.stringValue = state.isClickRefused ? content.refusal : content.hint
         hint.textColor = state.isClickRefused ? .labelColor : .secondaryLabelColor
+        waiting.stringValue = content.waiting(state.waiting)
+        waiting.isHidden = state.waiting == 0
     }
 
     private func add(_ view: NSView, below gap: CGFloat) {
@@ -78,12 +81,17 @@ final class PromptView: NSView {
 
     private func header() -> NSView {
         let name = NSTextField(labelWithString: "Polypointer")
-        name.font = small
-        name.textColor = .secondaryLabelColor
+        for label in [name, waiting] {
+            label.font = small
+            label.textColor = .secondaryLabelColor
+        }
         let icon = SymbolView(Self.appIcon(small))
         icon.contentTintColor = .secondaryLabelColor
-        let header = NSStackView(views: [icon, name])
+        let space = NSView()
+        space.setContentHuggingPriority(.init(1), for: .horizontal)
+        let header = NSStackView(views: [icon, name, space, waiting])
         header.spacing = 5 * styles.unit
+        header.widthAnchor.constraint(equalToConstant: innerWidth).isActive = true
         return header
     }
 

@@ -102,6 +102,7 @@ struct PromptTests {
         prompt.center.mouseDown(.approve, prompt: firstID, input: prompt.hardware.click())
         first.cancel()
         #expect(try await answer(first) == .unanswered)
+        try await prompt.pause()
         let secondID = prompt.surface.current
         #expect(secondID != firstID)
         prompt.settle()
@@ -119,6 +120,8 @@ struct PromptTests {
         let second = try await prompt.ask(.action(Fixture.request(label: "Delete", slot: 1)))
         prompt.clock.advance(by: .seconds(30))
         #expect(try await answer(first) == .unanswered)
+        #expect(!prompt.surface.isVisible)
+        try await prompt.pause()
         #expect(prompt.surface.history.map(\.subject) == [.action(Fixture.request), .action(Fixture.request(label: "Delete", slot: 1))])
         prompt.settle()
         prompt.click(.approve)
@@ -136,6 +139,7 @@ struct PromptTests {
         prompt.settle()
         prompt.click(.deny)
         #expect(try await answer(tasks[0]) == .denied)
+        try await prompt.pause()
         #expect(prompt.surface.history.last?.subject == .action(Fixture.request))
         prompt.center.cancelAll()
         for task in tasks.dropFirst() { #expect(try await answer(task) == .unanswered) }
@@ -160,6 +164,7 @@ struct PromptTests {
         #expect(prompt.center.timers.count == 2)
         prompt.clock.advance(by: .seconds(60))
         #expect(try await answer(first) == .unanswered)
+        try await prompt.pause()
         prompt.clock.advance(by: .seconds(59))
         prompt.settle()
         prompt.click(.approve)
@@ -173,6 +178,7 @@ struct PromptTests {
         prompt.settle()
         prompt.click(.deny)
         #expect(try await answer(first) == .denied)
+        try await prompt.pause()
         #expect(try await answer(late) == .unanswered)
         #expect(prompt.surface.history.count == 1)
         #expect(!prompt.surface.isVisible)
@@ -185,6 +191,7 @@ struct PromptTests {
         prompt.settle()
         prompt.click(.deny)
         #expect(try await answer(first) == .denied)
+        try await prompt.pause()
         #expect(prompt.surface.isVisible)
         prompt.clock.advance(by: .seconds(30))
         #expect(try await answer(waiting) == .unanswered)
@@ -220,6 +227,28 @@ struct PromptTests {
         #expect(prompt.surface.state.isClickRefused)
         prompt.click(.approve)
         #expect(try await answer(task) == .approved)
+    }
+
+    @Test func thePromptKnowsHowManyRequestsWait() async throws {
+        var tasks = [try await prompt.ask()]
+        #expect(prompt.surface.state.waiting == 0)
+        for slot in 1..<3 { tasks.append(try await prompt.ask(.action(Fixture.request(label: "Send", slot: slot)))) }
+        #expect(prompt.surface.state.waiting == 2)
+        tasks[2].cancel()
+        _ = try await answer(tasks[2])
+        #expect(prompt.surface.state.waiting == 1)
+        prompt.settle()
+        prompt.click(.deny)
+        #expect(!prompt.surface.isVisible)
+        // A request that comes in the gap waits for its end too.
+        tasks.append(try await prompt.ask(.action(Fixture.request(label: "Send", slot: 3))))
+        #expect(!prompt.surface.isVisible)
+        try await prompt.pause()
+        #expect(prompt.surface.isVisible && prompt.surface.state.waiting == 1)
+        prompt.center.cancelAll()
+        for task in tasks { _ = try await answer(task) }
+        try await prompt.timersEnd()
+        #expect(prompt.center.timers.isEmpty)
     }
 
     @Test func aClosedCenterShowsNothing() async throws {

@@ -53,6 +53,8 @@ enum Message: String, CaseIterable, Sendable {
     case promptQuoteNote = "prompt.quoteNote"
     case promptHint = "prompt.hint"
     case promptRefused = "prompt.refused"
+    case promptWaitingOne = "prompt.waiting.one"
+    case promptWaitingMore = "prompt.waiting.more"
     case promptCancel = "prompt.cancel"
     case promptNewAppReach = "prompt.newApp.reach"
     case promptNewAppMore = "prompt.newApp.more"
@@ -106,7 +108,7 @@ enum Message: String, CaseIterable, Sendable {
 
 /// Looks texts up in the human's preferred language. It picks the language itself because a
 /// resource bundle otherwise follows the localizations of the app that contains it.
-struct Localizer: Sendable {
+struct Localizer: Equatable, Sendable {
     let language: String
     private let bundle: Bundle
 

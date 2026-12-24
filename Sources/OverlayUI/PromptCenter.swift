@@ -64,6 +64,8 @@ struct PromptState: Equatable {
     var isSettled = false
     /// The last click on a button that was ready did not count.
     var isClickRefused = false
+    /// Requests that wait behind this one.
+    var waiting = 0
 }
 
 @MainActor
@@ -81,6 +83,8 @@ public final class PromptCenter: ConfirmationPrompt {
     static let limits: [PromptSubject.Kind: Int] = [.action: EngineLimits.maxSeats, .newApp: 4, .resume: 1]
     /// A click this soon after a prompt appears or moves was aimed at what was there before.
     static let settleTime: TimeInterval = 0.5
+    /// Nothing is on screen for this long between two prompts, so nobody takes the second for the first.
+    static let pause = Duration.milliseconds(350)
     /// With less time than this left nobody can read and answer a prompt.
     static let minimumAnswerTime = Duration.seconds(5)
 
@@ -117,6 +121,7 @@ public final class PromptCenter: ConfirmationPrompt {
     private var pending: [Pending] = []
     private var shown: Shown?
     private var state = PromptState() { didSet { if state != oldValue { surface.update(state) } } }
+    private(set) var isPausing = false
     private var press: Press?
     private var nextID: UInt64 = 0
     private var isClosed = false
@@ -198,6 +203,7 @@ public final class PromptCenter: ConfirmationPrompt {
                     at: isChosen ? 0 : pending.count
                 )
                 showNext()
+                countWaiting()
                 onChange?()
             }
         } onCancel: {
@@ -256,10 +262,24 @@ public final class PromptCenter: ConfirmationPrompt {
             // The only place where a question on screen ends, so no way to end it can avoid the bound.
             if case .newApp(let app) = request.subject { pace.ended(app, approved: answer == .approved, at: clock.now) }
             self.shown = nil
-            showNext()
+            surface.hide()
+            if !pending.isEmpty { startPause() }
         }
+        countWaiting()
         request.continuation.resume(returning: answer)
         onChange?()
+    }
+
+    private func countWaiting() {
+        if shown != nil { state.waiting = pending.count - 1 }
+    }
+
+    private func startPause() {
+        isPausing = true
+        startTimer(until: clock.now + Self.pause) { [weak self] in
+            self?.isPausing = false
+            self?.showNext()
+        }
     }
 
     private func startSettling() -> UInt64 {
@@ -270,11 +290,8 @@ public final class PromptCenter: ConfirmationPrompt {
     /// Requests from seats and the human's own resume come before connecting apps. One that can no
     /// longer be answered in time, or whose program must pause by now, ends here without being shown.
     private func showNext() {
-        while shown == nil {
-            guard let next = pending.first(where: { $0.subject.kind != .newApp }) ?? pending.first else {
-                surface.hide()
-                return
-            }
+        while shown == nil, !isPausing {
+            guard let next = pending.first(where: { $0.subject.kind != .newApp }) ?? pending.first else { return }
             let now = clock.now
             if case .newApp(let app) = next.subject, !pace.allows(app, at: now) {
                 pace.hold(app, at: now, queueIsFull: isFull(.newApp))
@@ -292,6 +309,7 @@ public final class PromptCenter: ConfirmationPrompt {
                 id: next.id, since: policy.uptime(), timeout: startTimer(until: end) { [weak self] in self?.settle(next.id, .unanswered) },
                 settling: startSettling()
             )
+            countWaiting()
         }
     }
 

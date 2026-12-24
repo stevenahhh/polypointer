@@ -93,4 +93,10 @@ final class PromptHarness {
 
     /// Past the time in which clicks still count as aimed at something else.
     func settle() { hardware.pass(1) }
+
+    /// Past the gap between two prompts.
+    func pause() async throws {
+        clock.advance(by: PromptCenter.pause)
+        try await within { [center] in while await center.isPausing { await Task.yield() } }
+    }
 }

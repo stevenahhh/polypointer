@@ -173,6 +173,7 @@ struct ConnectionPromptTests {
         for _ in 0..<4 { tasks.append(try await ask(.unproven)) }
         prompt.clock.advance(by: .seconds(60))
         #expect(try await answer(tasks[0]) == .unanswered)
+        try await prompt.pause()
         for task in tasks.dropFirst() { #expect(try await answer(task) == .onHold) }
         #expect(prompt.center.heldBack == [.init(app: Fixture.app(.unproven), isChosen: false)])
         #expect(prompt.surface.history.count == 1)
@@ -254,6 +255,7 @@ struct ConnectionPromptTests {
         #expect(prompt.surface.history.count == 1)
         prompt.settle()
         prompt.click(.deny)
+        try await prompt.pause()
         #expect(prompt.surface.history.last?.subject == .newApp(Fixture.app(team)))
         prompt.center.cancelAll()
         for task in tasks { _ = try await answer(task) }
@@ -267,6 +269,7 @@ struct ConnectionPromptTests {
         prompt.settle()
         prompt.click(.approve)
         #expect(try await answer(first) == .approved)
+        try await prompt.pause()
         #expect(try await answer(late) == .unanswered)
         #expect(prompt.surface.history.count == 1)
     }

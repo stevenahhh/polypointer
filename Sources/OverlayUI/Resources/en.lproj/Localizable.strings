@@ -46,6 +46,8 @@
 "prompt.quoteNote" = "Text in quotation marks comes from the app and can be misleading.";
 "prompt.hint" = "Answer by clicking with your mouse or trackpad. Without an answer this closes within a minute and nothing happens.";
 "prompt.refused" = "That click did not count. It must come straight from a mouse or trackpad. A helper app for the mouse can change it.";
+"prompt.waiting.one" = "1 more request is waiting";
+"prompt.waiting.more" = "%1$@ more requests are waiting";
 "prompt.cancel" = "Cancel";
 "prompt.newApp.reach" = "Its agents can read and use any window that is not protected.";
 "prompt.newApp.more" = "More about allowing";

@@ -443,6 +443,14 @@ final class TestClient: Sendable {
     /// Wakes the reader thread, which then lets go of the descriptor too.
     deinit { disconnect() }
 
+    /// `firstIndex(of:)` asks for one byte after the other, which is slow in a debug build.
+    private static func firstNewline(in data: Data) -> Int? {
+        data.withUnsafeBytes { bytes in
+            guard let start = bytes.baseAddress, let found = memchr(start, 0x0A, bytes.count) else { return nil }
+            return data.startIndex + start.distance(to: UnsafeRawPointer(found))
+        }
+    }
+
     private static func readLines(_ socket: Descriptor, into received: Watched<Received>) {
         var pending = Data()
         var buffer = [UInt8](repeating: 0, count: 65536)
@@ -450,7 +458,7 @@ final class TestClient: Sendable {
             let count = read(socket.number, &buffer, buffer.count)
             guard count > 0 else { break }
             pending.append(contentsOf: buffer[..<count])
-            while let newline = pending.firstIndex(of: 0x0A) {
+            while let newline = firstNewline(in: pending) {
                 let line = Data(pending[pending.startIndex..<newline])
                 pending = Data(pending[(newline + 1)...])
                 if line == Data([RelaySocket.everythingTold]) { continue }

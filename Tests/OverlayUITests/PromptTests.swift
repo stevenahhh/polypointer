@@ -131,7 +131,7 @@ struct PromptTests {
         let app = PromptSubject.newApp(Fixture.app(.unproven))
         var tasks: [Task<PromptAnswer, Never>] = []
         for _ in 0..<4 { tasks.append(try await prompt.ask(app)) }
-        #expect(try await within { await prompt.center.answer(app) } == .unanswered)
+        #expect(try await within { await prompt.center.answer(app) } == .onHold)
         for slot in 0..<4 { tasks.append(try await prompt.ask(.action(Fixture.request(label: "Send", slot: slot)))) }
         #expect(try await within { await prompt.center.ask(Fixture.request) } == .denied)
 

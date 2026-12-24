@@ -31,11 +31,11 @@ public enum PromptAnswer: Hashable, Sendable {
     case approved
     /// A click on "Deny" that `HardwareInputPolicy` accepted.
     case denied
-    /// Nobody answered: timeout, cancellation, "stop all", shutdown or too many open requests.
+    /// Nobody answered: timeout, cancellation, "stop all", or shutdown.
     /// Treat it as a denial, but do not remember it as the human's decision.
     case unanswered
-    /// The human was not asked, because the program must wait before it may ask again. Do not
-    /// remember it either.
+    /// The human was not asked: this program or others asked recently, or too many questions are
+    /// open. Do not remember it either.
     case onHold
 }
 
@@ -129,13 +129,16 @@ public final class PromptCenter: ConfirmationPrompt {
 
     var openRequests: Int { pending.count }
 
-    /// Programs that asked during a pause that still lasts, the latest first.
-    var heldBack: [ConnectingApp] { pace.heldBack(at: clock.now) }
+    var heldBack: [ConnectionPace.Held] { pace.heldBack(at: clock.now, queueIsFull: isFull(.newApp)) }
 
-    /// The human wants to see the next request of this program, whatever pause it is in.
-    func letNextThrough(_ app: ConnectingApp) {
-        pace.letNextThrough(app)
+    /// The human wants to see the next request of this program, whatever it waits for.
+    func choose(_ app: ConnectingApp) {
+        pace.choose(app, at: clock.now)
         onChange?()
+    }
+
+    private func isFull(_ kind: PromptSubject.Kind) -> Bool {
+        pending.count { $0.subject.kind == kind } >= Self.limits[kind, default: 0]
     }
 
     /// Seats with an action that waits for an answer, on screen or queued.
@@ -144,18 +147,27 @@ public final class PromptCenter: ConfirmationPrompt {
     }
 
     func answer(_ subject: PromptSubject, within limit: Duration? = nil) async -> PromptAnswer {
-        let open = pending.count { $0.subject.kind == subject.kind }
-        guard !isClosed, !Task.isCancelled, open < Self.limits[subject.kind, default: 0] else { return .unanswered }
-        if case .newApp(let app) = subject, !pace.allows(app, at: clock.now) {
-            pace.hold(app)
-            return .onHold
+        guard !isClosed, !Task.isCancelled else { return .unanswered }
+        var isChosen = false
+        if case .newApp(let app) = subject {
+            isChosen = pace.isChosen(app, at: clock.now)
+            guard isChosen || (!isFull(.newApp) && pace.allows(app, at: clock.now)) else {
+                pace.hold(app, at: clock.now, queueIsFull: isFull(.newApp))
+                return .onHold
+            }
+        } else if isFull(subject.kind) {
+            return .unanswered
         }
         nextID += 1
         let id = nextID
         let answerBy = (subject.kind == .action ? engineTimeout : limit).map { clock.now + $0 }
         let answer = await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
-                pending.append(Pending(id: id, subject: subject, continuation: continuation, answerBy: answerBy))
+                // The human chose this program just now and expects its prompt next.
+                pending.insert(
+                    Pending(id: id, subject: subject, continuation: continuation, answerBy: answerBy),
+                    at: isChosen ? 0 : pending.count
+                )
                 showNext()
                 onChange?()
             }
@@ -226,7 +238,7 @@ public final class PromptCenter: ConfirmationPrompt {
             }
             let now = clock.now
             if case .newApp(let app) = next.subject, !pace.allows(app, at: now) {
-                pace.hold(app)
+                pace.hold(app, at: now, queueIsFull: isFull(.newApp))
                 settle(next.id, .onHold)
                 continue
             }

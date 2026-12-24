@@ -76,7 +76,7 @@ public final class SeatOverlay {
         menu = StatusMenu(
             text: names.text, stop: { [weak self] in self?.stopAll() }, resume: { [weak self] in self?.askToResume() },
             openPermissions: { [weak self] in self?.openPermissions() },
-            letNextThrough: { [weak self] in self?.prompts.letNextThrough($0) }, appItems: appItems,
+            choose: { [weak self] in self?.prompts.choose($0) }, appItems: appItems,
             refresh: { [weak self] in
                 self?.watch.refresh()
                 self?.updateMenu()

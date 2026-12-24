@@ -69,6 +69,33 @@ import Testing
         await app.stop()
     }
 
+    /// Nobody knows what a press sets off in a page that is read through accessibility. Inserting text presses
+    /// nothing, so the person is asked and can allow it.
+    @Test func inWebContentTextIsInsertedAfterAnApprovalAndNothingIsPressed() async throws {
+        let window = FakeAccessibleApp()
+        window.add(20, .init(role: "AXWebArea"))
+        window.addButton(21, "Search", to: 20)
+        window.add(22, .init(role: "AXTextField", label: "Name", isField: true), to: 20)
+        let (app, agent) = try await Self.start(window)
+        let search = try #require(try await Self.refs("Search", agent).first)
+        let pressed = try await agent.call("click", ["target": ["element": search]])
+        #expect(pressed["outcome"] as? String == "refused" && pressed["reason"] as? String == "other_control", "\(pressed)")
+        #expect(app.surface.current == nil)
+
+        let name = try #require(try await Self.refs("Name", agent).first)
+        async let answer = agent.call("type_text", ["text": "hello", "target": ["element": name]]) as [String: Any]
+        guard case .action(let request) = try await app.answer(.approve) else {
+            Issue.record("another prompt was shown")
+            return
+        }
+        #expect(request.label == "Name")
+        let typed = try await answer
+        #expect(typed["outcome"] as? String == "done", "\(typed)")
+        #expect(window.text(of: 22) == "hello")
+        #expect(window.pressed.isEmpty)
+        await app.stop()
+    }
+
     @Test func theAppIsConnectedToTheAccessibilityDriver() throws {
         let app = try TestApp(connect: { .included(services: $0, clock: $1) })
         let drivers = Drivers.included(services: app.services, clock: app.clock)

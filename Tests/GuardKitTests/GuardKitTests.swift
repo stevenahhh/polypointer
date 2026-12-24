@@ -366,6 +366,47 @@ import Testing
         #expect(!record.all.contains("late"))
     }
 
+    /// An event hangs, so only the watchdog can let go in time. The stop shortcut is a key itself, so its input
+    /// comes first.
+    @Test(arguments: [
+        ["input"], ["space"], ["loss"], ["release"], ["stop"], ["input", "stop"], ["space", "stop"], ["release", "stop"],
+    ])
+    func everyEndingHurriesTheWatchdog(_ steps: [String]) async {
+        let (hands, holds) = (FakeHands(record), FakeHolds(record))
+        hands.hangs.store(true, ordering: .releasing)
+        let takeover = takeover(holds: holds, hands: hands, releaseLimit: .milliseconds(1))
+        async let result = run(takeover, drag())
+        await hands.isHanging.wait()
+        for (place, step) in steps.enumerated() {
+            let before = holds.hurries.count
+            switch step {
+            case "input": monitor.send(.input)
+            case "space": target.changeSpace()
+            case "loss": holds.lose(isTold: true)
+            case "release": takeover.releaseAll(seat: FakeValidity.seat)
+            default: validity.stop()
+            }
+            if place == 0 || step == "stop" { #expect(holds.hurries.count > before, "\(steps), step \(place)") }
+        }
+        #expect(holds.hurries.allSatisfy { $0 == .milliseconds(250) })
+        hands.goesOn.signal()
+        _ = await result
+        #expect(record.all.filter { $0 == "up button 0" }.count == 1)
+    }
+
+    @Test func aStopDuringTheReleaseHurriesTheWatchdogAgain() async {
+        let (hands, holds) = (FakeHands(record), FakeHolds(record))
+        hands.releaseHangs.store(true, ordering: .releasing)
+        let takeover = takeover(holds: holds, hands: hands, releaseLimit: .milliseconds(1))
+        async let result = run(takeover, drag { [monitor] _, _ in monitor.send(.input) })
+        await hands.isHanging.wait()
+        let before = holds.hurries.count
+        validity.stop()
+        #expect(holds.hurries.count > before)
+        hands.goesOn.signal()
+        _ = await result
+    }
+
     @Test func thereIsOneGestureAtATime() async {
         let takeover = takeover(focus: FakeFocus(refusesASecond: false))
         let inner = Record()

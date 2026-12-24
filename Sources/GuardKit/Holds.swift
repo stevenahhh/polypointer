@@ -33,8 +33,8 @@ public protocol HoldReporting: Sendable {
     func willHold(_ input: HeldInput, in sink: InputSink, for limit: Duration) async -> HoldID?
     /// Never waits.
     func didRelease(_ hold: HoldID)
-    /// Never waits. What is still held after `limit` is let go; an earlier end stays.
-    func letGoSoon(within limit: Duration)
+    /// Never waits. If it is still held after `limit`, it is let go; an earlier end stays.
+    func letGoSoon(_ hold: HoldID, within limit: Duration)
     /// Calls `lost` once, from any thread, as soon as nobody would let go any more; at once if that is so
     /// already. A gesture asks for this before it presses anything.
     func whenLost(_ lost: @escaping @Sendable () -> Void) -> any HoldWatch
@@ -51,7 +51,7 @@ enum HoldMessage: Equatable {
     case released(HoldID)
     /// Asks only for an answer.
     case check(UInt64)
-    case letGoSoon(within: Duration)
+    case letGoSoon(HoldID, within: Duration)
 
     static let size = 11 * 8
     static let longestHold = Duration.seconds(60)
@@ -66,9 +66,10 @@ enum HoldMessage: Equatable {
         case .check(let number):
             words[0] = Self.version | 3 << 8
             words[1] = number
-        case .letGoSoon(let limit):
+        case .letGoSoon(let id, let limit):
             words[0] = Self.version | 4 << 8
-            words[1] = UInt64(max(1, limit / .milliseconds(1)))
+            words[1] = id.number
+            words[6] = UInt64(max(1, limit / .milliseconds(1)))
         case .hold(let id, let input, let sink, let limit, let tag):
             var isKey: UInt64 = 0, isProcess: UInt64 = 0
             words[1] = id.number
@@ -102,8 +103,8 @@ enum HoldMessage: Equatable {
             self = .released(id)
         } else if words[0] == Self.version | 3 << 8 {
             self = .check(words[1])
-        } else if words[0] == Self.version | 4 << 8, words[1] <= 60_000 {
-            self = .letGoSoon(within: .milliseconds(Int64(words[1])))
+        } else if words[0] == Self.version | 4 << 8, words[6] <= 60_000 {
+            self = .letGoSoon(id, within: .milliseconds(Int64(words[6])))
         } else {
             let input: HeldInput
             switch (words[0] >> 16 & 0xFF, words[2]) {

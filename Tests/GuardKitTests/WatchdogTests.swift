@@ -27,7 +27,7 @@ private func nextMessage(_ descriptor: Int32) -> HoldMessage? {
 @Suite struct HoldMessageTests {
     @Test(arguments: [
         hold(1), hold(.max, .button(31), inProcess), hold(3, .key(code: 0xFFFF, flags: .max), inProcess, limit: .milliseconds(1)),
-        .hold(HoldID(number: 4), .shift, .session, limit: .seconds(60), tag: -1), .released(HoldID(number: 9)), .check(10), .letGoSoon(within: .milliseconds(500)),
+        .hold(HoldID(number: 4), .shift, .session, limit: .seconds(60), tag: -1), .released(HoldID(number: 9)), .check(10), .letGoSoon(HoldID(number: 11), within: .milliseconds(500)),
     ])
     func messageArrivesAsItWasSent(_ message: HoldMessage) {
         #expect(message.bytes.count == HoldMessage.size)
@@ -81,12 +81,16 @@ private func nextMessage(_ descriptor: Int32) -> HoldMessage? {
     }
 
     @Test func hurryingOnlyMakesAnEndEarlier() {
-        var keeper = keeper(hold(1, limit: .seconds(1)), hold(2, .shift, limit: .seconds(9)), .letGoSoon(within: .seconds(3)))
+        var keeper = keeper(
+            hold(1, limit: .seconds(1)), hold(2, .shift, limit: .seconds(9)), hold(3, .button(1), limit: .seconds(9)),
+            .letGoSoon(HoldID(number: 1), within: .seconds(3)), .letGoSoon(HoldID(number: 2), within: .seconds(3))
+        )
         #expect(keeper.nextEnd == at(1))
         keeper.expire(now: at(1))
         #expect(keeper.nextEnd == at(3))
         keeper.expire(now: at(3))
         #expect(hands.record.all == ["up button 0 tag 42", "up key 56 tag 42"])
+        #expect(keeper.nextEnd == at(9), "another gesture keeps what it holds")
     }
 
     @Test func neverLetsGoOfWhatThePersonHolds() {

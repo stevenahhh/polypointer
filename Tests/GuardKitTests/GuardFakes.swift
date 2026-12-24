@@ -62,23 +62,38 @@ final class FakeHands: PointerHands {
     let returned = Signal()
     /// While set, a drag hangs until `goesOn`.
     let hangs = Atomic(false)
+    /// The same for a release.
+    let releaseHangs = Atomic(false)
     let isHanging = Signal()
     let goesOn = DispatchSemaphore(value: 0)
     private let canReturn: Bool
 
     init(_ record: Record, canReturn: Bool = true) { (self.record, self.canReturn) = (record, canReturn) }
 
-    var cursor: CGPoint? { Self.start }
+    private let state = Mutex<(cursor: CGPoint, releasedAt: [CGPoint])>((start, []))
+    var cursor: CGPoint? { state.withLock { $0.cursor } }
+    var releasedAt: [CGPoint] { state.withLock { $0.releasedAt } }
+    func personMoves(to point: CGPoint) { state.withLock { $0.cursor = point } }
 
     func returnCursor(to point: CGPoint) -> Bool {
+        if canReturn { state.withLock { $0.cursor = point } }
+        guard point == Self.start else { return canReturn }
         record.add("cursor \(Int(point.x)),\(Int(point.y))")
         returned.fire()
         return canReturn
     }
 
-    func letGo(_ input: HeldInput) { record.add("up \(input.name)") }
+    func letGo(_ input: HeldInput) {
+        if releaseHangs.load(ordering: .acquiring) {
+            isHanging.fire()
+            _ = goesOn.wait(timeout: .now() + 10)
+        }
+        state.withLock { $0.releasedAt.append($0.cursor) }
+        record.add("up \(input.name)")
+    }
     func post(_ event: CGEvent) {
         record.add(event.name)
+        if event.type != .keyDown, event.type != .flagsChanged { state.withLock { $0.cursor = event.location } }
         guard event.type == .leftMouseDragged, hangs.load(ordering: .acquiring) else { return }
         isHanging.fire()
         _ = goesOn.wait(timeout: .now() + 10)
@@ -118,8 +133,11 @@ extension CGEvent {
     static var leftDown: CGEvent { mouse(.leftMouseDown) }
     static var leftUp: CGEvent { mouse(.leftMouseUp) }
 
-    static func mouse(_ type: CGEventType, from state: CGEventSourceStateID = .privateState) -> CGEvent {
-        CGEvent(mouseEventSource: CGEventSource(stateID: state), mouseType: type, mouseCursorPosition: .zero, mouseButton: .left)!
+    static func move(at point: CGPoint) -> CGEvent { mouse(.mouseMoved, at: point) }
+    static func drag(at point: CGPoint) -> CGEvent { mouse(.leftMouseDragged, at: point) }
+
+    static func mouse(_ type: CGEventType, from state: CGEventSourceStateID = .privateState, at point: CGPoint = .zero) -> CGEvent {
+        CGEvent(mouseEventSource: CGEventSource(stateID: state), mouseType: type, mouseCursorPosition: point, mouseButton: .left)!
     }
 
     static func key(_ code: UInt16, isDown: Bool) -> CGEvent {
@@ -167,7 +185,7 @@ final class FakeHolds: HoldReporting {
     private let hurried = Mutex<[Duration]>([])
     /// How soon the watchdog was told to let go by itself.
     var hurries: [Duration] { hurried.withLock { $0 } }
-    func letGoSoon(within limit: Duration) { hurried.withLock { $0.append(limit) } }
+    func letGoSoon(_ hold: HoldID, within limit: Duration) { hurried.withLock { $0.append(limit) } }
 
     private struct Watch: HoldWatch { func stop() {} }
     private let lost = Mutex<(@Sendable () -> Void)?>(nil)

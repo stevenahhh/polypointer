@@ -36,8 +36,8 @@ struct HoldKeeper {
             return nil
         case .check(let number):
             return HoldAnswer(number: number, isKnown: true)
-        case .letGoSoon(let limit):
-            for index in holds.indices { holds[index].end = min(holds[index].end, now + limit) }
+        case .letGoSoon(let id, let limit):
+            for index in holds.indices where holds[index].id == id { holds[index].end = min(holds[index].end, now + limit) }
             return nil
         case .hold(let id, let input, let sink, let limit, let tag):
             let isKnown = holds.count < Self.maxHolds && !holds.contains { $0.id == id } && !hands.personHolds(input)

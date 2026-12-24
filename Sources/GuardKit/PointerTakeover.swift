@@ -166,6 +166,8 @@ public final class PointerGesture: Sendable {
 
     private struct State {
         var held: [(input: HeldInput, id: HoldID)] = []
+        /// What the watchdog still takes for held, also while a release hangs.
+        var known: Set<HoldID> = []
         var posted = 0
         /// Nothing is posted once this is set, and the first cause stays.
         var cause: Cause?
@@ -176,7 +178,7 @@ public final class PointerGesture: Sendable {
 
     /// Longer than the action may take, because the app lets go by itself first.
     private static let grace = Duration.seconds(1)
-    /// After a stop, how long the watchdog leaves the release to this app, which hangs if it takes that long.
+    /// After any ending, how long the watchdog leaves the release to this app, which hangs if it takes that long.
     static let hurry = Duration.milliseconds(250)
 
     let seat: SeatID
@@ -234,7 +236,7 @@ public final class PointerGesture: Sendable {
         }
         guard let id else { return }
         if !person.holds(input) { hands.letGo(input) }
-        holds.didRelease(id)
+        released([id])
     }
 
     func watch(with watch: any PersonWatch) { state.withLock { $0.watch = watch } }
@@ -252,25 +254,38 @@ public final class PointerGesture: Sendable {
 
     /// Called by the event tap, so it leaves the rest to another thread.
     func cut(_ cause: Cause) {
-        if close(cause) { queue.async { [self] in release() } }
+        guard close(cause) else { return }
+        hurry()
+        queue.async { [self] in release() }
     }
 
-    /// Called by the thread that stops, so it waits for nothing.
+    /// Called by the thread that stops, so it waits for nothing. The key of the stop shortcut is input of the
+    /// person, so the gesture may have ended already.
     func stop() {
-        guard close(.released) else { return }
-        holds.letGoSoon(within: Self.hurry)
-        queue.async { [self] in release() }
+        let isFirst = close(.released)
+        hurry()
+        if isFirst { queue.async { [self] in release() } }
+    }
+
+    private func hurry() {
+        for id in state.withLock({ $0.known }) { holds.letGoSoon(id, within: Self.hurry) }
+    }
+
+    private func released(_ ids: [HoldID]) {
+        state.withLock { $0.known.subtract(ids) }
+        for id in ids { holds.didRelease(id) }
     }
 
     /// Lets go of everything and returns the cursor, if that did not happen yet. It waits only for a short time.
     func end(_ cause: Cause) -> Ending {
         _ = close(cause == .finished && !holds.isAvailable ? .unguarded : cause)
+        hurry()
         let isDone = DispatchSemaphore(value: 0)
         queue.async { [self] in
             release()
             isDone.signal()
         }
-        if isDone.wait(timeout: .now() + releaseLimit) == .timedOut { holds.letGoSoon(within: Self.hurry) }
+        _ = isDone.wait(timeout: .now() + releaseLimit)
         return state.withLock { $0.ending ?? Ending(cause: $0.cause ?? cause, posted: $0.posted) }
     }
 
@@ -296,7 +311,7 @@ public final class PointerGesture: Sendable {
         }
         for hold in held.reversed() where !person.holds(hold.input) { hands.letGo(hold.input) }
         let cursorReturned = posted == 0 || hands.returnCursor(to: start)
-        for hold in held { holds.didRelease(hold.id) }
+        released(held.map(\.id))
         state.withLock {
             $0.ending = Ending(cause: cause, posted: posted, focusStayed: focusStayed, cursorReturned: cursorReturned, isComplete: true)
         }
@@ -323,7 +338,10 @@ public final class PointerGesture: Sendable {
         let isOpen = state.withLock { state in
             guard state.cause == nil else { return false }
             state.posted += 1
-            if let holding { state.held.append(holding) }
+            if let holding {
+                state.held.append(holding)
+                state.known.insert(holding.id)
+            }
             return true
         }
         guard isOpen else { throw .stopped }

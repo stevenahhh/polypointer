@@ -71,6 +71,11 @@ enum SeizeGate {
             }
         }
         if arguments.contains("--self-check") { return await SeizeCheck.run() }
+        let seizes = !arguments.contains("--listen") && !arguments.contains("--rest")
+        if seizes, let why = refusalToSeize(isRun: Run.runDirectory != nil, attended: Run.attended) {
+            Run.say(why)
+            return ExitCode.usage
+        }
         let missing = Grant.missing
         guard missing.isEmpty else {
             Run.say("missing grants: \(missing.map(\.rawValue).joined(separator: ", ")); run preflight")
@@ -85,6 +90,12 @@ enum SeizeGate {
         }
         let unplug = arguments.contains("--unplug")
         return arguments.contains("--rest") ? await rest(unplug: unplug) : await measure(unplug: unplug)
+    }
+
+    /// Input of the person does not end an attended run, but while a mouse is seized any key must.
+    static func refusalToSeize(isRun: Bool, attended: Bool) -> String? {
+        if !isRun { return "only scripts/gui-run starts the gate" }
+        return attended ? "nothing is seized in an attended run, because no key would end it" : nil
     }
 
     // MARK: - Before the gate
@@ -336,10 +347,6 @@ enum SeizeGate {
 
     @MainActor
     private static func measure(unplug: Bool) async -> Int32 {
-        guard Run.runDirectory != nil else {
-            Run.say("only scripts/gui-run starts the gate")
-            return ExitCode.usage
-        }
         let texts = [variable, keepVariable].map { ProcessInfo.processInfo.environment[$0] ?? "" }
         let names = texts.map { DeviceName($0) }
         guard zip(texts, names).allSatisfy({ $0.isEmpty || $1 != nil }) else {
@@ -763,7 +770,7 @@ final class SeizeHolder {
     /// Nil also when the person cannot see the page.
     init?(_ order: HoldOrder, log: GateLog?) {
         var ends: [Int32] = [-1, -1]
-        guard order.isSimulated || SeizeGate.guide.isOnScreen,
+        guard order.isSimulated || SeizeGate.guide.isOnScreen && !Run.attended,
               let child = try? ChildProcess.make(.own, ["seize-gate", "--hold"]), let data = try? JSONEncoder().encode(order), socketpair(AF_UNIX, SOCK_STREAM, 0, &ends) == 0
         else { return nil }
         process = child

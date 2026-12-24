@@ -21,6 +21,10 @@ enum SeizeCheck {
         check("without the window no child starts", SeizeHolder(real, log: nil) == nil)
         check("without the window no mouse is opened", isRefusedWithoutWindow(seize: true) && isRefusedWithoutWindow(seize: false))
 
+        check("a run marked as attended seizes nothing", SeizeGate.refusalToSeize(isRun: true, attended: true) != nil
+            && SeizeGate.refusalToSeize(isRun: false, attended: false) != nil
+            && SeizeGate.refusalToSeize(isRun: true, attended: false) == nil)
+
         let place = NSTemporaryDirectory() + "pp-run-check-\(UUID().uuidString)"
         guard mkdir(place, 0o700) == 0 else { return ExitCode.failure }
         defer { try? FileManager.default.removeItem(atPath: place) }

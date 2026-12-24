@@ -49,6 +49,16 @@ enum OverlayCheck {
             && code(["1 press": .pass], complete: false) == ExitCode.notRun && code(["9": .pass, "6": .fail]) == ExitCode.failure)
         check("the last line says why", OverlaySession.report(.clicks, end: "finished", ["1 mouse": .skipped], ["1 mouse": "by the owner"], isComplete: true)
             .line.contains("1 mouse skipped (by the owner)"))
+        func line(_ results: [String: OverlaySession.Result], complete: Bool = true) -> (own: Bool, onlyProgram: Bool, code: Int32) {
+            let report = OverlaySession.report(.clicks, end: "finished", results, [:], isComplete: complete)
+            return (report.line.contains("every step of the person PASSED"), report.line.contains("only clicks posted by the program"), report.code)
+        }
+        check("the last line tells the steps of the person from posted clicks",
+            line(["9": .pass, "3 process": .untested]) == (true, true, ExitCode.notRun) && line(["9": .pass, "3 hid": .pass]) == (true, false, ExitCode.ok)
+                && line(["9": .pass, "3 hid": .fail]) == (true, true, ExitCode.failure))
+        check("a skipped, failed or missing step of the person has not passed",
+            !line(["9": .pass, "1 mouse": .skipped, "3 process": .untested]).own && !line(["9": .pass, "6": .fail]).own
+                && !line(["1 press": .pass], complete: false).own && !line(["3 hid": .pass]).own)
         check("forged fields survived", fact(true, 0).looksLikeHardware)
         check("a changed field did not survive", !fact(true, 0, origin: .harness).looksLikeHardware)
 

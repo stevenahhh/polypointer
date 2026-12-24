@@ -106,8 +106,13 @@ final class OverlaySession {
         let steps = results.sorted { $0.key < $1.key }.map { name, result in
             "\(name) \(result.rawValue)" + (reasons[name].map { " (\($0))" } ?? "")
         }
+        // The forged clicks before step 4 are measured without the person.
+        let own = results.filter { !$0.key.hasPrefix("3 ") }, others = results.count - own.count
+        let ownPassed = isComplete && !own.isEmpty && own.values.allSatisfy { $0 == .pass }
+        let person = "every step of the person \(ownPassed ? "PASSED" : "has NOT passed")"
+            + (ownPassed && !isPassed && others > 0 ? ", only clicks posted by the program have not" : "")
         let left = reasons.keys.filter { results[$0] == nil }.sorted().map { "\($0) left out (\(reasons[$0]!))" }
-        return ("guided session \(part.rawValue) \(word), \(end): " + (steps + left).joined(separator: "; "), code)
+        return ("guided session \(part.rawValue) \(word), \(end); \(person): " + (steps + left).joined(separator: "; "), code)
     }
 
     // MARK: Steps

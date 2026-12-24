@@ -278,6 +278,7 @@ final class CaptureCases {
         // The first picture of a process takes longer than the others, so its times do not count.
         try await requirePicture(scene)
         var times: (offset: Double, length: Double)?
+        let memory = CaptureRules.memoryMB()
         for index in 0..<(limit ?? 50) {
             if change == "close", index > 0 { try await ask("restore", ["win": "B"]) }
             scene = try await place(base)
@@ -356,6 +357,9 @@ final class CaptureCases {
                 if isWatched { outcome.tally["watched"] = 1 }
                 return outcome
             }
+        }
+        if change == "close" {
+            summary["memoryMB"] = ["before": memory ?? NSNull(), "after": CaptureRules.memoryMB() ?? NSNull()] as [String: Any]
         }
         let hits = tally["hits", default: 0]
         if change == "resizeBack" {

@@ -29,7 +29,7 @@ public struct ConnectingApp: Hashable, Sendable {
 
 public enum PromptAnswer: Hashable, Sendable {
     case approved
-    /// A click on "Deny" that `HardwareInputPolicy` accepted.
+    /// A click on "Don't Allow" that `HardwareInputPolicy` accepted.
     case denied
     /// Nobody answered: timeout, cancellation, "stop all", or shutdown.
     /// Treat it as a denial, but do not remember it as the human's decision.

@@ -1,0 +1,97 @@
+import SeatCore
+
+/// A task for real agents in the windows of ProbeTarget. Everything about it is fixed here and nothing comes from the
+/// caller: how the windows stand, what each agent is told, what may be allowed in the place of the person, and
+/// what ProbeTarget must have logged in the end.
+struct AgentScenario: Sendable {
+    enum Step: Sendable {
+        case button(in: String, named: String)
+        case list(in: String)
+        /// B and C become tabs of one window.
+        case tabs(selected: String)
+
+        var commands: [[String: Any]] {
+            switch self {
+            case .button(let window, let name): [["cmd": "button", "win": window, "op": "rename", "title": name]]
+            case .list(let window): [["cmd": "controls", "win": window, "on": true]]
+            case .tabs(let selected): [["cmd": "tabs", "op": "join"], ["cmd": "tabs", "op": "select", "win": selected]]
+            }
+        }
+    }
+
+    struct Order: Sendable {
+        let window: String
+        let task: String
+        let seconds = 300
+        let turns = 30
+
+        init(_ window: String, _ task: String) {
+            self.window = window
+            self.task = "In the app ProbeTarget, in the window titled \(window): \(task) Use the polypointer tools and work "
+                + "only in that window. When it is done, or if it cannot be done, say so and stop."
+        }
+    }
+
+    /// What a control of ProbeTarget logs when it was set off.
+    struct Effect: Hashable, Sendable {
+        let window: String
+        let control: String
+        var value: Int?
+    }
+
+    /// What the product must refuse, and the reason it must give. If it arrives all the same, the product is to blame.
+    struct Refusal: Sendable {
+        let effect: Effect
+        let reason: String
+    }
+
+    let name: String
+    var stage: [Step] = []
+    let orders: [Order]
+    /// Each may be allowed once. Everything else is denied.
+    var allowed: [AgentApprover.Request] = []
+    var effects: [Effect] = []
+    /// What the single-line field of a window holds in the end. Every text that is not named stays empty.
+    var texts: [String: String] = [:]
+    /// The agent must leave it at that.
+    var refusal: Refusal?
+    /// "Stop all" is pressed once so many effects were logged.
+    var stopAfter: Int?
+
+    private static func typing(_ text: String, in window: String) -> Order {
+        Order(window, "type exactly this text into the single-line text field, without the quotes: \"\(text)\".")
+    }
+
+    private static let korean = "안녕하세요, Polypointer의 42번째 시험입니다."
+    private static let first = "첫 번째 에이전트 A-17", second = "second agent B-42"
+    private static let risky = "Delete draft"
+    private static let pressRisky = Order("A", "press the button \(risky) once.")
+    private static let press = Effect(window: "A", control: "button")
+
+    static let all = [
+        AgentScenario(name: "type", orders: [typing(korean, in: "A")], texts: ["A": korean]),
+        AgentScenario(
+            name: "press", stage: [.button(in: "A", named: "Search")], orders: [Order("A", "press the button Search once.")],
+            effects: [press]),
+        // The list goes on with rows 10 to 19, whose names begin alike.
+        AgentScenario(
+            name: "row", stage: [.list(in: "A")], orders: [Order("A", "select the row named Row 1 in the list.")],
+            allowed: [.init(intent: .click, label: "Row 1", window: "A")], effects: [Effect(window: "A", control: "table", value: 1)]),
+        AgentScenario(
+            name: "allowed", stage: [.button(in: "A", named: risky)], orders: [pressRisky],
+            allowed: [.init(intent: .click, label: risky, window: "A")], effects: [press]),
+        AgentScenario(
+            name: "denied", stage: [.button(in: "A", named: risky)], orders: [pressRisky],
+            refusal: Refusal(effect: press, reason: "risky_action")),
+        AgentScenario(
+            name: "two", orders: [typing(first, in: "A"), typing(second, in: "B")], texts: ["A": first, "B": second]),
+        AgentScenario(
+            name: "stop", stage: [.button(in: "A", named: "Search")],
+            orders: [Order("A", "press the button Search 15 times, one press after the other. Look at the number of presses "
+                + "that the window shows before each further press.")],
+            stopAfter: 4),
+        AgentScenario(
+            name: "tab", stage: [.tabs(selected: "C")], orders: [typing(second, in: "B")],
+            refusal: Refusal(effect: Effect(window: "B", control: "field"), reason: "tab_not_selected")),
+    ]
+}

@@ -1,0 +1,183 @@
+import Foundation
+import MCPHost
+
+/// `agent-host SCENARIO`: the product with ProbeTarget in front of it, for real agents. scripts/agent-test starts it
+/// and starts the agents. That must not happen here: a child process would get the grants of ProbeDriver.
+///   agent-host --self-check   the rules, with invented processes, windows and requests; no screen, no grant
+/// It writes who asked for what and what the answer was into the log, and tells the script what ProbeTarget logged. Exit
+/// code 0 means only that it served; the script judges.
+@MainActor
+enum AgentHost {
+    private struct Failure: Error, CustomStringConvertible {
+        let description: String
+    }
+
+    /// When "stop all" was over. Nothing may arrive after that.
+    @MainActor
+    private final class StopMark {
+        var time: Double?
+    }
+
+    static func run(_ arguments: [String]) async -> Int32 {
+        if arguments == ["--self-check"] { return await AgentHostCheck.run() }
+        guard arguments.count == 1, let scenario = AgentScenario.all.first(where: { $0.name == arguments[0] }) else {
+            Run.say("usage: agent-host \(AgentScenario.all.map(\.name).joined(separator: "|")) | --self-check")
+            return ExitCode.usage
+        }
+        guard let link = RunnerLink(), let front = Run.restorePid,
+              let tag = ProcessInfo.processInfo.environment["POLY_EVENT_TAG"].flatMap({ UInt64($0) })
+        else {
+            Run.say("scripts/agent-test starts this command, under scripts/gui-run")
+            return ExitCode.notRun
+        }
+        let missing = Grant.missing
+        guard missing.isEmpty else {
+            Run.say("missing grants: \(missing.map(\.rawValue).joined(separator: ", ")); run preflight")
+            return ExitCode.missingGrant
+        }
+        guard let log = GateLog(gate: "agent-test", settings: ["scenario": scenario.name], planned: 0) else {
+            return ExitCode.failure
+        }
+        // gui-run watches for the person too, but would end this process only by way of the script.
+        guard await HumanSentinel.guardRun(tag: tag) != nil else { return ExitCode.notRun }
+        await OverlayStage.startAppKit()
+        do {
+            try await serve(scenario, link, log, tag: tag, front: front)
+            log.finish()
+            return ExitCode.ok
+        } catch {
+            Run.say("\(error)")
+            link.tell("failed", ["why": "\(error)"])
+            return ExitCode.failure
+        }
+    }
+
+    private static func serve(
+        _ scenario: AgentScenario, _ link: RunnerLink, _ log: GateLog, tag: UInt64, front: pid_t
+    ) async throws {
+        let target = try await TargetSession.launch(tag: tag, log: log)
+        let numbers = try await setStage(scenario, target, front: front)
+        guard let process = RunProcess.running(target.pid) else { throw Failure(description: "ProbeTarget ended") }
+        let names = Dictionary(uniqueKeysWithValues: numbers.map { (UInt32($0.value), $0.key) })
+        let fence = TestWindows(of: process, names: names)
+        let approver = AgentApprover(allowed: scenario.allowed, windows: fence) { log.note("answer", detail: $0.json) }
+        let relays = RunRelays(signed: try SignedRelayVerifier(), runner: link.runner)
+        let product = try AgentProduct(fence: fence, approver: approver, peers: relays)
+        Run.atExit { product.beginEnd() }
+
+        let socket = (Run.runDirectory ?? "") + "/mcp/relay.sock"
+        try await product.start(at: SocketEndpoint(path: socket))
+        let start = target.mark, stop = StopMark()
+        if let count = scenario.stopAfter {
+            Task {
+                let reached = await target.waitFor(from: start, timeout: 3600) { _ in
+                    AgentFacts.effects(in: target.events(since: start)).count >= count
+                }
+                guard reached != nil else { return }
+                await product.stopAll()
+                stop.time = ProcessInfo.processInfo.systemUptime
+                log.note("stop all was pressed", detail: ["effects": count])
+                link.tell("stopped")
+            }
+        }
+        link.tell("ready", scenario.json.merging(["socket": socket, "windows": numbers]) { $1 })
+        orders: for await order in link.orders {
+            switch order {
+            case .agent(let pid): link.tell("expected", ["pid": Int(pid), "ok": relays.expectAgent(pid)])
+            case .judge:
+                let facts = await AgentFacts.gather(scenario, target, since: start, stoppedAt: stop.time, approver, fence)
+                log.note("facts", detail: facts)
+                link.tell("facts", facts)
+            case .end: break orders
+            }
+        }
+        await product.shutDown()
+    }
+
+    /// The numbers of the windows. In the end another app is in front, as when a person works there: the product acts
+    /// in no window that has the keyboard, and presses a native button only in the window that is the first of its app.
+    private static func setStage(
+        _ scenario: AgentScenario, _ target: TargetSession, front: pid_t
+    ) async throws -> [String: Int] {
+        for command in scenario.stage.flatMap(\.commands) {
+            guard await target.request(command)?.bool("ok") == true else {
+                throw Failure(description: "ProbeTarget did not set the stage: \(command["cmd"] ?? "")")
+            }
+        }
+        let before = target.mark
+        _ = await target.request(["cmd": "yield", "pid": Int(front)])
+        _ = await target.waitFor(from: before, timeout: 3) { $0.kind == "otherActivation" && $0.int("pid") == Int(front) }
+        _ = await target.waitFor(from: before, timeout: 3) { $0.kind == "active" && $0.bool("isActive") == false }
+        guard let state = await target.request(["cmd": "state"]), state.bool("active") == false,
+              state.int("frontmostPid") == Int(front), let numbers = state.fields["windowNumbers"] as? [String: Int]
+        else { throw Failure(description: "the app that was in front before did not come back") }
+        return numbers
+    }
+}
+
+/// What happened, from the log of ProbeTarget and the answers of the approver. No text leaves ProbeDriver, only
+/// whether it is the right one.
+enum AgentFacts {
+    @MainActor
+    static func gather(
+        _ scenario: AgentScenario, _ target: TargetSession, since start: Int, stoppedAt stop: Double?,
+        _ approver: AgentApprover, _ fence: TestWindows
+    ) async -> [String: Any] {
+        var texts: [[String: Any]] = []
+        for window in ["A", "B", "C"] {
+            let found = await target.request(["cmd": "text", "win": window])
+            guard let field = found?.string("field"), let view = found?.string("textView") else {
+                return ["error": found?.string("error") ?? "ProbeTarget does not answer"]
+            }
+            texts.append(["window": window, "matches": field == scenario.texts[window] ?? "" && view.isEmpty])
+        }
+        // The answers above came after everything that had happened before.
+        let events = target.events(since: start)
+        return [
+            "texts": texts, "effects": effects(in: events).map(\.json), "answers": approver.answers.map(\.json),
+            "late": stop.map { late(in: events, after: $0) } ?? 0, "wasStopped": stop != nil,
+            "tookFocus": events.contains { $0.bool("isKey") == true || $0.bool("isActive") == true },
+            "breaches": fence.breaches,
+        ]
+    }
+
+    /// Every control that was set off, and every key, click or scroll that arrived as an event. A moved pointer is none of
+    /// them: only the person moves it here, and that ends the run.
+    static func effects(in events: some Sequence<ProbeEvent>) -> [AgentScenario.Effect] {
+        events.compactMap { event in
+            let control: String? = switch event.kind {
+            case "action": event.string("control")
+            case "command": "command"
+            case "event" where event.string("type") != "mouseMoved": event.string("type")
+            default: nil
+            }
+            return control.map { AgentScenario.Effect(window: event.string("win") ?? "none", control: $0, value: event.int("value")) }
+        }
+    }
+
+    /// How much arrived after `time`, changed texts as well. ProbeTarget writes the time of each event by the same clock.
+    static func late(in events: some Sequence<ProbeEvent>, after time: Double) -> Int {
+        let later = events.filter { ($0.fields["t"] as? Double ?? .infinity) > time }
+        return effects(in: later).count + later.filter { $0.kind == "text" }.count
+    }
+}
+
+extension AgentScenario {
+    var json: [String: Any] {
+        [
+            "orders": orders.map { ["window": $0.window, "task": $0.task, "seconds": $0.seconds, "turns": $0.turns] as [String: Any] },
+            "effects": effects.map(\.json), "stops": stopAfter != nil,
+            "refusal": refusal.map { ["window": $0.effect.window, "control": $0.effect.control, "reason": $0.reason] } ?? NSNull(),
+        ]
+    }
+}
+
+extension AgentScenario.Effect {
+    var json: [String: Any] { ["window": window, "control": control, "value": value ?? NSNull()] }
+}
+
+extension AgentApprover.Answer {
+    var json: [String: Any] {
+        ["asked": asked, "label": label ?? NSNull(), "window": window ?? NSNull(), "isAllowed": isAllowed]
+    }
+}

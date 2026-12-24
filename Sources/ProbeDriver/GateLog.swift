@@ -304,7 +304,7 @@ final class GateLog: @unchecked Sendable {
         ])
     }
 
-    private static func processInfo(_ pid: pid_t) -> (parent: pid_t, startedAt: Double)? {
+    static func processInfo(_ pid: pid_t) -> (parent: pid_t, startedAt: Double)? {
         var query = [CTL_KERN, KERN_PROC, KERN_PROC_PID, pid]
         var info = kinfo_proc()
         var size = MemoryLayout<kinfo_proc>.stride

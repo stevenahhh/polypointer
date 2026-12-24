@@ -42,7 +42,7 @@ public struct PeerToken: Hashable, Sendable {
     }
 
     /// The process identifier, the sixth word of a token (`audit_token_to_pid` in libbsm).
-    var pid: pid_t { pid_t(bitPattern: words[5]) }
+    package var pid: pid_t { pid_t(bitPattern: words[5]) }
 
     var data: Data { words.withUnsafeBytes { Data($0) } }
 

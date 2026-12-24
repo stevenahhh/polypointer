@@ -18,8 +18,10 @@ has already.
 
 The agent can solve its task only through the one MCP server it is given:
   - it is offered a fixed list of tools, those of that server. No extension, skill, prompt template or instruction
-    file of the person is loaded, no memory, no other MCP server and no subagents. The extensions that are built
-    into omo cannot be switched off; without a tool on that list the model cannot use them;
+    file of the person is loaded, no memory and no subagents. The extensions that are built into omo cannot be
+    switched off; without a tool on that list the model cannot use them;
+  - omo also starts the MCP servers that the person has in ~/.omo/agent/mcp.json; try-isolation showed it for omo 5.1.187.
+    This script then ends the run before the model is asked, but by then their programs have run;
   - Claude Code, which omo starts for this provider, gets no tools, settings, connectors or MCP servers of its own. It
     adds an empty placeholder to the list, which does nothing;
   - it starts in an empty directory, and nothing of the caller's environment reaches it;

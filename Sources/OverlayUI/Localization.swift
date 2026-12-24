@@ -23,6 +23,7 @@ enum Message: String, CaseIterable, Sendable {
     case stuckTitle = "stuck.title"
     case stuckDetail = "stuck.detail"
     case activityIdle = "activity.idle"
+    case activityApproval = "activity.approval"
     case activityClick = "activity.click"
     case activityHover = "activity.hover"
     case activityTypeText = "activity.typeText"

@@ -20,7 +20,7 @@ private final class OverlayHarness {
     init(engine: (any SeatControl)? = nil) {
         control = FakeControl()
         overlay = SeatOverlay(
-            control: engine ?? control, names: SeatNames(directory: directory, text: Localizer(preferences: ["en"])),
+            control: engine ?? control, clock: InstantClock(), names: SeatNames(directory: directory, text: Localizer(preferences: ["en"])),
             deck: cursors.deck, ticker: cursors.ticker, registrar: registrar, prompts: prompt.center, promptPanel: nil,
             permissions: PermissionCenter(access: FakePermissionAccess()),
             appItems: { [NSMenuItem(title: "Quit", action: nil, keyEquivalent: "")] }
@@ -30,7 +30,14 @@ private final class OverlayHarness {
     /// The change happens in the engine, and the overlay shows the state after it.
     func apply(_ event: CursorEvent) {
         traces.apply(control.change(event))
-        overlay.show(SeatBoard(snapshot: control.truth, traces: traces))
+        showEngine()
+    }
+
+    func showEngine() { overlay.show(SeatBoard(snapshot: control.truth, traces: traces)) }
+
+    /// Returns once no timer runs; pauses and cancelled timers end by themselves.
+    func timersEnd() async throws {
+        try await within { [overlay = overlay!] in while await overlay.activity.timers > 0 { await Task.yield() } }
     }
 
     var titles: [String] { overlay.menuItems.map(\.title) }
@@ -65,6 +72,52 @@ struct OverlayTests {
         harness.apply(.finished(Fixture.receipt(seat, .uncertain(Observation("sent")))))
         #expect(harness.details.first?.hasPrefix("Result not confirmed") == true)
         #expect(harness.titles.last == "Quit")
+    }
+
+    @Test func anActionThatWaitsForApprovalSaysSo() async throws {
+        harness.apply(.opened(seat))
+        harness.apply(Fixture.acting(seat, nil))
+        #expect(harness.details.first?.hasPrefix("Clicking") == true)
+        let request = try await harness.prompt.ask()
+        #expect(harness.details == ["Waiting for your approval: \u{2068}Editor\u{2069}, \u{2068}Notes\u{2069}"])
+        harness.prompt.settle()
+        harness.prompt.click(.approve)
+        #expect(harness.details.first?.hasPrefix("Clicking") == true)
+        _ = try await within { await request.value }
+    }
+
+    @Test func aSecondStopFromHereDoesNotUndoALaterResume() async throws {
+        try await within { await overlay.stopAll().value }
+        harness.showEngine()
+        let second = overlay.stopAll()
+        let resume = try #require(overlay.askToResume())
+        try await harness.prompt.surface.shown.wait()
+        try await within { await second.value }
+        harness.showEngine()
+        #expect(harness.control.truth.stopEpoch == 2)
+        #expect(harness.prompt.surface.isVisible)
+        harness.prompt.settle()
+        harness.prompt.click(.approve)
+        try await within { await resume.value }
+        #expect(harness.control.calls == ["stop", "stop", "resume"])
+    }
+
+    @Test func aForeignStopTheOverlayHasNotSeenStillWins() async throws {
+        try await within { await overlay.stopAll().value }
+        harness.showEngine()
+        let resume = try #require(overlay.askToResume())
+        try await harness.prompt.surface.shown.wait()
+        _ = harness.control.change(.stopped(epoch: 2))
+        harness.prompt.settle()
+        harness.prompt.click(.approve)
+        try await within { await resume.value }
+        #expect(harness.control.calls == ["stop"])
+
+        let later = try #require(overlay.askToResume())
+        try await harness.prompt.surface.shown.wait(for: 2)
+        harness.showEngine()
+        #expect(!harness.prompt.surface.isVisible)
+        try await within { await later.value }
     }
 
     @Test func stopAndResumeNeverChangePlace() {
@@ -190,7 +243,7 @@ struct OverlayTests {
         harness.cursors.ticker.tick(1)
         harness.cursors.ticker.tick(2)
         #expect(harness.cursors.surface(slot: 0)?.tip == CGPoint(x: 110, y: 120))
-        try await harness.prompt.timersEnd()
+        try await harness.timersEnd()
         #expect(overlay.activity == OverlayActivity(displayLinks: 0, timers: 0))
     }
 
@@ -238,7 +291,7 @@ struct OverlayTests {
         #expect(harness.prompt.surface.history.count == 1)
         harness.apply(.leased(seat, Fixture.otherWindow))
         #expect(harness.cursors.surfaces.count == 1)
-        try await harness.prompt.timersEnd()
+        try await harness.timersEnd()
         #expect(overlay.activity == OverlayActivity(displayLinks: 0, timers: 0))
     }
 
@@ -251,6 +304,8 @@ struct OverlayTests {
         try await asked.wait(for: 2)
         let request = try await harness.prompt.ask()
         try await asked.wait(for: 3)
+        overlay.refresh()
+        try await asked.wait(for: 4)
         overlay.prompts.cancelAll()
         _ = try await within { await request.value }
     }
@@ -274,7 +329,7 @@ struct OverlayTests {
         )
         panel.center = center
         let overlay = SeatOverlay(
-            control: harness.control, names: names, deck: harness.cursors.deck, ticker: harness.cursors.ticker,
+            control: harness.control, clock: InstantClock(), names: names, deck: harness.cursors.deck, ticker: harness.cursors.ticker,
             registrar: harness.registrar, prompts: center, promptPanel: panel,
             permissions: PermissionCenter(access: FakePermissionAccess()), appItems: { [] }
         )
@@ -324,6 +379,7 @@ struct StopControlTests {
         let stopSent = Counter()
         let release = Counter()
         let control = StopControl(
+            stopEpoch: { 0 },
             stopAll: {
                 calls.withLock { $0.append("stop") }
                 stopSent.add()
@@ -346,7 +402,7 @@ struct StopControlTests {
 
     @Test func aResumeThatHasNotStartedIsDroppedByAStop() async throws {
         let resumed = Counter()
-        let control = StopControl(stopAll: {}, resumeAll: { resumed.add() })
+        let control = StopControl(stopEpoch: { 0 }, stopAll: {}, resumeAll: { resumed.add() })
         let resume = control.resume(decidedAfter: control.mark)
         let stop = control.stop()
         try await within { await resume.value }
@@ -356,13 +412,13 @@ struct StopControlTests {
 
     @Test func aResumeDecidedBeforeAStopIsDroppedEvenIfItIsSentLater() async throws {
         let resumed = Counter()
-        let control = StopControl(stopAll: {}, resumeAll: { resumed.add() })
+        let control = StopControl(stopEpoch: { 0 }, stopAll: {}, resumeAll: { resumed.add() })
         let mark = control.mark
         control.stop()
         try await within { await control.resume(decidedAfter: mark).value }
         #expect(resumed.count == 0)
         let later = control.mark
-        control.noteStop()
+        #expect(control.noteStops(epoch: 2))
         try await within { await control.resume(decidedAfter: later).value }
         #expect(resumed.count == 0)
     }
@@ -372,6 +428,7 @@ struct StopControlTests {
         let entered = Counter()
         let release = Counter()
         let control = StopControl(
+            stopEpoch: { 0 },
             stopAll: {
                 entered.add()
                 try? await release.wait()

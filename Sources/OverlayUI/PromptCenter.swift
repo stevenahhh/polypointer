@@ -17,7 +17,7 @@ public struct ConnectingApp: Hashable, Sendable {
 
 public enum PromptAnswer: Hashable, Sendable {
     case approved
-    /// The human clicked "Deny".
+    /// A click on "Deny" that `HardwareInputPolicy` accepted.
     case denied
     /// Nobody answered: timeout, cancellation, "stop all", shutdown or too many open requests.
     /// Treat it as a denial, but do not remember it as the human's decision.
@@ -83,8 +83,8 @@ public final class PromptCenter: ConfirmationPrompt {
     private var press: Press?
     private var nextID: UInt64 = 0
     private var isClosed = false
-    /// The engine sends no event when an action starts to wait for an answer.
-    var onRequest: (@MainActor () -> Void)?
+    /// A request was opened or ended. The engine has no event for an action that starts to wait.
+    var onChange: (@MainActor () -> Void)?
     /// Timers that have not ended yet. A cancelled one stays until its task is really over.
     private(set) var timers: [UInt64: Task<Void, Never>] = [:]
 
@@ -109,6 +109,11 @@ public final class PromptCenter: ConfirmationPrompt {
 
     var openRequests: Int { pending.count }
 
+    /// Seats with an action that waits for an answer, on screen or queued.
+    var waitingSeats: Set<SeatID> {
+        Set(pending.compactMap { if case .action(let request) = $0.subject { request.seat } else { nil } })
+    }
+
     func answer(_ subject: PromptSubject) async -> PromptAnswer {
         let open = pending.count { $0.subject.kind == subject.kind }
         guard !isClosed, !Task.isCancelled, open < Self.limits[subject.kind, default: 0] else { return .unanswered }
@@ -119,7 +124,7 @@ public final class PromptCenter: ConfirmationPrompt {
             await withCheckedContinuation { continuation in
                 pending.append(Pending(id: id, subject: subject, continuation: continuation, answerBy: answerBy))
                 showNext()
-                onRequest?()
+                onChange?()
             }
         } onCancel: {
             // Runs after the request was added: nothing above gives up the main actor.
@@ -173,6 +178,7 @@ public final class PromptCenter: ConfirmationPrompt {
             showNext()
         }
         request.continuation.resume(returning: answer)
+        onChange?()
     }
 
     /// Requests from seats and the human's own resume come before connecting apps. One that can no

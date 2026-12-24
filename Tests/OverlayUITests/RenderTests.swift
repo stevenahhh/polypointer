@@ -86,6 +86,23 @@ struct RenderTests {
         }
     }
 
+    /// The path is already cut in the middle, so the layout must not cut its end off again.
+    @Test(arguments: LongClusterTests.hostile + [PathTests.nested, PathTests.wideWords])
+    func theLayoutShowsTheEndOfAPath(raw: String) throws {
+        for language in ["en", "ko"] {
+            let content = PromptContent(.newApp(ConnectingApp(name: "Tool", bundleIdentifier: nil, path: raw)), names: names(language, long: false))
+            let value = try #require(content.rows.last?.value)
+            let view = PromptView(content, onDown: { _, _ in }, onUp: { _, _ in })
+            try check(view, "prompt-path\(raw.hasSuffix("tool-name") ? "" : "\(raw.unicodeScalars.count)")-\(language)", .aqua)
+            func labels(_ parent: NSView) -> [NSTextField] { parent.subviews.flatMap { ($0 as? NSTextField).map { [$0] } ?? labels($0) } }
+            let label = try #require(labels(view).first { $0.stringValue == value })
+            let whole = label.attributedStringValue.boundingRect(
+                with: CGSize(width: label.bounds.width - 4, height: 10_000), options: [.usesLineFragmentOrigin]
+            )
+            #expect(whole.height <= label.bounds.height + 1, "\(language): \(value)")
+        }
+    }
+
     @Test(arguments: ["en", "ko"], [NSAppearance.Name.aqua, .darkAqua])
     func thePermissionPageFitsItsText(language: String, appearance: NSAppearance.Name) throws {
         let access = FakePermissionAccess()

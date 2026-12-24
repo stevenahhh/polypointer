@@ -7,7 +7,7 @@ enum UntrustedText {
     static let maxLength = 80
     /// Some scripts join any number of scalars into one character, so scalars are limited as well.
     static let maxScalarsPerCharacter = 8
-    /// Input past this many scalars is never read, so a huge title costs nothing.
+    /// Input past this many scalars, counted from the end in use, is never read: a huge title costs nothing.
     private static let maxInputScalars = 1000
     private static let maxStackedMarks = 3
     private static let ellipsis = "\u{2026}"
@@ -17,9 +17,34 @@ enum UntrustedText {
     static func clean(_ raw: String?, maxLength: Int = maxLength) -> String? {
         guard let raw else { return nil }
         let head = raw.unicodeScalars.prefix(maxInputScalars)
-        var isCut = head.endIndex != raw.unicodeScalars.endIndex
+        let (text, isReduced) = visible(head)
+        let (kept, isShortened) = limited(text, to: maxLength)
+        guard !kept.isEmpty else { return nil }
+        let isCut = head.endIndex != raw.unicodeScalars.endIndex || isReduced || isShortened
+        return isCut ? kept + ellipsis : kept
+    }
+
+    /// Like `clean`, but what does not fit is cut out of the middle, so a path keeps the name of
+    /// the program at its end. The result also fits `width` when drawn with `font` on one line.
+    static func cleanPath(_ raw: String?, width: CGFloat, font: NSFont) -> String? {
+        guard let whole = clean(raw), let raw else { return nil }
+        func fits(_ text: String) -> Bool { (text as NSString).size(withAttributes: [.font: font]).width <= width }
+        if !whole.hasSuffix(ellipsis), fits(whole) { return whole }
+        let end = visible(raw.unicodeScalars.suffix(maxInputScalars)).text
+        var tail = String(limited(String(end.reversed()), to: maxLength * 2 / 3).text.reversed())
+        guard !tail.isEmpty else { return fit(whole, width: width, font: font) }
+        var head = limited(whole, to: maxLength / 3 - 1).text
+        // Both ends shrink in proportion: the start says where the program is, the end what it is.
+        while !fits(head + ellipsis + tail), !tail.isEmpty {
+            if head.count * 2 > tail.count { head.removeLast() } else { tail.removeFirst() }
+        }
+        return head + ellipsis + tail
+    }
+
+    private static func visible(_ scalars: some Collection<Unicode.Scalar>) -> (text: String, isReduced: Bool) {
+        var isReduced = false
         // Composed first, so decomposed Hangul (common in file names) is not taken for stacked marks.
-        let composed = String(String.UnicodeScalarView(head)).precomposedStringWithCanonicalMapping
+        let composed = String(String.UnicodeScalarView(scalars)).precomposedStringWithCanonicalMapping
         var kept = String.UnicodeScalarView()
         var marks = 0
         var pendingSpace = false
@@ -37,7 +62,7 @@ enum UntrustedText {
                 if kept.isEmpty { continue }
                 marks += 1
                 if marks > maxStackedMarks {
-                    isCut = true
+                    isReduced = true
                     continue
                 }
             default:
@@ -47,30 +72,25 @@ enum UntrustedText {
             pendingSpace = false
             kept.append(scalar)
         }
+        return (String(kept), isReduced)
+    }
 
+    private static func limited(_ text: String, to maxLength: Int) -> (text: String, isShortened: Bool) {
         var result = String.UnicodeScalarView()
         var length = 0
-        for character in String(kept) {
+        for character in text {
             let scalars = character.unicodeScalars.prefix(maxScalarsPerCharacter)
-            guard length < maxLength, result.count + scalars.count <= 2 * maxLength else {
-                isCut = true
-                break
-            }
+            guard length < maxLength, result.count + scalars.count <= 2 * maxLength else { return (String(result), true) }
             result.append(contentsOf: scalars)
             length += 1
             // The next character could join a shortened one and make it long again.
-            if scalars.endIndex != character.unicodeScalars.endIndex {
-                isCut = true
-                break
-            }
+            if scalars.endIndex != character.unicodeScalars.endIndex { return (String(result), true) }
         }
-        guard !result.isEmpty else { return nil }
-        return isCut ? String(result) + ellipsis : String(result)
+        return (String(result), false)
     }
 
-    /// Cuts cleaned text to the width it takes in a menu.
-    static func fit(_ text: String, width: CGFloat) -> String {
-        let font = NSFont.menuFont(ofSize: 0)
+    /// Cuts cleaned text to a drawn width.
+    static func fit(_ text: String, width: CGFloat, font: NSFont = .menuFont(ofSize: 0)) -> String {
         func isTooWide(_ text: String) -> Bool { (text as NSString).size(withAttributes: [.font: font]).width > width }
         guard isTooWide(text) else { return text }
         var kept = text

@@ -106,6 +106,16 @@ final class FakeClock: EngineClock {
     }
 }
 
+/// Every deadline is over at once, for tests in which time does not matter.
+struct InstantClock: EngineClock {
+    let now = Moment(sinceOrigin: .zero)
+
+    func sleep(until deadline: Moment) async throws {
+        await Task.yield()
+        try Task.checkCancellation()
+    }
+}
+
 @MainActor
 final class FakeDirectory: SeatDirectory {
     var names: [SeatID: String] = [:]

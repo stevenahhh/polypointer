@@ -36,6 +36,45 @@ struct UntrustedTextTests {
     }
 }
 
+struct PathTests {
+    /// Each word takes a little more than half a line, the worst case for wrapping at words.
+    static let wideWords = String(repeating: String(repeating: "W", count: 12) + " ", count: 40) + "tool-name"
+
+    private var font: NSFont { .systemFont(ofSize: 13, weight: .medium) }
+
+    private func clean(_ path: String?) -> String? { UntrustedText.cleanPath(path, width: 550, font: font) }
+    private func width(_ text: String) -> CGFloat { (text as NSString).size(withAttributes: [.font: font]).width }
+
+    @Test func aShortPathIsWhole() {
+        #expect(clean("/Applications/Example Terminal.app") == "/Applications/Example Terminal.app")
+        #expect(clean(nil) == nil)
+        #expect(clean("\u{200B}\n") == nil)
+    }
+
+    static let nested = "/Library/" + String(repeating: "folder/", count: 60) + "Tool.app/Contents/MacOS/tool-name"
+    private static func long(_ part: String, _ count: Int) -> String { "/" + String(repeating: part, count: count) + "/tool-name" }
+    private static let paths: [String] = [
+        nested, long("x", 5000), long("\u{FDFD}", 60), long("\u{1100}", 500), long("\u{D55C}", 90) + "\u{202E}\n",
+    ]
+
+    @Test(arguments: paths)
+    func aLongPathKeepsTheNameOfTheProgram(path: String) throws {
+        let text = try #require(clean(path))
+        #expect(text.hasSuffix("/tool-name"))
+        #expect(text.hasPrefix("/"))
+        #expect(text.contains("\u{2026}"))
+        #expect(text.unicodeScalars.count <= 2 * UntrustedText.maxLength + 1)
+        #expect(width(text) <= 550)
+    }
+
+    @Test(arguments: LongClusterTests.hostile)
+    func hostilePathsAreBounded(path: String) throws {
+        let text = try #require(clean(path))
+        #expect(width(text) <= 550)
+        #expect(text.unicodeScalars.count <= 2 * UntrustedText.maxLength + 1)
+    }
+}
+
 struct LongClusterTests {
     static let hostile = [
         String(repeating: String(repeating: "\u{1100}", count: 10) + "\u{1161}\u{11A8}", count: 80),

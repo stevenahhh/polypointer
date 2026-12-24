@@ -10,6 +10,10 @@ struct PromptContent: Equatable {
         var maxLines = 1
     }
 
+    /// Less than two lines of the value column. Wrapped at words, two neighboring lines are always
+    /// fuller than one line, so a path of this width never needs more than three.
+    static let pathWidth: CGFloat = 500
+
     let title: String
     let rows: [Row]
     let notes: [String]
@@ -43,10 +47,13 @@ struct PromptContent: Equatable {
         case .newApp(let app):
             title = text(.promptNewAppTitle)
             let name = UntrustedText.clean(app.name) ?? text(.appUnknown)
-            let details = [(Message.fieldIdentifier, app.bundleIdentifier), (.fieldLocation, app.path)]
-            rows = [Row(label: text(.fieldApp), value: name, maxLines: 2)] + details.compactMap { field, value in
-                UntrustedText.clean(value).map { Row(label: text(field), value: $0, maxLines: 3) }
+            let identifier = UntrustedText.clean(app.bundleIdentifier).map {
+                Row(label: text(.fieldIdentifier), value: $0, maxLines: 3)
             }
+            let path = UntrustedText.cleanPath(app.path, width: Self.pathWidth, font: PromptView.valueFont).map {
+                Row(label: text(.fieldLocation), value: $0, maxLines: 3)
+            }
+            rows = [Row(label: text(.fieldApp), value: name, maxLines: 2)] + [identifier, path].compactMap(\.self)
             notes = [text(.promptNewAppNote)]
             approve = text(.promptAllowApp)
         case .resume:

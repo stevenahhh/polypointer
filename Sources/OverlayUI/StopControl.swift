@@ -1,20 +1,30 @@
 /// The one path for the human's stop and resume, in the order in which they were decided.
 ///
 /// A stop is sent at once and waits for nothing. A resume waits until everything decided before
-/// it has finished and is dropped when a stop was decided after it. A stop that finds a resume
-/// already sent is sent again after it, so the engine cannot end up resumed.
+/// it has finished and is dropped when a stop was decided after it, here or elsewhere. A stop that
+/// finds a resume already sent is sent again after it, so the engine cannot end up resumed.
+///
+/// The engine counts every stop. Those beyond the ones sent here are foreign. While a stop from
+/// here is under way it can hide a foreign one, so a resume counts again just before it is sent.
 @MainActor
 final class StopControl {
     /// How many stops had been decided at some moment.
     struct Mark: Equatable { fileprivate let stops: Int }
 
+    private let stopEpoch: @Sendable () async -> UInt64
     private let stopAll: @Sendable () async -> Void
     private let resumeAll: @Sendable () async -> Void
     private var stops = 0
+    private var sent: UInt64 = 0
+    private var foreign: UInt64 = 0
     private var openResumes = 0
     private var last: Task<Void, Never>?
 
-    init(stopAll: @escaping @Sendable () async -> Void, resumeAll: @escaping @Sendable () async -> Void) {
+    init(
+        stopEpoch: @escaping @Sendable () async -> UInt64, stopAll: @escaping @Sendable () async -> Void,
+        resumeAll: @escaping @Sendable () async -> Void
+    ) {
+        self.stopEpoch = stopEpoch
         self.stopAll = stopAll
         self.resumeAll = resumeAll
     }
@@ -27,17 +37,23 @@ final class StopControl {
         stops += 1
         let earlier = last
         let overtakesResume = openResumes > 0
-        let task = Task { [stopAll] in
-            await stopAll()
+        let task = Task {
+            await send()
             await earlier?.value
-            if overtakesResume { await stopAll() }
+            if overtakesResume { await send() }
         }
         last = task
         return task
     }
 
-    /// The engine was stopped by someone else; resumes decided before that no longer count.
-    func noteStop() { stops += 1 }
+    /// True when the engine's count shows a foreign stop that was not noted yet. It then counts as
+    /// decided now, and resumes decided before it no longer do.
+    func noteStops(epoch: UInt64) -> Bool {
+        guard foreignStops(in: epoch) > foreign else { return false }
+        foreign = foreignStops(in: epoch)
+        stops += 1
+        return true
+    }
 
     @discardableResult
     func resume(decidedAfter mark: Mark) -> Task<Void, Never> {
@@ -47,9 +63,19 @@ final class StopControl {
             defer { openResumes -= 1 }
             await earlier?.value
             guard self.mark == mark else { return }
+            let epoch = await stopEpoch()
+            guard self.mark == mark, foreignStops(in: epoch) <= foreign else { return }
             await resumeAll()
         }
         last = task
         return task
     }
+
+    private func send() async {
+        sent += 1
+        await stopAll()
+    }
+
+    /// At least this many; a stop from here that has not arrived yet lowers it.
+    private func foreignStops(in epoch: UInt64) -> UInt64 { epoch > sent ? epoch - sent : 0 }
 }

@@ -118,16 +118,15 @@ private struct OtherStream: SeatControl {
 private final class Shown: Sendable {
     let watch: EngineWatch
     private let states: AsyncStream<SeatBoard>
-    private let tasks: [Task<Void, Never>]
 
-    init(_ control: any SeatControl) {
+    init(_ control: any SeatControl, clock: any EngineClock = InstantClock()) {
         let (states, show) = AsyncStream<SeatBoard>.makeStream()
         self.states = states
-        watch = EngineWatch(control: control)
-        tasks = watch.start { show.yield($0) }
+        watch = EngineWatch(control: control, clock: clock)
+        watch.start { show.yield($0) }
     }
 
-    deinit { for task in tasks { task.cancel() } }
+    deinit { watch.stop() }
 
     func first(where condition: @escaping @Sendable (SeatBoard) -> Bool = { _ in true }) async throws -> SeatBoard {
         let states = states
@@ -231,6 +230,28 @@ struct EngineWatchTests {
         #expect(await host.snapshot().position == before, "the end had an event")
         shown.watch.refresh()
         _ = try await shown.first { $0.snapshot?.stuckInput.isEmpty == true }
+    }
+
+    /// The clock stands still, so whatever is shown did not wait for the pause.
+    @Test func aBurstSharesSnapshotsAndAStopDoesNotWait() async throws {
+        let control = FakeControl()
+        let clock = FakeClock()
+        let shown = Shown(control, clock: clock)
+        _ = try await shown.first()
+        #expect(shown.watch.liveTimers == 1)
+        for slot in 0..<1000 { control.emit(.opened(Fixture.seat(slot % 4, serial: UInt64(slot % 4) + 1))) }
+        control.emit(.stopped(epoch: 1))
+        let stopped = try await shown.first()
+        #expect(stopped.snapshot == control.truth)
+        #expect(control.asked.count == 2)
+
+        control.emit(.closed(Fixture.seat(0)))
+        clock.advance(by: EngineWatch.pause)
+        #expect(try await shown.first().snapshot == control.truth)
+        #expect(control.asked.count == 3)
+        clock.advance(by: EngineWatch.pause)
+        try await within { while shown.watch.liveTimers > 0 { await Task.yield() } }
+        #expect(control.asked.count == 3)
     }
 
     /// After random work with random losses, the next event that arrives makes the view equal to

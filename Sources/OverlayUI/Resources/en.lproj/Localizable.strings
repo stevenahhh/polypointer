@@ -19,6 +19,7 @@
 "stuck.title" = "A button or key may still be held down";
 "stuck.detail" = "%1$@. Agents cannot use this window until it is closed.";
 "activity.idle" = "Waiting";
+"activity.approval" = "Waiting for your approval";
 "activity.click" = "Clicking";
 "activity.hover" = "Pointing";
 "activity.typeText" = "Typing";

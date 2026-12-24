@@ -294,6 +294,7 @@ struct RandomList: Sendable {
         var acted = 0
         var violations: [String: (count: Int, example: String)] = [:]
         var kept: [String: (kept: Int, of: Int)] = [:]
+        var buttons: [String: (kept: Int, of: Int)] = [:]
         /// Only the heading beside the item changed.
         var underOtherHeading = 0
         /// The items are scroll areas or the like, which the driver does not compare.
@@ -448,7 +449,7 @@ struct RandomList: Sendable {
                 app.change { state in state.change(form) { $0.value = .text("typed") } }
             }
             let after = try await references(harness)
-            let layout = list.twin != .none ? "beside another list that scrolls\(list.twin == .withButtons ? " and has the same buttons" : "")"
+            let layout = list.hasHeading ? "items under headings" : list.twin != .none ? "beside another list that scrolls\(list.twin == .withButtons ? " and has the same buttons" : "")"
                 : RandomList.boxes.contains(list.itemRole) ? "scroll areas and the like as items"
                 : RandomList.lists.contains(list.itemRole) ? "lists or tables as items" : list.isNamedByTime ? "named only by a time" : list.shape == .beside ? "texts and buttons side by side"
                 : list.isNested ? "lists in items" : list.name == .button ? "named only by buttons"
@@ -459,11 +460,17 @@ struct RandomList: Sendable {
                 for id in list.slots[index].all {
                     tally.kept[kind, default: (0, 0)].of += 1
                     if before[id] == after[id] { tally.kept[kind]!.kept += 1 }
+                    guard id == list.slots[index].delete, !list.hasHeading else { continue }
+                    tally.buttons[layout, default: (0, 0)].of += 1
+                    if before[id] == after[id] { tally.buttons[layout]!.kept += 1 }
                 }
             }
         }
         let all = tally.kept.values.reduce((0, 0)) { ($0.0 + $1.kept, $0.1 + $1.of) }
         print("REFERENCES LOST: \(all.1 - all.0) of \(all.1), \(100 * (all.1 - all.0) / all.1) %")
+        for (layout, found) in tally.buttons.sorted(by: { $0.key < $1.key }) {
+            print("BUTTONS LOST, \(layout): \(found.of - found.kept) of \(found.of), \(100 * (found.of - found.kept) / found.of) %")
+        }
         let plain = tally.kept.filter { $0.key.hasSuffix("plain items") }.values.reduce((0, 0)) { ($0.0 + $1.kept, $0.1 + $1.of) }
         print("REFERENCES LOST in plain lists: \(plain.1 - plain.0) of \(plain.1), \(Double(1000 * (plain.1 - plain.0) / plain.1) / 10) %")
         for (kind, found) in tally.kept.sorted(by: { $0.key < $1.key }) {

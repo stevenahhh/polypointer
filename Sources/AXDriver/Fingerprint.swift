@@ -73,7 +73,7 @@ final class TreeOutline {
         "AXSecureTextField", "AXButton", "AXCheckBox", "AXRadioButton", "AXSwitch", "AXPopUpButton", "AXMenuButton",
         "AXSlider", "AXIncrementor", "AXDisclosureTriangle", "AXColorWell", "AXScrollBar", "AXMenu", "AXMenuItem",
     ])
-    private static let listRoles: Set<String> = ["AXList", "AXTable", "AXOutline", "AXGrid", "AXBrowser"]
+    static let listRoles: Set<String> = ["AXList", "AXTable", "AXOutline", "AXGrid", "AXBrowser"]
     private static let containerRoles = listRoles.union(["AXWindow", "AXSheet", "AXWebArea", "AXScrollArea", "AXSplitGroup", "AXTabGroup"])
 
     /// What makes elements look alike: of a control its name, of anything else the texts that can name it.
@@ -208,35 +208,51 @@ final class TreeOutline {
 
     /// See `Section`. A row of buttons or links beside the target is no item here, or it would hide the rest of a dialog.
     func section(of target: Int, isInWebContent: Bool?, isInDialogWindow: Bool) -> Section {
-        let scope = scope(of: target), around = scope.path.dropLast()
+        let scope = scope(of: target)
+        let names = [nodes[target].content.label ?? ""] + subtree(of: target).dropFirst().flatMap { ownTexts[$0].map(\.text) }
+        let given = names.filter { !$0.allSatisfy(\.isWhitespace) }
+        return Section(
+            place: place(of: target, scope, isInWebContent: isInWebContent, isInDialogWindow: isInDialogWindow),
+            isSending: !isField[target] && !given.isEmpty && given.allSatisfy(Section.onlySends))
+    }
+
+    private func place(of target: Int, _ scope: Scope, isInWebContent: Bool?, isInDialogWindow: Bool) -> Section.Place {
+        let around = scope.path.dropLast()
         func role(_ index: Int) -> String { nodes[index].content.role }
-        func settings(_ parts: [Int]) -> [AXElement] { parts.filter { Section.settingRoles.contains(role($0)) }.map { nodes[$0].element } }
+        func elements(_ indices: [Int]) -> [AXElement] { indices.map { nodes[$0].element } }
 
         if isInWebContent == false {
             if let dialog = around.last(where: { ["AXSheet", "AXPopover", "AXDrawer"].contains(role($0)) }) { return .whole(nodes[dialog].element) }
             if isInDialogWindow { return .whole(nodes[0].element) }
         }
-        if scope.isInItem {
+        let isRead = nodes.allSatisfy(\.isWhole)
+        let lists = nodes.indices.filter { Self.listRoles.contains(role($0)) }
+        var item: [String] = [], settings: [Int] = []
+        if scope.isInItem, let whole = scope.whole {
+            // A group beside one that was not read whole only seems to be an item.
+            guard isInWebContent == false || isRead || isRow[scope.path[whole]] else { return .unknown }
             let parts = parts(of: scope)
             guard !parts.contains(where: { isUnread($0, target: target) }) else { return .unknown }
-            let texts = parts.flatMap { texts(of: $0, target: target) }.filter { $0.kind != .control }.map(\.text)
-            return .item(texts, settings: settings(parts.map(\.index)))
+            item = parts.flatMap { texts(of: $0, target: target) }.filter { $0.kind != .control }.map(\.text)
+            settings = parts.map(\.index).filter { Section.settingRoles.contains(role($0)) }
+            guard isInWebContent == false else { return .parts(item: item, window: nil, lists: [], settings: elements(settings)) }
         }
-        guard isInWebContent == false else { return .page(nodes[around.first { role($0) == "AXWebArea" } ?? 0].element) }
+        guard isInWebContent == false else {
+            let page = around.first { role($0) == "AXWebArea" } ?? 0, inside = Set(subtree(of: page))
+            return .page(nodes[page].element, lists: elements(lists.filter(inside.contains)))
+        }
 
-        let lists = nodes.indices.filter { Self.listRoles.contains(role($0)) }
-        guard nodes.contains(where: { Self.listRoles.union(["AXSplitGroup", "AXScrollArea", "AXWebArea"]).contains($0.content.role) }) else {
-            return .whole(nodes[0].element)
-        }
+        let containers = Self.listRoles.union(["AXSplitGroup", "AXScrollArea", "AXWebArea"])
+        guard nodes.contains(where: { containers.contains($0.content.role) }) else { return .whole(nodes[0].element) }
         // What is missing in a list are more rows. Anywhere else it can be a list that nobody knows of.
         let inLists = Set(lists.flatMap(subtree))
-        guard nodes.indices.allSatisfy({ nodes[$0].isWhole || inLists.contains($0) }) else { return .unknown }
-        let pane = around.last { index in
-            ["AXToolbar", "AXScrollArea"].contains(role(index)) || nodes[index].parent.map { parent in
-                role(parent) == "AXSplitGroup" || children[parent].contains { role($0) == "AXSplitter" }
-            } ?? false
+        guard isRead || nodes.indices.allSatisfy({ nodes[$0].isWhole || inLists.contains($0) }) else { return .unknown }
+        guard !scope.isInItem else {
+            return .parts(item: item, window: nodes[0].element, lists: elements(lists.filter { !around.contains($0) }), settings: elements(settings))
         }
-        return .pane(window: nodes[0].element, lists: lists.map { nodes[$0].element }, settings: settings(subtree(of: pane ?? 0)))
+        let roles = Section.settingRoles.union(Section.lineRoles)
+        settings = nodes.indices.filter { roles.contains(role($0)) && !inLists.contains($0) && !(isField[$0] && $0 == target) }
+        return .parts(item: [], window: nodes[0].element, lists: elements(lists), settings: elements(settings))
     }
 
     // MARK: - What the person is told

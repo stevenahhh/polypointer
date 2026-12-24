@@ -3,7 +3,7 @@ import AppKit
 /// `overlay --self-check`: the rules of the harness, without a window, an event or a log.
 @MainActor
 enum OverlayCheck {
-    static func run() async -> Int32 {
+    static func run(imagesIn directory: String?) async -> Int32 {
         var failures = 0
         func check(_ name: String, _ holds: Bool) {
             if !holds { failures += 1 }
@@ -20,11 +20,24 @@ enum OverlayCheck {
         check("the menu names the shortcut", OverlayCases.shortcut(in: "Stop  \u{2303}\u{21E7}\u{2318}\u{238B}") == 2)
         check("no shortcut in the menu", OverlayCases.shortcut(in: "Stop All Agents") == nil)
 
+        let held = [fact(true, 0), fact(false, 0.5), fact(true, 0.6), fact(false, 3)]
+        check("a held press with both posted halves", ClickRules.isHeld(held))
+        check("let go too early", !ClickRules.isHeld([fact(true, 0), fact(false, 0.3), fact(false, 0.5), fact(true, 0.6)]))
+        check("held too short", !ClickRules.isHeld([fact(true, 0), fact(false, 0.5), fact(true, 0.6), fact(false, 0.8)]))
+        check("the prompt ended by a posted release", ClickRules.isPosted([fact(true, 0), fact(false, 0.5)]))
+        check("the prompt ended by the owner", !ClickRules.isPosted([fact(true, 0), fact(false, 3)]))
+        let first = [fact(true, 0, .field), fact(false, 0.1, .field)]
+        check("the second click hit Allow", ClickRules.isDouble(first + [fact(true, 0.3)]))
+        check("the second click came too late", !ClickRules.isDouble(first + [fact(true, 0.7)]))
+        check("the second click missed", !ClickRules.isDouble(first + [fact(true, 0.3, .field)]) && !ClickRules.isDouble(first))
         check("forged fields survived", fact(true, 0).looksLikeHardware)
         check("a changed field did not survive", !fact(true, 0, origin: .harness).looksLikeHardware)
 
         await checkInbox(check)
         checkInk(check)
+        let clicks = GuidePage.clickPages.map(\.clicks)
+        check("the clicks of the script are 12 to 17", clicks.map(\.lowerBound).reduce(0, +) == 12 && clicks.map(\.upperBound).reduce(0, +) == 17)
+        if let directory { drawGuide(in: directory) }
         Run.say(failures == 0 ? "self-check passed" : "\(failures) checks failed")
         return failures == 0 ? ExitCode.ok : ExitCode.failure
     }
@@ -65,5 +78,16 @@ enum OverlayCheck {
             OverlayShots.showsCursor(in: image, display: display, rect: CGRect(x: 1000 + x, y: y, width: 50, height: 25))
         }
         check("a drawn cursor is found where it is", shows(0, 0) && !shows(50, 0) && !shows(0, 25))
+    }
+
+    private static func drawGuide(in directory: String) {
+        let guide = GuideWindow(onButton: { _ in }, onClose: {})
+        for (index, page) in (GuidePage.clickPages + GuidePage.screenPages.dropFirst() + [.wait, .end]).enumerated() {
+            guide.set(page)
+            guide.askAgain(page.hasField)
+            for (name, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
+                if let image = guide.image(appearance) { OverlayShots.save(image, "guide-\(name)-\(index + 1)", in: directory) }
+            }
+        }
     }
 }

@@ -90,6 +90,10 @@ enum Happening {
     case click(ClickFact)
     /// A key arrived at ProbeDriver. Never which one.
     case key(isDown: Bool, isTagged: Bool)
+    case button(GuideButton)
+    case pointerEnteredField
+    case menuOpened
+    case displaysChanged
 
     var click: ClickFact? { if case .click(let fact) = self { fact } else { nil } }
 }

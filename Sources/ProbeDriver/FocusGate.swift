@@ -3,7 +3,7 @@ import Foundation
 /// Why a click on window B is lost while A of the same app is key, and which restore gives A the focus back.
 ///   focus-gate [--part PART] [--recipe SHAPE+RESTORE] [--trials N] [--variants A,B] [--passing A,B] [--stall-ms MS]
 ///     --part      survey    every case twice, under the setting "survey": which ones are worth more trials
-///                 cause     the variants of FocusShape.causes, which differ from "baseline" in one factor
+///                 cause     the variants of FocusShape.causes, which differ in one factor from the one they are compared with
 ///                 restore   the shape of the recipe with each way of restoring
 ///                 recipe    the recipe itself (default), every fifth trial on a view that accepts the first click
 ///                 inactive, scroll, hover, command

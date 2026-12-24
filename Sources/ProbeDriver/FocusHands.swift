@@ -111,23 +111,27 @@ final class LiveFocusHands: FocusHands {
         }
         let source = CGEventSource(stateID: state)
         let event: CGEvent?
-        if shape.windowBound {
+        if shape.address == .window {
             let kind: NSEvent.EventType = switch type {
             case .leftMouseDown: .leftMouseDown
             case .leftMouseUp: .leftMouseUp
             default: .mouseMoved
             }
+            // For a window of another app NSEvent only turns the point over, by the height of the main display.
+            let turned = CGPoint(x: spot.fromTop.x, y: CGDisplayBounds(CGMainDisplayID()).height - spot.fromTop.y)
             event = NSEvent.mouseEvent(
-                with: kind, location: spot.local, modifierFlags: [], timestamp: 0, windowNumber: spot.window,
+                with: kind, location: turned, modifierFlags: [], timestamp: 0, windowNumber: spot.window,
                 context: nil, eventNumber: 0, clickCount: clicks, pressure: type == .leftMouseDown ? 1 : 0)?.cgEvent
             // NSEvent chooses a source and a time of its own, which would be two more factors.
             event?.setSource(source)
             event?.timestamp = 0
-            event?.location = spot.global
+            // Setting the location would erase the point in the window, so a wrong one is not posted.
+            guard let place = event?.location, abs(place.x - spot.fromTop.x) <= 1, abs(place.y - spot.fromTop.y) <= 1
+            else { return nil }
         } else {
             event = CGEvent(
-                mouseEventSource: source, mouseType: type, mouseCursorPosition: spot.global,
-                mouseButton: .left)
+                mouseEventSource: source, mouseType: type,
+                mouseCursorPosition: shape.address == .globalPoint ? spot.global : spot.fromTop, mouseButton: .left)
             event?.setIntegerValueField(.mouseEventClickState, value: Int64(clicks))
         }
         // The session source brings the modifier keys the person holds, which would be a second factor.

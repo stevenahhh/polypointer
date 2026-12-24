@@ -38,17 +38,26 @@ enum FocusGateChecks {
             check("\(name) delivers once", passing.0.pass && passing.missed.isEmpty)
         }
         let plain = FocusShape.causes[0].shape
+        func counterpart(_ name: String) -> FocusShape {
+            FocusShape.causes.first { $0.name == FocusShape.comparedWith[name] }?.shape ?? plain
+        }
         for (name, shape) in FocusShape.causes.dropFirst() {
-            check("\(name) differs from the baseline in one factor", factors(shape, plain) == 1)
+            check("\(name) differs from its counterpart in one factor", factors(shape, counterpart(name)) == 1)
         }
 
         for (name, shape) in FocusShape.causes.dropFirst() {
-            let own = ["clickState2", "windowBound", "timestamped", "hidSource", "sessionSource"].contains(name)
+            let own = ["clickState2", "noWindow", "globalPoint", "timestamped", "hidSource", "sessionSource"].contains(name)
             for type in [CGEventType.leftMouseDown, .leftMouseUp] {
-                let differing = zip(traits(type, plain), traits(type, shape)).filter { $0 != $1 }.count
+                let differing = zip(traits(type, counterpart(name)), traits(type, shape)).filter { $0 != $1 }.count
                 check("the event of \(name) differs in \(own ? "one trait" : "none")", differing == (own ? 1 : 0))
             }
         }
+
+        let aimed = LiveFocusHands.event(.leftMouseDown, plain, aim, tag: 4242)
+        check("a click names its window and its point there",
+              aimed.flatMap { NSEvent(cgEvent: $0) }?.windowNumber == aim.window && aimed?.location == aim.fromTop)
+        let nowhere = await click("globalPointKeyAXMain", mustPass: false)
+        check("a click without a window is lost even while B is key", nowhere.0.detail["fate"] as? String == "arrivedWithoutWindow")
 
         // What must never count as a success.
         let late = await click { $0.stallMs = 400 }
@@ -136,7 +145,8 @@ enum FocusGateChecks {
         check("one run is one batch", series?.planned == 50 && series?.cases.allSatisfy { $0.sub == "recipe" } == true)
         check("one recipe trial in five meets a view that accepts the first click, the first one too",
               series?.cases.map(\.shape.acceptsFirstMouse) == [true, false, false, false, false])
-        for (name, shape) in FocusShape.causes where FocusGate.Options.parse(["--recipe", "\(name)+axMain"]) != nil {
+        for (name, shape) in FocusShape.causes
+        where shape.address == .window && FocusGate.Options.parse(["--recipe", "\(name)+axMain"]) != nil {
             let eager = SimulatedTarget()
             eager.acceptsFirstMouse = true
             let outcome = await trial(eager).click(FocusVariant(name: name, shape: shape, restore: .axMain))
@@ -189,10 +199,12 @@ enum FocusGateChecks {
         return failed == 0 ? ExitCode.ok : ExitCode.failure
     }
 
+    private static let aim = FocusSpot(
+        window: 77, global: CGPoint(x: 600, y: 500), local: CGPoint(x: 210, y: 57), fromTop: CGPoint(x: 210, y: 320))
+
     /// What the public fields of an event that is never posted say.
     private static func traits(_ type: CGEventType, _ shape: FocusShape) -> [String] {
-        let spot = FocusSpot(window: 77, global: CGPoint(x: 600, y: 500), local: CGPoint(x: 210, y: 57))
-        guard let event = LiveFocusHands.event(type, shape, spot, tag: 4242) else { return [] }
+        guard let event = LiveFocusHands.event(type, shape, aim, tag: 4242) else { return [] }
         let fields: [CGEventField] = [
             .mouseEventNumber, .mouseEventClickState, .mouseEventButtonNumber, .mouseEventDeltaX, .mouseEventDeltaY,
             .mouseEventSubtype, .mouseEventWindowUnderMousePointer, .mouseEventWindowUnderMousePointerThatCanHandleThisEvent,
@@ -208,7 +220,7 @@ enum FocusGateChecks {
 
     private static func factors(_ a: FocusShape, _ b: FocusShape) -> Int {
         [a.acquire != b.acquire, a.acceptsFirstMouse != b.acceptsFirstMouse, a.clickState != b.clickState,
-         a.windowBound != b.windowBound, a.timestamped != b.timestamped, a.source != b.source, a.holdMs != b.holdMs, a.movedFirst != b.movedFirst,
+         a.address != b.address, a.timestamped != b.timestamped, a.source != b.source, a.holdMs != b.holdMs, a.movedFirst != b.movedFirst,
          a.exposed != b.exposed].filter { $0 }.count
     }
 }
@@ -216,7 +228,7 @@ enum FocusGateChecks {
 /// Three windows as in ProbeTarget. A wait that finds nothing moves the clock on by its timeout.
 @MainActor
 private final class SimulatedTarget: FocusStage, FocusHands {
-    let spot = FocusSpot(window: 6, global: CGPoint(x: 336, y: 285), local: CGPoint(x: 176, y: 55))
+    let spot = FocusSpot(window: 6, global: CGPoint(x: 336, y: 285), local: CGPoint(x: 176, y: 55), fromTop: CGPoint(x: 176, y: 245))
     var acceptsFirstMouse = false
     var stallMs = 0
     var restoreWorks = true
@@ -275,7 +287,8 @@ private final class SimulatedTarget: FocusStage, FocusHands {
 
     func click(_ shape: FocusShape, at spot: FocusSpot) async -> Bool {
         if dropsClicks { return true }
-        if delaysClicks { delayed.append { self.land() } } else { land() }
+        let namesWindow = shape.address == .window && !losesWindow
+        if delaysClicks { delayed.append { self.land(namesWindow) } } else { land(namesWindow) }
         return true
     }
 
@@ -306,9 +319,9 @@ private final class SimulatedTarget: FocusStage, FocusHands {
         return true
     }
 
-    private func land() {
+    private func land(_ namesWindow: Bool) {
         now += 0.005
-        if losesWindow { return ["leftMouseDown", "leftMouseUp"].forEach { mouse($0, "none", "app") } }
+        if !namesWindow { return ["leftMouseDown", "leftMouseUp"].forEach { mouse($0, "none", "app") } }
         let window = clicksLandInA ? "A" : "B"
         mouse("leftMouseDown", window, "app")
         let delivers = key == window || acceptsFirstMouse

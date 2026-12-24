@@ -1,18 +1,21 @@
 import CoreGraphics
 import Foundation
 
-/// How the click of a trial differs from the baseline. The baseline is one plain click on the covered
-/// canvas of B while A is key; every variant of `causes` changes exactly one of these factors.
+/// How the click of a trial differs from the baseline. The baseline is one click that names window B, on its
+/// covered canvas while A is key; every variant of `causes` differs in exactly one of these factors from the
+/// variant it is compared with.
 struct FocusShape: Equatable {
     /// What makes B key before the click that counts.
     enum Acquire: String { case none, primer, axMain, axFocusedWindow }
     enum Source: String { case privateState, hidSystemState, combinedSessionState }
+    /// How the event says where it belongs. CGEvent has no public field for the window that AppKit reads: a
+    /// click built by it reaches the app without a window, whatever its fields for the window under the pointer say.
+    enum Address: String { case window, pointInWindow, globalPoint }
 
     var acquire = Acquire.none
     var acceptsFirstMouse = false
     var clickState = 1
-    /// Carries the number of its window, for which CGEvent has no public field: AppKit reads 0 from the others.
-    var windowBound = false
+    var address = Address.window
     var timestamped = false
     var source = Source.privateState
     var holdMs = 0
@@ -32,13 +35,21 @@ struct FocusShape: Equatable {
         ("keyAXMain", FocusShape(acquire: .axMain)),
         ("keyAXFocusedWindow", FocusShape(acquire: .axFocusedWindow)),
         ("clickState2", FocusShape(clickState: 2)),
-        ("windowBound", FocusShape(windowBound: true)),
         ("timestamped", FocusShape(timestamped: true)),
         ("hidSource", FocusShape(source: .hidSystemState)),
         ("sessionSource", FocusShape(source: .combinedSessionState)),
         ("heldDown", FocusShape(holdMs: 60)),
         ("movedFirst", FocusShape(movedFirst: true)),
         ("exposed", FocusShape(exposed: true)),
+        ("noWindow", FocusShape(address: .pointInWindow)),
+        ("globalPoint", FocusShape(address: .globalPoint)),
+        ("globalPointFirstMouse", FocusShape(acceptsFirstMouse: true, address: .globalPoint)),
+        ("globalPointKeyAXMain", FocusShape(acquire: .axMain, address: .globalPoint)),
+    ]
+
+    /// The variant that differs from this one in one factor; the baseline where nothing is given.
+    static let comparedWith = [
+        "globalPoint": "noWindow", "globalPointFirstMouse": "globalPoint", "globalPointKeyAXMain": "globalPoint",
     ]
 }
 
@@ -50,15 +61,17 @@ struct FocusVariant: Equatable {
     var restore: FocusRestore
 }
 
-/// A point in window B: in the global space of CoreGraphics and in the window, from its lower left corner.
+/// A point in window B: in the global space of CoreGraphics, in the window from its lower left corner as
+/// AppKit counts, and from the upper left corner of its frame as an event that names its window counts.
 struct FocusSpot: Equatable {
     let window: Int
     let global: CGPoint
     let local: CGPoint
+    let fromTop: CGPoint
 
     func moved(by dx: CGFloat) -> FocusSpot {
         FocusSpot(window: window, global: CGPoint(x: global.x + dx, y: global.y),
-                  local: CGPoint(x: local.x + dx, y: local.y))
+                  local: CGPoint(x: local.x + dx, y: local.y), fromTop: CGPoint(x: fromTop.x + dx, y: fromTop.y))
     }
 
     /// The middle of the part of B's canvas that A covers, and of the part to the right of A.
@@ -78,7 +91,8 @@ struct FocusSpot: Equatable {
         func spot(_ r: CGRect) -> FocusSpot {
             let point = CGPoint(x: r.midX.rounded(), y: r.midY.rounded())
             return FocusSpot(window: number, global: point,
-                             local: CGPoint(x: point.x - frame.minX, y: frame.maxY - point.y))
+                             local: CGPoint(x: point.x - frame.minX, y: frame.maxY - point.y),
+                             fromTop: CGPoint(x: point.x - frame.minX, y: point.y - frame.minY))
         }
         return (spot(covered), spot(exposed))
     }

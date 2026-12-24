@@ -3,6 +3,8 @@
 
     scripts/audit-public [--repo DIR] [REF ...]   scan the history reachable from REF
                                                   (default: every local branch and tag)
+                                                  --no-signing-identity: this Mac has none; without
+                                                  that option, finding none is exit 2
     scripts/audit-public --self-test              prove on a throwaway repository that the
                                                   scan finds what it must
 
@@ -69,6 +71,10 @@ class Unchecked(Exception):
     """The scan could not run or could not finish."""
 
 
+# git must read the objects that a push sends, not the ones that git replace puts in their place.
+GIT = ["git", "--no-replace-objects"]
+
+
 def run(args, cwd=None, stdin=None):
     try:
         done = subprocess.run(args, cwd=cwd, input=stdin, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
@@ -80,7 +86,23 @@ def run(args, cwd=None, stdin=None):
 
 
 def git(repo, *args):
-    return run(["git", "-C", repo] + list(args))
+    return run(GIT + ["-C", repo] + list(args))
+
+
+def refuse_incomplete(repo):
+    """A shallow or partial clone lacks part of the history; a scan of it proves nothing."""
+    if git(repo, "rev-parse", "--is-shallow-repository").strip() == b"true":
+        raise Unchecked("this is a shallow clone: the history before the cut is not here")
+    pattern = r"^(remote\..*\.(promisor|partialclonefilter)|extensions\.partialclone)$"
+    try:
+        done = subprocess.run(GIT + ["-C", repo, "config", "--get-regexp", pattern],
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    except OSError as error:
+        raise Unchecked("cannot run git: %s" % error.strerror)
+    if done.returncode == 0:
+        raise Unchecked("this is a partial clone: some objects are not here")
+    if done.returncode != 1:
+        raise Unchecked("cannot read the git configuration")
 
 
 def certificate_teams(digests):
@@ -108,7 +130,7 @@ def certificate_teams(digests):
     return teams
 
 
-def local_needles():
+def local_needles(identity_required=True):
     """(kind, regex) for every identifying value of this Mac, read now and never stored."""
     values = []  # (kind, bytes, ignore case)
 
@@ -132,6 +154,9 @@ def local_needles():
             add("signing-identity", person.group(1))
             if person.group(2):
                 add("team-identifier", person.group(2))
+    if identity_required and not digests:
+        raise Unchecked("no signing identity found by security find-identity; "
+                        "pass --no-signing-identity if this Mac has none")
     for team in certificate_teams(digests):
         add("team-identifier", team)
 
@@ -178,7 +203,7 @@ def read_objects(repo, shas):
     with tempfile.TemporaryFile() as errors:
         try:
             proc = subprocess.Popen(
-                ["git", "-C", repo, "cat-file", "--batch"],
+                GIT + ["-C", repo, "cat-file", "--batch"],
                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=errors,
             )
         except OSError as error:
@@ -218,7 +243,7 @@ def blob_origins(repo, ref_args):
     commits = git(repo, "rev-list", "--topo-order", "--reverse", *ref_args).split()
     with tempfile.TemporaryFile() as errors:
         diff = subprocess.run(
-            ["git", "-C", repo, "diff-tree", "--stdin", "-r", "-m", "--root", "--no-renames", "-z",
+            GIT + ["-C", repo, "diff-tree", "--stdin", "-r", "-m", "--root", "--no-renames", "-z",
              "--no-abbrev", "--diff-filter=ACMRT"],
             input=b"\n".join(commits) + b"\n", stdout=subprocess.PIPE, stderr=errors,
         )
@@ -248,6 +273,7 @@ def line_of(data, offset):
 
 def audit(repo, ref_args, needles):
     """Return (hits, commits scanned, blobs scanned); each hit is (kind, commit, path, line)."""
+    refuse_incomplete(repo)
     listing = git(repo, "rev-list", "--objects", *ref_args).splitlines()
     shas = [line.split(b" ", 1)[0].decode() for line in listing]
     names = {}
@@ -292,9 +318,9 @@ def report(hits, commits, blobs, out):
     return EXIT_HITS if hits else EXIT_CLEAN
 
 
-def scan(repo, ref_args, out):
+def scan(repo, ref_args, out, identity_required):
     try:
-        needles = local_needles()
+        needles = local_needles(identity_required)
         hits, commits, blobs = audit(repo, ref_args, needles)
         return report(hits, commits, blobs, out)
     except Unchecked as problem:
@@ -428,6 +454,41 @@ def self_test():
         empty = repo_with("empty")
         code, output = audit_run("--repo", empty)
         check("a repository without commits is unchecked, not clean", code == EXIT_UNCHECKED)
+
+        fake_mac(identities=False)
+        code, output = audit_run("--repo", clean)
+        check("no signing identity found is unchecked, not clean", code == EXIT_UNCHECKED and "identity" in output)
+        code, output = audit_run("--no-signing-identity", "--repo", clean)
+        check("a Mac with no identity can say so and then scan", code == EXIT_CLEAN)
+        fake_mac()
+
+        origin = repo_with("origin")
+        run(["git", "-C", origin, "config", "uploadpack.allowFilter", "true"])
+        commit(origin, "old", {"old.txt": secret_file})
+        commit(origin, "new", {"new.txt": "fine\n"}, removed=["old.txt"])
+        shallow = os.path.join(work, "shallow")
+        run(["git", "clone", "-q", "--depth", "1", "file://" + origin, shallow])
+        code, output = audit_run("--repo", shallow)
+        check("a shallow clone is unchecked, not clean", code == EXIT_UNCHECKED and "shallow" in output)
+        partial = os.path.join(work, "partial")
+        run(["git", "clone", "-q", "--no-checkout", "--filter=blob:none", "file://" + origin, partial])
+        code, output = audit_run("--repo", partial)
+        check("a partial clone is unchecked, not clean", code == EXIT_UNCHECKED and "partial" in output)
+
+        paths = repo_with("paths")
+        commit(paths, "one", {"a.txt": "fine\n"})
+        commit(paths, "two", {"b.txt": secret_file})
+        branch = run(["git", "-C", paths, "branch", "--show-current"]).decode().strip()
+        code, output = audit_run("--repo", paths, branch, "a.txt")
+        check("a ref that is a file name is unchecked, not a limit on the history", code == EXIT_UNCHECKED)
+
+        replaced = repo_with("replaced")
+        commit(replaced, "leak", {"a.txt": secret_file})
+        leaked = run(["git", "-C", replaced, "rev-parse", "HEAD:a.txt"]).decode().strip()
+        clean_blob = run(["git", "-C", replaced, "hash-object", "-w", "--stdin"], stdin=b"fine\n").decode().strip()
+        run(["git", "-C", replaced, "replace", leaked, clean_blob])
+        code, output = audit_run("--repo", replaced)
+        check("an object replaced by git replace is scanned as it is pushed", code == EXIT_HITS)
     finally:
         shutil.rmtree(work, ignore_errors=True)
 
@@ -441,6 +502,7 @@ def self_test():
 def main(argv):
     repo = "."
     refs = []
+    identity_required = True
     arguments = list(argv)
     if arguments == ["--self-test"]:
         return self_test()
@@ -448,12 +510,16 @@ def main(argv):
         argument = arguments.pop(0)
         if argument == "--repo" and arguments:
             repo = arguments.pop(0)
+        elif argument == "--no-signing-identity":
+            identity_required = False
         elif argument.startswith("-"):
-            sys.stderr.write("usage: audit-public [--repo DIR] [REF ...] | --self-test\n")
+            sys.stderr.write("usage: audit-public [--repo DIR] [--no-signing-identity] [REF ...] | --self-test\n")
             return EXIT_UNCHECKED
         else:
             refs.append(argument)
-    return scan(repo, refs or ["--branches", "--tags"], sys.stdout)
+    # "--" ends the revisions: a name that is not a ref is an error, never a path that limits the history.
+    revisions = (["--end-of-options"] + refs if refs else ["--branches", "--tags"]) + ["--"]
+    return scan(repo, revisions, sys.stdout, identity_required)
 
 
 if __name__ == "__main__":

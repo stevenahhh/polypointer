@@ -193,6 +193,7 @@ to a sub-verdict that declares none.
 
 | Cause | A trial it cuts off | Between two trials |
 | --- | --- | --- |
+| `otherPointer`: the cursor moved, and something other than the device under test is shown to have moved it | cut, also with `measuresCursor` | harmless |
 | `humanInput`, `pointerMoved`, `screenLocked`, `tapLost`, `heartbeatLost`, `signal`, `runnerGone` | cut, or failed if it had already failed (unclear with `measuresCursor`, where `pointerMoved` is a failure) | harmless, except `humanInput` with `replaysKeys`: no `go` for this build and settings |
 | `secureInput` (an app under test can turn it on) | a failure | harmless |
 | `timeout`, `driverDied`, `driverStopped` | a failure | the log may hide a failure: no `go` for this build and settings |

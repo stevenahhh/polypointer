@@ -377,7 +377,7 @@ def all_cases(checker):
         ("launch", 20, LAUNCH, {}), ("launch", 1, LAUNCH, {"without": ["otherAppFrontmost"]})]), "no-go", launch="no-go")
 
     # --- trials that did not end, and trials that took too long
-    outside = ("pointerMoved", "humanInput", "screenLocked", "tapLost", "heartbeatLost", "signal", "runnerGone")
+    outside = ("pointerMoved", "otherPointer", "humanInput", "screenLocked", "tapLost", "heartbeatLost", "signal", "runnerGone")
     inside = ("secureInput", "timeout", "driverDied", "driverStopped")
     for cause in outside:
         one(f"a short trial cut off by {cause} is excused, not counted, and visible", "selftest",
@@ -676,6 +676,16 @@ def all_cases(checker):
         lambda r: "caused that itself" in r.gate("mouse-seize")["subVerdicts"]["seize"]["reasons"][0]))
     def _(r):
         return r.record("mouse-seize", seize(cut=("seize", 3), end="humanInput")(), seize(SEIZE)(number=2))
+
+    @case("mouse seize: a trial cut off by another mouse is repeated", 0, None, both(
+        verdict("mouse-seize", "go"), tally("mouse-seize", "seize", {"cut:otherPointer": 1})))
+    def _(r):
+        return r.record("mouse-seize", seize(cut=("seize", 3), end="otherPointer")(), seize(SEIZE)(number=2))
+
+    one("mouse seize: another mouse excuses no failure on record", "mouse-seize", seize(cut=(
+        "seize", 3, {"missed": {"systemCursorMovement": 5}}), end="otherPointer")(), 0, None, verdict("mouse-seize", "no-go"))
+    one("mouse seize: another mouse alone proves nothing", "mouse-seize", seize(cut=("seize", 3), end="otherPointer")(),
+        0, None, verdict("mouse-seize", "untested"))
 
     @case("mouse seize: an abort before the trial is harmless", 0, None, verdict("mouse-seize", "go"))
     def _(r):

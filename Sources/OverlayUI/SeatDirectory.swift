@@ -1,0 +1,85 @@
+import CoreGraphics
+import SeatCore
+
+public struct WindowDescription: Equatable, Sendable {
+    public let appName: String?
+    public let title: String?
+    /// Points, origin at the top left of the primary display.
+    public let frame: CGRect
+
+    public init(appName: String?, title: String?, frame: CGRect) {
+        self.appName = appName
+        self.title = title
+        self.frame = frame
+    }
+}
+
+/// What the app knows about seats and windows. The overlay calls it on the main actor while it
+/// draws, so every method answers from memory and never waits. All text is untrusted.
+@MainActor
+public protocol SeatDirectory: AnyObject {
+    /// The agent's name, or nil for a numbered default.
+    func name(of seat: SeatID) -> String?
+    /// Nil when the window no longer exists.
+    func describe(_ window: WindowRef) -> WindowDescription?
+    /// Where an element is inside its window, or nil when unknown.
+    func location(of element: ElementRef, in window: WindowRef) -> WindowPoint?
+}
+
+/// Texts for seats and windows, shared by the cursors, the menu and the prompt.
+@MainActor
+struct SeatNames {
+    static let maxSeatNameLength = 24
+
+    let directory: any SeatDirectory
+    let text: Localizer
+
+    func seat(_ id: SeatID) -> String {
+        UntrustedText.clean(directory.name(of: id), maxLength: Self.maxSeatNameLength)
+            ?? text(.seatDefaultName, String(id.slot + 1))
+    }
+
+    func app(_ window: WindowDescription?) -> String {
+        UntrustedText.clean(window?.appName) ?? text(.appUnknown)
+    }
+
+    func title(_ window: WindowDescription?) -> String {
+        guard let window else { return text(.windowUnknown) }
+        return UntrustedText.clean(window.title) ?? text(.windowUntitled)
+    }
+
+    func signer(_ signer: ProgramSigner) -> String {
+        switch signer {
+        case .apple: text(.signerApple)
+        case .team(_, let team):
+            text(.signerTeam, UntrustedText.isolated(UntrustedText.clean(team, maxLength: 20) ?? text(.appUnknown)))
+        case .unproven: text(.signerUnproven)
+        }
+    }
+
+    /// A menu grows with its widest item, so names in it are cut.
+    func menuSeat(_ id: SeatID) -> String { UntrustedText.fit(seat(id), width: 200) }
+
+    /// App and window title on one line of a menu.
+    func menuPlace(_ window: WindowDescription?) -> String {
+        guard let window else { return text(.windowUnknown) }
+        let app = UntrustedText.fit(app(window), width: 140)
+        let title = UntrustedText.fit(title(window), width: 240)
+        return text(.windowPlace, UntrustedText.isolated(app), UntrustedText.isolated(title))
+    }
+
+    /// Where a seat's cursor belongs: its target, else the middle of its window. Agents supply
+    /// points, so a point outside the window is moved onto its edge.
+    func spot(of seat: SeatBoard.Seat) -> CGPoint? {
+        guard let window = seat.lease, let frame = directory.describe(window)?.frame else { return nil }
+        let point: WindowPoint? = switch seat.target {
+        case .point(let point): point
+        case .element(let element): directory.location(of: element, in: window)
+        case nil: nil
+        }
+        guard let point, point.x.isFinite, point.y.isFinite else { return CGPoint(x: frame.midX, y: frame.midY) }
+        return CGPoint(
+            x: frame.minX + min(max(point.x, 0), frame.width), y: frame.minY + min(max(point.y, 0), frame.height)
+        )
+    }
+}

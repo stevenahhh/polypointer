@@ -1,0 +1,101 @@
+import CoreGraphics
+import SeatCore
+
+/// The texts of one prompt. Only `rows` hold untrusted text, each value in its own field.
+struct PromptContent: Equatable {
+    struct Row: Equatable {
+        let label: String
+        let value: String
+        /// The value never takes more lines than this, whatever it contains.
+        var maxLines = 1
+        /// Something the program says about itself, drawn weaker than what was verified.
+        var isClaim = false
+    }
+
+    /// Less than two lines of the value column. Wrapped at words, two neighboring lines are always
+    /// fuller than one line, so a path of this width never needs more than three.
+    static let pathWidth: CGFloat = 460
+
+    let title: String
+    let rows: [Row]
+    let notes: [String]
+    let approve: String
+    let deny: String
+    let hardwareOnly: String
+
+    @MainActor
+    init(_ subject: PromptSubject, names: SeatNames) {
+        let text = names.text
+        deny = text(.promptDeny)
+        hardwareOnly = text(.promptHardwareOnly)
+        switch subject {
+        case .action(let request):
+            let window = names.directory.describe(request.window)
+            title = text(request.reason == .pointerTakeover ? .promptTakeoverTitle : .promptActionTitle)
+            rows = [
+                Row(label: text(.fieldAgent), value: names.seat(request.seat)),
+                Row(label: text(.fieldAction), value: text(request.intent.message)),
+                Row(label: text(.fieldTarget), value: UntrustedText.clean(request.label) ?? text(.labelUnknown), maxLines: 3),
+                Row(label: text(.fieldApp), value: names.app(window), maxLines: 2),
+                Row(label: text(.fieldWindow), value: names.title(window), maxLines: 2),
+            ]
+            let reason: Message = switch request.reason {
+            case .risk(.risky): .promptRisky
+            case .risk(.unclassified), .risk(.safe): .promptUnclassified
+            case .pointerTakeover: .promptTakeoverNote
+            }
+            notes = [text(reason), text(.promptNamesNote)]
+            approve = text(.promptAllowOnce)
+        case .newApp(let app):
+            title = text(.promptNewAppTitle)
+            let (verified, claimed): (String?, String?) = switch app.signer {
+            case .apple(let identifier): (identifier, nil)
+            case .team(let identifier, _): (nil, identifier)
+            case .unproven: (nil, nil)
+            }
+            let identifier = UntrustedText.clean(verified).map { Row(label: text(.fieldIdentifier), value: $0, maxLines: 2) }
+            let claimedIdentifier = UntrustedText.clean(claimed).map {
+                Row(label: text(.fieldClaimedIdentifier), value: $0, maxLines: 2, isClaim: true)
+            }
+            let path = UntrustedText.cleanPath(app.path, width: Self.pathWidth, font: PromptView.valueFont).map {
+                Row(label: text(.fieldLocation), value: $0, maxLines: 3)
+            }
+            let name = UntrustedText.clean(app.claimedName) ?? text(.appUnknown)
+            rows = [
+                Row(label: text(.fieldSigner), value: names.signer(app.signer)), identifier, path,
+                Row(label: text(.fieldClaimedName), value: name, isClaim: true), claimedIdentifier,
+            ].compactMap(\.self)
+            notes = [
+                text(.promptNewAppSetUp), text(.promptNewAppNote), text(.promptNewAppLasts),
+                text(app.signer == .unproven ? .promptNewAppNewBuild : .promptNewAppUpdates),
+                text(.promptNewAppCovers), text(.promptNamesNote),
+            ]
+            approve = text(.promptAllowApp)
+        case .resume:
+            title = text(.promptResumeTitle)
+            rows = []
+            notes = [text(.promptResumeNote)]
+            approve = text(.promptResume)
+        }
+    }
+
+    /// Top right of the display, below the menu bar.
+    static func frame(size: CGSize, on display: Display) -> CGRect {
+        let area = display.visibleFrame.insetBy(dx: 16, dy: 16)
+        return CGRect(x: max(area.maxX - size.width, area.minX), y: area.minY, width: size.width, height: size.height)
+    }
+}
+
+extension IntentKind {
+    var message: Message {
+        switch self {
+        case .click: .actionClick
+        case .hover: .actionHover
+        case .typeText: .actionTypeText
+        case .pressKey: .actionPressKey
+        case .scroll: .actionScroll
+        case .pointerDrag: .actionPointerDrag
+        case .html5Drag: .actionHTML5Drag
+        }
+    }
+}

@@ -30,6 +30,9 @@ public final class SystemServices: Sendable {
         center.addObserver(forName: NSWorkspace.didTerminateApplicationNotification, object: nil, queue: nil) { [weak self] in
             if let pid = Self.pid(in: $0) { self?.processExited(pid) }
         }
+        center.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: nil) { [weak self] _ in
+            self?.focus.spaceChanged()
+        }
         focus.appActivated(workspace.frontmostApplication?.processIdentifier)
     }
 

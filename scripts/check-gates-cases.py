@@ -683,6 +683,12 @@ def all_cases(checker):
     def _(r):
         return r.record("mouse-seize", seize(cut=("seize", 3), end="otherPointer")(), seize(SEIZE)(number=2))
 
+    @case("mouse seize: a second touch needs another clean run", 0, None, both(
+        verdict("mouse-seize", "untested"), tally("mouse-seize", "seize", {"cut:otherPointer": 2})))
+    def _(r):
+        return r.record("mouse-seize", *(seize(cut=("seize", 3), end="otherPointer")(number=n) for n in (1, 2)),
+                        seize(SEIZE)(number=3))
+
     one("mouse seize: another mouse excuses no failure on record", "mouse-seize", seize(cut=(
         "seize", 3, {"missed": {"systemCursorMovement": 5}}), end="otherPointer")(), 0, None, verdict("mouse-seize", "no-go"))
     one("mouse seize: another mouse alone proves nothing", "mouse-seize", seize(cut=("seize", 3), end="otherPointer")(),

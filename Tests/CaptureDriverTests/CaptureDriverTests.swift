@@ -11,7 +11,7 @@ import Testing
 @testable import CaptureDriver
 @testable import SystemKit
 
-private let timeout = Duration.seconds(5)
+let timeout = Duration.seconds(5)
 
 /// Fires when its last owner lets go of it.
 private final class Lifetime: Sendable {
@@ -21,7 +21,7 @@ private final class Lifetime: Sendable {
     deinit { ended.fire() }
 }
 
-private final class Arrivals: Sendable {
+final class Arrivals: Sendable {
     private let missing: Mutex<Int>
     private let complete: Signal
 
@@ -39,7 +39,7 @@ private final class Arrivals: Sendable {
     }
 }
 
-private struct Rig: Sendable {
+struct Rig: Sendable {
     let desk: Desk
     let clock: FakeClock
     let capture: WindowCapture
@@ -76,7 +76,7 @@ private struct Rig: Sendable {
     func error(_ window: WindowRef = Desk.window) async throws -> CaptureError? { try await result(window).error }
 }
 
-private extension Result {
+extension Result {
     var error: Failure? {
         if case .failure(let error) = self { return error }
         return nil

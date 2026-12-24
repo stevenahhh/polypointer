@@ -33,6 +33,12 @@ extension BrowserGate {
         if let kept = series.trials.last?.kept { try await stage.quit(kept) }
         expect("the first start of reuse is a trial", series.trials.first?.metrics["frontmostChanges"] == 1 && !series.passed)
         expect("the trials after it are clean", series.trials.dropFirst().map(\.passed) == [true, true])
+        let apart = [Stage.Window(number: 1, pid: 5, frame: CGRect(x: 0, y: 0, width: 9, height: 9)),
+                     Stage.Window(number: 2, pid: quiet.pid, frame: CGRect(x: 50, y: 50, width: 9, height: 9))]
+        expect("a window ahead counts without an overlap",
+               Stage(session: quiet, log: log, windows: { apart }).windowsOverTarget(of: 5) == 1)
+        expect("a window behind does not count",
+               Stage(session: quiet, log: log, windows: { apart.reversed() }).windowsOverTarget(of: 5) == 0)
         log.finish()
         Run.write(["type": "selfCheck", "case": "rules", "failed": failed], to: STDOUT_FILENO)
         return failed.isEmpty

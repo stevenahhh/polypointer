@@ -457,11 +457,11 @@ enum BrowserGate {
             }
         }
 
-        /// How many windows of the browser cover a part of a window of the target.
+        /// How many windows of the browser are in front of a window of the target, whether or not they overlap.
         func windowsOverTarget(of pid: pid_t) -> Int {
             let windows = windowsOnScreen()
             return windows.enumerated().filter { index, window in
-                window.pid == pid && windows[(index + 1)...].contains { $0.pid == session.pid && $0.frame.intersects(window.frame) }
+                window.pid == pid && windows[index...].contains { $0.pid == session.pid }
             }.count
         }
 

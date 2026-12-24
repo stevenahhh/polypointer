@@ -92,7 +92,6 @@ final class TreeOutline {
         /// The outermost level that counts, and the one from which on everything counts.
         let start: Int?
         let whole: Int?
-        let hasLikeBeside: Bool
     }
 
     private struct Part {
@@ -157,23 +156,22 @@ final class TreeOutline {
     /// All that the fingerprint of the target comes from, except the target itself.
     func evidence(of target: Int, withTold: Bool) -> [Reading] {
         let scope = scope(of: target)
-        func reading(_ part: Part, isOpen: Bool) -> Reading {
+        func reading(_ part: Part) -> Reading {
             Reading(
                 element: nodes[part.index].element, texts: texts(of: part, target: target), isInPane: part.isInPane,
-                children: isOpen || isField(part.index) ? nil : children[part.index].map { nodes[$0].element })
+                children: part.isInPane && part.isOnPath || isField(part.index) ? nil : children[part.index].map { nodes[$0].element })
         }
         let twins = twins(of: scope).flatMap { twins in
             let parent = scope.path[twins.level - 1]
             let others = twins.places.filter { $0 != twins.place }.flatMap { subtree(of: children[parent][$0]) }
-            return [reading(Part(index: parent, isInPane: true), isOpen: false)]
-                + others.map { reading(Part(index: $0, isInPane: false), isOpen: false) }
+            return [reading(Part(index: parent, isInPane: true))] + others.map { reading(Part(index: $0, isInPane: false)) }
         }
         let parts = parts(of: scope).filter { $0.index != target }
         let counted = Set(parts.filter { !$0.isInPane }.map(\.index) + [target])
         let told = (withTold ? telling(target) ?? [] : []).filter { !counted.contains($0) }.map { index in
             Reading(element: nodes[index].element, texts: Self.texts(of: nodes[index].content), isInPane: false, children: nil)
         }
-        return twins + told + parts.map { reading($0, isOpen: $0.isInPane && $0.isOnPath) }
+        return twins + told + parts.map(reading)
     }
 
     // MARK: - What the person is told
@@ -250,19 +248,16 @@ final class TreeOutline {
         let isBesideAlike = Set(beside).count < beside.count
         var start = isBesideAlike ? last - 1 : nil
         var whole = start
-        var hasLikeBeside = isControl(target) && siblings(of: target).contains { isAlike($0, target) }
         for level in path.indices.dropFirst() where isItem(path[level]) && !(level == last && isControl(target)) {
             start = min(start ?? level, level)
             let alike = siblings(of: path[level]).filter { nodes[$0].content.role == nodes[path[level]].content.role }
-            let isBesideLike = alike.contains { holdsLike(target, $0, path[level...]) }
-            guard isBesideLike || isRow(path[level])
-                || alike.contains(where: { !isWhole[$0] || !fields(in: $0).isDisjoint(with: fields(in: path[level])) })
-            else { continue }
-            if level < whole ?? .max { hasLikeBeside = isBesideLike }
+            guard isRow(path[level]) || alike.contains(where: {
+                holdsLike(target, $0, path[level...]) || !isWhole[$0] || !fields(in: $0).isDisjoint(with: fields(in: path[level]))
+            }) else { continue }
             whole = min(whole ?? level, level)
             break
         }
-        return Scope(path: path, start: start, whole: whole, hasLikeBeside: hasLikeBeside)
+        return Scope(path: path, start: start, whole: whole)
     }
 
     /// Two of these side by side show a list: the same control again, or links.
@@ -346,13 +341,12 @@ final class TreeOutline {
         guard tree.end != .time, !isUnread else { return .unread }
         // Observing again would not read a secure field either.
         if parts.contains(where: { !$0.isInPane && $0.index != target && nodes[$0.index].content.isSecure }) { return .indistinct }
-        let isNameless = isControl(target) && name(target).isEmpty
-        let near = scope.whole == nil ? Array(nodes.indices) : parts.map(\.index)
-        if isNameless, near.contains(where: { $0 != target && isAlike($0, target) }) { return .indistinct }
-        guard scope.whole != nil else { return .known }
+        let namesakes = nodes.indices.filter { $0 != target && isAlike($0, target) }
+        let near = scope.whole == nil ? namesakes : namesakes.filter(Set(parts.map(\.index)).contains)
+        if isControl(target), name(target).isEmpty, !near.isEmpty { return .indistinct }
         let own = isControl(target) ? texts[target].filter { $0.kind == .control }.count : 0
-        let isNamed = found.contains { $0.kind != .control }
-        return isNamed || !scope.hasLikeBeside && found.count <= own ? .known : .indistinct
+        let isNamed = scope.whole == nil || found.contains { $0.kind != .control }
+        return isNamed || namesakes.isEmpty && found.count <= own ? .known : .indistinct
     }
 
     // MARK: - The tree

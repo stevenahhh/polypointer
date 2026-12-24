@@ -91,6 +91,8 @@ RUNS_PER_BUILD = 3
 TEMPORARY, CACHES = os.confstr(65537), os.confstr(65538)
 # The sandbox knows only real paths, and the temporary directory lies behind a link.
 SCRATCH = os.path.realpath(TEMPORARY)
+# omo tells the model where it starts, and the path of the usual temporary directory holds a name that macOS makes for each user.
+NEUTRAL = "/private/var/tmp"
 RUNS = os.path.join(CACHES, "polypointer-agent-runs.json")
 APPS = os.path.expanduser("~/Applications")
 PROBES = os.path.join(APPS, "PolypointerProbes") + os.sep
@@ -459,15 +461,16 @@ class Agent:
     and the model then has no tools. It holds before its first step until `begin`, so that others can learn its
     process identifier first; that stays the same when the shell becomes omo."""
 
-    def __init__(self, name, directory, server, omo):
+    def __init__(self, name, directory, server, omo, neutral=NEUTRAL):
         require_isolation(omo.command, omo.env)
         self.name, self.omo, self.changed = name, omo, threading.Condition()
         self.turns, self.calls, self.troubles, self.answers = 0, [], [], {}
         self.surfaces = self.settled = self.ended = self.over = False
         self.level, self.said, self.usage, self.seconds = None, "", {}, 0.0
-        place = os.path.join(directory, f"agent-{name}")
-        require_nothing_above(place)
-        os.makedirs(os.path.join(place, ".omo"))
+        require_nothing_above(os.path.join(neutral, "agent"))
+        # Only this user can open it. It holds the two files below and nothing else.
+        self.place = place = tempfile.mkdtemp(prefix="pp-agent-", dir=neutral)
+        os.mkdir(os.path.join(place, ".omo"))
         for file, content in {
             "mcp.json": {"mcpServers": {SERVER: {
                 "command": server[0], "args": server[1:], "exposure": "direct", "lifecycle": "eager"}}},
@@ -523,6 +526,7 @@ class Agent:
         except subprocess.TimeoutExpired:
             self.kill()
         self.reader.join(END_LIMIT)
+        shutil.rmtree(self.place, ignore_errors=True)
 
     def kill(self):
         """Its server and Claude Code end with it, because their input does."""
@@ -1446,14 +1450,14 @@ class Facts:
 
     def take_from(self, text):
         """The text without the facts in it, or None when one of them stands there in another form."""
-        for name, value in facts_by_name():
-            if name == "the temporary folder of the user" and value.search(text):
-                # It stands in the path that the agent works in, which is known text otherwise.
-                self.sent[name] += 1
         for names, form in self.forms:
             text, count = form.subn("\0", text)
             for name in names if count else ():
                 self.sent[name] += count
+        for name, value in facts_by_name():
+            if name == "the temporary folder of the user" and value.search(text):
+                # The paths of a trial lie there and are known text otherwise.
+                self.sent[name] += 1
         return None if any(value.search(text) for name, value in facts_by_name() if name != "the temporary folder of the user") else text
 
     def not_asked(self):
@@ -1557,9 +1561,10 @@ class KnownText:
             ", ".join(sorted(self.told)) or "none")
 
 
-def values_of(directory):
+def values_of(directory, start):
     """What a program may put into its own text and this script has chosen: places of this run, names of the model and the tools."""
-    places = [directory, directory.replace("/private/var/", "/var/", 1), SCRATCH, TEMPORARY.rstrip("/")]
+    places = [start, start.replace("/private/var/", "/var/", 1), directory, directory.replace("/private/var/", "/var/", 1), SCRATCH,
+              TEMPORARY.rstrip("/")]
     tools = [f"mcp_{SERVER}_{name}" for name in REHEARSAL_TOOLS] + REHEARSAL_TOOLS
     return [*places, *(re.sub(r"[^A-Za-z0-9]", "-", place) for place in places), *tools, *(f"mcp__custom-tools__{name}" for name in tools),
             TRIAL_TASK, SERVER, PROVIDER, MODEL, "Claude Opus 5.6", "Opus 5.6", "OmO", "senpi", "en_US.UTF-8", "/bin/sh", "dumb"]
@@ -1606,7 +1611,7 @@ def trial(find=programs, person=pwd.getpwuid(os.getuid()).pw_dir):
             model.shutdown()
         lines, faults = reports.describe(person)
         facts = Facts(home)
-        known = KnownText([omo, claude, os.path.join(HERE, "agent-test-server.py")], values_of(directory), facts)
+        known = KnownText([omo, claude, os.path.join(HERE, "agent-test-server.py")], values_of(directory, agent.place), facts)
         problems = judge_trial(model.requests, kept, home, agent.report()) + known.foreign(model.requests) + faults + started.changes()
         seen = [*describe_trial(model.requests, model.others, before, home), known.describe(), *(
             f"sent about the person or the Mac: {name}, {count} times" for name, count in sorted(facts.sent.items())), *lines]

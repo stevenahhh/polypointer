@@ -3,6 +3,7 @@ usage: agent-test-cases.py AGENT-TEST"""
 import copy
 import importlib.machinery
 import importlib.util
+import glob
 import itertools
 import json
 import os
@@ -12,6 +13,7 @@ import shlex
 import shutil
 import signal
 import socket
+import stat
 import subprocess
 import sys
 import tempfile
@@ -101,7 +103,7 @@ def ask_the_stand_in(case):
     tools.append({"name": "nothing", "input_schema": {"type": "object", "properties": {}}})
     system = "You are an agent.\nToday is 2026-01-02."
     if case == "trialFolder":
-        system += f"\n{os.getcwd()}"
+        system += f"\n{os.environ['TMPDIR']}"
     system += f"\n - Shell: {os.path.basename(pwd.getpwuid(os.getuid()).pw_shell)} (login shell: sh)\nToday's date is {time.strftime('%Y-%m-%d')}.\n"
     if case == "trialTool":
         tools.append({"name": "Bash", "input_schema": {"properties": {"command": {}}}})
@@ -892,6 +894,21 @@ def the_replaced_programs():
         yield "the log holds path, version and hash of both", all(set(one) == {"path", "version", "sha256"} for one in omo.known.values())
 
 
+def the_neutral_folder():
+    """Where the agent starts: a path without a name of the person, open to nobody else, with two files, and gone afterwards."""
+    with tempfile.TemporaryDirectory(dir=t.SCRATCH) as directory:
+        agent = t.Agent("1", directory, ["/usr/bin/true"], isolated("good", a_home(f"{directory}/home")))
+        place = agent.place
+        held = sorted(os.path.relpath(os.path.join(folder, name), place) for folder, _, names in os.walk(place) for name in names)
+        private = stat.S_IMODE(os.stat(place).st_mode) == 0o700 and os.stat(place).st_uid == os.getuid()
+        agent.begin(9)
+        agent.end()
+        yield "its path holds no fact about the person", t.without_facts(place) == place and place.startswith("/private/var/tmp/pp-agent-")
+        yield "only the user can open it", private
+        yield "it holds the two files of the script", held == [".omo/mcp.json", ".omo/settings.json"]
+        yield "it is removed at the end", not os.path.exists(place)
+
+
 def the_facts():
     """What is sent about the person is named in one exact form each, and in any other form it is foreign. No value is printed."""
     person, home = pwd.getpwuid(os.getuid()), f"{t.SCRATCH}/pp-trial-1/home"
@@ -1009,10 +1026,10 @@ def the_places():
         with open(f"{directory}/.mcp.json", "w") as f:
             f.write("{}")
         try:
-            t.Agent("1", directory, ["/usr/bin/true"], isolated("good", a_home(f"{directory}/other"))).end()
+            t.Agent("1", directory, ["/usr/bin/true"], isolated("good", a_home(f"{directory}/other")), directory).end()
             yield "every agent looks above its directory first", False
         except t.Stop as stop:
-            yield "every agent looks above its directory first", ".mcp.json" in str(stop) and not os.path.exists(f"{directory}/agent-1")
+            yield "every agent looks above its directory first", ".mcp.json" in str(stop) and not glob.glob(f"{directory}/pp-agent-*")
 
     with tempfile.TemporaryDirectory(dir=t.SCRATCH) as home:
         t.set_traps(home, 1)
@@ -1180,7 +1197,7 @@ def rehearsals():
 
 
 def self_test():
-    groups, results = [the_facts, the_agent, what_omo_gets, the_isolation, the_versions, the_programs, the_runtime, the_prepared_home, the_replaced_programs, the_sandbox, the_places, the_known_text, the_reports, the_trial, the_count, rehearsals, the_judge, the_worst_runs, the_host, the_hung_host, the_guardian], {}
+    groups, results = [the_neutral_folder, the_facts, the_agent, what_omo_gets, the_isolation, the_versions, the_programs, the_runtime, the_prepared_home, the_replaced_programs, the_sandbox, the_places, the_known_text, the_reports, the_trial, the_count, rehearsals, the_judge, the_worst_runs, the_host, the_hung_host, the_guardian], {}
 
     def run(group):
         results[group] = list(group())

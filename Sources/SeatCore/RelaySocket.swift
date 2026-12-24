@@ -5,4 +5,6 @@ public enum RelaySocket {
     /// The app's last byte on a connection whose client was told everything. JSON never contains it, and
     /// the relay does not pass it on.
     public static let everythingTold: UInt8 = 0x04
+    /// The argument with which the relay starts the app. The person did not open it, so no window comes up.
+    public static let startsApp = "--started-by-relay"
 }

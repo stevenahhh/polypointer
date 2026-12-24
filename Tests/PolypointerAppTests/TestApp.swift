@@ -83,6 +83,10 @@ final class TestApp {
     let surface = FakePromptSurface()
     let registrar = FakeRegistrar()
     let access = FakePermissionAccess()
+    let isFirstStart: Shared<Bool>
+    private(set) var pagesOpened = 0
+    /// What the app gave to the overlay.
+    private(set) var part: AppPart?
     let directory: String
     private var edges: AppEdges!
     private let uptime = Shared<TimeInterval>(1000)
@@ -104,10 +108,12 @@ final class TestApp {
 
     init(
         drivers: Drivers = Drivers(), connect: ((SystemServices, any EngineClock) -> Drivers)? = nil, refusal: HostRefusal? = nil, capabilities: CapabilityReport = CapabilityReport(json: nil, osBuild: "X"),
-        environment: [String: String] = [:], delegated: Bool = false, beside first: TestApp? = nil,
+        environment: [String: String] = [:], delegated: Bool = false, firstStart: Bool = false, arguments: [String] = [],
+        beside first: TestApp? = nil,
         onProcessEnd: @escaping @Sendable () -> Void = {}
     ) throws {
         self.first = first
+        isFirstStart = Shared(firstStart)
         var template = Array((NSTemporaryDirectory() + "pp-XXXXXX").utf8CString)
         directory = String(cString: try #require(mkdtemp(&template)))
         server.set(Desk.windows())
@@ -127,7 +133,8 @@ final class TestApp {
         edges.environment = environment
         edges.drivers = connect?(services, clock) ?? drivers
         edges.text = AppText(languages: ["en"])
-        edges.makeOverlay = { [clock, surface, registrar, access, uptime] control, directory, _, _, app in
+        edges.makeOverlay = { [unowned self, clock, surface, registrar, access, uptime] control, directory, _, _, app in
+            part = app
             let ticker = FakeTicker(), names = SeatNames(directory: directory, text: Localizer(preferences: ["en"]))
             let policy = HardwareInputPolicy(uptime: { uptime.value }, timeSince: { _ in 0 })
             return SeatOverlay(
@@ -144,6 +151,8 @@ final class TestApp {
         edges.startServices = { $0.focus.appActivated(Desk.person.pid) }
         // The rest of `start` shows the menu bar item.
         edges.startOverlay = { $0.follow() }
+        edges.firstStart = FirstStart(isNow: { [isFirstStart] in isFirstStart.value }, end: { [isFirstStart] in isFirstStart.set(false) })
+        edges.openPage = { [unowned self] _ in pagesOpened += 1 }
         edges.startServer = { [unowned self] server, endpoint throws(EndpointError) in
             await beforeServer()
             try await server.start(at: endpoint)
@@ -171,7 +180,7 @@ final class TestApp {
             composition = try Composition(edges, quit: { [unowned self] in quits += 1 })
             return
         }
-        let delegate = AppDelegate(makeEdges: { edges }, appKit: appKit.asEnd)
+        let delegate = AppDelegate(makeEdges: { edges }, appKit: appKit.asEnd, arguments: arguments)
         appKit.delegate = delegate
         delegate.applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
         self.delegate = delegate

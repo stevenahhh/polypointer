@@ -252,20 +252,20 @@ public final class SeatOverlay {
             board: board, waiting: prompts.waitingSeats, heldBack: prompts.heldBack, names: names, hotKey: hotKey.status,
             isAsking: prompts.openRequests > 0, unanswered: prompts.unansweredSeats, missing: permissions.missing, problem: app.problem()
         ))
+        startPage?.update()
     }
 
-    /// The page with what the app does and needs. `onClose` runs when the person closes it, and not at the end of
-    /// the app.
-    public func openStartPage(onClose: (@MainActor () -> Void)? = nil) {
+    /// The page with what the app does and needs. The person asked for it, so it takes the focus.
+    public func openStartPage() {
         guard !isShutDown else { return }
         let page = startPage ?? StartPage(
-            center: permissions, text: names.text, connect: { [weak self] in self?.openConnectWindow() },
+            center: permissions, text: names.text, connect: { [weak self] in self?.openConnectWindow() }, onClose: app.pageClosed,
             content: { [permissions, hotKey, app] in
                 StartPageView.Content(permissions: permissions.rows, stopShortcut: hotKey.registered?.symbols, problem: app.problem())
             }
         )
         startPage = page
-        page.open(onClose: onClose)
+        page.open()
     }
 
     private func openConnectWindow() {

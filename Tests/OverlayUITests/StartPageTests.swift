@@ -43,10 +43,9 @@ struct StartPageTests {
     @Test(arguments: [true, false]) func onlyThePersonFinishesThePage(_ isPerson: Bool) {
         var finished = 0
         let center = PermissionCenter(access: FakePermissionAccess())
-        let page = StartPage(center: center, text: Localizer(preferences: ["en"])) { .init(permissions: center.rows) }
-        let window = page.prepared { finished += 1 }
-        if isPerson { window.close() } else { page.close() }
-        #expect(finished == (isPerson ? 1 : 0))
+        let page = StartPage(center: center, text: Localizer(preferences: ["en"]), onClose: { finished += 1 }) { .init(permissions: center.rows) }
+        let window = page.prepared()
+        if !isPerson { page.close() }
         window.close()
         #expect(finished == (isPerson ? 1 : 0))
     }

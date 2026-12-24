@@ -132,27 +132,34 @@ final class StartPage: NSObject, NSWindowDelegate {
     private let center: PermissionCenter
     private let text: Localizer
     private let connect: @MainActor () -> Void
+    private let onClose: @MainActor () -> Void
     private let content: @MainActor () -> StartPageView.Content
+    private var shown: StartPageView.Content?
     private var window: NSWindow?
-    private var onClose: (@MainActor () -> Void)?
 
+    /// `onClose` runs when the person closes the page.
     init(
-        center: PermissionCenter, text: Localizer, connect: @escaping @MainActor () -> Void = {},
+        center: PermissionCenter, text: Localizer, connect: @escaping @MainActor () -> Void = {}, onClose: @escaping @MainActor () -> Void = {},
         content: @escaping @MainActor () -> StartPageView.Content
     ) {
         self.center = center
         self.text = text
         self.connect = connect
+        self.onClose = onClose
         self.content = content
         super.init()
         center.onChange = { [weak self] in self?.reload() }
     }
 
-    func open(onClose: (@MainActor () -> Void)?) { prepared(onClose: onClose).openAsPage() }
+    func open() { prepared().openAsPage() }
 
-    /// The window with the page as it is now, not on the screen yet. `onClose` runs when the person closes it.
-    func prepared(onClose: (@MainActor () -> Void)? = nil) -> NSWindow {
-        self.onClose = onClose ?? self.onClose
+    /// Something outside of the page may have changed what it says.
+    func update() {
+        if window?.isVisible == true, content() != shown { reload() }
+    }
+
+    /// The window with the page as it is now, not on the screen yet.
+    func prepared() -> NSWindow {
         let window = window ?? makeWindow()
         self.window = window
         reload()
@@ -161,19 +168,18 @@ final class StartPage: NSObject, NSWindowDelegate {
 
     /// The app ends, which says nothing about the person.
     func close() {
-        onClose = nil
+        window?.delegate = nil
         window?.close()
     }
 
     func windowDidBecomeKey(_ notification: Notification) { reload() }
 
-    func windowWillClose(_ notification: Notification) {
-        onClose?()
-        onClose = nil
-    }
+    func windowWillClose(_ notification: Notification) { onClose() }
 
     private func reload() {
         guard let window else { return }
+        let content = content()
+        shown = content
         let room = (window.screen ?? NSScreen.main).map { $0.visibleFrame.height - (window.frame.height - window.contentLayoutRect.height) }
         let actions = StartPageView.Actions(
             request: { [weak self] permission in
@@ -182,7 +188,7 @@ final class StartPage: NSObject, NSWindowDelegate {
             },
             connect: connect, done: { [weak self] in self?.window?.performClose(nil) }
         )
-        let view = TextStyles.largest(within: room) { StartPageView(content(), text: text, styles: $0, actions: actions) }
+        let view = TextStyles.largest(within: room) { StartPageView(content, text: text, styles: $0, actions: actions) }
         window.setPage(view)
     }
 

@@ -25,6 +25,8 @@ struct AppEdges {
     var makeOverlay: MakeOverlay = { SeatOverlay(control: $0, directory: $1, limits: $2, promptTimeout: $3, app: $4) }
     var startServices: @MainActor (SystemServices) -> Void = { $0.start() }
     var startOverlay: @MainActor (SeatOverlay) -> Void = { $0.start() }
+    var firstStart = FirstStart()
+    var openPage: @MainActor (SeatOverlay) -> Void = { $0.openStartPage() }
     var startServer: @Sendable (SeatServer, SocketEndpoint) async throws(EndpointError) -> Void = { server, endpoint throws(EndpointError) in
         try await server.start(at: endpoint)
     }
@@ -90,7 +92,7 @@ final class Composition {
             control, OverlayWindows(listings: listings), engineLimits, serverLimits.promptTimeout, AppPart(
                 problem: { menu.problem },
                 command: Bundle.main.bundleURL.appending(path: "Contents/Helpers/SeatRelay").path(percentEncoded: false),
-                items: { menu.items() }
+                pageClosed: edges.firstStart.end, items: { menu.items() }
             )
         )
         menu.onChange = { [weak overlay] in overlay?.refresh() }
@@ -134,6 +136,12 @@ final class Composition {
             menu.connections = .failed(error)
         }
     }
+
+    /// Until the person closed the start page for the first time. The system can ask for a restart of the app while
+    /// permissions are given, and the page comes back after it.
+    var isFirstStart: Bool { edges.firstStart.isNow() }
+
+    func openPage() { edges.openPage(overlay) }
 
     /// Every stop goes through the overlay, which keeps stops and resumes in order.
     func stopAll() { overlay.stopAll() }

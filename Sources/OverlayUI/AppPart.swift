@@ -19,15 +19,18 @@ public struct AppPart {
     let problem: @MainActor () -> AppProblem?
     /// What an agent app has to start to connect.
     let command: String
+    /// The person closed the start page. Not called at the end of the app.
+    let pageClosed: @MainActor () -> Void
     /// For the end of the menu, for example "Quit".
     let items: @MainActor () -> [NSMenuItem]
 
     public init(
-        problem: @escaping @MainActor () -> AppProblem? = { nil }, command: String = "",
+        problem: @escaping @MainActor () -> AppProblem? = { nil }, command: String = "", pageClosed: @escaping @MainActor () -> Void = {},
         items: @escaping @MainActor () -> [NSMenuItem] = { [] }
     ) {
         self.problem = problem
         self.command = command
+        self.pageClosed = pageClosed
         self.items = items
     }
 }

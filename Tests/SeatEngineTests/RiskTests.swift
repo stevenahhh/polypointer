@@ -58,6 +58,16 @@ private func vouched(role: String = "AXTextArea", isSecure: Bool = false) -> Ris
     )
 }
 
+private func pressed(_ label: String?, alsoActs: [RiskTarget], role: String = "button", identity: String = "e1") -> RiskTarget {
+    RiskTarget(
+        identity: identity, role: role, roleOrigin: .native, clickHandlers: .none, takesInsertedText: false, label: label, visibleText: nil,
+        surroundings: Surroundings(["Alice"]), inItem: .no, inDialogOrBar: .yes, isSecure: false, isDefaultButton: false,
+        submitsForm: false, form: nil, alsoActs: alsoActs
+    )
+}
+
+private let folder = element("Sent folder", role: "link", identity: "folder")
+
 /// What a driver says about the dialog or toolbar a control stands in.
 enum StandReport: CaseIterable {
     case everything, nothing
@@ -135,11 +145,7 @@ private extension RiskControl {
 @Suite struct RiskTests {
     @Test(arguments: RiskControl.all.filter(\.isRisky), Surface.allCases)
     func riskyControlIsNeverSafe(control: RiskControl, surface: Surface) async {
-        await withKnownIssue("only the target of a press is rated") {
-            #expect(await control.assessment(on: surface).level > .safe)
-        } when: {
-            control.traits.contains(.severalEffects)
-        }
+        #expect(await control.assessment(on: surface).level > .safe)
     }
 
     @Test(arguments: [
@@ -452,6 +458,70 @@ private extension RiskControl {
         #expect(await rated(alice, .none) != rated(bob, .none))
         #expect(await rated(.none, alice) != rated(.none, bob))
         #expect(await rated(alice, .unknown) == .unknown)
+    }
+
+    @Test func harmlessControlsTogetherAskNobody() async throws {
+        let backend = FakeBackend(.accessibility)
+        let gate = HumanGate(approvals: 0)
+        let elements = FakeElements([place: pressed("Preview", alsoActs: [folder])])
+        let h = try Harness([backend], classifier: ElementRiskClassifier(resolver: elements), gate: gate)
+
+        #expect(try await h.perform(.click(place), try await h.seat()).outcome == Fixture.verifiedClick)
+        #expect(gate.requests.isEmpty)
+    }
+
+    @Test(arguments: [
+        pressed("Preview", alsoActs: [folder, element("Copy", identity: "a"), element("Search", identity: "b")]),
+        pressed("Preview", alsoActs: [element(nil, identity: "a")]), pressed("Preview", alsoActs: [element("\u{200B}", identity: "a")]),
+        pressed(nil, alsoActs: [folder]), pressed("Preview", alsoActs: [pressed("Copy", alsoActs: [folder], identity: "a")]),
+    ])
+    func pressNobodyCouldJudgeIsRefusedBeforeAsking(target: RiskTarget) async throws {
+        let backend = FakeBackend(.accessibility)
+        let gate = HumanGate()
+        let h = try Harness([backend], classifier: ElementRiskClassifier(resolver: FakeElements([place: target])), gate: gate)
+
+        #expect(try await h.perform(.click(place), try await h.seat()).outcome == .refused(.otherControl))
+        #expect(gate.requests.isEmpty)
+        #expect(backend.performCount == 0)
+    }
+
+    @Test func onlyAClickMaySetOffSeveralControls() async {
+        let several = pressed("Preview", alsoActs: [folder])
+        let classifier = ElementRiskClassifier(resolver: FakeElements([place: several, nil: several, file: folder]))
+        func refusal(_ intent: Intent) async -> Refusal? { await classifier.classify(intent, context: context).refusal }
+        for intent in [
+            Intent.typeText("a", into: place), .pressKey(KeyPress(key: "Return")), .pressKey(KeyPress(key: "Tab")),
+            .drag(from: file, to: place, kind: .pointer), .drag(from: place, to: file, kind: .pointer),
+        ] { #expect(await refusal(intent) == .otherControl, "\(intent)") }
+        for intent in [Intent.click(place), .hover(place), .scroll(place, dx: 0, dy: 1), .drag(from: file, to: place, kind: .html5)] {
+            #expect(await refusal(intent) == nil, "\(intent)")
+        }
+    }
+
+    @Test(arguments: [
+        [], [element("Delete", identity: "other")], [element("Delete", identity: "a"), folder], [element("Delete", role: "link", identity: "a")],
+    ])
+    func approvalHoldsOnlyForAllControlsOfThePress(changed: [RiskTarget]) async throws {
+        let backend = FakeBackend(.accessibility)
+        let elements = FakeElements([place: pressed("Preview", alsoActs: [element("Delete", identity: "a")])])
+        let gate = HumanGate { _ in elements.set(place, to: pressed("Preview", alsoActs: changed)) }
+        let h = try Harness([backend], classifier: ElementRiskClassifier(resolver: elements), gate: gate)
+
+        #expect(try await h.perform(.click(place), try await h.seat()).outcome == .refused(.approvalVoid))
+        #expect(gate.requests.map(\.label) == ["Preview + Delete"])
+        #expect(gate.requests.map(\.surroundings) == [Surroundings(["Alice"])])
+        #expect(backend.performCount == 0)
+    }
+
+    @Test func otherControlWithANewNameNeedsANewPrompt() async throws {
+        let backend = FakeBackend(.accessibility)
+        let elements = FakeElements([place: pressed("Preview", alsoActs: [element("Delete", identity: "a")])])
+        let gate = HumanGate(approvals: 1) { _ in elements.set(place, to: pressed("Preview", alsoActs: [element("Pay", identity: "a")])) }
+        let h = try Harness([backend], classifier: ElementRiskClassifier(resolver: elements), gate: gate)
+
+        #expect(try await h.perform(.click(place), try await h.seat()).outcome == .denied(.risk(.risky)))
+        #expect(gate.requests.map(\.label) == ["Preview + Delete", "Preview + Pay"])
+        #expect(backend.performCount == 0)
     }
 
     @Test func dragAsksAndKnowsBothEnds() async {

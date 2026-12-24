@@ -291,10 +291,11 @@ final class CaptureCases {
                     return self.harnessFailure(trial, "the change did not come")
                 }
                 let changes = self.session.events(since: mark).filter { $0.kind == "changed" }
-                var isHit = false, isExplained = false
+                var isHit = false, isExplained = false, isAfterClose = false
                 if let start = shot.seen.pictureStart, let end = shot.seen.pictureEnd,
                    let from = changes.first?.int("beforeNs"), let to = last.int("afterNs") {
                     isHit = CaptureRules.isInside(UInt64(from), UInt64(to), start, end)
+                    isAfterClose = CaptureRules.isImageAfterClose(change, over: UInt64(to), pictureEnd: end)
                     if let before = shot.seen.lookupBeforePicture, let after = shot.seen.lookupAfterPicture,
                        let back = last.int("beforeNs") {
                         isExplained = CaptureRules.explainsWrongPoints(
@@ -313,12 +314,12 @@ final class CaptureCases {
                     if isExplained, outcome.metrics["wrongPoints"] == 1 {
                         outcome.tally[isHit ? "hitsWithWrongPoints" : "wrongPointsBesideHits"] = 1
                     }
-                    if isHit, change == "close" {
-                        trial.fail(["imageAfterClose": 1])
-                        outcome.pass = false
-                    }
                 } else {
                     outcome = self.judgeError(shot, errorsAllowed, trial)
+                }
+                if shot.image != nil, isAfterClose {
+                    trial.fail(["imageAfterClose": 1])
+                    outcome.pass = false
                 }
                 if isHit {
                     outcome.tally["hits"] = 1

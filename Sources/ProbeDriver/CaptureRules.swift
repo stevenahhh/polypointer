@@ -35,6 +35,11 @@ enum CaptureRules {
             && began <= picture.upperBound && wayBack.upperBound >= picture.lowerBound
     }
 
+    /// S7: no image may come once the window has closed, whether that was before the picture call or in it.
+    static func isImageAfterClose(_ change: String, over: UInt64, pictureEnd: UInt64) -> Bool {
+        change == "close" && over <= pictureEnd
+    }
+
     /// S5: the shadow must be what was refused. While normal pictures are refused too, or the refusal has
     /// another reason, the control proves nothing.
     static func isRefusedAsShadow(_ refusal: CaptureMeasurement.Refusal?, normal: (pictures: Int, trials: Int)) -> Bool {
@@ -141,6 +146,9 @@ enum CaptureRules {
             ("another change in the picture call", !["resize", "move", "moveDisplay", "close"].contains {
                 isExplained(6, 7...8, $0)
             }),
+            ("an image after a close before or in the call", [3, 7].allSatisfy { isImageAfterClose("close", over: $0, pictureEnd: 9) }),
+            ("an image before the close, or after another change", !isImageAfterClose("close", over: 10, pictureEnd: 9)
+                && !["resize", "resizeBack", "move", "moveDisplay"].contains { isImageAfterClose($0, over: 3, pictureEnd: 9) }),
             ("refused as a shadow", isRefusedAsShadow(.border, normal: (5, 5))),
             ("refused for another reason", ![nil, .screenRect, .pictureSize].contains { isRefusedAsShadow($0, normal: (5, 5)) }),
             ("every picture is refused", !isRefusedAsShadow(.border, normal: (0, 5))),

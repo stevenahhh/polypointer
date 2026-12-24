@@ -377,6 +377,8 @@ final class SimulatedTarget: FocusStage, FocusHands, ServerWatch {
     var activatesLate: Double?
     var passesLate: Double?
     var losesFrontLate: Double?
+    /// The same, but it gives the front back after 50 ms.
+    var lendsFrontLate: Double?
     /// Seconds after which a click arrives.
     var clicksArriveAfter: Double?
     var listIsBlind = false
@@ -539,6 +541,16 @@ final class SimulatedTarget: FocusStage, FocusHands, ServerWatch {
         if let passesLate {
             due.append((now + passesLate, { [self] in readServer(passing: true) }))
             due.append((now + passesLate + 0.016, { [self] in readServer() }))
+        }
+        if let lendsFrontLate {
+            due.append((now + lendsFrontLate, { [self] in
+                isThirdInFront = true
+                emit("otherActivation", ["pid": 3])
+            }))
+            due.append((now + lendsFrontLate + 0.05, { [self] in
+                isThirdInFront = false
+                emit("otherActivation", ["pid": Int(getpid())])
+            }))
         }
         if let losesFrontLate { due.append((now + losesFrontLate, { [self] in isThirdInFront = true })) }
         if active { makeKey(window) }

@@ -43,6 +43,8 @@ enum OtherAppChecks {
         for (name, metric, time, change) in [
             ("a target that comes to the front 100 ms later", "activations", "activatedAfterMs", { $0.activatesLate = 0.1 }),
             ("a window that passes another application 200 ms later", "passedWindows", "passedAfterMs", { $0.passesLate = 0.2 }),
+            ("a third application that takes the front for a moment 200 ms later", "frontLost", "frontLostSeenAfterMs",
+             { $0.lendsFrontLate = 0.2 }),
             ("a third application that is in front 300 ms later", "frontLost", "frontLostSeenAfterMs", { $0.losesFrontLate = 0.3 }),
         ] as [(String, String, String, (SimulatedTarget) -> Void)] {
             let late = await attempt(click, change)

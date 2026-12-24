@@ -351,14 +351,17 @@ extension FocusTrial {
             let facts = FocusFacts(events, before: before, spot: spot, now: hands.now)
             let shown = show(facts, events)
             var metrics = shown.metrics, notMeasured: [String: String] = [:], detail = shown.detail
-            let isActive = state?.bool("active") != false, isInFront = state?.int("frontmostPid") == Int(getpid())
+            let isActive = state?.bool("active") != false, driver = Int(getpid())
+            // ProbeTarget tells of every activation but its own. That of ProbeDriver may still be the one before the trial.
+            let taken = events.first { $0.kind == "otherActivation" && $0.int("pid") != driver }
+            let isInFront = taken == nil && state?.int("frontmostPid") == driver
             metrics["activations"] = Double(max(facts.activations, isActive ? 1 : 0))
             metrics["frontLost"] = isInFront ? 0 : 1
             if metrics["activations"] != 0 {
                 let first = events.first { $0.kind == "active" && $0.bool("isActive") == true }?.fields["t"] as? Double
                 detail["activatedAfterMs"] = first.map { ($0 - began) * 1000 } ?? seen
             }
-            if !isInFront { detail["frontLostSeenAfterMs"] = seen }
+            if !isInFront { detail["frontLostSeenAfterMs"] = (taken?.fields["t"] as? Double).map { ($0 - began) * 1000 } ?? seen }
             if let orders, orders.served.reads > 1 {
                 let passes = orders.served.passes(by: Set(windowNames.keys))
                 metrics["passedWindows"] = Double(passes.count)

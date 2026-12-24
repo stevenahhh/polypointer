@@ -49,9 +49,13 @@ private final class ScriptedBackend: InputBackend {
 
 /// Only clicks ask the human.
 private struct ScriptedRisk: RiskClassifier {
+    /// The engine asks nobody about a target whose surroundings are unknown.
+    var surroundings = Surroundings.none
+
     func classify(_ intent: Intent, context: OfferContext) async -> RiskAssessment {
         intent.kind == .click
-            ? RiskAssessment(level: .risky, label: "Test", identity: "test-button") : RiskAssessment(level: .safe)
+            ? RiskAssessment(level: .risky, label: "Test", identity: "test-button", surroundings: surroundings)
+            : RiskAssessment(level: .safe)
     }
 }
 
@@ -62,8 +66,14 @@ private struct UnknownFocus: HumanFocusSource {
 /// The engine needs the gate before the overlay exists.
 private final class PromptGate: ConfirmationGate {
     let prompt = Mutex<(any ConfirmationPrompt)?>(nil)
+    private let count = Mutex(0)
+
+    /// How often the engine wanted to ask the human.
+    var asked: Int { count.withLock { $0 } }
+
     func decide(_ request: ConfirmationRequest) async -> ConfirmationAnswer {
-        await prompt.withLock { $0 }?.ask(request) ?? .denied
+        count.withLock { $0 += 1 }
+        return await prompt.withLock { $0 }?.ask(request) ?? .denied
     }
 }
 
@@ -113,10 +123,7 @@ final class OverlayStage {
     init(pid: pid_t, promptTimeout: Duration = .seconds(60), onMenuOpened: @escaping @MainActor () -> Void = {}) throws {
         let limits = EngineLimits(confirmationTimeout: promptTimeout, releaseTimeout: .seconds(1))
         let gate = PromptGate()
-        host = SeatHost(
-            backends: [backend], humanFocus: UnknownFocus(), denyList: try .bundled(), classifier: ScriptedRisk(), gate: gate,
-            limits: limits
-        )
+        host = try Self.makeHost(backend, ScriptedRisk(), gate, limits)
         windows = (1...4).map { SeatCore.WindowRef(pid: pid, windowID: UInt32($0)) }
         overlay = SeatOverlay(
             control: host, directory: directory, limits: limits, promptTimeout: promptTimeout,
@@ -134,13 +141,33 @@ final class OverlayStage {
         Run.atExit { [weak self] in self?.end() }
     }
 
+    private static func makeHost(_ backend: ScriptedBackend, _ risk: ScriptedRisk, _ gate: PromptGate, _ limits: EngineLimits) throws -> SeatHost {
+        SeatHost(
+            backends: [backend], humanFocus: UnknownFocus(), denyList: try .bundled(), classifier: risk, gate: gate, limits: limits
+        )
+    }
+
+    private static let click = Intent.click(.point(WindowPoint(x: 40, y: 40)))
+    private static let bundle = "local.polypointer.probe-target"
+
+    /// What the real engine does with the scripted click, without an overlay: whether it wants to ask the human,
+    /// and how the action ends when nobody approves. `surroundings` replace those of the cases.
+    static func dryRun(surroundings: Surroundings? = nil) async throws -> (asked: Int, outcome: ActionReceipt.Outcome) {
+        let gate = PromptGate()
+        let host = try makeHost(ScriptedBackend(), surroundings.map { ScriptedRisk(surroundings: $0) } ?? ScriptedRisk(), gate, EngineLimits())
+        let seat = try await host.engine.openSeat()
+        try await host.engine.lease(LeaseCandidate(window: SeatCore.WindowRef(pid: 1, windowID: 1), bundleIdentifier: bundle), for: seat)
+        let receipt = await host.engine.perform(click, seat: seat)
+        return (gate.asked, receipt.outcome)
+    }
+
     /// Shows the menu bar icon and opens four seats, with the cursors in `frame`.
     func start(in frame: CGRect) async throws {
         overlay.start()
         for window in windows {
             directory.frames[window] = frame
             let seat = try await host.engine.openSeat()
-            try await host.engine.lease(LeaseCandidate(window: window, bundleIdentifier: "local.polypointer.probe-target"), for: seat)
+            try await host.engine.lease(LeaseCandidate(window: window, bundleIdentifier: Self.bundle), for: seat)
             seats.append(seat)
         }
     }
@@ -213,7 +240,7 @@ final class OverlayStage {
     func ask(seat: Int = 0) async -> Question? {
         let before = promptPanel?.contentView
         let action = Task { [host, id = seats[seat]] in
-            await host.engine.perform(.click(.point(WindowPoint(x: 40, y: 40))), seat: id)
+            await host.engine.perform(Self.click, seat: id)
         }
         guard await Self.wait(1, until: { self.promptPanel?.contentView.map { $0 !== before } ?? false }) else {
             action.cancel()

@@ -62,6 +62,7 @@ enum OverlayCheck {
         check("forged fields survived", fact(true, 0).looksLikeHardware)
         check("a changed field did not survive", !fact(true, 0, origin: .harness).looksLikeHardware)
 
+        await checkEngine(check)
         await checkInbox(check)
         checkInk(check)
         let clicks = GuidePage.clickPages.map(\.clicks)
@@ -172,6 +173,14 @@ enum OverlayCheck {
                 && event.getIntegerValueField(.eventTargetUnixProcessID) == 77 && event.getIntegerValueField(.eventSourceUnixProcessID) == 0
                 && event.getIntegerValueField(.eventSourceStateID) == 1)
         }
+    }
+
+    /// With the real engine and the scripted parts of the cases.
+    private static func checkEngine(_ check: (String, Bool) -> Void) async {
+        let scripted = try? await OverlayStage.dryRun(), unknown = try? await OverlayStage.dryRun(surroundings: .unknown)
+        check("the engine asks the human about the click of the cases", scripted?.asked == 1 && scripted?.outcome == .denied(.risk(.risky)))
+        check("the engine asks nobody when the texts around the target are unknown",
+            unknown?.asked == 0 && unknown?.outcome == .refused(.surroundingsUnknown))
     }
 
     private static func checkInbox(_ check: (String, Bool) -> Void) async {

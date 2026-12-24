@@ -45,6 +45,13 @@ import Testing
         #expect(Surroundings.unknown.joined(with: to) == .unknown)
     }
 
+    @Test func eachOfThreeControlsShowsItsNearestText() {
+        let all = [Surroundings(["Alice", "Team", "x"]), Surroundings(["Bob", "y"]), Surroundings(["Carol"])]
+        #expect(Surroundings.joined(all).texts == ["Alice", "Bob", "Carol"])
+        #expect(Surroundings.joined(all) != .joined([all[0], Surroundings(["Bob", "z"]), all[2]]))
+        #expect(Surroundings.joined(all + [.unknown]) == .unknown)
+    }
+
     @Test(arguments: [
         "방금", "방금 전", "3분 전", "약 2시간 전", "45초 남음", " 5 min ago ", "2 minutes ago", "an hour ago", "Just now", "30 seconds left",
         "12:04:33", "오후 3:04:05", "1:02:03 PM", "3분 전".decomposedStringWithCanonicalMapping, "3\u{200B}분 전",

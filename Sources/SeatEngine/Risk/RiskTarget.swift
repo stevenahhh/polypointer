@@ -68,12 +68,17 @@ public struct RiskTarget: Hashable, Sendable {
     public let isDefaultButton: Bool
     public let submitsForm: Bool
     public let form: Form?
+    /// The other controls that a press on this one sets off as well, such as the link of the card a button
+    /// stands in. Empty for almost every target. A driver gives them all, each with its name, and without
+    /// others of their own; when it cannot see them all, the target is not known. Their surroundings are not
+    /// used.
+    public let alsoActs: [RiskTarget]
 
     public init(
         identity: String, role: String, roleOrigin: RoleOrigin, clickHandlers: ClickHandlers, takesInsertedText: Bool,
         label: String?, visibleText: String?, surroundings: Surroundings, inItem: InItem,
         inDialogOrBar: InDialogOrBar, isSecure: Bool,
-        isDefaultButton: Bool, submitsForm: Bool, form: Form?
+        isDefaultButton: Bool, submitsForm: Bool, form: Form?, alsoActs: [RiskTarget] = []
     ) {
         self.identity = identity
         self.role = role
@@ -89,6 +94,7 @@ public struct RiskTarget: Hashable, Sendable {
         self.isDefaultButton = isDefaultButton
         self.submitsForm = submitsForm
         self.form = form
+        self.alsoActs = alsoActs
     }
 }
 

@@ -1,0 +1,344 @@
+import CoreGraphics
+import Foundation
+import SeatCore
+import struct SeatCore.WindowRef // QuickDraw declares a type of the same name.
+import Synchronization
+import SystemKit
+
+/// An element of a leased window as an agent may see it.
+public struct ElementSnapshot: Hashable, Sendable {
+    public let ref: ElementRef
+    /// The accessibility role; `AXSecureTextField` for a secure text field, whose value is never read.
+    public let role: String
+    public let label: String?
+    public let value: String?
+    public let isEnabled: Bool
+    /// Nil when the element cannot be selected.
+    public let isSelected: Bool?
+    /// Nil when the element cannot be expanded.
+    public let isExpanded: Bool?
+    /// In points, relative to the top left of the window.
+    public let frame: CGRect?
+    /// False when nothing tells the element from another one, such as one of two buttons without a
+    /// name. No action on it begins, and observing again does not change that.
+    public let isDistinct: Bool
+}
+
+/// Labels and values are the user's content. Descriptions and mirrors leave them out.
+extension ElementSnapshot: CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable {
+    public var customMirror: Mirror { Mirror(self, children: ["ref": ref, "role": role], displayStyle: .struct) }
+    public var description: String { "\(role)(\(ref.token))" }
+    public var debugDescription: String { description }
+}
+
+public struct WindowContent: Hashable, Sendable {
+    /// In reading order; the first one is the window.
+    public let elements: [ElementSnapshot]
+    /// False when elements or parts of long texts were left out, or an element could not be read.
+    public let isComplete: Bool
+}
+
+public enum AXPerceptionError: Error, Hashable, Sendable {
+    case permissionMissing
+    /// The app quit, or it shows no such window.
+    case windowGone
+    case ambiguousWindow
+    /// The element was replaced or changed what it is, or it is not known which one is meant.
+    case staleElement
+    /// Nothing tells the element from another one. Observing again does not help.
+    case indistinctElement
+    /// The app did not answer, or its windows kept changing.
+    case notReadable
+}
+
+/// Finds the accessibility window that shows a window; see `WindowCatalog.match`.
+protocol WindowLocating: Sendable {
+    func match(_ window: WindowRef) throws -> WindowMatch<AXWindow>
+}
+
+extension WindowCatalog: WindowLocating {}
+
+/// Reads and operates leased windows through accessibility, without changing the human's focus.
+///
+/// A reference names one element. It expires when an observation or an action finds that the element
+/// was replaced, moved to another place in the tree, or has another role, label or identifier. A
+/// reference stands for the element together with the texts and field values of every item it belongs
+/// to, because a list may show another item in the same elements; see `Fingerprint`. The place counts
+/// only among items with the same texts. When nothing tells an element from another one, no action
+/// on it begins. A new frame or state of the element itself does not end its reference, and neither
+/// does a new value of a field.
+///
+/// The driver acts only on elements named by a reference: a point does not say which of two
+/// overlapping elements is on top, and what is focused in a window
+/// that is not key cannot be relied on.
+///
+/// A click is done when its expected condition came true, or when the element, the row or group it is in,
+/// or the set of windows of the app and of the sheets, popovers and menus directly in the leased one
+/// changed. Any other change in the window can happen by itself, so without a condition the result is
+/// then uncertain.
+///
+/// Nothing here uses the menu bar. An item of a menu inside the window is pressed only while the
+/// window is the focused one of its app, because an item without a target of its own sends its
+/// command there.
+public final class AccessibilityDriver: Sendable {
+    /// Waits between questions while the catalog answers that the window is changing. The lane is
+    /// free meanwhile, because the catalog and the focus monitor need it to settle the matter.
+    static let changedDelays: [Duration] = [.milliseconds(100), .milliseconds(200), .milliseconds(400), .milliseconds(800), .milliseconds(1600)]
+    static let readTimeout = Duration.seconds(5)
+    static let treeTimeout = Duration.seconds(1)
+    /// A window that changes all the time is read at most this often by `waitFor`.
+    static let waitPace = Duration.milliseconds(100)
+    static let unansweredDelays: [Duration] = [.milliseconds(500), .seconds(1), .seconds(3)]
+    private static let longestText = 2000
+
+    let calls: any AccessibilityCalls
+    let windows: any WindowLocating
+    let focus: any HumanFocusSource
+    let lanes: ProcessLanes
+    let clock: any EngineClock
+    let limits: WindowTree.Limits
+    let references = References()
+    let steps = StepsInFlight()
+
+    /// `focus` and the services must be the ones the engine uses.
+    public convenience init(services: SystemServices, clock: any EngineClock) {
+        self.init(
+            calls: LiveAccessibilityCalls(), windows: services.catalog, focus: services.focus, lanes: services.lanes, clock: clock)
+    }
+
+    init(
+        calls: any AccessibilityCalls, windows: any WindowLocating, focus: any HumanFocusSource, lanes: ProcessLanes,
+        clock: any EngineClock, limits: WindowTree.Limits = WindowTree.Limits()
+    ) {
+        self.calls = calls
+        self.windows = windows
+        self.focus = focus
+        self.lanes = lanes
+        self.clock = clock
+        self.limits = limits
+    }
+
+    /// Reads the elements of the window and issues references to them.
+    public func observe(_ window: WindowRef) async throws(AXPerceptionError) -> WindowContent {
+        let tree = try await perceive(window) { [self] root in try readTree(root) }
+        let references = references.record(tree, of: window)
+        let origin = tree.nodes[0].frame?.origin ?? .zero
+        var isClipped = false
+        func clip(_ text: String?) -> String? {
+            guard let text, text.count > Self.longestText else { return text }
+            isClipped = true
+            return String(text.prefix(Self.longestText))
+        }
+        let elements = tree.readingOrder.map { index in
+            let content = tree.nodes[index].content
+            return ElementSnapshot(
+                ref: references[index].ref, role: content.role, label: clip(content.label), value: clip(content.value?.string),
+                isEnabled: content.isEnabled, isSelected: content.isSelected, isExpanded: content.isExpanded,
+                frame: tree.nodes[index].frame?.offsetBy(dx: -origin.x, dy: -origin.y),
+                isDistinct: references[index].isDistinct
+            )
+        }
+        return WindowContent(elements: elements, isComplete: tree.end == .complete && !isClipped && tree.contents.allSatisfy(\.unread.isEmpty))
+    }
+
+    /// Returns once `condition` holds, by the rules of `Condition`. It looks again when the app reports
+    /// a change; a change that the app does not report goes unseen. It has no timeout of its own and
+    /// ends when its task is cancelled.
+    public func waitFor(_ condition: Condition, in window: WindowRef) async throws(AXPerceptionError) -> Observation {
+        let changes = Changes()
+        var unanswered = 0
+        while true {
+            do throws(AXPerceptionError) {
+                let judgement = try await perceive(window) { [self] root in
+                    let subscribed = Result { try changes.subscribe { try calls.observeChanges(pid: window.pid, $0) } }
+                    let judgement = try judge(condition, in: window, root: root)
+                    if judgement != .holds { try subscribed.get() }
+                    return judgement
+                }
+                unanswered = 0
+                if judgement == .holds { return Observation("the condition holds") }
+                guard await changes.next() else { throw .notReadable }
+                try? await clock.sleep(until: clock.now + Self.waitPace)
+            } catch {
+                guard error == .notReadable, unanswered < Self.unansweredDelays.count,
+                      (try? await clock.sleep(until: clock.now + Self.unansweredDelays[unanswered])) != nil
+                else { throw error }
+                unanswered += 1
+            }
+        }
+    }
+
+    static let textRoles: Set<String> = ["AXTextField", "AXTextArea", "AXComboBox", "AXSearchField"]
+
+    // MARK: - Used on the lane
+
+    func readTree(_ root: AXElement, limits: WindowTree.Limits? = nil) throws(AXCallFailure) -> WindowTree {
+        try WindowTree(below: root, calls: calls, limits: limits ?? self.limits, until: clock.now + Self.treeTimeout, clock: clock)
+    }
+
+    /// Finds the element again, starting at the window, and returns what it is now. `evidence` is all
+    /// that `checkFingerprint` found to tell its item; the element itself is read last.
+    func check(_ target: Referenced, root: AXElement, evidence: [Reading] = []) throws -> NodeContent {
+        try checkPath(target, root: root)
+        let end = clock.now + Self.treeTimeout
+        for before in evidence {
+            let (now, children) = try unlessGone { () throws(AXCallFailure) in
+                guard before.children != nil else { return (try calls.describe(before.element).content, nil as [AXElement]?) }
+                let (content, _, children) = try calls.describe(before.element, limit: limits.childrenPerElement)
+                return (content, try children?.get().elements ?? [])
+            }
+            guard clock.now < end, children == before.children else { throw Problem.stale }
+            guard TreeOutline.texts(of: now, isInPane: before.isInPane) == before.texts,
+                  !now.unread.contains(.label), before.isInPane || !now.unread.contains(.value)
+            else { throw target.told == nil ? Problem.stale : .textsChanged }
+        }
+        let content = try unlessGone { () throws(AXCallFailure) in try calls.describe(target.element).content }
+        guard content.isSameThing(as: target.content), TreeOutline.isSameText(content, target.content) else { throw Problem.stale }
+        return content
+    }
+
+    /// Throws unless the element is in the same item in `tree`, a look at the whole window.
+    /// Returns the outline of `tree` and where the element is in it.
+    func checkFingerprint(_ target: Referenced, in tree: WindowTree) throws -> (outline: TreeOutline, index: Int) {
+        let outline = TreeOutline(tree)
+        guard let index = outline.index(of: target.element) else { throw Problem.stale }
+        try checkFingerprint(target, at: index, in: outline)
+        return (outline, index)
+    }
+
+    private func checkFingerprint(_ target: Referenced, at index: Int, in outline: TreeOutline) throws {
+        let now = outline.fingerprint(of: index)
+        guard now == target.fingerprint, now.certainty != .unread else { throw Problem.stale }
+        guard now.certainty == .known else { throw Problem.indistinct }
+    }
+
+    /// The same before an action, which is also not performed when it would not be about what the
+    /// person was told.
+    func checkItem(_ target: Referenced, in tree: WindowTree) throws -> (outline: TreeOutline, index: Int) {
+        let outline = TreeOutline(tree)
+        guard let index = outline.index(of: target.element) else { throw Problem.stale }
+        guard target.told == nil || target.told?.surroundings == outline.surroundings(of: index) else { throw Problem.textsChanged }
+        try checkFingerprint(target, at: index, in: outline)
+        return (outline, index)
+    }
+
+    private func checkPath(_ target: Referenced, root: AXElement) throws {
+        guard root == target.window else { throw Problem.stale }
+        for (parent, child) in zip(target.path, target.path.dropFirst()) {
+            let children = try unlessGone { () throws(AXCallFailure) in
+                try calls.children(of: parent, limit: limits.childrenPerElement).elements
+            }
+            guard children.contains(child) else { throw Problem.stale }
+        }
+    }
+
+    private func unlessGone<T>(_ read: () throws(AXCallFailure) -> T) throws -> T {
+        do {
+            return try read()
+        } catch {
+            if error == .invalidElement { throw Problem.stale }
+            throw error
+        }
+    }
+
+    /// Throws `Problem.stale` when the element named by `within` cannot be found. Its label may have
+    /// changed, because the condition can be about that label.
+    func judge(_ condition: Condition, in window: WindowRef, root: AXElement) throws -> Judgement {
+        guard let within = condition.within else { return condition.judge(try readTree(root)) }
+        guard let target = references.find(within, in: window) else { throw Problem.stale }
+        try checkPath(target, root: root)
+        let tree = try unlessGone { () throws(AXCallFailure) in try readTree(target.element) }
+        guard tree.nodes[0].content.role == target.content.role else { throw Problem.stale }
+        return condition.judge(tree)
+    }
+
+    // MARK: - Turns
+
+    /// Runs `body` with the accessibility window of `window` in one call on the lane.
+    func perceive<T: Sendable>(
+        _ window: WindowRef, _ body: @escaping @Sendable (AXElement) throws -> T
+    ) async throws(AXPerceptionError) -> T {
+        do {
+            return try await whileChanging(until: clock.now + Self.readTimeout) { [self] deadline in
+                try await lanes.withTurn(for: window.pid, until: deadline) { turn in
+                    try await turn.call(until: deadline) { [self] in try body(locate(window)) }
+                }
+            }
+        } catch {
+            throw Problem(error, isTrusted: calls.isTrusted).perceptionError
+        }
+    }
+
+    /// The element of the window. Run it on the lane.
+    func locate(_ window: WindowRef) throws -> AXElement {
+        switch try windows.match(window) {
+        case .one(let found): return found.element
+        case .notFound: throw Problem.gone
+        case .ambiguous: throw Problem.ambiguous
+        case .changed: throw Problem.changing
+        }
+    }
+
+    /// Repeats `attempt` while the window cannot be told yet.
+    func whileChanging<T>(until deadline: Moment, _ attempt: (Moment) async throws -> T) async throws -> T {
+        for delay in Self.changedDelays {
+            do {
+                return try await attempt(deadline)
+            } catch Problem.changing {
+                guard clock.now + delay < deadline else { break }
+                try await clock.sleep(until: clock.now + delay)
+            }
+        }
+        return try await attempt(deadline)
+    }
+}
+
+/// Why something could not be read, or why an action did not begin.
+enum Problem: Error, Hashable {
+    case permissionMissing, gone, ambiguous, changing, stale, textsChanged, indistinct, humanPresent, unsupported, noAnswer, cancelled
+
+    init(_ error: any Error, isTrusted: Bool) {
+        switch error {
+        case let problem as Problem: self = problem
+        case is CancellationError, LaneError.notStarted(.cancelled): self = .cancelled
+        case LaneError.notStarted(.processExited), LaneError.abandoned(.processExited): self = .gone
+        case let failure as AXCallFailure where failure == .permissionMissing: self = .permissionMissing
+        default: self = isTrusted ? .noAnswer : .permissionMissing
+        }
+    }
+
+    var perceptionError: AXPerceptionError {
+        switch self {
+        case .permissionMissing: .permissionMissing
+        case .gone: .windowGone
+        case .ambiguous: .ambiguousWindow
+        case .stale, .textsChanged: .staleElement
+        case .indistinct: .indistinctElement
+        case .changing, .humanPresent, .unsupported, .noAnswer, .cancelled: .notReadable
+        }
+    }
+}
+
+/// Wakes one waiting task when an app reports changes. Any number of them before it waits count as one.
+final class Changes: Sendable {
+    private let stream: AsyncStream<Void>
+    private let changed: AsyncStream<Void>.Continuation
+    private let subscription = Mutex<(any Sendable)?>(nil)
+
+    init() { (stream, changed) = AsyncStream.makeStream(of: Void.self, bufferingPolicy: .bufferingNewest(1)) }
+
+    /// Subscribes unless that was done before.
+    func subscribe(_ observe: (@escaping @Sendable () -> Void) throws -> any Sendable) rethrows {
+        guard subscription.withLock({ $0 == nil }) else { return }
+        let observation = try observe { [changed] in changed.yield() }
+        subscription.withLock { $0 = observation }
+    }
+
+    /// False when `finish` was called or the task is cancelled.
+    func next() async -> Bool {
+        var iterator = stream.makeAsyncIterator()
+        return await iterator.next() != nil
+    }
+
+    func finish() { changed.finish() }
+}

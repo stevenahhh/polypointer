@@ -30,13 +30,14 @@ struct Harness: Sendable {
         gate: any ConfirmationGate = DenyingConfirmationGate(),
         guardPolicy: any GuardPolicy = VerifyOnlyGuardPolicy(),
         clock: FakeClock = FakeClock(),
+        tabs: (any TabSource)? = nil,
         session: @escaping @Sendable () -> StopCause? = { nil }
     ) throws {
         self.focus = focus
         self.clock = clock
         host = SeatHost(
             backends: backends, humanFocus: self.focus, denyList: try LeaseDenyList.bundled(), clock: clock,
-            classifier: classifier, gate: gate, guardPolicy: guardPolicy, limits: Fixture.limits, session: session
+            classifier: classifier, gate: gate, guardPolicy: guardPolicy, limits: Fixture.limits, tabs: tabs, session: session
         )
     }
 

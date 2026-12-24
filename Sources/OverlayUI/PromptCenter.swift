@@ -132,6 +132,9 @@ public final class PromptCenter: ConfirmationPrompt {
     private var stop: Task<Void, Never>?
     /// A request was opened or ended. The engine has no event for an action that starts to wait.
     var onChange: (@MainActor () -> Void)?
+    /// Runs before a click ends a prompt. Agents may have been stopped without news of it so far, and whoever
+    /// finds that out here ends the open requests, so the click no longer answers any.
+    var beforeAnswer: (@MainActor () -> Void)?
     /// Timers that have not ended yet. A cancelled one stays until its task is really over.
     private(set) var timers: [UInt64: Task<Void, Never>] = [:]
     private var nextTimer: UInt64 = 0
@@ -253,6 +256,7 @@ public final class PromptCenter: ConfirmationPrompt {
             state.isClickRefused = true
             return
         }
+        beforeAnswer?()
         settle(prompt, press.choice == .approve ? .approved : .denied)
     }
 

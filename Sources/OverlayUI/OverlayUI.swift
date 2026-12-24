@@ -91,6 +91,7 @@ public final class SeatOverlay {
             self?.watch.refreshSoon()
             self?.redraw()
         }
+        prompts.beforeAnswer = { [weak self] in self?.redraw() }
         updateMenu()
     }
 

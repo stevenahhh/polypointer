@@ -93,6 +93,25 @@ struct StopTests {
         #expect(harness.titles.first == "Agents can act")
     }
 
+    /// A stop from elsewhere is in force before the overlay hears of it.
+    @Test(arguments: [PromptSubject.action(Fixture.request), .newApp(Fixture.app(.unproven))])
+    func aPromptTakesNoApprovalAfterAStopNobodyHasToldOf(_ subject: PromptSubject) async throws {
+        let question = try await harness.prompt.ask(subject)
+        harness.prompt.settle()
+        _ = harness.control.change(.stopped(epoch: 1))
+        harness.prompt.click(.approve)
+        #expect(try await within { await question.value } == .unanswered)
+        #expect(harness.titles.first?.hasPrefix("Stopped.") == true)
+    }
+
+    @Test func aPromptFromAfterTheStopTakesAnApproval() async throws {
+        overlay.stopAll()
+        let question = try await harness.prompt.ask(.newApp(Fixture.app(.unproven)))
+        harness.prompt.settle()
+        harness.prompt.click(.approve)
+        #expect(try await within { await question.value } == .approved)
+    }
+
     @Test func stopFromTheMenuStopsAndClosesPrompts() async throws {
         let task = try await harness.prompt.ask()
         harness.press(1)

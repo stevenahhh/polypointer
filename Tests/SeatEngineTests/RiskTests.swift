@@ -509,8 +509,38 @@ private extension RiskControl {
 
         #expect(try await h.perform(.click(place), try await h.seat()).outcome == .refused(.approvalVoid))
         #expect(gate.requests.map(\.label) == ["Preview + Delete"])
-        #expect(gate.requests.map(\.surroundings) == [Surroundings(["Alice"])])
+        #expect(gate.requests.map(\.surroundings.texts) == [["Alice"]])
         #expect(backend.performCount == 0)
+    }
+
+    @Test(arguments: [Surroundings(["Carol"]), .none, .unknown])
+    func textsAroundTheOtherControlAreShownAndBound(changed: Surroundings) async throws {
+        @Sendable func card(_ row: Surroundings) -> RiskTarget {
+            pressed("Preview", alsoActs: [element("Delete", identity: "a", surroundings: row)])
+        }
+        let backend = FakeBackend(.accessibility)
+        let elements = FakeElements([place: card(Surroundings(["Bob"]))])
+        let gate = HumanGate { _ in elements.set(place, to: card(changed)) }
+        let h = try Harness([backend], classifier: ElementRiskClassifier(resolver: elements), gate: gate)
+
+        #expect(try await h.perform(.click(place), try await h.seat()).outcome == .refused(.approvalVoid))
+        #expect(gate.requests.map(\.surroundings.texts) == [["Alice", "Bob"]])
+        #expect(backend.performCount == 0)
+    }
+
+    @Test func unreadableTextsAroundTheOtherControlAskNobody() async throws {
+        let gate = HumanGate()
+        let elements = FakeElements([place: pressed("Preview", alsoActs: [element("Delete", identity: "a", surroundings: .unknown)])])
+        let h = try Harness([FakeBackend(.accessibility)], classifier: ElementRiskClassifier(resolver: elements), gate: gate)
+
+        #expect(try await h.perform(.click(place), try await h.seat()).outcome == .refused(.surroundingsUnknown))
+        #expect(gate.requests.isEmpty)
+    }
+
+    @Test func textsThatAllControlsShareAreShownOnce() async {
+        let row = Surroundings(["Alice"])
+        let elements = FakeElements([place: pressed("Preview", alsoActs: [element("Delete", identity: "a", surroundings: row)])])
+        #expect(await ElementRiskClassifier(resolver: elements).classify(.click(place), context: context).surroundings == row)
     }
 
     @Test func otherControlWithANewNameNeedsANewPrompt() async throws {

@@ -36,7 +36,7 @@ public struct ElementRiskClassifier: RiskClassifier {
             return RiskAssessment(
                 level: found.pressed.map(\.clickLevel).max() ?? .risky, label: Self.join(found.pressed.map(\.shownName), " + "),
                 names: found.alsoActs.isEmpty ? [] : found.pressed.compactMap(\.shownName),
-                identity: found.pressedIdentity, surroundings: found.surroundings
+                identity: found.pressedIdentity, surroundings: found.pressedSurroundings
             )
         case .typeText(let text, let target):
             let found = await resolve(target)
@@ -118,6 +118,12 @@ private extension RiskTarget {
     var pressedIdentity: String {
         guard !alsoActs.isEmpty else { return approvedIdentity }
         return pressed.map { "\($0.approvedIdentity.utf8.count):\($0.approvedIdentity)" }.joined()
+    }
+
+    /// Around all controls of the press: another one can stand in another row. A card and the button in it often
+    /// have the same texts, which are then shown once.
+    var pressedSurroundings: Surroundings {
+        alsoActs.allSatisfy { $0.surroundings == surroundings } ? surroundings : .joined(pressed.map(\.surroundings))
     }
 
     var texts: [String] {

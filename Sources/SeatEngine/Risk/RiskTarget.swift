@@ -70,8 +70,8 @@ public struct RiskTarget: Hashable, Sendable {
     public let form: Form?
     /// The other controls that a press on this one sets off as well, such as the link of the card a button
     /// stands in. Empty for almost every target. A driver gives them all, each with its name, and without
-    /// others of their own; when it cannot see them all, the target is not known. Their surroundings are not
-    /// used.
+    /// others of their own; when it cannot see them all, the target is not known. Their surroundings are shown
+    /// and compared with those of the target.
     public let alsoActs: [RiskTarget]
 
     public init(

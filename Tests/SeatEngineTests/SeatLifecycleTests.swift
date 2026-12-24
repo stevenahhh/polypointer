@@ -71,8 +71,8 @@ private let click = Fixture.click
         try await h.lease(Fixture.agentWindow, for: other)
     }
 
-    @Test func unreleasedInputQuarantinesTheWindowUntilItCloses() async throws {
-        let backend = GestureBackend(releaseGate: Signal())
+    @Test func unreleasedInputQuarantinesTheWindowUntilItsReleaseReturns() async throws {
+        let gate = Signal(), backend = GestureBackend(releaseGate: gate)
         let h = try Harness([backend])
         let events = h.engine.cursorEvents()
         let seat = try await h.seat()
@@ -87,6 +87,9 @@ private let click = Fixture.click
         #expect(stuck == .inputStuck(Fixture.agentWindow, unreleased: [.cdp]))
 
         try await h.windowClosed(Fixture.agentWindow)
+        await #expect(throws: LeaseError.inputNotReleased) { try await h.lease(Fixture.agentWindow, for: other) }
+        gate.fire()
+        #expect(try await h.vacated(events) == .vacated(seat, Fixture.agentWindow))
         try await h.lease(Fixture.agentWindow, for: other)
     }
 }

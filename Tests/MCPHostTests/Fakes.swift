@@ -154,12 +154,16 @@ struct FixedRisk: RiskClassifier {
 final class FakeBackend: InputBackend {
     typealias Script = @Sendable (borrowing ActionPermit) async throws(ActionError) -> Delivery
 
-    let kind = BackendKind.accessibility
+    let kind: BackendKind
     let seen = Watched<[(seat: SeatID, window: WindowRef, intent: Intent)]>([])
     private let script: Script
     private let release: @Sendable () async -> Void
 
-    init(release: @escaping @Sendable () async -> Void = {}, script: @escaping Script = FakeBackend.verified) {
+    init(
+        kind: BackendKind = .accessibility, release: @escaping @Sendable () async -> Void = {},
+        script: @escaping Script = FakeBackend.verified
+    ) {
+        self.kind = kind
         self.script = script
         self.release = release
     }

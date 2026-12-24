@@ -126,6 +126,23 @@ import Testing
     }
 
     @Test(arguments: [
+        ("click", ["target": ["element": "e1"]], true), ("press_key", ["key": "a"], true),
+        ("drag", ["from": ["element": "e1"], "to": ["element": "e2"], "kind": "html5"], true),
+        ("press_key", ["key": "a", "expect": ["kind": "text_present", "text": "x"]], false), ("type_text", ["text": "a"], false),
+    ] as [(String, Value, Bool)])
+    func anUncertainReceiptNamesExpectWhereItWasLeftOut(_ tool: String, _ arguments: Value, _ isAdvised: Bool) async throws {
+        let host = try await Host(backend: FakeBackend(kind: .cdp, script: { permit throws(ActionError) in
+            try permit.authorize()
+            return Delivery(proof: .unverified(Observation("nothing changed")), guardReport: .clean)
+        }))
+        let client = try await host.seated(FakeCatalog.first)
+        let receipt = try await client.call(tool, arguments)
+        #expect(receipt["outcome"] == "uncertain")
+        #expect((receipt["advice"]?.stringValue?.contains("'expect'") == true) == isAdvised)
+        try await host.stop()
+    }
+
+    @Test(arguments: [
         (["target": ["element": "e1"]], "stale_element"), (["target": ["x": 1, "y": 1]], "target_unknown"),
     ] as [(Value, Value)])
     func onlyAnAgentThatNamedAnElementIsToldToObserveAgain(_ arguments: Value, _ reason: Value) async throws {

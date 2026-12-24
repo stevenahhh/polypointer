@@ -102,6 +102,9 @@ actor SeatSession {
         fields["receipt"] = .int(number)
         // Observing again helps only an agent that named an element.
         if case .refused(.staleElement) = receipt.outcome, !intent.namesElements { fields["reason"] = "target_unknown" }
+        if case .uncertain = receipt.outcome, intent.lacksExpectation {
+            fields["advice"] = "Look at the window before anything else. Next time name in 'expect' what should change, so the receipt can say done."
+        }
         return fields
     }
 
@@ -282,6 +285,13 @@ actor SeatSession {
 }
 
 private extension Intent {
+    var lacksExpectation: Bool {
+        switch self {
+        case .click(_, let expect), .pressKey(_, let expect), .drag(_, _, _, let expect): expect == nil
+        case .hover, .typeText, .scroll: false
+        }
+    }
+
     var namesElements: Bool {
         allTargets.allSatisfy { if case .element? = $0 { true } else { false } }
     }

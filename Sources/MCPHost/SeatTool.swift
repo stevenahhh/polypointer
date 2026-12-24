@@ -63,11 +63,11 @@ enum SeatTool: String, CaseIterable {
         case .typeText:
             "Inserts text into an element of your leased window, or where its text cursor is when no target is given."
         case .pressKey:
-            "Presses one key, with modifiers if needed, in your leased window."
+            "Presses one key, with modifiers if needed, in your leased window. Give 'expect' whenever you know what the key should change, so the receipt can say done instead of uncertain."
         case .scroll:
             "Scrolls the part of your leased window at the target by dx and dy points."
         case .drag:
-            "Drags from one target to another inside your leased window. Use html5 for drag and drop on web pages and pointer for everything else; pointer borrows the real mouse and asks the person first."
+            "Drags from one target to another inside your leased window. Use html5 for drag and drop on web pages and pointer for everything else; pointer borrows the real mouse and asks the person first. Give 'expect' whenever you know what the drop should change, so the receipt can say done instead of uncertain."
         case .waitFor:
             "Waits until a condition holds in your leased window or the timeout passes. Use it instead of calling observe repeatedly."
         }

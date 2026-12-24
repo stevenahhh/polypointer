@@ -36,11 +36,12 @@ public final class SeatHost: Sendable {
         gate: any ConfirmationGate = DenyingConfirmationGate(),
         guardPolicy: any GuardPolicy = VerifyOnlyGuardPolicy(),
         limits: EngineLimits = EngineLimits(),
+        tabs: (any TabSource)? = nil,
         session: @escaping @Sendable () -> StopCause? = { nil }
     ) {
         engine = SeatEngine(
             backends: backends, humanFocus: humanFocus, denyList: denyList, clock: clock,
-            classifier: classifier, gate: gate, guardPolicy: guardPolicy, limits: limits, session: session
+            classifier: classifier, gate: gate, guardPolicy: guardPolicy, limits: limits, tabs: tabs, session: session
         )
     }
 

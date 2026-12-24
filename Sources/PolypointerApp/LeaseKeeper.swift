@@ -17,6 +17,9 @@ final class LeaseKeeper: Sendable {
     private let windowClosed: @Sendable () -> Void
     private let windowVacated: @Sendable (WindowRef) -> Void
     private let tasks = Mutex<[Task<Void, Never>]>([])
+    /// Leased tabs that could not be watched, because they were not selected or because a tab that was
+    /// just selected cannot be told from the others yet. They keep their lease.
+    let unwatchedTabs = Mutex<Set<WindowRef>>([])
 
     /// `windowClosed` runs after the engine was told of a close.
     init(
@@ -46,15 +49,20 @@ final class LeaseKeeper: Sendable {
         for task in tasks.withLock({ $0 }) { task.cancel() }
     }
 
-    /// Looks for leased windows whose app is denied by now. `listed` only raises the suspicion.
+    /// Looks for leased windows whose app is denied by now, and for tabs that the person selected again.
+    /// `listed` only raises the suspicion.
     func look(at listed: [WindowInfo]) async {
         let leased = await leasedWindows()
         for info in listed where leased.contains(info.window) && denyList.denies(info.bundleIdentifier) {
             Task { await self.endIfDenied(info.window) }
         }
+        for info in listed where info.isOnScreen && unwatchedTabs.withLock({ $0.remove(info.window) }) != nil {
+            Task { await self.watchAgain(info.window, isTab: true) }
+        }
     }
 
     private func close(_ window: WindowRef) async {
+        unwatchedTabs.withLock { _ = $0.remove(window) }
         _ = try? listings.take()
         await host.engine.windowClosed(window)
         windowClosed()
@@ -90,8 +98,11 @@ final class LeaseKeeper: Sendable {
     private func lookAfterLeasing(_ window: WindowRef) async {
         await endIfDenied(window)
         // Without a watch the close is still reported by the next list, and every action takes one.
-        guard case .closed = try? await catalog.watch(window) else { return }
-        await close(window)
+        switch try? await catalog.watch(window) {
+        case .closed: await close(window)
+        case .unselectedTab: watchOnceSelected(window)
+        case .watching, .ambiguous, .unavailable, nil: return
+        }
     }
 
     private func endIfDenied(_ window: WindowRef) async {
@@ -102,17 +113,22 @@ final class LeaseKeeper: Sendable {
         await host.endLeaseIfDenied(LeaseCandidate(window: window, bundleIdentifier: info.bundleIdentifier))
     }
 
-    private func watchAgain(_ window: WindowRef) async {
+    private func watchAgain(_ window: WindowRef, isTab: Bool = false) async {
         guard await leasedWindows().contains(window) else { return }
         switch try? await catalog.watch(window) {
         case .watching: return
         case .closed: await close(window)
+        case .unselectedTab: watchOnceSelected(window)
+        // The next list tries again, and reports the window if it closed.
+        case .ambiguous where isTab, .unavailable where isTab, nil where isTab: watchOnceSelected(window)
         case .ambiguous, .unavailable, nil:
             // What cannot be told apart from another window counts as unidentified, and the engine
             // ends the lease of such a window.
             await host.endLeaseIfDenied(LeaseCandidate(window: window, bundleIdentifier: nil))
         }
     }
+
+    private func watchOnceSelected(_ tab: WindowRef) { unwatchedTabs.withLock { _ = $0.insert(tab) } }
 
     private func leasedWindows() async -> Set<WindowRef> { Set(await host.snapshot().seats.compactMap(\.lease)) }
 }

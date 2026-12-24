@@ -17,6 +17,10 @@ public struct ConfirmationRequest: Hashable, Sendable {
     public let reason: ConfirmationReason
     /// The target as the risk classifier resolved it (for example a button label), shown to the human.
     public let label: String?
+    /// The names of everything the action sets off, the target first, when that is more than the target;
+    /// otherwise empty. `label` then holds them in one line. A prompt shows these instead, each in a line of
+    /// its own, since a line that is cut could hide one of them.
+    public let names: [String]
     /// The texts around the target, shown to the human with it.
     public let surroundings: Surroundings
     /// Always true when set, and no more than this: since the agent took this window, the human approved
@@ -26,13 +30,14 @@ public struct ConfirmationRequest: Hashable, Sendable {
 
     public init(
         seat: SeatID, window: WindowRef, intent: IntentKind, reason: ConfirmationReason, label: String?,
-        surroundings: Surroundings = .unknown, textsChangedAfterApproval: Bool = false
+        names: [String] = [], surroundings: Surroundings = .unknown, textsChangedAfterApproval: Bool = false
     ) {
         self.seat = seat
         self.window = window
         self.intent = intent
         self.reason = reason
         self.label = label
+        self.names = names
         self.surroundings = surroundings
         self.textsChangedAfterApproval = textsChangedAfterApproval
     }

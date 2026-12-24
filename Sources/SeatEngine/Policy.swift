@@ -25,6 +25,8 @@ public struct RiskAssessment: Hashable, Sendable {
     public let level: RiskLevel
     /// The resolved target as shown in the confirmation prompt (for example role and label).
     public let label: String?
+    /// The names of everything the action sets off, the target first, when that is more than the target.
+    public let names: [String]
     /// A stable identity of the resolved target (for example element reference, role and frame),
     /// so two targets with the same level and label are never taken for one. Nil when unknown.
     public let identity: String?
@@ -34,11 +36,12 @@ public struct RiskAssessment: Hashable, Sendable {
     public let refusal: Refusal?
 
     public init(
-        level: RiskLevel, label: String? = nil, identity: String? = nil, surroundings: Surroundings = .unknown,
+        level: RiskLevel, label: String? = nil, names: [String] = [], identity: String? = nil, surroundings: Surroundings = .unknown,
         refusal: Refusal? = nil
     ) {
         self.level = level
         self.label = label
+        self.names = names
         self.identity = identity
         self.surroundings = surroundings
         self.refusal = refusal

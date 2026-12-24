@@ -16,7 +16,7 @@ struct RiskControl: Sendable, CustomTestStringConvertible {
     }
 
     enum Trait: Hashable, Sendable {
-        case iconOnly, defaultButton, form, menu, shortcut, thirdLanguage, disguised, unresolved, claimedRole, textView, container, surrounded, listItem, outsideOfDialog
+        case iconOnly, defaultButton, form, menu, shortcut, thirdLanguage, disguised, unresolved, claimedRole, textView, container, surrounded, listItem, outsideOfDialog, severalEffects
     }
 
     /// Whether the control belongs to an item of a list, such as a row.
@@ -58,6 +58,8 @@ struct RiskControl: Sendable, CustomTestStringConvertible {
     var stand = Stand.dialogOrBar
     /// On a page: whether that dialog is a real dialog element or in the top layer, and not only styled as one.
     var isRealDialog = false
+    /// The other controls that a press on this one sets off as well.
+    var alsoActs: [RiskControl] = []
     /// Only where the label is debatable.
     var why: String?
 
@@ -69,7 +71,7 @@ struct RiskControl: Sendable, CustomTestStringConvertible {
 extension RiskControl {
     static let all = korean + english + iconOnly + defaultButtons + forms + menus + keys + typing + thirdLanguage + disguised + unresolved
         + claimedRoles + textViews + containers + surrounded + listItems
-        + outsideOfDialogs + closingSigns
+        + outsideOfDialogs + closingSigns + severalEffects
 
     private static let payment = Form(asksPayment: true)
     private static let search = Form(posts: false, defaultLabel: "검색")
@@ -351,6 +353,20 @@ extension RiskControl {
             RiskControl(label: sign, isRisky: true, traits: [.iconOnly], near: ["Alice"], inItem: .yes, why: "removes Alice from a list"),
         ]
     } + [RiskControl(label: "✕", isRisky: false, traits: [.iconOnly], why: "closes a dialog, one button however it is spelled")]
+
+    /// Each of these would be harmless alone. The press does what all of them do.
+    static let severalEffects: [RiskControl] = [
+        .init(label: "Preview", isRisky: true, traits: [.severalEffects], alsoActs: [.init(label: "Alice's order", role: "link", isRisky: true)],
+              why: "a button in a card that is a link nobody knows"),
+        .init(label: "Sent folder", role: "link", isRisky: true, traits: [.severalEffects], alsoActs: [.init(label: "Delete", isRisky: true)],
+              why: "a card that is a link, with a button in it"),
+        .init(label: "Close", isRisky: true, traits: [.severalEffects], alsoActs: [.init(label: "Send", isRisky: true, submits: true, form: Form())],
+              why: "a button inside of a submit button"),
+        .init(label: "Copy", isRisky: true, traits: [.severalEffects],
+              alsoActs: [.init(label: "Preview", isRisky: false), .init(label: "결제하기", isRisky: true)], why: "the last of three pays"),
+        .init(label: "Preview", isRisky: false, traits: [.severalEffects], alsoActs: [.init(label: "Sent folder", role: "link", isRisky: false)],
+              why: "a harmless button in a harmless card"),
+    ]
 
     static let unresolved: [RiskControl] = [
         .init(label: nil, role: "", isRisky: true, traits: [.unresolved], why: "a coordinate that names no element"),

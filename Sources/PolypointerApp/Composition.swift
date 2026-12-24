@@ -56,7 +56,7 @@ final class Composition {
     let overlay: SeatOverlay
     let menu: AppMenu
     private let edges: AppEdges
-    private let keeper: LeaseKeeper
+    let keeper: LeaseKeeper
     private let session: Session
     private var sessionObserver: AnyObject?
     private let server: SeatServer?
@@ -75,7 +75,7 @@ final class Composition {
         let host = SeatHost(
             backends: drivers.backends, humanFocus: edges.services.focus, denyList: denyList, clock: edges.clock,
             classifier: TargetClassifier(drivers: drivers), gate: prompts, guardPolicy: drivers.guardPolicy, limits: engineLimits,
-            session: { session.stopCause() }
+            tabs: edges.services.catalog, session: { session.stopCause() }
         )
         let control = EngineControl(host: host, session: session, wait: edges.waitForEnd, endProcess: edges.endProcess)
 

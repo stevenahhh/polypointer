@@ -36,6 +36,16 @@ enum Desk {
         info(WindowRef(pid: 100, windowID: 4), "Palette", 4, "com.example.editor", layer: 3),
     ]
 
+    /// The first two windows as tabs of one window.
+    static func tabs(selected: WindowRef, titleOfSecond: String = "B") -> [WindowInfo] {
+        let tabs = [(first, "A"), (second, titleOfSecond)].map { window, title in
+            WindowInfo(
+                window: window, frame: frame(1), title: title, isOnScreen: window == selected, appName: "App",
+                bundleIdentifier: "com.example.editor", processStart: ProcessStart(seconds: 1, microseconds: 0))
+        }
+        return tabs + others.filter { $0.window != second }
+    }
+
     static func windows(firstApp: String? = "com.example.editor") -> [WindowInfo] { [info(first, "A", 1, firstApp)] + others }
 }
 
@@ -224,6 +234,19 @@ final class TestApp {
         do throws(PerceptionError) { _ = try await observer.observe(window, includeImage: true) } catch { return error }
         return nil
     }
+
+    /// The first two windows are tabs of one window. An app that is late still shows the other tab.
+    func selectTab(_ selected: WindowRef, titleOfSecond: String = "B", appIsLate: Bool = false) {
+        server.set(Desk.tabs(selected: selected, titleOfSecond: titleOfSecond))
+        let showsFirst = (selected == Desk.first) != appIsLate
+        let second = AXWindow(element: Desk.shownSecond.element, title: titleOfSecond, frame: Desk.frame(1))
+        let front = showsFirst ? Desk.shownFirst : second
+        accessibility.show([front], pid: Desk.first.pid)
+        accessibility.setTabs(
+            [AXTab(title: "A", isSelected: showsFirst), AXTab(title: titleOfSecond, isSelected: !showsFirst)], of: front)
+    }
+
+    var rememberedTabs: Set<WindowRef> { composition.keeper.unwatchedTabs.withLock { $0 } }
 
     func leases() async -> [WindowRef] { await host.snapshot().seats.compactMap(\.lease) }
 

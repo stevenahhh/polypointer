@@ -455,8 +455,8 @@ enum PageScript {
       // Only the browser can tell, and it is asked about each of these.
       const HOSTS = new Set(['article', 'aside', 'blockquote', 'body', 'div', 'footer', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6',
         'header', 'main', 'nav', 'p', 'section', 'span']);
-      const hostsFor = (el) => (acts(el) && !isField(el) ? [...wayFrom(el), ...insideOf(el)] : [])
-        .filter((at) => HOSTS.has(tagOf(at)) || tagOf(at).includes('-'));
+      const canHost = (el) => HOSTS.has(tagOf(el)) || tagOf(el).includes('-');
+      const hostsFor = (el) => (acts(el) && !isField(el) ? [...wayFrom(el), ...insideOf(el)] : []).filter(canHost);
 
       const isEditable = (el) => !get(el, 'disabled') && !get(el, 'readOnly') && (get(el, 'isContentEditable')
         || tagOf(el) === 'textarea' || (tagOf(el) === 'input' && TEXT_INPUTS.has(get(el, 'type'))));
@@ -513,7 +513,8 @@ enum PageScript {
         for (let node = hit.node; node && !draggable; node = parentOf(node)) draggable = get(node, 'draggable') === true;
         return {
           token: tokenFor(item), judged: tokenFor(judged), x: spot[0], y: spot[1], frame: hit.frame, draggable, secure: item.secure,
-          hosts: hosts.length,
+          hosts: hosts.length, column: spot[0] + scrollX, row: spot[1] + scrollY,
+          isProven: use === 'press' && !isField(judged.el) && unprovenOf(judged.el, hit.node) === null,
         };
       };
 
@@ -588,6 +589,7 @@ enum PageScript {
       // Everything that a person reads in `scope` outside of `el`, nearest to it first. `texts` tell what it is about;
       // the names of other controls do not, and stand in `rest`. `states` counts the changes of every field, box and
       // list. Null when there is too much to read, or a frame that shows something and cannot be read.
+      let beside = new Set();
       const textsAround = (el, scope, budget) => {
         const found = [], states = [], levels = new Map();
         for (let at = el; at && at !== scope; at = parentOf(at)) levels.set(at, levels.size);
@@ -614,7 +616,9 @@ enum PageScript {
           if (!isJoined) { flush(); rank = levels.get(node) ?? rank; }
           inControl ||= role === 'button';
           const inner = isFrame(node) && frameDocument(node), area = call(node, 'getBoundingClientRect');
-          if (isFrame(node) && !inner && isShown && area.width > 1 && area.height > 1) isWhole = false;
+          const isDrawn = isShown && area.width > 1 && area.height > 1;
+          if (isFrame(node) && !inner && isDrawn) isWhole = false;
+          if (canHost(node) && style.display !== 'none') beside.add(node);
           if (tag === 'img') add(textFrom(node, 'alt'));
           else if (tag === 'select') add(valueOf(node, role));
           else if (buttonText(node) !== null) add(buttonText(node));
@@ -637,6 +641,7 @@ enum PageScript {
       // the dialog or form around it, or of the smallest part of the page around it that shows any other text.
       const NOTHING = { texts: [], rest: [], states: '' }, UNKNOWN = { texts: null, rest: [], states: '' };
       const surroundingsOf = (el) => {
+        beside = new Set();
         // For all levels together: each one is read anew.
         const budget = { nodes: MAX_NODES / 5 };
         const item = around(el, LISTED) || repeatedPart(el);
@@ -993,7 +998,8 @@ enum PageScript {
           const { facts, near } = factsOf(item, isKey ? null : aimed && contains(item.el, aimed) ? aimed : null);
           told.set(token, factPrint(item.el, facts));
           if (told.size > MAX_TOKENS) told.delete(told.keys().next().value);
-          return { ...facts, token, ...near };
+          hosts = [...beside];
+          return { ...facts, token, ...near, beside: hosts.length };
         },
         size: () => ({ width: innerWidth, height: innerHeight }),
         untold: () => untold.length,

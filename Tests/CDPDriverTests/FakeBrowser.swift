@@ -260,7 +260,7 @@ final class FakeBrowser: CDPSocketOpening {
             ]]]
         case "signals":
             return ["token": token, "role": "button", "origin": "native", "label": "card", "text": "card", "secure": false,
-                    "isDefault": false, "submits": false, "form": .null, "unproven": .null, "inDialogOrBar": "no", "inItem": "no", "texts": []]
+                    "isDefault": false, "submits": false, "form": .null, "unproven": .null, "inDialogOrBar": "no", "inItem": "no", "texts": [], "beside": 0]
         case "aim":
             let spec = arguments.array?.first
             return ["token": token, "judged": token, "x": spec?["x"] ?? 60, "y": spec?["y"] ?? 35, "frame": "none",

@@ -35,7 +35,7 @@ extension PageAction {
         }
         if case .offscreen = pointing { return nil }
         let aim = try met(pointing)
-        if let known = judged[target], known.identity != aim.judged || (use == .press && known.hasClosedRoot != aim.hasClosedRoot) {
+        if let known = judged[target], known.identity != aim.judged || (use == .press && known.doubt != aim.doubt) {
             throw refused(.staleElement)
         }
         return aim
@@ -59,7 +59,7 @@ extension PageAction {
     func focused(_ document: PageDocument, _ permit: borrowing ActionPermit) async throws(ActionError) -> String? {
         do {
             let focus = try await page.focus(in: document, until: limit(permit))
-            guard let known = judged[Target?.none], known.identity != focus.token || known.hasClosedRoot != focus.hasClosedRoot else {
+            guard let known = judged[Target?.none], known.identity != focus.token || known.doubt != focus.doubt else {
                 return focus.token
             }
         } catch {

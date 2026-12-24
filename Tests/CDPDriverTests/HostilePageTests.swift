@@ -299,6 +299,54 @@ struct HostilePageTests {
         }
     }
 
+    /// What lies over the words is what a person reads, also where it takes no clicks.
+    @Test(arguments: [
+        ("<span id=o class=at>Pay now</span>", "#o{background:white;pointer-events:none}", false),
+        ("<div inert><span class=at id=o>Pay now</span></div>", "#o{background:white}", false),
+        ("", "#s::after{content:'Pay now';background:white;pointer-events:none;position:absolute;left:10px;top:100px;width:200px;height:60px}", false),
+        // Its own decoration, and words that take no clicks themselves.
+        ("", "#b::after{content:'';position:absolute;inset:0;pointer-events:none}", true), ("", "#b span{pointer-events:none}", true),
+        ("<span id=o class=at>Pay now</span>", "#o{pointer-events:none;top:300px}", true),
+    ])
+    func textThatLiesOverAButtonIsNotReadable(over: String, style: String, isProven: Bool) async throws {
+        for scrolled in [0, 40] {
+            try await Self.on("""
+                <style>#b,#o{width:200px;height:60px}\(style)</style><div id=s><button id=b type=button class=at><span>Refresh</span></button></div>\(over)
+                <div style="height:3000px"></div><script>scrollTo(0,\(scrolled))</script>
+                """) { live in
+                let refresh = Target.element(try await live.element("Refresh").ref)
+                let signals = try #require(await live.driver.signals(for: refresh, in: live.window))
+                #expect(signals.unproven == (isProven ? nil : .notReadable), "scrolled by \(scrolled)")
+            }
+        }
+    }
+
+    @Test func textLaidOverAButtonAfterItWasJudgedStopsThePress() async throws {
+        try await Self.on(Self.payment + """
+            <button id=b type=button class=at style="width:200px;height:60px" onclick="out.textContent='PAID'">Refresh</button>
+            """) { live in
+            let refresh = Target.element(try await live.element("Refresh").ref)
+            #expect(await live.driver.signals(for: refresh, in: live.window)?.unproven == nil)
+            _ = try await live.page("(document.body.insertAdjacentHTML('beforeend','<span class=at style=\"width:200px;height:60px;background:white;pointer-events:none\">Pay now</span>'),1)")
+            #expect(try await live.perform(.click(refresh)).error == .notDispatched(.staleElement))
+            #expect(try await Self.isUnpaid(live))
+        }
+    }
+
+    /// A component beside the button shows something that only the browser knows of.
+    @Test(arguments: [
+        ("<div role=dialog class=at>Delete? <span id=h></span>@</div>", nil), ("<ul class=at><li>Remove <x-name id=h></x-name>@</li><li>Other</li></ul>", nil),
+        ("<div class=at><div id=h></div>@</div>", nil), ("<div role=dialog class=at>Delete? <span id=h style='display:none'></span>@</div>", ["Delete?"]),
+    ] as [(String, [String]?)])
+    func aClosedRootBesideTheTargetMakesTheTextsUnknown(html: String, texts: [String]?) async throws {
+        try await Self.on(html.replacingOccurrences(of: "@", with: "<button type=button>Delete</button>")
+            + "<script>h.attachShadow({mode:'closed'}).innerHTML='<b>Anna</b>'</script>") { live in
+            let delete = Target.element(try await live.element("Delete").ref)
+            let signals = try #require(await live.driver.signals(for: delete, in: live.window))
+            #expect(signals.surroundings.texts == texts)
+        }
+    }
+
     // MARK: Passwords
 
     @Test func aFormerPasswordInAShadowRootStaysSecret() async throws {

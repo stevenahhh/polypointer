@@ -24,7 +24,7 @@ struct SurroundingsTests {
         let before: JSONValue = ["Order 12", "3 min ago"]
         harness.browser.onRead { name, _ in
             switch name {
-            case "signals": .result(["token": "t", "role": "button", "inItem": "yes", "texts": before])
+            case "signals": .result(["token": "t", "role": "button", "inItem": "yes", "texts": before, "beside": 0])
             case "aim": .result(FakeBrowser.aim("t"))
             case "focused": .result(["token": "t", "hosts": 0])
             case "confirm", "confirmFocus":

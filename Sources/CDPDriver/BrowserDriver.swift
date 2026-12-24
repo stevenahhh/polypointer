@@ -119,7 +119,7 @@ public final class BrowserDriver: Sendable {
 
     struct Judged: Hashable, Sendable {
         let identity: String
-        let hasClosedRoot: Bool
+        let doubt: ElementSignals.Unproven?
         let around: Around
     }
 
@@ -309,17 +309,18 @@ public final class BrowserDriver: Sendable {
         else { return nil }
         guard let found = try? await judgedToken(of: target, on: page, document, in: window, until: deadline),
               let seen = try? await page.read("signals", [.string(found.token), .bool(target == nil)], in: document, until: deadline),
-              let identity = seen["token"]?.string, let role = seen["role"]?.string
+              let identity = seen["token"]?.string, let role = seen["role"]?.string,
+              let hidesText = try? await page.hasClosedRoot(seen["beside"], in: document, until: deadline)
         else { return nil }
         let around = Around(seen)
-        let judged = Judged(identity: identity, hasClosedRoot: found.hasClosedRoot, around: around)
+        let judged = Judged(identity: identity, doubt: found.doubt, around: around)
         state.withLock { $0.judged[window, default: [:]][target] = judged }
         return ElementSignals(
             identity: identity, role: role, roleOrigin: seen["origin"]?.string.flatMap(ElementSignals.RoleOrigin.init) ?? .unknown,
-            unproven: seen["unproven"] == .null && !found.hasClosedRoot
-                ? nil : seen["unproven"]?.string.flatMap(ElementSignals.Unproven.init) ?? .otherParts,
+            unproven: seen["unproven"] == .null
+                ? found.doubt : seen["unproven"]?.string.flatMap(ElementSignals.Unproven.init) ?? .otherParts,
             label: seen["label"]?.string, visibleText: seen["text"]?.string,
-            surroundings: around.surroundings, inItem: around.inItem,
+            surroundings: hidesText ? .unknown : around.surroundings, inItem: around.inItem,
             inDialogOrBar: seen["inDialogOrBar"]?.string.flatMap(ElementSignals.InDialogOrBar.init) ?? .unknown,
             isSecure: seen["secure"]?.bool ?? true, mayBeSecret: seen["mayBeSecret"]?.bool ?? true, isDefaultButton: seen["isDefault"]?.bool ?? false,
             submitsForm: seen["submits"]?.bool ?? false,
@@ -363,19 +364,19 @@ public final class BrowserDriver: Sendable {
 
     private func judgedToken(
         of target: Target?, on page: PageSession, _ document: PageDocument, in window: WindowRef, until deadline: Moment
-    ) async throws(CDPFailure) -> (token: String, hasClosedRoot: Bool)? {
+    ) async throws(CDPFailure) -> (token: String, doubt: ElementSignals.Unproven?)? {
         guard let target else {
             let focus = try await page.focus(in: document, until: deadline)
-            return focus.token.map { ($0, focus.hasClosedRoot) }
+            return focus.token.map { ($0, focus.doubt) }
         }
         guard let spec = try await spec(of: target, on: page, document, in: window, until: deadline), !spec.isEmpty else { return nil }
         switch try await page.point(at: spec, for: .press, host.verdicts, in: document, until: deadline) {
-        case .met(let aim): return (aim.judged, aim.hasClosedRoot)
+        case .met(let aim): return (aim.judged, aim.doubt)
         // It is scrolled into view first, and then the press must reach exactly this element.
         case .offscreen:
             guard let token = spec["token"]?.string else { return nil }
             let hosts = try await page.read("hosts", [.string(token)], in: document, until: deadline)
-            return (token, try await page.hasClosedRoot(hosts, in: document, until: deadline))
+            return (token, try await page.doubt(about: hosts, in: document, until: deadline))
         case .other, .unknown, .frame: return nil
         }
     }

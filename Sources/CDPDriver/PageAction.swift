@@ -74,7 +74,7 @@ struct PageAction: Sendable {
         guard try await read("holds", [.string(aim.token), .number(aim.x), .number(aim.y)], document, permit).bool == true else { return false }
         do {
             let hosts = try await page.read("hosts", [.string(aim.judged)], in: document, until: limit(permit))
-            return try await page.hasClosedRoot(hosts, in: document, until: limit(permit)) == aim.hasClosedRoot
+            return try await page.hasClosedRoot(hosts, in: document, until: limit(permit)) == (aim.doubt == .otherParts)
         } catch {
             throw failure(error)
         }

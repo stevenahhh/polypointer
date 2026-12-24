@@ -27,13 +27,13 @@ struct AppTextsTests {
         String(repeating: "A\u{0302}\u{0302}\u{0302}g\u{0323}\u{0323}\u{0323}", count: 40),
     ]
 
-    private func content(_ surroundings: Surroundings) -> PromptContent {
-        let request = Fixture.request(label: "Delete", surroundings: surroundings)
+    private func content(_ surroundings: Surroundings, _ intent: IntentKind = .click) -> PromptContent {
+        let request = Fixture.request(label: "Delete", intent: intent, surroundings: surroundings)
         return PromptContent(.action(request), names: SeatNames(directory: FakeDirectory(), text: Localizer(preferences: ["en"])))
     }
 
-    private func nearby(_ surroundings: Surroundings) throws -> AppTexts {
-        try #require(content(surroundings).rows[2].nearby)
+    private func nearby(_ surroundings: Surroundings, _ intent: IntentKind = .click) throws -> AppTexts {
+        try #require(content(surroundings, intent).rows[2].nearby)
     }
 
     private func view(_ surroundings: Surroundings) -> PromptView {
@@ -61,6 +61,13 @@ struct AppTextsTests {
         let unreadable = try nearby(Surroundings([Self.unreadable, "Alice"]))
         #expect(unreadable.lines.map(\.shown) == ["Unreadable text", quoted("Alice")])
         #expect(unreadable.lines.map(\.isQuote) == [false, true])
+    }
+
+    @Test(arguments: IntentKind.allCases)
+    func onlyADragSaysThatItsEndsTakeTurns(intent: IntentKind) throws {
+        let isDrag = intent == .pointerDrag || intent == .html5Drag
+        let label = try nearby(Surroundings(["Alice", "Trash"]), intent).label
+        #expect(label == (isDrag ? "What the app shows around start and end, in turn" : "What the app shows around the target"))
     }
 
     /// The announcement is made of the fields compared here, whatever they are called.

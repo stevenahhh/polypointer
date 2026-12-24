@@ -72,6 +72,7 @@ enum Message: String, CaseIterable, Sendable {
     case fieldIdentifier = "field.identifier"
     case fieldLocation = "field.location"
     case nearbyLabel = "nearby.label"
+    case nearbyDragLabel = "nearby.label.drag"
     case nearbyNone = "nearby.none"
     case nearbyUnknown = "nearby.unknown"
     case nearbyUnreadable = "nearby.unreadable"

@@ -80,6 +80,7 @@ struct RenderTests {
             ("unreadable", request(Surroundings([AppTextsTests.unreadable] + typical))),
             ("hostile", request(Surroundings(AppTextsTests.posing(in: language)))),
             ("long", request(Surroundings([Self.longKorean, String(repeating: "W", count: 500), LongClusterTests.hostile[3]]))),
+            ("drag", Fixture.request(label: label, intent: .pointerDrag, reason: .pointerTakeover, surroundings: Surroundings(typical))),
             ("unknown", Fixture.request(label: label, intent: .pointerDrag, reason: .pointerTakeover, surroundings: .unknown)),
         ]
         for (name, request) in cases {

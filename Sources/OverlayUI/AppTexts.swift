@@ -29,10 +29,11 @@ struct AppTexts: Equatable {
     @MainActor
     init(_ request: ConfirmationRequest, text: Localizer) {
         let texts = request.surroundings.texts
+        let isDrag = request.intent == .pointerDrag || request.intent == .html5Drag
         label = switch texts?.isEmpty {
         case nil: text(.nearbyUnknown)
         case true?: text(.nearbyNone)
-        case false?: text(.nearbyLabel)
+        case false?: text(isDrag ? .nearbyDragLabel : .nearbyLabel)
         }
         lines = (texts ?? []).map { Line($0, text: text) }
     }

@@ -124,7 +124,7 @@ enum BrowserGate {
             known.insert(try await browser.page(url, timeout: 15).target)
             shared = browser
         }
-        let passed = try await stage.repeated(options.launches) { attempt in
+        let passed = try await stage.repeated(options.launches) { _ in
             let holds = ["otherAppFrontmost": await stage.isTargetInFront()]
             guard !holds.values.contains(false) else {
                 stage.log.skip(sub: "launch", preconditions: holds)
@@ -207,12 +207,12 @@ enum BrowserGate {
         try await stage.place(browser, page, for: dragCase)
         try await Drag.prepare(browser.client, page, frame: dragCase.frame, emulatesFocus: options.focusEmulation)
 
-        let passed = try await stage.repeated(options.drags) { attempt in
+        let passed = try await stage.repeated(options.drags) { number in
             let holds = [
                 "otherAppFrontmost": await stage.isTargetInFront(),
                 dragCase.place: try await stage.isPlaced(browser, page, for: dragCase),
             ]
-            let route = dragCase.variants[attempt % dragCase.variants.count]
+            let route = dragCase.variants[number % dragCase.variants.count]
             let variant = dragCase.variants.count > 1 ? route.rawValue : nil
             guard !holds.values.contains(false) else {
                 stage.log.skip(sub: dragCase.rawValue, preconditions: holds, variant: variant)
@@ -222,7 +222,7 @@ enum BrowserGate {
             let mark = stage.session.mark
             let trial = stage.log.start(sub: dragCase.rawValue, preconditions: holds, variant: variant)
             var watch = Watch(trial: trial, session: stage.session, mark: mark)
-            let outcome = await Drag.perform(route, number: attempt, browser.client, page)
+            let outcome = await Drag.perform(route, number: number, browser.client, page)
             watch.look()
             if !outcome.isTrusted { trial.fail(["trustedDrop": 0]) }
             if !outcome.isIntact { trial.fail(["payloadIntact": 0]) }
@@ -343,12 +343,13 @@ enum BrowserGate {
             return isClosed
         }
 
-        /// Runs `trial` until `planned` of them counted. It answers nil for a trial that did not act, and
+        /// Runs `trial` until `planned` of them counted, and gives it the number that counted so far: a trial
+        /// that does not count is repeated in the same direction. It answers nil for a trial that did not act, and
         /// otherwise whether it counted and whether it passed.
         func repeated(_ planned: Int, _ trial: (Int) async throws -> (counted: Bool, passed: Bool)?) async throws -> Bool {
             var counted = 0, passed = true
-            for attempt in 0..<(planned + max(2, planned / 10)) where counted < planned {
-                guard let result = try await trial(attempt) else { continue }
+            for _ in 0..<(planned + max(2, planned / 10)) where counted < planned {
+                guard let result = try await trial(counted) else { continue }
                 if result.counted { counted += 1 }
                 passed = passed && result.passed
             }

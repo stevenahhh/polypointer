@@ -10,8 +10,10 @@ public struct PageElement: Hashable, Sendable {
     public let ref: ElementRef
     public let role: String
     public let label: String?
-    /// Always nil for a secure field.
+    /// Always nil for a field that holds or once held a password, or is named after one. A copy that the page
+    /// itself makes of a password, in another field or in a label, is not recognised.
     public let value: String?
+    /// No text can go in. A field that is only named after a password takes text while it is empty.
     public let isSecure: Bool
     /// In window points, origin at the top left of the window. Nil when the place of the page in its
     /// window is not certain, for example while a side panel is open.

@@ -132,11 +132,14 @@ struct PageScriptTests {
         #expect(try await page.judge("Secret") == "holds")
     }
 
-    @Test func aPasswordStaysSecretWhenThePageShowsIt() async throws {
-        let page = try await ScriptPage("<input id=p type=password aria-label=Secret value=hunter2>")
+    @Test(arguments: ["text", "button", "submit", "reset"])
+    func aPasswordStaysSecretWhateverItsFieldBecomes(type: String) async throws {
+        let page = try await ScriptPage("<form><input id=p type=password title=Key value=hunter2><button type=button>Near</button></form>")
         try await page.read("return r.size()")
-        try await page.page("p.type = 'text'")
+        try await page.page("p.type = '\(type)'")
         #expect(try await page.observe().first?["value"] == .null)
+        let told = try await page.read("return [r.observe(), r.signals('\(try await page.token("Near"))')]")
+        #expect(!"\(told)".contains("hunter2"))
         #expect(try await page.judge("hunter2") == "fails")
     }
 
@@ -158,9 +161,34 @@ struct PageScriptTests {
         #expect(try await page.judge("hunter2") == "fails")
     }
 
-    @Test func aFieldNamedAfterAPasswordIsSecureFromTheStart() async throws {
-        let page = try await ScriptPage("<input name=user_password value=hunter2><input aria-label=비밀번호 value=hunter2><input name=pass_count value=3>")
-        #expect(try await page.observe().map { $0["secure"] } == [true, true, false])
+    @Test func aFieldNamedAfterAPasswordIsNeverRead() async throws {
+        let named = [
+            "name=user_password", "name=userPwd", "name=pw", "name=pass", "type=search placeholder='비밀번호'", "type=tel aria-label='비밀번호'",
+            "aria-label='Wi-Fi password'",
+        ]
+        let honest = [
+            "placeholder='암호화폐 검색'", "id=passwordless-email", "name=password_hint", "placeholder='비밀번호 찾기용 이메일'",
+            "type=email name=reset_password", "name=pass_count",
+        ]
+        for (fields, isRead) in [(named, false), (honest, true)] {
+            for field in fields {
+                let page = try await ScriptPage("<input \(field) value=hunter2>")
+                let seen = try #require(try await page.observe().first)
+                #expect((seen["value"] == "hunter2") == isRead && seen["secure"] == .bool(!isRead), "\(field)")
+            }
+        }
+        #expect(try await ScriptPage("<textarea aria-label=암호>hunter2</textarea>").observe().first?["value"] == .null)
+    }
+
+    @Test func aFieldNamedAfterAPasswordIsFilledOnlyWhileItIsEmpty() async throws {
+        let page = try await ScriptPage("<input id=p name=pw>")
+        try await page.page("p.focus()")
+        #expect(try await page.observe().first?["secure"] == false)
+        #expect(try await page.read("return r.prepareText(null, 'hunter2')") == [:])
+        try await page.page("p.value = 'hunter2'")
+        #expect(try await page.read("return r.textArrived()") == true)
+        #expect(try await page.observe().first.map { $0["secure"] == true && $0["value"] == .null } == true)
+        #expect(try await page.read("return r.prepareText(null, 'x')")["problem"] == "secure")
     }
 
     @Test func conditionsFollowTheirRules() async throws {

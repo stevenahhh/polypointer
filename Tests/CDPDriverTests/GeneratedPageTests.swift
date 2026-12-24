@@ -113,4 +113,57 @@ struct GeneratedPageTests {
         try await live.finish()
         #expect(answered > Self.casesPerSeed / 4, "a reader that refuses everything proves nothing")
     }
+
+    // MARK: Secrets
+
+    /// `add(secret)` makes a password field with a secret in it. The other names change it, or what is around
+    /// it, without copying its value.
+    private static let secretPage = """
+        <!doctype html><meta charset=utf-8><title>Secrets</title><body><p>ready</p><form id=f><div id=near></div><button type=button>Near</button></form>
+        <div id=far></div><div id=host></div><script>
+        host.attachShadow({mode:'open'}).innerHTML='<div id=deep></div>';let p=null;
+        const types=['text','button','submit','reset','image','search','tel','url','email','hidden','password','checkbox'];
+        const ops={add:s=>{p=document.createElement('input');p.type='password';p.id='p';p.value=s;near.append(p)},
+          type:s=>{p.type=types[s%types.length]},far:()=>far.append(p),near:()=>near.prepend(p),deep:()=>host.shadowRoot.getElementById('deep').append(p),
+          label:()=>{const l=document.createElement('label');l.textContent='name ';p.replaceWith(l);l.append(p)},
+          refer:()=>{const b=document.createElement('button');b.type='button';b.setAttribute('aria-labelledby','p');b.textContent='b';(p.getRootNode().body??p.getRootNode()).append(b)},
+          role:()=>p.setAttribute('role','button'),disable:()=>{p.disabled=!p.disabled},only:()=>{p.readOnly=!p.readOnly},
+          size:()=>{p.style='width:150px;height:20px'},focus:()=>p.focus(),rename:()=>{p.name='q';p.placeholder='Search'}};
+        const run=(name,s)=>{ops[name](s);return 1};</script>
+        """
+
+    @Test(arguments: [1, 2] as [UInt64])
+    func noTextOfAFieldThatWasSecretEverLeaves(seed: UInt64) async throws {
+        var numbers = SeededNumbers(state: seed)
+        let operations = ["type", "type", "type", "far", "near", "deep", "label", "refer", "role", "disable", "only", "size", "focus", "rename"]
+        for round in 0..<3 {
+            let live = try await HeadlessTests.Live(html: Self.secretPage)
+            do {
+                let secret = "geheim\(seed)\(round)"
+                try #require(try await live.page("run('add','\(secret)')") == "1")
+                var done: [String] = []
+                for _ in 0..<12 {
+                    let name = operations.randomElement(using: &numbers)!, number = Int.random(in: 0..<100, using: &numbers)
+                    done.append("\(name) \(number)")
+                    let changed = try await live.page("run('\(name)',\(number))")
+                    try #require(changed == "1", "\(done)")
+                    let seen = try await live.driver.observe(live.window)
+                    var told = "\(seen)"
+                    for element in seen.elements {
+                        told += "\(String(describing: await live.driver.signals(for: .element(element.ref), in: live.window)))"
+                    }
+                    let page = try await live.driver.page(of: live.window, rebinding: false, until: live.clock.now + .seconds(5))
+                    let document = try await page.document(until: live.clock.now + .seconds(5))
+                    let judged = try await page.read(
+                        "judge", [["present": true, "text": .string(secret), "within": .null]], in: document, until: live.clock.now + .seconds(5)
+                    )
+                    #expect(!told.contains(secret) && judged == "fails", "seed \(seed), round \(round): \(done)")
+                }
+            } catch {
+                try await live.finish()
+                throw error
+            }
+            try await live.finish()
+        }
+    }
 }

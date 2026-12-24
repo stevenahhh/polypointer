@@ -1,104 +1,18 @@
 @_spi(PermitMint) import SeatCore
 
-public struct EngineLimits: Sendable {
-    public static let maxSeats = 4
-    /// Confirmation prompts one action may show before it is refused.
-    public static let maxPromptsPerAction = 3
-
-    public var actionTimeout: Duration
-    public var confirmationTimeout: Duration
-    public var releaseTimeout: Duration
-
-    public init(
-        actionTimeout: Duration = .seconds(10),
-        confirmationTimeout: Duration = .seconds(60),
-        releaseTimeout: Duration = .seconds(2)
-    ) {
-        self.actionTimeout = actionTimeout
-        self.confirmationTimeout = confirmationTimeout
-        self.releaseTimeout = releaseTimeout
-    }
-}
-
-/// A window offered for lease, as described by the window catalog (never by the agent).
-public struct LeaseCandidate: Hashable, Sendable {
-    public let window: WindowRef
-    public let bundleIdentifier: String?
-
-    public init(window: WindowRef, bundleIdentifier: String?) {
-        self.window = window
-        self.bundleIdentifier = bundleIdentifier
-    }
-}
-
-public enum SeatError: Error, Hashable, Sendable {
-    case limitReached
-}
-
-public enum LeaseError: Error, Hashable, Sendable {
-    case unknownSeat, seatBusy, denied, heldByAnotherSeat, cancelled
-    /// The window has no bundle identifier, so it cannot be checked against the deny list.
-    case unidentifiedApp
-    /// Input in this window could not be confirmed released; it stays out of leasing until it closes.
-    case inputNotReleased
-}
-
-public enum SeatClosure: Hashable, Sendable {
-    /// `unreleased` names backends whose input in the seat's window was not confirmed released;
-    /// the window then stays out of leasing until it closes.
-    case closed(unreleased: Set<BackendKind>)
-    case alreadyClosed
-}
-
-/// The host app's handle. Only it can stop every seat and resume them; hand `engine` to the
-/// MCP host and keep this object in the app.
-public final class SeatHost: Sendable {
-    public let engine: SeatEngine
-
-    public init(
-        backends: [any InputBackend],
-        humanFocus: any HumanFocusSource,
-        denyList: LeaseDenyList,
-        clock: any EngineClock = SystemEngineClock(),
-        classifier: any RiskClassifier = IntentRiskClassifier(),
-        gate: any ConfirmationGate = DenyingConfirmationGate(),
-        guardPolicy: any GuardPolicy = VerifyOnlyGuardPolicy(),
-        limits: EngineLimits = EngineLimits()
-    ) {
-        engine = SeatEngine(
-            backends: backends, humanFocus: humanFocus, denyList: denyList, clock: clock,
-            classifier: classifier, gate: gate, guardPolicy: guardPolicy, limits: limits
-        )
-    }
-
-    /// Ends every action in flight and starts no new one until `resume`.
-    public func stopAll() async { await engine.stopAll() }
-
-    public func resume() async { await engine.resume() }
-
-    /// The engine's state, taken in one step, so its parts agree with each other.
-    public func snapshot() async -> EngineSnapshot { await engine.snapshot() }
-
-    /// Call this when the app of a leased window says something new about itself, for example another
-    /// bundle identifier. If the deny list denies the app as it is now, the lease ends: its action
-    /// stops with `leaseDenied`, input is released, and a window whose input was not confirmed
-    /// released stays out of leasing. Returns false when there was no such lease, or it is ending
-    /// already; otherwise returns after the release, also if the seat or the window closed meanwhile.
-    @discardableResult
-    public func endLeaseIfDenied(_ candidate: LeaseCandidate) async -> Bool { await engine.endLeaseIfDenied(candidate) }
-}
-
+/// Owns the seats, the leases, the stop latch and the release of input. That state is private to
+/// this file: the loop that runs an action asks for it and cannot change it.
 public actor SeatEngine: CursorStream {
-    private let backends: [BackendKind: any InputBackend]
-    private let humanFocus: any HumanFocusSource
-    private let clock: any EngineClock
+    let backends: [BackendKind: any InputBackend]
+    let humanFocus: any HumanFocusSource
+    let clock: any EngineClock
     private let denyList: LeaseDenyList
-    private let classifier: any RiskClassifier
-    private let gate: any ConfirmationGate
-    private let guardPolicy: any GuardPolicy
-    private let limits: EngineLimits
-    private let stopEpoch = StopEpoch()
-    private let hub = CursorHub()
+    let classifier: any RiskClassifier
+    let gate: any ConfirmationGate
+    let guardPolicy: any GuardPolicy
+    let limits: EngineLimits
+    let stopEpoch = StopEpoch()
+    let hub = CursorHub()
 
     private var seats: [SeatID: Seat] = [:]
     private var leaseHolders: [WindowRef: SeatID] = [:]
@@ -110,7 +24,6 @@ public actor SeatEngine: CursorStream {
     private var releasing: [ReleaseKey: [ReleaseWait]] = [:]
     private var latched = false
     private var nextSerial: UInt64 = 0
-    private var nextActionID: UInt64 = 0
 
     init(
         backends: [any InputBackend], humanFocus: any HumanFocusSource, denyList: LeaseDenyList,
@@ -188,6 +101,15 @@ public actor SeatEngine: CursorStream {
     }
 
     public func leasedWindow(for id: SeatID) -> WindowRef? { seats[id]?.lease }
+
+    func remember(_ approval: UnusedApproval, for id: SeatID) { seats[id]?.approvalWithOldTexts = approval }
+
+    /// Whether this approval went unused before. It is told once.
+    func takeUnused(_ approval: UnusedApproval, for id: SeatID) -> Bool {
+        guard seats[id]?.approvalWithOldTexts == approval else { return false }
+        seats[id]?.approvalWithOldTexts = nil
+        return true
+    }
 
     /// The window catalog reports a closed window: the action in flight on it stops, its lease
     /// ends and any record of stuck input in it is dropped.
@@ -267,8 +189,7 @@ public actor SeatEngine: CursorStream {
             if seat.action != nil {
                 result = receipt(id, intent, .refused(.busy))
             } else {
-                nextActionID += 1
-                let action = LiveAction(id: nextActionID, intent: intent.kind, validity: ActionValidity(
+                let action = LiveAction(intent: intent.kind, validity: ActionValidity(
                     stop: stopEpoch, epoch: stopEpoch.current, clock: clock, focus: humanFocus, window: window
                 ))
                 seats[id]?.action = action
@@ -284,220 +205,8 @@ public actor SeatEngine: CursorStream {
         return result
     }
 
-    /// Every path to a permit goes around this loop. Each round resolves the target afresh and
-    /// then checks, with no await until the permit is minted: interruption, stop latch, lease,
-    /// human focus, target identity and risk. A prompt of any kind starts a new round.
-    private func run(
-        _ intent: Intent, seat: SeatID, window: WindowRef, declaredRisk: RiskLevel, action: LiveAction
-    ) async -> ActionReceipt {
-        var proximity: Proximity?
-        func finish(
-            _ outcome: ActionReceipt.Outcome, _ backend: BackendKind? = nil,
-            report: HumanGuard.Report? = nil, unreleased: Set<BackendKind> = []
-        ) -> ActionReceipt {
-            receipt(seat, intent, outcome, backend: backend, proximity: proximity, guardReport: report, unreleased: unreleased)
-        }
-        func stopped(_ cause: StopCause, _ backend: BackendKind? = nil, unreleased: Set<BackendKind> = []) -> ActionReceipt {
-            finish(.stopped(cause, eventsPosted: action.validity.eventsPosted), backend, unreleased: unreleased)
-        }
-
-        var approvedRisk: RiskAssessment?
-        var approvedTakeover: RiskAssessment?
-        var prompts = 0
-        var skipped: Set<BackendKind> = []
-        var refusal: Refusal?
-        while true {
-            let before = freshContext(seat: seat, window: window)?.context
-            proximity = before?.proximity
-            guard let before, before.proximity != .sameWindow else { return finish(.refused(.wouldDivertHumanInput)) }
-            let resolved: RiskAssessment
-            switch await classify(intent, context: before, action: action) {
-            case .value(let assessment): resolved = assessment
-            case .deadline: resolved = RiskAssessment(level: .unclassified)
-            case .interrupted(let cause): return stopped(cause)
-            }
-            let assessed = RiskAssessment(
-                level: max(resolved.level, declaredRisk), label: resolved.label, identity: resolved.identity
-            )
-
-            // Admission: synchronous from here until the permit is minted or a prompt is shown.
-            if let cause = action.interrupted { return stopped(cause) }
-            guard !latched, stopEpoch.current == action.validity.epoch else { return stopped(.humanStop) }
-            guard seats[seat]?.lease == window else { return finish(.refused(.leaseLost)) }
-            let admitted = freshContext(seat: seat, window: window)
-            proximity = admitted?.context.proximity
-            guard let (context, mark) = admitted, context.proximity != .sameWindow else {
-                return finish(.refused(.wouldDivertHumanInput))
-            }
-            if let basis = approvedRisk ?? approvedTakeover {
-                guard let identity = assessed.identity, identity == basis.identity else {
-                    return finish(.refused(.staleElement))
-                }
-            }
-
-            // An approval of an unknown target could never be honored, so neither prompt asks for one.
-            let mayPrompt = assessed.identity != nil && prompts < EngineLimits.maxPromptsPerAction
-            if assessed.level > .safe, !(approvedRisk.map { $0.covers(assessed) } ?? false) {
-                guard mayPrompt else { return finish(.refused(.staleElement)) }
-                prompts += 1
-                switch await confirm(.risk(assessed.level), label: assessed.label, context: context, intent: intent, action: action) {
-                case .approved: approvedRisk = assessed
-                case .denied: return finish(.denied(.risk(assessed.level)))
-                case .interrupted(let cause): return stopped(cause)
-                }
-                continue
-            }
-
-            guard let choice = chooseBackend(intent, context: context, skipping: skipped, refusal: &refusal) else {
-                return finish(.refused(refusal ?? .noBackend))
-            }
-            if choice.plan == .takeOverPointer, approvedTakeover == nil {
-                guard mayPrompt else { return finish(.refused(.staleElement)) }
-                prompts += 1
-                switch await confirm(.pointerTakeover, label: assessed.label, context: context, intent: intent, action: action) {
-                case .approved: approvedTakeover = assessed
-                case .denied:
-                    skipped.insert(choice.kind)
-                    refusal = refusal ?? .needsPointerTakeover
-                case .interrupted(let cause): return stopped(cause)
-                }
-                continue
-            }
-
-            let kind = choice.kind
-            let backend = choice.backend
-            action.backend = kind
-            action.validity.arm(since: mark, fits: Self.guardFit(
-                intent: intent, context: context, backend: backend, plan: choice.plan, policy: guardPolicy
-            ))
-            hub.emit(.acting(seat, window, intent.kind, intent.target, kind))
-            let deadline = clock.now + limits.actionTimeout
-            let validity = action.validity
-            let plan = choice.plan
-            var raced = await bounded(action, until: deadline) { () -> Result<Delivery, ActionError> in
-                let permit = ActionPermit(
-                    seat: seat, window: window, guardPlan: plan, epoch: validity.epoch, deadline: deadline,
-                    validity: validity
-                )
-                do throws(ActionError) {
-                    return .success(try await backend.perform(intent, permit: permit))
-                } catch {
-                    return .failure(error)
-                }
-            }
-
-            if case .value(let result) = raced {
-                let believed = Self.believed(result, refusal: validity.refusal)
-                if let cause = Self.cutCause(believed, interrupted: action.interrupted, focusLoss: validity.focusLoss) {
-                    return stopped(cause, kind, unreleased: await endAndRelease(kind, seat: seat, window: window, action: action))
-                }
-                raced = .value(believed)
-            }
-            switch raced {
-            case .value(.success(let delivery)):
-                switch delivery.proof {
-                case .verified(let seen): return finish(.done(seen), kind, report: delivery.guardReport)
-                case .unverified(let seen): return finish(.uncertain(seen), kind, report: delivery.guardReport)
-                }
-            case .value(.failure(.notDispatched(let reason))) where validity.eventsPosted == 0:
-                action.backend = nil
-                skipped.insert(kind)
-                refusal = refusal ?? Self.refusal(for: reason)
-                continue
-            case .value(.failure(.notDispatched)):
-                let seen = Observation("backend reported nothing dispatched after \(validity.eventsPosted) authorized events")
-                return finish(.uncertain(seen), kind, unreleased: await endAndRelease(kind, seat: seat, window: window, action: action))
-            case .value(.failure(.dispatchedUnverified(let seen))):
-                return finish(.uncertain(seen), kind, unreleased: await endAndRelease(kind, seat: seat, window: window, action: action))
-            case .value(.failure(.deadline)):
-                let unreleased = await endAndRelease(kind, seat: seat, window: window, action: action)
-                return finish(.uncertain(Observation("permit deadline passed during dispatch")), kind, unreleased: unreleased)
-            case .value(.failure(.stopped)):
-                // A stop of the human would have interrupted the action, so there was none.
-                let unreleased = await endAndRelease(kind, seat: seat, window: window, action: action)
-                return finish(.uncertain(Observation("backend stopped by itself")), kind, unreleased: unreleased)
-            case .deadline:
-                let unreleased = await endAndRelease(kind, seat: seat, window: window, action: action)
-                return finish(.uncertain(Observation("backend did not return before the deadline")), kind, unreleased: unreleased)
-            case .interrupted(.seatClosed):
-                return stopped(.seatClosed, kind)
-            case .interrupted(let cause):
-                // The interruption already sealed the permit; release what the backend may hold.
-                return stopped(cause, kind, unreleased: await releaseAfterAction(kind, seat: seat, window: window))
-            }
-        }
-    }
-
-    /// What a backend's answer is worth when its permit refused an event. Success is not believed,
-    /// because the action did not run to its end, and `stopped` gives way to the real refusal.
-    static func believed(_ result: Result<Delivery, ActionError>, refusal: ActionError?) -> Result<Delivery, ActionError> {
-        switch result {
-        case .success, .failure(.stopped): refusal.map { .failure($0) } ?? result
-        case .failure: result
-        }
-    }
-
-    /// Why the permit ended the action, or nil when it did not or when only the deadline passed. An
-    /// interruption seals the permit, and a backend that is refused by the seal cannot tell a close
-    /// from a passed deadline.
-    static func cutCause(
-        _ result: Result<Delivery, ActionError>, interrupted: StopCause?, focusLoss: StopCause?
-    ) -> StopCause? {
-        switch result {
-        case .failure(.stopped), .failure(.deadline): interrupted ?? focusLoss
-        case .success, .failure(.notDispatched), .failure(.dispatchedUnverified): nil
-        }
-    }
-
-    /// Nil when the human may be in the window but that is not known. Backends and the guard policy
-    /// need a context, so neither is ever asked about such a window.
-    private func freshContext(seat: SeatID, window: WindowRef) -> (context: OfferContext, mark: HumanFocusMark)? {
-        let trail = humanFocus.trail(since: nil)
-        return Proximity(target: window, humanFocus: trail.current).map { proximity in
-            (OfferContext(seat: seat, window: window, proximity: proximity), trail.mark)
-        }
-    }
-
-    private struct Choice {
-        let kind: BackendKind
-        let backend: any InputBackend
-        let plan: HumanGuard.Plan
-    }
-
-    private func chooseBackend(
-        _ intent: Intent, context: OfferContext, skipping skipped: Set<BackendKind>, refusal: inout Refusal?
-    ) -> Choice? {
-        for kind in Self.backendOrder(for: intent) where !skipped.contains(kind) {
-            guard let backend = backends[kind], let offer = backend.offer(intent, context: context) else { continue }
-            guard releasing[ReleaseKey(seat: context.seat, kind: kind)] == nil else {
-                refusal = refusal ?? .busy
-                continue
-            }
-            guard let plan = guardPolicy.plan(for: offer, context: context) else {
-                refusal = refusal ?? (offer.disturbances.contains(.systemCursor) ? .needsPointerTakeover : .wouldDivertHumanInput)
-                continue
-            }
-            return Choice(kind: kind, backend: backend, plan: plan)
-        }
-        return nil
-    }
-
-    /// Whether the chosen plan also fits a place the human's focus moved to during the gesture: the
-    /// backend is asked again for the new proximity and the policy must pick the same plan.
-    private static func guardFit(
-        intent: Intent, context: OfferContext, backend: any InputBackend, plan: HumanGuard.Plan, policy: any GuardPolicy
-    ) -> @Sendable (Proximity) -> Bool {
-        { now in
-            guard now != .sameWindow else { return false }
-            guard now != context.proximity else { return true }
-            let moved = OfferContext(seat: context.seat, window: context.window, proximity: now)
-            guard let offer = backend.offer(intent, context: moved) else { return false }
-            return policy.plan(for: offer, context: moved) == plan
-        }
-    }
-
     /// Ends the permit after a backend failed or overran, then releases what it may hold.
-    private func endAndRelease(_ kind: BackendKind, seat: SeatID, window: WindowRef, action: LiveAction) async -> Set<BackendKind> {
+    func endAndRelease(_ kind: BackendKind, seat: SeatID, window: WindowRef, action: LiveAction) async -> Set<BackendKind> {
         action.validity.seal(.deadline)
         return await releaseAfterAction(kind, seat: seat, window: window)
     }
@@ -505,111 +214,23 @@ public actor SeatEngine: CursorStream {
     /// Releases what an ended action's backend may hold. When the seat closed meanwhile,
     /// `closeSeat` has already released every backend: this joins that release, or reads its
     /// recorded result once it is over.
-    private func releaseAfterAction(_ kind: BackendKind, seat: SeatID, window: WindowRef) async -> Set<BackendKind> {
-        if seats[seat] == nil, releasing[ReleaseKey(seat: seat, kind: kind)] == nil {
+    func releaseAfterAction(_ kind: BackendKind, seat: SeatID, window: WindowRef) async -> Set<BackendKind> {
+        if seats[seat] == nil, !isReleasing(kind, for: seat) {
             return (stuckInput[window] ?? []).intersection([kind])
         }
         return await releaseInput(seat: seat, window: window, kinds: [kind])
     }
 
-    private func classify(_ intent: Intent, context: OfferContext, action: LiveAction) async -> Raced<RiskAssessment> {
-        await bounded(action, until: clock.now + limits.actionTimeout) { [classifier] in
-            await classifier.classify(intent, context: context)
-        }
-    }
-
-    private enum Confirmation { case approved, denied, interrupted(StopCause) }
-
-    private func confirm(
-        _ reason: ConfirmationReason, label: String?, context: OfferContext, intent: Intent, action: LiveAction
-    ) async -> Confirmation {
-        let request = ConfirmationRequest(
-            seat: context.seat, window: context.window, intent: intent.kind, reason: reason, label: label
-        )
-        let answer = await bounded(action, until: clock.now + limits.confirmationTimeout) { [gate] in
-            await gate.decide(request)
-        }
-        switch answer {
-        case .value(.approved): return .approved
-        case .value(.denied), .deadline: return .denied
-        case .interrupted(let cause): return .interrupted(cause)
-        }
-    }
-
-    static func backendOrder(for intent: Intent) -> [BackendKind] {
-        switch intent.kind {
-        case .click, .hover, .pressKey, .scroll, .typeText:
-            [.cdp, .accessibility, .processEvents, .pointerTakeover]
-        case .html5Drag:
-            [.cdp, .pointerTakeover]
-        case .pointerDrag:
-            [.pointerTakeover]
-        }
-    }
-
-    private static func refusal(for reason: NotDispatchedReason) -> Refusal? {
-        switch reason {
-        case .unsupported: nil
-        case .staleElement: .staleElement
-        case .permissionMissing: .permissionMissing
-        case .humanPresent: .humanPresent
-        case .leaseLost: .leaseLost
-        }
-    }
-
-    private func receipt(
-        _ seat: SeatID, _ intent: Intent, _ outcome: ActionReceipt.Outcome, backend: BackendKind? = nil,
-        proximity: Proximity? = nil, guardReport: HumanGuard.Report? = nil, unreleased: Set<BackendKind> = []
-    ) -> ActionReceipt {
-        ActionReceipt(
-            seat: seat, intent: intent.kind, outcome: outcome, backend: backend,
-            proximity: proximity, guardReport: guardReport, unreleased: unreleased
-        )
-    }
-
-    private enum Raced<T: Sendable>: Sendable {
-        case value(T)
-        case deadline
-        case interrupted(StopCause)
-    }
-
-    /// Runs `operation` off the actor and returns whichever comes first: its value, the
-    /// deadline on the injected clock, or an interruption (stop, close, window closed, caller
-    /// cancellation). A late value is dropped; the operation's task is cancelled.
-    private func bounded<T: Sendable>(
-        _ action: LiveAction, until deadline: Moment, _ operation: @escaping @Sendable () async -> T
-    ) async -> Raced<T> {
-        if let cause = action.interrupted { return .interrupted(cause) }
-        if Task.isCancelled {
-            action.interrupt(.cancelled)
-            return .interrupted(.cancelled)
-        }
-        let arbiter = Arbiter<Raced<T>>()
-        action.onInterrupt = { arbiter.settle(.interrupted($0)) }
-        let clock = self.clock
-        let work = Task.detached { arbiter.settle(.value(await operation())) }
-        let timer = Task.detached {
-            guard (try? await clock.sleep(until: deadline)) != nil else { return }
-            arbiter.settle(.deadline)
-        }
-        let result = await withTaskCancellationHandler {
-            await arbiter.wait()
-        } onCancel: {
-            arbiter.settle(.interrupted(.cancelled))
-        }
-        action.onInterrupt = nil
-        if case .interrupted(let cause) = result { action.interrupt(cause) }
-        work.cancel()
-        timer.cancel()
-        return result
+    func isReleasing(_ kind: BackendKind, for seat: SeatID) -> Bool {
+        releasing[ReleaseKey(seat: seat, kind: kind)] != nil
     }
 
     /// The only caller of `releaseAll`. Every backend releases in its own task, which the caller
     /// cannot cancel, so a hung one holds up no other; the wait is bounded by `releaseTimeout`.
     /// A release of a backend that is still releasing this seat joins the running call: the permit
     /// was sealed before that call started and none is minted while it runs, so it covers all of
-    /// the seat's input. Input not confirmed released is recorded against the window while the
-    /// seat still holds it.
+    /// the seat's input, if the backend orders its events as `InputBackend.releaseAll` asks. Input
+    /// not confirmed released is recorded against the window while the seat still holds it.
     private func releaseInput(seat: SeatID, window: WindowRef?, kinds: [BackendKind]) async -> Set<BackendKind> {
         guard !kinds.isEmpty else { return [] }
         let clock = self.clock
@@ -676,38 +297,14 @@ private struct Seat {
     var action: LiveAction?
     /// Set while the lease ends because its app is denied.
     var isLosingLease = false
+    /// Set until the next prompt for the same action.
+    var approvalWithOldTexts: UnusedApproval?
 }
 
-/// Actor-confined state of the one action a seat may run.
-private final class LiveAction {
-    let id: UInt64
+/// An approval that was not used because the texts around the target had changed. The identity is left
+/// out: a driver may give the element a new one together with its new texts.
+struct UnusedApproval: Hashable {
+    let window: WindowRef
     let intent: IntentKind
-    let validity: ActionValidity
-    var backend: BackendKind?
-    var interrupted: StopCause?
-    var onInterrupt: (@Sendable (StopCause) -> Void)?
-    /// Settled when the action has released its input and left the seat; it has one waiter at most.
-    let ended = Arbiter<Void>()
-
-    init(id: UInt64, intent: IntentKind, validity: ActionValidity) {
-        self.id = id
-        self.intent = intent
-        self.validity = validity
-    }
-
-    /// Seals the permit first: no event is authorized after an interruption, and the receipt's
-    /// event count is final when it is read.
-    func interrupt(_ cause: StopCause) {
-        validity.seal(cause == .humanStop ? .stopped : .deadline)
-        if interrupted == nil { interrupted = cause }
-        onInterrupt?(cause)
-    }
-}
-
-private extension RiskAssessment {
-    /// An approval of `self` also covers `other` when it is the same target, shown with the same
-    /// label, at the same or a lower level.
-    func covers(_ other: RiskAssessment) -> Bool {
-        identity != nil && identity == other.identity && label == other.label && level >= other.level
-    }
+    let label: String?
 }

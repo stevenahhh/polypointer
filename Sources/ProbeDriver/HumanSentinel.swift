@@ -26,6 +26,7 @@ final class HumanSentinel: @unchecked Sendable {
     private var taggedWait: (target: Int, generation: Int, continuation: CheckedContinuation<Bool, Never>)?
     private var waitGeneration = 0
     private var beats = 0
+    private var excuse: (@Sendable () -> Bool)?
     private var tap: CFMachPort?
     private var runLoop: CFRunLoop?
     private var activity: (any NSObjectProtocol)?
@@ -97,6 +98,11 @@ final class HumanSentinel: @unchecked Sendable {
             return true
         }
     }
+
+    /// For a gate that measures the cursor: `excuse` says whether something other than the device under test
+    /// is shown to have just moved it. Such a movement ends the run as well, but proves nothing about that
+    /// device. It is called on the tap thread and may wait for about a tenth of a second.
+    func excusePointer(_ excuse: @escaping @Sendable () -> Bool) { lock.withLock { self.excuse = excuse } }
 
     /// Events of the harness that the tap has seen: those with the tag, and the announced ones.
     var taggedEventsSeen: Int { lock.withLock { taggedSeen } }
@@ -244,7 +250,7 @@ final class HumanSentinel: @unchecked Sendable {
         let moves: [CGEventType] = [.mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged]
         // The reason differs, so that a test does not take a changed event for the owner.
         abort(changed ? "human input, or the announced event with another time or too late" : "human input",
-              moves.contains(type) ? .pointerMoved : .humanInput)
+              !moves.contains(type) ? .humanInput : lock.withLock { excuse }?() == true ? .otherPointer : .pointerMoved)
     }
 
     /// Call it with the lock held, and resume what it returns without the lock.

@@ -123,6 +123,8 @@ install_app() { # built-app destination-dir
   note "installed ~${dest#"$HOME"}"
 }
 
+"$ROOT/scripts/gen-capabilities" --no-old-go || die "the app would enable what is no longer measured"
+
 IDENTITY="$(find_identity)"
 if [[ -z "$IDENTITY" ]]; then
   die "signing identity '${POLY_SIGN_IDENTITY:-Apple Development}' not found among valid code-signing identities"

@@ -32,6 +32,14 @@ public struct RiskTarget: Hashable, Sendable {
         case none, onElement, onAncestor, unknown
     }
 
+    /// Whether the element belongs to an item of a list, such as a row or a card. There a harmless name
+    /// acts on the item: Cancel beside an order cancels the order.
+    public enum InItem: Hashable, Sendable {
+        case yes, no
+        /// The driver cannot tell. It counts as yes.
+        case unknown
+    }
+
     /// The same for the same element and for nothing else.
     public let identity: String
     /// As the driver names it: an accessibility role such as `AXButton`, or a page role such as `button`.
@@ -44,6 +52,8 @@ public struct RiskTarget: Hashable, Sendable {
     /// The name for assistive software. It can differ from what is shown.
     public let label: String?
     public let visibleText: String?
+    public let surroundings: Surroundings
+    public let inItem: InItem
     public let isSecure: Bool
     public let isDefaultButton: Bool
     public let submitsForm: Bool
@@ -51,7 +61,7 @@ public struct RiskTarget: Hashable, Sendable {
 
     public init(
         identity: String, role: String, roleOrigin: RoleOrigin, clickHandlers: ClickHandlers, takesInsertedText: Bool,
-        label: String?, visibleText: String?, isSecure: Bool,
+        label: String?, visibleText: String?, surroundings: Surroundings, inItem: InItem, isSecure: Bool,
         isDefaultButton: Bool, submitsForm: Bool, form: Form?
     ) {
         self.identity = identity
@@ -61,6 +71,8 @@ public struct RiskTarget: Hashable, Sendable {
         self.takesInsertedText = takesInsertedText
         self.label = label
         self.visibleText = visibleText
+        self.surroundings = surroundings
+        self.inItem = inItem
         self.isSecure = isSecure
         self.isDefaultButton = isDefaultButton
         self.submitsForm = submitsForm

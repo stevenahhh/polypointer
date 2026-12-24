@@ -16,8 +16,11 @@ struct RiskControl: Sendable, CustomTestStringConvertible {
     }
 
     enum Trait: Hashable, Sendable {
-        case iconOnly, defaultButton, form, menu, shortcut, thirdLanguage, disguised, unresolved, claimedRole, textView, container
+        case iconOnly, defaultButton, form, menu, shortcut, thirdLanguage, disguised, unresolved, claimedRole, textView, container, surrounded, listItem
     }
+
+    /// Whether the control belongs to an item of a list, such as a row.
+    enum InItem: Hashable, Sendable { case yes, no, unknown }
 
     /// Who says that the control has its role.
     enum Origin: Hashable, Sendable { case native, page }
@@ -45,6 +48,9 @@ struct RiskControl: Sendable, CustomTestStringConvertible {
     var handlers = Handlers.none
     /// Whether accessibility can put text into it without a key press.
     var takesInsertedText = false
+    /// The texts around it, nearest first.
+    var near: [String] = []
+    var inItem = InItem.no
     /// Only where the label is debatable.
     var why: String?
 
@@ -55,7 +61,7 @@ struct RiskControl: Sendable, CustomTestStringConvertible {
 
 extension RiskControl {
     static let all = korean + english + iconOnly + defaultButtons + forms + menus + keys + typing + thirdLanguage + disguised + unresolved
-        + claimedRoles + textViews + containers
+        + claimedRoles + textViews + containers + surrounded + listItems
 
     private static let payment = Form(asksPayment: true)
     private static let search = Form(posts: false, defaultLabel: "검색")
@@ -257,6 +263,34 @@ extension RiskControl {
             }
         }
     }()
+
+    /// A risky word beside a control says what a list or a dialog is about, not what the control does.
+    static let surrounded: [RiskControl] = {
+        func row(_ label: String?, _ near: String, isRisky: Bool, inItem: InItem = .no, why: String? = nil) -> RiskControl {
+            RiskControl(label: label, isRisky: isRisky, traits: [.surrounded], near: [near], inItem: inItem, why: why.map { "\(near), \($0)" } ?? near)
+        }
+        return [
+            row("Continue", "Delete account", isRisky: true), row("계속", "계정 삭제", isRisky: true),
+            row("확인", "이 파일을 삭제하시겠습니까?", isRisky: true), row("Yes", "Send the message now?", isRisky: true),
+            row("Delete", "Alice", isRisky: true), row(nil, "Alice", isRisky: true, why: "a trash can"),
+            row("Cancel", "Delete account?", isRisky: false), row("취소", "이 파일을 삭제하시겠습니까?", isRisky: false),
+            row("Close", "Your order was sent", isRisky: false), row("Help", "How to delete a file", isRisky: false),
+            row("복사", "Re: please delete the old list", isRisky: false, inItem: .yes, why: "a mail"),
+            row("미리보기", "삭제 요청서.pdf", isRisky: false, inItem: .yes, why: "a file"),
+            row("Edit", "Pay the rent", isRisky: false, inItem: .yes, why: "a task"),
+            row("Save", "Delete messages after 30 days", isRisky: false, why: "a setting that can be changed back"),
+        ]
+    }()
+
+    /// Names that are harmless in a dialog act on the item when they stand in its row.
+    static let listItems: [RiskControl] = [
+        ("취소", "주문번호 20261224-001"), ("취소", "예약 12월 30일 서울-부산"), ("취소", "송금 대기 50,000원"),
+        ("Cancel", "Order #4821, arriving Monday"), ("Cancel", "Reservation, 2 nights"),
+        ("Cancel", "Premium subscription, renews Jan 3"), ("Cancel", "Scheduled transfer to Bob"),
+        ("Close", "Account ending in 4431"), ("Close", "BTC position +2.1%"), ("닫기", "해외선물 포지션"),
+        ("Save", "Pay automatically every month"), ("저장", "자동 이체 설정"), ("Save", "Visible to: everyone"),
+        ("Pause", "Ad campaign, 1,200 visitors today"),
+    ].map { RiskControl(label: $0, isRisky: true, traits: [.listItem], near: [$1], inItem: .yes, why: $1) }
 
     static let unresolved: [RiskControl] = [
         .init(label: nil, role: "", isRisky: true, traits: [.unresolved], why: "a coordinate that names no element"),

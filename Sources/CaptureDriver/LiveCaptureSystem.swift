@@ -37,12 +37,16 @@ struct CapturedFrame: Sendable {
 }
 
 struct LiveCaptureSystem: CaptureSystem {
+    /// Both are set only by `CaptureProbe`.
+    var includesShadow = false
+    var onBuffer: (@Sendable (CMSampleBuffer) -> Void)?
+
     func isPermitted() -> Bool { Permissions().isGranted(.screenRecording) }
 
     func windows(_ done: @escaping @Sendable (Result<[any ShareableWindow], CaptureError>) -> Void) {
         // Not only windows on screen, so that a missing window is told apart from a hidden one.
         SCShareableContent.getExcludingDesktopWindows(true, onScreenWindowsOnly: false) { content, error in
-            done(content.map { .success($0.windows.map(LiveWindow.init)) } ?? .failure(Self.translate(error)))
+            done(content.map { .success($0.windows.map { LiveWindow(shared: $0, system: self) }) } ?? .failure(Self.translate(error)))
         }
     }
 
@@ -101,6 +105,7 @@ struct LiveCaptureSystem: CaptureSystem {
 /// `@unchecked` because the system object is only read, by one step of one capture after the other.
 private struct LiveWindow: ShareableWindow, @unchecked Sendable {
     let shared: SCWindow
+    let system: LiveCaptureSystem
 
     var window: WindowRef? {
         shared.owningApplication.map { WindowRef(pid: $0.processID, windowID: shared.windowID) }
@@ -108,19 +113,22 @@ private struct LiveWindow: ShareableWindow, @unchecked Sendable {
 
     var size: CGSize { shared.frame.size }
 
-    func filter() -> any CaptureFilter { LiveFilter(filter: SCContentFilter(desktopIndependentWindow: shared)) }
+    func filter() -> any CaptureFilter { LiveFilter(filter: SCContentFilter(desktopIndependentWindow: shared), system: system) }
 }
 
 /// `@unchecked` for the same reason as `LiveWindow`.
 private struct LiveFilter: CaptureFilter, @unchecked Sendable {
     let filter: SCContentFilter
+    let system: LiveCaptureSystem
 
     var contentSize: CGSize { filter.contentRect.size }
     var pixelsPerPoint: Double { Double(filter.pointPixelScale) }
 
     func frame(width: Int, height: Int, _ done: @escaping @Sendable (Result<CapturedFrame, CaptureError>) -> Void) {
         let configuration = LiveCaptureSystem.configuration(width: width, height: height)
-        SCScreenshotManager.captureSampleBuffer(contentFilter: filter, configuration: configuration) { buffer, error in
+        if system.includesShadow { configuration.ignoreShadowsSingleWindow = false }
+        SCScreenshotManager.captureSampleBuffer(contentFilter: filter, configuration: configuration) { [system] buffer, error in
+            if let buffer { system.onBuffer?(buffer) }
             done(buffer.flatMap(LiveCaptureSystem.frame).map { .success($0) } ?? .failure(LiveCaptureSystem.translate(error)))
         }
     }

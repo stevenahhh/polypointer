@@ -38,6 +38,16 @@ public enum Intent: Hashable, Sendable {
         }
     }
 
+    /// Everything the action reaches; nil stands for the focused element.
+    public var allTargets: [Target?] {
+        switch self {
+        case .click(let target, _), .hover(let target), .scroll(let target, _, _): [target]
+        case .typeText(_, let target): [target]
+        case .pressKey: [nil]
+        case .drag(let from, let to, _, _): [from, to]
+        }
+    }
+
     /// Where the cursor shows the action; nil when input goes to the focused element.
     public var target: Target? {
         switch self {

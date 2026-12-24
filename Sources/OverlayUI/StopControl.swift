@@ -1,3 +1,5 @@
+import SeatCore
+
 /// The one path for the human's stop and resume, in the order in which they were decided.
 ///
 /// A stop is sent at once and waits for nothing. A resume waits until everything decided before
@@ -14,7 +16,7 @@ final class StopControl {
     struct Mark: Equatable { fileprivate let stops: Int }
 
     private let stopEpoch: @Sendable () async -> UInt64
-    private let stopAll: @Sendable () async -> Void
+    private let stopAll: @Sendable (StopCause) async -> Void
     private let resumeAll: @Sendable () async -> Void
     private var stops = 0
     private var sent: UInt64 = 0
@@ -23,7 +25,7 @@ final class StopControl {
     private var last: Task<Void, Never>?
 
     init(
-        stopEpoch: @escaping @Sendable () async -> UInt64, stopAll: @escaping @Sendable () async -> Void,
+        stopEpoch: @escaping @Sendable () async -> UInt64, stopAll: @escaping @Sendable (StopCause) async -> Void,
         resumeAll: @escaping @Sendable () async -> Void
     ) {
         self.stopEpoch = stopEpoch
@@ -35,14 +37,15 @@ final class StopControl {
     var mark: Mark { Mark(stops: stops) }
 
     @discardableResult
-    func stop() -> Task<Void, Never> {
+    func stop(for cause: StopCause = .humanStop) -> Task<Void, Never> {
         stops += 1
         let earlier = last
         let overtakesResume = openResumes > 0
+        let first = send(for: cause)
         let task = Task {
-            await send()
+            await first.value
             await earlier?.value
-            if overtakesResume { await send() }
+            if overtakesResume { await send(for: cause).value }
         }
         last = task
         return task
@@ -68,15 +71,16 @@ final class StopControl {
             let epoch = await stopEpoch()
             guard self.mark == mark, foreignStops(in: epoch) <= foreign else { return }
             await resumeAll()
-            if foreignStops(in: await stopEpoch()) > foreignStops(in: epoch) { await send() }
+            if foreignStops(in: await stopEpoch()) > foreignStops(in: epoch) { await send(for: .humanStop).value }
         }
         last = task
         return task
     }
 
-    private func send() async {
+    /// Not on the main actor, so a stop arrives although the main thread is busy.
+    private func send(for cause: StopCause) -> Task<Void, Never> {
         sent += 1
-        await stopAll()
+        return Task.detached(priority: .userInitiated) { [stopAll] in await stopAll(cause) }
     }
 
     /// At least this many; a stop from here that has not arrived yet lowers it.

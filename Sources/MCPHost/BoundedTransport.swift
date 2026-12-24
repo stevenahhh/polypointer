@@ -275,12 +275,16 @@ actor BoundedTransport: TransportWrapper {
         waitingForSends = []
     }
 
-    /// The last message of a connection. The client may be gone, so a failure is expected.
-    func sendReport(_ fields: [String: Value]) async {
+    /// The last message of a connection. False when it was not written, for example because the client
+    /// is gone.
+    func sendReport(_ fields: [String: Value]) async -> Bool {
         let message = LogMessageNotification.message(.init(level: .error, logger: "polypointer", data: .object(fields)))
-        guard let data = try? JSONEncoder().encode(message) else { return }
-        try? await send(data, options: TransportSendOptions())
+        guard let data = try? JSONEncoder().encode(message) else { return false }
+        return (try? await send(data, options: TransportSendOptions())) != nil
     }
+
+    /// Tells the relay that the client was told everything.
+    func sendEnd() async { try? await send(Data([RelaySocket.everythingTold]), options: TransportSendOptions()) }
 
     /// Returns once nothing uses the descriptor any more.
     func disconnect() async {

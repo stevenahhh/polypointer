@@ -135,7 +135,7 @@ final class Desk: Sendable {
         context.fill(CGRect(
             x: margins.left, y: margins.top, width: size.width - margins.left - margins.right,
             height: size.height - margins.top - margins.bottom))
-        context.setFillColor(red: 1, green: 1, blue: 1, alpha: 1)
+        context.setFillColor(red: 1, green: 1, blue: 1, alpha: opacity == 0 ? 0 : 1)
         context.fill(Self.marker)
         return context.makeImage()!
     }

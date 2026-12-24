@@ -91,11 +91,9 @@ final class FakeAccessibleApp: AccessibilityCalls {
         return (children.prefix(limit).map(Self.reference), children.count <= limit)
     }
 
-    func inside(of element: AXElement, limit: Int) throws(AXCallFailure) -> AXInside {
-        AXInside(
-            value: Result { () throws(AXCallFailure) in try value(of: element) },
-            children: Result { () throws(AXCallFailure) in try children(of: element, limit: limit) }
-        )
+    func attributesAndChildren(of element: AXElement, limit: Int) throws(AXCallFailure) -> (attributes: AXAttributes, children: AXChildren?) {
+        let attributes = try attributes(of: element)
+        return (attributes, attributes.isSecure ? nil : Result { () throws(AXCallFailure) in try children(of: element, limit: limit) })
     }
 
     func canPress(_ element: AXElement) throws(AXCallFailure) -> Bool { try find(element).canPress }
@@ -114,6 +112,7 @@ final class FakeAccessibleApp: AccessibilityCalls {
 
     func windows(pid: Int32) throws(AXCallFailure) -> [AXElement] { [Self.reference(Self.window)] }
     func focusedWindow(pid: Int32) throws(AXCallFailure) -> AXElement? { nil }
+    func mainWindow(pid: Int32) throws(AXCallFailure) -> AXElement? { Self.reference(Self.window) }
     func focusedElement(pid: Int32) throws(AXCallFailure) -> AXElement? { nil }
     func element(at point: CGPoint, pid: Int32) throws(AXCallFailure) -> AXElement? { nil }
     /// The person is in another app.

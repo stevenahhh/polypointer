@@ -63,7 +63,8 @@ extension PerceptionError {
         case .ambiguousWindow: .ambiguousWindow
         case .staleElement: .staleElement
         case .indistinctElement: .indistinctElement
-        case .notReadable: .notReadable
+        // The server asks about the tab itself after every read, and a read of the window never names the tab bar.
+        case .notReadable, .tabNotSelected, .tabBar, .windowTooLarge: .notReadable
         }
     }
 }

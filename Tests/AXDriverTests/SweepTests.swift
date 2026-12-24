@@ -75,8 +75,8 @@ final class SteppedCalls: AccessibilityCalls, WindowLocating {
 
 /// One change before every single call between the authorization and the action, for each kind of action.
 @Suite struct SweepTests {
-    enum Action: CaseIterable { case press, pressWithin, insertAtCaret, insertAtEnd, select, scroll }
-    enum Change: CaseIterable { case personEntersWindow, personActivatesApp, newLabel, reusedRow, replaced }
+    enum Action: CaseIterable { case press, pressWithin, clickField, insertAtCaret, insertAtEnd, select, scroll }
+    enum Change: CaseIterable { case personEntersWindow, personActivatesApp, newLabel, newValue, reusedRow, replaced }
 
     private static let target: Int32 = 11
 
@@ -106,6 +106,9 @@ final class SteppedCalls: AccessibilityCalls, WindowLocating {
             app.addButton(Self.target, "Save", to: 10)
             let status = try await harness.ref("Status")
             intent = .click(.element(try await harness.ref("Save")), expect: Condition(.textPresent, text: "done", within: status))
+        case .clickField:
+            app.add(Self.target, "AXTextField", label: "Note", value: .text("a.txt"), to: 10) { $0.canPress = true }
+            intent = .click(.element(try await harness.ref("Note")))
         case .insertAtCaret, .insertAtEnd:
             app.add(Self.target, "AXTextField", label: "Note", value: .text("abc"), to: 10) { field in
                 field.settable = [.value, .selectedText]
@@ -134,6 +137,7 @@ final class SteppedCalls: AccessibilityCalls, WindowLocating {
         case .personEntersWindow: state.focused = FakeApp.root
         case .personActivatesApp: state.isFrontmost = true
         case .newLabel: state.change(target) { $0.attributes.label = "Delete" }
+        case .newValue: state.change(target) { $0.value = .text("b.txt") }
         case .reusedRow: state.change(12) { $0.value = .text("Bob") }
         case .replaced: state.replace(target, with: 99)
         }
@@ -170,6 +174,13 @@ final class SteppedCalls: AccessibilityCalls, WindowLocating {
         #expect(late.contains("act") == (change == .newLabel || !callsTarget))
         #expect(late.allSatisfy { ["value", "isFrontmost", "focusedWindow", "link", "act"].contains($0) }, "\(late)")
         #expect(late.count <= 8)
+    }
+
+    /// The field that is clicked shows another item before a call of the last look.
+    @Test func anotherValueInAClickedFieldIsNoticedUntilItsLastRead() async throws {
+        let late = try await unnoticed(.clickField, .newValue)
+        #expect(late.last == "act")
+        #expect(late.allSatisfy { ["isFrontmost", "focusedWindow", "link", "act"].contains($0) }, "\(late)")
     }
 
     @Test(arguments: Action.allCases.filter { $0 != .scroll })

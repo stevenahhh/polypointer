@@ -48,8 +48,6 @@ extension AccessibilityDriver {
             let tree = try readTree(target.window)
             let evidence = try checkSurroundings(target, in: tree)
             let content = try calls.describe(target.element).content
-            // Unlike typing, a click has no reason to find another value in a field.
-            guard !Self.textRoles.contains(content.role) || content.value == target.content.value else { throw Problem.stale }
             guard !MenuReference.opensMenu(content) else { throw Problem.unsupported }
             let (act, element) = try clickAct(target, content)
             let other = element == target.element ? nil : try calls.describe(element).content
@@ -59,6 +57,8 @@ extension AccessibilityDriver {
             // Not knowing the windows of the app only leaves out one kind of proof.
             let openings = (try? calls.windows(pid: window.pid)).flatMap(outline.openings)
             return Facts(act: act, element: element, evidence: evidence) { content in
+                // Unlike typing, a click has no reason to find another value in a field.
+                guard !Self.textRoles.contains(content.role) || content.value == target.content.value else { throw Problem.stale }
                 let state = other ?? content
                 if let shown = tree.nodes.first(where: { $0.element == element }), shown.content != state {
                     // The window changed during this look, so the tree is not its state before the action.

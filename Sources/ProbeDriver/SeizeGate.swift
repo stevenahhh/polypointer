@@ -41,7 +41,9 @@ enum SeizeGate {
     private static let restLimit = 600.0
     /// Time to read a page that waits for nothing.
     private static let readingTime = 10.0
-    @MainActor private static let guide = SeizeGuide()
+    /// The first seizure waits this long after the page has appeared.
+    private static let noticeTime = 5.0
+    @MainActor static let guide = SeizeGuide()
 
     @MainActor
     static func run(_ arguments: [String]) async -> Int32 {
@@ -130,6 +132,10 @@ enum SeizeGate {
             try? await Task.sleep(for: .seconds(readingTime))
             return ExitCode.failure
         }
+        guard await guide.appears() else {
+            Run.say("the page is not on the screen, so no mouse is read")
+            return ExitCode.notRun
+        }
         guard let first = await movingMouse("the SECOND mouse, the one to be seized", .moveCable, seconds),
               let second = await movingMouse("the mouse you KEEP using", .moveOther, seconds)
         else { return await again() }
@@ -164,7 +170,9 @@ enum SeizeGate {
         var movement: [HIDInterface: Int] = [:]
         let reader: PointerReader
         do {
-            reader = try PointerReader(HIDInterface.attached().filter(\.isMouse), seize: false) { event in
+            reader = try PointerReader(
+                HIDInterface.attached().filter(\.isMouse), seize: false, whileAllowed: { guide.isOnScreen }
+            ) { event in
                 if case .moved(let interface, let distance) = event { movement[interface, default: 0] += distance }
             }
         } catch {
@@ -259,7 +267,7 @@ enum SeizeGate {
         do {
             reader = try PointerReader(
                 SeizePolicy.interfaces(of: pair.seize, staying: pair.keep, moved: moved, among: HIDInterface.attached()),
-                seize: true
+                seize: true, whileAllowed: { true }
             ) { event in
                 switch event {
                 case .moved(_, let distance):
@@ -307,6 +315,10 @@ enum SeizeGate {
 
     @MainActor
     private static func measure(unplug: Bool) async -> Int32 {
+        guard Run.runDirectory != nil else {
+            Run.say("only scripts/gui-run starts the gate")
+            return ExitCode.usage
+        }
         let texts = [variable, keepVariable].map { ProcessInfo.processInfo.environment[$0] ?? "" }
         let names = texts.map { DeviceName($0) }
         guard zip(texts, names).allSatisfy({ $0.isEmpty || $1 != nil }) else {
@@ -327,13 +339,6 @@ enum SeizeGate {
             refused = "\(variable) and \(keepVariable) do not name two mice"
         }
         let excuse = PointerExcuse()
-        var listener: PointerReader?
-        if refused == nil {
-            do { listener = try PointerReader(staying, seize: false) { _ in excuse.otherMoved() } } catch {
-                refused = "cannot listen to the mouse that stays: \(error)"
-            }
-        }
-        defer { listener?.close() }
         if unplug, let refused {
             Run.say(refused)
             return ExitCode.usage
@@ -358,6 +363,19 @@ enum SeizeGate {
         }
         explainSounds(unplug: unplug)
         guide.show(.handsOff)
+        guard await guide.appears() else {
+            Run.say("the page is not on the screen, so no device was opened")
+            return ExitCode.failure
+        }
+        try? await Task.sleep(for: .seconds(noticeTime))
+        let listener: PointerReader
+        do {
+            listener = try PointerReader(staying, seize: false, whileAllowed: { guide.isOnScreen }) { _ in excuse.otherMoved() }
+        } catch {
+            Run.say("cannot listen to the mouse that stays: \(error)")
+            return ExitCode.failure
+        }
+        defer { listener.close() }
         let passed: Bool
         if unplug {
             passed = await unplugTrial(pair, log)

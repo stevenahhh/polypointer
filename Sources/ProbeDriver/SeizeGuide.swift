@@ -76,6 +76,7 @@ enum SeizePage: String, CaseIterable {
         case .handsOff: """
             손을 떼고 기다리십시오.
             높은 소리가 나면 시작합니다.
+            이 측정을 요청하지 않으셨다면 아무 키나 누르십시오.
 
             """ + Self.cutOff
         case .circle: """
@@ -84,6 +85,7 @@ enum SeizePage: String, CaseIterable {
             화면의 커서는 멈춰 있어야 정상입니다.
 
             그만두려면 다른 마우스를 움직이십시오.
+            그 마우스가 작동하지 않으면 아무 키나 누르십시오.
             """ + "\n" + Self.cutOff
         case .letGo: """
             멈추십시오.
@@ -174,6 +176,26 @@ final class SeizeGuide {
             return panel
         }
         for panel in old { panel.close() }
+    }
+
+    /// Whether the window server shows the page on every display, and the screen is on and unlocked. A window
+    /// of another program can still lie above it.
+    var isOnScreen: Bool {
+        guard !panels.isEmpty, !ScreenLock.isOn, CGDisplayIsAsleep(CGMainDisplayID()) == 0,
+              let listed = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]]
+        else { return false }
+        let shown = listed.filter { ($0[kCGWindowAlpha as String] as? Double ?? 0) >= 1 }
+            .compactMap { $0[kCGWindowNumber as String] as? Int }
+        return Set(panels.map(\.windowNumber)).isSubset(of: shown)
+    }
+
+    /// Gives the window server a moment to show the page.
+    func appears() async -> Bool {
+        for _ in 0..<20 {
+            if isOnScreen { return true }
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        return isOnScreen
     }
 
     /// Writes every page as an image and shows no window.

@@ -23,6 +23,7 @@ public actor SeatEngine: CursorStream {
     /// Releases still running, at most one per seat and backend, with the callers waiting for each.
     /// While one runs, that backend gets no new action from that seat.
     private var releasing: [ReleaseKey: [ReleaseWait]] = [:]
+    private let releases = InputReleases()
     private(set) var stopCause: StopCause?
     /// Why nobody may act right now, whatever was reported before.
     private let session: @Sendable () -> StopCause?
@@ -170,7 +171,7 @@ public actor SeatEngine: CursorStream {
         let seats = openSeats.withLock { $0 }
         await withTaskGroup(of: Void.self) { group in
             for seat in seats {
-                for backend in backends.values { group.addTask { await backend.releaseAll(seat: seat) } }
+                for backend in backends.values { group.addTask { [releases] in await releases.release(seat, by: backend).value } }
             }
         }
     }
@@ -268,8 +269,7 @@ public actor SeatEngine: CursorStream {
         releasing[ReleaseKey(seat: seat, kind: kind)] != nil
     }
 
-    /// The only caller of `releaseAll`. Every backend releases in its own task, which the caller
-    /// cannot cancel, so a hung one holds up no other; the wait is bounded by `releaseTimeout`.
+    /// Every backend releases in its own task, which the caller cannot cancel, so a hung one holds up no other; the wait is bounded by `releaseTimeout`.
     /// A release of a backend that is still releasing this seat joins the running call: the permit
     /// was sealed before that call started and none is minted while it runs, so it covers all of
     /// the seat's input, if the backend orders its events as `InputBackend.releaseAll` asks. Input
@@ -288,8 +288,9 @@ public actor SeatEngine: CursorStream {
                 continue
             }
             releasing[key] = [wait]
+            let release = releases.release(seat, by: backend)
             Task.detached { [weak self] in
-                await backend.releaseAll(seat: seat)
+                await release.value
                 await self?.releaseFinished(key)
             }
         }
@@ -320,11 +321,6 @@ public actor SeatEngine: CursorStream {
             if wait.pending.isEmpty { wait.arbiter.settle(()) }
         }
     }
-}
-
-private struct ReleaseKey: Hashable {
-    let seat: SeatID
-    let kind: BackendKind
 }
 
 /// Actor-confined state of one caller waiting for releases to return.

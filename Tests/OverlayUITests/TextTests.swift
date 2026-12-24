@@ -36,6 +36,45 @@ struct UntrustedTextTests {
     }
 }
 
+struct PathTests {
+    /// Each word takes a little more than half a line, the worst case for wrapping at words.
+    static let wideWords = String(repeating: String(repeating: "W", count: 12) + " ", count: 40) + "tool-name"
+
+    private var font: NSFont { .systemFont(ofSize: 13, weight: .medium) }
+
+    private func clean(_ path: String?) -> String? { UntrustedText.cleanPath(path, width: PromptContent.pathWidth, font: font) }
+    private func width(_ text: String) -> CGFloat { (text as NSString).size(withAttributes: [.font: font]).width }
+
+    @Test func aShortPathIsWhole() {
+        #expect(clean("/Applications/Example Terminal.app") == "/Applications/Example Terminal.app")
+        #expect(clean(nil) == nil)
+        #expect(clean("\u{200B}\n") == nil)
+    }
+
+    static let nested = "/Library/" + String(repeating: "folder/", count: 60) + "Tool.app/Contents/MacOS/tool-name"
+    private static func long(_ part: String, _ count: Int) -> String { "/" + String(repeating: part, count: count) + "/tool-name" }
+    private static let paths: [String] = [
+        nested, long("x", 5000), long("\u{FDFD}", 60), long("\u{1100}", 500), long("\u{D55C}", 90) + "\u{202E}\n",
+    ]
+
+    @Test(arguments: paths)
+    func aLongPathKeepsTheNameOfTheProgram(path: String) throws {
+        let text = try #require(clean(path))
+        #expect(text.hasSuffix("/tool-name"))
+        #expect(text.hasPrefix("/"))
+        #expect(text.contains("\u{2026}"))
+        #expect(text.unicodeScalars.count <= 2 * UntrustedText.maxLength + 1)
+        #expect(width(text) <= PromptContent.pathWidth)
+    }
+
+    @Test(arguments: LongClusterTests.hostile)
+    func hostilePathsAreBounded(path: String) throws {
+        let text = try #require(clean(path))
+        #expect(width(text) <= PromptContent.pathWidth)
+        #expect(text.unicodeScalars.count <= 2 * UntrustedText.maxLength + 1)
+    }
+}
+
 struct LongClusterTests {
     static let hostile = [
         String(repeating: String(repeating: "\u{1100}", count: 10) + "\u{1161}\u{11A8}", count: 80),
@@ -128,10 +167,28 @@ struct PromptContentTests {
         #expect(content(.action(Fixture.request(label: nil))).rows.map(\.value) == ["Agent 1", "Click", "No label", "Unknown app", "Unknown window"])
     }
 
-    @Test func aConnectingAppIsShownWithTheWarningThatAnyProgramCanStartTheHelper() {
-        let content = content(.newApp(ConnectingApp(name: "Tool", bundleIdentifier: "com.example.tool", path: nil)))
-        #expect(content.rows.map(\.value) == ["Tool", "com.example.tool"])
-        #expect(content.notes == ["Any program you run can start the connection helper. Allow this only if you just set it up."])
+    @Test(arguments: [
+        (ProgramSigner.apple(identifier: "com.apple.Terminal"), ["Apple", "com.apple.Terminal"], [], true),
+        (.team(identifier: "com.apple.Terminal", team: "EVIL000001"), ["Developer team \u{2068}EVIL000001\u{2069}"], ["com.apple.Terminal"], true),
+        (.unproven, ["No known developer"], [], false),
+    ] as [(ProgramSigner, [String], [String], Bool)])
+    func whoSignedTheProgramComesBeforeWhatItClaims(signer: ProgramSigner, verified: [String], claimed: [String], coversUpdates: Bool) {
+        let content = content(.newApp(Fixture.app(signer, name: "Terminal", path: "/tmp/tool")))
+        #expect(content.rows.filter { !$0.isClaim }.map(\.value) == verified + ["/tmp/tool"])
+        #expect(content.rows.filter(\.isClaim).map(\.value) == ["Terminal"] + claimed)
+        #expect(content.rows.map(\.isClaim) == content.rows.map(\.isClaim).sorted { !$0 && $1 })
+        #expect(content.rows.first?.label == "Signed by")
+        #expect(content.rows.filter(\.isClaim).map(\.label) == (claimed.isEmpty ? ["Claimed name"] : ["Claimed name", "Claimed ID"]))
+        #expect(!content.title.contains("Terminal"))
+        #expect(content.notes.count == 6)
+        #expect(content.notes.contains("It also covers updates of this app.") == coversUpdates)
+        #expect(content.notes.contains("You are asked again whenever this app changes.") == !coversUpdates)
+        #expect(content.notes.last == "Names come from the app and can be misleading.")
+    }
+
+    @Test func aHostileNameCannotPoseAsTheSigner() {
+        let content = content(.newApp(Fixture.app(.unproven, name: "Terminal\nSigned by: Apple")))
+        #expect(content.rows.map(\.value) == ["No known developer", "Terminal Signed by: Apple"])
     }
 
     @Test func thePromptStaysOnItsDisplay() {

@@ -2,7 +2,8 @@ import AppKit
 import SeatCore
 import SeatEngine
 
-/// Display links and timers that run now. Both are zero while no cursor moves and no prompt is open.
+/// Display links and timers that run now. Both are zero at rest: no cursor moves, no prompt is
+/// open, and the pause after the last look at the engine is over.
 public struct OverlayActivity: Equatable, Sendable {
     public let displayLinks: Int
     public let timers: Int
@@ -24,13 +25,12 @@ public final class SeatOverlay {
     private var permissionWindow: PermissionWindow?
     private var board = SeatBoard()
     private let watch: EngineWatch
-    private var watching: [Task<Void, Never>] = []
     private var isShutDown = false
     private var displayObserver: (any NSObjectProtocol)?
 
     /// `control` is the app's `SeatHost`, and `limits` are the limits it was created with. Nothing
-    /// here resumes except the human's click on the resume prompt. `appItems` are menu items the
-    /// app adds, for example "Quit".
+    /// here resumes except a click on the resume prompt that `HardwareInputPolicy` accepts.
+    /// `appItems` are menu items the app adds, for example "Quit".
     public convenience init(
         control: any SeatControl, directory: any SeatDirectory, limits: EngineLimits = EngineLimits(),
         promptTimeout: Duration = .seconds(60), appItems: @escaping @MainActor () -> [NSMenuItem] = { [] }
@@ -38,6 +38,7 @@ public final class SeatOverlay {
         let names = SeatNames(directory: directory, text: Localizer())
         let panel = PromptPanel(names: names)
         let ticker = DisplayLinkTicker()
+        let clock = SystemEngineClock()
         let deck = CursorDeck(
             ticker: ticker, displays: { Displays.current() },
             reduceMotion: { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion },
@@ -45,9 +46,9 @@ public final class SeatOverlay {
             makeSurface: { CursorPanel(style: $0, label: names.text(.seatCursor, $0.name)) }
         )
         self.init(
-            control: control, names: names, deck: deck, ticker: ticker, registrar: SystemHotKeyRegistrar(),
+            control: control, clock: clock, names: names, deck: deck, ticker: ticker, registrar: SystemHotKeyRegistrar(),
             prompts: PromptCenter(
-                clock: SystemEngineClock(), timeout: promptTimeout, engineTimeout: limits.confirmationTimeout,
+                clock: clock, timeout: promptTimeout, engineTimeout: limits.confirmationTimeout,
                 policy: HardwareInputPolicy(), surface: panel
             ),
             promptPanel: panel, permissions: PermissionCenter(access: SystemPermissionAccess()),
@@ -57,8 +58,8 @@ public final class SeatOverlay {
     }
 
     init(
-        control: any SeatControl, names: SeatNames, deck: CursorDeck, ticker: any FrameTicker, registrar: any HotKeyRegistrar,
-        prompts: PromptCenter, promptPanel: PromptPanel?, permissions: PermissionCenter,
+        control: any SeatControl, clock: any EngineClock, names: SeatNames, deck: CursorDeck, ticker: any FrameTicker,
+        registrar: any HotKeyRegistrar, prompts: PromptCenter, promptPanel: PromptPanel?, permissions: PermissionCenter,
         appItems: @escaping @MainActor () -> [NSMenuItem]
     ) {
         self.names = names
@@ -67,23 +68,30 @@ public final class SeatOverlay {
         self.prompts = prompts
         self.promptPanel = promptPanel
         self.permissions = permissions
-        self.control = StopControl(stopAll: { await control.stopAll() }, resumeAll: { await control.resume() })
-        watch = EngineWatch(control: control)
+        self.control = StopControl(
+            stopEpoch: { await control.snapshot().stopEpoch }, stopAll: { await control.stopAll() },
+            resumeAll: { await control.resume() }
+        )
+        watch = EngineWatch(control: control, clock: clock)
         hotKey = StopHotKey(registrar: registrar)
         menu = StatusMenu(
             text: names.text, stop: { [weak self] in self?.stopAll() }, resume: { [weak self] in self?.askToResume() },
-            openPermissions: { [weak self] in self?.openPermissions() }, appItems: appItems,
+            openPermissions: { [weak self] in self?.openPermissions() },
+            choose: { [weak self] in self?.prompts.choose($0) }, appItems: appItems,
             refresh: { [weak self] in
                 self?.watch.refresh()
                 self?.updateMenu()
             }
         )
-        prompts.onRequest = { [watch] in watch.refresh() }
+        prompts.onChange = { [weak self] in
+            self?.watch.refreshSoon()
+            self?.updateMenu()
+        }
         updateMenu()
     }
 
     public var activity: OverlayActivity {
-        OverlayActivity(displayLinks: ticker.isRunning ? 1 : 0, timers: prompts.timers.count)
+        OverlayActivity(displayLinks: ticker.isRunning ? 1 : 0, timers: prompts.timers.count + watch.liveTimers)
     }
 
     /// Shows the menu bar icon, registers the stop shortcut and follows the engine. Call once.
@@ -96,10 +104,10 @@ public final class SeatOverlay {
     }
 
     /// Removes everything from the screen for good, denies open prompts and refuses later ones.
+    /// The engine runs on, so stop it first: from here on nothing on screen can.
     public func shutDown() {
         isShutDown = true
-        for task in watching { task.cancel() }
-        watching = []
+        watch.stop()
         if let displayObserver { NotificationCenter.default.removeObserver(displayObserver) }
         displayObserver = nil
         hotKey.disable()
@@ -109,21 +117,20 @@ public final class SeatOverlay {
         menu.remove()
     }
 
+    /// Looks at the engine again. Call it after a window closed: the end of its stuck input has no event.
+    public func refresh() { watch.refresh() }
+
     func follow() {
         hotKey.enable { [weak self] in self?.stopAll() }
         updateMenu()
-        watching = watch.start { [weak self] in self?.show($0) }
+        watch.start { [weak self] in self?.show($0) }
     }
 
     func show(_ state: SeatBoard) {
         guard !isShutDown else { return }
         let before = board.seats
-        let isNewStop = (state.snapshot?.stopEpoch ?? 0) > (board.snapshot?.stopEpoch ?? 0)
         board = state
-        if isNewStop {
-            control.noteStop()
-            prompts.cancelAll()
-        }
+        if control.noteStops(epoch: state.snapshot?.stopEpoch ?? 0) { prompts.cancelAll() }
         for seat in before where board[seat.id] == nil { deck.close(seat.id) }
         for seat in board.seats where !before.contains(seat) { place(seat) }
         updateMenu()
@@ -144,7 +151,8 @@ public final class SeatOverlay {
     }
 
     /// A menu item can be pressed through accessibility or a synthetic click, so resuming goes
-    /// through the prompt, which only a device click can approve.
+    /// through the prompt, whose clicks are checked. What that check can miss is written at
+    /// `HardwareInputPolicy`.
     @discardableResult
     func askToResume() -> Task<Void, Never>? {
         guard board.snapshot?.isStopped == true else { return nil }
@@ -171,7 +179,7 @@ public final class SeatOverlay {
     }
 
     private func updateMenu() {
-        menu.show(MenuModel(board: board, names: names, hotKey: hotKey.status))
+        menu.show(MenuModel(board: board, waiting: prompts.waitingSeats, heldBack: prompts.heldBack, names: names, hotKey: hotKey.status))
     }
 
     private func openPermissions() {

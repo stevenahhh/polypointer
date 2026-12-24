@@ -78,6 +78,14 @@ public final class SeatHost: Sendable {
 
     /// The engine's state, taken in one step, so its parts agree with each other.
     public func snapshot() async -> EngineSnapshot { await engine.snapshot() }
+
+    /// Call this when the app of a leased window says something new about itself, for example another
+    /// bundle identifier. If the deny list denies the app as it is now, the lease ends: its action
+    /// stops with `leaseDenied`, input is released, and a window whose input was not confirmed
+    /// released stays out of leasing. Returns false when there was no such lease, or it is ending
+    /// already; otherwise returns after the release, also if the seat or the window closed meanwhile.
+    @discardableResult
+    public func endLeaseIfDenied(_ candidate: LeaseCandidate) async -> Bool { await engine.endLeaseIfDenied(candidate) }
 }
 
 public actor SeatEngine: CursorStream {
@@ -166,7 +174,7 @@ public actor SeatEngine: CursorStream {
     public func lease(_ candidate: LeaseCandidate, for id: SeatID) throws(LeaseError) {
         if Task.isCancelled { throw .cancelled }
         guard let seat = seats[id] else { throw .unknownSeat }
-        guard seat.action == nil else { throw .seatBusy }
+        guard seat.action == nil, !seat.isLosingLease else { throw .seatBusy }
         guard !denyList.denies(candidate.bundleIdentifier) else {
             throw candidate.bundleIdentifier == nil ? .unidentifiedApp : .denied
         }
@@ -190,7 +198,29 @@ public actor SeatEngine: CursorStream {
         vacate(window, from: holder)
     }
 
-    /// The only place a window leaves a seat (lease switch, close, disconnect, window close).
+    /// The seat holds the window until the release is over, so input that was not released is
+    /// recorded against it. Until then the seat neither acts nor takes another window.
+    func endLeaseIfDenied(_ candidate: LeaseCandidate) async -> Bool {
+        let window = candidate.window
+        guard denyList.denies(candidate.bundleIdentifier), let id = leaseHolders[window],
+              let seat = seats[id], !seat.isLosingLease
+        else { return false }
+        seats[id]?.isLosingLease = true
+        if let action = seat.action {
+            action.interrupt(.leaseDenied)
+            await action.ended.wait()
+        }
+        // The window may have closed meanwhile, or the seat, which then releases by itself.
+        if seats[id]?.lease == window {
+            _ = await releaseInput(seat: id, window: window, kinds: Array(backends.keys))
+            // A seat that closed during the release keeps the window until its own release is over.
+            if seats[id] != nil { vacate(window, from: id) }
+        }
+        seats[id]?.isLosingLease = false
+        return true
+    }
+
+    /// The only place a window leaves a seat (lease switch, close, disconnect, window close, denial).
     /// If input in it was not confirmed released, it stays out of leasing and the human is told.
     private func vacate(_ window: WindowRef, from id: SeatID) {
         guard leaseHolders[window] == id else { return }
@@ -233,7 +263,7 @@ public actor SeatEngine: CursorStream {
         let result: ActionReceipt
         if latched {
             result = receipt(id, intent, .stopped(.humanStop, eventsPosted: 0))
-        } else if let seat = seats[id], let window = seat.lease {
+        } else if let seat = seats[id], let window = seat.lease, !seat.isLosingLease {
             if seat.action != nil {
                 result = receipt(id, intent, .refused(.busy))
             } else {
@@ -245,6 +275,7 @@ public actor SeatEngine: CursorStream {
                 result = await run(intent, seat: id, window: window, declaredRisk: declaredRisk, action: action)
                 action.validity.seal(.deadline)
                 if seats[id]?.action === action { seats[id]?.action = nil }
+                action.ended.settle(())
             }
         } else {
             result = receipt(id, intent, .refused(.leaseLost))
@@ -355,9 +386,12 @@ public actor SeatEngine: CursorStream {
                 }
             }
 
-            // Success after a refused event is not believed: the action did not run to its end.
-            if case .value(.success) = raced, let refusal = validity.refusal {
-                raced = .value(.failure(action.interrupted == nil ? refusal : .stopped))
+            if case .value(let result) = raced {
+                let believed = Self.believed(result, refusal: validity.refusal)
+                if let cause = Self.cutCause(believed, interrupted: action.interrupted, focusLoss: validity.focusLoss) {
+                    return stopped(cause, kind, unreleased: await endAndRelease(kind, seat: seat, window: window, action: action))
+                }
+                raced = .value(believed)
             }
             switch raced {
             case .value(.success(let delivery)):
@@ -379,8 +413,9 @@ public actor SeatEngine: CursorStream {
                 let unreleased = await endAndRelease(kind, seat: seat, window: window, action: action)
                 return finish(.uncertain(Observation("permit deadline passed during dispatch")), kind, unreleased: unreleased)
             case .value(.failure(.stopped)):
-                let cause = action.interrupted ?? validity.focusLoss ?? .humanStop
-                return stopped(cause, kind, unreleased: await endAndRelease(kind, seat: seat, window: window, action: action))
+                // A stop of the human would have interrupted the action, so there was none.
+                let unreleased = await endAndRelease(kind, seat: seat, window: window, action: action)
+                return finish(.uncertain(Observation("backend stopped by itself")), kind, unreleased: unreleased)
             case .deadline:
                 let unreleased = await endAndRelease(kind, seat: seat, window: window, action: action)
                 return finish(.uncertain(Observation("backend did not return before the deadline")), kind, unreleased: unreleased)
@@ -390,6 +425,27 @@ public actor SeatEngine: CursorStream {
                 // The interruption already sealed the permit; release what the backend may hold.
                 return stopped(cause, kind, unreleased: await releaseAfterAction(kind, seat: seat, window: window))
             }
+        }
+    }
+
+    /// What a backend's answer is worth when its permit refused an event. Success is not believed,
+    /// because the action did not run to its end, and `stopped` gives way to the real refusal.
+    static func believed(_ result: Result<Delivery, ActionError>, refusal: ActionError?) -> Result<Delivery, ActionError> {
+        switch result {
+        case .success, .failure(.stopped): refusal.map { .failure($0) } ?? result
+        case .failure: result
+        }
+    }
+
+    /// Why the permit ended the action, or nil when it did not or when only the deadline passed. An
+    /// interruption seals the permit, and a backend that is refused by the seal cannot tell a close
+    /// from a passed deadline.
+    static func cutCause(
+        _ result: Result<Delivery, ActionError>, interrupted: StopCause?, focusLoss: StopCause?
+    ) -> StopCause? {
+        switch result {
+        case .failure(.stopped), .failure(.deadline): interrupted ?? focusLoss
+        case .success, .failure(.notDispatched), .failure(.dispatchedUnverified): nil
         }
     }
 
@@ -618,6 +674,8 @@ private final class ReleaseWait {
 private struct Seat {
     var lease: WindowRef?
     var action: LiveAction?
+    /// Set while the lease ends because its app is denied.
+    var isLosingLease = false
 }
 
 /// Actor-confined state of the one action a seat may run.
@@ -628,6 +686,8 @@ private final class LiveAction {
     var backend: BackendKind?
     var interrupted: StopCause?
     var onInterrupt: (@Sendable (StopCause) -> Void)?
+    /// Settled when the action has released its input and left the seat; it has one waiter at most.
+    let ended = Arbiter<Void>()
 
     init(id: UInt64, intent: IntentKind, validity: ActionValidity) {
         self.id = id

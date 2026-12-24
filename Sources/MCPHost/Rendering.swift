@@ -102,7 +102,8 @@ private extension StopCause {
         case .humanTookFocus: "person_took_focus"
         case .humanFocusUnknown: "person_focus_unknown"
         case .seatClosed: "seat_closed"
-        case .windowClosed: "window_closed"
+        // The same word for both: an agent must not learn that a window is hidden from it.
+        case .windowClosed, .leaseDenied: "window_gone"
         case .cancelled: "cancelled"
         }
     }

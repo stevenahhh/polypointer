@@ -19,6 +19,7 @@
 "stuck.title" = "A button or key may still be held down";
 "stuck.detail" = "%1$@. Agents cannot use this window until it is closed.";
 "activity.idle" = "Waiting";
+"activity.approval" = "Waiting for your approval";
 "activity.click" = "Clicking";
 "activity.hover" = "Pointing";
 "activity.typeText" = "Typing";
@@ -37,7 +38,15 @@
 "prompt.risky" = "This action may send, pay for or delete something.";
 "prompt.unclassified" = "The effect of this action is not known.";
 "prompt.takeover.note" = "The agent uses your real pointer for one gesture. Move the mouse to interrupt it.";
-"prompt.newApp.note" = "Any program you run can start the connection helper. Allow this only if you just set it up.";
+"prompt.newApp.setUp" = "Allow this only if you set it up yourself.";
+"prompt.newApp.note" = "Any program you run can start the connection helper. The helper belongs to this app now, but another program can be behind it.";
+"prompt.newApp.lasts" = "Your answer applies until Polypointer quits.";
+"prompt.newApp.updates" = "It also covers updates of this app.";
+"prompt.newApp.newBuild" = "You are asked again whenever this app changes.";
+"prompt.newApp.covers" = "If you allow it, everything this app starts can connect too. For a terminal or an app like Python, that is every command and script.";
+"signer.apple" = "Apple";
+"signer.team" = "Developer team %1$@";
+"signer.unproven" = "No known developer";
 "prompt.resume.note" = "Agents can act in their windows again.";
 "prompt.namesNote" = "Names come from the app and can be misleading.";
 "prompt.hardwareOnly" = "Answer by clicking with your mouse or trackpad.";
@@ -45,6 +54,12 @@
 "prompt.allowApp" = "Allow App";
 "prompt.resume" = "Resume";
 "prompt.deny" = "Deny";
+"field.signer" = "Signed by";
+"field.claimedName" = "Claimed name";
+"menu.held" = "Connection requests on hold. Choose a program, then connect again from it.";
+"menu.held.chosen" = "Checked: connect again from the program within %1$@ minutes.";
+"menu.held.more" = "More programs are waiting.";
+"field.claimedIdentifier" = "Claimed ID";
 "field.agent" = "Agent";
 "field.app" = "App";
 "field.window" = "Window";

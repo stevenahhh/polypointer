@@ -239,7 +239,7 @@ private let pointerDrag = Intent.drag(from: .point(WindowPoint(x: 1, y: 1)), to:
         let seat = try await h.seat()
 
         let receipt = try await h.perform(click, seat)
-        #expect(receipt.outcome == .stopped(.humanStop, eventsPosted: 1))
+        #expect(receipt.outcome == .uncertain(Observation("backend stopped by itself")), "nobody stopped it")
         #expect(ax.performCount == 0)
         #expect(cdp.releases == [seat])
     }

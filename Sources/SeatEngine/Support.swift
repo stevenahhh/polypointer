@@ -68,7 +68,7 @@ final class ActionValidity: PermitValidity {
         var sealed: ActionError?
         var admission: Admission?
         var focusLoss: StopCause?
-        /// The first event refused since the admission.
+        /// Why the first event since the admission was refused. Every later event is refused too.
         var refusal: ActionError?
         var events = 0
     }
@@ -111,10 +111,14 @@ final class ActionValidity: PermitValidity {
         guard let admission = state.withLock({ $0.admission }) else { throw .stopped }
         let loss = focusLoss(since: admission)
         try state.withLock { state throws(ActionError) in
-            if state.sealed == nil, !expired { state.focusLoss = loss }
-            if let refusal = state.sealed ?? (expired ? .deadline : loss.map { _ in .stopped }) {
-                state.refusal = state.refusal ?? refusal
+            if let refusal = state.refusal ?? state.sealed ?? (expired ? .deadline : nil) {
+                state.refusal = refusal
                 throw refusal
+            }
+            if let loss {
+                state.focusLoss = loss
+                state.refusal = .stopped
+                throw .stopped
             }
             state.events += 1
         }

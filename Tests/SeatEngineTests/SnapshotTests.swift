@@ -1,4 +1,5 @@
 import SeatCore
+import Synchronization
 import Testing
 @testable import SeatEngine
 
@@ -158,6 +159,85 @@ private let click = Fixture.click
         let receipt = try await h.perform(click, try await h.seat())
         #expect(receipt.outcome == .done(Observation("element state changed")))
         #expect(receipt.backend == .accessibility)
+    }
+
+    /// The second backend stops by itself, so only a focus loss left over from the first one could
+    /// make the receipt blame the human.
+    @Test func focusLossOfAnEarlierBackendIsNotReported() async throws {
+        let focus = FakeFocus(Fixture.humanWindow)
+        let honest = FakeBackend(.cdp) { _, permit throws(ActionError) in
+            focus.set(Fixture.agentWindow)
+            focus.set(Fixture.humanWindow)
+            do throws(ActionError) { try permit.authorize() } catch {}
+            throw .notDispatched(.unsupported)
+        }
+        let second = FakeBackend(.accessibility, script: FakeBackend.failingAfterDispatch(.stopped))
+        let h = try Harness([honest, second], focus: focus)
+
+        let receipt = try await h.perform(click, try await h.seat())
+        #expect(receipt.outcome == .uncertain(Observation("backend stopped by itself")))
+        #expect(receipt.backend == .accessibility)
+    }
+
+    @Test func stoppedAfterAPassedDeadlineIsNotAStopOfTheHuman() async throws {
+        let clock = FakeClock()
+        let backend = FakeBackend(.cdp) { _, permit throws(ActionError) in
+            try permit.authorize()
+            clock.advance(by: Fixture.limits.actionTimeout)
+            do throws(ActionError) { try permit.authorize() } catch { throw .stopped }
+            throw .dispatchedUnverified(Observation("not refused"))
+        }
+        let h = try Harness([backend], clock: clock)
+        guard case .uncertain = try await h.perform(click, try await h.seat()).outcome else {
+            Issue.record("the deadline passed, nobody stopped it")
+            return
+        }
+    }
+
+    /// The guard policy refuses the plan once after the human moved, then allows it again.
+    @Test func refusalStandsWhenThePolicyChangesItsMind() async throws {
+        final class Fickle: GuardPolicy {
+            private let calls = Mutex(0)
+
+            func plan(for offer: Offer, context: OfferContext) -> HumanGuard.Plan? {
+                let call = calls.withLock { calls in
+                    calls += 1
+                    return calls
+                }
+                return call == 2 ? nil : .verifyOnly
+            }
+        }
+        let focus = FakeFocus(Fixture.humanWindow)
+        let second = Mutex<ActionError?>(nil)
+        let backend = FakeBackend(.cdp) { _, permit throws(ActionError) in
+            try permit.authorize()
+            focus.set(Fixture.otherAgentWindow)
+            do throws(ActionError) { try permit.authorize() } catch {}
+            do throws(ActionError) { try permit.authorize() } catch { second.withLock { $0 = error } }
+            throw .stopped
+        }
+        let h = try Harness([backend], focus: focus, guardPolicy: Fickle())
+
+        let receipt = try await h.perform(click, try await h.seat())
+        #expect(receipt.outcome == .stopped(.humanTookFocus, eventsPosted: 1))
+        #expect(second.withLock { $0 } == .stopped)
+    }
+
+    /// A close can reach the permit before it reaches the engine. Then the backend reports a passed
+    /// deadline, and the engine must see that an interruption may be behind it.
+    @Test func onlyAnAnswerThatThePermitCausedGivesWayToTheInterruption() {
+        let success = Result<Delivery, ActionError>.success(Delivery(proof: .verified(Observation("seen")), guardReport: .clean))
+        for cut in [ActionError.deadline, .stopped] {
+            #expect(SeatEngine.cutCause(.failure(cut), interrupted: .seatClosed, focusLoss: .humanTookFocus) == .seatClosed)
+            #expect(SeatEngine.cutCause(.failure(cut), interrupted: nil, focusLoss: .humanTookFocus) == .humanTookFocus)
+            #expect(SeatEngine.cutCause(.failure(cut), interrupted: nil, focusLoss: nil) == nil)
+        }
+        for own in [success, .failure(.notDispatched(.unsupported)), .failure(.dispatchedUnverified(Observation("seen")))] {
+            #expect(SeatEngine.cutCause(own, interrupted: .seatClosed, focusLoss: .humanTookFocus) == nil)
+        }
+        #expect(SeatEngine.believed(success, refusal: nil) == success)
+        #expect(SeatEngine.believed(success, refusal: .deadline) == .failure(.deadline))
+        #expect(SeatEngine.believed(.failure(.stopped), refusal: .deadline) == .failure(.deadline))
     }
 
     /// The engine hears of a stop, a close or the deadline in more than one way at once, so what the

@@ -131,6 +131,7 @@ final class FakeWindowServer: WindowServer {
     private struct State {
         var listed: [WindowInfo]?
         var onList: [Int: @Sendable () -> Void] = [:]
+        var onEachList: (@Sendable () -> Void)?
         var lists = 0
     }
 
@@ -139,15 +140,26 @@ final class FakeWindowServer: WindowServer {
     init(_ windows: [WindowInfo]) { state = Mutex(State(listed: windows)) }
 
     func windows() -> [WindowInfo]? {
-        let (listed, hook) = state.withLock { state in
+        let (listed, hook, each) = state.withLock { state in
             state.lists += 1
-            return (state.listed, state.onList[state.lists])
+            return (state.listed, state.onList[state.lists], state.onEachList)
         }
         hook?()
+        each?()
         return listed
     }
 
     func set(_ windows: [WindowInfo]?) { state.withLock { $0.listed = windows } }
+
+    /// Runs `hook` during every listing, after its result was taken.
+    func afterEachListing(_ hook: @escaping @Sendable () -> Void) { state.withLock { $0.onEachList = hook } }
+
+    /// Settles during the next listing, after its result was taken.
+    func nextListing() -> OneShot<Void> {
+        let listed = OneShot<Void>()
+        state.withLock { $0.onList[$0.lists + 1] = { listed.settle(()) } }
+        return listed
+    }
 
     /// Runs `hook` during listing number `number`, after its result was taken.
     func afterListing(_ number: Int, _ hook: @escaping @Sendable () -> Void) {
@@ -165,14 +177,21 @@ final class FakeAccessibility: AccessibilitySystem {
         var blockers: [Int32: Blocker] = [:]
         var focusHandlers: [Int32: @Sendable () -> Void] = [:]
         var layoutHandlers: [Int32: @Sendable () -> Void] = [:]
-        var closeHandlers: [AXWindow: @Sendable () -> Void] = [:]
-        var closeObservations: [Weak] = []
+        var closeObservations: [CloseObservation] = []
         var onFocusRead: (@Sendable () -> Void)?
         var reads = 0
         var closesOnObserve = false
+        var refusesObservers = false
+        var onEachCall: (@Sendable () -> Void)?
+        var putAway = false
+        var closeWaiters: [AXWindow: OneShot<Void>] = [:]
     }
 
-    private struct Weak { weak var observation: FakeObservation? }
+    private struct CloseObservation {
+        let window: AXWindow
+        let handler: @Sendable () -> Void
+        weak var observation: FakeObservation?
+    }
 
     private let state = Mutex(State())
 
@@ -194,29 +213,52 @@ final class FakeAccessibility: AccessibilitySystem {
     /// Runs once, after the next focus read took its answer and before it returns.
     func duringNextFocusRead(_ hook: @escaping @Sendable () -> Void) { state.withLock { $0.onFocusRead = hook } }
 
+    /// Every window is minimized.
+    func putAway() { state.withLock { $0.putAway = true } }
+    func isPutAway(_ window: AXWindow, pid: Int32) -> Bool { state.withLock { $0.putAway } }
+
+    /// Settles when the close of `window` is observed next.
+    func nextCloseObservation(of window: AXWindow) -> OneShot<Void> {
+        let observed = OneShot<Void>()
+        state.withLock { $0.closeWaiters[window] = observed }
+        return observed
+    }
+
+    func refuseObservers() { state.withLock { $0.refusesObservers = true } }
+
+    /// Runs `hook` during every read and close subscription, after its result was taken.
+    func afterEachCall(_ hook: @escaping @Sendable () -> Void) { state.withLock { $0.onEachCall = hook } }
+
     /// Every window is destroyed the moment its close is observed.
     func closeOnObserve() { state.withLock { $0.closesOnObserve = true } }
 
     func notifyFocus(_ pid: Int32) { state.withLock { $0.focusHandlers[pid] }?() }
     func notifyLayout(_ pid: Int32) { state.withLock { $0.layoutHandlers[pid] }?() }
-    func notifyClose(_ window: AXWindow) { state.withLock { $0.closeHandlers[window] }?() }
+    /// Only a subscription that is still held hears of the close.
+    func notifyClose(_ window: AXWindow) {
+        let live = state.withLock { $0.closeObservations.filter { $0.window == window && $0.observation != nil } }
+        for observer in live { observer.handler() }
+    }
 
     private func enter(_ pid: Int32) { state.withLock { $0.blockers.removeValue(forKey: pid) }?.block() }
 
     func windows(pid: Int32) throws -> [AXWindow] {
         enter(pid)
-        guard let windows = state.withLock({ $0.windows[pid] }) else { throw AXFailure(code: -1) }
+        let (windows, each) = state.withLock { ($0.windows[pid], $0.onEachCall) }
+        each?()
+        guard let windows else { throw AXFailure(code: -1) }
         return windows
     }
 
     func focusedWindow(pid: Int32) throws -> AXWindow? {
         enter(pid)
-        let (window, hook) = state.withLock { state in
+        let (window, hook, each) = state.withLock { state in
             state.reads += 1
             defer { state.onFocusRead = nil }
-            return (state.focused[pid], state.onFocusRead)
+            return (state.focused[pid], state.onFocusRead, state.onEachCall)
         }
         hook?()
+        each?()
         guard let window else { throw AXFailure(code: -1) }
         return window
     }
@@ -232,12 +274,14 @@ final class FakeAccessibility: AccessibilitySystem {
     }
 
     func observeClose(of window: AXWindow, pid: Int32, _ onClose: @escaping @Sendable () -> Void) throws -> any AXObservation {
+        if state.withLock({ $0.refusesObservers }) { throw AXFailure(code: -1) }
         let observation = FakeObservation()
         state.withLock { state in
-            state.closeHandlers[window] = onClose
-            state.closeObservations.append(Weak(observation: observation))
+            state.closeObservations.append(CloseObservation(window: window, handler: onClose, observation: observation))
         }
         if state.withLock({ $0.closesOnObserve }) { onClose() }
+        state.withLock { $0.closeWaiters.removeValue(forKey: window) }?.settle(())
+        state.withLock { $0.onEachCall }?()
         return observation
     }
 }
@@ -260,8 +304,12 @@ enum Fixture {
     static let shownB = shown(2, frameB, "B")
     static let shownPage = shown(3, framePage, "Page")
 
-    static func info(_ window: WindowRef, _ frame: CGRect, _ title: String?, start: UInt64 = 1) -> WindowInfo {
-        WindowInfo(window: window, frame: frame, title: title, processStart: ProcessStart(seconds: start, microseconds: 0))
+    static func info(
+        _ window: WindowRef, _ frame: CGRect, _ title: String?, start: UInt64 = 1, onScreen: Bool = true
+    ) -> WindowInfo {
+        WindowInfo(
+            window: window, frame: frame, title: title, isOnScreen: onScreen,
+            processStart: ProcessStart(seconds: start, microseconds: 0))
     }
 
     static func shown(_ element: Int32, _ frame: CGRect, _ title: String?) -> AXWindow {
@@ -315,14 +363,21 @@ struct Harness: Sendable {
     }
 
     /// The window server moves A away. The app reports it only after `appReportsMoveOfA`.
-    func serverMovesA(title: String?) {
-        server.set([Fixture.info(Fixture.a, Fixture.frameB, title), Fixture.info(Fixture.b, Fixture.frameA, title)])
+    func serverMovesA(title: String?, bOnScreen: Bool = true) {
+        server.set([
+            Fixture.info(Fixture.a, Fixture.frameB, title),
+            Fixture.info(Fixture.b, Fixture.frameA, title, onScreen: bOnScreen),
+        ])
     }
 
     func appReportsMoveOfA(title: String?) {
         accessibility.setFocused(Fixture.shown(1, Fixture.frameB, title), pid: Fixture.editor)
         accessibility.setWindows(
             [Fixture.shown(1, Fixture.frameB, title), Fixture.shown(2, Fixture.frameA, title)], pid: Fixture.editor)
+    }
+
+    func next(of stream: AsyncStream<WindowRef>) async throws -> WindowRef? {
+        try await within { await stream.first { _ in true } }
     }
 
     /// Every close reported so far, in order.

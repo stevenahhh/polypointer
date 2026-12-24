@@ -89,6 +89,28 @@ import Testing
         try await host.stop()
     }
 
+    @Test(arguments: [true, false])
+    func anActionStoppedByADenialLooksLikeOneInAClosedWindow(_ denied: Bool) async throws {
+        let started = Signal(), resume = Signal()
+        let host = try await Host(backend: FakeBackend(script: FakeBackend.pausing(started, resume)))
+        let client = try await host.seated(FakeCatalog.first)
+        let action = try client.startCall("click", .object(TestClient.clickArguments))
+        try await started.wait()
+        let ending = Task {
+            if denied {
+                await host.app.endLeaseIfDenied(LeaseCandidate(window: FakeCatalog.first, bundleIdentifier: "com.apple.keychainaccess"))
+            } else {
+                await host.app.engine.windowClosed(FakeCatalog.first)
+            }
+        }
+        let receipt = try await client.result(action)
+        #expect(receipt["outcome"] == "stopped")
+        #expect(receipt["reason"] == "window_gone")
+        resume.fire()
+        _ = try await within { await ending.value }
+        try await host.stop()
+    }
+
     @Test func whatWasReadIsDroppedWhenTheAppWasDeniedDuringTheRead() async throws {
         let observer = FakeObserver()
         let host = try await Host(observer: observer)

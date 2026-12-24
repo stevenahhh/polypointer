@@ -1,177 +1,13 @@
 import AppKit
 import SeatCore
-import SeatEngine
-import Synchronization
 import Testing
 @testable import OverlayUI
-
-/// The whole overlay with fake drawing, frames, shortcut and permissions.
-@MainActor
-private final class OverlayHarness {
-    let directory = FakeDirectory()
-    let cursors = DeckHarness()
-    let prompt = PromptHarness()
-    let registrar = FakeRegistrar()
-    let control: FakeControl
-    private(set) var overlay: SeatOverlay!
-    private var traces = SeatTraces()
-
-    /// `engine` replaces the fake engine.
-    init(engine: (any SeatControl)? = nil) {
-        control = FakeControl()
-        overlay = SeatOverlay(
-            control: engine ?? control, names: SeatNames(directory: directory, text: Localizer(preferences: ["en"])),
-            deck: cursors.deck, ticker: cursors.ticker, registrar: registrar, prompts: prompt.center, promptPanel: nil,
-            permissions: PermissionCenter(access: FakePermissionAccess()),
-            appItems: { [NSMenuItem(title: "Quit", action: nil, keyEquivalent: "")] }
-        )
-    }
-
-    /// The change happens in the engine, and the overlay shows the state after it.
-    func apply(_ event: CursorEvent) {
-        traces.apply(control.change(event))
-        overlay.show(SeatBoard(snapshot: control.truth, traces: traces))
-    }
-
-    var titles: [String] { overlay.menuItems.map(\.title) }
-    var details: [String] { overlay.menuItems.compactMap(\.subtitle) }
-
-    func press(_ index: Int) {
-        let item = overlay.menuItems[index]
-        if item.isEnabled, let action = item.action { _ = item.target?.perform(action) }
-    }
-}
 
 @MainActor
 struct OverlayTests {
     private let harness = OverlayHarness()
     private var overlay: SeatOverlay { harness.overlay }
     private let seat = Fixture.seat(0)
-
-    @Test func theMenuSaysWhenTheStateIsUnknown() {
-        #expect(harness.titles.first == "Checking whether agents can act\u{2026}")
-        #expect(overlay.menuItems[1].isEnabled)
-        #expect(!overlay.menuItems[2].isEnabled)
-    }
-
-    @Test func theMenuShowsWhatEachSeatDoesAndWhere() {
-        #expect(harness.titles.contains("No agents connected"))
-        harness.apply(.opened(seat))
-        #expect(harness.details == ["No window assigned"])
-        harness.apply(.leased(seat, Fixture.window))
-        harness.apply(Fixture.acting(seat, nil, .typeText))
-        #expect(harness.titles.contains("Agent 1"))
-        #expect(harness.details == ["Typing: \u{2068}Editor\u{2069}, \u{2068}Notes\u{2069}"])
-        harness.apply(.finished(Fixture.receipt(seat, .uncertain(Observation("sent")))))
-        #expect(harness.details.first?.hasPrefix("Result not confirmed") == true)
-        #expect(harness.titles.last == "Quit")
-    }
-
-    @Test func stopAndResumeNeverChangePlace() {
-        let fixed = Array(overlay.menuItems.prefix(3))
-        #expect(fixed.map(\.isEnabled) == [false, true, false])
-        harness.apply(.opened(seat))
-        harness.apply(.inputStuck(Fixture.window, unreleased: [.cdp]))
-        harness.apply(.stopped(epoch: 1))
-        #expect(Array(overlay.menuItems.prefix(3)) == fixed)
-        #expect(fixed.map(\.isEnabled) == [false, true, true])
-        #expect(fixed[0].title == "Stopped. No agent acts until you resume.")
-        harness.apply(.resumed)
-        #expect(fixed.map(\.isEnabled) == [false, true, false])
-    }
-
-    @Test func stuckInputNamesItsWindowUntilTheWindowIsGone() {
-        harness.apply(.inputStuck(Fixture.window, unreleased: [.cdp]))
-        #expect(harness.titles.contains("A button or key may still be held down"))
-        #expect(harness.details.contains { $0.contains("Editor") && $0.contains("Notes") })
-        harness.directory.windows = [:]
-        overlay.menuItems[0].menu?.update()
-        harness.apply(.opened(seat))
-        #expect(!harness.titles.contains("A button or key may still be held down"))
-    }
-
-    @Test func stopFromTheMenuStopsAndClosesPrompts() async throws {
-        let task = try await harness.prompt.ask()
-        harness.press(1)
-        #expect(!harness.prompt.surface.isVisible)
-        #expect(try await within { await task.value } == .unanswered)
-        try await harness.control.stopped.wait()
-        #expect(harness.control.calls == ["stop"])
-    }
-
-    @Test func aStopFromElsewhereClosesPromptsToo() async throws {
-        let task = try await harness.prompt.ask()
-        harness.apply(.stopped(epoch: 1))
-        #expect(try await within { await task.value } == .unanswered)
-    }
-
-    @Test func resumeNeedsAStoppedEngineAndAHardwareClick() async throws {
-        #expect(overlay.askToResume() == nil)
-        harness.apply(.stopped(epoch: 1))
-        harness.press(2)
-        try await harness.prompt.surface.shown.wait()
-        #expect(harness.prompt.surface.history.last?.subject == .resume)
-        harness.prompt.settle()
-        harness.prompt.click(.approve, input: harness.prompt.hardware.postedClick())
-        #expect(harness.prompt.surface.isVisible)
-        #expect(harness.control.resumed.count == 0)
-        harness.prompt.click(.approve)
-        try await harness.control.resumed.wait()
-        #expect(harness.control.calls == ["resume"])
-    }
-
-    @Test func aStopWhileTheResumePromptIsOpenWins() async throws {
-        harness.apply(.stopped(epoch: 1))
-        let resume = try #require(overlay.askToResume())
-        try await harness.prompt.surface.shown.wait()
-        harness.registrar.press()
-        overlay.follow()
-        harness.press(1)
-        let stop = overlay.stopAll()
-        try await within { await stop.value }
-        try await within { await resume.value }
-        #expect(harness.control.resumed.count == 0)
-    }
-
-    @Test func aStopFromElsewhereRightAfterTheApprovingClickWins() async throws {
-        harness.apply(.stopped(epoch: 1))
-        let resume = try #require(overlay.askToResume())
-        try await harness.prompt.surface.shown.wait()
-        harness.prompt.settle()
-        harness.prompt.click(.approve)
-        harness.apply(.stopped(epoch: 2))
-        try await within { await resume.value }
-        #expect(harness.control.resumed.count == 0)
-    }
-
-    @Test func theShortcutStopsAndNeverResumes() async throws {
-        overlay.follow()
-        #expect(overlay.menuItems[1].title.hasSuffix(KeyCombination.stopCandidates[0].symbols))
-        harness.registrar.press()
-        try await harness.control.stopped.wait()
-        harness.apply(.stopped(epoch: 1))
-        harness.registrar.press()
-        try await harness.control.stopped.wait(for: 2)
-        #expect(harness.control.calls == ["stop", "stop"])
-        #expect(harness.prompt.surface.history.isEmpty)
-        overlay.shutDown()
-        #expect(harness.registrar.registered == nil)
-    }
-
-    @Test func aTakenShortcutIsReplacedAndReported() {
-        let candidates = KeyCombination.stopCandidates
-        harness.registrar.taken = [candidates[0]]
-        overlay.follow()
-        #expect(harness.registrar.registered == candidates[1])
-        #expect(harness.titles.contains("\(candidates[0].symbols) is already in use. The stop shortcut is \(candidates[1].symbols)."))
-
-        let other = OverlayHarness()
-        other.registrar.taken = Set(candidates)
-        other.overlay.follow()
-        #expect(other.registrar.registered == nil)
-        #expect(other.overlay.menuItems[1].title == "Stop All Agents")
-        #expect(other.titles.contains("No stop shortcut: every combination is in use. Stop from this menu."))
-    }
 
     @Test func cursorsFollowTheEngineAndRestWithoutLinksOrTimers() async throws {
         #expect(overlay.activity == OverlayActivity(displayLinks: 0, timers: 0))
@@ -190,7 +26,7 @@ struct OverlayTests {
         harness.cursors.ticker.tick(1)
         harness.cursors.ticker.tick(2)
         #expect(harness.cursors.surface(slot: 0)?.tip == CGPoint(x: 110, y: 120))
-        try await harness.prompt.timersEnd()
+        try await harness.timersEnd()
         #expect(overlay.activity == OverlayActivity(displayLinks: 0, timers: 0))
     }
 
@@ -238,7 +74,7 @@ struct OverlayTests {
         #expect(harness.prompt.surface.history.count == 1)
         harness.apply(.leased(seat, Fixture.otherWindow))
         #expect(harness.cursors.surfaces.count == 1)
-        try await harness.prompt.timersEnd()
+        try await harness.timersEnd()
         #expect(overlay.activity == OverlayActivity(displayLinks: 0, timers: 0))
     }
 
@@ -251,6 +87,8 @@ struct OverlayTests {
         try await asked.wait(for: 2)
         let request = try await harness.prompt.ask()
         try await asked.wait(for: 3)
+        overlay.refresh()
+        try await asked.wait(for: 4)
         overlay.prompts.cancelAll()
         _ = try await within { await request.value }
     }
@@ -274,7 +112,7 @@ struct OverlayTests {
         )
         panel.center = center
         let overlay = SeatOverlay(
-            control: harness.control, names: names, deck: harness.cursors.deck, ticker: harness.cursors.ticker,
+            control: harness.control, clock: InstantClock(), names: names, deck: harness.cursors.deck, ticker: harness.cursors.ticker,
             registrar: harness.registrar, prompts: center, promptPanel: panel,
             permissions: PermissionCenter(access: FakePermissionAccess()), appItems: { [] }
         )
@@ -295,172 +133,5 @@ struct OverlayTests {
         center.mouseUp(.approve, prompt: 1, input: hardware.click())
         #expect(try await within { await task.value } == .approved)
         #expect(!panel.panel.isVisible)
-    }
-}
-
-@MainActor
-struct RealEngineStopTests {
-    @Test func aStopRightAfterTheApprovingClickWins() async throws {
-        let host = SeatHost(backends: [], humanFocus: NoFocus(), denyList: try .bundled(), clock: FakeClock())
-        let harness = OverlayHarness(engine: host)
-        await host.stopAll()
-        harness.apply(.stopped(epoch: 1))
-        let resume = try #require(harness.overlay.askToResume())
-        try await harness.prompt.surface.shown.wait()
-        harness.prompt.settle()
-        harness.prompt.click(.approve)
-        let stop = harness.overlay.stopAll()
-        try await within { await stop.value }
-        try await within { await resume.value }
-        #expect(await host.snapshot().isStopped)
-    }
-}
-
-@MainActor
-struct StopControlTests {
-    @Test func aStopDuringAResumeIsSentAtOnceAndAgainAfterIt() async throws {
-        let calls = Mutex<[String]>([])
-        let resumeEntered = Counter()
-        let stopSent = Counter()
-        let release = Counter()
-        let control = StopControl(
-            stopAll: {
-                calls.withLock { $0.append("stop") }
-                stopSent.add()
-            },
-            resumeAll: {
-                resumeEntered.add()
-                try? await release.wait()
-                calls.withLock { $0.append("resume") }
-            }
-        )
-        control.resume(decidedAfter: control.mark)
-        try await resumeEntered.wait()
-        let stop = control.stop()
-        try await stopSent.wait()
-        #expect(calls.withLock { $0 } == ["stop"])
-        release.add()
-        try await within { await stop.value }
-        #expect(calls.withLock { $0 } == ["stop", "resume", "stop"])
-    }
-
-    @Test func aResumeThatHasNotStartedIsDroppedByAStop() async throws {
-        let resumed = Counter()
-        let control = StopControl(stopAll: {}, resumeAll: { resumed.add() })
-        let resume = control.resume(decidedAfter: control.mark)
-        let stop = control.stop()
-        try await within { await resume.value }
-        try await within { await stop.value }
-        #expect(resumed.count == 0)
-    }
-
-    @Test func aResumeDecidedBeforeAStopIsDroppedEvenIfItIsSentLater() async throws {
-        let resumed = Counter()
-        let control = StopControl(stopAll: {}, resumeAll: { resumed.add() })
-        let mark = control.mark
-        control.stop()
-        try await within { await control.resume(decidedAfter: mark).value }
-        #expect(resumed.count == 0)
-        let later = control.mark
-        control.noteStop()
-        try await within { await control.resume(decidedAfter: later).value }
-        #expect(resumed.count == 0)
-    }
-
-    @Test func aResumeWaitsForAnEarlierStopAndANewStopWaitsForNothing() async throws {
-        let calls = Mutex<[String]>([])
-        let entered = Counter()
-        let release = Counter()
-        let control = StopControl(
-            stopAll: {
-                entered.add()
-                try? await release.wait()
-                calls.withLock { $0.append("stop") }
-            },
-            resumeAll: { @MainActor in calls.withLock { $0.append("resume") } }
-        )
-        control.stop()
-        control.stop()
-        try await entered.wait(for: 2)
-        let resume = control.resume(decidedAfter: control.mark)
-        // Queued behind the resume on this actor, so the resume has had its turn when this ends.
-        try await within { await Task { @MainActor in }.value }
-        #expect(calls.withLock { $0 }.isEmpty)
-        release.add()
-        try await within { await resume.value }
-        #expect(calls.withLock { $0 } == ["stop", "stop", "resume"])
-    }
-}
-
-struct SeatTracesTests {
-    private let seat = Fixture.seat(0)
-    private let target = Target.point(WindowPoint(x: 1, y: 1))
-
-    private func board(_ events: [CursorEvent], skipping lost: Set<Int> = []) -> SeatBoard {
-        var truth = EngineTruth()
-        var traces = SeatTraces()
-        for (index, event) in events.enumerated() {
-            let update = truth.apply(event)
-            if !lost.contains(index) { traces.apply(update) }
-        }
-        return SeatBoard(snapshot: truth.snapshot, traces: traces)
-    }
-
-    @Test func resultsAndTargetsComeFromTheEvents() {
-        let acting = Fixture.acting(seat, target)
-        #expect(board([.opened(seat), acting]).seats == [.init(id: seat, lease: Fixture.window, activity: .acting(.click), target: target)])
-        let done = CursorEvent.finished(Fixture.receipt(seat, .refused(.busy)))
-        #expect(board([.opened(seat), acting, done]).seats == [.init(id: seat, lease: Fixture.window, activity: .refused, target: target)])
-        #expect(board([.opened(seat), acting, done, Fixture.acting(seat, nil)])[seat]?.target == target)
-    }
-
-    @Test func nothingFromBeforeAGapIsShown() {
-        let done = CursorEvent.finished(Fixture.receipt(seat, .refused(.busy)))
-        let events = [.opened(seat), Fixture.acting(seat, target), done, Fixture.acting(seat, nil), done, .resumed]
-        #expect(board(events, skipping: [4])[seat] == .init(id: seat, lease: Fixture.window))
-    }
-
-    @Test func aNewLeaseForgetsTheOldTarget() {
-        let done = CursorEvent.finished(Fixture.receipt(seat, .refused(.busy)))
-        let events = [.opened(seat), Fixture.acting(seat, target), done, .leased(seat, Fixture.otherWindow)]
-        #expect(board(events)[seat] == .init(id: seat, lease: Fixture.otherWindow))
-        // The snapshot can be ahead of the events.
-        #expect(board(events, skipping: [3])[seat]?.target == nil)
-    }
-
-    @Test func aLateReceiptDoesNotTouchTheNextSeatInItsSlot() {
-        let next = Fixture.seat(0, serial: 9)
-        let late = CursorEvent.finished(Fixture.receipt(seat, .refused(.busy)))
-        let events = [.opened(seat), .closed(seat), .opened(next), Fixture.acting(next, target), late]
-        #expect(board(events).seats == [.init(id: next, lease: Fixture.window, activity: .acting(.click), target: target)])
-    }
-}
-
-@MainActor
-struct PermissionTests {
-    let access = FakePermissionAccess()
-
-    @Test func inputMonitoringIsRequestedOnlyWithTheSecondMouse() {
-        let center = PermissionCenter(access: access)
-        #expect(center.rows.map(\.permission) == [.accessibility, .screenRecording])
-        center.request(.inputMonitoring)
-        #expect(access.requests.isEmpty)
-        center.setSecondMouseEnabled(true)
-        center.setSecondMouseEnabled(true)
-        #expect(access.requests == [.inputMonitoring])
-        #expect(center.rows.map(\.permission).contains(.inputMonitoring))
-        center.setSecondMouseEnabled(false)
-        #expect(!center.rows.map(\.permission).contains(.inputMonitoring))
-    }
-
-    @Test func aSecondRequestOpensSettingsAndAGrantNeedsNone() {
-        let center = PermissionCenter(access: access)
-        center.request(.accessibility)
-        center.request(.accessibility)
-        access.granted = [.screenRecording]
-        center.request(.screenRecording)
-        #expect(access.requests == [.accessibility])
-        #expect(access.settings == [.accessibility])
-        #expect(center.rows.map(\.isGranted) == [false, true])
     }
 }

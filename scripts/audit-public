@@ -147,24 +147,33 @@ def certificate_teams(digests):
             if line.startswith("-----END CERTIFICATE"):
                 certificates.setdefault(digest, "\n".join(block) + "\n")
                 block = None
-    teams = []
+    teams, without_team = [], 0
     for wanted in digests:
         pem = certificates.get(wanted.upper())
         if pem is None:
             raise Unchecked("the certificate of a signing identity is not in the keychain")
-        subject = run(["openssl", "x509", "-noout", "-subject", "-nameopt", "RFC2253"], stdin=pem.encode())
-        teams += re.findall(r"(?:subject=|,)OU=([^,\n]+)", subject.decode("utf-8", "replace"))
-    return teams
+        # One attribute per line, in UTF-8: a value with a comma, quotes or non-ASCII text stays whole.
+        subject = run(["openssl", "x509", "-noout", "-subject", "-nameopt", "multiline,utf8"], stdin=pem.encode())
+        found = re.findall(r"^\s*organizationalUnitName\s*=\s*(.+?)\s*$", subject.decode("utf-8", "replace"), re.M)
+        without_team += not found
+        teams += found
+    return teams, without_team
 
 
 def local_needles(identity_required=True):
-    """(kind, regex) for every identifying value of this Mac, read now and never stored."""
+    """((kind, regex) for every identifying value of this Mac, notes on what could not be searched).
+    The values are read now and never stored."""
     values = []  # (kind, bytes, ignore case)
+    notes, skipped = [], 0
 
     def add(kind, value, ignore_case=False):
+        nonlocal skipped
         value = value.strip()
-        if len(value) >= 4:
+        # Four characters, or two when the text is not ASCII, as in most Korean names.
+        if len(value) >= 4 or (len(value) >= 2 and not value.isascii()):
             values.append((kind, value.encode(), ignore_case))
+        elif value:
+            skipped += 1
 
     identities = run(["security", "find-identity", "-p", "codesigning"]).decode("utf-8", "replace")
     digests = []
@@ -184,8 +193,11 @@ def local_needles(identity_required=True):
     if identity_required and not digests:
         raise Unchecked("no signing identity found by security find-identity; "
                         "pass --no-signing-identity if this Mac has none")
-    for team in certificate_teams(digests):
+    teams, without_team = certificate_teams(digests)
+    for team in teams:
         add("team-identifier", team)
+    if without_team:
+        notes.append("%d signing identity certificate(s) have no team identifier" % without_team)
 
     registry = run(["ioreg", "-c", "IOPlatformExpertDevice", "-d", "2"]).decode("utf-8", "replace")
     for key in ("IOPlatformSerialNumber", "IOPlatformUUID"):
@@ -201,7 +213,9 @@ def local_needles(identity_required=True):
     for kind, value, ignore_case in values:
         flags = re.IGNORECASE if ignore_case else 0
         needles.append((kind, re.compile(rb"(?<![A-Za-z0-9])" + re.escape(value) + rb"(?![A-Za-z0-9])", flags)))
-    return needles
+    if skipped:
+        notes.append("%d local value(s) shorter than 4 characters were not searched" % skipped)
+    return needles, notes
 
 
 def findings(data, needles):
@@ -391,15 +405,15 @@ def withheld(text, needles):
     return text
 
 
-def report(hits, commits, blobs, out, needles, identity_required):
+def report(hits, commits, blobs, out, needles, notes):
     for kind, commit, path, line in hits:
         out.write("hit %-24s commit %s  %s:%d\n" % (kind, commit[:12], withheld(path, needles), line))
-    skipped = "" if identity_required else "; --no-signing-identity: signing identities were not searched"
+    said = "".join("; " + note for note in notes)
     if hits:
         out.write("audit-public: %d hit(s)%s; values are not printed. Rewrite the history before publishing.\n"
-                  % (len(hits), skipped))
+                  % (len(hits), said))
     else:
-        out.write("audit-public: clean (%d commits, %d blobs scanned%s)\n" % (commits, blobs, skipped))
+        out.write("audit-public: clean (%d commits, %d blobs scanned%s)\n" % (commits, blobs, said))
     return EXIT_HITS if hits else EXIT_CLEAN
 
 
@@ -408,9 +422,11 @@ def scan(repo, flags, refs, out, identity_required, explicit):
     # "--" ends the revisions: a name that is not a ref is an error, never a path that limits the history.
     revisions = flags + (["--end-of-options"] + refs if refs else []) + ["--"]
     try:
-        needles = local_needles(identity_required)
+        needles, notes = local_needles(identity_required)
+        if not identity_required:
+            notes.insert(0, "--no-signing-identity: signing identities were not searched")
         hits, commits, blobs = audit(repo, revisions, needles, ref_names(repo, flags, refs, explicit))
-        return report(hits, commits, blobs, out, needles, identity_required)
+        return report(hits, commits, blobs, out, needles, notes)
     except Unchecked as problem:
         out.write("audit-public: could not check: %s\n" % withheld(str(problem), needles))
         return EXIT_UNCHECKED
@@ -453,24 +469,31 @@ def self_test():
     # Fake values for everything the script reads from this Mac, so that the test never touches
     # the real identity and runs the same everywhere. Each tool is a shell shim in front of PATH.
     fake = {"hash": "ab12" * 10, "member": "MEMBERID01", "team": "TEAMOU0001", "serial": "FAKESERIAL01",
-            "uuid": "FAKE0000-0000-4000-8000-000000000001", "name": "Jane Fake", "account": "selftestaccount"}
+            "uuid": "FAKE0000-0000-4000-8000-000000000001", "name": "Jane Fake", "account": "selftestaccount",
+            "fullname": "Jane Fake"}
+    defaults = dict(fake)
     tools = os.path.join(work, "fake-tools")
     os.mkdir(tools)
 
-    def fake_mac(identities=True):
+    def fake_mac(identities=True, **changes):
+        fake.update(changes)
         listing = ['Policy: Code Signing', '  Matching identities']
         if identities:
             listing.append('  1) %s "Apple Development: %s (%s)"' % (fake["hash"], fake["name"], fake["member"]))
         listing.append('     %d identities found' % identities)
         certificate = ["SHA-1 hash: " + fake["hash"], "-----BEGIN CERTIFICATE-----", "ZmFrZQ==", "-----END CERTIFICATE-----"]
-        subject = "subject=O=%(name)s,OU=%(team)s,CN=Apple Development: %(name)s (%(member)s),UID=%(member)s" % fake
+        subject = ["subject=", "    userId                    = %(member)s" % fake,
+                   "    commonName                = Apple Development: %(name)s (%(member)s)" % fake]
+        if fake["team"]:
+            subject.append("    organizationalUnitName    = %(team)s" % fake)
+        subject += ["    organizationName          = %(name)s" % fake, "    countryName               = US"]
         registry = ['"IOPlatformSerialNumber" = "%(serial)s"' % fake, '"IOPlatformUUID" = "%(uuid)s"' % fake]
         shims = {
             "security": ('case "$1" in find-identity) cat "$0.identities";; find-certificate) cat "$0.certificate";; esac',
                          {"identities": listing, "certificate": certificate}),
-            "openssl": ('cat "$0.subject"', {"subject": [subject]}),
+            "openssl": ('cat "$0.subject"', {"subject": subject}),
             "ioreg": ('cat "$0.registry"', {"registry": registry}),
-            "id": ('echo "%s"' % fake["name"], {}),
+            "id": ('cat "$0.name"', {"name": [fake["fullname"]]}),
         }
         for name, (body, files) in shims.items():
             path = os.path.join(tools, name)
@@ -478,7 +501,7 @@ def self_test():
                 handle.write("#!/bin/sh\n%s\n" % body)
             os.chmod(path, 0o755)
             for suffix, lines in files.items():
-                with open(path + "." + suffix, "w") as handle:
+                with open(path + "." + suffix, "w", encoding="utf-8") as handle:
                     handle.write("\n".join(lines) + "\n")
 
     def audit_run(*args, timeout=None):
@@ -671,6 +694,20 @@ def self_test():
             check("a home path in %s.txt is found" % name, re.search(r"home-path .* %s\.txt:1" % name, output))
         check("example paths and placeholders are not home paths", "fine.txt" not in output)
         check("no home path name is printed", person not in output and "홍길동" not in output)
+
+        fake_mac(team='Güney, Inc "Q"', fullname="홍길동", account="ab")
+        odd = repo_with("odd-identity")
+        commit(odd, "x", {"ou.txt": 'team Güney, Inc "Q"\n', "korean.txt": "name 홍길동\n"})
+        code, output = audit_run("--repo", odd)
+        check("a team identifier with a comma, quotes and non-ASCII text is found",
+              re.search(r"team-identifier .* ou\.txt:1", output))
+        check("a three-character name is found", re.search(r"local-name .* korean\.txt:1", output))
+        check("a value too short to search is reported", "shorter than 4 characters" in output)
+        check("neither value is printed", "Inc" not in output and "홍" not in output)
+        fake_mac(team=None, fullname=defaults["fullname"], account=defaults["account"])
+        code, output = audit_run("--repo", clean)
+        check("a certificate without a team identifier is reported", code == EXIT_CLEAN and "no team identifier" in output)
+        fake_mac(**defaults)
 
         fake_mac(identities=False)
         code, output = audit_run("--repo", clean)

@@ -83,7 +83,7 @@ final class ProbeApp: NSObject, NSApplicationDelegate {
     private static let names = ["A", "B", "C"]
 
     func makeWindows(in visible: NSRect) {
-        self.visible = visible
+        self.visible = ProbeLayout.wholePoints(visible)
         windows = Self.names.map(makeWindow)
     }
 

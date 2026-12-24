@@ -66,4 +66,27 @@ struct WindowTabsTests {
         }
         #expect(try catalog.match(Fixture.a) == .changed)
     }
+
+    /// The person selects B, and the app gives up the element of A. Otherwise A closed,
+    /// and the app keeps it for later.
+    @Test(arguments: [true, false])
+    func onlyATabThatClosedIsReportedClosed(isTab: Bool) async throws {
+        harness.showTabs()
+        #expect(try await harness.watch(Fixture.a) == .watching)
+        harness.showTabs(selectsB: true)
+        if !isTab { harness.accessibility.setTabs([], of: Fixture.shown(2, Fixture.frameA, "B")) }
+        harness.accessibility.notifyClose(Fixture.shownA)
+        guard isTab else {
+            try await harness.clock.waitForSleeper(in: .milliseconds(100))
+            harness.clock.advance(by: .milliseconds(100))
+            #expect(try await harness.next(of: catalog.closedWindows) == Fixture.a)
+            return
+        }
+        try await harness.clock.advance(through: WindowCatalog.watchRetryDelays)
+        #expect(try await harness.next(of: catalog.lostWatches) == Fixture.a)
+        #expect(try await harness.watch(Fixture.a) == .unselectedTab)
+        harness.showTabs()
+        #expect(try await harness.watch(Fixture.a) == .watching)
+        #expect(try await harness.closes().count { $0 == Fixture.a } == 1, "only at the end, when nothing is listed")
+    }
 }

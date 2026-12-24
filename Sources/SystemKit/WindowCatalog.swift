@@ -78,8 +78,8 @@ public final class WindowCatalog: Sendable {
     private let lost: AsyncStream<WindowRef>.Continuation
     private let server: any WindowServer
     let accessibility: any AccessibilitySystem
-    private let lanes: ProcessLanes
-    private let clock: any EngineClock
+    let lanes: ProcessLanes
+    let clock: any EngineClock
     private let state = Mutex(State())
 
     init(server: any WindowServer, accessibility: any AccessibilitySystem, lanes: ProcessLanes, clock: any EngineClock) {
@@ -119,6 +119,9 @@ public final class WindowCatalog: Sendable {
     /// gives no answer. A match counts only if the app says the same before and after the listing,
     /// and a window that is not on screen matches only one that is minimized or whose app is hidden.
     /// For a watched window the answer is `changed` while it is rechecked whether it closed.
+    /// `notFound` does not say that the window closed: an unselected tab, of which `isUnselectedTab`
+    /// knows, and a window on another Space give it too. Tabs with one title and frame are told apart
+    /// by which of them is on screen.
     ///
     /// What stays open: app and window server disagree about frames for as long as the match takes,
     /// because one of them reports a move late. Then the element can belong to another window that

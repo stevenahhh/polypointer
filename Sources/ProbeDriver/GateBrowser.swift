@@ -33,6 +33,7 @@ final class GateBrowser {
     let client: BrowserClient
     private let profile: URL
     private let standby: Standby
+    private var known: Set<String> = []
 
     private init(pid: pid_t, client: BrowserClient, profile: URL, standby: Standby) {
         self.pid = pid
@@ -138,11 +139,11 @@ final class GateBrowser {
 
     // MARK: Pages
 
-    /// Waits until a page with `url` exists that `known` does not contain, and until it has loaded.
-    func page(_ url: String, except known: Set<String> = [], timeout: Double) async throws -> Page {
+    /// Waits until a page with `url` exists that it has not answered before, and until it has loaded.
+    func page(_ url: String, timeout: Double) async throws -> Page {
         let end = ProcessInfo.processInfo.systemUptime + timeout
         func left() -> Double { max(0.1, end - ProcessInfo.processInfo.systemUptime) }
-        let found = await client.first(from: 0, timeout: left()) { message in
+        let found = await client.first(from: 0, timeout: left()) { [known] message in
             guard ["Target.targetCreated", "Target.targetInfoChanged"].contains(message.method),
                   let info = message.params["targetInfo"] as? [String: Any], let id = info["targetId"] as? String
             else { return false }
@@ -151,6 +152,7 @@ final class GateBrowser {
         guard let target = (found?.params["targetInfo"] as? [String: Any])?["targetId"] as? String else {
             throw BrowserProbeError.unanswered("the page did not appear")
         }
+        known.insert(target)
         let attached = try await client.call("Target.attachToTarget", ["targetId": target, "flatten": true], timeout: left())
         guard let session = attached["sessionId"] as? String else { throw BrowserProbeError.unexpected("no session") }
         try await client.call(
@@ -180,10 +182,17 @@ final class GateBrowser {
         }
     }
 
-    func openWindow(_ url: String) async throws -> String {
-        let made = try await client.call("Target.createTarget", ["url": url, "newWindow": true, "background": true])
-        guard let target = made["targetId"] as? String else { throw BrowserProbeError.unexpected("no target") }
-        return target
+    func openWindow(_ url: String) async throws {
+        try await client.call("Target.createTarget", ["url": url, "newWindow": true, "background": true])
+    }
+
+    /// Whether the window has gone. The browser goes on running, also without any window.
+    func closeWindow(_ page: Page) async -> Bool {
+        let mark = client.mark
+        client.send("Target.closeTarget", ["targetId": page.target])
+        return await client.first(from: mark, timeout: 5) {
+            $0.method == "Target.targetDestroyed" && $0.params["targetId"] as? String == page.target
+        } != nil
     }
 
     func setWindow(_ page: Page, _ bounds: [String: Any]) async throws {

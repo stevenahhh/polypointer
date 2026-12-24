@@ -5,6 +5,7 @@ import importlib.util
 import itertools
 import json
 import os
+import shlex
 import socket
 import subprocess
 import sys
@@ -132,9 +133,30 @@ def invented(kind, *arguments):
     return [sys.executable, "-I", "-B", os.path.abspath(__file__), sys.argv[1], kind, *arguments]
 
 
+def a_home(path):
+    """An invented person who uses omo."""
+    for name in ["sessions", "anthropic-subscription-claude/account", "logs", "cache", "runtime"]:
+        os.makedirs(f"{path}/.omo/agent/{name}")
+    os.makedirs(f"{path}/.omo/memory/agents")
+    for name in ["settings.json", "state.json", "cache/mcp-cache.json"]:
+        with open(f"{path}/.omo/agent/{name}", "w"):
+            pass
+    return path
+
+
+def isolated(case, home):
+    """The invented omo, installed at an invented person and started like the real one. It leaves a file "ran" there."""
+    omo = f"{home}/omo"
+    with open(omo, "w") as f:
+        f.write(f"#!/bin/sh\n: > \"$HOME/ran\"\nexec {shlex.join(invented('--omo', case))}\n")
+    os.chmod(omo, 0o700)
+    return t.omo_command(omo, home), t.environment("/x/claude", home)
+
+
 def run_agent(case, seconds=20.0, turns=10):
-    with tempfile.TemporaryDirectory() as directory:
-        agent = t.Agent("1", directory, ["/usr/bin/true"], invented("--omo", case), {"PATH": "/usr/bin:/bin"})
+    # The sandbox knows only real paths, and the usual temporary directory lies behind a link.
+    with tempfile.TemporaryDirectory(dir="/private/tmp") as directory:
+        agent = t.Agent("1", directory, ["/usr/bin/true"], *isolated(case, a_home(f"{directory}/home")))
         try:
             agent.begin(9)
             agent.work("a task", seconds, turns)
@@ -267,9 +289,10 @@ def with_a_host(case, omo="good"):
     """Two agents under an invented host, from the start to the judge."""
     with tempfile.TemporaryDirectory(dir="/private/tmp") as place:
         counted, agents = [], []
+        command, env = isolated(omo, a_home(f"{place}/home"))
 
         def make_agent(name, directory, server):
-            agents.append(t.Agent(name, directory, server, invented("--omo", omo), {"PATH": "/usr/bin:/bin"}))
+            agents.append(t.Agent(name, directory, server, command, env))
             return agents[-1]
 
         try:
@@ -334,11 +357,45 @@ def what_omo_gets():
         env["OMO_NO_FALLBACK"], env["SENPI_CLAUDE_SDK_OAUTH_ACCOUNT_FALLBACK"]) == ("1", "0")
 
 
+def the_isolation():
+    with tempfile.TemporaryDirectory(dir="/private/tmp") as directory:
+        home, link = a_home(f"{directory}/home"), f"{directory}/link"
+        os.symlink(home, link)
+        command, env = isolated("good", home)
+        t.version_of(command, env)
+        yield "omo starts in its isolation", os.path.exists(f"{home}/ran")
+        os.remove(f"{home}/ran")
+
+        def is_refused(command, env):
+            for start in (lambda: t.version_of(command, env),
+                          lambda: t.Agent("1", tempfile.mkdtemp(dir=directory), ["/usr/bin/true"], command, env).end()):
+                try:
+                    start()
+                    return False
+                except t.Stop as stop:
+                    if stop.code != t.EX_NOT_RUN:
+                        return False
+            return not os.path.exists(f"{home}/ran")
+
+        def in_sandbox(profile):
+            return [*command[:2], profile, *command[3:]], env
+
+        without = {f"without {switch}": ([part for part in command if part != switch], env) for switch in t.SWITCHES}
+        for how, start in {
+            **without, "without a sandbox": (command[3:], env),
+            "in a sandbox that allows everything": in_sandbox("(version 1)(allow default)"),
+            "in a sandbox that does not work": in_sandbox("(version 1)(nonsense)"),
+            "in the sandbox of another person": in_sandbox(t.sandbox("/x/home")),
+            "for a home behind a link, where the sandbox does not hold": (
+                t.omo_command(command[3], link), t.environment("/x/claude", link)),
+            "with something of the caller's environment": (command, {**env, "OMO_HOME": home}),
+        }.items():
+            yield f"omo does not start {how}", is_refused(*start)
+
+
 def the_sandbox():
-    with tempfile.TemporaryDirectory(dir="/private/tmp") as home:
-        for directory in ["sessions", "anthropic-subscription-claude/account", "logs", "cache", "runtime"]:
-            os.makedirs(f"{home}/.omo/agent/{directory}")
-        os.makedirs(f"{home}/.omo/memory/agents")
+    with tempfile.TemporaryDirectory(dir="/private/tmp") as directory:
+        home = a_home(f"{directory}/home")
 
         def writes(path):
             return subprocess.run(["/usr/bin/sandbox-exec", "-p", t.sandbox(home), "/usr/bin/touch", f"{home}/{path}"],
@@ -382,7 +439,7 @@ def rehearsals():
 
 
 def self_test():
-    groups, results = [the_agent, what_omo_gets, the_sandbox, the_count, rehearsals, the_judge, the_host], {}
+    groups, results = [the_agent, what_omo_gets, the_isolation, the_sandbox, the_count, rehearsals, the_judge, the_host], {}
 
     def run(group):
         results[group] = list(group())

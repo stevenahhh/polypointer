@@ -23,7 +23,8 @@ The agent can solve its task only through the one MCP server it is given:
 This script never reads the login and never passes it on; omo finds it by itself. The settings, sessions and memory
 that the person has in ~/.omo stay as they are: a sandbox lets omo write there only what its login needs, its logs,
 its caches and the claims on its runtime. It gets no thinking level, because omo would remember it as the choice of
-the person.
+the person. Nothing here starts omo, not even for its version, before that sandbox was tried on what the person has
+there and every switch was found that keeps his set-up out.
 
 Every run uses the subscription of the person, so there are at most three for each task and build.
 
@@ -32,7 +33,8 @@ tools that stood in its way are listed with it, because their texts are part of 
 
 Every line of evidence goes to FILE as JSON; it holds what the agent did and said, so keep it out of the repository.
 Exit codes: 0 passed, 1 failed, 64 usage, 69 something is not installed, 75 not run (outside gui-run, while Polypointer
-runs, when somebody uses the Mac, or when no run is left for this build), 77 ProbeDriver lacks a grant.
+runs, when somebody uses the Mac, when no run is left for this build, or when omo would not be isolated), 77 ProbeDriver
+lacks a grant.
 """
 import argparse
 import collections
@@ -94,10 +96,6 @@ def installed(name):
     return found
 
 
-def version_of(command):
-    return subprocess.run([command, "--version"], capture_output=True, text=True).stdout.strip()
-
-
 def count_run(task, build, path=RUNS):
     """Counts before the run starts, so that one which breaks off counts too."""
     try:
@@ -116,6 +114,13 @@ def count_run(task, build, path=RUNS):
 
 
 # --- one agent --------------------------------------------------------------------------------
+
+SANDBOX = ["/usr/bin/sandbox-exec", "-p"]
+# Without one of these, omo loads something of the person or keeps something for him.
+SWITCHES = ["--no-session", "--no-extensions", "--no-skills", "--no-prompt-templates", "--no-themes", "--no-context-files",
+            "--no-builtin-tools"]
+# What the sandbox is tried on, below ~/.omo.
+KEPT = ["", "agent", "agent/settings.json", "agent/state.json", "agent/sessions", "agent/cache/mcp-cache.json", "memory"]
 
 
 def environment(claude, home=None):
@@ -145,11 +150,40 @@ def sandbox(home):
 
 
 def omo_command(omo, home):
-    return ["/usr/bin/sandbox-exec", "-p", sandbox(home), omo, "--mode", "rpc", "--no-session",
-            "--provider", PROVIDER, "--model", MODEL,
-            "--no-extensions", "--no-skills", "--no-prompt-templates", "--no-themes", "--no-context-files",
+    return [*SANDBOX, sandbox(home), omo, "--mode", "rpc", "--provider", PROVIDER, "--model", MODEL, *SWITCHES,
             # Trusts the empty directory for this one run, because the files of `Agent` are there.
-            "--approve", "--no-builtin-tools", "--tools", ",".join(f"mcp_{SERVER}_{name}" for name in TOOLS)]
+            "--approve", "--tools", ",".join(f"mcp_{SERVER}_{name}" for name in TOOLS)]
+
+
+def require_isolation(command, env):
+    """Whatever starts omo asks this first: left to itself, omo works with the set-up of the person and changes it. The
+    sandbox is not believed but tried, on the files that this omo would find. That neither starts omo nor writes."""
+    lacking = [switch for switch in SWITCHES if switch not in command]
+    if set(env) != set(environment("")):
+        lacking.append("an environment of its own")
+    elif command[:2] != SANDBOX:
+        lacking.append("a sandbox")
+    else:
+        tried = subprocess.run(
+            [*command[:3], "/bin/sh", "-c", 'for path; do [ ! -w "$path" ] || echo "$path"; done', "sh",
+             *(f"{env['HOME']}/.omo/{name}" for name in KEPT)],
+            stdin=subprocess.DEVNULL, capture_output=True, text=True)
+        if tried.returncode or tried.stdout:
+            lacking.append("a sandbox that holds")
+    if lacking:
+        raise Stop(EX_NOT_RUN, f"omo is not started, because it lacks {', '.join(lacking)}")
+
+
+def version_of(command, env):
+    """For its version omo opens no session, so of `command` only the sandbox is needed."""
+    require_isolation(command, env)
+    return subprocess.run([*command[:4], "--version"], env=env, stdin=subprocess.DEVNULL, capture_output=True,
+                          text=True).stdout.strip()
+
+
+def isolated_omo():
+    """The installed omo as every agent of this script gets it: its command and its environment."""
+    return omo_command(installed("omo"), pwd.getpwuid(os.getuid()).pw_dir), environment(installed("claude"))
 
 
 class Agent:
@@ -158,6 +192,7 @@ class Agent:
     process identifier first; that stays the same when the shell becomes omo."""
 
     def __init__(self, name, directory, server, command, env):
+        require_isolation(command, env)
         self.name, self.changed = name, threading.Condition()
         self.turns, self.calls, self.troubles, self.answers = 0, [], [], {}
         self.surfaces = self.settled = self.ended = self.over = False
@@ -578,15 +613,15 @@ def run(options):
             raise Stop(EX_UNAVAILABLE, f"{os.path.basename(path)} is not installed; run scripts/build-app")
     if subprocess.run(["/usr/bin/pgrep", "-qx", "Polypointer"]).returncode == 0:
         raise Stop(EX_NOT_RUN, "Polypointer runs; its agents would act at the same time, and both answer to one stop shortcut")
-    omo, claude = installed("omo"), installed("claude")
-    home, build = pwd.getpwuid(os.getuid()).pw_dir, f"{code_hash(DRIVER)} {code_hash(RELAY)}"
+    command, env = isolated_omo()
+    version, build = version_of(command, env), f"{code_hash(DRIVER)} {code_hash(RELAY)}"
     log = Log(options.log)
 
     def make_agent(name, place, server):
-        return Agent(name, place, server, omo_command(omo, home), environment(claude))
+        return Agent(name, place, server, command, env)
 
     def count():
-        log.write("start", task=options.scenario, omo=version_of(omo), build=build, run=count_run(options.scenario, build))
+        log.write("start", task=options.scenario, omo=version, build=build, run=count_run(options.scenario, build))
 
     # ProbeDriver accepts only a directory named like those of gui-run, private to this user.
     with tempfile.TemporaryDirectory(prefix="pp-run-", dir=TEMPORARY) as place:
@@ -633,14 +668,13 @@ def judge_rehearsal(lines):
 
 
 def rehearse(options):
-    omo, claude = installed("omo"), installed("claude")
-    version, log = version_of(omo), Log(options.log)
+    command, env = isolated_omo()
+    version, log = version_of(command, env), Log(options.log)
     log.write("start", task="rehearsal", omo=version, run=count_run("rehearsal", version))
-    home = pwd.getpwuid(os.getuid()).pw_dir
     with tempfile.TemporaryDirectory(prefix="pp-agent-", dir=TEMPORARY) as directory:
         calls = os.path.join(directory, "calls.jsonl")
         server = ["/usr/bin/python3", "-I", os.path.join(HERE, "agent-test-server.py"), calls]
-        agent = Agent("1", directory, server, omo_command(omo, home), environment(claude))
+        agent = Agent("1", directory, server, command, env)
         try:
             agent.begin(REHEARSAL_TOOLS)
             agent.work(REHEARSAL_TASK, seconds=180, turns=15)

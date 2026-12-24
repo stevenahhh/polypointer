@@ -422,18 +422,19 @@ struct FocusTrial {
         let start = stage.mark
         let error = await hands.ax(.pressCommandButton)
         _ = await stage.waitFor(from: start, timeout: Self.signal) { $0.kind == "command" }
-        _ = await stage.request(["cmd": "state"], timeout: 3)
+        let after = await stage.request(["cmd": "state"], timeout: 3)
         let events = stage.events(since: start)
         let facts = FocusFacts(events, before: before, spot: spot, now: hands.now)
         let receivers = events.filter { $0.kind == "command" }.map { $0.string("win") ?? "none" }
         if error != 0 {
             if facts.keyChanges > 0 { miss?(["keyChanges": Double(facts.keyChanges)]) }
+            await giveBack(after)
             let why = "the accessibility call on the button failed (\(error))"
             return FocusOutcome(
                 pass: false, metrics: ["pressed": 0, "keyChanges": Double(facts.keyChanges)],
                 notMeasured: ["commandsInPressedWindow": why, "commandsInKeyWindow": why], detail: ["receivers": receivers])
         }
-        return judge(
+        let outcome = judge(
             [
                 "pressed": 1,
                 "commandsInPressedWindow": Double(receivers.filter { $0 == "B" }.count),
@@ -442,6 +443,8 @@ struct FocusTrial {
             ],
             wanted: ["pressed": 1, "commandsInPressedWindow": 1, "commandsInKeyWindow": 0, "keyChanges": 0],
             detail: ["receivers": receivers])
+        await giveBack(after)
+        return outcome
     }
 
     /// Whatever a trial did, the next one finds A key and the windows in their order.

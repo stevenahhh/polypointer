@@ -135,6 +135,10 @@ enum FocusGateChecks {
         }
         let sent = SimulatedTarget()
         check("a command that goes to the person's window fails", await !trial(sent).command().pass)
+        let pulling = SimulatedTarget()
+        pulling.pressTakesKey = true
+        check("a pressed button that moves the focus fails", await !trial(pulling).command().pass)
+        check("A has the focus again after a pressed button", pulling.key == "A")
         sent.commandStaysInB = true
         check("a command that stays in its window passes", await trial(sent).command().pass)
         sent.accessibilityFails = true
@@ -265,6 +269,7 @@ private final class SimulatedTarget: FocusStage, FocusHands {
     var accessibilityFails = false
     var pointerTakesKey = false
     var commandStaysInB = false
+    var pressTakesKey = false
     var clickActivates = false
     var active = true
     private(set) var key = "A"
@@ -318,7 +323,9 @@ private final class SimulatedTarget: FocusStage, FocusHands {
         if accessibilityFails { return -25204 }
         switch step {
         case .main("B"), .focusedWindow("B"): makeKey("B")
-        case .pressCommandButton: emit("command", ["win": commandStaysInB ? "B" : key])
+        case .pressCommandButton:
+            emit("command", ["win": commandStaysInB ? "B" : key])
+            if pressTakesKey { makeKey("B") }
         default:
             guard restoreWorks else { break }
             if !restoreKeepsOrder { order = ["A", "B", "C"] }

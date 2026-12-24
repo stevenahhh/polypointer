@@ -39,6 +39,12 @@ enum Desk {
     static func windows(firstApp: String? = "com.example.editor") -> [WindowInfo] { [info(first, "A", 1, firstApp)] + others }
 }
 
+@MainActor
+private final class FakeSessionObserver {
+    let handler: @MainActor (StopCause) -> Void
+    init(_ handler: @escaping @MainActor (StopCause) -> Void) { self.handler = handler }
+}
+
 /// The app as it is composed, with fakes only where it meets the system.
 @MainActor
 final class TestApp {
@@ -65,7 +71,8 @@ final class TestApp {
     let sessionStop = Shared<StopCause?>(nil)
     let timeAsleep = Shared(Duration.zero)
     let waits = FakeWaits()
-    private var sessionHandler: (@MainActor (StopCause) -> Void)?
+    /// Hears nothing once the app drops it, like the one of the system.
+    private weak var sessionObserver: FakeSessionObserver?
     private let first: TestApp?
 
     init(
@@ -118,8 +125,9 @@ final class TestApp {
         edges.awakeClock = clock
         edges.session = SessionEdge(
             observe: { [unowned self] handler in
-                sessionHandler = handler
-                return self
+                let observer = FakeSessionObserver(handler)
+                sessionObserver = observer
+                return observer
             },
             stopCause: { [sessionStop] in sessionStop.value }, timeAsleep: { [timeAsleep] in timeAsleep.value }
         )
@@ -176,7 +184,7 @@ final class TestApp {
         return agent
     }
 
-    func report(_ cause: StopCause) { sessionHandler?(cause) }
+    func report(_ cause: StopCause) { sessionObserver?.handler(cause) }
 
     /// As the person does it, from the menu and with a click on the prompt.
     func resume() async throws {

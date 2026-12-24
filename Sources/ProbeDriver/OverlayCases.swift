@@ -477,9 +477,8 @@ final class OverlayCases {
         let holds = ["situation": isReady, "shortcutRegistered": index != nil, "targetFrontmost": targetIsFront]
         await trial("10a", "\(way.rawValue) \(situation.rawValue)", holds: holds, &tally) {
             guard let index, let tap = way.tap else { return Outcome(notMeasured: ["stopped": "no shortcut"]) }
-            let before = await stage.stopCount(), uses = stage.stopItemUses
-            var wasOpen = false
-            if situation.isOwnMenu, !isOpen(situation) { return Outcome(notMeasured: ["stopped": "the menu had closed before the press"]) }
+            if situation.isOwnMenu { return await pressInOwnMenu(situation, index, tap, arrivedElsewhere: arrivedElsewhere) }
+            let before = await stage.stopCount()
             if situation == .draggedPrompt, await !dragPrompt() { return Outcome(notMeasured: ["stopped": "the prompt did not move with the pointer"]) }
             let began = ProcessInfo.processInfo.systemUptime
             guard pressShortcut(index, tap) else { return Outcome(notMeasured: ["stopped": "ProbeTarget was not in front"]) }
@@ -489,21 +488,10 @@ final class OverlayCases {
                 gap = (ProcessInfo.processInfo.systemUptime - began) * 1000
                 guard pressShortcut(index, tap) else { return Outcome(notMeasured: ["stopped": "ProbeTarget was not in front"]) }
             }
-            guard await OverlayStage.wait(1, until: {
-                guard await self.stage.stopCount() > before else { return false }
-                wasOpen = self.isOpen(situation)
-                return true
-            }) else {
-                guard situation.isOwnMenu else { return Outcome(notMeasured: ["stopped": Self.lostShortcut(cameLate: nil)]) }
-                let stayedOpen = isOpen(situation)
-                _ = await stage.closeMenu()
-                let cameLate = await OverlayStage.wait(1) { await self.stage.stopCount() > before }
-                var outcome = Self.menuMiss(arrivedElsewhere: arrivedElsewhere, cameLate: cameLate)
-                outcome.detail = ["menuStayedOpen": stayedOpen, "stoppedAfterMenu": cameLate, "reason": Self.lostShortcut(cameLate: cameLate)]
-                if cameLate { outcome.detail["by"] = Self.stopWay(usedItem: stage.stopItemUses != uses) }
-                return outcome
+            guard await OverlayStage.wait(1, until: { await self.stage.stopCount() > before }) else {
+                return Outcome(notMeasured: ["stopped": Self.lostShortcut(cameLate: nil)])
             }
-            if !situation.isOwnMenu { arrivedElsewhere = true }
+            arrivedElsewhere = true
             let latency = (ProcessInfo.processInfo.systemUptime - began) * 1000
             let promptGone = await OverlayStage.wait(1) { self.stage.promptPanel == nil }
             // Time for anything that would resume by itself, and for a second press.
@@ -512,11 +500,6 @@ final class OverlayCases {
             var outcome = Outcome(metrics: ["stopped": 1, "promptLeft": 0, "stopMs": latency])
             if !promptGone { outcome.failed["promptLeft"] = 1 }
             if !isStopped { outcome.failed["stopped"] = 0 }
-            if situation.isOwnMenu {
-                // The item closes the menu when it is used, so both moments are logged.
-                outcome.detail = ["menuOpenAtStop": wasOpen, "by": Self.stopWay(usedItem: stage.stopItemUses != uses)]
-                outcome.detail["menuClosedMs"] = stage.menuClosedAt.map { ($0 - began) * 1000 }
-            }
             if let gap {
                 let heard = await stage.stopCount() - before
                 (outcome.metrics["pressesHeard"], outcome.metrics["gapMs"]) = (Double(heard), gap)
@@ -525,6 +508,56 @@ final class OverlayCases {
             return outcome
         }
         await leave(situation)
+    }
+
+    /// The moments decide whether the stop was heard, not how things are once this looks at them.
+    private func pressInOwnMenu(
+        _ situation: StopSituation, _ index: Int, _ tap: CGEventTapLocation, arrivedElsewhere: Bool
+    ) async -> Outcome {
+        guard isOpen(situation) else { return Outcome(notMeasured: ["stopped": "the menu had closed before the press"]) }
+        let before = await stage.stopCount()
+        let pressed = ProcessInfo.processInfo.systemUptime
+        guard pressShortcut(index, tap) else { return Outcome(notMeasured: ["stopped": "ProbeTarget was not in front"]) }
+        var stopped: Double?
+        _ = await OverlayStage.wait(Self.latestStop, until: {
+            guard self.stage.host.unseenStop(since: before) != nil else { return false }
+            stopped = ProcessInfo.processInfo.systemUptime
+            return true
+        })
+        let used = stage.stopItemUsedAt.flatMap { $0 >= pressed ? $0 : nil }
+        let closed = [stage.menuClosedAt, situation == .ownSubmenu ? stage.submenu?.closedAt : nil].compactMap(\.self).min()
+        let miss = Self.miss(pressed: pressed, stopped: stopped, closed: closed, used: used)
+        var detail: [String: Any] = ["menuOpenAtStop": stopped.map { $0 <= closed ?? .infinity } ?? false]
+        detail["menuClosedMs"] = closed.map { ($0 - pressed) * 1000 }
+        if let stopped { detail["by"] = Self.stopWay(usedItem: used.map { $0 <= stopped } ?? false) }
+        let latency = stopped.map { ["stopMs": ($0 - pressed) * 1000] } ?? [:]
+        guard let miss else {
+            // Time for anything that would resume by itself.
+            try? await Task.sleep(for: .milliseconds(300))
+            let isStopped = await stage.host.snapshot().isStopped
+            return Outcome(failed: isStopped ? [:] : ["stopped": 0], metrics: latency.merging(["stopped": 1]) { $1 }, detail: detail)
+        }
+        (detail["reason"], detail["menuStayedOpen"]) = (miss, isOpen(situation))
+        _ = await stage.closeMenu()
+        let cameLate = await OverlayStage.wait(1) { await self.stage.stopCount() > before }
+        detail["stoppedLate"] = cameLate
+        var outcome = Self.menuMiss(arrivedElsewhere: arrivedElsewhere, cameLate: cameLate)
+        outcome.metrics.merge(latency) { $1 }
+        outcome.detail = detail
+        return outcome
+    }
+
+    /// Decided before the first run that uses it: a stop that comes later after the press is a miss.
+    static let latestStop = 1.0
+
+    /// Why a press in the own menu was not heard, or nil. It was heard when the stop came in time and either through the
+    /// item of the menu or while the menu was still open. The item closes the menu when it is used.
+    static func miss(pressed: Double, stopped: Double?, closed: Double?, used: Double?) -> String? {
+        guard let stopped else { return "no stop within \(latestStop) s" }
+        if stopped - pressed > latestStop { return "the stop came later than \(latestStop) s after the press" }
+        if let used, used >= pressed, used <= stopped { return nil }
+        if let closed, closed < stopped { return "the menu had closed before the stop came" }
+        return nil
     }
 
     private func prepare(_ situation: StopSituation) async -> Bool {

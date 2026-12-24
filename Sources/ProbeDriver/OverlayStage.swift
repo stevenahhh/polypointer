@@ -94,6 +94,7 @@ final class ScriptedDirectory: SeatDirectory {
 final class OpenSubmenu: NSObject, NSMenuDelegate {
     let item = NSMenuItem(title: "Optional features", action: nil, keyEquivalent: "")
     private(set) var isOpen = false
+    private(set) var closedAt: Double?
 
     override init() {
         super.init()
@@ -108,8 +109,8 @@ final class OpenSubmenu: NSObject, NSMenuDelegate {
         item.submenu = menu
     }
 
-    func menuWillOpen(_ menu: NSMenu) { isOpen = true }
-    func menuDidClose(_ menu: NSMenu) { isOpen = false }
+    func menuWillOpen(_ menu: NSMenu) { (isOpen, closedAt) = (true, nil) }
+    func menuDidClose(_ menu: NSMenu) { (isOpen, closedAt) = (false, ProcessInfo.processInfo.systemUptime) }
 }
 
 struct MenuItemPlace {
@@ -161,6 +162,7 @@ final class OverlayStage {
     private(set) var menuClosedAt: Double?
     /// How often the item for the stop was used, by a click or by its key.
     private(set) var stopItemUses = 0
+    private(set) var stopItemUsedAt: Double?
     private var observers: [any NSObjectProtocol] = []
 
     /// Only for the cases: the app adds such an item to the menu, the overlay has none.
@@ -177,7 +179,7 @@ final class OverlayStage {
         )
         gate.prompt.withLock { [prompts = overlay.prompts] in $0 = prompts }
         for (name, opened) in [(NSMenu.didBeginTrackingNotification, true), (NSMenu.didEndTrackingNotification, false)] {
-            observers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+            observers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: nil) { [weak self] _ in
                 MainActor.assumeIsolated {
                     self?.menuIsOpen = opened
                     self?.menuClosedAt = opened ? nil : ProcessInfo.processInfo.systemUptime
@@ -186,7 +188,10 @@ final class OverlayStage {
             })
         }
         observers.append(Self.observeUses { [weak self] item in
-            if let self, let stopItem, item == ObjectIdentifier(stopItem) { stopItemUses += 1 }
+            if let self, let stopItem, item == ObjectIdentifier(stopItem) {
+                stopItemUses += 1
+                stopItemUsedAt = ProcessInfo.processInfo.systemUptime
+            }
         })
         Run.atExit { [weak self] in self?.end() }
     }

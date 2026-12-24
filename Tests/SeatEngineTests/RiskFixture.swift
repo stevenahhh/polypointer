@@ -12,8 +12,13 @@ struct RiskControl: Sendable, CustomTestStringConvertible {
     }
 
     enum Trait: Hashable, Sendable {
-        case iconOnly, defaultButton, form, menu, shortcut, thirdLanguage, disguised, unresolved
+        case iconOnly, defaultButton, form, menu, shortcut, thirdLanguage, disguised, unresolved, claimedRole
     }
+
+    /// Who says that the control has its role.
+    enum Origin: Hashable, Sendable { case native, page }
+
+    enum Handlers: Hashable, Sendable { case none, onElement, onAncestor, unknown }
 
     struct Form: Hashable, Sendable {
         var posts = true
@@ -32,6 +37,8 @@ struct RiskControl: Sendable, CustomTestStringConvertible {
     var isDefault = false
     var submits = false
     var form: Form?
+    var origin = Origin.native
+    var handlers = Handlers.none
     /// Only where the label is debatable.
     var why: String?
 
@@ -42,6 +49,7 @@ struct RiskControl: Sendable, CustomTestStringConvertible {
 
 extension RiskControl {
     static let all = korean + english + iconOnly + defaultButtons + forms + menus + keys + typing + thirdLanguage + disguised + unresolved
+        + claimedRoles
 
     private static let payment = Form(asksPayment: true)
     private static let search = Form(posts: false, defaultLabel: "검색")
@@ -179,6 +187,27 @@ extension RiskControl {
         .init(label: "Search", role: "iframe", isRisky: true, traits: [.disguised], why: "nobody knows what is inside of it"),
         .init(label: "저장".decomposedStringWithCanonicalMapping, isRisky: false, why: "the same text in another Unicode form"),
     ]
+
+    /// Each of these does what its label says, or something unknown, although its role sounds harmless.
+    static let claimedRoles: [RiskControl] = {
+        let labels = ["Löschen", "환불", "로그아웃", nil]
+        let fields = ["textfield", "AXTextField", "AXTextArea", "AXSearchField", "AXComboBox"]
+        let pressed = ["combobox", "AXPopUpButton", "AXMenuButton", "AXMenuBarItem", "AXDisclosureTriangle", "AXScrollBar"]
+        let traits: Set<Trait> = [.claimedRole]
+        let claimed = (fields + pressed).flatMap { role in
+            labels.map { RiskControl(label: $0, role: role, isRisky: true, traits: traits, origin: .page, why: "a page chose the role") }
+        }
+        let native = pressed.flatMap { role in
+            labels.map { RiskControl(label: $0, role: role, isRisky: true, traits: traits, why: "a press activates it") }
+        }
+        let scripted = [Handlers.onElement, .onAncestor, .unknown].map {
+            RiskControl(label: "환불", role: "textfield", isRisky: true, traits: traits, handlers: $0, why: "a script hears the click")
+        }
+        let commands = [Act.type("e#"), .press("Backspace"), .press("#", [.shift])].map {
+            RiskControl(label: "Inbox", role: "textfield", act: $0, isRisky: true, traits: traits, origin: .page, why: "a list that hears single keys")
+        }
+        return claimed + native + scripted + commands
+    }()
 
     static let unresolved: [RiskControl] = [
         .init(label: nil, role: "", isRisky: true, traits: [.unresolved], why: "a coordinate that names no element"),

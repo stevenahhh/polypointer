@@ -4,7 +4,7 @@ import AppKit
 ///   overlay --cases 2 | 3,4a | ...    cases a program can run, at most 50 trials
 ///   overlay --seats 4                 case 12, four cursors on every display
 ///   overlay --guide clicks|screen     cases by the hand of the owner, only with gui-run --attended
-///     --shortcut-by-hand              adds step 8, when posted shortcuts did not arrive in case 10a
+///     --shortcut-by-hand              adds step 7, when posted shortcuts did not arrive in case 10a
 ///   overlay --self-check [DIR]        checks the harness without the screen; DIR gets the guide as images
 /// All but the last need `gui-run --log-dir DIR`, because these cases are no gate.
 enum Overlay {

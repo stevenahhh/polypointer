@@ -158,6 +158,43 @@ struct OverlayTests {
         #expect(harness.titles.firstIndex(of: Self.heldNote) == start)
     }
 
+    @Test func everyPartOfTheMenuIsDividedByExactlyOneSeparator() {
+        for window in [Fixture.window, Fixture.otherWindow] {
+            harness.directory.windows[window] = WindowDescription(
+                appName: "Editor", title: "Notes", frame: CGRect(x: 0, y: 0, width: 200, height: 100)
+            )
+        }
+        let names = SeatNames(directory: harness.directory, text: Localizer(preferences: ["en"]))
+        let app = Fixture.app(.unproven)
+        let heldLists = [
+            [], [ConnectionPace.Held(app: app, isChosen: false)], [ConnectionPace.Held(app: app, isChosen: true)],
+            (0...MenuModel.maxHeldRows).map { ConnectionPace.Held(app: Fixture.app(.unproven, name: "Tool \($0)"), isChosen: false) },
+        ]
+        let stuckLists = [[], [Fixture.window], [Fixture.window, Fixture.otherWindow]]
+        for held in heldLists {
+            for hotKey in [StopHotKey.Status.off, .unavailable] {
+                for stuck in stuckLists {
+                    for hasSeat in [false, true] {
+                        var truth = EngineTruth()
+                        if hasSeat { _ = truth.apply(.opened(seat)) }
+                        for window in stuck { _ = truth.apply(.inputStuck(window, unreleased: [.cdp])) }
+                        let board = SeatBoard(snapshot: truth.snapshot, traces: SeatTraces())
+                        let model = MenuModel(board: board, waiting: [], heldBack: held, names: names, hotKey: hotKey)
+                        let menu = StatusMenu(
+                            text: names.text, stop: {}, resume: {}, openPermissions: {}, choose: { _ in }, appItems: { [] }, refresh: {}
+                        )
+                        menu.show(model)
+                        let parts = menu.menu.items.split(omittingEmptySubsequences: false) { $0.isSeparatorItem }
+                        // The notice belongs to the fixed items unless held requests stand between them.
+                        let heldParts = held.isEmpty ? 0 : model.notice == nil ? 1 : 2
+                        #expect(parts.allSatisfy { !$0.isEmpty }, "\(menu.menu.items.map(\.title))")
+                        #expect(parts.count == 3 + heldParts + stuck.count, "\(menu.menu.items.map(\.title))")
+                    }
+                }
+            }
+        }
+    }
+
     @Test func aSecondStopFromHereDoesNotUndoALaterResume() async throws {
         try await within { await overlay.stopAll().value }
         harness.showEngine()

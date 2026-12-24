@@ -317,6 +317,27 @@ Both need `--log-dir DIR`, because the checker refuses such a log in Gates/logs.
   lock, the time limit, the clean-up and the front app work as always, and so do the aborts for a locked
   screen, secure event input and a lost tap. The meta line says `"attended": true`.
 
+## Real agents in ProbeTarget
+
+`scripts/gui-run scripts/agent-test run SCENARIO` lets the installed command omo work through the whole product while nobody
+is at the Mac. The scenarios are in `AgentScenario.swift`: the task and its limits, what may be allowed, what must be refused,
+and what ProbeTarget must have logged. The script starts the agents, and `ProbeDriver agent-host` runs the product; an agent
+is never a child of ProbeDriver, because it would get the grants.
+
+- **Nobody answers prompts there, so ProbeDriver does.** In Polypointer.app only the click of a person allows a
+  connection or an action, and nothing in the app can change that. The approver exists only in ProbeDriver. It allows what
+  the scenario lists, each entry once, and denies everything else. Every answer is in the log.
+- **Who can connect:** the relay signed like ProbeDriver itself, as in the app, and only the child of an agent that this very
+  run started. The socket is in the private directory of the run and not where the app listens. Another program can start a
+  run of its own; it reaches nothing but ProbeTarget with it.
+- **Where agents act:** in the windows of the ProbeTarget of this run. They learn of no other window. The window is
+  checked before the lease, and before each action again.
+- **What the agent can use:** the tools of the relay and nothing else; `scripts/agent-test --help` says how.
+- **What it does not prove:** the prompts of the installed app, its own grants, and anything about the hand of a person.
+
+`scripts/agent-test --self-test` and `ProbeDriver agent-host --self-check` try the rules without a screen, an app or a model.
+A log of `scripts/agent-test` holds what the agent did and said and stays out of the repository.
+
 ## Limits of the human input detector
 
 During a run, `ProbeDriver`'s event tap sees keys, modifier keys, mouse buttons, movement, drags and

@@ -132,7 +132,7 @@ import Testing
     ] as [(String, Value, Bool)])
     func anUncertainReceiptNamesExpectWhereItWasLeftOut(_ tool: String, _ arguments: Value, _ isAdvised: Bool) async throws {
         let host = try await Host(backend: FakeBackend(kind: .cdp, script: { permit throws(ActionError) in
-            try permit.authorize()
+            try permit.authorize(texts: .compared)
             return Delivery(proof: .unverified(Observation("nothing changed")), guardReport: .clean)
         }))
         let client = try await host.seated(FakeCatalog.first)
@@ -205,7 +205,7 @@ import Testing
 
     @Test func anUnprovenEffectIsReportedAsUncertain() async throws {
         let backend = FakeBackend(script: { permit throws(ActionError) in
-            try permit.authorize()
+            try permit.authorize(texts: .compared)
             throw .dispatchedUnverified(Observation("no change seen"))
         })
         let host = try await Host(backend: backend)

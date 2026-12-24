@@ -192,11 +192,16 @@ extension SeatEngine {
     }
 
     /// What a backend's answer is worth when its permit refused an event. Success is not believed,
-    /// because the action did not run to its end, and `stopped` gives way to the real refusal.
+    /// because the action did not run to its end, and `stopped` gives way to the real refusal. Whoever claims success
+    /// may have acted, so no other backend tries again.
     static func believed(_ result: Result<Delivery, ActionError>, refusal: ActionError?) -> Result<Delivery, ActionError> {
         switch result {
-        case .success, .failure(.stopped): refusal.map { .failure($0) } ?? result
-        case .failure: result
+        case .success:
+            guard let refusal else { return result }
+            guard case .notDispatched = refusal else { return .failure(refusal) }
+            return .failure(.dispatchedUnverified(Observation("backend reported success although the permit refused an event")))
+        case .failure(.stopped): return refusal.map { .failure($0) } ?? result
+        case .failure: return result
         }
     }
 
@@ -255,6 +260,7 @@ extension SeatEngine {
         switch reason {
         case .unsupported: nil
         case .staleElement, .surroundingsChanged: .staleElement
+        case .textsNotCompared: .textsNotCompared
         case .commandGoesElsewhere: .commandGoesElsewhere
         case .windowTooLarge: .windowTooLarge
         case .tabNotSelected: .tabNotSelected

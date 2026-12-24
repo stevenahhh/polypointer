@@ -159,7 +159,7 @@ final class FakeBackend: InputBackend {
     func offer(_ intent: Intent, context: OfferContext) -> Offer? { Offer(disturbances: disturbances) }
 
     func perform(_ intent: Intent, permit: borrowing ActionPermit) async throws(ActionError) -> Delivery {
-        try permit.authorize()
+        try permit.authorize(texts: .compared)
         let window = permit.window
         state.withLock { $0.append(window) }
         return Delivery(proof: .verified(Observation("pressed")), guardReport: .clean)

@@ -20,7 +20,8 @@ private final class ScriptedBackend: InputBackend {
     func offer(_ intent: Intent, context: OfferContext) -> Offer? { Offer() }
 
     func perform(_ intent: Intent, permit: borrowing ActionPermit) async throws(ActionError) -> Delivery {
-        try permit.authorize()
+        // The windows of the stage are scripted, so no text around a target changes.
+        try permit.authorize(texts: .compared)
         if intent.kind == .scroll { throw .dispatchedUnverified(Observation("scripted failure")) }
         if intent.kind == .click { state.withLock { $0.clicks += 1 } }
         return Delivery(proof: .verified(Observation("scripted")), guardReport: .clean)

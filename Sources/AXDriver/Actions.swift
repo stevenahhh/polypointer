@@ -94,7 +94,7 @@ extension AccessibilityDriver: InputBackend {
                 // Registered before the authorization, so a release that starts right after it waits.
                 let step = steps.start(for: seat)
                 do {
-                    try permit.authorize()
+                    try permit.authorize(texts: mustBeUnchanged ? .compared : .notCompared)
                     return try await turn.call(until: deadline) { [self] in
                         defer { steps.finish(step, for: seat) }
                         return try carryOut(

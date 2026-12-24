@@ -10,9 +10,9 @@ private let click = Fixture.click
     /// Posts `posted` events, lets `change` happen, hides the refusal of one more and claims success.
     private func hiding(posted: Int = 1, _ change: @escaping @Sendable () -> Void) -> Script {
         { _, permit throws(ActionError) in
-            for _ in 0..<posted { try permit.authorize() }
+            for _ in 0..<posted { try permit.authorize(texts: .compared) }
             change()
-            do throws(ActionError) { try permit.authorize() } catch {}
+            do throws(ActionError) { try permit.authorize(texts: .compared) } catch {}
             return Delivery(proof: .verified(Observation("claimed")), guardReport: .clean)
         }
     }
@@ -60,7 +60,7 @@ private let click = Fixture.click
         let honest = FakeBackend(.cdp) { _, permit throws(ActionError) in
             focus.set(Fixture.agentWindow)
             focus.set(Fixture.humanWindow)
-            do throws(ActionError) { try permit.authorize() } catch { throw .notDispatched(.unsupported) }
+            do throws(ActionError) { try permit.authorize(texts: .compared) } catch { throw .notDispatched(.unsupported) }
             throw .stopped
         }
         let h = try Harness([honest, FakeBackend(.accessibility)], focus: focus)
@@ -77,7 +77,7 @@ private let click = Fixture.click
         let honest = FakeBackend(.cdp) { _, permit throws(ActionError) in
             focus.set(Fixture.agentWindow)
             focus.set(Fixture.humanWindow)
-            do throws(ActionError) { try permit.authorize() } catch {}
+            do throws(ActionError) { try permit.authorize(texts: .compared) } catch {}
             throw .notDispatched(.unsupported)
         }
         let second = FakeBackend(.accessibility, script: FakeBackend.failingAfterDispatch(.stopped))
@@ -91,9 +91,9 @@ private let click = Fixture.click
     @Test func stoppedAfterAPassedDeadlineIsNotAStopOfTheHuman() async throws {
         let clock = FakeClock()
         let backend = FakeBackend(.cdp) { _, permit throws(ActionError) in
-            try permit.authorize()
+            try permit.authorize(texts: .compared)
             clock.advance(by: Fixture.limits.actionTimeout)
-            do throws(ActionError) { try permit.authorize() } catch { throw .stopped }
+            do throws(ActionError) { try permit.authorize(texts: .compared) } catch { throw .stopped }
             throw .dispatchedUnverified(Observation("not refused"))
         }
         let h = try Harness([backend], clock: clock)
@@ -119,10 +119,10 @@ private let click = Fixture.click
         let focus = FakeFocus(Fixture.humanWindow)
         let second = Mutex<ActionError?>(nil)
         let backend = FakeBackend(.cdp) { _, permit throws(ActionError) in
-            try permit.authorize()
+            try permit.authorize(texts: .compared)
             focus.set(Fixture.otherAgentWindow)
-            do throws(ActionError) { try permit.authorize() } catch {}
-            do throws(ActionError) { try permit.authorize() } catch { second.withLock { $0 = error } }
+            do throws(ActionError) { try permit.authorize(texts: .compared) } catch {}
+            do throws(ActionError) { try permit.authorize(texts: .compared) } catch { second.withLock { $0 = error } }
             throw .stopped
         }
         let h = try Harness([backend], focus: focus, guardPolicy: Fickle())
@@ -158,7 +158,7 @@ private let click = Fixture.click
                 stop: stop, epoch: 0, clock: clock, focus: FakeFocus(Fixture.humanWindow), window: Fixture.agentWindow)
             validity.arm(since: FakeFocus(Fixture.humanWindow).trail(since: nil).mark) { _ in true }
             change(stop, clock, validity)
-            if validity.currentEpoch == 0 { try? validity.authorizeEvent(deadline: Moment(sinceOrigin: .seconds(1))) }
+            if validity.currentEpoch == 0 { try? validity.authorizeEvent(deadline: Moment(sinceOrigin: .seconds(1)), unless: nil) }
             return validity.refusal
         }
         #expect(refusal { _, _, _ in } == nil)

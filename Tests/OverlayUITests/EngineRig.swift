@@ -40,7 +40,7 @@ final class GatedBackend: InputBackend {
     func offer(_ intent: Intent, context: OfferContext) -> Offer? { Offer() }
 
     func perform(_ intent: Intent, permit: borrowing ActionPermit) async throws(ActionError) -> Delivery {
-        try permit.authorize()
+        try permit.authorize(texts: .compared)
         started.add()
         await action.pass()
         if fails.withLock({ $0 }) { throw .dispatchedUnverified(Observation("no answer")) }

@@ -48,6 +48,8 @@ enum SeatTool: String, CaseIterable {
         again; if the action is still right, repeat it, and the person is asked again. surroundings_unknown \
         means that the person would have to approve the action, but the texts that tell which item it is \
         about cannot be read. Nothing was done, and observing or trying again does not help. \
+        texts_not_compared means that Polypointer could not make sure, right before the action, that the texts \
+        around the target were still the same. Nothing was done, and trying again does not help. \
         command_goes_elsewhere means that the app could carry out this button in another of its windows, \
         because that one is its key or main window. Nothing was done. Trying again does not help until your \
         window is the main one of its app, for example after the person has left the app or closed the other \

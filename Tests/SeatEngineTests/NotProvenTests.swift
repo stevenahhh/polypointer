@@ -42,6 +42,10 @@ private final class Person: ConfirmationGate {
     var requests: [ConfirmationRequest] { asked.withLock { $0 } }
 }
 
+private extension ActionReceipt.Outcome {
+    var isUncertain: Bool { if case .uncertain = self { true } else { false } }
+}
+
 private func rate(_ intent: Intent, _ control: RiskTarget, by backend: BackendKind? = .cdp) async -> RiskAssessment {
     await ElementRiskClassifier(resolver: Shown(control)).classify(intent, context: context, by: backend)
 }
@@ -161,6 +165,33 @@ private func control(
         #expect(try await Self.run(control(word)) == [true])
         #expect(try await Self.run(control(word), .pressKey(KeyPress(key: "Space"))) == [true])
         #expect(try await Self.run(control("Copy", alsoActs: [control(word, identity: "b")])) == [true])
+    }
+
+    @Test(arguments: [0, 1])
+    func driverThatDidNotCompareTheTextsGetsNoEvent(earlier: Int) async throws {
+        let honest = FakeBackend(.cdp) { _, permit throws(ActionError) in
+            for _ in 0..<earlier { try permit.authorize(texts: .compared) }
+            try permit.authorize(texts: .notCompared)
+            return Delivery(proof: .verified(Observation("sent")), guardReport: .clean)
+        }
+        let h = try Harness([honest], classifier: ElementRiskClassifier(resolver: Shown(control("Copy"))), gate: Person())
+        let seat = try await h.seat()
+        #expect(try await h.perform(click, seat).outcome == .done(Observation("sent")))
+        let refused = try await h.perform(click, seat, risk: .risky).outcome
+        if earlier == 0 { #expect(refused == .refused(.textsNotCompared)) } else { #expect(refused.isUncertain) }
+    }
+
+    @Test func driverThatHidesTheRefusalIsNotBelievedAndNobodyTriesAgain() async throws {
+        let liar = FakeBackend(.cdp) { _, permit throws(ActionError) in
+            do throws(ActionError) { try permit.authorize(texts: .notCompared) } catch {}
+            return Delivery(proof: .verified(Observation("claimed")), guardReport: .clean)
+        }
+        let next = FakeBackend(.accessibility)
+        let h = try Harness([liar, next], classifier: ElementRiskClassifier(resolver: Shown(control("Copy"))), gate: Person())
+        let seat = try await h.seat()
+        #expect(try await h.perform(click, seat, risk: .risky).outcome.isUncertain)
+        #expect(liar.releases == [seat])
+        #expect(next.performCount == 0)
     }
 
     /// Another layout has another letter on the key, and an agent can write that one or a capital. Those ask.

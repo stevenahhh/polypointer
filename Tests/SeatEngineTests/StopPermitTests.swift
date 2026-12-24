@@ -20,10 +20,10 @@ private final class Gesture: Sendable {
         state.withLock { $0.check = check }
         let watch = check.whenStopped { [told] in told.fire() }
         defer { watch.end() }
-        try permit.authorize()
+        try permit.authorize(texts: .compared)
         began.fire()
         await goOn.wait()
-        do throws(ActionError) { try permit.authorize() } catch {
+        do throws(ActionError) { try permit.authorize(texts: .compared) } catch {
             state.withLock { $0.error = error }
             throw error
         }
@@ -175,7 +175,7 @@ private final class WatchingBackend: InputBackend {
             var events = 0, eventsAfterTheStop = 0
             while true {
                 let isAfter = hasReturned.load(ordering: .acquiring)
-                do { try permit.authorize() } catch { break }
+                do { try permit.authorize(texts: .compared) } catch { break }
                 events += 1
                 if isAfter { eventsAfterTheStop += 1 }
             }

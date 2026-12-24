@@ -18,10 +18,10 @@ private final class ToldBackend: InputBackend {
     func perform(_ intent: Intent, permit: borrowing ActionPermit) async throws(ActionError) -> Delivery {
         let watch = permit.stopCheck.whenStopped { [toldOnMainThread] in toldOnMainThread.set(Thread.isMainThread) }
         defer { watch.end() }
-        try permit.authorize()
+        try permit.authorize(texts: .compared)
         holds.set(true)
         while toldOnMainThread.value == nil { await Task.yield() }
-        try permit.authorize()
+        try permit.authorize(texts: .compared)
         throw .stopped
     }
 

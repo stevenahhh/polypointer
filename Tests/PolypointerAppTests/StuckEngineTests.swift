@@ -18,7 +18,7 @@ private final class DraggingBackend: InputBackend {
         let window = permit.window
         do throws(ActionError) {
             while !Task.isCancelled {
-                try permit.authorize()
+                try permit.authorize(texts: .compared)
                 state.withLock { $0.events[window, default: 0] += 1 }
                 await Task.yield()
             }

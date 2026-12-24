@@ -6,8 +6,8 @@ import IOKit.hid
 @MainActor
 public final class PointerReader {
     public enum Event: Sendable {
-        case moved(DeviceName, by: Int)
-        case removed(DeviceName)
+        case moved(HIDInterface, by: Int)
+        case removed
     }
 
     public enum Failure: Error, Hashable, Sendable {
@@ -20,12 +20,12 @@ public final class PointerReader {
 
     private final class Source {
         let device: IOHIDDevice
-        let name: DeviceName
+        let interface: HIDInterface
         let onEvent: @MainActor (Event) -> Void
 
-        init(_ device: IOHIDDevice, _ name: DeviceName, _ onEvent: @escaping @MainActor (Event) -> Void) {
+        init(_ device: IOHIDDevice, _ interface: HIDInterface, _ onEvent: @escaping @MainActor (Event) -> Void) {
             self.device = device
-            self.name = name
+            self.interface = interface
             self.onEvent = onEvent
         }
     }
@@ -54,7 +54,7 @@ public final class PointerReader {
         guard service != 0 else { throw .gone }
         defer { IOObjectRelease(service) }
         guard let device = IOHIDDeviceCreate(kCFAllocatorDefault, service) else { throw .gone }
-        let source = Source(device, interface.name, onEvent)
+        let source = Source(device, interface, onEvent)
         let context = Unmanaged.passUnretained(source).toOpaque()
         let axes = [kHIDUsage_GD_X, kHIDUsage_GD_Y].map {
             [kIOHIDElementUsagePageKey: kHIDPage_GenericDesktop, kIOHIDElementUsageKey: $0]
@@ -65,12 +65,12 @@ public final class PointerReader {
             let source = Unmanaged<Source>.fromOpaque(context).takeUnretainedValue()
             let distance = abs(IOHIDValueGetIntegerValue(value))
             guard distance > 0 else { return }
-            MainActor.assumeIsolated { source.onEvent(.moved(source.name, by: distance)) }
+            MainActor.assumeIsolated { source.onEvent(.moved(source.interface, by: distance)) }
         }, context)
         IOHIDDeviceRegisterRemovalCallback(device, { context, _, _ in
             guard let context else { return }
             let source = Unmanaged<Source>.fromOpaque(context).takeUnretainedValue()
-            MainActor.assumeIsolated { source.onEvent(.removed(source.name)) }
+            MainActor.assumeIsolated { source.onEvent(.removed) }
         }, context)
         IOHIDDeviceScheduleWithRunLoop(device, CFRunLoopGetMain(), CFRunLoopMode.defaultMode.rawValue)
         sources.append(source)

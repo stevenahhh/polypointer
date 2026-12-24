@@ -73,11 +73,11 @@ enum SeizeGate {
             NSSound(named: sound.rawValue)?.play()
             try? await Task.sleep(for: .seconds(1.5))
         }
-        guard let seize = await movingMouse("the SECOND mouse, the one to be seized", seconds),
-              let keep = await movingMouse("the mouse you KEEP using", seconds)
+        guard let first = await movingMouse("the SECOND mouse, the one to be seized", seconds),
+              let second = await movingMouse("the mouse you KEEP using", seconds)
         else { return ExitCode.failure }
+        let seize = first.name, keep = second.name, moved = first.interfaces.union(second.interfaces)
         let all = HIDInterface.attached()
-        let moved = Set(all.filter { ($0.name == seize || $0.name == keep) && $0.isMouse }.map(\.registryID))
         do throws(SeizeRefusal) {
             _ = try SeizePolicy.interfaces(of: seize, staying: keep, moved: moved, among: all)
         } catch {
@@ -98,12 +98,14 @@ enum SeizeGate {
 
     /// The one mouse that moves in this time. It listens to movement only.
     @MainActor
-    private static func movingMouse(_ which: String, _ seconds: Double) async -> DeviceName? {
-        var movement: [DeviceName: Int] = [:]
+    private static func movingMouse(
+        _ which: String, _ seconds: Double
+    ) async -> (name: DeviceName, interfaces: Set<UInt64>)? {
+        var movement: [HIDInterface: Int] = [:]
         let reader: PointerReader
         do {
             reader = try PointerReader(HIDInterface.attached().filter(\.isMouse), seize: false) { event in
-                if case .moved(let name, let distance) = event { movement[name, default: 0] += distance }
+                if case .moved(let interface, let distance) = event { movement[interface, default: 0] += distance }
             }
         } catch {
             Run.say("cannot listen: \(error)")
@@ -115,12 +117,12 @@ enum SeizeGate {
         cue(.stop, "stop")
         try? await Task.sleep(for: .seconds(2))
         let clear = movement.filter { $0.value >= clearMovement }
-        guard clear.count == 1, let name = clear.keys.first else {
+        guard Set(clear.keys.map(\.name)).count == 1, let name = clear.keys.first?.name else {
             Run.say(clear.isEmpty ? "no mouse moved; try again" : "more than one mouse moved; try again with one")
             return nil
         }
         Run.say("\(name) moved")
-        return name
+        return (name, Set(clear.keys.map(\.registryID)))
     }
 
     private static func movedMice(within seconds: Double) -> Set<UInt64> {
@@ -380,8 +382,7 @@ enum SeizeGate {
         excuse.setHeld(true)
         func letGo() async {
             excuse.setHeld(false)
-            holder.letGo()
-            _ = await holder.hasExited(within: answerTime)
+            await holder.end()
         }
         let (refused, second) = await refusesOthers(pair, log)
         metrics["refusedWhileHeld"] = refused
@@ -463,15 +464,14 @@ enum SeizeGate {
         cue(.move, "\(pair.seize) is seized. Unplug it now, without moving a mouse")
         metrics["unplugged"] = await becomes(attached: false) ? 1 : 0
         guard metrics["unplugged"] == 1 else {
-            holder.letGo()
-            _ = await holder.hasExited(within: answerTime)
+            await holder.end()
             return await end(false)
         }
         let childEnded = await holder.hasExited(within: answerTime)
         metrics["childEnded"] = childEnded ? 1 : 0
         if !childEnded {
             trial.fail(["childEnded": 0])
-            holder.letGo()
+            await holder.dismiss()
         }
         cue(.stop, "unplugged. Plug it in again, and then touch no mouse until the third sound")
         metrics["replugged"] = await becomes(attached: true) ? 1 : 0
@@ -648,7 +648,7 @@ private final class SeizeHolder {
         process.standardInput = input
         process.standardOutput = output
         process.terminationHandler = { [weak self] _ in
-            DispatchQueue.main.async { MainActor.assumeIsolated { self?.end() } }
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.finish() } }
         }
         let source = DispatchSource.makeReadSource(fileDescriptor: output.fileHandleForReading.fileDescriptor, queue: .main)
         source.setEventHandler { [weak self] in MainActor.assumeIsolated { _ = self?.read() } }
@@ -659,7 +659,7 @@ private final class SeizeHolder {
             return nil
         }
         log.process(process.processIdentifier, role: .app)
-        Run.atExit { [weak self] in self?.kill() }
+        Run.atExit { self.kill() }
     }
 
     func next(within seconds: Double) async -> Event? { await events.next(within: seconds) }
@@ -669,6 +669,12 @@ private final class SeizeHolder {
 
     func kill() {
         if !exited { Darwin.kill(process.processIdentifier, SIGKILL) }
+    }
+
+    /// Gives the device back, if need be by force.
+    func end() async {
+        letGo()
+        if await !hasExited(within: 5) { await dismiss() }
     }
 
     /// Without this, a child that answers too late would still take the mouse.
@@ -709,7 +715,7 @@ private final class SeizeHolder {
     }
 
     /// The child is gone, so reading what it still said ends.
-    private func end() {
+    private func finish() {
         while read() {}
         exited = true
         events.send(.ended)

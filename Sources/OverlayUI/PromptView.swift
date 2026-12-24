@@ -67,7 +67,7 @@ final class PromptView: NSView {
     }
 
     private func add(_ view: NSView, below gap: CGFloat) {
-        if let last = column.arrangedSubviews.last { column.setCustomSpacing(gap * styles.unit, after: last) }
+        if let last = column.arrangedSubviews.last { column.setCustomSpacing(styles.gap(gap), after: last) }
         column.addArrangedSubview(view)
     }
 

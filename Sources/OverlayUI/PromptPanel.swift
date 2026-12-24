@@ -105,6 +105,10 @@ final class PromptPanel: NSObject, PromptSurface, NSWindowDelegate {
         }
         var styles = TextStyles(), fitting = view(styles)
         guard let room = display?.promptArea.height else { return fitting }
+        if fitting.frame.height > room {
+            styles.spacing = 0.6
+            fitting = view(styles)
+        }
         // Margins and buttons do not shrink with the text, so one step is not enough.
         while fitting.frame.height > room, styles.scale > 0.5 {
             styles.scale *= min(room / fitting.frame.height, 0.95)

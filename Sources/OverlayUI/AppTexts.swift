@@ -134,15 +134,15 @@ final class AppBoxView: NSView {
         grid.rowAlignment = .firstBaseline
         grid.column(at: 0).width = box.labelWidth
         grid.column(at: 1).width = box.valueWidth
-        for start in starts.dropFirst() { grid.row(at: start).topPadding = 5 * unit }
+        for start in starts.dropFirst() { grid.row(at: start).topPadding = styles.gap(5) }
         grid.translatesAutoresizingMaskIntoConstraints = false
         addSubview(grid)
         let padding = AppBox.padding
         NSLayoutConstraint.activate([
             grid.leadingAnchor.constraint(equalTo: leadingAnchor, constant: padding.width * unit),
             grid.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -padding.width * unit),
-            grid.topAnchor.constraint(equalTo: topAnchor, constant: padding.height * unit),
-            grid.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -padding.height * unit),
+            grid.topAnchor.constraint(equalTo: topAnchor, constant: styles.gap(padding.height)),
+            grid.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -styles.gap(padding.height)),
         ])
     }
 

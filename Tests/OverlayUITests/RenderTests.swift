@@ -31,13 +31,13 @@ struct RenderTests {
     }
 
     private func action(
-        _ language: String, _ texts: Surroundings? = nil, names: [String] = [], intent: IntentKind = .click,
-        reason: ConfirmationReason = .risk(.risky), textsChanged: Bool = false
+        _ language: String, _ texts: Surroundings? = nil, label: String? = nil, names: [String] = [], intent: IntentKind = .click,
+        reason: ConfirmationReason = .risk(.risky), textsChanged: Bool = false, isNotProven: Bool = false
     ) -> PromptSubject {
         let typical = language == "ko" ? ["홍길동", "디자인팀", "2026년 하반기 제안서"] : ["Alice Kim", "Design team", "Proposal 2026"]
         return .action(Fixture.request(
-            label: language == "ko" ? "삭제" : "Delete", names: names, intent: intent, reason: reason,
-            surroundings: texts ?? Surroundings(typical), textsChanged: textsChanged
+            label: label ?? (language == "ko" ? "삭제" : "Delete"), names: names, intent: intent, reason: reason,
+            surroundings: texts ?? Surroundings(typical), textsChanged: textsChanged, isNotProven: isNotProven
         ))
     }
 
@@ -51,6 +51,9 @@ struct RenderTests {
                 prompt(action($0), $0, state: PromptState(isSettled: true, isClickRefused: true, waiting: 2))
             },
             Picture.row("Click with an unknown effect", "prompt-unclassified") { prompt(action($0, reason: .risk(.unclassified)), $0) },
+            Picture.row("Not proven what the target does", "prompt-not-proven") {
+                prompt(action($0, reason: .risk(.unclassified), isNotProven: true), $0)
+            },
             Picture.row("One press sets off three controls", "prompt-several") {
                 prompt(action($0, names: $0 == "ko" ? ["저장", "계정 삭제", "모두에게 전송"] : ["Save", "Delete account", "Send to everyone"]), $0)
             },
@@ -136,12 +139,20 @@ struct RenderTests {
     @Test func theDangerousWordAtTheEndOfANameIsInSight() throws {
         func three(_ language: String) -> PromptSubject { action(language, names: Self.endings(language)) }
         func one(_ language: String) -> PromptSubject { .action(Fixture.request(label: Self.endings(language)[0])) }
+        func small(_ subject: PromptSubject, _ language: String) -> NSView {
+            (try? onSmallestDisplay(subject, names(language, long: false, title: Self.longKorean))) ?? NSView()
+        }
+        func tallest(_ language: String, names: [String] = []) -> PromptSubject {
+            action(language, label: Self.endings(language)[0], names: names, reason: .pointerTakeover, textsChanged: true, isNotProven: true)
+        }
         try Picture.sheet("prompts-long-names", rows: [
             Picture.row("The dangerous word stands at the end", "prompt-ending") { prompt(one($0), $0, title: Self.longKorean) },
             Picture.row("Three long names", "prompt-several-ending") { prompt(three($0), $0) },
             Picture.row("Three long names, larger text", "prompt-several-ending-larger") { prompt(three($0), $0, scale: 1.3) },
-            Picture.row("Three long names on the smallest display", "prompt-several-ending-small") { language in
-                (try? onSmallestDisplay(three(language), names(language, long: false))) ?? NSView()
+            Picture.row("Three long names on the smallest display", "prompt-several-ending-small") { small(three($0), $0) },
+            Picture.row("The same display, with every reason above the box", "prompt-tallest-small") { small(tallest($0), $0) },
+            Picture.row("Every reason and three long names", "prompt-tallest-several-small") {
+                small(tallest($0, names: Self.endings($0)), $0)
             },
         ])
     }
@@ -152,18 +163,19 @@ struct RenderTests {
         directory.names[Fixture.seat(0)] = raw
         directory.windows[Fixture.window] = WindowDescription(appName: raw, title: raw, frame: .zero)
         let names = SeatNames(directory: directory, text: Localizer(preferences: [language]))
+        /// Asked again it has every reason that can stand above the box.
         func takeover(again: Bool, names: [String] = []) -> PromptSubject {
             .action(Fixture.request(
                 label: raw, names: names, intent: names.isEmpty ? .pointerDrag : .click, reason: .pointerTakeover,
-                surroundings: Surroundings([raw, raw, raw]), textsChanged: again
+                surroundings: Surroundings([raw, raw, raw]), textsChanged: again, isNotProven: again
             ))
         }
         let app = PromptSubject.newApp(Fixture.app(.team(identifier: raw, team: raw), name: raw, path: raw))
         let several = takeover(again: true, names: [raw, raw, raw])
         for (kind, subject) in [("action", takeover(again: false)), ("again", takeover(again: true)), ("several", several), ("app", app)] {
             let view = try onSmallestDisplay(subject, names)
-            // Only three long names need smaller text there, and it stays readable.
-            #expect(view.content.styles.scale >= (kind == "several" ? 0.8 : 1), "\(kind): \(view.content.styles.scale)")
+            // Only three long names with every reason need smaller text there, and hardly.
+            #expect(view.content.styles.scale >= (kind == "several" ? 0.95 : 1), "\(kind): \(view.content.styles.scale)")
             func fits() {
                 let frame = PromptContent.frame(size: view.fittingSize, on: Fixture.smallestDisplay)
                 #expect(Fixture.smallestDisplay.promptArea.contains(frame), "\(frame)")

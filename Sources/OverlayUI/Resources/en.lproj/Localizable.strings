@@ -49,8 +49,8 @@
 "gap.window" = "The window is not known.";
 "gap.title" = "The window has no title.";
 "gap.claimedName" = "The app gives no name.";
-"prompt.hint" = "Answer by clicking with your mouse or trackpad. Without an answer this closes within a minute and nothing happens.";
-"prompt.refused" = "That click did not count. It must come straight from a mouse or trackpad. A helper app for the mouse can change it.";
+"prompt.hint" = "Use your mouse or trackpad. No click within a minute means no.";
+"prompt.refused" = "That click did not count. Click directly, not through another app.";
 "prompt.waiting.one" = "1 more request is waiting";
 "prompt.waiting.more" = "%1$@ more requests are waiting";
 "prompt.cancel" = "Cancel";
@@ -64,9 +64,9 @@
 "prompt.resume.title" = "Resume all agents?";
 "prompt.risky" = "This may delete, pay for or send something.";
 "prompt.unclassified" = "Polypointer cannot tell what this does.";
-"prompt.notProven" = "Polypointer cannot tell what this does. It may be something other than its name says.";
-"prompt.takeover.note" = "The agent uses your real pointer for one gesture. Move the mouse to interrupt it.";
-"prompt.textsChanged" = "You approved an action like this in this window before. It was not carried out, because the texts around it had changed. Check which item this one is about.";
+"prompt.notProven" = "Polypointer cannot tell what this does.\nIt may be something other than its name says.";
+"prompt.takeover.note" = "It uses your pointer. Move the mouse to interrupt it.";
+"prompt.textsChanged" = "You approved one like this, but the texts around it changed, so it was not done. Check which item this is.";
 "prompt.newApp.setUp" = "Allow only if you set this up yourself.";
 "prompt.newApp.note" = "Any app you run can start the connection helper. The helper belongs to this app now, but another app can be behind it.";
 "prompt.newApp.behind" = "Another app can be behind this one.";

@@ -24,6 +24,12 @@ public protocol SeatDirectory: AnyObject {
     func describe(_ window: WindowRef) -> WindowDescription?
     /// Where an element is inside its window, or nil when unknown.
     func location(of element: ElementRef, in window: WindowRef) -> WindowPoint?
+    /// The windows as the person sees them now. Unlike the rest this asks the window server.
+    func windowsInView() -> WindowStack
+}
+
+extension SeatDirectory {
+    public func windowsInView() -> WindowStack { .current() }
 }
 
 /// Texts for seats and windows, shared by the cursors, the menu and the prompt.

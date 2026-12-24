@@ -9,10 +9,12 @@ final class FakeDirectory: SeatDirectory {
         Fixture.window: WindowDescription(appName: "Editor", title: "Notes", frame: CGRect(x: 100, y: 100, width: 400, height: 300)),
     ]
     var elements: [ElementRef: WindowPoint] = [:]
+    var stack = WindowStack.unknown
 
     func name(of seat: SeatID) -> String? { names[seat] }
     func describe(_ window: WindowRef) -> WindowDescription? { windows[window] }
     func location(of element: ElementRef, in window: WindowRef) -> WindowPoint? { elements[element] }
+    func windowsInView() -> WindowStack { stack }
 }
 
 /// The human works in no window at all.

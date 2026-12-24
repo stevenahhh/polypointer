@@ -26,7 +26,7 @@ public final class SeatOverlay {
     private var board = SeatBoard()
     private let watch: EngineWatch
     private var isShutDown = false
-    private var displayObserver: (any NSObjectProtocol)?
+    private var observers: [(center: NotificationCenter, token: any NSObjectProtocol)] = []
 
     /// `control` is the app's `SeatHost`, and `limits` are the limits it was created with. Nothing
     /// here resumes except a click on the resume prompt that `HardwareInputPolicy` accepts.
@@ -98,10 +98,18 @@ public final class SeatOverlay {
     /// Shows the menu bar icon, registers the stop shortcut and follows the engine. Call once.
     public func start() {
         menu.install()
-        displayObserver = NotificationCenter.default.addObserver(
-            forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
-        ) { [weak self] _ in MainActor.assumeIsolated { self?.displaysChanged() } }
+        observe(.default, NSApplication.didChangeScreenParametersNotification) { $0.displaysChanged() }
+        for change in [
+            NSWorkspace.activeSpaceDidChangeNotification, NSWorkspace.didActivateApplicationNotification,
+            NSWorkspace.didHideApplicationNotification, NSWorkspace.didUnhideApplicationNotification,
+        ] { observe(NSWorkspace.shared.notificationCenter, change) { $0.windowsChanged() } }
         follow()
+    }
+
+    private func observe(_ center: NotificationCenter, _ name: Notification.Name, _ action: @escaping @MainActor (SeatOverlay) -> Void) {
+        observers.append((center, center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { if let self { action(self) } }
+        }))
     }
 
     /// Removes everything from the screen for good, denies open prompts and refuses later ones.
@@ -109,8 +117,8 @@ public final class SeatOverlay {
     public func shutDown() {
         isShutDown = true
         watch.stop()
-        if let displayObserver { NotificationCenter.default.removeObserver(displayObserver) }
-        displayObserver = nil
+        for observer in observers { observer.center.removeObserver(observer.token) }
+        observers = []
         hotKey.disable()
         prompts.close()
         deck.closeAll()
@@ -139,7 +147,15 @@ public final class SeatOverlay {
 
     func displaysChanged() {
         deck.displaysChanged { [board, names] id in board[id].flatMap(names.spot) }
+        placeCursors()
         promptPanel?.reposition()
+    }
+
+    /// Another window can cover a cursor's place now. The window server can be a moment behind the
+    /// notification, so the look at the engine that follows places the cursors once more.
+    func windowsChanged() {
+        placeCursors()
+        watch.refreshSoon()
     }
 
     /// Stops every seat. All of the app's own ways to stop must come through here, because only
@@ -174,10 +190,10 @@ public final class SeatOverlay {
 
     var menuItems: [NSMenuItem] { menu.menu.items }
 
-    /// Every cursor shows where its agent acts and what the agent does.
+    /// A cursor stands only where the person sees the window it acts in. The menu lists every seat.
     private func placeCursors() {
-        guard !isShutDown else { return }
-        let waiting = prompts.waitingSeats
+        guard !isShutDown, !board.seats.isEmpty else { return }
+        let stack = names.directory.windowsInView(), waiting = prompts.waitingSeats
         for seat in board.seats {
             let state: CursorStyle.State = switch seat.activity {
             case _ where board.snapshot?.isStopped == true: .stopped
@@ -186,7 +202,8 @@ public final class SeatOverlay {
             default: .idle
             }
             let style = CursorStyle(slot: seat.id.slot, name: names.seat(seat.id), state: state)
-            deck.place(seat.id, style: style, at: names.spot(of: seat))
+            let spot = names.spot(of: seat).flatMap { spot in seat.lease.map { stack.shows($0, at: spot) } == true ? spot : nil }
+            deck.place(seat.id, style: style, at: spot)
         }
     }
 

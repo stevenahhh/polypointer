@@ -76,6 +76,7 @@ final class ScriptedDirectory: SeatDirectory {
         frames[window].map { WindowDescription(appName: "ProbeTarget", title: "Test", frame: $0) }
     }
     func location(of element: ElementRef, in window: SeatCore.WindowRef) -> WindowPoint? { nil }
+    func windowsInView() -> WindowStack { .unknown }
 }
 
 /// The action behind one prompt.

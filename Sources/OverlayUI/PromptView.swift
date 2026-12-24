@@ -165,7 +165,7 @@ final class PromptView: NSView {
         }
         let row = NSStackView(views: buttons)
         row.distribution = .fillEqually
-        row.spacing = 10 * styles.unit
+        row.spacing = 12 * styles.unit
         row.widthAnchor.constraint(equalToConstant: innerWidth).isActive = true
         add(row, below: 10)
     }

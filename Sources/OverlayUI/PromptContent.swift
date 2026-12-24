@@ -91,7 +91,7 @@ struct PromptContent: Equatable {
         case .resume:
             title = text(.promptResumeTitle)
             note = text(.promptResumeNote)
-            (deny, approve) = (text(.promptDeny), text(.promptResume))
+            (deny, approve) = (text(.promptCancel), text(.promptResume))
         }
         announcement = "\(title) \(voiceOverHelp)"
     }

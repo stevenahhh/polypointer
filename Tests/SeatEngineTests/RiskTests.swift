@@ -230,7 +230,7 @@ private extension RiskControl {
         let h = try Harness([backend], classifier: ElementRiskClassifier(resolver: elements), gate: gate)
 
         let seat = try await h.seat()
-        #expect(try await h.perform(.click(place), seat, risk: .risky).outcome == .refused(.staleElement))
+        #expect(try await h.perform(.click(place), seat, risk: .risky).outcome == .refused(.approvalVoid))
         #expect(gate.requests.map(\.label) == ["저장"])
         #expect(backend.performCount == 0)
     }
@@ -254,7 +254,7 @@ private extension RiskControl {
         let h = try Harness([backend], classifier: ElementRiskClassifier(resolver: elements), gate: gate)
         let seat = try await h.seat()
 
-        #expect(try await h.perform(.click(place), seat, risk: .risky).outcome == .refused(.staleElement))
+        #expect(try await h.perform(.click(place), seat, risk: .risky).outcome == .refused(.approvalVoid))
         #expect(try await h.perform(.click(place), seat, risk: .risky).outcome == .denied(.risk(.risky)))
         #expect(gate.requests.count == 2)
         #expect(backend.performCount == 0)
@@ -268,7 +268,7 @@ private extension RiskControl {
         let h = try Harness([backend], classifier: ElementRiskClassifier(resolver: elements), gate: gate)
         let seat = try await h.seat()
 
-        #expect(try await h.perform(.click(place), seat).outcome == .refused(.staleElement))
+        #expect(try await h.perform(.click(place), seat).outcome == .refused(.approvalVoid))
         #expect(backend.performCount == 0)
         #expect(try await h.perform(.click(place), seat).outcome == Fixture.verifiedClick)
         #expect(gate.requests.map(\.surroundings) == [Surroundings(["Alice"]), changed])
@@ -282,7 +282,8 @@ private extension RiskControl {
         let h = try Harness([backend], classifier: ElementRiskClassifier(resolver: elements), gate: gate)
         let seat = try await h.seat()
 
-        for _ in 0..<2 { #expect(try await h.perform(.click(place), seat).outcome == .refused(.staleElement)) }
+        #expect(try await h.perform(.click(place), seat).outcome == .refused(.approvalVoid))
+        #expect(try await h.perform(.click(place), seat).outcome == .refused(.surroundingsUnknown))
         #expect(gate.requests.count == 1)
         #expect(backend.performCount == 0)
     }
@@ -300,7 +301,7 @@ private extension RiskControl {
         let gate = HumanGate { _ in elements.set(place, to: element("Save", surroundings: Surroundings(["Bob"]))) }
         let h = try Harness([backend], classifier: ElementRiskClassifier(resolver: elements), gate: gate, guardPolicy: TakeoverPolicy())
 
-        #expect(try await h.perform(.click(place), try await h.seat()).outcome == .refused(.staleElement))
+        #expect(try await h.perform(.click(place), try await h.seat()).outcome == .refused(.approvalVoid))
         #expect(gate.requests.map(\.reason) == [.pointerTakeover])
         #expect(backend.performCount == 0)
     }

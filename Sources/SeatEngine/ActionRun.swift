@@ -56,7 +56,7 @@ extension SeatEngine {
                 guard let identity = assessed.identity, identity == basis.identity,
                       assessed.surroundings == basis.surroundings
                 else {
-                    return finish(.refused(.staleElement))
+                    return finish(.refused(.approvalVoid))
                 }
             }
 
@@ -70,7 +70,8 @@ extension SeatEngine {
                     (rated, mayRateForOne) = (choice.kind, false)
                     continue
                 }
-                guard mayPrompt, assessed.surroundings.texts != nil else { return finish(.refused(.staleElement)) }
+                guard mayPrompt else { return finish(.refused(.staleElement)) }
+                guard assessed.surroundings.texts != nil else { return finish(.refused(.surroundingsUnknown)) }
                 prompts += 1
                 switch await confirm(.risk(assessed.level), target: assessed, context: context, intent: intent, action: action) {
                 case .approved: approvedRisk = assessed

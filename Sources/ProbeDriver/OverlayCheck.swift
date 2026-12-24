@@ -1,4 +1,6 @@
 import AppKit
+import OverlayUI
+import SeatCore
 
 /// `overlay --self-check`: the rules of the harness, without a window, an event or a log.
 @MainActor
@@ -181,6 +183,22 @@ enum OverlayCheck {
         check("the engine asks the human about the click of the cases", scripted?.asked == 1 && scripted?.outcome == .denied(.risk(.risky)))
         check("the engine asks nobody when the texts around the target are unknown",
             unknown?.asked == 0 && unknown?.outcome == .refused(.surroundingsUnknown))
+        check("the reason tells a refusal of the engine from a prompt that is not on screen",
+            OverlayStage.noPrompt(wasAsked: false, screen: "s", ending: "\(ActionReceipt.Outcome.refused(.surroundingsUnknown))").contains("surroundingsUnknown")
+                && OverlayStage.noPrompt(wasAsked: true, screen: "its panel is not visible", ending: "e").contains("its panel is not visible"))
+
+        let content = NSView(frame: CGRect(x: 0, y: 0, width: 300, height: 100)), row = NSView(frame: content.bounds)
+        content.addSubview(row)
+        // Allow is on the left here, and there is a third button.
+        for (x, name) in [(0.0, PromptPart.approve), (100, NSUserInterfaceItemIdentifier("details")), (200, PromptPart.deny)] {
+            let button = NSButton(frame: CGRect(x: x, y: 0, width: 90, height: 30))
+            button.identifier = name
+            row.addSubview(button)
+        }
+        let found = OverlayStage.promptButtons(in: content)
+        check("a button of the prompt is found by its name, not by its place", found?.allow.frame.minX == 0 && found?.deny.frame.minX == 200)
+        row.subviews[0].removeFromSuperview()
+        check("a missing button is noticed", OverlayStage.promptButtons(in: content) == nil)
     }
 
     private static func checkInbox(_ check: (String, Bool) -> Void) async {

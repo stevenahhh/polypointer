@@ -89,17 +89,22 @@ final class ScriptedDirectory: SeatDirectory {
 }
 
 /// The action behind one prompt.
+/// Why an action brought up no prompt.
+struct NoPrompt: Error { let reason: String }
+
 @MainActor
 final class Question {
-    let shownAt: Double
+    fileprivate(set) var shownAt = 0.0
     private(set) var receipt: ActionReceipt?
     private let task: Task<ActionReceipt, Never>
 
-    init(_ task: Task<ActionReceipt, Never>, shownAt: Double) {
+    init(_ task: Task<ActionReceipt, Never>) {
         self.task = task
-        self.shownAt = shownAt
         Task { receipt = await task.value }
     }
+
+    /// How the action ended, in the words of the engine. They hold no text of an app.
+    var ending: String { receipt.map { "\($0.outcome)" } ?? "no receipt" }
 
     func cancel() { task.cancel() }
 }
@@ -115,6 +120,7 @@ final class OverlayStage {
     private(set) var seats: [SeatID] = []
     let windows: [SeatCore.WindowRef]
     private let backend = ScriptedBackend()
+    private let gate = PromptGate()
     /// Leads to the menu, which the overlay does not offer.
     private let ownItem = NSMenuItem(title: "ProbeDriver", action: nil, keyEquivalent: "")
     private(set) var menuIsOpen = false
@@ -122,7 +128,6 @@ final class OverlayStage {
 
     init(pid: pid_t, promptTimeout: Duration = .seconds(60), onMenuOpened: @escaping @MainActor () -> Void = {}) throws {
         let limits = EngineLimits(confirmationTimeout: promptTimeout, releaseTimeout: .seconds(1))
-        let gate = PromptGate()
         host = try Self.makeHost(backend, ScriptedRisk(), gate, limits)
         windows = (1...4).map { SeatCore.WindowRef(pid: pid, windowID: UInt32($0)) }
         overlay = SeatOverlay(
@@ -211,20 +216,19 @@ final class OverlayStage {
     // MARK: Prompts
 
     var promptPanel: NSPanel? {
-        NSApp.windows.lazy.compactMap { $0 as? NSPanel }.first {
-            $0.isVisible && !$0.ignoresMouseEvents && $0.level.rawValue == NSWindow.Level.statusBar.rawValue + 1
-        }
+        NSApp.windows.lazy.compactMap { $0 as? NSPanel }.first { $0.identifier == PromptPart.panel && $0.isVisible }
     }
 
-    /// Deny is the left button and Allow the right one, in every language.
-    var promptButtons: (deny: NSView, allow: NSView)? {
-        guard let content = promptPanel?.contentView else { return nil }
-        let buttons = Self.buttons(in: content).sorted { $0.convert($0.bounds, to: nil).minX < $1.convert($1.bounds, to: nil).minX }
-        return buttons.count == 2 ? (buttons[0], buttons[1]) : nil
+    var promptButtons: (deny: NSView, allow: NSView)? { promptPanel?.contentView.flatMap(Self.promptButtons) }
+
+    /// Found by their names, whatever the layout and the texts are.
+    static func promptButtons(in content: NSView) -> (deny: NSView, allow: NSView)? {
+        guard let deny = view(PromptPart.deny, in: content), let allow = view(PromptPart.approve, in: content) else { return nil }
+        return (deny, allow)
     }
 
-    private static func buttons(in view: NSView) -> [NSButton] {
-        view.subviews.flatMap { ($0 as? NSButton).map { [$0] } ?? buttons(in: $0) }
+    private static func view(_ name: NSUserInterfaceItemIdentifier, in view: NSView) -> NSView? {
+        view.identifier == name ? view : view.subviews.lazy.compactMap { Self.view(name, in: $0) }.first
     }
 
     /// The middle of a view, global with the origin at the top left.
@@ -236,17 +240,27 @@ final class OverlayStage {
 
     var clicksCarriedOut: Int { backend.clicks }
 
-    /// An action the human must confirm. Nil when its prompt does not appear within a second.
-    func ask(seat: Int = 0) async -> Question? {
-        let before = promptPanel?.contentView
-        let action = Task { [host, id = seats[seat]] in
-            await host.engine.perform(Self.click, seat: id)
+    /// An action the human must confirm, with its prompt on screen. Fails when the action ends without one, or
+    /// after a second.
+    func ask(seat: Int = 0) async throws(NoPrompt) -> Question {
+        let before = promptPanel?.contentView, asked = gate.asked
+        let question = Question(Task { [host, id = seats[seat]] in await host.engine.perform(Self.click, seat: id) })
+        func isShown() -> Bool { promptPanel?.contentView.map { $0 !== before } ?? false }
+        _ = await Self.wait(1) { isShown() || question.receipt != nil }
+        if isShown(), question.receipt == nil {
+            question.shownAt = ProcessInfo.processInfo.systemUptime
+            return question
         }
-        guard await Self.wait(1, until: { self.promptPanel?.contentView.map { $0 !== before } ?? false }) else {
-            action.cancel()
-            return nil
-        }
-        return Question(action, shownAt: ProcessInfo.processInfo.systemUptime)
+        let wasAsked = gate.asked != asked
+        let panel = NSApp.windows.first { $0.identifier == PromptPart.panel }
+        let screen = panel.map { $0.isVisible ? "its panel is visible, with the old prompt or none" : "its panel is not visible" } ?? "it has no panel"
+        question.cancel()
+        _ = await Self.wait(1) { question.receipt != nil }
+        throw NoPrompt(reason: Self.noPrompt(wasAsked: wasAsked, screen: screen, ending: question.ending))
+    }
+
+    static func noPrompt(wasAsked: Bool, screen: String, ending: String) -> String {
+        (wasAsked ? "the engine asked, but the prompt did not appear: \(screen)" : "the engine did not ask") + "; the action ended as \(ending)"
     }
 
     /// Ends the prompt without an answer and waits until it is gone.

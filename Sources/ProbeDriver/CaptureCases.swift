@@ -151,6 +151,10 @@ final class CaptureCases {
                     origin = CGPoint(x: left + 10, y: a.frame.maxY - 200)
                 }
                 guard let origin else { continue }
+                // B would then be shown on one of the two only, although its frame spans both.
+                guard !NSScreen.screensHaveSeparateSpaces else {
+                    throw Untested(what: "a window on two displays: every display has its own Space (Mission Control setting)")
+                }
                 let scene = try await place(CGRect(origin: origin, size: Self.base.size))
                 try await focus("A")
                 return try await repeated(limit ?? 5, key: "A") { trial in await self.expectImage(scene, trial) }

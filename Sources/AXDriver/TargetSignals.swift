@@ -68,7 +68,7 @@ extension AccessibilityDriver {
             return TargetSignals(
                 role: content.role, label: content.label, visibleText: try visibleText(of: found, content),
                 surroundings: surroundings, isInListItem: outline.isInItem(index),
-                isInDialogOrBar: Self.isInDialogOrBar(path), isSecure: content.isSecure,
+                isInDialogOrBar: Self.isInDialogOrBar(path) { outline.index(of: found.path[$0]).flatMap(outline.isInItem) == false }, isSecure: content.isSecure,
                 takesInsertedText: takesInsertedText(found, content),
                 isDefaultButton: defaultButton == found.element,
                 defaultButtonLabel: try defaultButton.flatMap(label),
@@ -101,11 +101,16 @@ extension AccessibilityDriver {
     }
 
     /// `path` leads from the window to the target. What is around web content comes from the app and counts.
-    static func isInDialogOrBar(_ path: [AXAttributes]) -> Bool? {
+    /// A toolbar counts when `isOutsideOfItems` is true for its place in the path: a card can have one too.
+    static func isInDialogOrBar(_ path: [AXAttributes], isOutsideOfItems: (Int) -> Bool) -> Bool? {
         let web = path.firstIndex { $0.role == "AXWebArea" }
-        let isProven = path[..<(web ?? path.count - 1)].contains {
-            ["AXSheet", "AXPopover", "AXToolbar"].contains($0.role)
-                || $0.role == "AXWindow" && ["AXDialog", "AXSystemDialog"].contains($0.subrole)
+        let isProven = path.indices.prefix(web ?? path.count - 1).contains { index in
+            switch path[index].role {
+            case "AXSheet", "AXPopover": true
+            case "AXToolbar": isOutsideOfItems(index)
+            case "AXWindow": ["AXDialog", "AXSystemDialog"].contains(path[index].subrole)
+            default: false
+            }
         }
         if isProven { return true }
         guard web == nil, let target = path.last else { return nil }

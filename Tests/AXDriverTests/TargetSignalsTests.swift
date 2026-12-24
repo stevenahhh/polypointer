@@ -325,16 +325,30 @@ import Testing
         #expect(try await harness.signals(harness.ref("Cancel")).isInListItem == false)
     }
 
-    /// A sidebar and the content beside it: in a split view, or one of the two scrolls or has a toolbar.
-    @Test(arguments: [("AXSplitGroup", 9, "AXGroup"), ("AXGroup", 20, "AXScrollArea"), ("AXGroup", 9, "AXToolbar")] as [(String, Int32, String)])
-    func aControlInAPaneIsInNoListItem(parent: String, holder: Int32, part: String) async throws {
+    /// Only a split view says that its parts are panes. A card can hold a scroll area or a toolbar too.
+    @Test(arguments: [("AXSplitGroup", 9, "AXGroup", false), ("AXGroup", 9, "AXScrollArea", nil), ("AXGroup", 20, "AXScrollArea", nil),
+                      ("AXGroup", 9, "AXToolbar", nil)] as [(String, Int32, String, Bool?)])
+    func onlyAPartOfASplitViewIsAPane(parent: String, holder: Int32, part: String, expected: Bool?) async throws {
         app.add(8, parent)
         app.add(9, "AXGroup", to: 8)
         app.addButton(10, "Save", to: 9)
         app.add(20, "AXGroup", to: 8)
         app.add(21, "AXStaticText", value: .text("Folders"), to: 20)
         app.add(22, part, to: holder)
-        #expect(try await harness.signals(harness.ref("Save")).isInListItem == false)
+        #expect(try await harness.signals(harness.ref("Save")).isInListItem == expected)
+    }
+
+    /// Lists and tables side by side can be items, and whether scroll areas are is not known.
+    @Test(arguments: [("AXList", true), ("AXTable", true), ("AXScrollArea", nil), ("AXTabGroup", nil), ("AXWebArea", nil)] as [(String, Bool?)])
+    func aContainerBesideAnotherWithTheSameButton(role: String, expected: Bool?) async throws {
+        for id in [Int32(10), 30] {
+            app.add(id, role)
+            app.add(id + 1, "AXStaticText", value: .text("Order \(id)"), to: id)
+            app.addButton(id + 2, "Cancel", to: id)
+        }
+        _ = try await harness.observe()
+        let ref = try #require(harness.driver.references.reference(to: FakeApp.element(12), in: FakeApp.leased))
+        #expect(try await harness.signals(ref).isInListItem == expected)
     }
 
     /// Only one of the cards can be cancelled, and nothing says that they are not items.
@@ -383,6 +397,17 @@ import Testing
         #expect(try await isInDialogOrBar() == expected)
     }
 
+    /// The toolbar of a card is no place where Cancel only closes something.
+    @Test func aToolbarInACardIsNoBarOfTheWindow() async throws {
+        for id in [Int32(10), 30] {
+            app.add(id, "AXGroup")
+            app.add(id + 1, "AXStaticText", value: .text("Order \(id)"), to: id)
+        }
+        app.add(12, "AXToolbar", to: 10)
+        app.addButton(13, "Cancel", to: 12)
+        #expect(try await isInDialogOrBar() == false)
+    }
+
     @Test(arguments: [("AXDialog", true), ("AXSystemDialog", true), ("AXStandardWindow", false), ("AXFloatingWindow", false)])
     func aWindowSaysWhetherItIsADialog(subrole: String, expected: Bool) async throws {
         app.change { state in state.change(FakeApp.root) { $0.attributes.subrole = subrole } }
@@ -400,7 +425,7 @@ import Testing
 
     @Test func aWindowThatDidNotSayWhatItIsMayBeADialog() {
         let button = AXAttributes(role: "AXButton")
-        #expect(AccessibilityDriver.isInDialogOrBar([AXAttributes(role: "AXWindow", isSecure: true), button]) == nil)
-        #expect(AccessibilityDriver.isInDialogOrBar([AXAttributes(role: "AXWindow"), button]) == false)
+        #expect(AccessibilityDriver.isInDialogOrBar([AXAttributes(role: "AXWindow", isSecure: true), button]) { _ in false } == nil)
+        #expect(AccessibilityDriver.isInDialogOrBar([AXAttributes(role: "AXWindow"), button]) { _ in false } == false)
     }
 }

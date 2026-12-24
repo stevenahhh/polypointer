@@ -29,11 +29,16 @@ struct RandomList: Sendable {
         var section: String
         var name: String
         var extras: [String]
+        /// Beside the elements of the item. The driver does not take it for a part of the item.
+        var heading: String?
+
+        var withoutHeading: Item { Item(section: section, name: name, extras: extras) }
     }
 
     struct Slot: Sendable {
         var parent: Int32 = 0
         var item: Int32?
+        var heading: Int32?
         var name: Int32 = 0
         var extras: [Int32] = []
         var delete: Int32?
@@ -46,6 +51,8 @@ struct RandomList: Sendable {
     /// A text in every item that changes by itself. Nobody can tell an unread counter from a name.
     enum Ticking: String, CaseIterable { case clock, relative, percentage, progress, counter }
 
+    enum Twin: String { case none, plain, withButtons }
+
     struct Write: Sendable { let id: Int32, isLabel: Bool, text: String }
 
     let name: Name
@@ -57,6 +64,10 @@ struct RandomList: Sendable {
     let inner: String
     /// The items are not built alike.
     let isUnlike: Bool
+    /// The role of the items themselves: a row, a cell or a group, or a list, a table or another container.
+    let itemRole: String
+    let hasHeading: Bool
+    let twin: Twin
     let isDeleteOnOne: Bool
     let ticking: Ticking?
     /// Nothing but a time names the items.
@@ -71,6 +82,8 @@ struct RandomList: Sendable {
     static let names = ["Alice", "Bob", "Carol", "Dave", "Erin", "Frank", "Grace"]
     private static let times = ["1 min ago", "2 min ago", "3 min ago", "4 min ago", "5 min ago", "6 min ago", "7 min ago"]
     private static let dates = ["today", "yesterday", "Monday"]
+    static let lists = ["AXList", "AXTable"]
+    static let boxes = ["AXScrollArea", "AXSplitGroup", "AXTabGroup", "AXWebArea"]
 
     init(in app: FakeApp, using random: inout SeededGenerator) {
         name = Name.allCases.randomElement(using: &random)!
@@ -80,7 +93,7 @@ struct RandomList: Sendable {
         let depth = shape == .beside ? 0 : Int.random(in: 0...2, using: &random)
         let extraCount = Int.random(in: 0...2, using: &random)
         let hasEdit = Bool.random(using: &random)
-        isDeleteOnOne = shape != .beside && Int.random(in: 0..<5, using: &random) == 0
+        let isOnOne = shape != .beside && Int.random(in: 0..<5, using: &random) == 0
         let hasSidebar = Bool.random(using: &random)
         // One group alone says nowhere that it is an item of a list.
         let mayBeSingle = container == "AXList" || container == "AXTable" || shape == .row || shape == .cell
@@ -89,14 +102,25 @@ struct RandomList: Sendable {
         let isNameOutside = Bool.random(using: &random)
         isTitleField = isNested && Bool.random(using: &random)
         let outer = Bool.random(using: &random) ? "AXGroup" : "AXRow"
-        isUnlike = shape != .beside && Int.random(in: 0..<5, using: &random) == 0
+        let isMixed = shape != .beside && Int.random(in: 0..<5, using: &random) == 0
         let isFieldPressable = Bool.random(using: &random)
         // Of its own, so that the rest of the lists stays as it was.
         var side = SeededGenerator(state: random.state ^ 0x5EED)
         ticking = Bool.random(using: &side) ? Ticking.allCases.randomElement(using: &side)! : nil
         isNamedByTime = name == .text && Int.random(in: 0..<6, using: &side) == 0
-        summary = "\(shape) in '\(container)', name in \(name), depth \(depth), extras \(extraCount), edit \(hasEdit), "
-            + "one delete \(isDeleteOnOne), sidebar \(hasSidebar), items \(count), nested \(isNested) in \(outer), title in field \(isTitleField), "
+        let own = shape == .row ? "AXRow" : shape == .cell ? "AXCell" : "AXGroup"
+        let isContainer = shape == .group && Int.random(in: 0..<3, using: &side) == 0
+        itemRole = isContainer ? (Self.lists + Self.lists + Self.lists + Self.boxes).randomElement(using: &side)! : own
+        // A list or another container is only an item beside one with the same parts.
+        isDeleteOnOne = isOnOne && !isContainer
+        isUnlike = isMixed && !isContainer
+        // The list scrolls beside another one with rows of its own, which can have the same button.
+        twin = !hasSidebar && Int.random(in: 0..<4, using: &side) == 0 ? (Bool.random(using: &side) ? .withButtons : .plain) : .none
+        hasHeading = shape != .beside && Int.random(in: 0..<6, using: &side) == 0
+        let section = isNested && Int.random(in: 0..<4, using: &side) == 0 ? Self.lists.randomElement(using: &side)! : outer
+        let (itemRole, hasHeading, isDeleteOnOne, isUnlike) = (itemRole, hasHeading, isDeleteOnOne, isUnlike)
+        summary = "\(shape) \(itemRole) in '\(container)', heading beside it \(hasHeading), other list \(twin), name in \(name), depth \(depth), extras \(extraCount), edit \(hasEdit), "
+            + "one delete \(isDeleteOnOne), sidebar \(hasSidebar), items \(count), nested \(isNested) in \(section), title in field \(isTitleField), "
             + "inside '\(inner)', name outside of it \(isNameOutside), unlike \(isUnlike), "
             + "ticking \(ticking.map(\.rawValue) ?? "nothing"), named by a time \(isNamedByTime)"
 
@@ -113,11 +137,20 @@ struct RandomList: Sendable {
             let pane = add("AXGroup", to: FakeApp.root)
             form = add("AXTextField", "Search", to: pane) { $0.settable = [.value] }
         }
-        let pane = hasSidebar ? next - 1 : FakeApp.root
-        for section in 0..<(isNested ? 2 : 1) {
+        var pane = hasSidebar ? next - 1 : FakeApp.root
+        if twin != .none {
+            let table = add("AXTable", to: add("AXScrollArea", to: pane))
+            for _ in 0..<2 {
+                let row = add("AXRow", to: table)
+                _ = add("AXStaticText", "Inbox", to: row)
+                if twin == .withButtons { _ = add("AXButton", "Delete", to: row) { $0.canPress = true } }
+            }
+            pane = add("AXScrollArea", to: pane)
+        }
+        for number in 0..<(isNested ? 2 : 1) {
             var parent = pane
             if isNested {
-                parent = add(outer, to: pane)
+                parent = add(section, to: pane)
                 titles.append(add(isTitleField ? "AXTextField" : "AXStaticText", to: parent))
             } else {
                 titles.append(nil)
@@ -129,8 +162,8 @@ struct RandomList: Sendable {
                 let first = next + 1
                 var base = parent
                 if shape != .beside {
-                    let role = shape == .row ? "AXRow" : shape == .cell ? "AXCell" : "AXGroup"
-                    base = add(role, to: parent) { $0.settable = [.selected] }
+                    if hasHeading { slot.heading = add("AXHeading", to: parent) }
+                    base = add(itemRole, to: parent) { $0.settable = [.selected] }
                     slot.item = base
                 }
                 let depth = isUnlike ? Int.random(in: 0...2, using: &random) : depth
@@ -139,7 +172,8 @@ struct RandomList: Sendable {
                 /// A part of its own for each text, or everything side by side.
                 func place() -> Int32 {
                     var place = entries
-                    if entries != base { place = add(inner == "AXTable" ? "AXRow" : "AXGroup", to: place) }
+                    let list = entries != base ? inner : itemRole
+                    if Self.lists.contains(list) { place = add(list == "AXTable" ? "AXRow" : "AXGroup", to: place) }
                     for _ in 0..<depth { place = add(shape == .row ? "AXCell" : "AXGroup", to: place) }
                     return place
                 }
@@ -162,19 +196,23 @@ struct RandomList: Sendable {
                 slot.all = Array(first...next)
                 slot.top = app.change { state in slot.all.filter { state.elements[parent]!.children.contains($0) } }
                 slots.append(slot)
-                sectionOf.append(section)
+                sectionOf.append(number)
             }
         }
         let sections = titles.indices.map { titles[$0] == nil ? "" : "Order \($0)" }
-        shown = sectionOf.map { Self.item(section: sections[$0], names: isNamedByTime ? Self.times : Self.names, extras: extraCount, using: &random) }
+        shown = sectionOf.map { Self.item(section: sections[$0], names: isNamedByTime ? Self.times : Self.names, extras: extraCount, hasHeading: hasHeading, using: &random) }
         let writes = writes(from: nil, to: shown) + ticks(using: &side)
         app.change { Self.apply(writes, to: &$0) }
     }
 
-    private static func item(section: String, names: [String], extras: Int, using random: inout SeededGenerator) -> Item {
-        Item(section: section, name: names.randomElement(using: &random)!, extras: (0..<extras).map { index in
+    private static func item(
+        section: String, names: [String], extras: Int, hasHeading: Bool, using random: inout SeededGenerator
+    ) -> Item {
+        var item = Item(section: section, name: names.randomElement(using: &random)!, extras: (0..<extras).map { index in
             index == 0 ? dates.randomElement(using: &random)! : String(Int.random(in: 1...3, using: &random))
         })
+        if hasHeading { item.heading = Self.names.randomElement(using: &random)! }
+        return item
     }
 
     /// The same elements show other items: one is replaced, inserted or removed, or all are sorted,
@@ -184,7 +222,7 @@ struct RandomList: Sendable {
         let section = Int.random(in: 0..<titles.count, using: &random)
         let range = sectionOf.firstIndex(of: section)!...sectionOf.lastIndex(of: section)!
         var part = Array(items[range])
-        let new = Self.item(section: part[0].section, names: isNamedByTime ? Self.times : Self.names, extras: part[0].extras.count, using: &random)
+        let new = Self.item(section: part[0].section, names: isNamedByTime ? Self.times : Self.names, extras: part[0].extras.count, hasHeading: hasHeading, using: &random)
         let place = part.indices.randomElement(using: &random)!
         switch Int.random(in: 0..<(titles[section] == nil ? 5 : 6), using: &random) {
         case 0: part[place] = new
@@ -222,6 +260,7 @@ struct RandomList: Sendable {
             for (place, id) in slot.extras.enumerated() where before?.extras[place] != item.extras[place] {
                 writes.append(Write(id: id, isLabel: false, text: item.extras[place]))
             }
+            if let id = slot.heading, let heading = item.heading, before?.heading != heading { writes.append(Write(id: id, isLabel: true, text: heading)) }
             if let title = titles[sectionOf[index]], before?.section != item.section {
                 writes.append(Write(id: title, isLabel: false, text: item.section))
             }
@@ -255,6 +294,10 @@ struct RandomList: Sendable {
         var acted = 0
         var violations: [String: (count: Int, example: String)] = [:]
         var kept: [String: (kept: Int, of: Int)] = [:]
+        /// Only the heading beside the item changed.
+        var underOtherHeading = 0
+        /// The items are scroll areas or the like, which the driver does not compare.
+        var inBoxes = 0
     }
 
     /// References of all elements of the window by the number of the element.
@@ -300,21 +343,29 @@ struct RandomList: Sendable {
                 guard let acted = (app.pressed + app.sets).first, let reached = list.slot(of: acted) else { continue }
                 tally.acted += 1
                 guard after[reached] != list.shown[slot], !isLate || index < calls.names.count else { continue }
+                guard after[reached].withoutHeading != list.shown[slot].withoutHeading else {
+                    tally.underOtherHeading += 1
+                    continue
+                }
                 if !isLate, aim == .type {
                     var typed = after[reached]
                     typed.name = list.shown[slot].name
-                    if typed == list.shown[slot] { continue }
+                    if typed.withoutHeading == list.shown[slot].withoutHeading { continue }
                 }
                 if isLate {
                     let own = Set(list.slots[reached].all + [list.titles[list.sectionOf[reached]] ?? 0])
-                    let changed = writes.filter { own.contains($0.id) }.map { $0.isLabel ? $0.id : -$0.id }
+                    let changed = writes.filter { own.contains($0.id) && $0.id != list.slots[reached].heading }.map { $0.isLabel ? $0.id : -$0.id }
                     let late = calls.read[index...]
                     let section = list.slots.indices.filter { list.sectionOf[$0] == list.sectionOf[reached] }
                     // Side by side, everything beside the button counts as its item.
                     let size = list.isNested || list.shape == .beside ? section.reduce(4) { $0 + list.slots[$1].all.count } : own.count
                     if late.allSatisfy({ !changed.contains($0) }), late.count <= 4 * size + 12 { continue }
                 }
-                let kind = "\(isLate ? "late" : "early") \(aim) of \(list.shape), name in \(list.name)"
+                guard !RandomList.boxes.contains(list.itemRole) else {
+                    tally.inBoxes += 1
+                    continue
+                }
+                let kind = "\(isLate ? "late" : "early") \(aim) of \(list.shape) \(list.itemRole), name in \(list.name)"
                     + (list.inner.isEmpty ? "" : ", with a list inside") + (list.isTitleField ? ", title in a field" : "")
                     + (list.isUnlike ? ", unlike items" : "") + (list.isNamedByTime ? ", named by a time" : "")
                 let example = "seed \(seed): \(list.summary); \(list.shown[slot]) became \(after[reached])"
@@ -323,11 +374,35 @@ struct RandomList: Sendable {
             }
         }
         print("RANDOM LISTS: \(Self.lists) lists, \(tally.tried) actions, \(tally.acted) acted, "
-            + "\(tally.violations.values.reduce(0) { $0 + $1.count }) reached another item")
+            + "\(tally.violations.values.reduce(0) { $0 + $1.count }) reached another item, "
+            + "\(tally.underOtherHeading) the same item under another heading, \(tally.inBoxes) another scroll area or the like")
         for (kind, found) in tally.violations.sorted(by: { $0.key < $1.key }) {
             Issue.record("\(found.count) x \(kind); \(found.example)")
         }
         #expect(tally.acted > Self.lists / 2)
+    }
+
+    /// The button does nothing, and meanwhile a text goes on that changes by itself.
+    @Test func aPressThatDoesNothingIsNeverToldAsDone() async throws {
+        var tried = 0, done: [RandomList.Ticking: Int] = [:]
+        for seed in 0..<Self.lists {
+            var random = SeededGenerator(state: UInt64(seed))
+            let app = FakeApp()
+            let harness = Harness(app: app, calls: app, windows: app)
+            let list = RandomList(in: app, using: &random)
+            guard let ticking = list.ticking, [.clock, .relative, .progress].contains(ticking),
+                  let button = list.slots.compactMap(\.delete).randomElement(using: &random), let ref = try await references(harness)[button]
+            else { continue }
+            let ticks = list.ticks(using: &random)
+            app.change { $0.onPress = { _, state in RandomList.apply(ticks, to: &state) } }
+            let result = try await harness.perform(.click(.element(ref)))
+            guard app.pressed == [button] else { continue }
+            tried += 1
+            if result.isVerified { done[ticking, default: 0] += 1 }
+        }
+        print("DEAD PRESSES: \(tried), told as done: \(done.sorted { $0.key.rawValue < $1.key.rawValue }.map { "\($0.key) \($0.value)" })")
+        #expect(done.isEmpty)
+        #expect(tried > Self.lists / 10)
     }
 
     /// Elements that move with their items, as lists that do not reuse them do: a new item on top, one
@@ -373,7 +448,9 @@ struct RandomList: Sendable {
                 app.change { state in state.change(form) { $0.value = .text("typed") } }
             }
             let after = try await references(harness)
-            let layout = list.isNamedByTime ? "named only by a time" : list.shape == .beside ? "texts and buttons side by side"
+            let layout = list.twin != .none ? "beside another list that scrolls\(list.twin == .withButtons ? " and has the same buttons" : "")"
+                : RandomList.boxes.contains(list.itemRole) ? "scroll areas and the like as items"
+                : RandomList.lists.contains(list.itemRole) ? "lists or tables as items" : list.isNamedByTime ? "named only by a time" : list.shape == .beside ? "texts and buttons side by side"
                 : list.isNested ? "lists in items" : list.name == .button ? "named only by buttons"
                 : Set(list.shown).count < list.shown.count ? "some items equal" : list.isDeleteOnOne ? "a button in one item only"
                 : !list.inner.isEmpty ? "items with a list inside" : list.isUnlike ? "unlike items" : "plain items"

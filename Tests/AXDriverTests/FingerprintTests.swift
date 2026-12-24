@@ -150,6 +150,24 @@ import Testing
         #expect(app.pressed.isEmpty)
     }
 
+    /// One table or list for each order, with the number in its first entry and the button in its last.
+    @Test(arguments: [("AXTable", "AXRow"), ("AXList", "AXGroup")]) func aListThatIsTheItemCountsWhole(list: String, row: String) async throws {
+        for (id, name) in [(Int32(10), "Order 17"), (30, "Order 18")] {
+            app.add(id, list)
+            app.add(id + 1, row, to: id)
+            app.add(id + 2, "AXStaticText", value: .text(name), to: id + 1)
+            app.add(id + 3, row, to: id)
+            app.add(id + 4, "AXStaticText", value: .text("2 items"), to: id + 3)
+            app.addButton(id + 5, "Delete", to: id + 3)
+        }
+        let ref = try await deleteButtons()[0]
+        #expect(try await harness.signals(ref).surroundings.texts == ["2 items", "Order 17"])
+        app.change { state in state.change(12) { $0.value = .text("Order 19") } }
+        #expect(try await signalsAreStale(ref))
+        #expect(try await press(ref) == .notDispatched(.surroundingsChanged))
+        #expect(app.pressed.isEmpty)
+    }
+
     @Test func aNewRowOnTopKeepsTheOtherReferences() async throws {
         for row in Int32(1)...20 { addRow(row * 10, "Mail \(row)") }
         let before = try await harness.observe().elements.map(\.ref)

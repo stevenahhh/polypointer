@@ -13,10 +13,14 @@ import SystemKit
 /// pane would end every reference with each new mail, so less of it counts: not what fields contain,
 /// not the lists in it, and not its parts that hold something like the target, which are other items.
 ///
-/// Three things are given up. An item without siblings of its shape is not told by a field or by such
-/// a part. An element without a sibling of its role says nowhere that it is an item, such as the only
-/// group beside a list. And windows, sheets, split views, tab groups, scroll areas, web areas and lists
-/// are never items themselves, because two of them side by side are usually panes.
+/// A list or a table counts whole only when a sibling of its role holds something like the target.
+///
+/// Given up are: an item without siblings of its shape when only a field or such a part names it. An
+/// element without a sibling of its role, which says nowhere that it is an item, such as the only group
+/// beside a list. A heading beside an item, which is not a part of it, such as the title above a group
+/// or the section row above its rows. And scroll areas, split views, tab groups and web areas as items,
+/// because two of them side by side usually are panes; whether something in one of these is in an item
+/// is reported as unknown.
 struct Fingerprint: Hashable, Sendable {
     enum Certainty: Hashable, Sendable {
         case known
@@ -79,7 +83,6 @@ final class TreeOutline {
     ])
     private static let listRoles: Set<String> = ["AXList", "AXTable", "AXOutline", "AXGrid", "AXBrowser"]
     private static let containerRoles = listRoles.union(["AXWindow", "AXSheet", "AXWebArea", "AXScrollArea", "AXSplitGroup", "AXTabGroup"])
-    private static let paneRoles: Set<String> = ["AXScrollArea", "AXSplitGroup", "AXTabGroup", "AXWebArea", "AXToolbar"]
     private static let openingRoles: Set<String> = ["AXSheet", "AXDrawer", "AXPopover", "AXMenu"]
 
     /// What makes elements look alike: of a control its name, of anything else the texts that can name it.
@@ -274,12 +277,12 @@ final class TreeOutline {
         let isBesideAlike = Set(beside).count < beside.count
         var start = isBesideAlike ? last - 1 : nil
         var whole = start
-        for level in path.indices.dropFirst() where isItem(path[level]) && !(level == last && isControl(target)) {
+        for level in path.indices.dropFirst() where !(level == last && isControl(target)) {
+            let index = path[level]
+            let isListed = isRow(index) || isBesideLike(target, path[level...])
+            guard isItem(index) || Self.listRoles.contains(nodes[index].content.role) && isListed else { continue }
             start = min(start ?? level, level)
-            let alike = siblings(of: path[level]).filter { nodes[$0].content.role == nodes[path[level]].content.role }
-            guard isRow(path[level]) || alike.contains(where: {
-                holdsLike(target, $0, path[level...]) || !isWhole[$0] || !fields(in: $0).isDisjoint(with: fields(in: path[level]))
-            }) else { continue }
+            guard isListed || alike(index).contains(where: { !isWhole[$0] || !fields(in: $0).isDisjoint(with: fields(in: index)) }) else { continue }
             whole = min(whole ?? level, level)
             break
         }
@@ -287,21 +290,24 @@ final class TreeOutline {
     }
 
     /// Whether the target is, or belongs to, an item of a list. Nil when that cannot be told: not all around
-    /// it was read, or something around it has a sibling of its role and is not known to be a pane.
+    /// it was read, or something around it has a sibling of its role. Only the parts of a split view are known to be panes.
     func isInItem(_ target: Int) -> Bool? {
         let scope = scope(of: target), path = scope.path
         if scope.whole != nil { return true }
-        let isKnown = path.dropLast().allSatisfy { nodes[$0].isWhole } && path.dropFirst().allSatisfy { index in
-            !isItem(index) || index == target && isControl(target) || isPane(index)
+        let isKnown = path.dropLast().allSatisfy { nodes[$0].isWhole } && path.indices.dropFirst().allSatisfy { level in
+            let index = path[level]
+            if level == path.count - 1, isControl(target) { return true }
+            let isPart = nodes[path[level - 1]].content.role == "AXSplitGroup" && !isBesideLike(target, path[level...])
+            return isPart || !isRow(index) && alike(index).isEmpty
         }
         return isKnown ? false : nil
     }
 
-    /// A part of a split view, one that scrolls or has a toolbar, or one whose siblings all do.
-    private func isPane(_ index: Int) -> Bool {
-        func isLarge(_ index: Int) -> Bool { subtree(of: index).contains { Self.paneRoles.contains(nodes[$0].content.role) } }
-        let alike = siblings(of: index).filter { nodes[$0].content.role == nodes[index].content.role }
-        return nodes[index].parent.map { nodes[$0].content.role == "AXSplitGroup" } ?? false || isLarge(index) || alike.allSatisfy(isLarge)
+    private func alike(_ index: Int) -> [Int] { siblings(of: index).filter { nodes[$0].content.role == nodes[index].content.role } }
+
+    /// `path` leads to the target from an element. A sibling of that element holds something like the target.
+    private func isBesideLike(_ target: Int, _ path: ArraySlice<Int>) -> Bool {
+        alike(path.first!).contains { holdsLike(target, $0, path) }
     }
 
     /// Two of these side by side show a list: the same control again, or links.
@@ -317,7 +323,7 @@ final class TreeOutline {
     private func isItem(_ index: Int) -> Bool {
         let role = nodes[index].content.role
         guard !Self.containerRoles.contains(role) else { return false }
-        return isRow(index) || siblings(of: index).contains { nodes[$0].content.role == role }
+        return isRow(index) || !alike(index).isEmpty
     }
 
     /// `path` leads to the target from the level of `index`. A control is known by its name wherever it
@@ -414,7 +420,7 @@ final class TreeOutline {
     private func isEntry(_ path: ArraySlice<Int>) -> Bool {
         let index = path.first!, role = nodes[index].content.role
         return role == "AXRow" || nodes[index].parent.map { Self.listRoles.contains(nodes[$0].content.role) } ?? false
-            || role != "AXCell" && isItem(index) && siblings(of: index).contains { nodes[$0].content.role == role && holdsLike(path.last!, $0, path) }
+            || role != "AXCell" && isItem(index) && isBesideLike(path.last!, path)
     }
 
     // MARK: - The tree

@@ -395,14 +395,19 @@ import Testing
     }
 
     @Test func aStopDuringTheReleaseHurriesTheWatchdogAgain() async {
-        let (hands, holds) = (FakeHands(record), FakeHolds(record))
+        let (hands, holds, goOn) = (FakeHands(record), FakeHolds(record), Signal())
         hands.releaseHangs.store(true, ordering: .releasing)
         let takeover = takeover(holds: holds, hands: hands, releaseLimit: .milliseconds(1))
-        async let result = run(takeover, drag { [monitor] _, _ in monitor.send(.input) })
+        // The action goes on until the stop has come. Otherwise it can be over, and then nobody needs to hear of it.
+        async let result = run(takeover, drag { [monitor] _, _ in
+            monitor.send(.input)
+            await goOn.wait()
+        })
         await hands.isHanging.wait()
         let before = holds.hurries.count
         validity.stop()
         #expect(holds.hurries.count > before)
+        goOn.fire()
         hands.goesOn.signal()
         _ = await result
     }

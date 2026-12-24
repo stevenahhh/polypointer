@@ -355,41 +355,73 @@ final class CaptureCases {
     }
 
     private func displayRemoved() async throws {
-        let before = try await displays()
-        guard before.count > 1, let display = before.last else { return untested.append("a second display") }
+        // One trial before the removal and three after it; the others watch, about a second each.
+        let total = limit ?? 50, afterwards = 3
+        guard total > afterwards + 1 else { throw Failure(description: "S9 needs --trials 5 or more") }
+        let all = try await displays()
+        guard all.count > 1, let display = all.last(where: { CGDisplayIsBuiltin(CGDirectDisplayID($0.id)) == 0 }) else {
+            throw Untested(what: "a second display that can be unplugged")
+        }
         let origin = CGPoint(x: display.frame.minX + 120, y: display.frame.minY + 120)
         let scene = try await place(CGRect(origin: origin, size: Self.base.size))
         guard isInPlace(scene) else { throw Untested(what: "B on the second display") }
+        await run(variant: "before", holds: ["displayPresent": Self.activeDisplays().contains(display.id)]) { trial in
+            var outcome = await self.expectImage(scene, trial)
+            if outcome.pass { outcome.tally["goodPicturesBefore"] = 1 }
+            return outcome
+        }
+        guard tally["goodPicturesBefore"] != nil else { throw Untested(what: "a good picture before the removal") }
+
         Run.say("unplug the display that shows window B now")
-        // One capture right after the other, so that the display hardly ever goes between two of them.
-        let end = clock.now + .seconds(45)
-        var isHit = false
-        while !isHit, clock.now < end, Self.activeDisplays().contains(display.id) {
+        var watched = 0
+        while watched < total - afterwards - 1, Self.activeDisplays().contains(display.id) {
+            watched += 1
             await run(variant: "watching", holds: ["displayPresent": true]) { trial in
-                let present = Self.activeDisplays()
-                let shot = await self.shoot(scene)
-                isHit = CaptureRules.wasRemoved(display.id, before: present, after: Self.activeDisplays())
-                var outcome = await self.imageOrError(shot, scene, trial, isJudged: isHit)
-                outcome.metrics["removedDuringCapture"] = isHit ? 1 : 0
-                return outcome
+                await self.watchRemoval(of: display.id, scene, trial)
             }
         }
-        guard isHit else { throw Untested(what: "the display removed during a capture") }
-        for _ in 0..<3 {
+        guard tally["removedDuringCapture"] != nil else {
+            let isThere = Self.activeDisplays().contains(display.id)
+            throw Untested(what: isThere ? "a removed display" : "a removal during a capture; it came between two")
+        }
+        summary["removal"] = "the display list changed during a capture; the display itself may have gone a little earlier"
+        await settle()
+        for _ in 0..<afterwards {
             await run(variant: "afterwards", holds: ["displayRemoved": !Self.activeDisplays().contains(display.id)]) { trial in
-                await self.imageOrError(await self.shoot(scene), scene, trial, isJudged: true)
+                await self.imageOrExplainedError(await self.shoot(scene), scene, trial)
             }
         }
     }
 
-    /// A display that goes may end a capture with an error, but never late and never with a wrong picture.
-    private func imageOrError(_ shot: Shot, _ scene: Scene, _ trial: GateLog.Trial, isJudged: Bool) async -> Outcome {
+    /// Captures for about a second, one right after the other, and reads every picture.
+    private func watchRemoval(of display: Int, _ scene: Scene, _ trial: GateLog.Trial) async -> Outcome {
+        let end = clock.now + .seconds(1)
+        var captures = 0.0
+        while true {
+            let present = Self.activeDisplays()
+            let shot = await shoot(scene)
+            captures += 1
+            // The list can follow a little after the capture that the removal has ended.
+            if shot.image == nil { try? await Task.sleep(for: .milliseconds(500)) }
+            let isHit = CaptureRules.wasRemoved(display, before: present, after: Self.activeDisplays())
+            var outcome = isHit ? await imageOrExplainedError(shot, scene, trial) : await judge(shot, scene, trial)
+            guard isHit || !outcome.pass || clock.now >= end else { continue }
+            outcome.metrics["captures"] = captures
+            outcome.metrics["removedDuringCapture"] = isHit ? 1 : 0
+            if isHit { outcome.tally["removedDuringCapture"] = 1 }
+            return outcome
+        }
+    }
+
+    /// Once the display goes, a capture may end with an error that this explains, but not late and not
+    /// with a wrong picture.
+    private func imageOrExplainedError(_ shot: Shot, _ scene: Scene, _ trial: GateLog.Trial) async -> Outcome {
         if shot.milliseconds > 5500 {
             trial.fail(["milliseconds": shot.milliseconds])
             return Outcome(pass: false, metrics: ["milliseconds": shot.milliseconds], detail: numbers(shot.seen))
         }
-        if isJudged, shot.image != nil { return await judge(shot, scene, trial) }
-        return Outcome(metrics: ["milliseconds": shot.milliseconds], detail: numbers(shot.seen))
+        guard CaptureRules.isExplainedByRemoval(shot.seen.error) else { return await judge(shot, scene, trial) }
+        return Outcome(metrics: ["explainedError": 1, "milliseconds": shot.milliseconds], detail: numbers(shot.seen))
     }
 
     private func withoutGrant(_ copy: String?) async throws {

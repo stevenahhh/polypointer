@@ -34,6 +34,15 @@ enum CaptureRules {
         before.contains(display) && !after.contains(display)
     }
 
+    /// S9: errors that a display going away can cause. Not busy, for which the system is never asked,
+    /// and none that would claim something else, such as a lost lease or grant.
+    static func isExplainedByRemoval(_ error: CaptureError?) -> Bool {
+        switch error {
+        case .geometryUncertain, .notOnScreen, .unavailable: true
+        case nil, .permissionMissing, .leaseLost, .borderEmpty, .busy, .overloaded, .deadline, .cancelled: false
+        }
+    }
+
     /// S11: a window of the target that was not there before, at least as large as asked for and, unless
     /// it opens beside it, over the captured window.
     static func isShown(
@@ -69,6 +78,9 @@ enum CaptureRules {
             ("refused without a hit", !isRefusedByScreenRect(isHit: false, .screenRect)),
             ("removed during", wasRemoved(2, before: [1, 2], after: [1])),
             ("removed before", !wasRemoved(2, before: [1], after: [1])), ("still there", !wasRemoved(2, before: [1, 2], after: [1, 2])),
+            ("error by the removal", [.geometryUncertain, .notOnScreen, .unavailable].allSatisfy(isExplainedByRemoval)),
+            ("error of another kind", ![nil, .busy, .overloaded, .deadline, .leaseLost, .permissionMissing, .borderEmpty, .cancelled]
+                .contains(where: isExplainedByRemoval)),
             ("sheet shown", isSheetShown(listed(9, 10, sheet))), ("window known before", !isSheetShown(listed(1, 10, sheet))),
             ("window of another app", !isSheetShown(listed(9, 11, sheet))), ("too small", !isSheetShown(listed(9, 10, b))),
             ("transparent", !isSheetShown(listed(9, 10, sheet, alpha: 0))),

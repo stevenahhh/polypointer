@@ -36,6 +36,14 @@ enum TargetAnswer: Sendable {
     case indistinct
     /// A press would set off another control, or more than one. A driver that is not sure says `unknown`.
     case obstructed
+    /// The window has too many elements to be read in time.
+    case tooLarge
+    /// The window cannot be told apart from another one of its app.
+    case ambiguousWindow
+    /// The window is a tab that is not selected.
+    case tabNotSelected
+    /// The element is in the tab bar of the window.
+    case tabBar
 }
 
 /// What a driver found out about a target. Nil always means "not known".
@@ -108,18 +116,22 @@ extension RiskTarget {
 /// cannot be about them.
 private final class AskedTargets: RiskTargetResolving {
     private let reader: (any WindowReader)?
-    private let found = Mutex<(isIndistinct: Bool, isObstructed: Bool)>((false, false))
+    private let found = Mutex<Refusal?>(nil)
 
     init(_ reader: (any WindowReader)?) { self.reader = reader }
 
-    var isIndistinct: Bool { found.withLock { $0.isIndistinct } }
-    var isObstructed: Bool { found.withLock { $0.isObstructed } }
+    /// Why the action cannot be about its target.
+    var refusal: Refusal? { found.withLock { $0 } }
 
     func resolve(_ target: Target?, in window: WindowRef) async -> RiskTarget? {
         switch await reader?.facts(about: target, in: window) {
         case .known(let facts)?: return RiskTarget(facts)
-        case .indistinct?: found.withLock { $0.isIndistinct = true }
-        case .obstructed?: found.withLock { $0.isObstructed = true }
+        case .indistinct?: found.withLock { $0 = .indistinctElement }
+        case .obstructed?: found.withLock { $0 = $0 ?? .otherControl }
+        case .tooLarge?: found.withLock { $0 = $0 ?? .windowTooLarge }
+        case .ambiguousWindow?: found.withLock { $0 = $0 ?? .ambiguousWindow }
+        case .tabNotSelected?: found.withLock { $0 = $0 ?? .tabNotSelected }
+        case .tabBar?: found.withLock { $0 = $0 ?? .tabBar }
         case .unknown?, nil: break
         }
         return nil
@@ -138,9 +150,10 @@ struct TargetClassifier: RiskClassifier {
     func classify(_ intent: Intent, context: OfferContext, by backend: BackendKind?) async -> RiskAssessment {
         let targets = AskedTargets(drivers.reader(of: context.window))
         let rating = await ElementRiskClassifier(resolver: targets).classify(intent, context: context, by: backend)
-        if targets.isIndistinct { return RiskAssessment(level: .risky, refusal: .indistinctElement) }
         // Moving the pointer or scrolling there presses nothing.
-        if targets.isObstructed, rating.level > .safe { return RiskAssessment(level: .risky, refusal: .otherControl) }
+        if let refusal = targets.refusal, refusal == .indistinctElement || rating.level > .safe {
+            return RiskAssessment(level: .risky, refusal: refusal)
+        }
         return rating
     }
 }

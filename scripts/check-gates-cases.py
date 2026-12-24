@@ -25,7 +25,8 @@ SETTINGS = {"same-app-focus": {"recipe": "r", "stallMs": 0},
 OUTSIDER = {"kind": "otherProcessActivation", "pid": 77, "startedAt": 5.0, "ancestors": [1]}
 
 CONTROL = {"latencyMs": 3.5, "delivered": 1, "keyChanges": 0, "untaggedKeyEvents": 0, "tapSawGeneratedEvent": 1}
-RECIPE = {"deliveries": 1, "restoredToA": 1, "orderChanged": 0, "noKeyMs": 40.0}
+RECIPE = {"deliveries": 1, "restoredToA": 1, "orderChanged": 0, "noKeyMs": 40.0, "wrongWindowClicks": 0,
+          "selectionChanged": 0, "firstResponderChanged": 0}
 MISSED = dict(RECIPE, deliveries=0)
 KEYS = {"keysInB": 0, "missing": 0, "duplicated": 0, "reordered": 0}
 DRAG = {"frontmostChanges": 0, "trustedDrop": 1, "payloadIntact": 1}
@@ -478,7 +479,8 @@ def all_cases(checker):
         *expected[:-1], {**expected[-1], "atEnd": True}], 0, None, both(
             verdict("same-app-focus", "untested", variants="untested"),
             tally("same-app-focus", "variants", {"unclear:humanInput": 1})))
-    stuck = {"deliveries": 1, "restoredToA": 0, "orderChanged": 0}  # A never got the focus back
+    stuck = {**RECIPE, "restoredToA": 0}  # A never got the focus back
+    del stuck["noKeyMs"]
     unknown, twice = {"noKeyMs": "A never became key again"}, {**RECIPE, "restoredToA": 0, "deliveries": 2}
     first = {"variant": "first-click", "pass": False}
     for name, metrics, extra, more in (

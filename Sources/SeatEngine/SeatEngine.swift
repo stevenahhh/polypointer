@@ -596,8 +596,8 @@ public actor SeatEngine: CursorStream {
     /// cannot cancel, so a hung one holds up no other; the wait is bounded by `releaseTimeout`.
     /// A release of a backend that is still releasing this seat joins the running call: the permit
     /// was sealed before that call started and none is minted while it runs, so it covers all of
-    /// the seat's input. Input not confirmed released is recorded against the window while the
-    /// seat still holds it.
+    /// the seat's input, if the backend orders its events as `InputBackend.releaseAll` asks. Input
+    /// not confirmed released is recorded against the window while the seat still holds it.
     private func releaseInput(seat: SeatID, window: WindowRef?, kinds: [BackendKind]) async -> Set<BackendKind> {
         guard !kinds.isEmpty else { return [] }
         let clock = self.clock

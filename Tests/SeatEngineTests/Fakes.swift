@@ -369,10 +369,11 @@ struct Harness: Sendable {
         focus: FakeFocus = FakeFocus(Fixture.humanWindow),
         classifier: any RiskClassifier = FixedRisk(level: .safe),
         gate: any ConfirmationGate = DenyingConfirmationGate(),
-        guardPolicy: any GuardPolicy = VerifyOnlyGuardPolicy()
+        guardPolicy: any GuardPolicy = VerifyOnlyGuardPolicy(),
+        clock: FakeClock = FakeClock()
     ) throws {
         self.focus = focus
-        clock = FakeClock()
+        self.clock = clock
         host = SeatHost(
             backends: backends, humanFocus: self.focus, denyList: try LeaseDenyList.bundled(), clock: clock,
             classifier: classifier, gate: gate, guardPolicy: guardPolicy, limits: Fixture.limits

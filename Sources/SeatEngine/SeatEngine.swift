@@ -75,6 +75,9 @@ public final class SeatHost: Sendable {
     public func stopAll() async { await engine.stopAll() }
 
     public func resume() async { await engine.resume() }
+
+    /// The engine's state, taken in one step, so its parts agree with each other.
+    public func snapshot() async -> EngineSnapshot { await engine.snapshot() }
 }
 
 public actor SeatEngine: CursorStream {
@@ -116,9 +119,20 @@ public actor SeatEngine: CursorStream {
         self.limits = limits
     }
 
-    public nonisolated func cursorEvents() -> AsyncStream<CursorEvent> { hub.subscribe() }
+    public nonisolated func cursorEvents() -> AsyncStream<CursorUpdate> { hub.subscribe() }
 
     public var isStopped: Bool { latched }
+
+    /// Offered by `SeatHost` only: the MCP host has no use for the seats of other clients.
+    func snapshot() -> EngineSnapshot {
+        EngineSnapshot(
+            position: hub.position, isStopped: latched, stopEpoch: stopEpoch.current,
+            seats: seats.sorted { $0.key.slot < $1.key.slot }.map { id, seat in
+                EngineSnapshot.Seat(id: id, lease: seat.lease, runningAction: seat.action?.intent)
+            },
+            stuckInput: stuckInput
+        )
+    }
 
     public func openSeat() throws(SeatError) -> SeatID {
         let used = Set(seats.keys.map(\.slot))
@@ -210,7 +224,7 @@ public actor SeatEngine: CursorStream {
                 result = receipt(id, intent, .refused(.busy))
             } else {
                 nextActionID += 1
-                let action = LiveAction(id: nextActionID, validity: ActionValidity(
+                let action = LiveAction(id: nextActionID, intent: intent.kind, validity: ActionValidity(
                     stop: stopEpoch, epoch: stopEpoch.current, clock: clock, focus: humanFocus, window: window
                 ))
                 seats[id]?.action = action
@@ -315,7 +329,7 @@ public actor SeatEngine: CursorStream {
             let deadline = clock.now + limits.actionTimeout
             let validity = action.validity
             let plan = choice.plan
-            let raced = await bounded(action, until: deadline) { () -> Result<Delivery, ActionError> in
+            var raced = await bounded(action, until: deadline) { () -> Result<Delivery, ActionError> in
                 let permit = ActionPermit(
                     seat: seat, window: window, guardPlan: plan, epoch: validity.epoch, deadline: deadline,
                     validity: validity
@@ -327,6 +341,10 @@ public actor SeatEngine: CursorStream {
                 }
             }
 
+            // Success after a refused event is not believed: the action did not run to its end.
+            if case .value(.success) = raced, let refusal = validity.refusal {
+                raced = .value(.failure(action.interrupted == nil ? refusal : .stopped))
+            }
             switch raced {
             case .value(.success(let delivery)):
                 switch delivery.proof {
@@ -591,13 +609,15 @@ private struct Seat {
 /// Actor-confined state of the one action a seat may run.
 private final class LiveAction {
     let id: UInt64
+    let intent: IntentKind
     let validity: ActionValidity
     var backend: BackendKind?
     var interrupted: StopCause?
     var onInterrupt: (@Sendable (StopCause) -> Void)?
 
-    init(id: UInt64, validity: ActionValidity) {
+    init(id: UInt64, intent: IntentKind, validity: ActionValidity) {
         self.id = id
+        self.intent = intent
         self.validity = validity
     }
 

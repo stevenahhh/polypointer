@@ -172,13 +172,17 @@ enum FocusGate {
             Run.say("\(error)")
             return ExitCode.failure
         }
+        // The app is still coming to the front when it says that it is ready.
+        _ = await session.waitFor(from: 0, timeout: 2) { $0.kind == "active" && $0.bool("isActive") == true }
         let spots: (covered: FocusSpot, exposed: FocusSpot)
         let hands: LiveFocusHands
         do {
             let layout = try await answer(["cmd": "layout"], session)
             log.note("layout", detail: ["windows": layout.fields["windows"] ?? "none"])
             spots = try FocusSpot.find(in: layout)
-            hands = try await LiveFocusHands.find(pid: session.pid, tag: tag).get()
+            let search = await LiveFocusHands.find(pid: session.pid, tag: tag)
+            log.note("accessibility", detail: search.detail)
+            hands = try search.hands.get()
         } catch {
             return stop(error, log)
         }

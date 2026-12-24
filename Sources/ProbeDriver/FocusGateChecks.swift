@@ -160,6 +160,19 @@ enum FocusGateChecks {
         } catch {
             check("the refusal names both frames", error.description.contains("500.0") && error.description.contains("1087.0"))
         }
+        for (name, changes, finds) in [("a change", 1, true), ("the limit", 0, true), ("the limit, in vain", 0, false)] {
+            let (stream, continuation) = AsyncStream<Void>.makeStream()
+            for _ in 0..<changes { continuation.yield() }
+            if changes == 0 { continuation.finish() }
+            var looks = 0
+            let search = await FocusSearch(stream) { () -> Result<Int, FocusMissing> in
+                looks += 1
+                return looks > 1 && finds ? .success(looks) : .failure(FocusMissing("look \(looks)"))
+            }
+            check("looks again after \(name)", search.looks == 2 && (try? search.result.get()) == (finds ? 2 : nil))
+            check("keeps what the first look lacked, after \(name)", search.first?.description == "look 1")
+        }
+
         Run.say("focus-gate self-test: \(count - failed) of \(count) checks passed")
         return failed == 0 ? ExitCode.ok : ExitCode.failure
     }

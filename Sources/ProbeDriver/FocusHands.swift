@@ -26,9 +26,18 @@ final class LiveFocusHands: FocusHands {
         (app, windows, commandButton) = (found.app, found.windows, found.commandButton)
     }
 
-    /// Finds the windows and the button without a target.
-    static func find(pid: pid_t, tag: UInt64) async -> Result<LiveFocusHands, FocusMissing> {
-        await onQueue { look(pid) }.map { LiveFocusHands(pid: pid, tag: tag, $0) }
+    /// Finds the windows and the button without a target. A new app may not show them to accessibility yet,
+    /// so this looks again whenever accessibility reports a change, for `limit` seconds.
+    static func find(pid: pid_t, tag: UInt64, limit: Double = 3) async -> (hands: Result<LiveFocusHands, FocusMissing>, detail: [String: Any]) {
+        let began = ProcessInfo.processInfo.systemUptime
+        let changes = AccessibilityChanges(limit: limit)
+        let watching = await onQueue { changes.watch(pid) }
+        let search = await FocusSearch(changes.stream) { await onQueue { look(pid) } }
+        changes.stop()
+        return (search.result.map { LiveFocusHands(pid: pid, tag: tag, $0) }, [
+            "looks": search.looks, "firstLookLacked": search.first?.description ?? "nothing", "watchError": Int(watching),
+            "ms": ((ProcessInfo.processInfo.systemUptime - began) * 1000).rounded(),
+        ])
     }
 
     private static func onQueue<T: Sendable>(_ work: @escaping @Sendable () -> T) async -> T {
@@ -172,5 +181,46 @@ final class LiveFocusHands: FocusHands {
         var value: CFTypeRef?
         guard AXUIElementCopyAttributeValue(element, attribute as CFString, &value) == .success else { return nil }
         return value as? String
+    }
+}
+
+/// Says when accessibility reports that windows or content of an app appeared. The stream ends at the limit.
+private final class AccessibilityChanges: @unchecked Sendable {
+    let stream: AsyncStream<Void>
+    private let continuation: AsyncStream<Void>.Continuation
+    private var observer: AXObserver?
+
+    init(limit: Double) {
+        (stream, continuation) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(1))
+        DispatchQueue.main.asyncAfter(deadline: .now() + limit) { [continuation] in continuation.finish() }
+    }
+
+    /// The last error, 0 for none. Blocks for as long as the app takes to answer. Call `stop` afterwards.
+    func watch(_ pid: pid_t) -> Int32 {
+        let created = AXObserverCreate(pid, { _, _, _, context in
+            guard let context else { return }
+            Unmanaged<AccessibilityChanges>.fromOpaque(context).takeUnretainedValue().continuation.yield()
+        }, &observer)
+        guard created == .success, let observer else { return created.rawValue }
+        CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .commonModes)
+        let app = AXUIElementCreateApplication(pid), context = Unmanaged.passUnretained(self).toOpaque()
+        AXUIElementSetMessagingTimeout(app, 0.25)
+        var last = AXError.success
+        for name in [
+            kAXWindowCreatedNotification, kAXCreatedNotification, kAXFocusedWindowChangedNotification,
+            kAXMainWindowChangedNotification, kAXApplicationActivatedNotification, kAXLayoutChangedNotification,
+        ] {
+            let error = AXObserverAddNotification(observer, app, name as CFString, context)
+            if error != .success { last = error }
+        }
+        return last.rawValue
+    }
+
+    /// Callbacks run on the main thread, so none comes after this.
+    @MainActor
+    func stop() {
+        if let observer { CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .commonModes) }
+        observer = nil
+        continuation.finish()
     }
 }

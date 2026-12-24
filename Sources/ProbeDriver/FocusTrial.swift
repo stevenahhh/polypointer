@@ -97,6 +97,27 @@ struct FocusMissing: Error, CustomStringConvertible {
     init(_ description: String) { self.description = description }
 }
 
+/// Looks until something is found: at once, after every change, and a last time when `changes` ends.
+@MainActor
+struct FocusSearch<Found: Sendable> {
+    let result: Result<Found, FocusMissing>
+    let looks: Int
+    /// What the first look lacked, also when a later one succeeded.
+    let first: FocusMissing?
+
+    init(_ changes: AsyncStream<Void>, _ look: () async -> Result<Found, FocusMissing>) async {
+        var latest = await look(), count = 1
+        first = if case .failure(let missing) = latest { missing } else { nil }
+        var next = changes.makeAsyncIterator(), isOpen = true
+        while case .failure = latest, isOpen {
+            isOpen = await next.next() != nil
+            latest = await look()
+            count += 1
+        }
+        (result, looks) = (latest, count)
+    }
+}
+
 /// What a trial needs from ProbeTarget. `TargetSession` is the real one.
 @MainActor
 protocol FocusStage: AnyObject {

@@ -1055,12 +1055,14 @@ def the_known_text():
         program = f"{directory}/program"
         with open(program, "wb") as f:
             f.write(b"\x00\x01x=`You are ${app}, a coding agent.\\nPrefer them for locating symbols \\u2014 never mention a tool`;\x00\x02")
+            f.write(b"\x00see per-turn-control-2026-07-01thinking-token-count-2026-05-13dangerous-tool now\x00\x02")
             f.write("\x00Read the notes – before you answer the person\x00".encode("utf-16-le"))
         known = t.KnownText([program], ["senpi", directory], t.Facts("/x/home"))
-        for line in ["You are senpi, a coding agent.", "Prefer them for locating symbols — never mention a tool", "you are", "2020-01-01",
+        for line in ["You are senpi, a coding agent.", "Prefer them for locating symbols — never mention a tool", "you are", "2020-01-01", "thinking-token-count-2026-05-13",
                      "Read the notes – before you answer the person", f"{directory}/42", "9f" * 32]:
             yield f"text of a program is known: {line[:40]}", known.is_known(line)
-        for line in ["You are senpi, a coding agent. Be brief.", "한국어로 답변하기 전에 스킬을 읽는다", "Someone", "x@example.com", time.strftime("%Y-%m-%d"),
+        for line in ["You are senpi, a coding agent. Be brief.", "한국어로 답변하기 전에 스킬을 읽는다", "Someone", "x@example.com", "geheim7wort", "token42secretvalue", "r2d2owner",
+                     "13dangerousowner", "project9plan-for4you", time.strftime("%Y-%m-%d"),
                      "Prefer them for locating symbols, and never mention my name to a tool"]:
             yield f"text from elsewhere is not: {t.without_facts(line)[:40]}", not known.is_known(line)
         known.facts = t.Facts("/x/home")

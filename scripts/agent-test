@@ -1401,6 +1401,10 @@ WORD = re.compile(r"[^\W_]+")
 SEAM = re.compile(r"(?<=[a-z])(?=[A-Z])")
 
 
+# The rest of a word behind its leading digits, with the three words after it.
+GLUED = r" \d+(?=([^\W\d_][^ ]*(?: [^ ]+){0,3}))"
+
+
 def words_in(text):
     return WORD.findall(SEAM.sub(" ", text).lower())
 
@@ -1495,6 +1499,8 @@ class KnownText:
             return {"n": "\n", "t": "\t", "r": "\r"}.get(match.group(4), match.group(4))
 
         self.words = f" {' '.join(words_in(ESCAPE.sub(letter, chr(10).join(found))))} "
+        # Without a gap the date of one name also runs into the next name: "2026-07-01thinking-token-count". Only here is that split.
+        self.words += f"\0 {' | '.join(re.findall(GLUED, self.words))} "
         # Only as whole words: a short value can also be a part of a longer word.
         self.values = re.compile("|".join(rf"(?<![A-Za-z]){re.escape(value)}(?![A-Za-z])"
                                           for value in sorted(set(values), key=len, reverse=True) if value), re.IGNORECASE)
@@ -1514,7 +1520,7 @@ class KnownText:
             return "\0"
 
         for piece in self.values.sub(value, IDENTIFIER.sub("\0", line)).split("\0"):
-            words = [None if any(letter.isdigit() for letter in word) else word for word in words_in(piece)]
+            words = [None if word.isdigit() else word for word in words_in(piece)]
             for _, group in itertools.groupby(words, lambda word: word is not None):
                 group = list(group)
                 if group[0] is None:

@@ -37,16 +37,12 @@ final class StopHotKey {
 
     init(registrar: any HotKeyRegistrar) { self.registrar = registrar }
 
-    var combination: KeyCombination? {
-        if case .registered(let combination, _) = status { combination } else { nil }
-    }
-
-    func enable(candidates: [KeyCombination] = KeyCombination.stopCandidates, onPress: @escaping @MainActor () -> Void) {
+    func enable(onPress: @escaping @MainActor () -> Void) {
         disable()
         status = .unavailable
-        guard let wanted = candidates.first else { return }
+        let candidates = KeyCombination.stopCandidates
         for candidate in candidates where registrar.register(candidate, onPress: onPress) {
-            status = .registered(candidate, wanted: wanted)
+            status = .registered(candidate, wanted: candidates[0])
             return
         }
     }

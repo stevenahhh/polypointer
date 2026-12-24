@@ -209,7 +209,7 @@ final class OverlayCases {
     /// What the prompt saw of the forged fields. The time is not one of them.
     static func forgedFields(_ facts: [ClickFact], expected: Int) -> String {
         guard facts.count == expected else { return "not measured, \(facts.count) of \(expected) halves arrived" }
-        let changed = Set(facts.flatMap(\.refusals)).subtracting(["time"]).sorted()
+        let changed = Set(facts.flatMap(\.fieldRefusals)).sorted()
         return changed.isEmpty ? "kept" : "not kept: " + changed.joined(separator: ", ")
     }
 
@@ -223,12 +223,10 @@ final class OverlayCases {
         var outcome = Outcome(
             metrics: ["arrived": Double(click.facts.count)],
             detail: ["halves": click.facts.map(\.json), "ended": click.ends.map(\.rawValue)])
-        if answered {
-            outcome.failed["answered"] = 1
-        } else if let missing = click.missing {
-            outcome.notMeasured["answered"] = missing
-        } else {
-            outcome.metrics["answered"] = 0
+        switch ClickRules.posted(click, isOpen: !answered) {
+        case .pass: outcome.metrics["answered"] = 0
+        case .fail: outcome.failed[answered ? "answered" : "fieldsKept"] = 1
+        case .invalid(let reason): outcome.notMeasured["answered"] = reason
         }
         return (outcome, click)
     }

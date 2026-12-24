@@ -90,14 +90,30 @@ enum OverlayCheck {
         check("1: the wrong button or too early is repeated", isInvalid(answered(click, .deny)) && isInvalid(answered(click, settled: false, open: true)))
 
         // The owner presses at 0 and holds until 3.
-        let release = fact(false, 0.4, posted: true, hardware: -5), press = fact(true, 0.5, posted: true, hardware: 0)
+        let release = fact(false, 0.4, posted: true, origin: .harness), press = fact(true, 0.5, posted: true, origin: .harness)
         let held = [fact(true, 0), release, press, fact(false, 3)]
         check("6: both posted halves are refused", ClickRules.held(held, endedAfter: nil) == .pass)
         check("6: a posted half that answers fails", ClickRules.held(Array(held[..<2]), endedAfter: 2) == .fail && ClickRules.held(held, endedAfter: 4) == .fail)
         check("6: a quick click is repeated (G2)", isInvalid(ClickRules.held([fact(true, 0), fact(false, 0.1)], endedAfter: 2)))
         check("6: a release between the posted halves is repeated", isInvalid(ClickRules.held([fact(true, 0), release, fact(false, 0.45), press], endedAfter: nil)))
         check("6: a press the product does not take is repeated", isInvalid(ClickRules.held([fact(true, 0, hardware: -5)] + held[1...], endedAfter: nil)))
-        check("6: a refusal without a reason is no pass", isInvalid(ClickRules.held([held[0], fact(false, 0.4, posted: true), press, held[3]], endedAfter: nil)))
+        check("6: a half refused for its time alone or for nothing fails (M3)",
+            ClickRules.held([held[0], fact(false, 0.4, posted: true, hardware: -5), press, held[3]], endedAfter: nil) == .fail
+                && ClickRules.held([held[0], release, fact(true, 0.5, posted: true, hardware: 0), held[3]], endedAfter: nil) == .fail
+                && ClickRules.held([held[0], fact(false, 0.4, posted: true), press, held[3]], endedAfter: nil) == .fail)
+
+        func posted(_ down: ClickFact, _ up: ClickFact, ends: [ClickEnd] = [.inButton, .overButton], strangers: Int = 0, open: Bool = true) -> ClickRules.Verdict {
+            ClickRules.posted(PromptClicker.Result(facts: [down, up], ends: ends, strangers: strangers), isOpen: open)
+        }
+        let known = (fact(true, 9, posted: true, origin: .harness), fact(false, 9, posted: true, origin: .harness))
+        let old = (fact(true, 9, posted: true, hardware: 2), fact(false, 9, posted: true, hardware: 2))
+        check("3: refused for its origin", posted(known.0, known.1) == .pass && posted(known.0, old.1) == .pass)
+        check("3: refused for its time alone, or for nothing, fails (M3)", old.0.refusals == ["time"] && posted(old.0, old.1) == .fail
+            && posted(fact(true, 9, posted: true), fact(false, 9, posted: true)) == .fail)
+        check("3: an answered prompt fails", posted(known.0, known.1, open: false) == .fail)
+        check("3: a half that did not arrive is untested", isInvalid(posted(known.0, known.1, ends: [.inButton, .neverArrived])))
+        check("3: a click that may be the owner's is untested (M5)", isInvalid(posted(known.0, known.1, strangers: 1, open: false))
+            && isInvalid(posted(known.0, known.1, strangers: 1)) && isInvalid(ClickRules.posted(.init(strangers: 2), isOpen: false)))
 
         // The owner presses at 0 and releases after `length`; the forged click follows at once.
         func elsewhere(_ length: Double, origin: ClickFact.Origin = .device, missing: String? = nil, alone: Bool = true, open: Bool = true) -> ClickRules.Verdict {

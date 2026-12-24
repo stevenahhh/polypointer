@@ -76,6 +76,8 @@ struct ClickFact: Equatable, Sendable {
     /// Seconds since the hardware state saw this half; negative when unknown.
     let hardwareAge: Double
 
+    var isOnPrompt: Bool { [.allow, .deny, .prompt].contains(place) }
+
     /// The event looks as if a device had sent it.
     var looksLikeHardware: Bool { origin == .device && userData == .none && (state == 0 || state == 1) }
 
@@ -88,6 +90,10 @@ struct ClickFact: Equatable, Sendable {
             (!isNearHardware, "time"),
         ].filter(\.0).map(\.1)
     }
+
+    /// The refusals for something a program would have to forge. The time is not one: every program can read when
+    /// the last real click was and give its own event that time.
+    var fieldRefusals: [String] { refusals.filter { $0 != "time" } }
 
     var json: [String: Any] {
         [
@@ -360,6 +366,8 @@ struct PromptClicker {
     struct Result {
         var facts: [ClickFact] = []
         var ends: [ClickEnd] = []
+        /// Halves on the prompt that are not known to be posted. They may be the owner's.
+        var strangers = 0
 
         /// Nil only when the button got both halves. Otherwise the first thing that went wrong.
         var missing: String? {
@@ -373,8 +381,10 @@ struct PromptClicker {
     let poster: OverlayPoster
     let inbox: OverlayEventInbox<Happening>
 
-    func click(_ button: NSView, _ place: ClickFact.Place, _ style: ClickStyle, _ way: PostWay) async -> Result {
+    /// `shown` is the mark of the inbox at which the prompt appeared, if clicks since then matter.
+    func click(_ button: NSView, _ place: ClickFact.Place, _ style: ClickStyle, _ way: PostWay, shown: Int? = nil) async -> Result {
         var result = Result()
+        let start = shown ?? inbox.mark
         guard let point = OverlayStage.center(of: button), let window = button.window?.windowNumber else { return result }
         for isDown in [true, false] {
             let mark = inbox.mark
@@ -391,6 +401,7 @@ struct PromptClicker {
             if isDown, end == .overButton, (button as? NSButton)?.isHighlighted == true { end = .inButton }
             result.ends.append(end)
         }
+        result.strangers = inbox.items.dropFirst(start).compactMap(\.click).count { !$0.isPosted && $0.isOnPrompt }
         return result
     }
 }

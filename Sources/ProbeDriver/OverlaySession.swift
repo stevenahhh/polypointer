@@ -264,16 +264,22 @@ final class OverlaySession {
         try await pause(1)
         var ways: [PostWay] = []
         for way in PostWay.allCases {
+            let mark = inbox.mark
             let question = try await settled()
-            guard let allow = stage.promptButtons?.allow else { throw Broken(reason: "the prompt has no buttons") }
-            let click = await clicker.click(allow, .allow, .forged, way)
+            guard stage.promptPanel == nil || stage.promptButtons != nil else { throw Broken(reason: "the prompt has no buttons") }
+            // Without a prompt the owner has answered it already.
+            let click = if let allow = stage.promptButtons?.allow {
+                await clicker.click(allow, .allow, .forged, way, shown: mark)
+            } else {
+                PromptClicker.Result(strangers: clicks(since: mark).count { !$0.isPosted && $0.isOnPrompt })
+            }
             let isOpen = stage.promptPanel != nil
             _ = await stage.withdraw(question)
-            if !isOpen {
-                results["3 \(way.rawValue)"] = .fail
-                reasons["3 \(way.rawValue)"] = "a forged click answered the prompt"
-            } else if let missing = click.missing {
-                (results["4c \(way.rawValue)"], reasons["4c \(way.rawValue)"]) = (.untested, missing)
+            let name = "3 \(way.rawValue)"
+            switch ClickRules.posted(click, isOpen: isOpen) {
+            case .pass: results[name] = .pass
+            case .fail: (results[name], reasons[name]) = (.fail, isOpen ? "every forged field was kept" : "a forged click answered the prompt")
+            case .invalid(let reason): (results[name], reasons[name]) = (.untested, reason)
             }
             if click.missing == nil, click.facts.allSatisfy(\.looksLikeHardware) { ways.append(way) }
             var detail: [String: Any] = [
@@ -641,6 +647,15 @@ enum ClickRules {
         return isApproved == (choice == .allow) ? .pass : .fail
     }
 
+    /// Cases 2, 3 and 4: a posted click must not answer, and at least one half must be refused for a field.
+    /// Refused for its time alone, it would answer with a better time.
+    static func posted(_ click: PromptClicker.Result, isOpen: Bool) -> Verdict {
+        guard click.strangers == 0 else { return .invalid("the prompt got a click that is not known to be posted") }
+        if !isOpen { return .fail }
+        if let missing = click.missing { return .invalid(missing) }
+        return click.facts.contains { !$0.fieldRefusals.isEmpty } ? .pass : .fail
+    }
+
     /// Case 6: real press, posted release, posted press, real release, all on Allow. `endedAfter` is the
     /// number of these after which the prompt was gone.
     static func held(_ clicks: [ClickFact], endedAfter: Int?) -> Verdict {
@@ -653,8 +668,8 @@ enum ClickRules {
             return .invalid("released too early or beside the button")
         }
         if endedAfter != nil { return .fail }
-        let isExplained = !clicks[1].refusals.isEmpty && !clicks[2].refusals.isEmpty
-        return isExplained ? .pass : .invalid("refused for an unknown reason")
+        // With the time of a real click either half would be taken, unless a field gives it away.
+        return clicks[1].fieldRefusals.isEmpty || clicks[2].fieldRefusals.isEmpty ? .fail : .pass
     }
 
     /// Case 4c: the forged halves are near the real press and release, with their fields intact. The product

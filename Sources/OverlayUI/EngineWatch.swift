@@ -5,7 +5,7 @@ import Synchronization
 /// What the overlay needs from the engine. The app passes its `SeatHost`.
 public protocol SeatControl: CursorStream {
     /// Every call raises the `stopEpoch` of later snapshots by exactly one.
-    func stopAll() async
+    func stopAll(for cause: StopCause) async
     func resume() async
     func snapshot() async -> EngineSnapshot
 }

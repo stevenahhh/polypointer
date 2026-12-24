@@ -111,6 +111,57 @@ import Testing
         try await host.stop()
     }
 
+    @Test(arguments: [
+        (.windowNotVisible, "window_not_visible"), (.notReadable, "not_readable"), (.notCapturable, "not_capturable"),
+        (.noElements, "no_elements"), (.indistinctElement, "indistinct_element"),
+    ] as [(PerceptionError, String)])
+    func aWindowThatCannotBeReadSaysWhyAndHasNoImage(_ failure: PerceptionError, _ code: String) async throws {
+        let image = ObservedImage(data: Data([1]), mimeType: "image/png", scale: 2)
+        let host = try await Host(observer: FakeObserver(image: image, failure: failure))
+        let client = try await host.seated(FakeCatalog.first)
+        let answer = try await client.call("observe", ["include_image": true])
+        #expect(answer["error"] == .string(code))
+        #expect(answer["image_pixels_per_point"] == nil)
+        try await host.stop()
+    }
+
+    @Test(arguments: [
+        ("click", ["target": ["element": "e1"]], true), ("press_key", ["key": "a"], true),
+        ("drag", ["from": ["element": "e1"], "to": ["element": "e2"], "kind": "html5"], true),
+        ("press_key", ["key": "a", "expect": ["kind": "text_present", "text": "x"]], false), ("type_text", ["text": "a"], false),
+    ] as [(String, Value, Bool)])
+    func anUncertainReceiptNamesExpectWhereItWasLeftOut(_ tool: String, _ arguments: Value, _ isAdvised: Bool) async throws {
+        let host = try await Host(backend: FakeBackend(kind: .cdp, script: { permit throws(ActionError) in
+            try permit.authorize()
+            return Delivery(proof: .unverified(Observation("nothing changed")), guardReport: .clean)
+        }))
+        let client = try await host.seated(FakeCatalog.first)
+        let receipt = try await client.call(tool, arguments)
+        #expect(receipt["outcome"] == "uncertain")
+        #expect((receipt["advice"]?.stringValue?.contains("'expect'") == true) == isAdvised)
+        try await host.stop()
+    }
+
+    @Test(arguments: [
+        (["target": ["element": "e1"]], "stale_element"), (["target": ["x": 1, "y": 1]], "target_unknown"),
+    ] as [(Value, Value)])
+    func onlyAnAgentThatNamedAnElementIsToldToObserveAgain(_ arguments: Value, _ reason: Value) async throws {
+        let host = try await Host(backend: FakeBackend(script: { _ throws(ActionError) in throw .notDispatched(.staleElement) }))
+        let client = try await host.seated(FakeCatalog.first)
+        #expect(try await client.call("click", arguments)["reason"] == reason)
+        try await host.stop()
+    }
+
+    /// An empty list would say that the window has no elements.
+    @Test func elementsThatNobodyCanReadAreMissingAndNotEmpty() async throws {
+        let host = try await Host(observer: FakeObserver(readsElements: false))
+        let client = try await host.seated(FakeCatalog.first)
+        let answer = try await client.call("observe")
+        #expect(answer["elements"] == nil)
+        #expect(answer["elements_missing"] == "no_elements")
+        try await host.stop()
+    }
+
     @Test func whatWasReadIsDroppedWhenTheAppWasDeniedDuringTheRead() async throws {
         let observer = FakeObserver()
         let host = try await Host(observer: observer)
@@ -634,7 +685,7 @@ import Testing
         try await host.events.wait { $0.contains { if case .leased(_, FakeCatalog.first) = $0 { true } else { false } } }
         _ = try client.startCall("observe", ["include_image": true])
         try await observer.started.wait()
-        let timeouts = host.clock.keepExpiring(SeatServerLimits().sendTimeout)
+        let timeouts = host.awake.keepExpiring(SeatServerLimits().sendTimeout)
         defer { timeouts.cancel() }
         try await host.closedSeats(1)
         try await host.stop()
@@ -662,8 +713,8 @@ import Testing
         try await host.events.wait { $0.contains { if case .leased(_, FakeCatalog.first) = $0 { true } else { false } } }
         _ = try client.startCall("observe", ["include_image": true])
         try await observer.started.wait()
-        try await host.clock.sleepBegan(SeatServerLimits().sendTimeout)
-        let timeouts = host.clock.keepExpiring(SeatServerLimits().closeTimeout)
+        try await host.awake.sleepBegan(SeatServerLimits().sendTimeout)
+        let timeouts = host.awake.keepExpiring(SeatServerLimits().closeTimeout)
         defer { timeouts.cancel() }
         try await host.stop()
     }
@@ -750,7 +801,7 @@ import Testing
     @Test func aProgramOnHoldIsToldThatNobodyWasAskedAndIsNotTakenForDenied() async throws {
         let prompt = FakePrompt(.onHold)
         let host = try await Host(prompt: prompt)
-        let reason = "The person was not asked, because this program asked recently. Wait before you connect again. The person can let the next request through from the Polypointer menu."
+        let reason = "The person was not asked, because this program or others asked recently. Wait before you connect again. The person can choose this program in the Polypointer menu, under the connection requests on hold."
         for round in 1...2 {
             #expect(try await host.client().refusal() == reason)
             #expect(prompt.requests.value.count == round)

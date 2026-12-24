@@ -86,9 +86,11 @@ assemble_app() { # bundle-name product identifier is_accessory
 }
 
 sign() { # path [identifier]
-  local args=(--force --sign "$IDENTITY" --timestamp=none)
+  # With the hardened runtime and no entitlement, no other program can load code into these and use their permissions.
+  local args=(--force --sign "$IDENTITY" --timestamp=none --options runtime)
   [[ $# -gt 1 ]] && args+=(--identifier "$2")
   codesign "${args[@]}" "$1"
+  [[ "$(codesign -d --verbose=2 "$1" 2>&1)" =~ flags=[^\ ]*runtime ]] || die "$(basename "$1") has no hardened runtime"
 }
 
 swap_into_place() { # staged destination

@@ -179,15 +179,18 @@ struct FakeReader: WindowReader {
 
 /// Knows one button whose click needs no prompt, or one that nothing tells apart from others.
 struct HarmlessReader: WindowReader {
-    var isIndistinct = false
+    /// Instead of what is known about the button.
+    var answer: TargetAnswer?
+    var asked = Shared(0)
 
     func reads(_ window: WindowRef) -> Bool { true }
     func elements(of window: WindowRef) async throws(PerceptionError) -> [ObservedElement] { [] }
     func waitFor(_ condition: Condition, in window: WindowRef) async throws(PerceptionError) -> Observation { Observation("holds") }
     func facts(about target: Target?, in window: WindowRef) async -> TargetAnswer {
-        isIndistinct ? .indistinct : .known(TargetFacts(
+        asked.set(asked.value + 1)
+        return answer ?? .known(TargetFacts(
             identity: "e1", role: "AXButton", roleOrigin: .native, clickHandlers: RiskTarget.ClickHandlers.none, label: "Search",
-            visibleText: "Search", inItem: .no, isSecure: false, isDefaultButton: false, submitsForm: false, form: .none
+            visibleText: "Search", inItem: false, isSecure: false, isDefaultButton: false, submitsForm: false, form: .none
         ))
     }
 }

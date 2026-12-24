@@ -1,6 +1,7 @@
 import MCPHost
 import SeatCore
 import SeatEngine
+import Synchronization
 import SystemKit
 
 /// The code that reads and operates windows. A driver is added here and nowhere else. Until then its
@@ -33,6 +34,8 @@ enum TargetAnswer: Sendable {
     case unknown
     /// Nothing tells the element apart from others, however often it is observed.
     case indistinct
+    /// A press would set off another control, or more than one. A driver that is not sure says `unknown`.
+    case obstructed
 }
 
 /// What a driver found out about a target. Nil always means "not known".
@@ -50,7 +53,11 @@ struct TargetFacts: Sendable {
     var label: String?
     var visibleText: String?
     var surroundings = Surroundings.unknown
-    var inItem = RiskTarget.InItem.unknown
+    /// Whether it belongs to an item of a list.
+    var inItem: Bool?
+    /// Whether it stands in a dialog, sheet, popover or toolbar, or closes the window. `RiskTarget` takes
+    /// this with todo 16.
+    var inDialogOrBar: Bool?
     var isSecure: Bool?
     var isDefaultButton: Bool?
     var submitsForm: Bool?
@@ -69,43 +76,51 @@ extension RiskTarget {
         self.init(
             identity: facts.identity, role: facts.role, roleOrigin: facts.roleOrigin ?? .page,
             clickHandlers: facts.clickHandlers ?? .unknown, takesInsertedText: facts.takesInsertedText ?? false,
-            label: facts.label, visibleText: facts.visibleText, surroundings: facts.surroundings, inItem: facts.inItem,
+            label: facts.label, visibleText: facts.visibleText, surroundings: facts.surroundings,
+            inItem: facts.inItem.map { $0 ? .yes : .no } ?? .unknown,
             isSecure: facts.isSecure ?? true, isDefaultButton: facts.isDefaultButton ?? true, submitsForm: facts.submitsForm ?? true,
             form: form
         )
     }
 }
 
-struct RiskTargets: RiskTargetResolving {
-    let drivers: Drivers
+/// Asks the driver of a window about the targets of one action, once for each, and keeps why the action
+/// cannot be about them.
+private final class AskedTargets: RiskTargetResolving {
+    private let reader: (any WindowReader)?
+    private let found = Mutex<(isIndistinct: Bool, isObstructed: Bool)>((false, false))
+
+    init(_ reader: (any WindowReader)?) { self.reader = reader }
+
+    var isIndistinct: Bool { found.withLock { $0.isIndistinct } }
+    var isObstructed: Bool { found.withLock { $0.isObstructed } }
 
     func resolve(_ target: Target?, in window: WindowRef) async -> RiskTarget? {
-        guard case .known(let facts) = await drivers.reader(of: window)?.facts(about: target, in: window) else { return nil }
-        return RiskTarget(facts)
+        switch await reader?.facts(about: target, in: window) {
+        case .known(let facts)?: return RiskTarget(facts)
+        case .indistinct?: found.withLock { $0.isIndistinct = true }
+        case .obstructed?: found.withLock { $0.isObstructed = true }
+        case .unknown?, nil: break
+        }
+        return nil
     }
 }
 
-/// Rates an action by its targets, and refuses it when one of them cannot be told apart from others.
+/// Rates an action by its targets, and refuses it when nothing tells one of them apart from others or when
+/// it would reach another control.
 struct TargetClassifier: RiskClassifier {
-    private let drivers: Drivers
-    private let rater: ElementRiskClassifier
-
-    init(drivers: Drivers) {
-        self.drivers = drivers
-        rater = ElementRiskClassifier(resolver: RiskTargets(drivers: drivers))
-    }
+    let drivers: Drivers
 
     func classify(_ intent: Intent, context: OfferContext) async -> RiskAssessment {
         await classify(intent, context: context, by: nil)
     }
 
     func classify(_ intent: Intent, context: OfferContext, by backend: BackendKind?) async -> RiskAssessment {
-        if let reader = drivers.reader(of: context.window) {
-            for target in intent.allTargets {
-                guard case .indistinct = await reader.facts(about: target, in: context.window) else { continue }
-                return RiskAssessment(level: .risky, refusal: .indistinctElement)
-            }
-        }
-        return await rater.classify(intent, context: context, by: backend)
+        let targets = AskedTargets(drivers.reader(of: context.window))
+        let rating = await ElementRiskClassifier(resolver: targets).classify(intent, context: context, by: backend)
+        if targets.isIndistinct { return RiskAssessment(level: .risky, refusal: .indistinctElement) }
+        // Moving the pointer or scrolling there presses nothing.
+        if targets.isObstructed, rating.level > .safe { return RiskAssessment(level: .risky, refusal: .otherControl) }
+        return rating
     }
 }

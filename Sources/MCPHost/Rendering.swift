@@ -81,6 +81,7 @@ private extension Refusal {
         case .permissionMissing: "permission_missing"
         case .staleElement: "stale_element"
         case .indistinctElement: "indistinct_element"
+        case .otherControl: "other_control"
         case .leaseLost: "lease_lost"
         case .approvalVoid: "approval_void"
         case .surroundingsUnknown: "surroundings_unknown"

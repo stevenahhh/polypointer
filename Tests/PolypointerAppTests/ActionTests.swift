@@ -84,6 +84,8 @@ import Testing
         #expect(target.clickHandlers == .unknown)
         #expect(!target.takesInsertedText)
         #expect(target.surroundings == .unknown && target.inItem == .unknown)
+        #expect(RiskTarget(TargetFacts(identity: "x", role: "button", inItem: true)).inItem == .yes)
+        #expect(RiskTarget(TargetFacts(identity: "x", role: "button", inItem: false)).inItem == .no)
         #expect(target.isSecure && target.isDefaultButton && target.submitsForm)
         #expect(target.form == RiskTarget.Form(posts: true, asksPassword: true, asksPayment: true, defaultButtonLabel: nil))
 
@@ -131,16 +133,28 @@ import Testing
         await app.stop()
     }
 
-    @Test func anElementThatNothingTellsApartIsRefusedWithItsOwnAnswer() async throws {
+    @Test(arguments: [(.indistinct, "indistinct_element"), (.obstructed, "other_control"), (.unknown, "stale_element")] as [(TargetAnswer, String)])
+    func anElementThatCannotBePressedIsRefusedWithItsOwnAnswer(_ answer: TargetAnswer, _ reason: String) async throws {
         let backend = FakeBackend()
-        let app = try TestApp(drivers: Drivers(backends: [backend], readers: [HarmlessReader(isIndistinct: true)]))
+        let app = try TestApp(drivers: Drivers(backends: [backend], readers: [HarmlessReader(answer: answer)]))
         try await app.start()
         let agent = try await app.agent(leasing: Desk.first)
         try await eventually("the focus is known") { await app.isFocusKnown() }
-        #expect(try await agent.click().reason == "indistinct_element")
+        #expect(try await agent.click().reason == reason)
         #expect(app.surface.current == nil)
         #expect(backend.performed.isEmpty)
         await app.stop()
+    }
+
+    /// Reading a window through accessibility takes thousands of calls into its app.
+    @Test func theDriverIsAskedOnceForEachRatingAndPointingAtSeveralControlsIsAllowed() async throws {
+        let reader = HarmlessReader(answer: .obstructed), classifier = TargetClassifier(drivers: Drivers(readers: [reader]))
+        let context = OfferContext(seat: try await TestApp().host.engine.openSeat(), window: Desk.first, proximity: .otherApp)
+        let place = Target.point(WindowPoint(x: 1, y: 1))
+        #expect(await classifier.classify(.hover(place), context: context).refusal == nil)
+        #expect(reader.asked.value == 1)
+        #expect(await classifier.classify(.click(place), context: context).refusal == .otherControl)
+        #expect(reader.asked.value == 2)
     }
 
     /// The default policy allows no disturbance at all.

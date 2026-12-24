@@ -341,12 +341,13 @@ final class TreeOutline {
         guard tree.end != .time, !isUnread else { return .unread }
         // Observing again would not read a secure field either.
         if parts.contains(where: { !$0.isInPane && $0.index != target && nodes[$0.index].content.isSecure }) { return .indistinct }
-        let namesakes = nodes.indices.filter { $0 != target && isAlike($0, target) }
-        let near = scope.whole == nil ? namesakes : namesakes.filter(Set(parts.map(\.index)).contains)
-        if isControl(target), name(target).isEmpty, !near.isEmpty { return .indistinct }
+        func hasNamesake(in places: some Sequence<Int>) -> Bool { places.contains { $0 != target && isAlike($0, target) } }
+        if isControl(target), name(target).isEmpty,
+           scope.whole == nil ? hasNamesake(in: nodes.indices) : hasNamesake(in: parts.lazy.map(\.index)) { return .indistinct }
+        if scope.whole == nil || found.contains(where: { $0.kind != .control }) { return .known }
+        // Rarely gets here, which matters because this looks at the whole window.
         let own = isControl(target) ? texts[target].filter { $0.kind == .control }.count : 0
-        let isNamed = scope.whole == nil || found.contains { $0.kind != .control }
-        return isNamed || namesakes.isEmpty && found.count <= own ? .known : .indistinct
+        return found.count <= own && !hasNamesake(in: nodes.indices) ? .known : .indistinct
     }
 
     // MARK: - The tree

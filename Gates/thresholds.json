@@ -1,0 +1,117 @@
+{
+  "version": 1,
+  "gates": {
+    "selftest": {
+      "subs": {
+        "control": {
+          "required": true,
+          "minValidTrials": 20,
+          "minPassRate": 1.0,
+          "metrics": {
+            "keyChanges": {"sum": {"max": 0}},
+            "humanIdleReset": {"sum": {"max": 0}}
+          }
+        }
+      }
+    },
+    "same-app-focus": {
+      "subs": {
+        "recipe": {
+          "required": true,
+          "minValidTrials": 1000,
+          "minPassRate": 1.0,
+          "metrics": {
+            "deliveries": {"min": {"min": 1}, "max": {"max": 1}},
+            "restoredToA": {"min": {"min": 1}},
+            "orderChanged": {"sum": {"max": 0}},
+            "noKeyMs": {"p95": {"max": 100}}
+          }
+        }
+      }
+    },
+    "same-app-focus-private": {
+      "subs": {
+        "recipe": {
+          "required": true,
+          "minValidTrials": 1000,
+          "minPassRate": 1.0,
+          "metrics": {
+            "deliveries": {"min": {"min": 1}, "max": {"max": 1}},
+            "restoredToA": {"min": {"min": 1}},
+            "orderChanged": {"sum": {"max": 0}},
+            "noKeyMs": {"p95": {"max": 100}}
+          }
+        }
+      }
+    },
+    "key-hold": {
+      "subs": {
+        "roundTrip": {
+          "required": true,
+          "minValidTrials": 1000,
+          "minPassRate": 1.0,
+          "metrics": {
+            "keysInB": {"sum": {"max": 0}},
+            "missing": {"sum": {"max": 0}},
+            "duplicated": {"sum": {"max": 0}},
+            "reordered": {"sum": {"max": 0}},
+            "holdMs": {"p95": {"max": 100}, "max": {"max": 500}}
+          }
+        },
+        "korean": {
+          "required": true,
+          "minValidTrials": 200,
+          "minPassRate": 1.0,
+          "metrics": {"roundTripsDuringComposition": {"sum": {"max": 0}}},
+          "requires": ["koreanNegativeControl"]
+        },
+        "koreanNegativeControl": {
+          "required": false,
+          "minValidTrials": 1,
+          "minPassRate": 0.0,
+          "metrics": {"corruptions": {"sum": {"min": 1}}}
+        },
+        "modifier": {"required": true, "minValidTrials": 100, "minPassRate": 1.0, "metrics": {}},
+        "clickDuringHold": {"required": true, "minValidTrials": 100, "minPassRate": 1.0, "metrics": {}},
+        "commandTab": {"required": true, "minValidTrials": 100, "minPassRate": 1.0, "metrics": {}},
+        "tapDisabled": {"required": true, "minValidTrials": 100, "minPassRate": 1.0, "metrics": {}},
+        "autorepeat": {"required": false, "minValidTrials": 100, "minPassRate": 1.0, "metrics": {}},
+        "secureInput": {"required": false, "minValidTrials": 100, "minPassRate": 1.0, "metrics": {}}
+      }
+    },
+    "browser-background": {
+      "subs": {
+        "launch": {
+          "required": true,
+          "minValidTrials": 20,
+          "minPassRate": 1.0,
+          "metrics": {"frontmostChanges": {"sum": {"max": 0}}}
+        },
+        "coveredDrag": {
+          "required": true,
+          "minValidTrials": 100,
+          "minPassRate": 1.0,
+          "metrics": {"frontmostChanges": {"sum": {"max": 0}}}
+        },
+        "sameSiteIframe": {"required": false, "minValidTrials": 100, "minPassRate": 1.0, "metrics": {}},
+        "crossOriginIframe": {"required": false, "minValidTrials": 100, "minPassRate": 1.0, "metrics": {}},
+        "minimized": {"required": false, "minValidTrials": 20, "minPassRate": 1.0, "metrics": {}},
+        "otherSpace": {"required": false, "minValidTrials": 20, "minPassRate": 1.0, "metrics": {}}
+      }
+    },
+    "mouse-seize": {
+      "subs": {
+        "seize": {
+          "required": true,
+          "minValidTrials": 1,
+          "minPassRate": 1.0,
+          "metrics": {
+            "observedMovement": {"sum": {"min": 1}},
+            "systemCursorMovement": {"sum": {"max": 0}},
+            "releasedAfterSigkill": {"min": {"min": 1}}
+          }
+        }
+      }
+    }
+  }
+}

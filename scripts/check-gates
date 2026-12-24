@@ -1,0 +1,461 @@
+#!/usr/bin/python3 -I
+"""Recomputes gate results from their JSONL logs and fails on any difference.
+
+usage:
+  scripts/check-gates [GATE_FILE...]       check gate files (default: every Gates/*.json)
+  scripts/check-gates --update GATE_FILE --log LOG [--log LOG...]
+                                           write GATE_FILE's computed fields from LOGs, keeping
+                                           its cause and notes
+  scripts/check-gates --self-test          run the checker against generated fixtures
+  --root DIR                               directory that holds Gates/ (default: this repository)
+
+Thresholds always come from this repository's Gates/thresholds.json, never from the file being
+checked. Log and gate formats: Gates/README.md. Exit 0 when every file matches, 1 otherwise.
+"""
+import argparse
+import glob
+import hashlib
+import json
+import math
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+THRESHOLDS = os.path.join(REPO, "Gates", "thresholds.json")
+GATE_KEYS = ["gate", "osBuild", "trials", "passes", "metrics", "subVerdicts", "logs", "verdict", "cause", "notes"]
+TRIAL_KEYS = {"type", "sub", "index", "valid", "pass", "metrics", "reason", "detail"}
+META_KEYS = {"type", "gate", "osBuild", "build", "settings", "batch"}
+VERDICTS = ("go", "no-go", "untested")
+STATS = ("count", "sum", "min", "max", "mean", "p50", "p95", "p99")
+
+
+class GateError(Exception):
+    pass
+
+
+def reject_constant(name):
+    raise ValueError(f"{name} is not allowed")
+
+
+def parse_json(text, where):
+    try:
+        return json.loads(text, parse_constant=reject_constant)
+    except ValueError as error:
+        raise GateError(f"{where}: not valid JSON ({error})")
+
+
+def load_json(path, what):
+    try:
+        with open(path, encoding="utf-8") as f:
+            return parse_json(f.read(), path)
+    except FileNotFoundError:
+        raise GateError(f"{what} {path} is missing")
+    except UnicodeDecodeError:
+        raise GateError(f"{path}: not UTF-8")
+
+
+def is_number(value):
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def load_thresholds():
+    data = load_json(THRESHOLDS, "thresholds file")
+    gates = data.get("gates") if isinstance(data, dict) else None
+    if not isinstance(gates, dict):
+        raise GateError(f"{THRESHOLDS}: needs a 'gates' object")
+    for gate, spec in gates.items():
+        subs = spec.get("subs") if isinstance(spec, dict) else None
+        if not isinstance(subs, dict) or not subs:
+            raise GateError(f"{THRESHOLDS}: gate {gate} needs a non-empty 'subs' object")
+        for sub, rule in subs.items():
+            where = f"{THRESHOLDS}: {gate}.{sub}"
+            if not isinstance(rule.get("required"), bool):
+                raise GateError(f"{where}: 'required' must be true or false")
+            if not isinstance(rule.get("minValidTrials"), int) or rule["minValidTrials"] < 1:
+                raise GateError(f"{where}: 'minValidTrials' must be a positive integer")
+            if not is_number(rule.get("minPassRate")) or not 0 <= rule["minPassRate"] <= 1:
+                raise GateError(f"{where}: 'minPassRate' must be within 0 and 1")
+            for metric, stats in rule.get("metrics", {}).items():
+                for stat, bound in stats.items():
+                    if stat not in STATS or not bound or set(bound) - {"min", "max"} \
+                            or not all(is_number(v) for v in bound.values()):
+                        raise GateError(f"{where}: bad bound {metric}.{stat}")
+            for needed in rule.get("requires", []):
+                if needed not in subs:
+                    raise GateError(f"{where}: requires unknown sub-verdict {needed}")
+    return gates
+
+
+def log_path(root, relative):
+    if not isinstance(relative, str) or os.path.isabs(relative):
+        raise GateError(f"log path {relative!r} must be relative to the root")
+    normal = os.path.normpath(relative)
+    if not normal.startswith("Gates/logs/") or ".." in normal.split(os.sep):
+        raise GateError(f"log path {relative!r} must lie inside Gates/logs/")
+    return os.path.join(root, normal)
+
+
+def read_log(path, relative, gate):
+    try:
+        with open(path, "rb") as f:
+            data = f.read()
+    except FileNotFoundError:
+        raise GateError(f"log {relative} is missing")
+    digest = hashlib.sha256(data).hexdigest()
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        raise GateError(f"{relative}: not UTF-8")
+    lines = text.split("\n")
+    if lines and lines[-1] == "":
+        lines.pop()
+    if not lines:
+        raise GateError(f"{relative}: empty log")
+    meta, trials = None, []
+    for number, line in enumerate(lines, 1):
+        where = f"{relative}:{number}"
+        record = parse_json(line, where)
+        if not isinstance(record, dict):
+            raise GateError(f"{where}: a line must be a JSON object")
+        kind = record.get("type")
+        if number == 1 and kind != "meta":
+            raise GateError(f"{where}: the first line must be the meta line")
+        if kind == "meta":
+            if number != 1:
+                raise GateError(f"{where}: only the first line may be a meta line")
+            if set(record) != META_KEYS:
+                raise GateError(f"{where}: meta keys must be {sorted(META_KEYS)}")
+            if record["gate"] != gate:
+                raise GateError(f"{where}: log is for gate {record['gate']!r}, not {gate!r}")
+            if not (isinstance(record["osBuild"], str) and record["osBuild"] and isinstance(record["build"], str)
+                    and isinstance(record["settings"], dict) and isinstance(record["batch"], int)
+                    and not isinstance(record["batch"], bool)):
+                raise GateError(f"{where}: meta field types are wrong")
+            meta = record
+        elif kind == "trial":
+            unknown = set(record) - TRIAL_KEYS
+            if unknown:
+                raise GateError(f"{where}: unknown trial keys {sorted(unknown)}")
+            if not (isinstance(record.get("sub"), str) and record["sub"]
+                    and isinstance(record.get("index"), int) and not isinstance(record["index"], bool)
+                    and isinstance(record.get("valid"), bool) and isinstance(record.get("pass"), bool)
+                    and isinstance(record.get("metrics"), dict)
+                    and isinstance(record.get("reason", ""), str) and isinstance(record.get("detail", {}), dict)):
+                raise GateError(f"{where}: trial needs sub, index, valid, pass and metrics of the right types")
+            for name, value in record["metrics"].items():
+                if not is_number(value):
+                    raise GateError(f"{where}: metric {name} must be a finite number")
+            trials.append(record)
+        elif kind not in ("note", "summary"):
+            raise GateError(f"{where}: unknown line type {kind!r}")
+    return digest, meta, trials
+
+
+def statistics(values):
+    ordered = sorted(values)
+    n = len(ordered)
+
+    def rank(p):
+        return ordered[max(0, math.ceil(p * n) - 1)]
+
+    return {"count": n, "sum": sum(ordered), "min": ordered[0], "max": ordered[-1], "mean": sum(ordered) / n,
+            "p50": rank(0.50), "p95": rank(0.95), "p99": rank(0.99)}
+
+
+def judge(rule, trials, passes, metrics):
+    if trials == 0:
+        return "untested", ["no valid trials"]
+    if trials < rule["minValidTrials"]:
+        return "untested", [f"{trials} valid trials, needs {rule['minValidTrials']}"]
+    reasons = []
+    if passes < rule["minPassRate"] * trials:
+        reasons.append(f"{passes}/{trials} passed, needs a pass rate of {rule['minPassRate']}")
+    missing = []
+    for metric, stats in rule.get("metrics", {}).items():
+        if metric not in metrics:
+            missing.append(metric)
+            continue
+        for stat, bound in stats.items():
+            value = metrics[metric][stat]
+            if "max" in bound and value > bound["max"]:
+                reasons.append(f"{metric}.{stat} = {value} exceeds {bound['max']}")
+            if "min" in bound and value < bound["min"]:
+                reasons.append(f"{metric}.{stat} = {value} is below {bound['min']}")
+    if reasons:
+        return "no-go", reasons
+    if missing:
+        return "untested", [f"metric {m} not recorded" for m in missing]
+    return "go", []
+
+
+def compute(gate, spec, logs):
+    """logs: list of (meta, trials). Returns every computed field of the gate file."""
+    first = logs[0][0]
+    for meta, _ in logs[1:]:
+        for key in ("osBuild", "build", "settings"):
+            if meta[key] != first[key]:
+                raise GateError(f"batches differ in {key}; only batches with the same build and settings are summed")
+    batches = [meta["batch"] for meta, _ in logs]
+    if len(set(batches)) != len(batches):
+        raise GateError(f"batch numbers repeat: {batches}")
+    trials = [t for _, records in logs for t in records]
+    unknown = sorted({t["sub"] for t in trials} - set(spec["subs"]))
+    if unknown:
+        raise GateError(f"logs contain sub-verdicts not in the thresholds: {unknown}")
+
+    metrics, verdicts = {}, {}
+    for sub, rule in spec["subs"].items():
+        valid = [t for t in trials if t["sub"] == sub and t["valid"]]
+        passes = sum(1 for t in valid if t["pass"])
+        names = sorted({name for t in valid for name in t["metrics"]})
+        sub_metrics = {name: statistics([t["metrics"][name] for t in valid if name in t["metrics"]]) for name in names}
+        verdict, reasons = judge(rule, len(valid), passes, sub_metrics)
+        metrics[sub] = sub_metrics
+        verdicts[sub] = {"verdict": verdict, "trials": len(valid), "passes": passes,
+                         "invalid": sum(1 for t in trials if t["sub"] == sub and not t["valid"]),
+                         "reasons": reasons}
+    for sub, rule in spec["subs"].items():
+        blocked = [n for n in rule.get("requires", []) if verdicts[n]["verdict"] != "go"]
+        if blocked and verdicts[sub]["verdict"] != "no-go":
+            verdicts[sub]["verdict"] = "untested"
+            verdicts[sub]["reasons"].append(f"requires a go from {', '.join(blocked)}")
+
+    subs = spec["subs"]
+    if any(v["verdict"] == "no-go" for v in verdicts.values()):
+        verdict = "no-go"
+    elif any(verdicts[s]["verdict"] == "untested" for s in subs if subs[s]["required"]):
+        verdict = "untested"
+    else:
+        verdict = "go"
+    return {"osBuild": first["osBuild"], "trials": sum(v["trials"] for v in verdicts.values()),
+            "passes": sum(v["passes"] for v in verdicts.values()), "metrics": metrics,
+            "subVerdicts": verdicts, "verdict": verdict}
+
+
+def differences(recorded, computed, path=""):
+    if isinstance(computed, dict) and isinstance(recorded, dict):
+        found = []
+        for key in sorted(set(recorded) | set(computed)):
+            where = f"{path}.{key}" if path else key
+            if key not in recorded:
+                found.append(f"{where}: missing from the gate file (logs give {json.dumps(computed[key])})")
+            elif key not in computed:
+                found.append(f"{where}: in the gate file but not computed from the logs")
+            else:
+                found += differences(recorded[key], computed[key], where)
+        return found
+    if is_number(computed) and is_number(recorded):
+        if math.isclose(recorded, computed, rel_tol=1e-9, abs_tol=1e-9):
+            return []
+    elif recorded == computed:
+        return []
+    return [f"{path}: gate file says {json.dumps(recorded)}, logs give {json.dumps(computed)}"]
+
+
+def load_logs(root, entries, gate):
+    if not isinstance(entries, list) or not entries:
+        raise GateError("'logs' must be a non-empty list")
+    loaded, problems = [], []
+    for entry in entries:
+        if not isinstance(entry, dict) or set(entry) != {"path", "sha256"}:
+            raise GateError("each logs entry must be {path, sha256}")
+        digest, meta, trials = read_log(log_path(root, entry["path"]), entry["path"], gate)
+        if digest != entry["sha256"]:
+            problems.append(f"logs: {entry['path']} sha256 is {digest}, gate file says {entry['sha256']}")
+        loaded.append((meta, trials))
+    return loaded, problems
+
+
+def check(root, path, gates):
+    gate = load_json(path, "gate file")
+    if not isinstance(gate, dict):
+        raise GateError("a gate file must be a JSON object")
+    if set(gate) != set(GATE_KEYS):
+        raise GateError(f"keys must be exactly {GATE_KEYS}; extra {sorted(set(gate) - set(GATE_KEYS))}, "
+                        f"missing {sorted(set(GATE_KEYS) - set(gate))}")
+    name = gate["gate"]
+    if name != os.path.splitext(os.path.basename(path))[0]:
+        raise GateError(f"gate {name!r} does not match the file name")
+    if name not in gates:
+        raise GateError(f"gate {name!r} has no thresholds in Gates/thresholds.json")
+    if gate["verdict"] not in VERDICTS:
+        raise GateError(f"verdict must be one of {VERDICTS}")
+    if not isinstance(gate["cause"], str) or not isinstance(gate["notes"], str):
+        raise GateError("cause and notes must be strings")
+    logs, problems = load_logs(root, gate["logs"], name)
+    computed = compute(name, gates[name], logs)
+    for key in ("osBuild", "trials", "passes", "metrics", "subVerdicts", "verdict"):
+        problems += differences(gate[key], computed[key], key)
+    if computed["verdict"] != "go" and not gate["cause"].strip():
+        problems.append(f"cause: empty, but a {computed['verdict']} verdict needs one")
+    return problems
+
+
+def update(root, path, log_files, gates):
+    name = os.path.splitext(os.path.basename(path))[0]
+    if name not in gates:
+        raise GateError(f"gate {name!r} has no thresholds in Gates/thresholds.json")
+    existing = load_json(path, "gate file") if os.path.exists(path) else {}
+    entries = []
+    for log in log_files:
+        relative = os.path.relpath(os.path.abspath(log), os.path.abspath(root))
+        with open(log_path(root, relative), "rb") as f:
+            entries.append({"path": relative, "sha256": hashlib.sha256(f.read()).hexdigest()})
+    logs, _ = load_logs(root, entries, name)
+    computed = compute(name, gates[name], logs)
+    gate = {"gate": name, **computed, "logs": entries,
+            "cause": existing.get("cause", ""), "notes": existing.get("notes", "")}
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump({key: gate[key] for key in GATE_KEYS}, f, indent=2)
+        f.write("\n")
+    print(f"check-gates: wrote {path}: {computed['verdict']} ({computed['passes']}/{computed['trials']})")
+    if computed["verdict"] != "go" and not gate["cause"].strip():
+        print(f"check-gates: {path}: fill in 'cause' for the {computed['verdict']} verdict", file=sys.stderr)
+
+
+def self_test():
+    """Builds a fixture root and confirms that each kind of tampering is caught."""
+    me = os.path.abspath(__file__)
+
+    def trial(i, ok=True):
+        return {"type": "trial", "sub": "control", "index": i, "valid": True, "pass": ok,
+                "metrics": {"latencyMs": 2.0 + i, "keyChanges": 0, "humanIdleReset": 0}}
+
+    meta = {"type": "meta", "gate": "selftest", "osBuild": "TEST", "build": "b", "settings": {"trials": 20}, "batch": 1}
+
+    def write_log(root, name, lines):
+        with open(os.path.join(root, "Gates", "logs", name), "w") as f:
+            f.write("".join(json.dumps(line) + "\n" if not isinstance(line, str) else line + "\n" for line in lines))
+
+    def fresh(lines, extra_logs=()):
+        root = tempfile.mkdtemp(prefix="check-gates-")
+        os.makedirs(os.path.join(root, "Gates", "logs"))
+        write_log(root, "selftest-1.jsonl", lines)
+        for name, more in extra_logs:
+            write_log(root, name, more)
+        logs = ["selftest-1.jsonl"] + [name for name, _ in extra_logs]
+        args = [me, "--root", root, "--update", os.path.join(root, "Gates", "selftest.json")]
+        for name in logs:
+            args += ["--log", os.path.join(root, "Gates", "logs", name)]
+        subprocess.run(args, capture_output=True, check=True)
+        return root
+
+    def gate_file(root):
+        return os.path.join(root, "Gates", "selftest.json")
+
+    def edit_gate(root, change):
+        with open(gate_file(root)) as f:
+            gate = json.load(f)
+        change(gate)
+        with open(gate_file(root), "w") as f:
+            json.dump(gate, f)
+
+    def append(root, text):
+        with open(os.path.join(root, "Gates", "logs", "selftest-1.jsonl"), "a") as f:
+            f.write(text)
+
+    good = [meta, {"type": "note", "text": "x"}] + [trial(i) for i in range(20)]
+    failing = [meta] + [trial(i, ok=(i != 3)) for i in range(20)]
+    other_build = dict(meta, build="c", batch=2)
+    cases = [
+        ("consistent gate passes", good, None, 0, "ok"),
+        ("pass count differs", good, lambda r: edit_gate(r, lambda g: g.update(passes=19)), 1, "passes"),
+        ("sub-verdict pass count differs", good,
+         lambda r: edit_gate(r, lambda g: g["subVerdicts"]["control"].update(passes=19)), 1, "subVerdicts.control.passes"),
+        ("wrong hash", good, lambda r: edit_gate(r, lambda g: g["logs"][0].update(sha256="0" * 64)), 1, "sha256"),
+        ("log edited after hashing", good, lambda r: append(r, json.dumps(trial(99)) + "\n"), 1, "sha256"),
+        ("missing log", good, lambda r: os.remove(os.path.join(r, "Gates", "logs", "selftest-1.jsonl")), 1, "missing"),
+        ("malformed line", good + ["{not json"], None, 1, "not valid JSON"),
+        ("NaN metric", good + ['{"type":"trial","sub":"control","index":1,"valid":true,"pass":true,'
+                               '"metrics":{"latencyMs":NaN}}'], None, 1, "NaN"),
+        ("unknown line type", good + ['{"type":"bogus"}'], None, 1, "unknown line type"),
+        ("unknown gate key", good, lambda r: edit_gate(r, lambda g: g.update(thresholds={})), 1, "extra ['thresholds']"),
+        ("log outside Gates/logs", good,
+         lambda r: edit_gate(r, lambda g: g["logs"][0].update(path="Gates/logs/../x.jsonl")), 1, "inside Gates/logs"),
+        ("verdict raised by hand", failing,
+         lambda r: edit_gate(r, lambda g: g.update(verdict="go", cause="x")), 1, 'verdict: gate file says "go"'),
+        ("no-go without a cause", failing, None, 1, "cause"),
+        ("batches with different builds", None, None, 1, "differ in build"),
+    ]
+    failures = 0
+    for name, lines, tamper, want_code, want_text in cases:
+        root = None
+        try:
+            if lines is None:
+                root = tempfile.mkdtemp(prefix="check-gates-")
+                os.makedirs(os.path.join(root, "Gates", "logs"))
+                write_log(root, "selftest-1.jsonl", good)
+                write_log(root, "selftest-2.jsonl", [other_build] + [trial(i) for i in range(20)])
+                args = [me, "--root", root, "--update", gate_file(root),
+                        "--log", os.path.join(root, "Gates", "logs", "selftest-1.jsonl"),
+                        "--log", os.path.join(root, "Gates", "logs", "selftest-2.jsonl")]
+                result = subprocess.run(args, capture_output=True, text=True)
+            else:
+                try:
+                    root = fresh(lines)
+                except subprocess.CalledProcessError as error:
+                    root = None
+                    result = subprocess.CompletedProcess(error.cmd, error.returncode,
+                                                         error.stdout.decode(), error.stderr.decode())
+                if root is not None:
+                    if tamper:
+                        tamper(root)
+                    result = subprocess.run([me, "--root", root, gate_file(root)], capture_output=True, text=True)
+            output = result.stdout + result.stderr
+            ok = (result.returncode == 0) == (want_code == 0) and want_text in output
+            print(f"{'PASS' if ok else 'FAIL'}  {name}: exit {result.returncode}; "
+                  f"{output.strip().splitlines()[-1] if output.strip() else ''}")
+            failures += not ok
+        finally:
+            if root:
+                shutil.rmtree(root, ignore_errors=True)
+    print(f"check-gates self-test: {len(cases) - failures}/{len(cases)} passed")
+    return 1 if failures else 0
+
+
+def main(argv):
+    parser = argparse.ArgumentParser(prog="check-gates", description=__doc__.split("\n")[0])
+    parser.add_argument("gate_files", nargs="*")
+    parser.add_argument("--root", default=REPO)
+    parser.add_argument("--update")
+    parser.add_argument("--log", action="append", default=[])
+    parser.add_argument("--self-test", action="store_true")
+    args = parser.parse_args(argv)
+    if args.self_test:
+        return self_test()
+    try:
+        gates = load_thresholds()
+        if args.update:
+            if not args.log:
+                parser.error("--update needs at least one --log")
+            update(args.root, args.update, args.log, gates)
+            return 0
+    except GateError as error:
+        print(f"check-gates: {error}", file=sys.stderr)
+        return 1
+    files = args.gate_files or sorted(
+        p for p in glob.glob(os.path.join(args.root, "Gates", "*.json")) if os.path.basename(p) != "thresholds.json")
+    if not files:
+        print("check-gates: no gate files to check")
+        return 0
+    failed = 0
+    for path in files:
+        try:
+            problems = check(args.root, path, gates)
+        except GateError as error:
+            problems = [str(error)]
+        if problems:
+            failed += 1
+            print(f"check-gates: FAIL {path}", file=sys.stderr)
+            for problem in problems:
+                print(f"  {problem}", file=sys.stderr)
+        else:
+            print(f"check-gates: ok {path}")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

@@ -49,12 +49,13 @@ private func rate(_ intent: Intent, _ control: RiskTarget, by backend: BackendKi
 /// A control of a page in a dialog that is none of a list.
 private func control(
     _ label: String?, role: String = "button", identity: String = "c", inItem: RiskTarget.InItem = .no, submits: Bool = false,
-    form: RiskTarget.Form? = nil, isSecure: Bool = false, alsoActs: [RiskTarget]? = [], unproven: RiskTarget.Unproven? = nil
+    form: RiskTarget.Form? = nil, isSecure: Bool = false, alsoActs: [RiskTarget]? = [], unproven: RiskTarget.Unproven? = nil,
+    mayBeSecret: Bool = false
 ) -> RiskTarget {
     RiskTarget(
         identity: identity, role: role, roleOrigin: .native, clickHandlers: .none, takesInsertedText: false, label: label, visibleText: label ?? "",
         surroundings: .none, inItem: inItem, inDialogOrBar: .yes, isSecure: isSecure, isDefaultButton: false, submitsForm: submits, form: form,
-        alsoActs: alsoActs, unproven: unproven
+        alsoActs: alsoActs, unproven: unproven, mayBeSecret: mayBeSecret
     )
 }
 
@@ -150,5 +151,37 @@ private func control(
         #expect(try await Self.run(control(word)) == [false])
         #expect(try await Self.run(control(word), risk: .risky) == [true])
         #expect(try await Self.run(control(word), byPointer: true) == [true])
+    }
+}
+
+@Suite struct SecretWordsTests {
+    private static let code = control("Code", role: "textfield", mayBeSecret: true)
+
+    @Test(arguments: [BackendKind.cdp, .accessibility, .processEvents, nil])
+    func typingIntoAFieldThatMayBeSecretAsks(backend: BackendKind?) async {
+        #expect(await rate(.typeText("1234", into: place), Self.code, by: backend).level > .safe)
+        #expect(await rate(.pressKey(KeyPress(key: "1")), Self.code, by: backend).level > .safe)
+        #expect(await rate(.typeText("1234", into: place), control("Name", role: "textfield"), by: backend).level == .safe)
+        #expect(await rate(click, Self.code, by: backend).level == .safe)
+    }
+
+    @Test func personSeesThatSomethingIsTypedAndNotWhat() async throws {
+        let person = Person(approvals: 0)
+        let h = try Harness([FakeBackend(.cdp)], classifier: ElementRiskClassifier(resolver: Shown(Self.code)), gate: person)
+        let seat = try await h.seat()
+
+        for intent in [Intent.typeText("1234", into: place), .pressKey(KeyPress(key: "7")), .pressKey(KeyPress(key: "Q", modifiers: [.shift])), .pressKey(KeyPress(key: " "))] {
+            #expect(try await h.perform(intent, seat).outcome == .denied(.risk(.unclassified)))
+        }
+        #expect(person.requests.map(\.intent) == [.typeText, .pressKey, .pressKey, .pressKey])
+        #expect(person.requests.map(\.label) == ["Code", "• · Code", "• · Code", "• · Code"])
+    }
+
+    @Test func characterIsHiddenOnlyWhereItMayBeSecret() async {
+        func label(_ press: KeyPress, _ field: RiskTarget) async -> String? { await rate(.pressKey(press), field).label }
+        #expect(await label(KeyPress(key: "7"), control("Password", role: "textfield", isSecure: true)) == "• · Password")
+        #expect(await label(KeyPress(key: "7"), control("Name", role: "textfield")) == "7 · Name")
+        #expect(await label(KeyPress(key: "a", modifiers: [.command]), Self.code) == "⌘a · Code")
+        #expect(await label(KeyPress(key: "Return"), Self.code) == "Return · Code")
     }
 }

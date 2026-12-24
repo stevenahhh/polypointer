@@ -78,6 +78,8 @@ public struct RiskTarget: Hashable, Sendable {
     public let inItem: InItem
     public let inDialogOrBar: InDialogOrBar
     public let isSecure: Bool
+    /// The words of the field, or what it was before, say that it may hold a password or a code. Typing asks.
+    public let mayBeSecret: Bool
     public let isDefaultButton: Bool
     public let submitsForm: Bool
     public let form: Form?
@@ -95,7 +97,7 @@ public struct RiskTarget: Hashable, Sendable {
         label: String?, visibleText: String?, surroundings: Surroundings, inItem: InItem,
         inDialogOrBar: InDialogOrBar, isSecure: Bool,
         isDefaultButton: Bool, submitsForm: Bool, form: Form?, alsoActs: [RiskTarget]? = nil,
-        unproven: Unproven? = nil
+        unproven: Unproven? = nil, mayBeSecret: Bool = false
     ) {
         self.identity = identity
         self.role = role
@@ -108,6 +110,7 @@ public struct RiskTarget: Hashable, Sendable {
         self.inItem = inItem
         self.inDialogOrBar = inDialogOrBar
         self.isSecure = isSecure
+        self.mayBeSecret = mayBeSecret
         self.isDefaultButton = isDefaultButton
         self.submitsForm = submitsForm
         self.form = form

@@ -73,6 +73,8 @@ struct TargetFacts: Sendable {
     /// Whether it stands in a dialog, sheet, popover or toolbar, or closes the window.
     var inDialogOrBar: Bool?
     var isSecure: Bool?
+    /// True only from a driver that looked at the words of the field.
+    var mayBeSecret = false
     var isDefaultButton: Bool?
     var submitsForm: Bool?
     var form = Form.unknown
@@ -116,7 +118,8 @@ extension RiskTarget {
             inItem: facts.inItem.map { $0 ? .yes : .no } ?? .unknown,
             inDialogOrBar: facts.inDialogOrBar.map { $0 ? .yes : .no } ?? .unknown,
             isSecure: facts.isSecure ?? true, isDefaultButton: facts.isDefaultButton ?? true, submitsForm: facts.submitsForm ?? true,
-            form: form, alsoActs: facts.alsoActs?.map { RiskTarget($0) }, unproven: facts.unproven
+            form: form, alsoActs: facts.alsoActs?.map { RiskTarget($0) }, unproven: facts.unproven,
+            mayBeSecret: facts.mayBeSecret
         )
     }
 }

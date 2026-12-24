@@ -56,7 +56,7 @@ public struct ElementRiskClassifier: RiskClassifier {
             let isReturn = press.isReturn
             return RiskAssessment(
                 level: press.level(on: found),
-                label: Self.join([press.shownName, found?.shownName, isReturn ? found?.form?.defaultButtonLabel : nil], " · "),
+                label: Self.join([press.shownName(in: found), found?.shownName, isReturn ? found?.form?.defaultButtonLabel : nil], " · "),
                 identity: found?.approvedIdentity, surroundings: found?.surroundings ?? .unknown,
                 isNotProven: found.map { press.presses($0) && $0.unproven != nil } ?? false,
                 saves: found.map { press.presses($0) && $0.saves } ?? false
@@ -183,7 +183,7 @@ private extension RiskTarget {
     /// Outside of a text field single keys can be commands.
     func typingLevel(by backend: BackendKind?) -> RiskLevel {
         guard isText || (takesInsertedText && hasTextRole && backend == .accessibility) else { return .risky }
-        return isSecure ? .unclassified : .safe
+        return isSecure || mayBeSecret ? .unclassified : .safe
     }
 
     /// Return in a field presses the button of its form. Anywhere else it can press the default button
@@ -218,7 +218,10 @@ private extension KeyPress {
     func presses(_ target: RiskTarget) -> Bool { isReturn || (name == "space" && !target.isText) }
 
     /// The agent writes the key, so only a known name or one character is shown.
-    var shownName: String {
+    /// A character that may be part of a password or a code is not.
+    func shownName(in target: RiskTarget?) -> String {
+        let isCharacter = modifiers.isSubset(of: [.shift]) && (name == "space" || isOneVisibleCharacter)
+        if let target, isCharacter, target.isSecure || target.mayBeSecret { return "•" }
         let symbols: [(KeyModifier, String)] = [(.control, "⌃"), (.option, "⌥"), (.shift, "⇧"), (.command, "⌘")]
         return symbols.filter { modifiers.contains($0.0) }.map(\.1).joined()
             + (Self.shownNames[name] ?? (isOneVisibleCharacter ? key : "?"))

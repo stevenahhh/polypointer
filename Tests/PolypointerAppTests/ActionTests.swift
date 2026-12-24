@@ -94,6 +94,8 @@ import Testing
         ))
         #expect(partly.form == RiskTarget.Form(posts: false, asksPassword: true, asksPayment: true, defaultButtonLabel: "Go"))
         #expect(RiskTarget(TargetFacts(identity: "x", role: "button", form: .none)).form == nil)
+        #expect(RiskTarget(TargetFacts(identity: "x", role: "textfield", mayBeSecret: true)).mayBeSecret)
+        #expect(!target.mayBeSecret)
         #expect(RiskTarget(TargetFacts(identity: "x", role: "button", unproven: .otherFocus)).unproven == .otherFocus)
         #expect(target.unproven == nil)
         let card = RiskTarget(TargetFacts(identity: "x", role: "button", alsoActs: [TargetFacts(identity: "y", role: "link")]))

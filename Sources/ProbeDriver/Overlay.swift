@@ -1,7 +1,7 @@
 import AppKit
 
 /// The screen cases of todo 10: cursors, prompts, menu and stop shortcut on the real screen.
-///   overlay --cases 2 | 3,4a | ...    cases a program can run, at most 50 trials
+///   overlay --cases 2 | 3,3w | ...    cases a program can run, at most 50 trials
 ///   overlay --seats 4                 case 12, four cursors on every display
 ///   overlay --guide clicks|screen     cases by the hand of the owner, only with gui-run --attended
 ///     --shortcut-by-hand              adds step 7, when posted shortcuts did not arrive in case 10a
@@ -18,7 +18,7 @@ enum Overlay {
         if arguments == ["--hold-shortcut"] { return await OverlayCases.holdShortcut() }
         if arguments.first == "--self-check" { return await OverlayCheck.run(imagesIn: arguments.dropFirst().first) }
         guard let mode = mode(arguments) else {
-            Run.say("usage: overlay --cases N[,N] (at most 50 trials, 4a and 4b only with 3 or 3w) | --seats 4 | --guide clicks|screen [--shortcut-by-hand]")
+            Run.say("usage: overlay --cases N[,N] (at most 50 trials) | --seats 4 | --guide clicks|screen [--shortcut-by-hand]")
             return ExitCode.usage
         }
         guard let directory = ProcessInfo.processInfo.environment["POLY_LOG_DIR"], !directory.hasSuffix("/Gates/logs") else {

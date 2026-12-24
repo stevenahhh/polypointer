@@ -23,7 +23,7 @@
 "app.unknown" = "Unknown app";
 "label.unknown" = "No label";
 "stuck.title" = "A button or key may still be held down";
-"stuck.detail" = "%1$@. Agents cannot use this window until it is closed.";
+"stuck.detail" = "%1$@. Agents cannot use this window until the input ends or the app is restarted.";
 "activity.idle" = "Waiting";
 "activity.approval" = "Waiting for your approval";
 "activity.click" = "Clicking";

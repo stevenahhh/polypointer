@@ -13,8 +13,10 @@ final class InputReleases: Sendable {
     private let running = Mutex<[ReleaseKey: Task<Void, Never>]>([:])
 
     /// Every release of this seat that has not returned.
-    func running(for seat: SeatID) -> [Task<Void, Never>] {
-        running.withLock { $0.filter { $0.key.seat == seat }.map(\.value) }
+    func running(for seat: SeatID) -> [BackendKind: Task<Void, Never>] {
+        running.withLock { running in
+            Dictionary(uniqueKeysWithValues: running.filter { $0.key.seat == seat }.map { ($0.key.kind, $0.value) })
+        }
     }
 
     /// The release cannot be cancelled by whoever waits for it.

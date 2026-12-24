@@ -57,8 +57,12 @@ public enum Intent: Hashable, Sendable {
     }
 }
 
-/// Descriptions never contain the text of `typeText`, so an intent can be logged safely.
-extension Intent: CustomStringConvertible, CustomDebugStringConvertible {
+/// Descriptions, debug descriptions and mirrors (`dump`) never contain the text of `typeText`.
+extension Intent: CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable {
+    public var customMirror: Mirror {
+        Mirror(self, children: ["kind": kind, "target": target as Any], displayStyle: .enum)
+    }
+
     public var description: String {
         switch self {
         case .typeText(let text, _): "typeText(\(text.count) characters)"

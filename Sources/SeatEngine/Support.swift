@@ -43,6 +43,72 @@ final class Arbiter<T: Sendable>: Sendable {
     }
 }
 
+/// The engine's stop counter. "Stop all" advances it, which invalidates every live permit.
+final class StopEpoch: Sendable {
+    private let value = Atomic<UInt64>(0)
+
+    var current: UInt64 { value.load(ordering: .acquiring) }
+
+    @discardableResult func advance() -> UInt64 {
+        value.add(1, ordering: .acquiringAndReleasing).newValue
+    }
+}
+
+/// What one action's permit checks before each event: whether the action was sealed, the
+/// deadline and whether the target has become the human's key window. It counts the events it
+/// authorized under the same lock as the seal, so a count read after `seal` is final.
+final class ActionValidity: PermitValidity {
+    private struct State {
+        var sealed: ActionError?
+        var lostFocus = false
+        var events = 0
+    }
+
+    let epoch: UInt64
+    private let stop: StopEpoch
+    private let clock: any EngineClock
+    private let focus: any HumanFocusSource
+    private let window: WindowRef
+    private let state = Mutex(State())
+
+    init(stop: StopEpoch, epoch: UInt64, clock: any EngineClock, focus: any HumanFocusSource, window: WindowRef) {
+        self.stop = stop
+        self.epoch = epoch
+        self.clock = clock
+        self.focus = focus
+        self.window = window
+    }
+
+    var currentEpoch: UInt64 { stop.current }
+
+    func authorizeEvent(deadline: Moment) throws(ActionError) {
+        let expired = clock.now >= deadline
+        let humanHasTarget = focus.humanKeyWindow == window
+        try state.withLock { state throws(ActionError) in
+            if let sealed = state.sealed { throw sealed }
+            if expired { throw .deadline }
+            if humanHasTarget {
+                state.lostFocus = true
+                throw .stopped
+            }
+            state.events += 1
+        }
+    }
+
+    /// Refuses every later event with `error`; the first seal wins.
+    func seal(_ error: ActionError) {
+        state.withLock { state in
+            if state.sealed == nil { state.sealed = error }
+        }
+    }
+
+    func revoke() { seal(.deadline) }
+
+    var focusLost: Bool { state.withLock { $0.lostFocus } }
+
+    var eventsPosted: Int { state.withLock { $0.events } }
+}
+
 final class KindSet: Sendable {
     private let kinds = Mutex<Set<BackendKind>>([])
 

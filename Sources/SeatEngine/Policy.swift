@@ -3,7 +3,20 @@ import SeatCore
 
 /// Rates an intent before it runs; agent-declared risk is applied on top and can only raise it.
 public protocol RiskClassifier: Sendable {
-    func classify(_ intent: Intent, context: OfferContext) async -> RiskLevel
+    /// Resolves the target and rates it. The engine calls this again after an approval; a
+    /// different result voids the approval and the action is refused as `staleElement`.
+    func classify(_ intent: Intent, context: OfferContext) async -> RiskAssessment
+}
+
+public struct RiskAssessment: Hashable, Sendable {
+    public let level: RiskLevel
+    /// The resolved target (for example role and label), shown in the confirmation prompt.
+    public let label: String?
+
+    public init(level: RiskLevel, label: String? = nil) {
+        self.level = level
+        self.label = label
+    }
 }
 
 /// The default classifier: only hover and scroll are known safe; everything else is
@@ -11,10 +24,10 @@ public protocol RiskClassifier: Sendable {
 public struct IntentRiskClassifier: RiskClassifier {
     public init() {}
 
-    public func classify(_ intent: Intent, context: OfferContext) async -> RiskLevel {
+    public func classify(_ intent: Intent, context: OfferContext) async -> RiskAssessment {
         switch intent.kind {
-        case .hover, .scroll: .safe
-        case .click, .typeText, .pressKey, .pointerDrag, .html5Drag: .unclassified
+        case .hover, .scroll: RiskAssessment(level: .safe)
+        case .click, .typeText, .pressKey, .pointerDrag, .html5Drag: RiskAssessment(level: .unclassified)
         }
     }
 }
@@ -50,7 +63,5 @@ public struct LeaseDenyList: Sendable {
         return LeaseDenyList(bundleIdentifiers: Set(file.bundleIdentifiers))
     }
 
-    func denies(_ bundleIdentifier: String?) -> Bool {
-        bundleIdentifier.map(bundleIdentifiers.contains) ?? false
-    }
+    func denies(_ bundleIdentifier: String) -> Bool { bundleIdentifiers.contains(bundleIdentifier) }
 }

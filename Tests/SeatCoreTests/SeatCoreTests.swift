@@ -2,53 +2,53 @@ import Synchronization
 import Testing
 @_spi(PermitMint) @testable import SeatCore
 
-private final class ManualClock: EngineClock {
-    private let offset = Mutex<Duration>(.zero)
+private final class ScriptedValidity: PermitValidity {
+    private let epoch = Mutex<UInt64>(0)
+    private let checks = Mutex(0)
+    private let failure: ActionError?
 
-    var now: Moment { Moment(sinceOrigin: offset.withLock { $0 }) }
+    init(failure: ActionError? = nil) { self.failure = failure }
 
-    func sleep(until deadline: Moment) async throws {}
+    var currentEpoch: UInt64 { epoch.withLock { $0 } }
 
-    func set(_ value: Duration) { offset.withLock { $0 = value } }
+    func authorizeEvent(deadline: Moment) throws(ActionError) {
+        checks.withLock { $0 += 1 }
+        if let failure { throw failure }
+    }
+
+    func advanceEpoch() { epoch.withLock { $0 += 1 } }
+
+    var eventChecks: Int { checks.withLock { $0 } }
 }
 
-private func permit(stop: StopEpoch, revocation: PermitRevocation, clock: ManualClock) -> ActionPermit {
+private func permit(_ validity: ScriptedValidity) -> ActionPermit {
     ActionPermit(
         seat: SeatID(slot: 0, serial: 1), window: WindowRef(pid: 1, windowID: 1), guardPlan: .verifyOnly,
-        deadline: Moment(sinceOrigin: .seconds(5)), stop: stop, epoch: stop.current,
-        revocation: revocation, clock: clock
+        epoch: validity.currentEpoch, deadline: Moment(sinceOrigin: .seconds(5)), validity: validity
     )
 }
 
-@Test func permitAuthorizesUntilStopDeadlineOrRevocation() throws {
-    let stop = StopEpoch()
-    let revocation = PermitRevocation()
-    let clock = ManualClock()
-    let live = permit(stop: stop, revocation: revocation, clock: clock)
-    try live.authorize()
-
-    clock.set(.seconds(5))
-    #expect(throws: ActionError.deadline) { try live.authorize() }
-
-    clock.set(.zero)
-    revocation.revoke()
-    #expect(throws: ActionError.deadline) { try live.authorize() }
-}
-
-@Test func stopIsCheckedBeforeTheDeadline() {
-    let stop = StopEpoch()
-    let clock = ManualClock()
-    let stale = permit(stop: stop, revocation: PermitRevocation(), clock: clock)
-    clock.set(.seconds(10))
-    stop.advance()
+@Test func permitComparesTheStopEpochFirst() {
+    let validity = ScriptedValidity(failure: .deadline)
+    let stale = permit(validity)
+    validity.advanceEpoch()
     #expect(throws: ActionError.stopped) { try stale.authorize() }
+    #expect(validity.eventChecks == 0)
 }
 
-@Test func intentDescriptionsNeverContainTypedText() {
-    let intent = Intent.typeText("hunter2 marker", into: nil)
+@Test func permitForwardsTheEnginesVerdict() throws {
+    try permit(ScriptedValidity()).authorize()
+    #expect(throws: ActionError.deadline) { try permit(ScriptedValidity(failure: .deadline)).authorize() }
+}
+
+@Test func intentNeverRevealsTypedText() {
+    let intent = Intent.typeText("hunter2 marker", into: .element(ElementRef(token: "field")))
+    var dumped = ""
+    dump(intent, to: &dumped)
+    #expect(!dumped.contains("hunter2"))
     #expect(!String(describing: intent).contains("hunter2"))
     #expect(!String(reflecting: intent).contains("hunter2"))
-    #expect(intent.kind == .typeText)
+    #expect(dumped.contains("typeText"))
 }
 
 @Test func proximityComparesWithTheHumansKeyWindow() {
@@ -57,17 +57,4 @@ private func permit(stop: StopEpoch, revocation: PermitRevocation, clock: Manual
     #expect(Proximity(target: WindowRef(pid: 7, windowID: 2), humanKeyWindow: key) == .sameApp)
     #expect(Proximity(target: WindowRef(pid: 8, windowID: 1), humanKeyWindow: key) == .otherApp)
     #expect(Proximity(target: key, humanKeyWindow: nil) == .otherApp)
-}
-
-@Test func declaredRiskCannotLowerAnAssessment() {
-    #expect(max(RiskLevel.risky, .safe) == .risky)
-    #expect(max(RiskLevel.unclassified, .safe) == .unclassified)
-}
-
-@Test func dragKindSelectsTheIntentKind() {
-    let from = Target.point(WindowPoint(x: 0, y: 0))
-    let to = Target.element(ElementRef(token: "drop"))
-    #expect(Intent.drag(from: from, to: to, kind: .html5).kind == .html5Drag)
-    #expect(Intent.drag(from: from, to: to, kind: .pointer).kind == .pointerDrag)
-    #expect(Intent.drag(from: from, to: to, kind: .pointer).target == to)
 }

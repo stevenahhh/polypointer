@@ -4,10 +4,14 @@ public enum Refusal: Hashable, Sendable {
 }
 
 public enum StopCause: Hashable, Sendable {
-    /// The human pressed "stop all".
+    /// The human pressed "stop all", or the engine is stopped until the human resumes it.
     case humanStop
+    /// The target became the human's key window while the action ran.
+    case humanTookFocus
     /// The seat closed or its client disconnected.
     case seatClosed
+    /// The leased window closed.
+    case windowClosed
     /// The request that asked for the action was cancelled.
     case cancelled
 }
@@ -22,7 +26,9 @@ public struct ActionReceipt: Hashable, Sendable {
         case uncertain(Observation)
         case refused(Refusal)
         case denied(ConfirmationReason)
-        case stopped(StopCause)
+        /// Interrupted. `eventsPosted` counts the events the permit authorized before the
+        /// interruption; when it is not zero the action may have taken effect.
+        case stopped(StopCause, eventsPosted: Int)
     }
 
     public let seat: SeatID
@@ -31,10 +37,13 @@ public struct ActionReceipt: Hashable, Sendable {
     public let backend: BackendKind?
     public let proximity: Proximity?
     public let guardReport: HumanGuard.Report?
+    /// Backends whose `releaseAll` did not return in time after this action; their buttons
+    /// or keys may still be held.
+    public let unreleased: Set<BackendKind>
 
     @_spi(PermitMint) public init(
         seat: SeatID, intent: IntentKind, outcome: Outcome, backend: BackendKind?,
-        proximity: Proximity?, guardReport: HumanGuard.Report?
+        proximity: Proximity?, guardReport: HumanGuard.Report?, unreleased: Set<BackendKind>
     ) {
         self.seat = seat
         self.intent = intent
@@ -42,5 +51,6 @@ public struct ActionReceipt: Hashable, Sendable {
         self.backend = backend
         self.proximity = proximity
         self.guardReport = guardReport
+        self.unreleased = unreleased
     }
 }

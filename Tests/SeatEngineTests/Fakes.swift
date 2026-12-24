@@ -42,7 +42,7 @@ final class FakeClock: EngineClock {
         }
     }
 
-    /// Moves time forward; sleepers registered later with an earlier deadline return at once.
+    /// Moves time forward; a sleeper that registers later with an earlier deadline returns at once.
     func advance(by duration: Duration) {
         let due = state.withLock { state in
             state.now = state.now + duration
@@ -80,19 +80,24 @@ final class Signal: Sendable {
 
 struct TimedOut: Error {}
 
-/// Bounds a test await. Real time is only the safety limit, never what a test relies on.
-func within<T: Sendable>(_ seconds: Int = 10, _ operation: @escaping @Sendable () async throws -> T) async throws -> T {
-    try await withThrowingTaskGroup(of: T?.self) { group in
-        group.addTask { try await operation() }
-        group.addTask {
-            try await Task.sleep(for: .seconds(seconds))
-            return nil
-        }
-        let first = try await group.next()!
-        group.cancelAll()
-        guard let value = first else { throw TimedOut() }
-        return value
+/// Bounds a test await, even when the operation ignores cancellation: the operation runs in its
+/// own task and is abandoned at the limit, and `TimedOut` fails the test. Real time is only the
+/// safety limit; no test relies on it passing.
+func within<T: Sendable>(
+    _ seconds: Int = 10, _ operation: @escaping @Sendable () async throws -> T
+) async throws -> T {
+    let arbiter = Arbiter<Result<T, any Error>>()
+    let work = Task {
+        do { arbiter.settle(.success(try await operation())) } catch { arbiter.settle(.failure(error)) }
     }
+    let timer = Task {
+        guard (try? await Task.sleep(for: .seconds(seconds))) != nil else { return }
+        arbiter.settle(.failure(TimedOut()))
+    }
+    let result = await arbiter.wait()
+    timer.cancel()
+    if case .failure(let error) = result, error is TimedOut { work.cancel() }
+    return try result.get()
 }
 
 typealias Script = @Sendable (Intent, borrowing ActionPermit) async throws(ActionError) -> Delivery
@@ -126,40 +131,73 @@ final class FakeBackend: InputBackend {
         return Delivery(proof: .verified(Observation("element state changed")), guardReport: .clean)
     }
 
+    /// Posts one event, then fails with `error`.
+    static func failingAfterDispatch(_ error: ActionError) -> Script {
+        { _, permit throws(ActionError) in
+            try permit.authorize()
+            throw error
+        }
+    }
+
     static func failing(_ error: ActionError) -> Script {
         { _, _ throws(ActionError) in throw error }
     }
 }
 
-/// A backend whose gesture pauses between its first and second event until the test resumes it.
+/// A backend whose gesture pauses until the test resumes it. In `.midGesture` it posts "down",
+/// pauses, then posts "up"; in `.afterLastEvent` it posts both and pauses before returning.
 final class GestureBackend: InputBackend {
+    enum Pause { case midGesture, afterLastEvent }
+
     let kind: BackendKind
     let started = Signal()
     let resume = Signal()
     let finished = Signal()
-    private let log = Mutex<(events: [String], lateError: ActionError?, releases: [SeatID])>(([], nil, []))
+    let releaseEntered = Signal()
+    private let pause: Pause
+    private let releaseGate: Signal?
+    private let log = Mutex<(events: [String], lateError: ActionError?, releases: [SeatID], inFlight: Bool)>(([], nil, [], false))
 
-    init(_ kind: BackendKind = .cdp) { self.kind = kind }
+    /// `releaseGate`, when given, holds every `releaseAll` until it fires.
+    init(_ kind: BackendKind = .cdp, pause: Pause = .midGesture, releaseGate: Signal? = nil) {
+        self.kind = kind
+        self.pause = pause
+        self.releaseGate = releaseGate
+    }
 
     func offer(_ intent: Intent, context: OfferContext) -> Offer? { Offer() }
 
     func perform(_ intent: Intent, permit: borrowing ActionPermit) async throws(ActionError) -> Delivery {
-        defer { finished.fire() }
+        log.withLock { $0.inFlight = true }
+        defer {
+            log.withLock { $0.inFlight = false }
+            finished.fire()
+        }
         try permit.authorize()
         log.withLock { $0.events.append("down") }
-        started.fire()
-        await resume.wait()
-        do throws(ActionError) {
+        if pause == .afterLastEvent {
             try permit.authorize()
             log.withLock { $0.events.append("up") }
-        } catch {
-            log.withLock { $0.lateError = error }
-            throw error
+        }
+        started.fire()
+        await resume.wait()
+        if pause == .midGesture {
+            do throws(ActionError) {
+                try permit.authorize()
+                log.withLock { $0.events.append("up") }
+            } catch {
+                log.withLock { $0.lateError = error }
+                throw error
+            }
         }
         return Delivery(proof: .verified(Observation("drop observed")), guardReport: .clean)
     }
 
-    func releaseAll(seat: SeatID) async { log.withLock { $0.releases.append(seat) } }
+    func releaseAll(seat: SeatID) async {
+        releaseEntered.fire()
+        await releaseGate?.wait()
+        log.withLock { $0.releases.append(seat) }
+    }
 
     var events: [String] { log.withLock { $0.events } }
     var lateError: ActionError? { log.withLock { $0.lateError } }
@@ -172,16 +210,54 @@ final class FakeFocus: HumanFocusSource {
     init(_ window: WindowRef?) { self.window = Mutex(window) }
 
     var humanKeyWindow: WindowRef? { window.withLock { $0 } }
+
+    func set(_ window: WindowRef?) { self.window.withLock { $0 = window } }
 }
 
 struct FixedRisk: RiskClassifier {
     let level: RiskLevel
 
-    func classify(_ intent: Intent, context: OfferContext) async -> RiskLevel { level }
+    func classify(_ intent: Intent, context: OfferContext) async -> RiskAssessment { RiskAssessment(level: level) }
+}
+
+/// Returns the labels in order, one per call, and runs `onCall` first.
+final class ScriptedClassifier: RiskClassifier {
+    private let level: RiskLevel
+    private let labels: Mutex<[String]>
+    private let onCall: @Sendable () -> Void
+
+    init(level: RiskLevel, labels: [String], onCall: @escaping @Sendable () -> Void = {}) {
+        self.level = level
+        self.labels = Mutex(labels)
+        self.onCall = onCall
+    }
+
+    func classify(_ intent: Intent, context: OfferContext) async -> RiskAssessment {
+        onCall()
+        let label = labels.withLock { $0.count > 1 ? $0.removeFirst() : $0.first }
+        return RiskAssessment(level: level, label: label)
+    }
 }
 
 struct ApprovingGate: ConfirmationGate {
-    func decide(_ request: ConfirmationRequest) async -> ConfirmationAnswer { .approved }
+    var onDecide: @Sendable () -> Void = {}
+
+    func decide(_ request: ConfirmationRequest) async -> ConfirmationAnswer {
+        onDecide()
+        return .approved
+    }
+}
+
+/// Never answers; `entered` fires when it is asked.
+final class SilentGate: ConfirmationGate {
+    let entered = Signal()
+    private let never = Signal()
+
+    func decide(_ request: ConfirmationRequest) async -> ConfirmationAnswer {
+        entered.fire()
+        await never.wait()
+        return .approved
+    }
 }
 
 struct TakeoverPolicy: GuardPolicy {
@@ -190,34 +266,87 @@ struct TakeoverPolicy: GuardPolicy {
     }
 }
 
+/// Allows a focus borrow in the human's app and records the proximity it was asked about.
+final class RecordingPolicy: GuardPolicy {
+    private let seen = Mutex<[Proximity]>([])
+
+    func plan(for offer: Offer, context: OfferContext) -> HumanGuard.Plan? {
+        seen.withLock { $0.append(context.proximity) }
+        return context.proximity == .sameApp ? .borrowFocus(context.window, budget: .milliseconds(100)) : .verifyOnly
+    }
+
+    var proximities: [Proximity] { seen.withLock { $0 } }
+}
+
 enum Fixture {
     static let humanWindow = WindowRef(pid: 100, windowID: 1)
     static let humanSecondWindow = WindowRef(pid: 100, windowID: 2)
     static let agentWindow = WindowRef(pid: 200, windowID: 10)
     static let otherAgentWindow = WindowRef(pid: 200, windowID: 11)
     static let limits = EngineLimits(actionTimeout: .seconds(5), confirmationTimeout: .seconds(30), releaseTimeout: .seconds(1))
-
-    static func engine(
-        _ backends: [any InputBackend],
-        focus: WindowRef? = humanWindow,
-        clock: FakeClock = FakeClock(),
-        classifier: any RiskClassifier = FixedRisk(level: .safe),
-        gate: any ConfirmationGate = DenyingConfirmationGate(),
-        guardPolicy: any GuardPolicy = VerifyOnlyGuardPolicy()
-    ) throws -> SeatEngine {
-        SeatEngine(
-            backends: backends, humanFocus: FakeFocus(focus), denyList: try LeaseDenyList.bundled(),
-            clock: clock, classifier: classifier, gate: gate, guardPolicy: guardPolicy, limits: limits
-        )
-    }
+    static let click = Intent.click(.point(WindowPoint(x: 10, y: 20)))
 
     static func candidate(_ window: WindowRef, _ bundle: String? = "com.example.editor") -> LeaseCandidate {
         LeaseCandidate(window: window, bundleIdentifier: bundle)
     }
+}
 
-    static func seat(_ engine: SeatEngine, leasing window: WindowRef = agentWindow) async throws -> SeatID {
-        let seat = try await engine.openSeat()
-        try await engine.lease(candidate(window), for: seat)
+/// The engine under test. Every call is bounded by `within`, so a regression fails instead of hanging.
+struct Harness: Sendable {
+    let host: SeatHost
+    let focus: FakeFocus
+    let clock: FakeClock
+
+    init(
+        _ backends: [any InputBackend],
+        focus: FakeFocus = FakeFocus(Fixture.humanWindow),
+        classifier: any RiskClassifier = FixedRisk(level: .safe),
+        gate: any ConfirmationGate = DenyingConfirmationGate(),
+        guardPolicy: any GuardPolicy = VerifyOnlyGuardPolicy()
+    ) throws {
+        self.focus = focus
+        clock = FakeClock()
+        host = SeatHost(
+            backends: backends, humanFocus: self.focus, denyList: try LeaseDenyList.bundled(), clock: clock,
+            classifier: classifier, gate: gate, guardPolicy: guardPolicy, limits: Fixture.limits
+        )
+    }
+
+    var engine: SeatEngine { host.engine }
+
+    func open() async throws -> SeatID { try await within { try await engine.openSeat() } }
+
+    func lease(_ window: WindowRef, _ bundle: String? = "com.example.editor", for seat: SeatID) async throws {
+        try await within { try await engine.lease(Fixture.candidate(window, bundle), for: seat) }
+    }
+
+    func seat(leasing window: WindowRef = Fixture.agentWindow) async throws -> SeatID {
+        let seat = try await open()
+        try await lease(window, for: seat)
         return seat
     }
+
+    func perform(_ intent: Intent = Fixture.click, _ seat: SeatID, risk: RiskLevel = .safe) async throws -> ActionReceipt {
+        try await within { await engine.perform(intent, seat: seat, declaredRisk: risk) }
+    }
+
+    func start(_ intent: Intent = Fixture.click, _ seat: SeatID) -> Task<ActionReceipt, any Error> {
+        Task { try await perform(intent, seat) }
+    }
+
+    func close(_ seat: SeatID) async throws -> SeatClosure { try await within { await engine.closeSeat(seat) } }
+
+    func stop() async throws { try await within { await host.stopAll() } }
+
+    func resume() async throws { try await within { await host.resume() } }
+
+    func windowClosed(_ window: WindowRef) async throws { try await within { await engine.windowClosed(window) } }
+
+    func leased(_ seat: SeatID) async throws -> WindowRef? { try await within { await engine.leasedWindow(for: seat) } }
+}
+
+func wait(_ signal: Signal) async throws { try await within { await signal.wait() } }
+
+func value(_ task: Task<ActionReceipt, any Error>) async throws -> ActionReceipt {
+    try await within { try await task.value }
 }

@@ -1,5 +1,3 @@
-import Synchronization
-
 /// An instant on the engine's injected clock.
 public struct Moment: Comparable, Hashable, Sendable {
     public let sinceOrigin: Duration
@@ -19,28 +17,13 @@ public protocol EngineClock: Sendable {
     func sleep(until deadline: Moment) async throws
 }
 
-/// The engine's stop counter. "Stop all" advances it, which invalidates every live permit.
-public final class StopEpoch: Sendable {
-    private let value = Atomic<UInt64>(0)
-
-    @_spi(PermitMint) public init() {}
-
-    public var current: UInt64 { value.load(ordering: .acquiring) }
-
-    @_spi(PermitMint) @discardableResult public func advance() -> UInt64 {
-        value.add(1, ordering: .acquiringAndReleasing).newValue
-    }
-}
-
-/// Ends one permit when its action ends, so a backend that returns late cannot act.
-@_spi(PermitMint) public final class PermitRevocation: Sendable {
-    private let revoked = Atomic<Bool>(false)
-
-    public init() {}
-
-    public var isRevoked: Bool { revoked.load(ordering: .acquiring) }
-
-    public func revoke() { revoked.store(true, ordering: .releasing) }
+/// The engine's live view of one action, which a permit consults before every event.
+public protocol PermitValidity: Sendable {
+    /// The engine's stop epoch now; "stop all" advances it.
+    var currentEpoch: UInt64 { get }
+    /// Called only after the epoch matched. Throws when the action was revoked, its deadline
+    /// passed or its target became the human's key window; otherwise counts one posted event.
+    func authorizeEvent(deadline: Moment) throws(ActionError)
 }
 
 /// Authority for one action of one seat in one window. Only the engine mints permits; a
@@ -51,27 +34,23 @@ public struct ActionPermit: ~Copyable, Sendable {
     public let guardPlan: HumanGuard.Plan
     public let epoch: UInt64
     public let deadline: Moment
-    private let stop: StopEpoch
-    private let revocation: PermitRevocation
-    private let clock: any EngineClock
+    private let validity: any PermitValidity
 
     @_spi(PermitMint) public init(
-        seat: SeatID, window: WindowRef, guardPlan: HumanGuard.Plan, deadline: Moment,
-        stop: StopEpoch, epoch: UInt64, revocation: PermitRevocation, clock: any EngineClock
+        seat: SeatID, window: WindowRef, guardPlan: HumanGuard.Plan, epoch: UInt64, deadline: Moment,
+        validity: any PermitValidity
     ) {
         self.seat = seat
         self.window = window
         self.guardPlan = guardPlan
-        self.deadline = deadline
-        self.stop = stop
         self.epoch = epoch
-        self.revocation = revocation
-        self.clock = clock
+        self.deadline = deadline
+        self.validity = validity
     }
 
     /// Call before every posted event. The stop epoch is compared first.
     public func authorize() throws(ActionError) {
-        guard stop.current == epoch else { throw .stopped }
-        guard !revocation.isRevoked, clock.now < deadline else { throw .deadline }
+        guard validity.currentEpoch == epoch else { throw .stopped }
+        try validity.authorizeEvent(deadline: deadline)
     }
 }

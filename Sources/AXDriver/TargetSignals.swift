@@ -50,7 +50,7 @@ extension AccessibilityDriver {
         try await perceive(window) { [self] root in
             let ref = try reference(for: target, in: window, root: root)
             guard let found = references.find(ref, in: window) else { throw Problem.stale }
-            let evidence = try checkSurroundings(found, in: readTree(root))
+            let evidence = try checkFingerprint(found, in: readTree(root))
             let content = try check(found, root: root, evidence: evidence)
             let ancestors = found.path.dropLast()
             let form = try ancestors.last { try calls.attributes(of: $0).subrole == "AXLandmarkForm" }

@@ -63,7 +63,7 @@ extension WindowCatalog: WindowLocating {}
 /// A reference names one element. It expires when an observation or an action finds that the element
 /// was replaced, moved to another place in the tree, or has another role, label or identifier. A
 /// reference stands for the element together with the texts and field values of every item it belongs
-/// to, because a list may show another item in the same elements; see `Surroundings`. The place counts
+/// to, because a list may show another item in the same elements; see `Fingerprint`. The place counts
 /// only among items with the same texts. When nothing tells an element from another one, no action
 /// on it begins. A new frame or state of the element itself does not end its reference, and neither
 /// does a new value of a field.
@@ -176,7 +176,7 @@ public final class AccessibilityDriver: Sendable {
     }
 
     /// Finds the element again, starting at the window, and returns what it is now. `evidence` is all
-    /// that `checkSurroundings` found to tell its item; the element itself is read last.
+    /// that `checkFingerprint` found to tell its item; the element itself is read last.
     func check(_ target: Referenced, root: AXElement, evidence: [Reading] = []) throws -> NodeContent {
         try checkPath(target, root: root)
         let end = clock.now + Self.treeTimeout
@@ -195,11 +195,11 @@ public final class AccessibilityDriver: Sendable {
     }
 
     /// Throws unless the element is in the same item in `tree`, a look at the whole window.
-    func checkSurroundings(_ target: Referenced, in tree: WindowTree) throws -> [Reading] {
+    func checkFingerprint(_ target: Referenced, in tree: WindowTree) throws -> [Reading] {
         let outline = TreeOutline(tree)
         guard let index = outline.index(of: target.element) else { throw Problem.stale }
-        let now = outline.surroundings(of: index)
-        guard now == target.surroundings, now.certainty != .unread else { throw Problem.stale }
+        let now = outline.fingerprint(of: index)
+        guard now == target.fingerprint, now.certainty != .unread else { throw Problem.stale }
         guard now.certainty == .known else { throw Problem.indistinct }
         return outline.evidence(of: index)
     }

@@ -16,7 +16,7 @@ import SystemKit
 /// a part. An element without a sibling of its role says nowhere that it is an item, such as the only
 /// group beside a list. And windows, sheets, split views, tab groups, scroll areas, web areas and lists
 /// are never items themselves, because two of them side by side are usually panes.
-struct Surroundings: Hashable, Sendable {
+struct Fingerprint: Hashable, Sendable {
     enum Certainty: Hashable, Sendable {
         case known
         /// Not everything was read. Another look may tell.
@@ -48,7 +48,7 @@ struct Surroundings: Hashable, Sendable {
 /// An element to read again right before an action, with what it showed.
 struct Reading: Sendable {
     let element: AXElement
-    let texts: [Surroundings.Text]
+    let texts: [Fingerprint.Text]
     let isInPane: Bool
     /// Nil when other children do not matter.
     let children: [AXElement]?
@@ -82,7 +82,7 @@ final class TreeOutline {
     /// What makes elements look alike: of a control its name, of anything else the texts that can name it.
     private struct Look: Hashable {
         let role: String
-        let texts: [Surroundings.Text]
+        let texts: [Fingerprint.Text]
     }
 
     /// Levels are indices in the path from the window to the target.
@@ -104,7 +104,7 @@ final class TreeOutline {
     private let nodes: [Node]
     private let children: [[Int]]
     /// Of each element with everything inside it.
-    private var texts: [[Surroundings.Text]]
+    private var texts: [[Fingerprint.Text]]
     private var controls: [Set<Look>]
     private var isWhole: [Bool]
     private var parts: [Int: [Part]] = [:]
@@ -127,16 +127,16 @@ final class TreeOutline {
         }
     }
 
-    static func texts(of content: NodeContent, isInPane: Bool = false) -> [Surroundings.Text] {
+    static func texts(of content: NodeContent, isInPane: Bool = false) -> [Fingerprint.Text] {
         let isField = AccessibilityDriver.textRoles.contains(content.role)
         let value: String? = switch content.value {
         case .text(let text) where !(isField && isInPane): text
         case .number where content.role == "AXStaticText": content.value?.string
         default: nil
         }
-        let kind: Surroundings.Text.Kind = controlRoles.contains(content.role) ? .control : .text
+        let kind: Fingerprint.Text.Kind = controlRoles.contains(content.role) ? .control : .text
         return [(kind, content.label), (isField ? .field : kind, value)].compactMap { kind, text in
-            text.flatMap { $0.isEmpty ? nil : Surroundings.Text(kind: kind, text: $0) }
+            text.flatMap { $0.isEmpty ? nil : Fingerprint.Text(kind: kind, text: $0) }
         }
     }
 
@@ -145,15 +145,15 @@ final class TreeOutline {
         controlRoles.contains(now.role) || !now.unread.contains(.value) && texts(of: now) == texts(of: before)
     }
 
-    func surroundings(of target: Int) -> Surroundings {
+    func fingerprint(of target: Int) -> Fingerprint {
         let scope = scope(of: target)
         let parts = parts(of: scope)
         let isShared = scope.start != nil && scope.start == scope.whole && !isField(target)
         let found = isShared ? texts[scope.path[scope.whole!]] : parts.flatMap { texts(of: $0, target: target) }
-        return Surroundings(texts: found, twins: twins(of: scope), certainty: certainty(of: scope, parts, found))
+        return Fingerprint(texts: found, twins: twins(of: scope), certainty: certainty(of: scope, parts, found))
     }
 
-    /// All that the surroundings of the target come from, except the target itself.
+    /// All that the fingerprint of the target comes from, except the target itself.
     func evidence(of target: Int) -> [Reading] {
         let scope = scope(of: target)
         func reading(_ part: Part, isOpen: Bool) -> Reading {
@@ -273,27 +273,27 @@ final class TreeOutline {
     }
 
     /// The value of a field that is the target does not count, because typing changes it.
-    private func texts(of part: Part, target: Int) -> [Surroundings.Text] {
+    private func texts(of part: Part, target: Int) -> [Fingerprint.Text] {
         Self.texts(of: nodes[part.index].content, isInPane: part.isInPane || part.index == target)
     }
 
-    private func twins(of scope: Scope) -> [Surroundings.Twins] {
+    private func twins(of scope: Scope) -> [Fingerprint.Twins] {
         guard let start = scope.start else { return [] }
         return (max(start, 1)..<scope.path.count).compactMap { level in
             let index = scope.path[level], parent = scope.path[level - 1]
             let looks = looks[parent] ?? Dictionary(grouping: children[parent].indices) { look(children[parent][$0]) }
             self.looks[parent] = looks
             let places = looks[look(index)]!
-            return places.count < 2 ? nil : Surroundings.Twins(level: level, place: children[parent].firstIndex(of: index)!, places: places)
+            return places.count < 2 ? nil : Fingerprint.Twins(level: level, place: children[parent].firstIndex(of: index)!, places: places)
         }
     }
 
     private func look(_ index: Int) -> Look {
         Look(role: nodes[index].content.role, texts: isControl(index)
-            ? [Surroundings.Text(kind: .control, text: name(index))] : texts[index].filter { $0.kind != .control })
+            ? [Fingerprint.Text(kind: .control, text: name(index))] : texts[index].filter { $0.kind != .control })
     }
 
-    private func certainty(of scope: Scope, _ parts: [Part], _ found: [Surroundings.Text]) -> Surroundings.Certainty {
+    private func certainty(of scope: Scope, _ parts: [Part], _ found: [Fingerprint.Text]) -> Fingerprint.Certainty {
         let target = scope.path.last!
         let isUnread = parts.contains { part in
             let node = nodes[part.index]

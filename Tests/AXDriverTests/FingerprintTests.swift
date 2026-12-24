@@ -2,7 +2,7 @@ import SeatCore
 import Testing
 @testable import AXDriver
 
-@Suite struct SurroundingsTests {
+@Suite struct FingerprintTests {
     let harness = Harness()
     var app: FakeApp { harness.app }
 

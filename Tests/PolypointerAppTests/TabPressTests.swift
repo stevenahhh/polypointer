@@ -45,6 +45,53 @@ private final class MatchingBackend: InputBackend {
         Tabs(testDescription: "the selected window has no title", listed: ("B", ""), shownSecond: nil, bar: ("B", "C")),
     ]
 
+    enum NewTab: CaseIterable {
+        case notListedYet, listedWithoutATitle, listed
+    }
+
+    /// The person opens a new tab, which has the title of the leased one. The app shows it, and the window
+    /// server still has the leased one in front.
+    @Test(arguments: NewTab.allCases, [false, true])
+    func aPressForTheLeasedTabNeverLandsInANewOne(_ newTab: NewTab, isWatched: Bool) async throws {
+        let backend = MatchingBackend()
+        let app = try TestApp(drivers: Drivers(backends: [backend], readers: [HarmlessReader()]))
+        backend.catalog.set(app.catalog)
+        let frame = CGRect(x: 180, y: 159, width: 420, height: 424)
+        func info(_ window: WindowRef, _ title: String, _ isOnScreen: Bool) -> WindowInfo {
+            WindowInfo(
+                window: window, frame: frame, title: title, isOnScreen: isOnScreen, appName: "App",
+                bundleIdentifier: "com.example.editor", processStart: ProcessStart(seconds: 1, microseconds: 0))
+        }
+        let others = Desk.others.filter { $0.window != Desk.second }, leased = info(Desk.first, "B", true)
+        let shown = AXWindow(element: Desk.shownFirst.element, title: "B", frame: frame)
+        func openTab() {
+            let listed: [WindowInfo] = switch newTab {
+            case .notListedYet: []
+            case .listedWithoutATitle: [info(Desk.second, "", false)]
+            case .listed: [info(Desk.second, "B", false)]
+            }
+            app.server.set([leased] + listed + others)
+            let front = AXWindow(element: Desk.shownSecond.element, title: "B", frame: frame)
+            app.accessibility.show([front], pid: Desk.first.pid)
+            app.accessibility.setTabs([AXTab(title: "B", isSelected: false), AXTab(title: "B", isSelected: true)], of: front)
+        }
+
+        app.server.set([leased] + others)
+        app.accessibility.show([shown], pid: Desk.first.pid)
+        if !isWatched { openTab() }
+        try await app.start()
+        let agent = try await app.agent(leasing: Desk.first)
+        if isWatched {
+            try await eventually("the window is watched") { app.accessibility.isWatching(shown) }
+            openTab()
+        }
+        try await eventually("the focus is known") { await app.isFocusKnown() }
+        let receipt = try await agent.call("click", ["target": ["element": "e1"]])
+        #expect(receipt["outcome"] as? String == "refused")
+        #expect(backend.pressed.isEmpty)
+        await app.stop()
+    }
+
     @Test(arguments: mixes)
     func aPressForTheLeasedTabNeverLandsInTheOther(_ tabs: Tabs) async throws {
         let backend = MatchingBackend()

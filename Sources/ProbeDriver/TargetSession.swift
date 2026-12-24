@@ -60,12 +60,17 @@ final class TargetSession {
         Bundle.main.bundleURL.deletingLastPathComponent().appendingPathComponent("ProbeTarget.app")
     }
 
+    /// In the run directory, which gui-run removes even when this process was killed.
+    static var controlPath: String {
+        Run.runDirectory.map { $0 + "/control.sock" } ?? NSTemporaryDirectory() + "pp-\(getpid()).sock"
+    }
+
     static func launch(tag: UInt64, log: GateLog, extraArguments: [String] = [], readyTimeout: Double = 15) async throws
         -> TargetSession
     {
         let url = targetURL
         guard FileManager.default.fileExists(atPath: url.path) else { throw ProbeError.targetMissing(url.lastPathComponent) }
-        let path = NSTemporaryDirectory() + "pp-\(getpid()).sock"
+        let path = controlPath
         let listenFD = try listen(at: path)
         let configuration = NSWorkspace.OpenConfiguration()
         configuration.arguments = ["--control", path, "--tag", String(tag)] + extraArguments

@@ -70,6 +70,10 @@ class GateError(Exception):
     pass
 
 
+class OpenLog(GateError):
+    """A log that can still be closed or restored, so it is never set aside."""
+
+
 def shown(path):
     """A path for messages: never absolute, because output may be committed."""
     full = os.path.abspath(path)
@@ -242,15 +246,23 @@ def trial_limits(rule):
 
 
 def missed_limits(rule, metrics):
-    return [f"{name} = {metrics[name]}" for name, side, limit in trial_limits(rule) if name in metrics
+    """The metrics that miss a limit of `trial_limits`."""
+    return [name for name, side, limit in trial_limits(rule) if name in metrics
             and (metrics[name] < limit if side == "min" else metrics[name] > limit)]
 
 
-def shows_failure(rule, metrics, unmeasured):
+def missed_bounds(rule, metrics):
+    """The metrics that show a failure. Missing what only a pass requires is none."""
+    return set(missed_limits({**rule, "passRequires": {}}, metrics))
+
+
+def known_failure(rule, metrics, unmeasured, late=None):
     """Whether a trial that did not pass is known as failed: it missed a bound, or it had to pass and
-    nothing says that it could not be measured."""
-    if missed_limits({**rule, "passRequires": {}}, metrics):
-        return True
+    nothing says that it could not be measured. late: the bounds whose failure was shown to come after a
+    sleep, a lock or the abort, or None. They excuse only themselves."""
+    missed = missed_bounds(rule, metrics)
+    if missed or late is not None:
+        return bool(missed - (late or set()))
     unproven = any(metrics.get(c["metric"], c["below"]) < c["below"] for c in rule.get("untestedWhen", []))
     return rule["minPassRate"] > 0 and not unmeasured and not unproven
 
@@ -276,6 +288,26 @@ class Log:
             f"stopped after {self.valid} of {meta['planned']} planned valid trials" if short else "complete"
         self.acted = any(state not in ("setup", "explained") for _, state in trials) if self.began else None
         self.suspect = self.ending if self.acted and (short or cause in (*SUSPECT_CAUSES, *own)) else ""
+        self.refused = False
+
+
+def refused_log(root, path, error):
+    """A log that the checker refuses, set aside with a written reason. Nothing in it is judged."""
+    with open(os.path.join(root, path), "rb") as f:
+        data = f.read()
+    log = Log(path, hashlib.sha256(data).hexdigest(), NEVER_BEGAN, [], 0, {"t": None, "cause": ""}, None)
+    build = re.search(rb'"build": ?"([^"]+)"', data.split(b"\n")[0])
+    log.build = build[1].decode(errors="replace") if build else ""
+    log.key, log.ending, log.refused = (path,), f"refused: {error}", True
+    return log
+
+
+def blocks(log, logs, counted):
+    """Whether a refused log keeps the gate from go. It may hold a failure, so it does until a build that was
+    measured only after it counts. A log that names no build is taken for one of the next build."""
+    position = logs.index(log)
+    build = log.build or next((other.meta["build"] for other in logs[position + 1:] if other.began), "")
+    return logs.index(counted[0]) < position or build == counted[0].meta["build"]
 
 
 def check_keys(record, needed, optional, where):
@@ -287,7 +319,7 @@ def check_keys(record, needed, optional, where):
 
 def check_meta(record, where, gate, number, spec):
     if record["gate"] != gate or record["number"] != number:
-        raise GateError(f"{where}: the file name does not match the gate and number in the log; was it renamed or copied?")
+        raise OpenLog(f"{where}: the file name does not match the gate and number in the log; was it renamed or copied?")
     if not (is_text(record["osBuild"]) and isinstance(record["build"], str) and isinstance(record["settings"], dict)
             and is_number(record["startedAt"]) and is_int(record["planned"]) and record["planned"] >= 1):
         raise GateError(f"{where}: meta field types are wrong")
@@ -370,7 +402,7 @@ def check_end(trial, where, rule):
     if trial["pass"]:
         if trial["reported"]:
             raise GateError(f"{where}: pass contradicts the fail line of this trial")
-        missed = missed_limits(rule, metrics)
+        missed = [f"{name} = {metrics[name]}" for name in missed_limits(rule, metrics)]
         missed += sorted(f"{name} not measured" for name in required_metrics(rule) & set(unmeasured))
         if missed:
             raise GateError(f"{where}: pass contradicts the metrics: {', '.join(missed)}")
@@ -386,8 +418,9 @@ def outside_state(record, asleep_before):
 def trial_state(trial, rule, acted_before):
     """The one validity rule for every gate. trial["cause"] is what cut the trial off, if anything did;
     trial["outside"] is the sleep or screen lock that the log proves. trial["seconds"] leaves out sleep, so a
-    hang cannot hide behind one. trial["failed"]: it was known as failed, and the log does not show that the
-    sleep or lock came first. trial["own"]: the thing under test may have caused the abort itself.
+    hang cannot hide behind one. trial["failed"]: a failure is on record that the log does not show to be later
+    than a sleep, a lock or the abort; nothing else in the log can excuse it, so it decides first.
+    trial["own"]: the thing under test may have caused the abort itself.
     A measurement:
       clean       it ended in time
       interfered  so did it, but an accepted, attributed cause from outside interfered: not counted as a
@@ -395,7 +428,7 @@ def trial_state(trial, rule, acted_before):
     A failure:
       overlong    it took longer than maxTrialSeconds, whatever ended it
       unfinished  it was cut off by something that is not shown to be outside the thing under test
-      failed      it had already failed when a cause from outside cut it off
+      failed      a failure is on record, whatever else happened
       lost        a precondition failed after an earlier trial acted, without an accepted cause: a late
                   effect of that trial looks exactly like this
     Not counted:
@@ -403,6 +436,8 @@ def trial_state(trial, rule, acted_before):
       unclear     the same, where the thing under test can cause such input itself: blocks a go
       setup       a precondition failed before any trial of the log acted
       explained   a precondition failed later, with an accepted, attributed cause, a sleep or a lock"""
+    if trial["failed"]:
+        return "failed"
     if not all(trial["preconditions"].values()):
         return "explained" if trial["interference"] or trial["outside"] else "lost" if acted_before else "setup"
     if trial["seconds"] > rule["maxTrialSeconds"]:
@@ -413,8 +448,6 @@ def trial_state(trial, rule, acted_before):
     # A sleep or lock excuses no crash: what cut the trial off comes first.
     if cause and cause not in OUTSIDE_CAUSES or (cursor and cause == "pointerMoved"):
         return "unfinished"
-    if trial["failed"]:
-        return "failed"
     return "unclear" if cursor or trial.get("own") else "cut"
 
 
@@ -425,7 +458,7 @@ def read_lines(root, path):
         with open(os.path.join(root, path), "rb") as f:
             data = f.read()
     except OSError as error:
-        raise GateError(f"log {path} is unreadable ({error.strerror})")
+        raise OpenLog(f"log {path} is unreadable ({error.strerror})")
     digest = hashlib.sha256(data).hexdigest()
     if b"\n" not in data:
         return [], digest
@@ -434,7 +467,7 @@ def read_lines(root, path):
     except UnicodeDecodeError:
         raise GateError(f"{path}: not UTF-8")
     if lines.pop() != "":
-        raise GateError(f"{path}: its last line is cut off")
+        raise OpenLog(f"{path}: its last line is cut off")
     records = [(f"{path}:{n}", parse_json(line, f"{path}:{n}")) for n, line in enumerate(lines, 1)]
     for where, record in records:
         if not isinstance(record, dict) or not isinstance(record.get("type"), str):
@@ -489,7 +522,7 @@ def read_log(root, gate, number, spec):
             rule = check_start(record, where, spec, last_index)
             last_index[record["sub"]] = record["index"]
             trial = {"interference": [], "pass": False, "metrics": {}, "notMeasured": {}, "outside": None,
-                     "reported": False, "failed": False, **record}
+                     "reported": False, "failed": False, "late": None, **record}
             if kind == "start":
                 running = trial
             else:
@@ -497,24 +530,33 @@ def read_log(root, gate, number, spec):
                 check_interference(trial, where, rule, meta, harness)
                 trials.append((trial, trial_state(trial, rule, acted_before)))
         elif kind in ("fail", "end"):
-            check_keys(record, FAIL_KEYS if kind == "fail" else END_KEYS, {"notMeasured", "detail", "locked"}, where)
+            check_keys(record, FAIL_KEYS if kind == "fail" else END_KEYS,
+                       {"notMeasured", "detail", "locked"} | ({"late"} if end is not None else set()), where)
             if not running or (record["sub"], record["index"]) != (running["sub"], running["index"]):
                 raise GateError(f"{where}: this trial has not started")
             outside = outside_state(record, running["asleep"])
             if kind == "fail":
                 check_metrics({**running, "notMeasured": {}, **record}, where, rule)
-                if shows_failure(rule, record["metrics"], record.get("notMeasured")):
-                    running["reported"] = True
-                    # A line after the abort is written only for a failure not shown to be later than it.
+                late = running["late"]
+                if "late" in record:
+                    check_metrics({**running, "metrics": record["late"], "notMeasured": {}}, where, rule)
+                    late = (late or set()) | missed_bounds(rule, record["late"])
+                if known_failure(rule, record["metrics"], record.get("notMeasured"), late):
+                    running["reported"], missed = True, missed_bounds(rule, record["metrics"])
                     if end is not None or not outside:
                         running["failed"] = True
-                        running["metrics"] = {**running["metrics"], **record["metrics"]}
+                        running["metrics"] = {**running["metrics"], **{name: record["metrics"][name] for name in missed}}
+                    else:
+                        running["late"] = (running["late"] or set()) | missed
                 continue
+            known = running["metrics"]
             trial, running = {**running, **record, "seconds": record["awake"] - running["awake"], "outside": outside}, None
             check_interference(trial, where, rule, meta, harness)
             check_end(trial, where, rule)
-            if not trial["pass"] and not trial["reported"]:  # nothing shows that the sleep or lock came first
-                trial["failed"] = shows_failure(rule, trial["metrics"], trial["notMeasured"])
+            if outside and not trial["pass"] and known_failure(rule, trial["metrics"], trial["notMeasured"], trial["late"]):
+                trial["failed"] = True  # nothing shows that the sleep or lock came first
+            missed = missed_bounds(rule, trial["metrics"])
+            trial["metrics"].update({name: value for name, value in known.items() if name not in missed})
             trials.append((trial, trial_state(trial, rule, acted_before)))
         elif kind == "note":
             if set(record) - NOTE_KEYS or not is_text(record.get("text")):
@@ -537,7 +579,7 @@ def read_log(root, gate, number, spec):
     if "driver" not in roles:
         raise GateError(f"{path}: no process line names the driver")
     if end is None:
-        raise GateError(f"{path}: it has no closing line. If no run is in progress, "
+        raise OpenLog(f"{path}: it has no closing line. If no run is in progress, "
                         "`scripts/gui-run ProbeDriver preflight` closes it")
     if running:  # the abort cut it off; a fail line may have followed
         trial = {**running, "seconds": end["awake"] - running["awake"], "cause": end["cause"], "own": end["cause"] in own}
@@ -568,17 +610,28 @@ def inventory(root, gates):
     return found
 
 
-def load_logs(root, gate, gates):
-    logs = [read_log(root, gate, number, gates[gate]) for number in inventory(root, gates).get(gate, [])]
+def load_logs(root, gate, gates, whys):
+    """All logs of a gate in order. One that is refused stops here, unless whys gives a reason to set it aside."""
+    logs, last = [], None
+    for number in inventory(root, gates).get(gate, []):
+        path = f"Gates/logs/{gate}-{number}.jsonl"
+        try:
+            log = read_log(root, gate, number, gates[gate])
+            if log.began and last and log.meta["startedAt"] <= last.stop:
+                raise GateError(f"{path} does not start after {last.path} ended, but only one run exists at a time")
+        except OpenLog:
+            raise
+        except GateError as error:
+            if not is_text(whys.get(path)):
+                raise GateError(f"{error}. If the log cannot be used, set it aside with --why (Gates/README.md)")
+            log = refused_log(root, path, error)
+        logs.append(log)
+        last = log if log.began else last
     if not logs:
         raise GateError(f"there is no log of {gate} in Gates/logs")
-    began = [log for log in logs if log.began]
-    if not began:
-        raise GateError(f"every log of {gate} is empty. Restore any that held a result; an empty log comes from a run "
-                        "that could not write its first line, so otherwise run the gate again")
-    for earlier, later in zip(began, began[1:]):
-        if later.meta["startedAt"] <= earlier.stop:
-            raise GateError(f"{later.path} does not start after {earlier.path} ended, but only one run exists at a time")
+    if not last:
+        raise GateError(f"every log of {gate} is empty or refused. Restore any that held a result; an empty log comes "
+                        "from a run that could not write its first line, so otherwise run the gate again")
     return logs
 
 
@@ -750,15 +803,18 @@ def evaluate(root, gate, gates, logs, settings, whys):
     newest = ([log for log in chosen if log.acted] or chosen)[-1]
     counted = [log for log in chosen if log.key == newest.key]
     os_build, build, _ = newest.key
+    refused = [log for log in logs if log.refused]
+    for log in refused:
+        log.suspect = log.ending if blocks(log, logs, counted) else ""
     result = {"gate": gate, "osBuild": os_build, "build": build, "settings": settings,
               "trials": sum(log.valid for log in counted), "passes": sum(log.passes for log in counted),
-              **decide(spec, counted, dependency_verdicts(root, spec, gates, os_build)), "logs": {}}
+              **decide(spec, counted + refused, dependency_verdicts(root, spec, gates, os_build)), "logs": {}}
     for log in logs:
         result["logs"][log.path] = {
             "sha256": log.digest, "counted": log in counted, "why": "" if log in counted else whys.get(log.path, ""),
-            "osBuild": log.meta["osBuild"], "build": log.meta["build"], "settings": log.meta["settings"],
+            "osBuild": log.meta["osBuild"], "build": log.build if log.refused else log.meta["build"], "settings": log.meta["settings"],
             "acted": log.acted, "trials": log.valid, "passes": log.passes, "ending": log.ending, "unfinished": log.unfinished,
-            "failed": any(failed for _, _, failed in judge_all(spec, [log]).values()), "notes": log.notes}
+            "failed": None if log.refused else any(failed for _, _, failed in judge_all(spec, [log]).values()), "notes": log.notes}
     return result
 
 
@@ -847,7 +903,7 @@ def whys_in(gate):
 def check(root, path, gates):
     name = gate_name(root, path, gates)
     gate = load_gate(path, name)
-    computed = evaluate(root, name, gates, load_logs(root, name, gates), gate["settings"], whys_in(gate))
+    computed = evaluate(root, name, gates, load_logs(root, name, gates, whys_in(gate)), gate["settings"], whys_in(gate))
     problems = [problem for key in computed for problem in differences(gate[key], computed[key], key)]
     return problems + to_do(gates[name], {**computed, "cause": gate["cause"]})
 
@@ -855,7 +911,8 @@ def check(root, path, gates):
 def update(root, path, chosen, explanations, gates):
     name = gate_name(root, path, gates)
     spec, old = gates[name], load_gate(path, name) if os.path.lexists(path) else None
-    logs = load_logs(root, name, gates)
+    whys = whys_in(old) if old else {}
+    logs = load_logs(root, name, gates, {**whys, **{"Gates/logs/" + os.path.basename(log): text for log, text in explanations}})
     by_path = {log.path: log for log in logs}
     for listed, entry in old["logs"].items() if old else ():
         if listed not in by_path:
@@ -877,7 +934,6 @@ def update(root, path, chosen, explanations, gates):
         began = [log for log in logs if log.began]
         settings = [log for log in began if not unfit(spec, log.meta["settings"])] or began
         settings = settings[-1].meta["settings"]
-    whys = whys_in(old) if old else {}
     for log, text in explanations:
         whys.update({other.path: text for other in logs if other.key == named(log).key})
     gate = evaluate(root, name, gates, logs, settings, whys)

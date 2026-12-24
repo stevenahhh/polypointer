@@ -31,7 +31,9 @@ Rules ("Verification strategy" in the plan):
     "heartbeat" (older than 1 s) also ends the run;
   - give the front back to the app that had it before, on success, failure and abort. Only input of a
     person stops that, when another app is in front: a lost tap, a timeout or a killed ProbeTarget
-    also bring another app forward. "frontSteps" in the result line says who was in front when;
+    also bring another app forward. After a lost tap or heartbeat, an app that was already in front
+    when that was noticed stays, because it may be the person's choice. "frontSteps" in the result
+    line says who was in front when;
   - leave nothing behind: if gui-run itself is killed, ProbeDriver notices that its runner is gone.
     A guardian process kills a driver and a ProbeTarget that are still there 2 s later, because
     they hang or are frozen, and a child command's process group. It then gives the front back too.
@@ -41,8 +43,9 @@ Bounds:
     thread hangs) plus one 0.1 s sample. A child command gets SIGTERM at that point and SIGKILL
     5 s later;
   - a frozen driver or dead tap: driver and ProbeTarget are killed at once when the heartbeat is
-    1 s old, so ProbeTarget can hold the front unwatched for about 1.1 s. The result line reports
-    the measured time as "unwatchedSeconds";
+    1 s old, so ProbeTarget can hold the front unwatched for about 1.1 s, and 0.6 s longer if macOS
+    does not say at once who is in front. The result line reports the measured time as
+    "unwatchedSeconds";
   - gui-run killed while the driver hangs: about 2 s until the guardian kills;
   - a driver that never reports its pid: 15 s, then SIGTERM, and SIGKILL 5 s later; a command that ignores SIGTERM: 5 s.
 
@@ -94,6 +97,7 @@ DRIVER_EXECUTABLE = os.path.join(DRIVER_APP, "Contents/MacOS/ProbeDriver")
 DRIVER_ID = "local.polypointer.probe-driver"
 HARNESS_PREFIX = "local.polypointer."
 PERSON_CAUSES = ("humanInput", "pointerMoved")  # aborts by ProbeDriver that show input of a person
+BLIND_CAUSES = ("tapLost", "heartbeatLost", "secureInput", "screenLocked")  # input went unseen before these
 SCREEN_FREE = {("ProbeDriver", "preflight")}
 FORWARDED_HOOKS = ("POLY_FAKE_HUMAN_AFTER", "POLY_STALL_MAIN_MS", "POLY_HANG_BEFORE_PID_MS",
                    "POLY_DISABLE_TAP_AFTER")
@@ -182,12 +186,12 @@ def decided_idle(real):
 
 # --- frontmost application ------------------------------------------------------------------
 
-def front_app():
+def front_app(timeout=5):
     """(pid, bundle identifier) of the frontmost app, or (None, None). Kept in memory only."""
     try:
-        asn = subprocess.run(["lsappinfo", "front"], capture_output=True, text=True, timeout=5).stdout.strip()
+        asn = subprocess.run(["lsappinfo", "front"], capture_output=True, text=True, timeout=timeout).stdout.strip()
         info = subprocess.run(["lsappinfo", "info", "-only", "pid", "-only", "bundleid", asn],
-                              capture_output=True, text=True, timeout=5).stdout
+                              capture_output=True, text=True, timeout=timeout).stdout
     except subprocess.TimeoutExpired:
         return None, None
     pid = re.search(r'\bpid\s*=\s*(\d+)', info)
@@ -212,9 +216,9 @@ def activate(pid):
     return bool(activate_with(app, objc.sel_registerName(b"activateWithOptions:"), 0))
 
 
-def front_place(previous_pid):
+def front_place(previous_pid, timeout=5):
     """Who is in front, without a name, so that the result line can be published."""
-    pid, bundle = front_app()
+    pid, bundle = front_app(timeout)
     if pid is None:
         return "unknown"
     return "previous" if pid == previous_pid else "harness" if (bundle or "").startswith(HARNESS_PREFIX) else "other"
@@ -229,14 +233,14 @@ def read_human(run_dir):
         return None
 
 
-def person_acted(run_dir, ended):
-    """Whether ProbeDriver's tap saw input of a person, or the HID clock did after the driver ended (monotonic
-    time `ended`), when nothing of the harness posts any more. Launching ProbeTarget resets the other idle
-    clock, so that one shows nothing here. A test hook's simulated input is none."""
+def person_acted(run_dir, since):
+    """Whether ProbeDriver's tap saw input of a person, or the HID clock did since the monotonic time `since`:
+    when the driver ended, or before that when its tap was lost. Launching ProbeTarget resets the other
+    idle clock, so that one shows nothing here. A test hook's simulated input is none."""
     human = read_human(run_dir)
     if human and human[1] in PERSON_CAUSES and not human[2].startswith("simulated"):
         return True
-    return ended is not None and hid_idle() < time.monotonic() - ended
+    return since is not None and hid_idle() < time.monotonic() - since
 
 
 def restore_front(previous_pid, person):
@@ -333,7 +337,9 @@ def guard(runner, group, probe_dir, run_dir):
             wait_exit(pid, GUARDIAN_GRACE)
     ended = time.monotonic()
     close_log(read_text(os.path.join(run_dir, "log")), "runnerGone", origin=log_origin(run_dir))
-    restore_front(read_int(os.path.join(run_dir, "front")), person_acted(run_dir, ended))
+    human = read_human(run_dir)
+    unseen = human is not None and human[1] in BLIND_CAUSES  # nobody noted who was in front then
+    restore_front(read_int(os.path.join(run_dir, "front")), unseen or person_acted(run_dir, ended))
     return 0
 
 
@@ -482,6 +488,7 @@ class Run:
         self.previous_pid = None  # the app in front before the run
         self.person = False  # the idle clocks showed input of a person before the handoff
         self.ended = None  # when the driver ended (monotonic)
+        self.blind_since = None  # when it was noticed that input goes unseen (monotonic)
         self.front_steps = []  # [(when, who was in front)]
 
     def file(self, name):
@@ -513,6 +520,8 @@ class Run:
             self.human, self.human_at = why, at
             self.cause = self.cause or cause
             say(f"aborting: {why}")
+            if cause in BLIND_CAUSES:
+                self.note_blind()
         self.stop(signal.SIGTERM)
 
     def on_tap_lost(self, why, last_beat):
@@ -521,6 +530,7 @@ class Run:
             self.human = why
             self.cause = self.cause or "heartbeatLost"
             say(f"aborting: {why}")
+            self.note_blind()
         self.aborted.set()
         with self.lock:
             app = self.app
@@ -544,9 +554,26 @@ class Run:
         say("timed out; stopping the command")
         self.stop(signal.SIGTERM)
 
-    def see_front(self, when):
+    def see_front(self, when, timeout=5):
         if self.previous_pid is not None:
-            self.front_steps.append((when, front_place(self.previous_pid)))
+            self.front_steps.append((when, front_place(self.previous_pid, timeout)))
+
+    def note_blind(self):
+        """Notes who is in front before the harness is stopped, quickly, because nobody watches the input."""
+        self.blind_since = time.monotonic()
+        self.see_front("inputUnseen", 0.3)
+
+    def person_chose_front(self):
+        """Whether the app in front may be the choice of a person. After input went unseen it may be, unless the
+        harness or the earlier app was still in front then: what came later is macOS, or the HID clock shows it."""
+        human = read_human(self.run_dir)
+        unseen = self.blind_since is not None or (human is not None and human[1] in BLIND_CAUSES)
+        before = {place for when, place in self.front_steps if when in ("inputUnseen", "driverEnded", "commandEnded")}
+        if unseen and not before & {"harness", "previous"}:
+            return True
+        if self.attended and ("driverEnded", "other") in self.front_steps:  # the owner takes part
+            return True
+        return self.person or person_acted(self.run_dir, self.blind_since or self.ended)
 
     def give_front_back(self):
         """Stops what is left of the harness and then restores the front, because macOS brings some app forward
@@ -554,8 +581,7 @@ class Run:
         left = harness_processes()
         for pid in left:
             stop_harness_process(pid)
-        chosen = self.attended and ("driverEnded", "other") in self.front_steps  # by the owner, who takes part
-        front = restore_front(self.previous_pid, self.person or chosen or person_acted(self.run_dir, self.ended))
+        front = restore_front(self.previous_pid, self.person_chose_front())
         self.see_front("restored")
         return front, len(left)
 

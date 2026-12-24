@@ -40,7 +40,7 @@ def build(gate, groups, number=1, settings=None, build_id="b" * 16, os_build="TE
     (failed preconditions), seconds, sleep (seconds asleep during the trial or before the skip), variant, or any
     field of the end line. cut: (sub, seconds, extra) of a last trial that never ends. end: 'summary', None or
     the cause of an abort. extra may also set missed, the metrics of a fail line, and when: before or after the
-    sleep, or late, behind the abort line."""
+    sleep, or late, behind the abort line. then: the metrics of a further fail line after the sleep."""
     start = START * number
     lines = [{"type": "meta", "gate": gate, "number": number, "osBuild": os_build, "build": build_id,
               "settings": SETTINGS.get(gate, {}) if settings is None else settings, "startedAt": start, "planned": 1}]
@@ -58,10 +58,12 @@ def build(gate, groups, number=1, settings=None, build_id="b" * 16, os_build="TE
 
     def missed(sub, extra, when):
         if "missed" in extra and extra.get("when", "before") == when:
-            lines.append({"type": "fail", "sub": sub, "index": index[sub], **clock(), "metrics": extra["missed"]})
+            lines.append({"type": "fail", "sub": sub, "index": index[sub], **clock(), "metrics": extra["missed"],
+                          **({"locked": True} if when == "after" and extra.get("locked") else {})})
 
     for sub, count, metrics, extra in groups:
-        fields = {k: v for k, v in extra.items() if k not in ("fail", "without", "seconds", "sleep", "variant", "missed", "when")}
+        fields = {k: v for k, v in extra.items() if k not in ("fail", "without", "seconds", "sleep", "variant", "missed", "when",
+                                                              "then")}
         for i in range(count):
             t += 0.01
             if extra.get("without"):
@@ -73,6 +75,9 @@ def build(gate, groups, number=1, settings=None, build_id="b" * 16, os_build="TE
             missed(sub, extra, "before")
             t, slept = t + extra.get("sleep", 0) + 0.01 * ("missed" in extra), slept + extra.get("sleep", 0)
             missed(sub, extra, "after")
+            if "then" in extra:
+                t += 0.01
+                missed(sub, {**extra, "missed": extra["then"], "when": "after"}, "after")
             t += 0.01 * ("missed" in extra)
             line = {"type": "end", "sub": sub, "index": index[sub], **clock(), "interference": [],
                     "pass": i not in extra.get("fail", ()), "metrics": dict(metrics), **fields}
@@ -441,8 +446,75 @@ def all_cases(checker):
             verdict("mouse-seize", "no-go"), tally("mouse-seize", "seize", {"failed:humanInput": 1})))
     one("a failure in a trial that ended is counted once", "selftest", control(
         ("control", 1, broken, {"pass": False, "missed": {"keyChanges": 1}})), 0, None, both(
-            verdict("selftest", "no-go"), tally("selftest", "control", {}),
+            verdict("selftest", "no-go"), tally("selftest", "control", {"failed:ended": 1}),
             lambda r: r.gate("selftest")["metrics"]["control"]["keyChanges"]["sum"] == 1))
+    # --- a recorded failure counts, whatever else the lines of the trial say
+    came_back = {"pass": False, "interference": [OUTSIDER]}
+    for name, missed in (("A came back", {"restoredToA": 0}), ("it has no metric", {})):
+        one(f"interference does not hide a recorded failure: {name}", "same-app-focus", focus(
+            extra=[("recipe", 1, RECIPE, {**came_back, "missed": missed})]), 0, None, both(
+                verdict("same-app-focus", "no-go", recipe="no-go"),
+                lambda r: r.gate("same-app-focus")["logs"]["Gates/logs/same-app-focus-1.jsonl"]["failed"]))
+    one("the end of a trial does not overwrite the metric that failed", "selftest", control(
+        ("control", 1, CONTROL, {"pass": False, "missed": {"keyChanges": 3}})), 0, None,
+        lambda r: r.gate("selftest")["metrics"]["control"]["keyChanges"]["sum"] == 3)
+    both_missed = {**LAUNCH, "frontmostChanges": 1, "pageLoaded": 0}
+    one("a bound that failed after a sleep does not hide one that failed before", "browser-background", browser(launches=[
+        ("launch", 20, LAUNCH, {}), ("launch", 1, both_missed, {
+            "sleep": 600, "pass": False, "missed": {"pageLoaded": 0}, "when": "after"})]), 0, None, both(
+                verdict("browser-background", "no-go", launch="no-go"), tally("browser-background", "launch", {"failed:sleep": 1})))
+    go("both bounds failed after the sleep", "browser-background", browser(launches=[
+        ("launch", 20, LAUNCH, {}), ("launch", 1, both_missed, {"sleep": 600, "pass": False, "missed": {"pageLoaded": 0},
+                                                                "when": "after", "then": {"frontmostChanges": 1}})]), "go")
+
+    def behind(late, metrics=both_missed, **trial):
+        """A launch cut off by the owner whose end came after the abort. late: what fail had reported after it."""
+        lines = browser(cut=("launch", 1, trial), end="humanInput")
+        start = next(x for x in reversed(lines) if x["type"] == "start")
+        return [*lines, {"type": "fail", "sub": "launch", "index": start["index"], "metrics": metrics, "late": late,
+                         **{k: lines[-1][k] + (k == "t") for k in ("t", "awake", "asleep")}}]
+    for name, late, want in (("one of two", {"pageLoaded": 0}, "no-go"), ("both", {"pageLoaded": 0, "frontmostChanges": 1}, "go"),
+                             ("none by name", {}, "no-go"), ("one that had not failed", {"frontmostChanges": 0}, "no-go")):
+        go(f"a trial that ended after the abort, reported after it: {name}", "browser-background", behind(late), want)
+    go("a failure without a metric that was reported after the abort", "browser-background", behind({}, LAUNCH), "go")
+    one("a late failure that names an undeclared metric", "browser-background", behind({"made_up": 1}), 1, "is not declared")
+    refused("a fail line before the abort that calls itself late", "a fail line has", ("control", 1, broken, {
+        "missed": {"keyChanges": 1}, "pass": False}), change=line(-3, late={}))
+
+    for gate, sub, good, one_bad, other_bad, accepts in (
+            ("selftest", "control", CONTROL, {"keyChanges": 1}, {"tapSawGeneratedEvent": 0}, True),
+            ("same-app-focus", "recipe", RECIPE, {"restoredToA": 0}, {"orderChanged": 1}, True),
+            ("key-hold", "roundTrip", dict(KEYS, holdMs=30.0), {"keysInB": 1}, {"holdMs": 600.0}, True),
+            ("key-hold", "korean", {"identicalToControl": 1, "roundTripsDuringComposition": 0},
+             {"identicalToControl": 0}, {"roundTripsDuringComposition": 1}, False),
+            ("browser-background", "launch", LAUNCH, {"frontmostChanges": 1}, {"pageLoaded": 0}, False),
+            ("mouse-seize", "seize", SEIZE, {"releasedAfterSigkill": 0}, {"systemCursorMovement": 9.0}, False)):
+        @case(f"every way in which a failure can be recorded counts: {gate} {sub}", 0, None, lambda r, gate=gate, sub=sub: all(
+            entry["failed"] and entry["trials"] == 1 for entry in r.gate(gate)["logs"].values())
+            and {name.split(":")[0] for name in r.gate(gate)["subVerdicts"][sub]["byReason"]} == {"failed"})
+        def _(r, gate=gate, sub=sub, good=good, one_bad=one_bad, other_bad=other_bad, accepts=accepts):
+            logs, two = [], {**one_bad, **other_bad}
+
+            def add_log(*groups, **options):
+                logs.append(build(gate, list(groups), number=len(logs) + 1, planned=1, **options))
+            for interference in ([], [OUTSIDER]) if accepts else ([],):
+                for cut in ({}, {"sleep": 600}, {"locked": True}, {"seconds": 400}):
+                    extra = {**cut, "pass": False, "interference": interference}
+                    for missed in (one_bad, other_bad, two, {}):
+                        for final in (good, {**good, **one_bad}, {**good, **two}):
+                            add_log((sub, 1, final, {**extra, "missed": missed}))
+                    if "sleep" in cut or "locked" in cut:
+                        add_log((sub, 1, {**good, **two}, {**extra, "missed": other_bad, "when": "after"}))
+                        add_log((sub, 1, {**good, **two}, {**extra, "missed": {}, "when": "after"}))
+                        add_log((sub, 1, good, {**extra, "missed": one_bad, "then": other_bad}))
+            for cause in (*outside, *inside):
+                for missed in (one_bad, other_bad, two, {}):
+                    for when in ("before", "late"):
+                        add_log(end=cause, cut=(sub, 1, {"missed": missed, "when": when}))
+                add_log(end=cause, cut=(sub, 400, {"missed": one_bad}))
+                add_log(end=cause, cut=(sub, 1, {"missed": one_bad, "sleep": 600}))
+            return r.update(gate, *logs)
+
     known = {"missed": {"keyChanges": 1}}
     refused("a pass after a recorded failure", "contradicts the fail line", ("control", 1, CONTROL, known))
     refused("a fail line with an undeclared metric", "is not declared", ("control", 1, CONTROL, {"missed": {"made_up": 1}}))
@@ -752,6 +824,93 @@ def all_cases(checker):
         r.update("selftest", control(failure))
         raw_log(r, b"", 1)
         return r.update("selftest", control(number=2))
+
+    # --- a log that the checker refuses
+    typo = ("control", 1, {**CONTROL, "keyChange": 0}, {})
+    newer, reason = {"build_id": "c" * 16}, "a typo in the metric name"
+
+    def set_aside(name, want, *logs, number=1, **facts):
+        """Records logs, the refused one with that number, and gives a reason for it and for every older build."""
+        path = f"Gates/logs/selftest-{number}.jsonl"
+
+        def fixture(r):
+            for lines in logs:
+                r.log(lines)
+            why = [(f"selftest-{n}.jsonl", reason) for n, lines in enumerate(logs, 1) if n == number or lines[0].get(
+                "build") != logs[-1][0]["build"]]
+            return r.record("selftest", why=why)
+        add(f"a refused log set aside: {name}", fixture, 0, None, both(verdict("selftest", want), lambda r: all(
+            r.gate("selftest")["logs"][path][key] == value for key, value in {
+                "counted": False, "acted": None, "failed": None, "why": reason, **facts}.items())
+            and r.gate("selftest")["logs"][path]["ending"].startswith("refused: ")
+            and r.gate("selftest")["trials"] == sum(
+                20 for n, x in enumerate(logs, 1) if n != number and x[0]["build"] == logs[-1][0]["build"])))
+
+    set_aside("a newer build was measured", "go", control(typo), control(number=2, **newer), build="b" * 16)
+    set_aside("the same build blocks go", "untested", control(typo), control(number=2))
+    set_aside("the same build blocks go, also on a newer OS build", "untested", control(typo), control(number=2, os_build="NEXT"))
+    set_aside("a failure in it blocks go for the same build", "untested", control(
+        failure, ("control", 1, {**broken, "keyChange": 1}, {"pass": False})), control(number=2))
+    set_aside("a refused newer build blocks the go of an older one", "untested", control(), control(typo, number=2, **newer),
+              control(number=3), number=2)
+    set_aside("a build that returns still blocks", "untested", control(), control(typo, number=2, **newer),
+              control(number=3), number=2, build="c" * 16)
+
+    def nameless(number=1):
+        return [{"type": "meta", "gate": "selftest", "number": number}, *control()[1:]]
+    set_aside("without a build it counts as one of the next build", "untested", nameless(), control(number=2), build="")
+    one("a refused log says how to set it aside", "selftest", control(typo), 1, "set it aside with --why")
+
+    @case("a refused log is not set aside with an empty reason", 1, "is not declared")
+    def _(r):
+        r.log(control(typo))
+        return r.update("selftest", control(number=2, **newer), why=[("selftest-1.jsonl", " ")])
+
+    @case("a reason for a refused log covers no other", 1, "selftest-2.jsonl:")
+    def _(r):
+        r.log(control(typo))
+        r.log(control(typo, number=2))
+        return r.update("selftest", control(number=3, **newer), why=[("selftest-1.jsonl", reason)])
+
+    @case("two refused logs keep their own reasons", 0, None, both(verdict("selftest", "go"), lambda r: [
+          entry["why"] for entry in r.gate("selftest")["logs"].values()] == ["first", "second", ""]))
+    def _(r):
+        r.log(control(typo))
+        r.log(control(typo, number=2))
+        return r.record("selftest", control(number=3, **newer), why=[("selftest-1.jsonl", "first"), (second, "second")])
+
+    @case("only refused logs", 1, "every log of selftest is empty or refused")
+    def _(r):
+        r.log(control(typo))
+        return r.update("selftest", why=[("selftest-1.jsonl", reason)])
+
+    @case("a refused log that is repaired after it was set aside", 1, "has changed since it was listed")
+    def _(r):
+        r.log(control(typo))
+        r.update("selftest", control(number=2, **newer), why=[("selftest-1.jsonl", reason)])
+        return r.update("selftest", control())
+
+    @case("a set aside log whose reason was removed by hand", 1, "is not declared")
+    def _(r):
+        r.log(control(typo))
+        r.update("selftest", control(number=2, **newer), why=[("selftest-1.jsonl", reason)])
+        r.edit("selftest", lambda g: g["logs"]["Gates/logs/selftest-1.jsonl"].update(why=""))
+        return r.check("selftest")
+
+    @case("overlapping runs, the later one set aside", 0, None, both(verdict("selftest", "go"), lambda r: "only one run" in
+          r.gate("selftest")["logs"]["Gates/logs/selftest-2.jsonl"]["ending"]))
+    def _(r):
+        r.log(control(cut=("control", START), end="signal", build_id="a" * 16))
+        r.log(control(number=2))
+        return r.record("selftest", control(number=3, **newer), why=[("selftest-1.jsonl", "old"), (second, reason)])
+
+    for name, want_text, spoil in (
+            ("without a closing line", "has no closing line", lambda lines: lines[:-1]),
+            ("that was renamed", "was it renamed", lambda lines: [{**lines[0], "number": 9}, *lines[1:]])):
+        @case(f"a log {name} is not set aside", 1, want_text)
+        def _(r, spoil=spoil):
+            r.log(spoil(control()), "selftest-1.jsonl")
+            return r.update("selftest", control(number=2, **newer), why=[("selftest-1.jsonl", reason)])
 
     # --- which logs count
     other_build, other_os = {"build_id": "a" * 16}, {"os_build": "NEXT"}

@@ -26,12 +26,13 @@ final class GateLog: @unchecked Sendable {
         fileprivate let sub: String
         fileprivate let index: Int
 
-        /// Records a missed bound. Call it as soon as it is known, before anything else is awaited: a sleep,
-        /// a lock or an abort that comes later then does not excuse the trial. `end` still follows.
+        /// Records a missed bound. Call it for every one, as soon as it is known and before anything else is
+        /// awaited, also directly before `end`: a sleep, a lock or an abort that comes later then does not
+        /// excuse the trial, and one that came earlier is shown to have done so. `end` still follows.
         func fail(_ metrics: [String: Double], detail: [String: Any] = [:]) {
             var line: [String: Any] = ["type": "fail", "sub": sub, "index": index, "metrics": metrics]
             if !detail.isEmpty { line["detail"] = detail }
-            log.fail(line)
+            log.fail(line, metrics)
         }
 
         /// Records the outcome; true when the trial counts towards `planned`: nothing interfered, and the
@@ -64,7 +65,7 @@ final class GateLog: @unchecked Sendable {
     private var asleep = 0.0
     private var asleepAtStart = 0.0
     private var closedAt = 0.0
-    private var failureReported = false
+    private var failedLate: [String: Double]?  // what the running trial reported only after the abort
     private let origin = GateLog.uptime()
     private static let sleepSeconds = 0.5  // as in scripts/check-gates
     private var running = false
@@ -137,7 +138,7 @@ final class GateLog: @unchecked Sendable {
             lastIndex[sub] = index
             trials += 1
             running = fields["type"] as? String == "start"
-            failureReported = false
+            failedLate = nil
             line["index"] = index
             emit(line.merging(clock()) { $1 })
             asleepAtStart = asleep
@@ -151,12 +152,12 @@ final class GateLog: @unchecked Sendable {
     }
 
     /// After an abort, a failure that was known before it is still written, behind the abort line.
-    private func fail(_ line: [String: Any]) {
+    private func fail(_ line: [String: Any], _ metrics: [String: Double]) {
         let known = Self.uptime().awake, locked = ScreenLock.isOn
         lock.withLock {
             precondition(running, "no trial is running")
-            failureReported = true
             guard !closed || known < closedAt else {
+                failedLate = (failedLate ?? [:]).merging(metrics) { $1 }
                 return Run.say("a trial failed after its log was closed, which shows it as unfinished")
             }
             emit(stamped(line, locked))
@@ -168,17 +169,19 @@ final class GateLog: @unchecked Sendable {
     }
 
     /// A failed trial that ends after an abort leaves a fail line behind the abort line, because nothing
-    /// shows that the abort came first; `fail` would have shown it.
+    /// shows that the abort came first. `late` names the bounds for which `fail` has shown it.
     private func end(_ line: [String: Any], pass: Bool) -> Bool {
         let locked = ScreenLock.isOn
         return lock.withLock {
             guard !closed else {
                 Run.say("a trial ended (pass \(pass)) after its log was closed, which shows it as unfinished")
-                if !pass && running && !failureReported {
-                    failureReported = true
-                    let kept = line.filter { !["pass", "interference"].contains($0.key) }
-                    emit(stamped(kept.merging(["type": "fail"]) { $1 }, locked))
+                if !pass && running {
+                    var kept = line.filter { !["pass", "interference"].contains($0.key) }
+                    kept["type"] = "fail"
+                    if let failedLate { kept["late"] = failedLate }
+                    emit(stamped(kept, locked))
                 }
+                running = false
                 return false
             }
             running = false

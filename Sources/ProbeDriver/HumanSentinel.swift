@@ -44,6 +44,10 @@ final class HumanSentinel: @unchecked Sendable {
             key = isKey ? event.getIntegerValueField(.keyboardEventKeycode) : 0
             point = isKey ? .zero : CGPoint(x: event.location.x.rounded(), y: event.location.y.rounded())
         }
+
+        func differsOnlyInTime(from other: Mark) -> Bool {
+            type == other.type && key == other.key && point == other.point
+        }
     }
 
     init(tag: UInt64, onAbort: @escaping @MainActor @Sendable () -> Void) {
@@ -94,6 +98,7 @@ final class HumanSentinel: @unchecked Sendable {
         }
     }
 
+    /// Events of the harness that the tap has seen: those with the tag, and the announced ones.
     var taggedEventsSeen: Int { lock.withLock { taggedSeen } }
 
     /// Resolves true once the tap has seen `count` tagged events, or false after `timeout`.
@@ -222,24 +227,32 @@ final class HumanSentinel: @unchecked Sendable {
             return abort("the event tap was disabled (\(type == .tapDisabledByTimeout ? "timeout" : "user input"))", .tapLost)
         }
         if event.getIntegerValueField(.eventSourceUserData) == tag {
-            let satisfied = lock.withLock { () -> CheckedContinuation<Bool, Never>? in
-                taggedSeen += 1
-                guard let wait = taggedWait, taggedSeen >= wait.target else { return nil }
-                taggedWait = nil
-                return wait.continuation
-            }
-            satisfied?.resume(returning: true)
+            lock.withLock { countOwnEvent() }?.resume(returning: true)
             return
         }
+        let mark = Mark(event), now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
+        var changed = false
         let allowed = lock.withLock { () -> Bool in
-            guard let one = announced, one.event == Mark(event), clock_gettime_nsec_np(CLOCK_UPTIME_RAW) <= one.until
-            else { return false }
+            guard let one = announced else { return false }
+            changed = mark.differsOnlyInTime(from: one.event) && now <= one.until + 1_000_000_000
+            guard mark == one.event, now <= one.until else { return false }
             announced = nil
             return true
         }
+        if allowed { lock.withLock { countOwnEvent() }?.resume(returning: true) }
         if allowed || Run.attended { return }
         let moves: [CGEventType] = [.mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged]
-        abort("human input", moves.contains(type) ? .pointerMoved : .humanInput)
+        // The reason differs, so that a test does not take a changed event for the owner.
+        abort(changed ? "human input, or the announced event with another time or too late" : "human input",
+              moves.contains(type) ? .pointerMoved : .humanInput)
+    }
+
+    /// Call it with the lock held, and resume what it returns without the lock.
+    private func countOwnEvent() -> CheckedContinuation<Bool, Never>? {
+        taggedSeen += 1
+        guard let wait = taggedWait, taggedSeen >= wait.target else { return nil }
+        taggedWait = nil
+        return wait.continuation
     }
 }
 

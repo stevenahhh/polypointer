@@ -3,6 +3,9 @@ import AppKit
 /// Control trials: A is key, a tagged key is posted to ProbeTarget, and A must stay key and
 /// receive it.
 ///   selftest [--trials N]   N valid trials, 1...50 (default 20)
+///     --announced-event     then post one announced key press without the tag: the run must go on
+///     --unannounced-event   then post the same without announcing it: the sentinel must end the run
+///   Both need a log directory other than Gates/logs.
 /// The preconditions are checked before the key is posted. A state that is lost between trials is
 /// logged with the outside activations since the previous trial; without one it is a failure.
 /// Each trial also posts one tagged event through the session tap; `tapSawGeneratedEvent`
@@ -88,6 +91,14 @@ enum Selftest {
                 Run.say("cannot create a keyboard event")
                 return ExitCode.failure
             }
+            var keyChangeReported = false
+            func reportKeyChange() {
+                let count = session.events(since: mark).filter { $0.kind == "key" }.count
+                if count > 0 && !keyChangeReported {
+                    keyChangeReported = true
+                    trial.fail(["keyChanges": Double(count)])
+                }
+            }
             let received = await session.waitFor(from: mark, timeout: 2) {
                 $0.kind == "event" && $0.string("at") == "app" && $0.string("type") == "keyDown"
                     && $0.bool("tagged") == true && $0.int("keyCode") == Int(code)
@@ -95,21 +106,27 @@ enum Selftest {
             let latency = ProcessInfo.processInfo.systemUptime - idleBefore.at
             let delivered = received?.string("win") == "A"
             if !delivered { trial.fail(["delivered": 0]) }
+            reportKeyChange()
             _ = await session.waitFor(from: mark, timeout: 1) {
                 $0.kind == "event" && $0.string("type") == "keyUp" && $0.int("keyCode") == Int(code)
             }
+            reportKeyChange()
             let idleAfter = IdleReading.now()
             let seenBefore = sentinel.taggedEventsSeen
             let tapSaw = input.sessionTapProbe()
                 ? await sentinel.waitForTaggedEvents(atLeast: seenBefore + 1, timeout: 1) : false
             if !tapSaw { trial.fail(["tapSawGeneratedEvent": 0]) }
+            reportKeyChange()
             let after = await session.request(["cmd": "state"])
+            reportKeyChange()
 
             let during = session.events(since: mark)
             let keyChanges = during.filter { $0.kind == "key" }.count
             let untagged = max(0, (after?.int("untaggedKeyEvents") ?? untaggedBefore) - untaggedBefore)
-            let pass = delivered && after?.string("key") == "A" && after?.bool("active") == true
-                && keyChanges == 0 && untagged == 0 && tapSaw
+            if untagged > 0 { trial.fail(["untaggedKeyEvents": Double(untagged)]) }
+            let stillInA = after?.string("key") == "A" && after?.bool("active") == true
+            if !stillInA { trial.fail([:]) }
+            let pass = delivered && stillInA && keyChanges == 0 && untagged == 0 && tapSaw
             let counted = trial.end(
                 pass: pass,
                 metrics: [
@@ -133,8 +150,45 @@ enum Selftest {
             if attempts == 1 { Run.stallMainIfRequested() }
         }
 
+        for (flag, announced) in [("--announced-event", true), ("--unannounced-event", false)]
+        where arguments.contains(flag) {
+            guard await postUntaggedKey(announced: announced, sentinel) else { return ExitCode.failure }
+        }
         log.finish(detail: ["sentinelSawTaggedEvents": sentinel.taggedEventsSeen])
         Run.say("selftest: \(valid)/\(trials) valid, \(passes) passed, \(invalid) invalid")
         return valid == trials && passes == trials && !lostState ? ExitCode.ok : ExitCode.failure
+    }
+
+    /// Presses and releases F18, which does nothing in any app, at the session tap and without the tag.
+    @MainActor
+    private static func postUntaggedKey(announced: Bool, _ sentinel: HumanSentinel) async -> Bool {
+        guard let down = CGEvent(keyboardEventSource: nil, virtualKey: 0x4F, keyDown: true),
+              let up = CGEvent(keyboardEventSource: nil, virtualKey: 0x4F, keyDown: false)
+        else { return false }
+        guard announced else {
+            Run.say("posting an event that was not announced")
+            down.post(tap: .cgSessionEventTap)
+            up.post(tap: .cgSessionEventTap)
+            _ = await sentinel.waitForTaggedEvents(atLeast: .max, timeout: 2)
+            Run.say("the event that was not announced did not end the run")
+            return false
+        }
+        var isDown = false
+        Run.atExit { if isDown { up.post(tap: .cgSessionEventTap) } }
+        for event in [down, up] {
+            let seen = sentinel.taggedEventsSeen
+            guard sentinel.announce(event) else {
+                Run.say("the event could not be announced")
+                return false
+            }
+            event.post(tap: .cgSessionEventTap)
+            isDown = event === down
+            guard await sentinel.waitForTaggedEvents(atLeast: seen + 1, timeout: 1) else {
+                Run.say("the announced event did not arrive")
+                return false
+            }
+        }
+        Run.say("the announced events were accepted")
+        return true
     }
 }

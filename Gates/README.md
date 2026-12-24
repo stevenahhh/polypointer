@@ -45,6 +45,13 @@ Keep the file, free some space, and explain it:
 `scripts/check-gates --update Gates/<gate>.json --why LOG "the disk was full"`. It stays listed with
 `acted: null`. If the gate has no other log yet, run the gate again first.
 
+A log that the checker refuses, for example because of a misspelled metric name, stops every update of
+its gate. Fix the cause, run `scripts/build-app`, which gives a new build, measure again, and explain the
+refused log in the same way with `--why`. It stays listed with its hash, `ending: "refused: ..."` and
+your reason, and nothing in it is judged. Because it may hold a failure, it blocks `go` until only
+logs of another build, all newer than itself, count. A log without a closing line, with a cut-off last
+line or under another name cannot be set aside: close or restore it.
+
 `scripts/check-gates --self-test` runs the cases in `scripts/check-gates-cases.py`.
 
 ## Writing a gate in ProbeDriver
@@ -66,9 +73,14 @@ log.finish()                                      // the run did what it set out
 
 - Create the log before anything under test starts, and start a trial before it acts. Everything
   that belongs to the trial, also its clean-up, happens before `end`.
-- Call `trial.fail` as soon as a bound is missed, before the next `await`; `end` still follows. A
-  failure that was known is never excused by the sleep, lock or abort that comes after it. One that
-  is first reported in `end` counts as known too, because nothing shows that the sleep came first.
+- Report every missed bound with `trial.fail`, one by one, as soon as it is known and before the next
+  `await`, also directly before `end`. `end` still follows. Name only metrics that missed their bound,
+  and use `trial.fail([:])` for a failure without a metric. A recorded failure always counts: no
+  interference, sleep, lock or abort excuses it. One that is first reported in `end` counts as known
+  too, because nothing shows that the sleep or the abort came first.
+- Never sit in a blocking call while a bound may already be missed, and keep every blocking call, such
+  as an accessibility request, short. If the owner acts during it and the trial then ends with a bare
+  `end(pass: false)`, that counts as a failure and costs the whole series: no `go` for this build.
 - A trial that crashed, hung or went wrong ends with `pass: false`. Give every wait inside a trial a
   timeout below `maxTrialSeconds`.
 - A run that has to give up returns its exit code without `finish()`.
@@ -117,7 +129,7 @@ started or how long it slept before the run. Keep anything else about the owner 
 | `process` | `pid`, `role`: `driver` (auto), `target` (auto) or `app`. One line for every process the harness launches or activates on purpose. |
 | `start` | `sub`, `index` (auto, 1, 2, 3... per sub), clock, `preconditions`, optional `variant`. Written before the trial acts. |
 | `end` | `sub`, `index`, clock, `pass`, `metrics`, `interference`; optional `notMeasured`, `detail`, and `locked: true` (auto) when the screen is locked |
-| `fail` | `sub`, `index`, clock, `metrics` (those that missed a bound); optional `notMeasured`, `detail` and `locked` (auto). The running trial has failed. |
+| `fail` | `sub`, `index`, clock, `metrics` (those that missed a bound); optional `notMeasured`, `detail` and `locked` (auto). The running trial has failed. Behind an abort line also `late` (auto): the bounds that `trial.fail` reported only after the abort. |
 | `skip` | like `start`, with `interference` and optional `locked` (auto): a precondition failed, so the trial did not act |
 | `note` | `text`, optional `detail`. The checker only counts notes, so a failure never goes there alone. |
 | `summary`, last line | clock, `trials`, `passes` (auto); optional `detail` |
@@ -137,7 +149,7 @@ metric was not measured.
 | interfered | it ended in time, with accepted interference | not counted as a trial, but its metrics count against every bound |
 | overlong | it took longer than `maxTrialSeconds`, whatever ended it | a failure |
 | unfinished | it was cut off by a cause that is not shown to be outside the test | a failure |
-| failed | it was known as failed, and then a cause from outside cut it off, or the Mac slept or was locked | a failure, with its metrics |
+| failed | a failure is on record that is not shown to be later than a sleep, a lock or the abort; this comes before every other state | a failure, with its metrics |
 | lost | a precondition failed after an earlier trial acted, without accepted interference | a failure: a late effect of that trial looks the same |
 | cut | it was cut off by a cause from outside, or the Mac slept or its screen was locked before it ended | not counted, nor are its metrics |
 | unclear | the same in a sub-verdict with `measuresCursor`, or by `humanInput` in a gate with `replaysKeys` | not counted, and blocks a `go` |
@@ -145,7 +157,7 @@ metric was not measured.
 | explained | a precondition failed later, with accepted interference, or after a sleep or with the screen locked | not counted |
 
 Every state except clean is tallied with its reason in `byReason`, such as `cut:sleep`, or
-`failed:sleep` for a trial that had failed and what cut it off. Trials that
+`failed:sleep` for a trial that had failed and what cut it off (`failed:ended` if nothing did). Trials that
 are not counted are limited by `maxInvalidShare`. A sleep never excuses a hang or a crash: a trial
 that was awake for longer than `maxTrialSeconds` is overlong, and what cut a trial off comes first.
 
@@ -196,7 +208,8 @@ Exactly these keys: `gate`, `osBuild`, `build`, `settings`, `trials`, `passes`, 
   `reasons`. A required gate appears as `"gate:<name>": {verdict}`. `longestSeconds` is the longest
   trial that started: compare it with `maxTrialSeconds` to see slow passes.
 - `logs`: `{path: {sha256, counted, why, osBuild, build, settings, acted, trials, passes, ending,
-  unfinished, failed, notes}}`. `acted` says whether a trial started. `unfinished` names the trial that an abort cut off, its duration and how it was
+  unfinished, failed, notes}}`. `acted` says whether a trial started. In a refused log `acted` and
+  `failed` are null. `unfinished` names the trial that an abort cut off, its duration and how it was
   judged.
 
 ## Thresholds
@@ -245,7 +258,8 @@ Both need `--log-dir DIR`, because the checker refuses such a log in Gates/logs.
   Announce each half of a click separately and wait until it has arrived. The allowance ends with the
   first event of the same type, timestamp and key or point, or after 0.25 s. Do not change the event in
   between. Anything else ends the run as input of the owner, also a posted event whose timestamp macOS
-  replaced. The log gets an `announced` line with the kind, never the key.
+  replaced; the reason then says so. The log gets an `announced` line with the kind, never the key.
+  `selftest --announced-event` and `--unannounced-event` show both outcomes on the screen.
 - **Cases by the hand of the owner:** `scripts/gui-run --attended --log-dir DIR ProbeDriver ...`. Only
   when the owner asked for it and sits at the Mac. It asks for no idle time and does not end on input. The
   lock, the time limit, the clean-up and the front app work as always, and so do the aborts for a locked

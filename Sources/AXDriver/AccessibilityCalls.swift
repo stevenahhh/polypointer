@@ -1,0 +1,192 @@
+import ApplicationServices
+import Foundation
+import SystemKit
+
+/// An error code of the accessibility API. After an action it does not say that nothing happened.
+struct AXCallFailure: Error, Hashable {
+    let code: Int32
+
+    init(_ error: AXError) { code = error.rawValue }
+
+    /// The app did not answer in time, or messaging failed.
+    static let cannotComplete = AXCallFailure(.cannotComplete)
+    static let invalidElement = AXCallFailure(.invalidUIElement)
+    static let permissionMissing = AXCallFailure(.apiDisabled)
+
+    /// Whether the element simply does not have what was asked for.
+    var isAbsence: Bool {
+        [AXError.noValue, .attributeUnsupported, .actionUnsupported, .notImplemented].contains { $0.rawValue == code }
+    }
+}
+
+enum AXContent: Hashable, Sendable {
+    case text(String)
+    case number(Double)
+}
+
+/// What is read of an element in one call. The value is not part of it: whether it may be read
+/// depends on `isSecure`.
+struct AXAttributes: Hashable, Sendable {
+    var role: String
+    var subrole: String?
+    /// A secure text field, or an element that did not say whether it is one.
+    var isSecure = false
+    var label: String?
+    var identifier: String?
+    var isEnabled = true
+    var isSelected: Bool?
+    var isExpanded: Bool?
+    /// In global points, origin at the top left of the main display.
+    var frame: CGRect?
+}
+
+enum AXLink: Hashable, Sendable { case defaultButton }
+
+/// The accessibility functions this driver uses. All but `isTrusted` block on another process and
+/// run only on its lane.
+protocol AccessibilityCalls: Sendable {
+    var isTrusted: Bool { get }
+    func attributes(of element: AXElement) throws(AXCallFailure) -> AXAttributes
+    /// Never call it for a secure text field.
+    func value(of element: AXElement) throws(AXCallFailure) -> AXContent?
+    /// At most `limit` children; `isAll` is false when there are more.
+    func children(of element: AXElement, limit: Int) throws(AXCallFailure) -> (elements: [AXElement], isAll: Bool)
+    func element(_ link: AXLink, of element: AXElement) throws(AXCallFailure) -> AXElement?
+}
+
+struct LiveAccessibilityCalls: AccessibilityCalls {
+    /// Below the deadlines of the callers, so a stalled app normally returns an error and frees its lane.
+    private static let messagingTimeout: Float = 0.5
+
+    var isTrusted: Bool { AXIsProcessTrusted() }
+
+    func attributes(of element: AXElement) throws(AXCallFailure) -> AXAttributes {
+        let names = [
+            kAXRoleAttribute, kAXSubroleAttribute, kAXTitleAttribute, kAXDescriptionAttribute, kAXTitleUIElementAttribute,
+            kAXPlaceholderValueAttribute, kAXIdentifierAttribute, kAXEnabledAttribute, kAXSelectedAttribute,
+            kAXExpandedAttribute, kAXDisclosingAttribute, kAXPositionAttribute, kAXSizeAttribute,
+        ]
+        var copied: CFArray?
+        try check(AXUIElementCopyMultipleAttributeValues(ready(element), names as CFArray, [], &copied))
+        guard let values = copied as? [AnyObject], values.count == names.count else { throw AXCallFailure(.failure) }
+        let found = Dictionary(uniqueKeysWithValues: zip(names, values))
+        var attributes = try Self.attributes(from: found)
+        if attributes.label == nil { attributes.label = try title(from: found[kAXTitleUIElementAttribute]) }
+        if attributes.label == nil { attributes.label = Self.string(kAXPlaceholderValueAttribute, in: found) }
+        return attributes
+    }
+
+    private static func string(_ name: String, in found: [String: AnyObject]) -> String? {
+        (found[name] as? String).flatMap { $0.isEmpty ? nil : $0 }
+    }
+
+    /// An attribute that could not be read is an error value in its place.
+    static func attributes(from found: [String: AnyObject]) throws(AXCallFailure) -> AXAttributes {
+        func string(_ name: String) -> String? { Self.string(name, in: found) }
+
+        guard let role = string(kAXRoleAttribute) else {
+            throw error(in: found[kAXRoleAttribute]) ?? AXCallFailure(.noValue)
+        }
+        let subrole = string(kAXSubroleAttribute)
+        let isSubroleKnown = error(in: found[kAXSubroleAttribute])?.isAbsence ?? true
+        var attributes = AXAttributes(role: role, subrole: subrole)
+        attributes.isSecure = subrole == kAXSecureTextFieldSubrole || !isSubroleKnown
+        attributes.label = string(kAXTitleAttribute) ?? string(kAXDescriptionAttribute)
+        attributes.identifier = string(kAXIdentifierAttribute)
+        attributes.isEnabled = found[kAXEnabledAttribute] as? Bool ?? true
+        attributes.isSelected = found[kAXSelectedAttribute] as? Bool
+        attributes.isExpanded = found[kAXExpandedAttribute] as? Bool ?? found[kAXDisclosingAttribute] as? Bool
+        var origin = CGPoint.zero
+        var size = CGSize.zero
+        if let position = axValue(found[kAXPositionAttribute]), AXValueGetValue(position, .cgPoint, &origin),
+           let extent = axValue(found[kAXSizeAttribute]), AXValueGetValue(extent, .cgSize, &size) {
+            attributes.frame = CGRect(origin: origin, size: size)
+        }
+        return attributes
+    }
+
+    func value(of element: AXElement) throws(AXCallFailure) -> AXContent? {
+        guard let value = try copy(kAXValueAttribute, of: element) else { return nil }
+        if let text = value as? String { return .text(text) }
+        if let text = value as? NSAttributedString { return .text(text.string) }
+        return (value as? NSNumber).map { .number($0.doubleValue) }
+    }
+
+    /// Of a long list the visible part is worth more than the beginning.
+    func children(of element: AXElement, limit: Int) throws(AXCallFailure) -> (elements: [AXElement], isAll: Bool) {
+        let first = try list(kAXChildrenAttribute, of: element, limit: limit + 1)
+        guard first.count > limit else { return (first, true) }
+        for name in [kAXVisibleRowsAttribute, kAXVisibleChildrenAttribute] {
+            let visible = try list(name, of: element, limit: limit)
+            if !visible.isEmpty { return (visible, false) }
+        }
+        return (Array(first.prefix(limit)), false)
+    }
+
+    func element(_ link: AXLink, of element: AXElement) throws(AXCallFailure) -> AXElement? {
+        let name = switch link {
+        case .defaultButton: kAXDefaultButtonAttribute
+        }
+        return Self.element(try copy(name, of: element))
+    }
+
+    /// The timeout belongs to one reference, not to every reference of the same element.
+    private func ready(_ element: AXElement) -> AXUIElement {
+        AXUIElementSetMessagingTimeout(element.raw, Self.messagingTimeout)
+        return element.raw
+    }
+
+    private func check(_ error: AXError) throws(AXCallFailure) {
+        guard error == .success else { throw AXCallFailure(error) }
+    }
+
+    /// False when the element does not have what was asked for.
+    private func answers(_ error: AXError) throws(AXCallFailure) -> Bool {
+        if AXCallFailure(error).isAbsence { return false }
+        try check(error)
+        return true
+    }
+
+    private func copy(_ name: String, of element: AXElement) throws(AXCallFailure) -> CFTypeRef? {
+        var value: CFTypeRef?
+        return try answers(AXUIElementCopyAttributeValue(ready(element), name as CFString, &value)) ? value : nil
+    }
+
+    private func list(_ name: String, of element: AXElement, limit: Int) throws(AXCallFailure) -> [AXElement] {
+        var values: CFArray?
+        let error = AXUIElementCopyAttributeValues(ready(element), name as CFString, 0, limit, &values)
+        // An empty list has no index 0, which some apps answer with an illegal argument.
+        guard error != .illegalArgument, try answers(error) else { return [] }
+        return (values as? [AXUIElement] ?? []).map(AXElement.init)
+    }
+
+    /// The text of the element that serves as a title. Only static text has its text as the value.
+    private func title(from reference: AnyObject?) throws(AXCallFailure) -> String? {
+        guard let element = Self.element(reference) else { return nil }
+        do {
+            if let title = try copy(kAXTitleAttribute, of: element) as? String, !title.isEmpty { return title }
+            guard try copy(kAXRoleAttribute, of: element) as? String == kAXStaticTextRole else { return nil }
+            return try copy(kAXValueAttribute, of: element) as? String
+        } catch {
+            guard error != .cannotComplete else { throw error }
+            return nil
+        }
+    }
+
+    private static func element(_ value: CFTypeRef?) -> AXElement? {
+        guard let value, CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
+        return AXElement(value as! AXUIElement)
+    }
+
+    private static func axValue(_ value: CFTypeRef?) -> AXValue? {
+        guard let value, CFGetTypeID(value) == AXValueGetTypeID() else { return nil }
+        return (value as! AXValue)
+    }
+
+    /// The error that stands in place of an attribute read together with others.
+    private static func error(in value: AnyObject?) -> AXCallFailure? {
+        var error = AXError.success
+        guard let value = axValue(value), AXValueGetValue(value, .axError, &error) else { return nil }
+        return AXCallFailure(error)
+    }
+}

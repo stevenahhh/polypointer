@@ -1,0 +1,72 @@
+import SeatCore
+import SystemKit
+import Synchronization
+
+/// The element a reference named when it was last observed.
+struct Referenced: Sendable {
+    /// From the window down to the element. Accessibility references compare by identity, so another
+    /// element that looks the same is a different one.
+    let path: [AXElement]
+    let content: NodeContent
+
+    var window: AXElement { path[0] }
+    var element: AXElement { path[path.count - 1] }
+}
+
+/// The references of the latest observation of each window. An observation keeps the reference of an
+/// element that is unchanged and in the same place, and ends every other one.
+final class References: Sendable {
+    /// More than there can be leases. The window observed longest ago is forgotten first.
+    private static let keptWindows = 8
+
+    private struct Observed {
+        let tree: WindowTree
+        let tokens: [String]
+        let indices: [String: Int]
+    }
+
+    private struct State {
+        var windows: [(window: WindowRef, observed: Observed)] = []
+        var issued: UInt64 = 0
+    }
+
+    private let state = Mutex(State())
+
+    /// Returns one reference for each node of the tree.
+    func record(_ tree: WindowTree, of window: WindowRef) -> [ElementRef] {
+        state.withLock { state in
+            let earlier = state.windows.first { $0.window == window }?.observed
+            let known = Dictionary(uniqueKeysWithValues: (earlier?.tree.nodes ?? []).enumerated().map { ($1.element, $0) })
+            var samePlace: [Int?] = []
+            var tokens: [String] = []
+            for node in tree.nodes {
+                var before = known[node.element]
+                if let index = before, let earlier {
+                    let parent = earlier.tree.nodes[index].parent
+                    if parent != node.parent.flatMap({ samePlace[$0] }) || (parent == nil) != (node.parent == nil) { before = nil }
+                }
+                samePlace.append(before)
+                if let before, let earlier, earlier.tree.nodes[before].content.isSameThing(as: node.content) {
+                    tokens.append(earlier.tokens[before])
+                } else {
+                    state.issued += 1
+                    tokens.append("e\(state.issued)")
+                }
+            }
+            let indices = Dictionary(uniqueKeysWithValues: tokens.enumerated().map { ($1, $0) })
+            state.windows.removeAll { $0.window == window }
+            state.windows.append((window, Observed(tree: tree, tokens: tokens, indices: indices)))
+            if state.windows.count > Self.keptWindows { state.windows.removeFirst() }
+            return tokens.map(ElementRef.init)
+        }
+    }
+
+    func find(_ reference: ElementRef, in window: WindowRef) -> Referenced? {
+        state.withLock { state in
+            guard let observed = state.windows.first(where: { $0.window == window })?.observed,
+                  let index = observed.indices[reference.token]
+            else { return nil }
+            return Referenced(path: observed.tree.path(to: index), content: observed.tree.nodes[index].content)
+        }
+    }
+}

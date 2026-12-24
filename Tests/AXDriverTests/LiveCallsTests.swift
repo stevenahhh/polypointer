@@ -1,0 +1,56 @@
+import ApplicationServices
+import Testing
+@testable import AXDriver
+@testable import SystemKit
+
+/// What the live calls make of the answers of an app. No app is contacted.
+@Suite struct LiveCallsTests {
+    private func failed(_ error: AXError) -> AnyObject {
+        var error = error
+        return AXValueCreate(.axError, &error)!
+    }
+
+    private func parse(_ found: [String: AnyObject]) throws -> AXAttributes { try LiveAccessibilityCalls.attributes(from: found) }
+
+    @Test func aFieldIsSecureUnlessItSaysOtherwise() throws {
+        let role = "AXTextField" as NSString
+        #expect(try parse(["AXRole": role, "AXSubrole": "AXSecureTextField" as NSString]).isSecure)
+        #expect(try parse(["AXRole": role, "AXSubrole": failed(.cannotComplete)]).isSecure)
+        #expect(try parse(["AXRole": role, "AXSubrole": failed(.failure)]).isSecure)
+        #expect(try !parse(["AXRole": role, "AXSubrole": "AXSearchField" as NSString]).isSecure)
+        for absent in [AXError.noValue, .attributeUnsupported] {
+            #expect(try !parse(["AXRole": role, "AXSubrole": failed(absent)]).isSecure)
+        }
+        #expect(try !parse(["AXRole": role, "AXSubrole": kCFNull]).isSecure)
+    }
+
+    @Test func readsStatesAndFrames() throws {
+        var origin = CGPoint(x: 1, y: 2)
+        var size = CGSize(width: 3, height: 4)
+        let found = try parse([
+            "AXRole": "AXRow" as NSString, "AXTitle": "" as NSString, "AXDescription": "Inbox" as NSString,
+            "AXEnabled": false as NSNumber, "AXSelected": true as NSNumber, "AXExpanded": failed(.attributeUnsupported),
+            "AXDisclosing": true as NSNumber, "AXIdentifier": failed(.noValue),
+            "AXPosition": AXValueCreate(.cgPoint, &origin)!, "AXSize": AXValueCreate(.cgSize, &size)!,
+        ])
+        #expect(found.label == "Inbox")
+        #expect(!found.isEnabled)
+        #expect(found.isSelected == true)
+        #expect(found.isExpanded == true)
+        #expect(found.identifier == nil)
+        #expect(found.frame == CGRect(x: 1, y: 2, width: 3, height: 4))
+    }
+
+    @Test func anElementWithoutARoleCannotBeRead() {
+        #expect(throws: AXCallFailure.cannotComplete) { try parse(["AXRole": failed(.cannotComplete)]) }
+    }
+
+    @Test func aProcessThatDoesNotExistIsAnErrorForEveryCall() {
+        // Above the largest process identifier of macOS.
+        let nobody: Int32 = 9_999_999
+        let element = AXElement(AXUIElementCreateApplication(nobody))
+        let calls = LiveAccessibilityCalls()
+        #expect(throws: AXCallFailure.self) { try calls.attributes(of: element) }
+        #expect(throws: AXCallFailure.self) { try calls.children(of: element, limit: 1) }
+    }
+}

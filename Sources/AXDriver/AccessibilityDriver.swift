@@ -1,0 +1,249 @@
+import CoreGraphics
+import Foundation
+import SeatCore
+import struct SeatCore.WindowRef // QuickDraw declares a type of the same name.
+import SystemKit
+
+/// An element of a leased window as an agent may see it.
+public struct ElementSnapshot: Hashable, Sendable {
+    public let ref: ElementRef
+    /// The accessibility role; `AXSecureTextField` for a secure text field, whose value is never read.
+    public let role: String
+    public let label: String?
+    public let value: String?
+    public let isEnabled: Bool
+    /// Nil when the element cannot be selected.
+    public let isSelected: Bool?
+    /// Nil when the element cannot be expanded.
+    public let isExpanded: Bool?
+    /// In points, relative to the top left of the window.
+    public let frame: CGRect?
+}
+
+/// Labels and values are the user's content. Descriptions and mirrors leave them out.
+extension ElementSnapshot: CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable {
+    public var customMirror: Mirror { Mirror(self, children: ["ref": ref, "role": role], displayStyle: .struct) }
+    public var description: String { "\(role)(\(ref.token))" }
+    public var debugDescription: String { description }
+}
+
+public struct WindowContent: Hashable, Sendable {
+    /// In reading order; the first one is the window.
+    public let elements: [ElementSnapshot]
+    /// False when elements or parts of long texts were left out, or an element could not be read.
+    public let isComplete: Bool
+}
+
+/// What the risk classifier needs to know about the target of an action.
+public struct TargetSignals: Hashable, Sendable {
+    public let role: String
+    /// Nil when the element has no text of its own, such as a button with only an icon.
+    public let label: String?
+    /// Return would press it.
+    public let isDefaultButton: Bool
+    /// It is inside a form, or beside a field for text.
+    public let isInForm: Bool
+    public let isSecure: Bool
+    /// The same for as long as the element is the same one, in the same place, with the same role
+    /// and label. It contains no content of the window.
+    public let identity: String
+}
+
+public enum AXPerceptionError: Error, Hashable, Sendable {
+    case permissionMissing
+    /// The app quit, or it shows no such window.
+    case windowGone
+    case ambiguousWindow
+    /// The element was replaced or changed what it is.
+    case staleElement
+    /// The app did not answer, or its windows kept changing.
+    case notReadable
+}
+
+/// Finds the accessibility window that shows a window; see `WindowCatalog.match`.
+protocol WindowLocating: Sendable {
+    func match(_ window: WindowRef) throws -> WindowMatch<AXWindow>
+}
+
+extension WindowCatalog: WindowLocating {}
+
+/// Reads leased windows through accessibility, without changing the human's focus.
+///
+/// A reference names one element. It expires when the driver finds that the element
+/// was replaced, moved to another place in the tree, or has another role, label or identifier. A new
+/// value, frame or state does not end it.
+public final class AccessibilityDriver: Sendable {
+    /// Waits between questions while the catalog answers that the window is changing. The lane is
+    /// free meanwhile, because the catalog and the focus monitor need it to settle the matter.
+    static let changedDelays: [Duration] = [.milliseconds(100), .milliseconds(200), .milliseconds(400), .milliseconds(800), .milliseconds(1600)]
+    static let readTimeout = Duration.seconds(5)
+    static let treeTimeout = Duration.seconds(1)
+    private static let longestText = 2000
+
+    let calls: any AccessibilityCalls
+    let windows: any WindowLocating
+    let lanes: ProcessLanes
+    let clock: any EngineClock
+    let limits: WindowTree.Limits
+    let references = References()
+
+    /// The services must be the ones the engine uses.
+    public convenience init(services: SystemServices, clock: any EngineClock) {
+        self.init(
+            calls: LiveAccessibilityCalls(), windows: services.catalog, lanes: services.lanes, clock: clock)
+    }
+
+    init(
+        calls: any AccessibilityCalls, windows: any WindowLocating, lanes: ProcessLanes,
+        clock: any EngineClock, limits: WindowTree.Limits = WindowTree.Limits()
+    ) {
+        self.calls = calls
+        self.windows = windows
+        self.lanes = lanes
+        self.clock = clock
+        self.limits = limits
+    }
+
+    /// Reads the elements of the window and issues references to them.
+    public func observe(_ window: WindowRef) async throws(AXPerceptionError) -> WindowContent {
+        let tree = try await perceive(window) { [self] root in try readTree(root) }
+        let references = references.record(tree, of: window)
+        let origin = tree.nodes[0].frame?.origin ?? .zero
+        var isClipped = false
+        func clip(_ text: String?) -> String? {
+            guard let text, text.count > Self.longestText else { return text }
+            isClipped = true
+            return String(text.prefix(Self.longestText))
+        }
+        let elements = tree.readingOrder.map { index in
+            let content = tree.nodes[index].content
+            return ElementSnapshot(
+                ref: references[index], role: content.role, label: clip(content.label), value: clip(content.value?.string),
+                isEnabled: content.isEnabled, isSelected: content.isSelected, isExpanded: content.isExpanded,
+                frame: tree.nodes[index].frame?.offsetBy(dx: -origin.x, dy: -origin.y)
+            )
+        }
+        return WindowContent(elements: elements, isComplete: tree.end == .complete && !isClipped)
+    }
+
+    /// What `ref` names now. The classifier asks before each prompt and again after it.
+    public func signals(for ref: ElementRef, in window: WindowRef) async throws(AXPerceptionError) -> TargetSignals {
+        guard let target = references.find(ref, in: window) else { throw .staleElement }
+        return try await perceive(window) { [self] root in
+            let content = try check(target, root: root)
+            let ancestors = target.path.dropLast()
+            let isInForm = try ancestors.contains { try calls.attributes(of: $0).subrole == "AXLandmarkForm" }
+            let isBesideField = try ancestors.last.map { parent in
+                try calls.children(of: parent, limit: limits.childrenPerElement).elements.contains { sibling in
+                    guard sibling != target.element, let found = try calls.attributesUnlessGone(of: sibling) else { return false }
+                    return found.isSecure || Self.textRoles.contains(found.role)
+                }
+            }
+            return TargetSignals(
+                role: content.role, label: content.label,
+                isDefaultButton: try calls.element(.defaultButton, of: root) == target.element,
+                isInForm: isInForm || isBesideField == true, isSecure: content.isSecure, identity: ref.token
+            )
+        }
+    }
+
+    static let textRoles: Set<String> = ["AXTextField", "AXTextArea", "AXComboBox", "AXSearchField"]
+
+    // MARK: - Used on the lane
+
+    func readTree(_ root: AXElement) throws(AXCallFailure) -> WindowTree {
+        try WindowTree(below: root, calls: calls, limits: limits, until: clock.now + Self.treeTimeout, clock: clock)
+    }
+
+    /// Finds the element again, starting at the window, and returns what it is now.
+    func check(_ target: Referenced, root: AXElement) throws -> NodeContent {
+        try checkPath(target, root: root)
+        let content = try unlessGone { () throws(AXCallFailure) in try calls.describe(target.element).content }
+        guard content.isSameThing(as: target.content) else { throw Problem.stale }
+        return content
+    }
+
+    private func checkPath(_ target: Referenced, root: AXElement) throws {
+        guard root == target.window else { throw Problem.stale }
+        for (parent, child) in zip(target.path, target.path.dropFirst()) {
+            let children = try unlessGone { () throws(AXCallFailure) in
+                try calls.children(of: parent, limit: limits.childrenPerElement).elements
+            }
+            guard children.contains(child) else { throw Problem.stale }
+        }
+    }
+
+    private func unlessGone<T>(_ read: () throws(AXCallFailure) -> T) throws -> T {
+        do {
+            return try read()
+        } catch {
+            if error == .invalidElement { throw Problem.stale }
+            throw error
+        }
+    }
+
+    // MARK: - Turns
+
+    /// Runs `body` with the accessibility window of `window` in one call on the lane.
+    private func perceive<T: Sendable>(
+        _ window: WindowRef, _ body: @escaping @Sendable (AXElement) throws -> T
+    ) async throws(AXPerceptionError) -> T {
+        do {
+            return try await whileChanging(until: clock.now + Self.readTimeout) { [self] deadline in
+                try await lanes.withTurn(for: window.pid, until: deadline) { turn in
+                    try await turn.call(until: deadline) { [self] in try body(locate(window)) }
+                }
+            }
+        } catch {
+            throw Problem(error, isTrusted: calls.isTrusted).perceptionError
+        }
+    }
+
+    /// The element of the window. Run it on the lane.
+    func locate(_ window: WindowRef) throws -> AXElement {
+        switch try windows.match(window) {
+        case .one(let found): return found.element
+        case .notFound: throw Problem.gone
+        case .ambiguous: throw Problem.ambiguous
+        case .changed: throw Problem.changing
+        }
+    }
+
+    /// Repeats `attempt` while the window cannot be told yet.
+    func whileChanging<T>(until deadline: Moment, _ attempt: (Moment) async throws -> T) async throws -> T {
+        for delay in Self.changedDelays {
+            do {
+                return try await attempt(deadline)
+            } catch Problem.changing {
+                guard clock.now + delay < deadline else { break }
+                try await clock.sleep(until: clock.now + delay)
+            }
+        }
+        return try await attempt(deadline)
+    }
+}
+
+/// Why something could not be read.
+enum Problem: Error, Hashable {
+    case permissionMissing, gone, ambiguous, changing, stale, noAnswer, cancelled
+
+    init(_ error: any Error, isTrusted: Bool) {
+        switch error {
+        case let problem as Problem: self = problem
+        case is CancellationError, LaneError.notStarted(.cancelled): self = .cancelled
+        case LaneError.notStarted(.processExited), LaneError.abandoned(.processExited): self = .gone
+        case let failure as AXCallFailure where failure == .permissionMissing: self = .permissionMissing
+        default: self = isTrusted ? .noAnswer : .permissionMissing
+        }
+    }
+
+    var perceptionError: AXPerceptionError {
+        switch self {
+        case .permissionMissing: .permissionMissing
+        case .gone: .windowGone
+        case .ambiguous: .ambiguousWindow
+        case .stale: .staleElement
+        case .changing, .noAnswer, .cancelled: .notReadable
+        }
+    }
+}

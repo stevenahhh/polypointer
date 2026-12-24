@@ -521,7 +521,30 @@ private extension RiskControl {
 
         #expect(try await h.perform(.click(place), try await h.seat()).outcome == .denied(.risk(.risky)))
         #expect(gate.requests.map(\.label) == ["Preview + Delete", "Preview + Pay"])
+        #expect(gate.requests.map(\.names) == [["Preview", "Delete"], ["Preview", "Pay"]])
         #expect(backend.performCount == 0)
+    }
+
+    @Test func namesThatOnlyReadTheSameInOneLineNeedANewPrompt() async throws {
+        let backend = FakeBackend(.accessibility)
+        let elements = FakeElements([place: pressed("Order", alsoActs: [element("Pay + Send", identity: "a")])])
+        let gate = HumanGate(approvals: 1) { _ in
+            elements.set(place, to: pressed("Order + Pay", alsoActs: [element("Send", identity: "a")]))
+        }
+        let h = try Harness([backend], classifier: ElementRiskClassifier(resolver: elements), gate: gate)
+
+        #expect(try await h.perform(.click(place), try await h.seat()).outcome == .denied(.risk(.risky)))
+        #expect(Set(gate.requests.map(\.label)).count == 1)
+        #expect(gate.requests.map(\.names) == [["Order", "Pay + Send"], ["Order + Pay", "Send"]])
+        #expect(backend.performCount == 0)
+    }
+
+    @Test func requestAboutOneControlHasNoListOfNames() async throws {
+        let gate = HumanGate(approvals: 0)
+        let elements = FakeElements([place: element("Delete")])
+        let h = try Harness([FakeBackend(.accessibility)], classifier: ElementRiskClassifier(resolver: elements), gate: gate)
+        _ = try await h.perform(.click(place), try await h.seat())
+        #expect(gate.requests.map(\.names) == [[]])
     }
 
     @Test func dragAsksAndKnowsBothEnds() async {

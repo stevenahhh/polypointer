@@ -35,6 +35,7 @@ public struct ElementRiskClassifier: RiskClassifier {
             guard found.canBeJudged else { return Self.setsOffOthers }
             return RiskAssessment(
                 level: found.pressed.map(\.clickLevel).max() ?? .risky, label: Self.join(found.pressed.map(\.shownName), " + "),
+                names: found.alsoActs.isEmpty ? [] : found.pressed.compactMap(\.shownName),
                 identity: found.pressedIdentity, surroundings: found.surroundings
             )
         case .typeText(let text, let target):

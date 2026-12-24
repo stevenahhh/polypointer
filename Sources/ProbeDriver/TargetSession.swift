@@ -74,14 +74,11 @@ final class TargetSession {
         guard FileManager.default.fileExists(atPath: url.path) else { throw ProbeError.targetMissing(url.lastPathComponent) }
         let path = controlPath
         let listenFD = try listen(at: path)
-        let configuration = NSWorkspace.OpenConfiguration()
-        configuration.arguments = ["--control", path, "--tag", String(tag)] + extraArguments
-        configuration.activates = true
-        configuration.createsNewApplicationInstance = true
-        configuration.addsToRecentItems = false
         let app: NSRunningApplication
         do {
-            app = try await NSWorkspace.shared.openApplication(at: url, configuration: configuration)
+            app = try await AppLaunch.open(
+                url, as: AppLaunch.probeTarget, arguments: ["--control", path, "--tag", String(tag)] + extraArguments,
+                activates: true)
         } catch {
             close(listenFD)
             unlink(path)

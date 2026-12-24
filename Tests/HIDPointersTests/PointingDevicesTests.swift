@@ -85,7 +85,13 @@ struct SeizePolicyTests {
         let keyed = receiverInterfaces()[1]
         for (interface, seize) in [(builtInKeyboard, true), (trackpad, true), (combinedMouse, true), (keyed, true),
                                    (builtInKeyboard, false), (trackpad, false), (combinedMouse, false)] {
-            #expect(throws: PointerReader.Failure.notAPointer) { _ = try PointerReader([interface], seize: seize) { _ in } }
+            #expect(throws: PointerReader.Failure.notAPointer) { _ = try PointerReader([interface], seize: seize, whileAllowed: { true }) { _ in } }
+        }
+    }
+
+    @MainActor @Test(arguments: [true, false]) func readerOpensNothingThatIsNotAllowed(seize: Bool) {
+        #expect(throws: PointerReader.Failure.notAllowed) {
+            _ = try PointerReader([wiredMouse], seize: seize, whileAllowed: { false }) { _ in }
         }
     }
 

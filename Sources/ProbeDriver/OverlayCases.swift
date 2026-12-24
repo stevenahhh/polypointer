@@ -475,7 +475,7 @@ final class OverlayCases {
             let mark = session.mark
             for (index, screen) in NSScreen.screens.enumerated() {
                 let isPlaced = await spreadCursors(over: Self.globalFrame(screen.visibleFrame))
-                let shots = await OverlayShots.take("case12-screen\(index + 1)", target: session.pid)
+                let shots = await OverlayShots.take("case12-screen\(index + 1)", target: session.pid, log: log)
                 if shots.isEmpty { outcome.notMeasured["cursorsDrawn"] = "no screenshot" }
                 let drawn = drawnCursors(shots)
                 outcome.metrics["cursorsDrawn\(index + 1)"] = Double(drawn)
@@ -542,7 +542,7 @@ final class OverlayCases {
             await trial("14", isFull ? "full screen" : "other app", holds: holds, &tally) {
                 guard let screen = stage.promptPanel?.screen else { return Outcome(notMeasured: ["cursorsDrawn": "no prompt"]) }
                 let isPlaced = await spreadCursors(over: Self.globalFrame(screen.frame))
-                let shots = await OverlayShots.take(isFull ? "case14-full" : "case14-other", target: session.pid)
+                let shots = await OverlayShots.take(isFull ? "case14-full" : "case14-other", target: session.pid, log: log)
                 guard !shots.isEmpty else { return Outcome(notMeasured: ["cursorsDrawn": "no screenshot"]) }
                 let drawn = drawnCursors(shots)
                 let promptShown = stage.promptPanel.map { $0.isOnActiveSpace && $0.occlusionState.contains(.visible) } ?? false
@@ -636,7 +636,7 @@ final class OverlayCases {
                 return outcome
             }
             let listed = stage.heldItems
-            _ = await OverlayShots.take("case22-held", target: session.pid)
+            _ = await OverlayShots.take("case22-held", target: session.pid, log: log)
             _ = await stage.closeMenu()
             let isComplete = zip(listed, apps).allSatisfy { item, app in
                 !item.title.isEmpty && item.subtitle?.contains(app.claimedName!) == true && item.subtitle?.contains(app.path!) == true
@@ -651,7 +651,7 @@ final class OverlayCases {
                 return outcome
             }
             let now = stage.heldItems
-            _ = await OverlayShots.take("case22-chosen", target: session.pid)
+            _ = await OverlayShots.take("case22-chosen", target: session.pid, log: log)
             _ = await stage.closeMenu()
             if now.count != 2 || now[0].state != .on || now[0].isEnabled || !now[1].isEnabled { outcome.failed["choiceShown"] = 0 }
             let shown = [await showAndWithdraw(apps[1]), await showAndWithdraw(apps[0]), await showAndWithdraw(apps[0])]

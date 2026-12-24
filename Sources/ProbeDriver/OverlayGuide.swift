@@ -146,6 +146,7 @@ final class GuideWindow: NSObject, NSWindowDelegate {
         panel = ClickField.makePanel(size: CGSize(width: Self.width, height: 300), style: [.titled, .closable, .nonactivatingPanel])
         super.init()
         panel.title = "승인 창 시험 안내"
+        panel.tabbingMode = .disallowed
         panel.delegate = self
         title.font = .systemFont(ofSize: 15, weight: .semibold)
         title.textColor = .secondaryLabelColor

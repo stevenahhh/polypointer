@@ -5,7 +5,7 @@ import AppKit
 @MainActor
 enum OverlayShots {
     /// One image per display, saved as PNG in the log directory. Empty when macOS refuses.
-    static func take(_ name: String, target: pid_t?) async -> [(display: CGRect, image: CGImage)] {
+    static func take(_ name: String, target: pid_t?, log: GateLog) async -> [(display: CGRect, image: CGImage)] {
         guard let content = try? await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true) else { return [] }
         let own = content.applications.filter { $0.processID == getpid() || $0.processID == target }
         var shots: [(CGRect, CGImage)] = []
@@ -16,15 +16,24 @@ enum OverlayShots {
             settings.height = Int(filter.contentRect.height * CGFloat(filter.pointPixelScale))
             settings.showsCursor = false
             guard let image = try? await SCScreenshotManager.captureImage(contentFilter: filter, configuration: settings) else { continue }
-            save(image, "overlay-\(name)-display\(index + 1)")
+            let file = "overlay-\(name)-display\(index + 1)"
+            if !save(image, file) { log.note("\(file).png is not of this run: it was there already, or could not be written") }
             shots.append((display.frame, image))
         }
         return shots
     }
 
-    static func save(_ image: CGImage, _ name: String, in directory: String? = ProcessInfo.processInfo.environment["POLY_LOG_DIR"]) {
-        guard let directory, let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else { return }
-        try? png.write(to: URL(fileURLWithPath: directory).appendingPathComponent("\(name).png"))
+    /// False when a picture of that name was there already. That one stays.
+    @discardableResult
+    static func save(
+        _ image: CGImage, _ name: String, in directory: String? = ProcessInfo.processInfo.environment["POLY_LOG_DIR"]
+    ) -> Bool {
+        guard let directory, let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else { return false }
+        guard Run.create(png, at: "\(directory)/\(name).png") else {
+            Run.say("\(name).png is not of this run: it was there already, or could not be written. Use a new log directory")
+            return false
+        }
+        return true
     }
 
     /// Whether a drawn cursor is in `rect` (points of the display): a strong color and white text or

@@ -39,7 +39,8 @@ extension SeatEngine {
             case .interrupted(let cause): return stopped(cause)
             }
             let assessed = RiskAssessment(
-                level: max(resolved.level, declaredRisk), label: resolved.label, identity: resolved.identity
+                level: max(resolved.level, declaredRisk), label: resolved.label, identity: resolved.identity,
+                surroundings: resolved.surroundings
             )
 
             // Admission: synchronous from here until the permit is minted or a prompt is shown.
@@ -68,7 +69,7 @@ extension SeatEngine {
                 }
                 guard mayPrompt else { return finish(.refused(.staleElement)) }
                 prompts += 1
-                switch await confirm(.risk(assessed.level), label: assessed.label, context: context, intent: intent, action: action) {
+                switch await confirm(.risk(assessed.level), target: assessed, context: context, intent: intent, action: action) {
                 case .approved: approvedRisk = assessed
                 case .denied: return finish(.denied(.risk(assessed.level)))
                 case .interrupted(let cause): return stopped(cause)
@@ -86,7 +87,7 @@ extension SeatEngine {
             if choice.plan == .takeOverPointer, approvedTakeover == nil {
                 guard mayPrompt else { return finish(.refused(.staleElement)) }
                 prompts += 1
-                switch await confirm(.pointerTakeover, label: assessed.label, context: context, intent: intent, action: action) {
+                switch await confirm(.pointerTakeover, target: assessed, context: context, intent: intent, action: action) {
                 case .approved: approvedTakeover = assessed
                 case .denied:
                     skipped.insert(choice.kind)
@@ -199,10 +200,11 @@ extension SeatEngine {
     private enum Confirmation { case approved, denied, interrupted(StopCause) }
 
     private func confirm(
-        _ reason: ConfirmationReason, label: String?, context: OfferContext, intent: Intent, action: LiveAction
+        _ reason: ConfirmationReason, target: RiskAssessment, context: OfferContext, intent: Intent, action: LiveAction
     ) async -> Confirmation {
         let request = ConfirmationRequest(
-            seat: context.seat, window: context.window, intent: intent.kind, reason: reason, label: label
+            seat: context.seat, window: context.window, intent: intent.kind, reason: reason, label: target.label,
+            surroundings: target.surroundings
         )
         let answer = await bounded(action, until: clock.now + limits.confirmationTimeout) { [gate] in
             await gate.decide(request)

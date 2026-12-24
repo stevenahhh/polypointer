@@ -27,11 +27,16 @@ public struct RiskAssessment: Hashable, Sendable {
     /// A stable identity of the resolved target (for example element reference, role and frame),
     /// so two targets with the same level and label are never taken for one. Nil when unknown.
     public let identity: String?
+    /// The texts around the target, shown in the prompt too.
+    public let surroundings: Surroundings
 
-    public init(level: RiskLevel, label: String? = nil, identity: String? = nil) {
+    public init(
+        level: RiskLevel, label: String? = nil, identity: String? = nil, surroundings: Surroundings = .unknown
+    ) {
         self.level = level
         self.label = label
         self.identity = identity
+        self.surroundings = surroundings
     }
 }
 

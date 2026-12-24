@@ -44,7 +44,7 @@ private let context = OfferContext(seat: SeatID(slot: 0, serial: 1), window: Fix
 
 private func element(_ label: String?, role: String = "button", identity: String = "e1", isSecure: Bool = false) -> RiskTarget {
     RiskTarget(
-        identity: identity, role: role, roleOrigin: .native, clickHandlers: .none, takesInsertedText: false, label: label, visibleText: nil, isSecure: isSecure,
+        identity: identity, role: role, roleOrigin: .native, clickHandlers: .none, takesInsertedText: false, label: label, visibleText: nil, surroundings: .none, isSecure: isSecure,
         isDefaultButton: false, submitsForm: false, form: nil
     )
 }
@@ -52,7 +52,7 @@ private func element(_ label: String?, role: String = "button", identity: String
 private func vouched(role: String = "AXTextArea", isSecure: Bool = false) -> RiskTarget {
     RiskTarget(
         identity: "e1", role: role, roleOrigin: .unknown, clickHandlers: .unknown, takesInsertedText: true, label: "zsh",
-        visibleText: nil, isSecure: isSecure, isDefaultButton: false, submitsForm: false, form: nil
+        visibleText: nil, surroundings: .none, isSecure: isSecure, isDefaultButton: false, submitsForm: false, form: nil
     )
 }
 
@@ -82,7 +82,7 @@ private extension RiskControl {
         let target = RiskTarget(
             identity: "e1", role: role, roleOrigin: isNative ? .unknown : origin == .native ? .native : .page,
             clickHandlers: isNative ? .unknown : heard, takesInsertedText: takesInsertedText && isNative,
-            label: label, visibleText: shown, isSecure: false,
+            label: label, visibleText: shown, surroundings: .none, isSecure: false,
             isDefaultButton: isDefault, submitsForm: submits && !isNative, form: form.map {
                 RiskTarget.Form(
                     posts: $0.posts || isNative, asksPassword: $0.asksPassword || isNative, asksPayment: $0.asksPayment || isNative,
@@ -149,10 +149,10 @@ private extension RiskControl {
         #expect(backend.performCount == 1)
     }
 
-    @Test func promptNamesTheWindowTheLabelAndTheAction() async throws {
+    @Test func promptNamesTheWindowTheLabelTheActionAndTheSurroundings() async throws {
         let gate = HumanGate(approvals: 0)
         let elements = FakeElements([place: RiskTarget(
-            identity: "e1", role: "button", roleOrigin: .native, clickHandlers: .none, takesInsertedText: false, label: "Save", visibleText: "Delete", isSecure: false,
+            identity: "e1", role: "button", roleOrigin: .native, clickHandlers: .none, takesInsertedText: false, label: "Save", visibleText: "Delete", surroundings: Surroundings(["Alice"]), isSecure: false,
             isDefaultButton: false, submitsForm: false, form: nil
         )])
         let h = try Harness([FakeBackend(.accessibility)], classifier: ElementRiskClassifier(resolver: elements), gate: gate)
@@ -160,13 +160,14 @@ private extension RiskControl {
 
         _ = try await h.perform(.click(place), seat)
         #expect(gate.requests == [ConfirmationRequest(
-            seat: seat, window: Fixture.agentWindow, intent: .click, reason: .risk(.risky), label: "Delete / Save"
+            seat: seat, window: Fixture.agentWindow, intent: .click, reason: .risk(.risky), label: "Delete / Save",
+            surroundings: Surroundings(["Alice"])
         )])
     }
 
     @Test func promptForAKeyNamesTheKeyAndWhatItPresses() async {
         let field = RiskTarget(
-            identity: "e1", role: "textfield", roleOrigin: .native, clickHandlers: .none, takesInsertedText: false, label: "이름", visibleText: nil,
+            identity: "e1", role: "textfield", roleOrigin: .native, clickHandlers: .none, takesInsertedText: false, label: "이름", visibleText: nil, surroundings: .none,
             isSecure: false, isDefaultButton: false, submitsForm: false, form: .init(posts: true, asksPassword: false, asksPayment: true, defaultButtonLabel: "결제하기")
         )
         let classifier = ElementRiskClassifier(resolver: FakeElements([nil: field]))
@@ -220,13 +221,13 @@ private extension RiskControl {
     @Test(arguments: [
         element("저장", role: "link"),
         RiskTarget(
-            identity: "e1", role: "button", roleOrigin: .native, clickHandlers: .none, takesInsertedText: false, label: "저장", visibleText: nil,
+            identity: "e1", role: "button", roleOrigin: .native, clickHandlers: .none, takesInsertedText: false, label: "저장", visibleText: nil, surroundings: .none,
             isSecure: false, isDefaultButton: false, submitsForm: false,
             form: .init(posts: true, asksPassword: false, asksPayment: true, defaultButtonLabel: nil)
         ),
         RiskTarget(
             identity: "e1", role: "button", roleOrigin: .native, clickHandlers: .onElement, takesInsertedText: false, label: "저장",
-            visibleText: nil, isSecure: false, isDefaultButton: false, submitsForm: false, form: nil
+            visibleText: nil, surroundings: .none, isSecure: false, isDefaultButton: false, submitsForm: false, form: nil
         ),
     ])
     func sameElementInAnotherRoleFormOrScriptNeedsANewPrompt(changed: RiskTarget) async throws {

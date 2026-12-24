@@ -56,6 +56,17 @@ struct OwnParentTests {
         #expect(PeerToken(socket: pipe.fileHandleForReading.fileDescriptor) == nil)
     }
 
+    @Test func onlyThisProcessAtTheOtherEndIsGivenAnOrder() throws {
+        try withSockets { near, _ in
+            let own = try #require(PeerToken(process: getpid()))
+            #expect(OwnParent.isOwnProgram(getpid(), at: near) == OwnParent.isOwnProgram(own))
+            #expect(!OwnParent.isOwnProgram(getppid(), at: near))
+        }
+        let pipe = Pipe()
+        #expect(!OwnParent.isOwnProgram(getpid(), at: pipe.fileHandleForReading.fileDescriptor))
+        #expect(throws: OwnParent.Refusal.noParent) { try OwnParent.orderFromOtherEnd(of: pipe.fileHandleForReading.fileDescriptor) }
+    }
+
     @Test func orderArrivesOnlyWithTheRightAnswer() throws {
         try withSockets { near, far in
             let given = DispatchSemaphore(value: 0)

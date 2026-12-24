@@ -8,6 +8,9 @@ enum Fixture {
     static let otherAgentWindow = WindowRef(pid: 200, windowID: 11)
     static let limits = EngineLimits(actionTimeout: .seconds(5), confirmationTimeout: .seconds(30), releaseTimeout: .seconds(1))
     static let click = Intent.click(.point(WindowPoint(x: 10, y: 20)))
+    static let pointerDrag = Intent.drag(from: .point(WindowPoint(x: 1, y: 1)), to: .point(WindowPoint(x: 9, y: 9)), kind: .pointer)
+    /// What `FakeBackend.verified` leads to.
+    static let verifiedClick = ActionReceipt.Outcome.done(Observation("element state changed"))
 
     static func candidate(_ window: WindowRef, _ bundle: String? = "com.example.editor") -> LeaseCandidate {
         LeaseCandidate(window: window, bundleIdentifier: bundle)

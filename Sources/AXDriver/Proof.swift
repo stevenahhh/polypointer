@@ -73,11 +73,12 @@ extension AccessibilityDriver {
             }
             return .proven("the scroll position changed")
 
-        case .change(let windowBefore, let elementBefore, let expectFailed):
+        case .change(let elementBefore, let vicinityBefore, let openingsBefore, let expectFailed):
+            func change() throws -> String? {
+                try self.change(after: acted, elementBefore, vicinityBefore, openingsBefore, in: window)
+            }
             guard let expect else {
-                guard let change = try change(after: acted, windowBefore, elementBefore, in: window) else {
-                    return .nothing("no change was seen")
-                }
+                guard let change = try change() else { return .nothing("no change was seen at the element or around it") }
                 return .proven(change)
             }
             do {
@@ -89,26 +90,34 @@ extension AccessibilityDriver {
             } catch let failure as AXCallFailure where failure == .invalidElement {
                 // The window is gone, which `change` reports.
             }
-            guard let change = try change(after: acted, windowBefore, elementBefore, in: window) else {
-                return .nothing("the expected condition was not met by the action, and no change was seen")
+            guard let change = try change() else {
+                return .nothing("the expected condition was not met by the action, and no change was seen at the element or around it")
             }
             return .otherChange(change + ", but the expected condition was not met by the action")
         }
     }
 
-    /// Only what was read counts; an error is no change. When the app refused the action, a change
-    /// elsewhere in the window is no sign of its effect.
+    /// The changes that prove an action without a condition: of the element, of the row or group it is
+    /// in, or a window, sheet or menu of the app that opened or closed. A change elsewhere in the
+    /// window, such as of a clock, proves nothing. Only what was read counts; an error is no change.
+    /// When the app refused the action, only the element itself and the end of its window count.
     private func change(
-        after acted: Acted, _ windowBefore: [NodeContent]?, _ elementBefore: NodeContent?, in window: WindowRef
+        after acted: Acted, _ element: NodeContent?, _ vicinity: Vicinity?, _ openings: Openings?, in window: WindowRef
     ) throws -> String? {
-        let wasRefused = acted.failure != nil && acted.failure != .cannotComplete
-        if let elementBefore, let now = try calls.contentUnlessGone(of: acted.element), now.differs(from: elementBefore) {
+        if let element, let now = try calls.contentUnlessGone(of: acted.element), now.differs(from: element) {
             return "the element changed"
         }
         do {
-            let now = try readTree(acted.root).comparableContents
-            guard let windowBefore, !wasRefused, let now, now.differs(from: windowBefore) else { return nil }
-            return "the window changed"
+            let outline = TreeOutline(try readTree(acted.root))
+            guard acted.failure == nil || acted.failure == .cannotComplete else { return nil }
+            if let vicinity, let now = outline.contents(of: vicinity.members, in: vicinity.parent), now.differs(from: vicinity.contents) {
+                return "what is around the element changed"
+            }
+            if let openings, let now = outline.openings(windows: try calls.windows(pid: window.pid)),
+               now.isComplete == openings.isComplete, now != openings {
+                return "a window, sheet or menu opened or closed"
+            }
+            return nil
         } catch where error == .invalidElement {
             // Neither the window server nor the app may list it any more. An app that quit does not answer.
             guard case .notFound = try windows.match(window) else { return nil }

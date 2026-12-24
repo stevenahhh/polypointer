@@ -190,11 +190,12 @@ struct FakeElement: Sendable {
 /// One app with one leased window. Element `n` is an accessibility reference that is equal only to
 /// itself; no process is ever contacted.
 final class FakeApp: AccessibilityCalls, WindowLocating {
-    enum Call: Hashable, Sendable { case attributes, value, children, press, set, focusedWindow, match, observe }
+    enum Call: Hashable, Sendable { case attributes, value, children, press, set, focusedWindow, windows, match, observe }
 
     struct State: Sendable {
         var elements: [Int32: FakeElement] = [:]
         var focused: Int32?
+        var windows = [FakeApp.root, FakeApp.humanWindow]
         var focusedElement: Int32?
         /// The element at every point, and the last point asked for.
         var hit: Int32?
@@ -380,6 +381,10 @@ final class FakeApp: AccessibilityCalls, WindowLocating {
     func focusedWindow(pid: Int32) throws(AXCallFailure) -> AXElement? {
         try enter(.focusedWindow)
         return change { $0.focused }.map(Self.element)
+    }
+    func windows(pid: Int32) throws(AXCallFailure) -> [AXElement] {
+        try enter(.windows)
+        return change { $0.windows }.map(Self.element)
     }
     func focusedElement(pid: Int32) throws(AXCallFailure) -> AXElement? { change { $0.focusedElement }.map(Self.element) }
     func element(at point: CGPoint, pid: Int32) throws(AXCallFailure) -> AXElement? {

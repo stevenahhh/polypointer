@@ -52,6 +52,7 @@ private final class SteppedCalls: AccessibilityCalls, WindowLocating {
         return try app.canSet(attribute, of: element)
     }
     func element(_ link: AXLink, of element: AXElement) throws(AXCallFailure) -> AXElement? { step("link"); return try app.element(link, of: element) }
+    func windows(pid: Int32) throws(AXCallFailure) -> [AXElement] { step("windows"); return try app.windows(pid: pid) }
     func focusedWindow(pid: Int32) throws(AXCallFailure) -> AXElement? { step("focusedWindow"); return try app.focusedWindow(pid: pid) }
     func focusedElement(pid: Int32) throws(AXCallFailure) -> AXElement? { step("focusedElement"); return try app.focusedElement(pid: pid) }
     func element(at point: CGPoint, pid: Int32) throws(AXCallFailure) -> AXElement? { step("elementAt"); return try app.element(at: point, pid: pid) }

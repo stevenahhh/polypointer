@@ -128,9 +128,6 @@ struct WindowTree: Sendable {
         if end == .complete { end = .size }
     }
 
-    /// Nil when a difference to another tree would not mean that the window changed.
-    var comparableContents: [NodeContent]? { end == .complete || end == .size ? contents : nil }
-
     var contents: [NodeContent] { nodes.map(\.content) }
 
     var childIndices: [[Int]] {

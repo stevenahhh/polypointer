@@ -53,13 +53,17 @@ extension AccessibilityDriver {
             let (act, element) = try clickAct(target, content)
             let other = element == target.element ? nil : try calls.describe(element).content
             let judged = try expect.map { try $0.within == nil ? $0.judge(tree) : judge($0, in: window, root: target.window) }
+            let outline = TreeOutline(tree)
+            let vicinity = outline.index(of: target.element).flatMap(outline.vicinity)
+            // Not knowing the windows of the app only leaves out one kind of proof.
+            let openings = (try? calls.windows(pid: window.pid)).flatMap(outline.openings)
             return Facts(act: act, element: element, told: told) { content in
                 let state = other ?? content
                 if let shown = tree.nodes.first(where: { $0.element == element }), shown.content != state {
                     // The window changed during this look, so the tree is not its state before the action.
-                    return .click(window: nil, element: state, judged: judged.map { _ in .unknown })
+                    return .click(element: state, vicinity: nil, openings: openings, judged: judged.map { _ in .unknown })
                 }
-                return .click(window: tree.comparableContents, element: state, judged: judged)
+                return .click(element: state, vicinity: vicinity, openings: openings, judged: judged)
             }
 
         case .insert(let text):
@@ -172,8 +176,8 @@ enum Act: Sendable {
 /// The state right before an action.
 struct LookBefore: Sendable {
     enum Seen: Sendable {
-        /// `window` is nil when it was not read well enough to be compared.
-        case click(window: [NodeContent]?, element: NodeContent, judged: Judgement?)
+        /// A part is nil when it was not read well enough to be compared.
+        case click(element: NodeContent, vicinity: Vicinity?, openings: Openings?, judged: Judgement?)
         case text(AccessibilityDriver.Insertion)
         case position(Double, forward: Bool)
     }
@@ -189,10 +193,13 @@ extension LookBefore.Seen {
     /// nothing, and neither does what the last look showed already.
     func effect(after first: Self) -> Effect {
         switch (first, self) {
-        case (.click(let firstWindow, let firstElement, let firstJudged), .click(let window, let element, let judged)):
+        case (
+            .click(let firstElement, let firstVicinity, let firstOpenings, let firstJudged),
+            .click(let element, let vicinity, let openings, let judged)
+        ):
             .change(
-                window: firstWindow == window ? window : nil, element: firstElement == element ? element : nil,
-                expectFailed: firstJudged == .fails && judged == .fails)
+                element: firstElement == element ? element : nil, vicinity: firstVicinity == vicinity ? vicinity : nil,
+                openings: firstOpenings == openings ? openings : nil, expectFailed: firstJudged == .fails && judged == .fails)
         case (_, .text(let insertion)):
             .text(insertion.expected, isNew: !insertion.expected.isSameText(as: insertion.before))
         case (.position(let earlier, _), .position(let position, let forward)):
@@ -205,7 +212,7 @@ extension LookBefore.Seen {
 
 enum Effect: Sendable {
     /// A part is nil when it changed by itself.
-    case change(window: [NodeContent]?, element: NodeContent?, expectFailed: Bool)
+    case change(element: NodeContent?, vicinity: Vicinity?, openings: Openings?, expectFailed: Bool)
     case text(String, isNew: Bool)
     case position(from: Double, forward: Bool, isSteady: Bool)
 }

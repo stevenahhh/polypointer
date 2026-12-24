@@ -18,10 +18,11 @@ private func type(_ text: String, _ ref: ElementRef) -> Intent { .typeText(text,
         harness.driver.offer(intent, context: OfferContext(seat: Harness.seat, window: FakeApp.leased, proximity: proximity))
     }
 
-    /// Pressing button 10 writes "on" into text 20.
+    /// Pressing button 10 writes "on" into text 20 beside it.
     private func addLamp() {
-        app.addButton(10, "Light")
-        app.add(20, "AXStaticText", value: .text("off"))
+        app.add(8, "AXGroup")
+        app.addButton(10, "Light", to: 8)
+        app.add(20, "AXStaticText", value: .text("off"), to: 8)
         app.change { $0.onPress = { _, state in state.change(20) { $0.value = .text("on") } } }
     }
 
@@ -123,8 +124,9 @@ private func type(_ text: String, _ ref: ElementRef) -> Intent { .typeText(text,
     }
 
     @Test func anEffectThatComesLaterIsSeenWhenTheAppReportsIt() async throws {
-        app.addButton(10, "Light")
-        app.add(20, "AXStaticText", value: .text("off"))
+        app.add(8, "AXGroup")
+        app.addButton(10, "Light", to: 8)
+        app.add(20, "AXStaticText", value: .text("off"), to: 8)
         let ref = try await harness.ref("Light")
         harness.clock.holdShortSleeps()
         let action = harness.start(click(ref))
@@ -144,6 +146,66 @@ private func type(_ text: String, _ ref: ElementRef) -> Intent { .typeText(text,
         app.change { $0.beforeEach[.value] = { $0.tick(20) } }
         #expect(try await harness.perform(click(harness.ref("Light"))).isUnverified)
         #expect(app.pressed == [10])
+    }
+
+    /// A clock ticks once after a press that did nothing.
+    @Test func aChangeElsewhereInTheWindowProvesNothing() async throws {
+        app.add(8, "AXGroup")
+        app.addButton(10, "Light", to: 8)
+        app.add(9, "AXToolbar")
+        app.add(20, "AXStaticText", value: .text("12:00"), to: 9)
+        app.change { $0.onPress = { _, state in state.change(20) { $0.value = .text("12:01") } } }
+        #expect(try await harness.perform(click(harness.ref("Light"))).isUnverified)
+        #expect(app.pressed == [10])
+    }
+
+    @Test func aChangeBesideAButtonDirectlyInTheWindowProvesNothing() async throws {
+        app.addButton(10, "Light")
+        app.add(20, "AXStaticText", value: .text("12:00"))
+        app.change { $0.onPress = { _, state in state.change(20) { $0.value = .text("12:01") } } }
+        #expect(try await harness.perform(click(harness.ref("Light"))).isUnverified)
+    }
+
+    @Test func aRowThatIsGoneAfterItsDeleteButtonIsAnEffect() async throws {
+        for (id, name) in [(Int32(10), "Alice"), (20, "Carol")] {
+            app.add(id, "AXRow")
+            app.add(id + 1, "AXStaticText", value: .text(name), to: id)
+            app.addButton(id + 2, "Delete", to: id)
+        }
+        app.change { $0.onPress = { _, state in
+            state.change(FakeApp.root) { $0.children = [20] }
+            state.elements[10] = nil
+        } }
+        let ref = try #require(try await harness.observe().elements.first { $0.label == "Delete" }).ref
+        #expect(try await harness.perform(click(ref)).isVerified)
+    }
+
+    enum Opening: CaseIterable { case window, closedWindow, sheet, menu }
+
+    @Test(arguments: Opening.allCases)
+    func aWindowSheetOrMenuThatOpensOrClosesIsAnEffect(opening: Opening) async throws {
+        app.addButton(10, "Open")
+        app.change { state in
+            state.windows.append(77)
+            state.onPress = { _, state in
+                switch opening {
+                case .window: state.windows.append(78)
+                case .closedWindow: state.windows.removeLast()
+                case .sheet, .menu:
+                    state.elements[60] = FakeElement(attributes: AXAttributes(role: opening == .sheet ? "AXSheet" : "AXMenu"))
+                    state.change(FakeApp.root) { $0.children.append(60) }
+                }
+            }
+        }
+        let result = try await harness.perform(click(harness.ref("Open")))
+        #expect(result.isVerified)
+        #expect(result.summary == "a window, sheet or menu opened or closed")
+    }
+
+    @Test func aWindowListThatCannotBeReadIsNoEffect() async throws {
+        app.addButton(10, "Open")
+        app.change { $0.onPress = { _, state in state.failures[.windows] = AXCallFailure(.failure) } }
+        #expect(try await harness.perform(click(harness.ref("Open"))).isUnverified)
     }
 
     @Test func aChangeOfTheTargetIsProofEvenInAWindowThatChangesAllTheTime() async throws {
@@ -190,14 +252,15 @@ private func type(_ text: String, _ ref: ElementRef) -> Intent { .typeText(text,
 
     @Test(arguments: [AXCallFailure(.failure), AXCallFailure(.noValue), .invalidElement])
     func anElementThatCannotBeReadOnceIsNoEffect(error: AXCallFailure) async throws {
-        app.addButton(10, "Light")
-        app.add(20, "AXStaticText", value: .text("off"))
+        app.add(8, "AXGroup")
+        app.addButton(10, "Light", to: 8)
+        app.add(20, "AXStaticText", value: .text("off"), to: 8)
         let ref = try await harness.ref("Light")
         app.change { state in
             state.onPress = { _, state in
-                // The target, the window and the button are read before the text.
+                // The target, the window, the group and the button are read before the text.
                 state.before[.attributes] = { $0.before[.attributes] = { $0.before[.attributes] = { $0.before[.attributes] = {
-                    $0.failures[.attributes] = error
+                    $0.before[.attributes] = { $0.failures[.attributes] = error }
                 } } } }
             }
         }
@@ -490,7 +553,7 @@ private func type(_ text: String, _ ref: ElementRef) -> Intent { .typeText(text,
     @Test func anotherEffectThanTheExpectedOneIsSaidToBeAnother() async throws {
         addLamp()
         let result = try await harness.perform(click(harness.ref("Light"), expect: Condition(.textPresent, text: "sent")))
-        #expect(result.summary == "the window changed, but the expected condition was not met by the action")
+        #expect(result.summary == "what is around the element changed, but the expected condition was not met by the action")
         #expect(result.isVerified)
     }
 
@@ -537,7 +600,7 @@ private func type(_ text: String, _ ref: ElementRef) -> Intent { .typeText(text,
         for within in [field, nil] {
             let result = try await harness.perform(click(ref, expect: Condition(.textPresent, text: guess, within: within)))
             #expect(result.isUnverified)
-            #expect(result.summary == "the expected condition was not met by the action, and no change was seen")
+            #expect(result.summary == "the expected condition was not met by the action, and no change was seen at the element or around it")
         }
         #expect(app.change { $0.secretReads } == 0)
     }

@@ -62,6 +62,7 @@ protocol AccessibilityCalls: Sendable {
     func canPress(_ element: AXElement) throws(AXCallFailure) -> Bool
     func canSet(_ attribute: AXSettable, of element: AXElement) throws(AXCallFailure) -> Bool
     func element(_ link: AXLink, of element: AXElement) throws(AXCallFailure) -> AXElement?
+    func windows(pid: Int32) throws(AXCallFailure) -> [AXElement]
     func focusedWindow(pid: Int32) throws(AXCallFailure) -> AXElement?
     func focusedElement(pid: Int32) throws(AXCallFailure) -> AXElement?
     /// The element of the app at a global point. A window of the same app that lies in front hides what is behind it.
@@ -199,6 +200,8 @@ struct LiveAccessibilityCalls: AccessibilityCalls {
         }
         return Self.element(try copy(name, of: element))
     }
+
+    func windows(pid: Int32) throws(AXCallFailure) -> [AXElement] { try list(kAXWindowsAttribute, of: application(pid), limit: 300) }
 
     func focusedWindow(pid: Int32) throws(AXCallFailure) -> AXElement? {
         Self.element(try copy(kAXFocusedWindowAttribute, of: application(pid)))

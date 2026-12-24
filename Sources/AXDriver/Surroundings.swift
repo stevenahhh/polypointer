@@ -26,6 +26,21 @@ struct Surroundings: Hashable, Sendable {
     let certainty: Certainty
 }
 
+/// The row around an element, or else what directly contains it, as far as it is not a whole window,
+/// page or list. A change in it can be the effect of an action on the element.
+struct Vicinity: Hashable, Sendable {
+    let parent: AXElement
+    let members: [AXElement]
+    let contents: [NodeContent]
+}
+
+/// The windows of the app, and the sheets and menus in the leased one.
+struct Openings: Hashable, Sendable {
+    let elements: Set<AXElement>
+    /// Without it only what is directly in the window counts.
+    let isComplete: Bool
+}
+
 /// A tree with its elements by parent, and the rows of its lists.
 ///
 /// Controls never name a row: the text of a button is the same in every row, and what a field
@@ -38,6 +53,8 @@ final class TreeOutline {
     /// Elements that are rows without saying so, when they are among others of their kind or in a list.
     private static let itemRoles: Set<String> = ["AXGroup", "AXLayoutItem"]
     private static let listRoles: Set<String> = ["AXList", "AXTable", "AXOutline", "AXGrid", "AXBrowser"]
+    private static let largeRoles = listRoles.union(["AXWindow", "AXSheet", "AXWebArea", "AXScrollArea", "AXSplitGroup", "AXTabGroup"])
+    private static let openingRoles: Set<String> = ["AXSheet", "AXDrawer", "AXPopover", "AXMenu"]
 
     private struct Row {
         /// The elements that make up the row, and the text of which tells it from others.
@@ -96,6 +113,39 @@ final class TreeOutline {
     func nodes(telling target: Int) -> [Node] {
         let inRow = row(around: target).row.map { textNodes(in: $0.members, withLinks: true) } ?? []
         return (inRow + innerTextNodes(of: target)).filter { $0 != target }.map { nodes[$0] }
+    }
+
+    // MARK: - Effects
+
+    /// Nil when not all of it was read.
+    func vicinity(of target: Int) -> Vicinity? {
+        guard let parent = nodes[target].parent else { return nil }
+        var members = [target]
+        if let row = row(around: target).row {
+            members = row.members
+        } else if parent != 0, !Self.largeRoles.contains(nodes[parent].content.role) {
+            members = [parent]
+        }
+        guard let first = members.first, let around = nodes[first].parent else { return nil }
+        let elements = members.map { nodes[$0].element }
+        return contents(of: elements, in: nodes[around].element).map {
+            Vicinity(parent: nodes[around].element, members: elements, contents: $0)
+        }
+    }
+
+    /// A member that is gone has no content. Nil when it is not known whether one is gone.
+    func contents(of members: [AXElement], in parent: AXElement) -> [NodeContent]? {
+        guard tree.end != .time, let parent = index(of: parent), nodes[parent].isWhole else { return nil }
+        let present = members.compactMap { member in children[parent].first { nodes[$0].element == member } }.flatMap(subtree)
+        return present.allSatisfy { nodes[$0].isWhole } ? present.map { nodes[$0].content } : nil
+    }
+
+    /// Nil when an element could not be read, because it may be one of them.
+    func openings(windows: [AXElement]) -> Openings? {
+        guard tree.end == .complete || tree.end == .size && nodes[0].isWhole else { return nil }
+        let isComplete = tree.end == .complete
+        let inside = nodes.filter { Self.openingRoles.contains($0.content.role) && (isComplete || $0.depth == 1) }
+        return Openings(elements: Set(windows + inside.map(\.element)), isComplete: isComplete)
     }
 
     // MARK: - Rows

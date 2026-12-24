@@ -12,8 +12,10 @@ public struct ElementRiskClassifier: RiskClassifier {
         await classify(intent, context: context, by: nil)
     }
 
-    /// Rates the action for one backend. Without a backend any of them may perform it, so nothing is
-    /// free that only some of them do without key presses. The rating holds for no other backend.
+    /// Rates the action for one backend, and for no other. Without a backend any of them may perform it,
+    /// so that rating is never lower than the one for any single backend. Label and identity do not
+    /// depend on the backend: an approval also covers a fallback, for example from inserted text to key
+    /// events, when the prompt would have been the same. A higher level asks again.
     public func classify(_ intent: Intent, context: OfferContext, by backend: BackendKind?) async -> RiskAssessment {
         func resolve(_ target: Target?) async -> RiskTarget? { await resolver.resolve(target, in: context.window) }
 
@@ -57,11 +59,17 @@ public struct ElementRiskClassifier: RiskClassifier {
 
 private extension RiskTarget {
     static let textRoles: Set<String> = ["textfield", "AXTextField", "AXTextArea", "AXSearchField", "AXSecureTextField"]
-    /// The label describes the whole, not what is under the pointer.
-    static let opaqueRoles: Set<String> = ["iframe", "canvas", "AXWebArea", "AXWindow", "AXUnknown"]
+    /// Roles that stand for one action, which the name tells. Every other role can be a container: its
+    /// name tells nothing about what lies under the pointer.
+    static let actionRoles: Set<String> = [
+        "button", "link", "menuitem", "menuitemcheckbox", "menuitemradio", "tab", "checkbox", "radio", "switch",
+        "AXButton", "AXLink", "AXMenuItem", "AXMenuBarItem", "AXMenuButton", "AXPopUpButton", "AXCheckBox", "AXRadioButton",
+    ]
 
     /// The only role that makes anything harmless, so it counts only when the driver vouches for it.
-    var isText: Bool { roleOrigin == .native && Self.textRoles.contains(role) }
+    var isText: Bool { roleOrigin == .native && hasTextRole }
+
+    var hasTextRole: Bool { Self.textRoles.contains(role) }
 
     /// An approval counts for the element in this role and this form, with these scripts, only.
     var approvedIdentity: String {
@@ -82,13 +90,11 @@ private extension RiskTarget {
     }
 
     var clickLevel: RiskLevel {
-        if Self.opaqueRoles.contains(role) || saysRisky { return .risky }
+        if saysRisky { return .risky }
         // The click only places the caret.
         if isText, clickHandlers == .none, !submitsForm, !isDefaultButton { return .safe }
         if let form, form.asksPayment || form.asksPassword { return .risky }
-        // The label of a text view names its content, not what a click does.
-        if roleOrigin != .native, Self.textRoles.contains(role) { return .risky }
-        guard !texts.isEmpty, texts.allSatisfy(RiskWords.isSafe) else { return .risky }
+        guard Self.actionRoles.contains(role), !texts.isEmpty, texts.allSatisfy(RiskWords.isSafe) else { return .risky }
         // What a default button agrees to stands in the dialog, not on the button.
         let hasKnownEffect = submitsForm ? form?.posts == false : !isDefaultButton
         return hasKnownEffect ? .safe : .unclassified
@@ -96,7 +102,7 @@ private extension RiskTarget {
 
     /// Outside of a text field single keys can be commands.
     func typingLevel(by backend: BackendKind?) -> RiskLevel {
-        guard isText || (takesInsertedText && backend == .accessibility) else { return .risky }
+        guard isText || (takesInsertedText && hasTextRole && backend == .accessibility) else { return .risky }
         return isSecure ? .unclassified : .safe
     }
 

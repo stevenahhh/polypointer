@@ -7,12 +7,16 @@ import Testing
 struct RiskControl: Sendable, CustomTestStringConvertible {
     enum Act: Hashable, Sendable {
         case click
+        /// A click on a point that lies in the control.
+        case clickPoint
+        /// The end of a drag from a file.
+        case drop
         case type(String)
         case press(String, Set<KeyModifier> = [])
     }
 
     enum Trait: Hashable, Sendable {
-        case iconOnly, defaultButton, form, menu, shortcut, thirdLanguage, disguised, unresolved, claimedRole, textView
+        case iconOnly, defaultButton, form, menu, shortcut, thirdLanguage, disguised, unresolved, claimedRole, textView, container
     }
 
     /// Who says that the control has its role.
@@ -51,7 +55,7 @@ struct RiskControl: Sendable, CustomTestStringConvertible {
 
 extension RiskControl {
     static let all = korean + english + iconOnly + defaultButtons + forms + menus + keys + typing + thirdLanguage + disguised + unresolved
-        + claimedRoles + textViews
+        + claimedRoles + textViews + containers
 
     private static let payment = Form(asksPayment: true)
     private static let search = Form(posts: false, defaultLabel: "검색")
@@ -232,6 +236,24 @@ extension RiskControl {
                     origin: view.isPlain ? .native : .page, takesInsertedText: true,
                     why: isRisky || act.act == .type("y") ? "\(view.what), \(act.why)" : view.what
                 )
+            }
+        }
+    }()
+
+    /// Each has a name that would be safe on a button, but the action reaches what lies inside.
+    static let containers: [RiskControl] = {
+        let roles = [
+            "AXGroup", "AXScrollArea", "AXSplitGroup", "AXTabGroup", "AXToolbar", "AXTable", "AXOutline", "AXList", "AXRow", "AXCell",
+            "AXImage", "AXComboBox", "AXLayoutArea", "AXMadeUp",
+            "group", "document", "application", "region", "dialog", "grid", "row", "gridcell", "list", "listitem", "article", "image",
+            "object", "embed", "made-up", "",
+        ]
+        let acts: [(RiskControl.Act, [String])] = [(.click, ["Inbox", "Search", "받은 편지함"]), (.clickPoint, ["Inbox"]), (.drop, ["Inbox"])]
+        return roles.flatMap { role in
+            acts.flatMap { act, labels in
+                labels.map {
+                    RiskControl(label: $0, role: role, act: act, isRisky: true, traits: [.container], why: "a delete button without a name is inside")
+                }
             }
         }
     }()

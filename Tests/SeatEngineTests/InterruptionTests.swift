@@ -1,0 +1,179 @@
+import SeatCore
+import Testing
+@testable import SeatEngine
+
+private let click = Fixture.click
+private let verifiedClick = Fixture.verifiedClick
+
+@Suite struct Interruption {
+    @Test func stopDuringAGestureInvalidatesThePermit() async throws {
+        let backend = GestureBackend()
+        let h = try Harness([backend])
+        let seat = try await h.seat()
+
+        let action = h.start(click, seat)
+        try await wait(backend.started)
+        try await h.stop()
+        #expect(try await value(action).outcome == .stopped(.humanStop, eventsPosted: 1))
+        #expect(backend.releases == [seat])
+
+        backend.resume.fire()
+        try await wait(backend.finished)
+        #expect(backend.events == ["down"])
+        #expect(backend.lateError == .stopped)
+    }
+
+    @Test func stopLatchesUntilTheHostResumes() async throws {
+        let backend = FakeBackend(.accessibility)
+        let h = try Harness([backend])
+        let seat = try await h.seat()
+        try await h.stop()
+        try await h.stop()
+
+        #expect(try await h.perform(click, seat).outcome == .stopped(.humanStop, eventsPosted: 0))
+        #expect(backend.performCount == 0)
+        #expect(try await within { await h.engine.isStopped })
+        try await h.resume()
+        #expect(try await h.perform(click, seat).outcome == verifiedClick)
+    }
+
+    @Test func completedGestureInterruptedBeforeReturnSaysItPosted() async throws {
+        let backend = GestureBackend(pause: .afterLastEvent)
+        let h = try Harness([backend])
+        let seat = try await h.seat()
+
+        let action = h.start(click, seat)
+        try await wait(backend.started)
+        try await h.stop()
+        #expect(try await value(action).outcome == .stopped(.humanStop, eventsPosted: 2))
+        backend.resume.fire()
+        try await wait(backend.finished)
+        #expect(backend.events == ["down", "up"])
+    }
+
+    @Test func stopNeverReleasesANewerAction() async throws {
+        let backend = GestureBackend()
+        let h = try Harness([backend])
+        let seat = try await h.seat()
+
+        let first = h.start(click, seat)
+        try await wait(backend.started)
+        try await h.stop()
+        _ = try await value(first)
+        #expect(backend.releases == [seat])
+
+        backend.resume.fire()
+        try await wait(backend.finished)
+        try await h.resume()
+        #expect(try await h.perform(click, seat).outcome == .done(Observation("drop observed")))
+        #expect(backend.releases == [seat])
+    }
+
+    @Test func disconnectDuringAnActionReleasesOnce() async throws {
+        let backend = GestureBackend(.accessibility)
+        let idle = FakeBackend(.processEvents)
+        let h = try Harness([backend, idle])
+        let seat = try await h.seat()
+
+        let action = h.start(click, seat)
+        try await wait(backend.started)
+        #expect(try await h.close(seat) == .closed(unreleased: []))
+        #expect(try await value(action).outcome == .stopped(.seatClosed, eventsPosted: 1))
+        #expect(try await h.close(seat) == .alreadyClosed)
+
+        backend.resume.fire()
+        try await wait(backend.finished)
+        #expect(backend.events == ["down"])
+        #expect(backend.lateError == .deadline)
+        #expect(backend.releases == [seat])
+        #expect(idle.releases == [seat])
+        try await h.lease(Fixture.agentWindow, for: try await h.open())
+    }
+
+    @Test func closingTheWindowEndsTheActionOnIt() async throws {
+        let backend = GestureBackend()
+        let h = try Harness([backend])
+        let seat = try await h.seat()
+
+        let action = h.start(click, seat)
+        try await wait(backend.started)
+        try await h.windowClosed(Fixture.agentWindow)
+        #expect(try await value(action).outcome == .stopped(.windowClosed, eventsPosted: 1))
+        #expect(backend.releases == [seat])
+        backend.resume.fire()
+        try await wait(backend.finished)
+        #expect(backend.events == ["down"])
+        #expect(backend.lateError == .deadline)
+    }
+
+    @Test func stopThenCloseReleasesOnStopAndOnClose() async throws {
+        let backend = GestureBackend()
+        let h = try Harness([backend])
+        let seat = try await h.seat()
+
+        let action = h.start(click, seat)
+        try await wait(backend.started)
+        try await h.stop()
+        #expect(try await value(action).outcome == .stopped(.humanStop, eventsPosted: 1))
+        #expect(try await h.close(seat) == .closed(unreleased: []))
+        #expect(backend.releases == [seat, seat])
+        backend.resume.fire()
+        try await wait(backend.finished)
+        #expect(backend.events == ["down"])
+    }
+
+    @Test func cancellingTheRequestStopsTheAction() async throws {
+        let backend = GestureBackend()
+        let h = try Harness([backend])
+        let seat = try await h.seat()
+
+        let action = Task { await h.engine.perform(click, seat: seat) }
+        try await wait(backend.started)
+        action.cancel()
+        #expect(try await within { await action.value }.outcome == .stopped(.cancelled, eventsPosted: 1))
+        #expect(backend.releases == [seat])
+        backend.resume.fire()
+        try await wait(backend.finished)
+        #expect(backend.lateError == .deadline)
+    }
+
+    @Test func hungBackendIsBoundedByTheDeadline() async throws {
+        let backend = GestureBackend()
+        let h = try Harness([backend])
+        let seat = try await h.seat()
+
+        let action = h.start(click, seat)
+        try await wait(backend.started)
+        h.clock.advance(by: Fixture.limits.actionTimeout)
+        let receipt = try await value(action)
+        #expect(receipt.outcome == .uncertain(Observation("backend did not return before the deadline")))
+        #expect(receipt.unreleased.isEmpty)
+        #expect(backend.releases == [seat])
+
+        backend.resume.fire()
+        try await wait(backend.finished)
+        #expect(backend.events == ["down"])
+        #expect(backend.lateError == .deadline)
+        #expect(try await h.perform(click, seat).outcome == .done(Observation("drop observed")))
+    }
+
+    @Test func cursorStreamReportsTheActionLifecycle() async throws {
+        let h = try Harness([FakeBackend(.accessibility)])
+        let events = h.engine.cursorEvents()
+        let seat = try await h.seat()
+        let receipt = try await h.perform(click, seat)
+
+        let seen = try await within {
+            var seen: [CursorEvent] = []
+            for await event in events.map(\.event) {
+                seen.append(event)
+                if case .finished = event { break }
+            }
+            return seen
+        }
+        #expect(seen == [
+            .opened(seat), .leased(seat, Fixture.agentWindow),
+            .acting(seat, Fixture.agentWindow, .click, click.target, .accessibility), .finished(receipt),
+        ])
+    }
+}

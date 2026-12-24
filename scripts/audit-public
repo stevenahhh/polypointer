@@ -19,9 +19,19 @@ matches a rule is withheld.
 Exit 0: clean. Exit 1: hits. Exit 2: the scan could not run or could not finish; that is never clean.
 
 What is searched: ASCII, UTF-8 and UTF-16 text, in blobs, commit messages, commit and tag headers,
-file names and the names of the refs scanned. What is NOT searched: a value that is base64-encoded,
-compressed or otherwise encoded, and a value split across lines. Git notes, stashes and a detached
-HEAD are scanned only when named (or with --all). A clean result is therefore not proof.
+file names, submodule paths and the names of the refs scanned. What is NOT searched: a value that is
+base64-encoded, compressed or otherwise encoded, and a value split across lines. After a credential
+name these are not searched either: a value of letters only, because an identifier looks the same;
+a dotted value whose parts are all short and have at most one run of digits, because it looks like
+a name such as SecureEnclave.P256.Signing; and a value that is a dollar sign and a name, because it
+looks like a variable. The limits: a value shorter than 16 characters (20 after Bearer), more than
+40 characters between a credential word and its colon or equals sign, a user name or password in a
+URL of more than 4096 characters, the local part of an address over 64 characters, and a home
+name that begins with a dot. UTF-16
+without a byte order mark is recognised only when most of its text is ASCII: UTF-16 that is mostly
+Hangul or other non-Latin text and has no byte order mark, or that lies inside a binary file, is
+missed. Git notes, stashes and a detached HEAD are scanned only when named (or with --all). A clean
+result is therefore not proof.
 """
 import getpass
 import os
@@ -48,14 +58,36 @@ RESERVED_SUFFIXES = (".test", ".example", ".invalid", ".localhost")
 # /home names a person's home directory.
 ALLOWED_HOME_PATHS = ("/Users/Shared",)
 
-HOME_PATH = re.compile(rb"/(?:Users|home)/[A-Za-z0-9._-]+")
+# The slashes may be escaped as in JSON, and the name may be any UTF-8 text.
+HOME_PATH = re.compile(rb"(?:/|\\/)(?:Users|home)(?:/|\\/)[A-Za-z0-9_\x80-\xff][A-Za-z0-9._\x80-\xff-]*")
 EMAIL = re.compile(rb"[A-Za-z0-9._%+-]{1,64}@([A-Za-z0-9][A-Za-z0-9-]*(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,})")
 # Image scale suffixes such as icon@2x.png look like an address at a domain that starts with a digit.
 SCALE_SUFFIX = re.compile(r"[0-9]x\.(?:png|jpe?g|gif|heic|webp|pdf|svg|tiff?)")
 
 
-def has_letter_and_digit(value):
-    return re.search(rb"[A-Za-z]", value) is not None and re.search(rb"[0-9]", value) is not None
+# A dotted name such as SecureEnclave.P256.Signing and a variable reference such as $NAME are not values.
+DOTTED_NAME = re.compile(rb"[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)+")
+VARIABLE_REFERENCE = re.compile(rb"\$[A-Za-z_][A-Za-z0-9_]*")
+
+
+def is_dotted_name(value):
+    """A name such as SecureEnclave.P256.Signing: every part is short and has at most one run of
+    digits. A token such as hvs.<45 characters> has a long part and is not a name."""
+    return DOTTED_NAME.fullmatch(value) is not None and all(
+        len(part) <= 20 and len(re.findall(rb"[0-9]+", part)) <= 1 for part in value.split(b"."))
+
+
+def looks_like_secret(value):
+    """A value that is not a name or a reference and mixes letters and digits, has a symbol, or is digits only.
+    Letters only is not searched: an identifier looks the same."""
+    if is_dotted_name(value) or VARIABLE_REFERENCE.fullmatch(value):
+        return False
+    return ((re.search(rb"[A-Za-z]", value) is not None and re.search(rb"[0-9]", value) is not None)
+            or value.isdigit() or re.search(rb"[!#$%&*^~]", value) is not None)
+
+
+CREDENTIAL_NAME = rb"(?i)(?:api[_-]?key|secret|token|passw(?:or)?d|credential)[A-Za-z0-9_]{0,40}"
+VALUE_BYTES = rb"[^\s\"'`\\<>{}(),;]"
 
 
 # (kind, pattern, group holding the secret value or 0, extra test on that value)
@@ -70,21 +102,12 @@ SECRET_PATTERNS = [
     ("secret:google-api-key", re.compile(rb"\bAIza[0-9A-Za-z_-]{35}\b"), 0, None),
     ("secret:api-secret-key", re.compile(rb"\bsk-(?:ant-|proj-)?[A-Za-z0-9_-]{32,}"), 0, None),
     ("secret:jwt", re.compile(rb"\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}"), 0, None),
-    ("secret:url-credentials", re.compile(rb"[A-Za-z][A-Za-z0-9+.-]*://[^/\s:@\"']+:[^/\s:@\"']+@"), 0, None),
-    (
-        "secret:assigned-credential",
-        re.compile(
-            rb"(?i)(?:api[_-]?key|secret|token|passw(?:or)?d|credential)[A-Za-z0-9_]*[\"']?\s*[:=]\s*[\"']([A-Za-z0-9+/=_-]{20,})[\"']"
-        ),
-        1,
-        has_letter_and_digit,
-    ),
-    (
-        "secret:assigned-credential",
-        re.compile(rb"(?i)(?:api[_-]?key|secret|token|passw(?:or)?d|credential)[A-Za-z0-9_]*\s*[:=]\s*(?![\"'])([A-Za-z0-9+/=_.~-]{16,})"),
-        1,
-        has_letter_and_digit,
-    ),
+    ("secret:url-credentials", re.compile(rb"[A-Za-z][A-Za-z0-9+.-]{0,31}://[^/\s:@\"']{1,4096}:[^/\s:@\"']{1,4096}@"), 0, None),
+    ("secret:assigned-credential",
+     re.compile(CREDENTIAL_NAME + rb"[\"']?\s*(?:[:=]|=>)\s*[\"'](" + VALUE_BYTES + rb"{16,})[\"']"), 1, looks_like_secret),
+    ("secret:assigned-credential",
+     re.compile(CREDENTIAL_NAME + rb"\s*(?:[:=]|=>)\s*(?![\"'])(" + VALUE_BYTES + rb"{16,})"), 1, looks_like_secret),
+    ("secret:bearer-token", re.compile(rb"(?i)\bbearer\s+(" + VALUE_BYTES + rb"{20,})"), 1, looks_like_secret),
 ]
 
 
@@ -141,24 +164,33 @@ def certificate_teams(digests):
             if line.startswith("-----END CERTIFICATE"):
                 certificates.setdefault(digest, "\n".join(block) + "\n")
                 block = None
-    teams = []
+    teams, without_team = [], 0
     for wanted in digests:
         pem = certificates.get(wanted.upper())
         if pem is None:
             raise Unchecked("the certificate of a signing identity is not in the keychain")
-        subject = run(["openssl", "x509", "-noout", "-subject", "-nameopt", "RFC2253"], stdin=pem.encode())
-        teams += re.findall(r"(?:subject=|,)OU=([^,\n]+)", subject.decode("utf-8", "replace"))
-    return teams
+        # One attribute per line, in UTF-8: a value with a comma, quotes or non-ASCII text stays whole.
+        subject = run(["openssl", "x509", "-noout", "-subject", "-nameopt", "multiline,utf8"], stdin=pem.encode())
+        found = re.findall(r"^\s*organizationalUnitName\s*=\s*(.+?)\s*$", subject.decode("utf-8", "replace"), re.M)
+        without_team += not found
+        teams += found
+    return teams, without_team
 
 
 def local_needles(identity_required=True):
-    """(kind, regex) for every identifying value of this Mac, read now and never stored."""
+    """((kind, regex) for every identifying value of this Mac, notes on what could not be searched).
+    The values are read now and never stored."""
     values = []  # (kind, bytes, ignore case)
+    notes, skipped = [], 0
 
     def add(kind, value, ignore_case=False):
+        nonlocal skipped
         value = value.strip()
-        if len(value) >= 4:
+        # Four characters, or two when the text is not ASCII, as in most Korean names.
+        if len(value) >= 4 or (len(value) >= 2 and not value.isascii()):
             values.append((kind, value.encode(), ignore_case))
+        elif value:
+            skipped += 1
 
     identities = run(["security", "find-identity", "-p", "codesigning"]).decode("utf-8", "replace")
     digests = []
@@ -178,8 +210,11 @@ def local_needles(identity_required=True):
     if identity_required and not digests:
         raise Unchecked("no signing identity found by security find-identity; "
                         "pass --no-signing-identity if this Mac has none")
-    for team in certificate_teams(digests):
+    teams, without_team = certificate_teams(digests)
+    for team in teams:
         add("team-identifier", team)
+    if without_team:
+        notes.append("%d signing identity certificate(s) have no team identifier" % without_team)
 
     registry = run(["ioreg", "-c", "IOPlatformExpertDevice", "-d", "2"]).decode("utf-8", "replace")
     for key in ("IOPlatformSerialNumber", "IOPlatformUUID"):
@@ -195,13 +230,15 @@ def local_needles(identity_required=True):
     for kind, value, ignore_case in values:
         flags = re.IGNORECASE if ignore_case else 0
         needles.append((kind, re.compile(rb"(?<![A-Za-z0-9])" + re.escape(value) + rb"(?![A-Za-z0-9])", flags)))
-    return needles
+    if skipped:
+        notes.append("%d local value(s) shorter than 4 characters were not searched" % skipped)
+    return needles, notes
 
 
 def findings(data, needles):
     """Yield (kind, offset) for every hit in data."""
     for match in HOME_PATH.finditer(data):
-        if match.group(0).decode() not in ALLOWED_HOME_PATHS:
+        if match.group(0).replace(b"\\/", b"/").decode("utf-8", "replace") not in ALLOWED_HOME_PATHS:
             yield "home-path", match.start()
     for match in EMAIL.finditer(data):
         domain = match.group(1).decode().lower()
@@ -236,15 +273,18 @@ def utf16_text(data):
     return data.decode(codec, "replace").encode("utf-8")
 
 
-def ref_names(repo, flags, refs):
-    """(commit, name) of every ref the scan covers: a name can carry a value too."""
+def ref_names(repo, flags, refs, explicit):
+    """(commit, name) of every ref the scan covers: a name can carry a value too. A selection that
+    the caller chose and that matches no ref is an error; the default one may be empty."""
     namespaces = {"--branches": "refs/heads", "--tags": "refs/tags", "--remotes": "refs/remotes"}
     names = [("(argument)", ref) for ref in refs]
-    if flags:
-        patterns = [] if "--all" in flags else [
-            namespaces.get(flag) or "refs/remotes/" + flag.split("=", 1)[1] for flag in flags]
+    for flag in flags:
+        patterns = [] if flag == "--all" else [namespaces.get(flag) or "refs/remotes/" + flag.split("=", 1)[1]]
         listing = git(repo, "for-each-ref", "--format=%(objectname) %(refname)", *patterns)
-        for line in listing.decode("utf-8", "replace").splitlines():
+        lines = listing.decode("utf-8", "replace").splitlines()
+        if explicit and not lines:
+            raise Unchecked("%s matches no ref" % flag)
+        for line in lines:
             commit, _, name = line.partition(" ")
             names.append((commit, name))
     return names
@@ -291,7 +331,8 @@ def read_objects(repo, shas):
 
 
 def blob_origins(repo, ref_args):
-    """blob sha -> [(commit, path)] where the blob first appears in a path, oldest commit first."""
+    """({blob sha: [(commit, path)]}, [(commit, path) of every submodule entry]); a blob is listed
+    where it first appears in a path, oldest commit first."""
     commits = git(repo, "rev-list", "--topo-order", "--reverse", *ref_args).split()
     with tempfile.TemporaryFile() as errors:
         diff = subprocess.run(
@@ -301,22 +342,25 @@ def blob_origins(repo, ref_args):
         )
     if diff.returncode != 0:
         raise Unchecked("git diff-tree failed")
-    origins, commit, tokens = {}, None, diff.stdout.split(b"\0")
+    origins, submodules, commit, tokens = {}, [], None, diff.stdout.split(b"\0")
     index = 0
     while index < len(tokens):
         token = tokens[index]
         if token.startswith(b":"):
             fields = token.split()
             path = tokens[index + 1].decode("utf-8", "replace")
-            places = origins.setdefault(fields[3].decode(), [])
-            if (commit, path) not in places:
-                places.append((commit, path))
+            if fields[1] == b"160000":  # a submodule entry has no blob; its path is all there is to scan
+                submodules.append((commit, path))
+            else:
+                places = origins.setdefault(fields[3].decode(), [])
+                if (commit, path) not in places:
+                    places.append((commit, path))
             index += 2
         else:
             if token:
                 commit = token.decode()
             index += 1
-    return origins
+    return origins, submodules
 
 
 def line_of(data, offset):
@@ -335,12 +379,15 @@ def audit(repo, ref_args, needles, scanned_refs):
             names.setdefault(parts[0].decode(), parts[1].decode("utf-8", "replace"))
     if not shas:
         raise Unchecked("no commits to scan")
-    origins = blob_origins(repo, ref_args)
+    origins, submodules = blob_origins(repo, ref_args)
 
     hits, commits, blobs = set(), 0, 0
     for commit, name in scanned_refs:
         for found, _ in findings(name.encode(), needles):
             hits.add((found, commit, "(ref name)", 0))
+    for commit, path in submodules:
+        for found, _ in findings(path.encode(), needles):
+            hits.add((found, commit, "(file name)", 0))
     for sha, kind, content in read_objects(repo, shas):
         if kind == "tree":
             continue
@@ -366,33 +413,99 @@ def audit(repo, ref_args, needles, scanned_refs):
 
 
 def withheld(text, needles):
-    """The text, unless some part of it matches a rule: then none of it is printed."""
+    """The text, unless some part of it matches a rule or it holds a control character such as a line
+    break, which could split a value across lines: then none of it is printed."""
+    if re.search(r"[\x00-\x1f\x7f]", text):
+        return "(withheld: it has a control character)"
     if any(True for _ in findings(text.encode("utf-8", "replace"), needles)):
         return "(withheld: it matches a rule)"
     return text
 
 
-def report(hits, commits, blobs, out, needles):
+def report(hits, commits, blobs, out, needles, notes):
     for kind, commit, path, line in hits:
         out.write("hit %-24s commit %s  %s:%d\n" % (kind, commit[:12], withheld(path, needles), line))
+    said = "".join("; " + note for note in notes)
     if hits:
-        out.write("audit-public: %d hit(s); values are not printed. Rewrite the history before publishing.\n" % len(hits))
+        out.write("audit-public: %d hit(s)%s; values are not printed. Rewrite the history before publishing.\n"
+                  % (len(hits), said))
     else:
-        out.write("audit-public: clean (%d commits, %d blobs scanned)\n" % (commits, blobs))
+        out.write("audit-public: clean (%d commits, %d blobs scanned%s)\n" % (commits, blobs, said))
     return EXIT_HITS if hits else EXIT_CLEAN
 
 
-def scan(repo, flags, refs, out, identity_required):
+def scan(repo, flags, refs, out, identity_required, explicit):
     needles = []
     # "--" ends the revisions: a name that is not a ref is an error, never a path that limits the history.
     revisions = flags + (["--end-of-options"] + refs if refs else []) + ["--"]
     try:
-        needles = local_needles(identity_required)
-        hits, commits, blobs = audit(repo, revisions, needles, ref_names(repo, flags, refs))
-        return report(hits, commits, blobs, out, needles)
+        needles, notes = local_needles(identity_required)
+        if not identity_required:
+            notes.insert(0, "--no-signing-identity: signing identities were not searched")
+        hits, commits, blobs = audit(repo, revisions, needles, ref_names(repo, flags, refs, explicit))
+        return report(hits, commits, blobs, out, needles, notes)
     except Unchecked as problem:
         out.write("audit-public: could not check: %s\n" % withheld(str(problem), needles))
         return EXIT_UNCHECKED
+
+
+def fixture_run(length):
+    """A fake value of letters and digits, with several runs of digits, assembled at run time."""
+    return ("Zq3Ab1Xy9Kd4Mp7" * (length // 15 + 1))[:length]
+
+
+def must_find():
+    """(kind, fake text) for every kind of secret that the audit must always find. No exemption or
+    bound may lose one of these unnoticed, and no single rule may be switched off unnoticed."""
+    run20, run24, run36 = fixture_run(20), fixture_run(24), fixture_run(36)
+    return [
+        ("secret:github-token", "ghp_" + run36),
+        ("secret:aws-access-key", "AKIA" + "ABCD1234EFGH5678"),
+        ("secret:private-key", "-----BEGIN RSA " + "PRIVATE KEY-----"),
+        ("secret:private-key", "-----BEGIN PGP " + "PRIVATE KEY BLOCK-----"),
+        ("secret:gitlab-token", "glpat-" + run20),
+        ("secret:stripe-key", "sk_" + "live_" + run24),
+        ("secret:npm-token", "npm_" + run36),
+        ("secret:slack-token", "xox" + "b-1234567890-" + run20),
+        ("secret:google-api-key", "AIza" + fixture_run(35)),
+        ("secret:api-secret-key", "sk-" + fixture_run(40)),
+        ("secret:jwt", "eyJ" + fixture_run(12) + ".eyJ" + fixture_run(12) + "." + fixture_run(12)),
+        ("secret:url-credentials", "https://user:" + run24 + "@host.example.test/"),
+        ("secret:url-credentials", "https://__token__:" + fixture_run(1100) + "@pypi.example.test/simple/"),
+        ("secret:url-credentials", "postgres://appuser:" + fixture_run(201) + "@db.example.test/app"),
+        ("secret:assigned-credential", "password = '" + run24 + "'"),
+        ("secret:assigned-credential", "API_KEY=" + run24),
+        ("secret:assigned-credential", "VAULT_TOKEN=hvs." + fixture_run(45)),
+        ("secret:assigned-credential", "access_token: ya29." + fixture_run(62)),
+        ("secret:assigned-credential", "BOT_TOKEN=" + fixture_run(24) + "." + fixture_run(6) + "." + fixture_run(27)),
+        # One dotted value with a long part and one digit run, one with short parts and many digit runs:
+        # each must stay found, so that neither condition of the dotted-name exemption can be loosened.
+        ("secret:assigned-credential", "API_TOKEN=hvs." + "Abcdefghijklmnopqrstuvwxyz" + "7" + "Hijklmnopqrstuvwxy"),
+        ("secret:assigned-credential", "API_TOKEN=" + "a1b2c3d4.e5f6g7h8.i9j1k2l3"),
+        ("secret:bearer-token", "Authorization: Bearer " + run24),
+        ("home-path", "/Users/" + "selftestperson/x"),
+        ("email", "mail-a" + "@" + "selftest-mail.org"),
+    ]
+
+
+def guard_problems():
+    """What is wrong with the must-find list: an item the scan does not find, or a secret rule that
+    can be removed while every item is still found. Items are named by kind, never by value."""
+    items = must_find()
+
+    def lost():
+        return [kind for kind, text in items if kind not in {found for found, _ in findings(text.encode(), [])}]
+
+    problems = ["not found: " + kind for kind in lost()]
+    for index, rule in enumerate(list(SECRET_PATTERNS)):
+        del SECRET_PATTERNS[index]
+        try:
+            noticed = bool(lost())
+        finally:
+            SECRET_PATTERNS.insert(index, rule)
+        if not noticed:
+            problems.append("rule %d (%s) can be switched off unnoticed" % (index, rule[0]))
+    return problems
 
 
 def self_test():
@@ -432,24 +545,31 @@ def self_test():
     # Fake values for everything the script reads from this Mac, so that the test never touches
     # the real identity and runs the same everywhere. Each tool is a shell shim in front of PATH.
     fake = {"hash": "ab12" * 10, "member": "MEMBERID01", "team": "TEAMOU0001", "serial": "FAKESERIAL01",
-            "uuid": "FAKE0000-0000-4000-8000-000000000001", "name": "Jane Fake", "account": "selftestaccount"}
+            "uuid": "FAKE0000-0000-4000-8000-000000000001", "name": "Jane Fake", "account": "selftestaccount",
+            "fullname": "Jane Fake"}
+    defaults = dict(fake)
     tools = os.path.join(work, "fake-tools")
     os.mkdir(tools)
 
-    def fake_mac(identities=True):
+    def fake_mac(identities=True, **changes):
+        fake.update(changes)
         listing = ['Policy: Code Signing', '  Matching identities']
         if identities:
             listing.append('  1) %s "Apple Development: %s (%s)"' % (fake["hash"], fake["name"], fake["member"]))
         listing.append('     %d identities found' % identities)
         certificate = ["SHA-1 hash: " + fake["hash"], "-----BEGIN CERTIFICATE-----", "ZmFrZQ==", "-----END CERTIFICATE-----"]
-        subject = "subject=O=%(name)s,OU=%(team)s,CN=Apple Development: %(name)s (%(member)s),UID=%(member)s" % fake
+        subject = ["subject=", "    userId                    = %(member)s" % fake,
+                   "    commonName                = Apple Development: %(name)s (%(member)s)" % fake]
+        if fake["team"]:
+            subject.append("    organizationalUnitName    = %(team)s" % fake)
+        subject += ["    organizationName          = %(name)s" % fake, "    countryName               = US"]
         registry = ['"IOPlatformSerialNumber" = "%(serial)s"' % fake, '"IOPlatformUUID" = "%(uuid)s"' % fake]
         shims = {
             "security": ('case "$1" in find-identity) cat "$0.identities";; find-certificate) cat "$0.certificate";; esac',
                          {"identities": listing, "certificate": certificate}),
-            "openssl": ('cat "$0.subject"', {"subject": [subject]}),
+            "openssl": ('cat "$0.subject"', {"subject": subject}),
             "ioreg": ('cat "$0.registry"', {"registry": registry}),
-            "id": ('echo "%s"' % fake["name"], {}),
+            "id": ('cat "$0.name"', {"name": [fake["fullname"]]}),
         }
         for name, (body, files) in shims.items():
             path = os.path.join(tools, name)
@@ -457,12 +577,16 @@ def self_test():
                 handle.write("#!/bin/sh\n%s\n" % body)
             os.chmod(path, 0o755)
             for suffix, lines in files.items():
-                with open(path + "." + suffix, "w") as handle:
+                with open(path + "." + suffix, "w", encoding="utf-8") as handle:
                     handle.write("\n".join(lines) + "\n")
 
-    def audit_run(*args):
+    def audit_run(*args, timeout=None):
         environment = dict(os.environ, PATH=tools + os.pathsep + os.environ["PATH"], LOGNAME=fake["account"])
-        done = subprocess.run([script] + list(args), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=environment)
+        try:
+            done = subprocess.run([script] + list(args), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                  env=environment, timeout=timeout)
+        except subprocess.TimeoutExpired:
+            return None, "timed out"
         return done.returncode, done.stdout.decode()
 
     try:
@@ -529,6 +653,30 @@ def self_test():
         check("no hit line prints a file name that matches a rule", token not in output and token[4:] not in output
               and "selftest-mail" not in output and person not in output)
 
+        broken = repo_with("broken-name")
+        commit(broken, "x", {token[:20] + "\n" + token[20:] + ".txt": "path = /Users/" + person + "/x\n"})
+        code, output = audit_run("--repo", broken)
+        check("a file name with a line break is found by its content", code == EXIT_HITS and "home-path" in output)
+        check("a file name with a line break is never printed, in whole or in part",
+              token[:20] not in output and token[20:] not in output and output.count("\n") == 2)
+
+        # Each of these lines took minutes with an unbounded scheme or name pattern; the bound is a
+        # generous ceiling for a failure to be noticed, not a measurement.
+        lines = repo_with("long-lines")
+        commit(lines, "x", {"letters.txt": "a" * 100000 + "\n", "token.txt": "token" * 20000 + "\n",
+                            "dots.txt": "a." * 50000 + "\n", "dashes.txt": "a-" * 50000 + "\n",
+                            "schemes.txt": "a://" * 25000 + "\n"})
+        code, output = audit_run("--repo", lines, timeout=20)
+        check("long lines without spaces are scanned in bounded time", code == EXIT_CLEAN)
+
+        sub = repo_with("submodule")
+        commit(sub, "x", {"a.txt": "fine\n"})
+        run(["git", "-C", sub, "update-index", "--add", "--cacheinfo", "160000," + "ab" * 20 + ",mail-a" + "@selftest-mail.org"])
+        subprocess.run(["git", "-C", sub, "commit", "-q", "-m", "add a submodule entry"], check=True)
+        code, output = audit_run("--repo", sub)
+        check("the path of a submodule entry is scanned", code == EXIT_HITS and "(file name)" in output)
+        check("the path of a submodule entry is not printed", "selftest-mail" not in output)
+
         digits = repo_with("digits")
         digit_commit = commit(digits, "x", {"a.txt": "mail a" + "@163.com\nicon" + "@2x.png\n"})
         code, output = audit_run("--repo", digits)
@@ -556,6 +704,8 @@ def self_test():
         check("local branches and tags do not include a remote branch", code == EXIT_CLEAN)
         code, output = audit_run("--repo", mirror, "--remotes=origin")
         check("--remotes=origin scans what origin holds", code == EXIT_HITS and "b.txt:1" in output)
+        code, output = audit_run("--repo", mirror, "--branches", "--remotes=typo")
+        check("a selection that matches no ref is unchecked, not clean", code == EXIT_UNCHECKED and "matches no ref" in output)
 
         wide = repo_with("wide")
         text16 = ("token = %s\n" % token)
@@ -586,12 +736,86 @@ def self_test():
         check("placeholders are not credentials", "placeholders.txt" not in output)
         check("no credential value is printed", value not in output and "Ab1Ab1" not in output and "Zq3Zq3" not in output)
 
+        more = repo_with("more-credentials")
+        shapes = {
+            "symbols": "password = " + "Ab1!Cd2#Ef3$Gh4%\n",
+            "quoted16": "secret = \"Ab12Cd34Ef56Gh78\"\n",
+            "quoted19": "api_key: '" + "Ab12Cd34Ef56Gh78Ij9'\n",
+            "digits": "pin_secret: " + "1234567890123456\n",
+            "bearer": "Authorization: Bearer " + "Ab12Cd34Ef56Gh78Ij90Kl\n",
+            "arrow": "password => \"" + "Ab12Cd34Ef56Gh78Ij90Kl\"\n",
+        }
+        files = {name + ".txt": text for name, text in shapes.items()}
+        files["names.txt"] = (
+            "let key = SecureEnclave.P256.Signing\nsecret: SecureEnclave.P256.KeyAgreement.PrivateKey\n"
+            "token = \"com.example.app.token2\"\npassword = $SOME_PASSWORD_VARIABLE\n"
+            "secret_path = /var/run/secrets/the-key\n")
+        commit(more, "x", files)
+        code, output = audit_run("--repo", more)
+        for name in shapes:
+            kind = "bearer-token" if name == "bearer" else "assigned-credential"
+            check("a %s credential is found" % name, re.search(r"secret:%s .* %s\.txt:1" % (kind, name), output))
+        check("dotted names, paths and variable references are not credentials", "names.txt" not in output)
+        check("no value of these credentials is printed", "Ab1!Cd2" not in output and "Ab12Cd34" not in output
+              and "1234567890" not in output)
+
+        for problem in guard_problems():
+            failures.append("the must-find list: " + problem)
+
+        pieces = {
+            "vault.txt": "VAULT_TOKEN=hvs." + fixture_run(45) + "\n",
+            "google.txt": "access_token: ya29." + fixture_run(62) + "\n",
+            "bot.txt": "BOT_TOKEN=" + fixture_run(24) + "." + fixture_run(6) + "." + fixture_run(27) + "\n",
+            "pip.txt": "index-url = https://__token__:" + fixture_run(1100) + "@pypi.example.test/simple/\n",
+            "postgres.txt": "DB=postgres://appuser:" + fixture_run(201) + "@db.example.test/app\n",
+        }
+        regression = repo_with("regression")
+        commit(regression, "x", pieces)
+        code, output = audit_run("--repo", regression)
+        for name in pieces:
+            check("the credential in %s is found" % name, re.search(r"secret:[a-z-]+ .* %s:1" % re.escape(name), output))
+        check("none of these values is printed", "Zq3Ab1Xy9" not in output)
+
+        homes = repo_with("homes")
+        commit(homes, "x", {
+            "escaped.txt": '{"path": "\\/Users\\/' + person + '\\/x"}\n',
+            "korean.txt": "path = /Users/" + "홍길동" + "/x\n",
+            "linux.txt": "path = /home/" + person + "/x\n",
+            "fine.txt": "/Users/Shared/a " + "/Users/$" + "{USER}/b /Users/<" + "name>/c \\/Users\\/Shared\\/d\n",
+        })
+        code, output = audit_run("--repo", homes)
+        for name in ("escaped", "korean", "linux"):
+            check("a home path in %s.txt is found" % name, re.search(r"home-path .* %s\.txt:1" % name, output))
+        check("example paths and placeholders are not home paths", "fine.txt" not in output)
+        check("no home path name is printed", person not in output and "홍길동" not in output)
+
+        fake_mac(team='Güney, Inc "Q"', fullname="홍길동", account="ab")
+        odd = repo_with("odd-identity")
+        commit(odd, "x", {"ou.txt": 'team Güney, Inc "Q"\n', "korean.txt": "name 홍길동\n"})
+        code, output = audit_run("--repo", odd)
+        check("a team identifier with a comma, quotes and non-ASCII text is found",
+              re.search(r"team-identifier .* ou\.txt:1", output))
+        check("a three-character name is found", re.search(r"local-name .* korean\.txt:1", output))
+        check("a value too short to search is reported", "shorter than 4 characters" in output)
+        check("neither value is printed", "Inc" not in output and "홍" not in output)
+        fake_mac(team=None, fullname=defaults["fullname"], account=defaults["account"])
+        code, output = audit_run("--repo", clean)
+        check("a certificate without a team identifier is reported", code == EXIT_CLEAN and "no team identifier" in output)
+        fake_mac(**defaults)
+
         fake_mac(identities=False)
         code, output = audit_run("--repo", clean)
         check("no signing identity found is unchecked, not clean", code == EXIT_UNCHECKED and "identity" in output)
         code, output = audit_run("--no-signing-identity", "--repo", clean)
         check("a Mac with no identity can say so and then scan", code == EXIT_CLEAN)
+        check("the result line says that --no-signing-identity was used",
+              re.search(r"clean .*--no-signing-identity", output))
         fake_mac()
+        code, output = audit_run("--repo", clean)
+        check("the result line is silent about the option when it was not used", "--no-signing-identity" not in output)
+
+        code, output = audit_run("--repo", clean, "--tags")
+        check("--tags in a repository without tags is unchecked, not clean", code == EXIT_UNCHECKED and "matches no ref" in output)
 
         origin = repo_with("origin")
         run(["git", "-C", origin, "config", "uploadpack.allowFilter", "true"])
@@ -654,7 +878,8 @@ def main(argv):
             return EXIT_UNCHECKED
         else:
             refs.append(argument)
-    return scan(repo, flags or ([] if refs else ["--branches", "--tags"]), refs, sys.stdout, identity_required)
+    return scan(repo, flags or ([] if refs else ["--branches", "--tags"]), refs, sys.stdout, identity_required,
+                explicit=bool(flags))
 
 
 if __name__ == "__main__":

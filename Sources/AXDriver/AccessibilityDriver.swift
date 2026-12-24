@@ -195,23 +195,22 @@ public final class AccessibilityDriver: Sendable {
     }
 
     /// Throws unless the element is in the same item in `tree`, a look at the whole window.
-    func checkFingerprint(
-        _ target: Referenced, in tree: WindowTree, withTold: Bool = false
-    ) throws -> (evidence: [Reading], surroundings: Surroundings) {
+    /// Returns the outline of `tree` and where the element is in it.
+    func checkFingerprint(_ target: Referenced, in tree: WindowTree) throws -> (outline: TreeOutline, index: Int) {
         let outline = TreeOutline(tree)
         guard let index = outline.index(of: target.element) else { throw Problem.stale }
         let now = outline.fingerprint(of: index)
         guard now == target.fingerprint, now.certainty != .unread else { throw Problem.stale }
         guard now.certainty == .known else { throw Problem.indistinct }
-        return (outline.evidence(of: index, withTold: withTold), outline.surroundings(of: index))
+        return (outline, index)
     }
 
     /// The same before an action, which is also not performed when it would not be about what the
     /// person was told.
     func checkItem(_ target: Referenced, in tree: WindowTree) throws -> [Reading] {
-        let (evidence, surroundings) = try checkFingerprint(target, in: tree, withTold: target.told != nil)
-        guard target.told == nil || target.told == surroundings else { throw Problem.stale }
-        return evidence
+        let (outline, index) = try checkFingerprint(target, in: tree)
+        guard target.told == nil || target.told == outline.surroundings(of: index) else { throw Problem.stale }
+        return outline.evidence(of: index, withTold: target.told != nil)
     }
 
     private func checkPath(_ target: Referenced, root: AXElement) throws {

@@ -275,4 +275,44 @@ import Testing
         #expect(try await harness.perform(.click(.element(ref))).error == nil)
         #expect(app.pressed == [11])
     }
+
+    // MARK: - List items
+
+    @Test func aControlInARowOrInOneOfSeveralAlikeGroupsIsInAListItem() async throws {
+        app.add(9, "AXTable")
+        app.add(10, "AXRow", to: 9)
+        app.addButton(11, "Cancel order", to: 10)
+        for id in [Int32(20), 30] {
+            app.add(id, "AXGroup")
+            app.add(id + 1, "AXStaticText", value: .text("Transfer \(id)"), to: id)
+            app.addButton(id + 2, "Cancel", to: id)
+        }
+        #expect(try await harness.signals(harness.ref("Cancel order")).isInListItem == true)
+        _ = try await harness.observe()
+        let cancel = try #require(harness.driver.references.reference(to: FakeApp.element(22), in: FakeApp.leased))
+        #expect(try await harness.signals(cancel).isInListItem == true)
+    }
+
+    @Test func aControlInADialogIsInNoListItem() async throws {
+        app.add(9, "AXSheet")
+        app.add(10, "AXStaticText", value: .text("Discard the draft?"), to: 9)
+        app.addButton(11, "Cancel", to: 9)
+        app.addButton(12, "Discard", to: 9)
+        #expect(try await harness.signals(harness.ref("Cancel")).isInListItem == false)
+    }
+
+    /// A group beside a group of another shape can be a pane or an item.
+    @Test func itIsUnknownBesideAnotherGroupAndWhenNotEverythingWasRead() async throws {
+        app.add(9, "AXGroup")
+        app.addButton(10, "Save", to: 9)
+        app.add(20, "AXGroup")
+        app.add(21, "AXStaticText", value: .text("Folders"), to: 20)
+        #expect(try await harness.signals(harness.ref("Save")).isInListItem == nil)
+
+        let cut = Harness(app: app, calls: app, windows: app, limits: WindowTree.Limits(elements: 1500, depth: 64, childrenPerElement: 2))
+        app.change { state in state.change(FakeApp.root) { $0.children = [11, 20, 9] } }
+        app.addButton(11, "Close")
+        app.change { state in state.change(FakeApp.root) { $0.children = [11, 20, 9] } }
+        #expect(try await cut.signals(cut.ref("Close")).isInListItem == nil)
+    }
 }

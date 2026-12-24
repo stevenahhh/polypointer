@@ -260,6 +260,14 @@ final class TreeOutline {
         return Scope(path: path, start: start, whole: whole)
     }
 
+    /// Whether the target is, or belongs to, an item of a list. Nil when that cannot be told: not all around
+    /// it was read, or something around it has a sibling of its role and may be a pane or an item.
+    func isInItem(_ target: Int) -> Bool? {
+        let scope = scope(of: target)
+        if scope.whole != nil { return true }
+        return scope.start == nil && scope.path.dropLast().allSatisfy { nodes[$0].isWhole } ? false : nil
+    }
+
     /// Two of these side by side show a list: the same control again, or links.
     private func repeatable(_ index: Int) -> Look? {
         isControl(index) ? look(index) : nodes[index].content.role == "AXLink" ? Look(role: "AXLink", texts: []) : nil

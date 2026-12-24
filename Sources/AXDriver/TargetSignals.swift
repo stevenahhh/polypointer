@@ -16,6 +16,8 @@ public struct TargetSignals: Hashable, Sendable {
     /// The texts that tell a person which item the target belongs to. They are part of what is compared
     /// before an action: it is not performed when they are not the ones last given here.
     public let surroundings: Surroundings
+    /// Whether the target is, or belongs to, an item of a list. Nil when that cannot be told.
+    public let isInListItem: Bool?
     public let isSecure: Bool
     /// Text can be inserted here without a key press: the text can be set, the element offers no press
     /// action, and no web content is around it. False also when any of this is not known.
@@ -53,15 +55,17 @@ extension AccessibilityDriver {
         try await perceive(window) { [self] root in
             let ref = try reference(for: target, in: window, root: root)
             guard let found = references.find(ref, in: window) else { throw Problem.stale }
-            let (evidence, surroundings) = try checkFingerprint(found, in: readTree(root))
-            let content = try check(found, root: root, evidence: evidence)
+            let (outline, index) = try checkFingerprint(found, in: readTree(root))
+            let surroundings = outline.surroundings(of: index)
+            let content = try check(found, root: root, evidence: outline.evidence(of: index, withTold: false))
             references.tell(surroundings, about: ref)
             let ancestors = found.path.dropLast()
             let form = try ancestors.last { try calls.attributes(of: $0).subrole == "AXLandmarkForm" }
             let defaultButton = try defaultButton(around: found)
             return TargetSignals(
                 role: content.role, label: content.label, visibleText: try visibleText(of: found, content),
-                surroundings: surroundings, isSecure: content.isSecure, takesInsertedText: takesInsertedText(found, content),
+                surroundings: surroundings, isInListItem: outline.isInItem(index), isSecure: content.isSecure,
+                takesInsertedText: takesInsertedText(found, content),
                 isDefaultButton: defaultButton == found.element,
                 defaultButtonLabel: try defaultButton.flatMap(label),
                 isInForm: try form != nil || isBesideField(found), asksPassword: try asksPassword(form ?? root),

@@ -117,10 +117,10 @@ final class ManualClock: EngineClock {
         }
     }
 
-    /// Waits until something sleeps for exactly `duration` from now.
-    func sleepBegan(_ duration: Duration) async throws {
+    /// Waits until this many sleep for exactly `duration` from now.
+    func sleepBegan(_ duration: Duration, times: Int = 1) async throws {
         let deadline = now + duration
-        try await state.wait { $0.sleepers.values.contains { $0.deadline == deadline } }
+        try await state.wait { $0.sleepers.values.count { $0.deadline == deadline } >= times }
     }
 
     /// Ends every sleep of `duration` until the task is cancelled, including sleeps that begin only
@@ -324,16 +324,31 @@ struct Host: Sendable {
     func stop(at location: SourceLocation = #_sourceLocation) async throws { try await within(at: location) { await server.stop() } }
 }
 
-struct CannotConnect: Error {}
+struct CannotConnect: Error {
+    let code = POSIXErrorCode(rawValue: errno)
+}
 
-/// Closes a descriptor once nobody uses it. A descriptor closed while a thread still reads it can
+/// Closes a descriptor once nobody uses it, or on request when no thread reads it. A descriptor closed while a thread still reads it can
 /// be reused by another connection, whose bytes that thread would then take.
 private final class Descriptor: Sendable {
     let number: Int32
+    private let open = Mutex(true)
 
     init(_ number: Int32) { self.number = number }
 
-    deinit { close(number) }
+    /// Does nothing after `close`, because the number may belong to another connection by then.
+    func shutdown(_ how: Int32) {
+        open.withLock { if $0 { Darwin.shutdown(number, how) } }
+    }
+
+    func close() {
+        open.withLock { open in
+            if open { Darwin.close(number) }
+            open = false
+        }
+    }
+
+    deinit { close() }
 }
 
 /// A raw socket client: tests see every byte the server sends.
@@ -364,9 +379,11 @@ final class TestClient: Sendable {
             }
         }
         guard connected == 0 else { throw CannotConnect() }
-        if reading {
-            Thread.detachNewThread { [received] in Self.readLines(socket, into: received) }
-        }
+        if reading { startReading() }
+    }
+
+    func startReading() {
+        Thread.detachNewThread { [socket, received] in Self.readLines(socket, into: received) }
     }
 
     /// Wakes the reader thread, which then lets go of the descriptor too.
@@ -410,9 +427,12 @@ final class TestClient: Sendable {
     func send(_ message: Value) throws { send(raw: try JSONEncoder().encode(message) + [0x0A]) }
 
     /// Ends the client's input but keeps reading, as the relay does when its standard input ends.
-    func endInput() { shutdown(descriptor, SHUT_WR) }
+    func endInput() { socket.shutdown(SHUT_WR) }
 
-    func disconnect() { shutdown(descriptor, SHUT_RDWR) }
+    func disconnect() { socket.shutdown(SHUT_RDWR) }
+
+    /// Closes the socket of a client that does not read.
+    func close() { socket.close() }
 
     /// Ends the client's input and waits until the server closed the connection, which it does
     /// only after the seat has given up its window.
@@ -503,6 +523,23 @@ final class TestClient: Sendable {
             }
         }
         return Array(told.values)
+    }
+
+    /// The ids of all answers, repeated ones included.
+    var answered: [Int] { received.value.messages.compactMap { $0.objectValue?["id"]?.intValue } }
+
+    func waitForAnswers(_ count: Int, at location: SourceLocation = #_sourceLocation) async throws {
+        try await received.wait(at: location) { $0.ended || $0.messages.count { $0.objectValue?["id"] != nil } >= count }
+    }
+
+    /// How many messages carried this receipt.
+    func copies(ofReceipt number: Int) -> Int {
+        received.value.messages.count { message in
+            let message = message.objectValue
+            let body = message?["result"]?.objectValue?["structuredContent"] ?? message?["params"]?.objectValue?["data"]
+            let earlier = body?.objectValue?["earlier_receipts"]?.arrayValue ?? []
+            return ([body] + earlier).contains { $0?.objectValue?["receipt"] == .int(number) }
+        }
     }
 
     /// Lines that were not JSON objects.

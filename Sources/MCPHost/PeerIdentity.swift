@@ -58,9 +58,10 @@ public struct PeerToken: Hashable, Sendable {
 public enum PeerRefusal: Error, Hashable, Sendable {
     /// The peer is not the relay signed by this app's team.
     case notTheRelay
-    /// The process that started the relay has exited or become another program, so nobody can say
-    /// who it was.
+    /// The process that started the relay has exited, so nobody can say who it was.
     case launcherExited
+    /// The process that started the relay has become another program (`exec`).
+    case launcherChanged
     /// The process that started the relay has no valid signature to recognize it by.
     case launcherUnidentified
 }
@@ -102,7 +103,9 @@ public struct SignedRelayVerifier: PeerVerifying {
     private func identify(_ peer: PeerToken) throws(PeerRefusal) -> LaunchingApp {
         guard let relay = Self.process(peer), Self.satisfies(relay, relayRequirement) else { throw .notTheRelay }
         return try Self.launcher(
-            parent: { () throws(PeerRefusal) in try Self.parent(of: peer) },
+            parent: { () throws(PeerRefusal) in
+                try Self.parent(identifier: { () throws(PeerRefusal) in try Self.parentIdentifier(of: peer) }, token: PeerToken.init(process:))
+            },
             describe: { Self.process($0).flatMap(Self.describe) }
         )
     }
@@ -117,7 +120,8 @@ public struct SignedRelayVerifier: PeerVerifying {
     ) throws(PeerRefusal) -> LaunchingApp {
         let before = try parent()
         let app = describe(before)
-        guard try parent() == before else { throw .launcherExited }
+        let after = try parent()
+        guard after == before else { throw after.pid == before.pid ? .launcherChanged : .launcherExited }
         guard let app else { throw .launcherUnidentified }
         return app
     }
@@ -125,10 +129,12 @@ public struct SignedRelayVerifier: PeerVerifying {
     /// The kernel gives a process a new parent when its parent exits. So if the identifier of the
     /// parent is the same before and after its token was read, the token is the parent's and not
     /// that of a process which reused the identifier.
-    private static func parent(of peer: PeerToken) throws(PeerRefusal) -> PeerToken {
-        let pid = try parentIdentifier(of: peer)
-        let token = PeerToken(process: pid)
-        guard try parentIdentifier(of: peer) == pid else { throw .launcherExited }
+    static func parent(
+        identifier: () throws(PeerRefusal) -> pid_t, token: (pid_t) -> PeerToken?
+    ) throws(PeerRefusal) -> PeerToken {
+        let pid = try identifier()
+        let token = token(pid)
+        guard try identifier() == pid else { throw .launcherExited }
         guard let token else { throw .launcherUnidentified }
         return token
     }

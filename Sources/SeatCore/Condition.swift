@@ -12,6 +12,14 @@
 ///   makes a receipt `done`; without other proof the action is `uncertain`.
 /// - When the element named by `within` can no longer be found after the action, the action is
 ///   `uncertain`, never `done`: an element that is gone proves neither kind.
+/// - The value of a secure text field never takes part, for either kind: evaluate as if the field
+///   had no value, only a label. Neither the outcome, nor when it comes, nor the observation may
+///   depend on that value or its length. Otherwise an agent could guess a password piece by piece.
+/// - When `within` names a secure text field, or an element whose only values are in such fields,
+///   the condition cannot be judged, and neither kind ever holds, whatever the labels say. The
+///   driver then returns what it returns for any condition that does not hold: the action is
+///   `uncertain` without other proof, and `wait_for` goes on until its timeout. Its observation may
+///   say that a secure field cannot be checked, never whether the text is there.
 /// - `wait_for` returns at once when the condition already holds, and fails when `within` is gone.
 ///
 /// The text is the user's content. Descriptions and mirrors leave it out, and it must not be put

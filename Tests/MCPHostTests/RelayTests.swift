@@ -96,10 +96,60 @@ import Testing
         #expect(throws: PeerRefusal.launcherExited) {
             _ = try SignedRelayVerifier.launcher(parent: { parents.removeFirst() }, describe: { _ in FakePeers.app })
         }
+        // The same process with a new version is the same process after an `exec`.
+        var images = [parent, PeerToken(words: Array(1...7) + [99])]
+        #expect(throws: PeerRefusal.launcherChanged) {
+            _ = try SignedRelayVerifier.launcher(parent: { images.removeFirst() }, describe: { _ in FakePeers.app })
+        }
+        // The parent exits before its token is read, which is then that of another process.
+        var identifiers: [pid_t] = [500, 1]
+        #expect(throws: PeerRefusal.launcherExited) {
+            _ = try SignedRelayVerifier.parent(identifier: { identifiers.removeFirst() }, token: { _ in successor })
+        }
+        #expect(try SignedRelayVerifier.parent(identifier: { 500 }, token: { _ in parent }) == parent)
         #expect(throws: PeerRefusal.launcherUnidentified) {
             _ = try SignedRelayVerifier.launcher(parent: { parent }, describe: { _ in nil })
         }
         #expect(try SignedRelayVerifier.launcher(parent: { parent }, describe: { _ in FakePeers.app }) == FakePeers.app)
+    }
+
+    @Test func aLauncherThatBecomesAnotherProgramIsToldSo() async throws {
+        let relay = try await SignedRelay()
+        let gate = Signal()
+        let prompt = FakePrompt(gate: gate)
+        let host = try await Host(peers: relay.verifier, prompt: prompt)
+        let script = "\"$0\" --socket \"$1\" </dev/zero & read line; exec /bin/cat"
+        let run = try RelayRun(["/bin/zsh", "-f", "-c", script, relay.path, host.scratch.endpoint.path])
+        try await prompt.requests.wait { !$0.isEmpty }
+        try run.send(["go": "on"])
+        try run.send(["now": "cat"])
+        try await run.output.wait { $0.contains("cat") }
+        gate.fire()
+        try await run.output.wait { $0.contains("has become another program") }
+        run.endInput()
+        #expect(try await run.exitCode() == 0)
+        try await host.stop()
+    }
+
+    /// The file of a running program can be replaced, by an approved one for example. The program
+    /// then no longer matches its file, and its hash proves nothing.
+    @Test func aLauncherWhoseFileWasReplacedHasNoIdentity() async throws {
+        let relay = try await SignedRelay()
+        let gate = Signal(), prompt = FakePrompt()
+        let verifier = DelayedVerifier(relay.verifier, until: gate)
+        let host = try await Host(peers: verifier, prompt: prompt)
+        let launcher = relay.scratch.path + "/launcher"
+        try launcherSource.write(toFile: launcher + ".c", atomically: true, encoding: .utf8)
+        try await output(of: "/usr/bin/cc", "-o", launcher, launcher + ".c")
+        let run = try RelayRun([launcher, relay.path, "--socket", host.scratch.endpoint.path])
+        try await verifier.entered.wait()
+        try FileManager.default.copyItem(atPath: "/bin/zsh", toPath: launcher + ".new")
+        try #require(rename(launcher + ".new", launcher) == 0)
+        gate.fire()
+        #expect(try await run.exitCode() == 1)
+        #expect(relay.verdicts.value == [.launcherUnidentified])
+        #expect(prompt.requests.value.isEmpty)
+        try await host.stop()
     }
 
     @Test func anAdHocRelayDoesNotPassForTheRelayOfATeam() async throws {
@@ -243,6 +293,7 @@ private struct RecordingVerifier: PeerVerifying {
 }
 
 private struct DelayedVerifier: PeerVerifying {
+    let entered = Signal()
     private let real: any PeerVerifying
     private let signal: Signal
 
@@ -252,6 +303,7 @@ private struct DelayedVerifier: PeerVerifying {
     }
 
     func launchingApp(of peer: PeerToken) async throws(PeerRefusal) -> LaunchingApp {
+        entered.fire()
         await signal.hold()
         return try await real.launchingApp(of: peer)
     }

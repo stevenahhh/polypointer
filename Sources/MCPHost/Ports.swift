@@ -96,6 +96,10 @@ public protocol WindowObserving: Sendable {
 
 /// Who a program is, as far as its running code was proven to meet. An approval belongs to one of
 /// these, so two programs share it only when both proved the same identity.
+///
+/// After an update, an `apple` or `team` program still proves the same identity: it stays approved,
+/// or denied, until Polypointer quits. An update of a `program` is a different build, and the human
+/// is asked again.
 public enum LaunchIdentity: Hashable, Sendable {
     /// Part of macOS, signed by Apple.
     case apple(identifier: String)
@@ -127,6 +131,8 @@ public struct LaunchRequest: Hashable, Sendable {
         case onlyTheParentIsKnown =
             "Any program of this user can start the relay. This is the program that is the relay's parent process now; which program is behind it is not known."
         case lastsUntilQuit = "Your answer applies until Polypointer quits."
+        case signedAppsStayAllowedAfterAnUpdate =
+            "If this program is signed by Apple or by an identified developer, your answer also covers its updates. If it is not, every new build asks again."
         case coversWhatItStarts =
             "Allowing it covers everything this program starts. For a shell or a script runtime, that is every script it runs."
     }

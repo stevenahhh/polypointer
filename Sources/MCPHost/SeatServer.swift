@@ -21,8 +21,23 @@ public struct SeatServerLimits: Sendable {
     /// Unsent bytes one client may let pile up.
     public var backlogBytes = 64 << 20
     public var concurrentCalls = 8
+    /// Requests of one client that may wait for their answer, which includes answers still being
+    /// written. At this number the server stops reading from the connection
+    /// and goes on as answers are written. Nothing is dropped: what the client sent stays in the
+    /// socket, and its own writes block once that is full. So a client has to read while it writes;
+    /// one that never reads is cut off after `sendTimeout`.
+    ///
+    /// A `notifications/cancelled` waits in the same line. The limit is far above the calls that can
+    /// run for long, so a pause means that answers wait for the client: as soon as it reads, the
+    /// cancellation arrives. The exception is a batch with more requests than this: it is taken
+    /// whole, and nothing behind it is read until its one answer is written. Keep it above `concurrentCalls` plus `subscriptionStreams`.
+    public var unansweredRequests = 64
     /// Connections in any state, including those that wait for the human.
     public var connections = 16
+
+    /// Streams of `subscriptions/listen`, which stay unanswered for as long as they are open. This
+    /// server never has anything to send on them.
+    static let subscriptionStreams = 8
 
     public init() {}
 }
@@ -130,8 +145,11 @@ public actor SeatServer {
         case nil: return .noAnswer
         }
         // The question can stay open for a minute; the peer and its parent must still be the same.
-        guard PeerToken(socket: descriptor) == peer, case .success(app) = await launchingApp(of: peer) else {
-            return .peer(.launcherExited)
+        guard PeerToken(socket: descriptor) == peer else { return .peer(.notTheRelay) }
+        switch await launchingApp(of: peer) {
+        case .success(app): break
+        case .success: return .peer(.launcherChanged)
+        case .failure(let refusal): return refusal
         }
         guard !Task.isCancelled else { return .hostStopping }
 
@@ -141,11 +159,12 @@ public actor SeatServer {
             seat: seat, engine: engine, windows: windows, observer: observer, clock: clock, limits: limits
         )
         let server = await Self.server(for: session)
-        let socket = FileDescriptor(rawValue: descriptor)
+        // The SDK's transport only writes here; `BoundedTransport` reads.
+        let noInput = open("/dev/null", O_RDONLY | O_CLOEXEC)
+        defer { close(noInput) }
         let transport = BoundedTransport(
-            StdioTransport(input: socket, output: socket, maximumMessageLength: limits.messageBytes),
-            clock: clock, timeout: limits.sendTimeout, backlog: limits.backlogBytes,
-            written: { await session.delivered($0) }
+            StdioTransport(input: FileDescriptor(rawValue: noInput), output: FileDescriptor(rawValue: descriptor)),
+            reading: descriptor, clock: clock, limits: limits, written: { await session.delivered($0) }
         )
         if (try? await server.start(transport: transport)) != nil {
             // Ends with the client's input, a broken connection or the cancellation by `stop`.
@@ -183,7 +202,8 @@ public actor SeatServer {
     private static func server(for session: SeatSession) async -> Server {
         let server = Server(
             info: Implementation(name: "polypointer", version: "0.1.0"), instructions: SeatTool.instructions,
-            capabilities: Server.Capabilities(logging: .init(), tools: .init(listChanged: false))
+            capabilities: Server.Capabilities(logging: .init(), tools: .init(listChanged: false)),
+            configuration: Server.Configuration(maximumSubscriptionStreams: SeatServerLimits.subscriptionStreams)
         )
         for tool in SeatTool.allCases {
             await server.addTool(tool.definition) { arguments, _ in try await session.call(tool, arguments) }
@@ -209,6 +229,7 @@ private enum ConnectionRefusal: Error {
         switch self {
         case .peer(.notTheRelay): "Only the signed Polypointer relay may connect."
         case .peer(.launcherExited): "The program that started the relay has exited."
+        case .peer(.launcherChanged): "The program that started the relay has become another program."
         case .peer(.launcherUnidentified): "The program that started the relay could not be identified."
         case .deniedByPerson: "The person did not allow this program to connect."
         case .noAnswer: "The person did not answer the connection request."
@@ -216,63 +237,5 @@ private enum ConnectionRefusal: Error {
         case .tooManyConnections: "Too many connections are open."
         case .hostStopping: "Polypointer is closing."
         }
-    }
-}
-
-/// Cuts off a client that stops reading, so its answers cannot pile up or hold its seat forever, and
-/// says which messages were written.
-private actor BoundedTransport: TransportWrapper {
-    nonisolated let wrapped: any Transport
-    private let clock: any EngineClock
-    private let timeout: Duration
-    private let backlog: Int
-    private let written: @Sendable (Data) async -> Void
-    private var unsent = 0
-    private var waitingForSends: [CheckedContinuation<Void, Never>] = []
-
-    init(
-        _ wrapped: any Transport, clock: any EngineClock, timeout: Duration, backlog: Int,
-        written: @escaping @Sendable (Data) async -> Void
-    ) {
-        self.wrapped = wrapped
-        self.clock = clock
-        self.timeout = timeout
-        self.backlog = backlog
-        self.written = written
-    }
-
-    /// Returns once no message is being sent.
-    func sendsEnded() async {
-        if unsent > 0 { await withCheckedContinuation { waitingForSends.append($0) } }
-    }
-
-    func send(_ data: Data, options: TransportSendOptions) async throws {
-        guard unsent == 0 || unsent + data.count <= backlog else {
-            await wrapped.disconnect()
-            throw MCPError.connectionClosed
-        }
-        unsent += data.count
-        defer {
-            unsent -= data.count
-            if unsent == 0 {
-                for waiter in waitingForSends { waiter.resume() }
-                waitingForSends = []
-            }
-        }
-        let deadline = clock.now + timeout
-        let timer = Task { [clock, wrapped] in
-            guard (try? await clock.sleep(until: deadline)) != nil else { return }
-            await wrapped.disconnect()
-        }
-        defer { timer.cancel() }
-        try await wrapped.send(data, options: options)
-        await written(data)
-    }
-
-    /// The last message of a connection. The client may be gone, so a failure is expected.
-    func sendReport(_ fields: [String: Value]) async {
-        let message = LogMessageNotification.message(.init(level: .error, logger: "polypointer", data: .object(fields)))
-        guard let data = try? JSONEncoder().encode(message) else { return }
-        try? await send(data, options: TransportSendOptions())
     }
 }

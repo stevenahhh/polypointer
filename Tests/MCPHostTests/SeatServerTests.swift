@@ -517,6 +517,20 @@ import Testing
         try await host.stop()
     }
 
+    @Test func anUpdateStaysApprovedOnlyForASignedApp() async throws {
+        func builds(_ first: LaunchIdentity, _ second: LaunchIdentity) -> [LaunchingApp] {
+            [first, second].map { LaunchingApp(claimedName: "Agent", path: "/Applications/Agent.app", identity: $0) }
+        }
+        let signed = LaunchIdentity.team(identifier: "com.example.agent", team: "TEAM1")
+        for (apps, questions) in [(builds(signed, signed), 1), (builds(.program(hash: "a1"), .program(hash: "b2")), 2)] {
+            let prompt = FakePrompt()
+            let approvals = LaunchApprovals(prompt: prompt, clock: ManualClock(), timeout: .seconds(60))
+            for app in apps { #expect(try await within { await approvals.answer(for: app) } == .approved) }
+            #expect(prompt.requests.value.count == questions)
+            #expect(prompt.requests.value.allSatisfy { $0.cautions.contains(.signedAppsStayAllowedAfterAnUpdate) })
+        }
+    }
+
     @Test func aDenialHoldsForLaterConnections() async throws {
         let prompt = FakePrompt(.denied)
         let host = try await Host(prompt: prompt)
@@ -540,10 +554,14 @@ import Testing
         try await host.stop()
     }
 
-    @Test(arguments: [.success(FakePeers.otherApp), .failure(.launcherExited)] as [Result<LaunchingApp, PeerRefusal>])
-    func aLauncherThatChangedDuringTheQuestionIsRefused(_ later: Result<LaunchingApp, PeerRefusal>) async throws {
+    @Test(arguments: [
+        (.success(FakePeers.otherApp), "The program that started the relay has become another program."),
+        (.failure(.launcherChanged), "The program that started the relay has become another program."),
+        (.failure(.launcherExited), "The program that started the relay has exited."),
+    ] as [(Result<LaunchingApp, PeerRefusal>, String)])
+    func aLauncherThatChangedDuringTheQuestionIsRefused(_ later: Result<LaunchingApp, PeerRefusal>, _ reason: String) async throws {
         let host = try await Host(peers: FakePeers(.success(FakePeers.app), later))
-        #expect(try await host.client().refusal() == "The program that started the relay has exited.")
+        #expect(try await host.client().refusal() == reason)
         #expect(host.events.value.isEmpty)
         try await host.stop()
     }

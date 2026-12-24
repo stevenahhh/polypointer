@@ -58,6 +58,28 @@ import Testing
         }
     }
 
+    /// The answer to the click waits behind a large one when the client ends its input. The closing
+    /// report must wait for it too, or the client would be told twice.
+    @Test func aReceiptStillBeingWrittenIsNotReportedAgain() async throws {
+        let observer = FakeObserver(image: ObservedImage(data: Data(count: 1 << 20), mimeType: "image/png", scale: 2))
+        let host = try await Host(observer: observer)
+        let client = try host.client(reading: false)
+        // Leased from here, so that the large answer is the first thing that is sent.
+        let events = try await host.events.wait { !$0.isEmpty }
+        let seat = try #require(events.lazy.compactMap { if case .opened(let seat) = $0 { seat } else { nil } }.first)
+        try await host.app.engine.lease(LeaseCandidate(window: FakeCatalog.first, bundleIdentifier: "com.example.editor"), for: seat)
+        _ = try client.startCall("observe", ["include_image": true])
+        try await host.clock.sleepBegan(SeatServerLimits().sendTimeout)
+        _ = try client.startCall("click", .object(TestClient.clickArguments))
+        try await host.clock.sleepBegan(SeatServerLimits().sendTimeout, times: 2)
+        client.endInput()
+        try await host.closedSeats(1)
+        client.startReading()
+        try await client.ended()
+        #expect(client.copies(ofReceipt: 1) == 1)
+        try await host.stop()
+    }
+
     @Test func aBatchCutOffByTheEndOfInputLosesNoReceipt() async throws {
         for _ in 0..<20 {
             let observer = FakeObserver(gate: Signal())

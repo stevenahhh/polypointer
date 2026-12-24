@@ -2,6 +2,7 @@
 """Screen safety runner: every command that shows a window or posts an event runs through it.
 
 usage: scripts/gui-run [--timeout SECONDS] [--log-dir DIR] [--attended] COMMAND [ARGS...]
+       scripts/gui-run --self-test     run the cases of gui-run-cases.py; no screen, no app
 
 COMMAND "ProbeDriver" launches the installed ~/Applications/PolypointerProbes/ProbeDriver.app
 through LaunchServices, so macOS judges the app's own permission grants rather than the
@@ -53,7 +54,8 @@ Bounds:
 
 Exit codes: 75 not run (lock busy, human input before or during the run, the tap stopped), 69
 installed app missing or wrongly signed, 70 the command ended without an exit status, the
-driver never started, or secure event input ended the run or was still on after it (before every other code), 77 missing permission grant, 124 timed out, 128+N stopped by signal N;
+driver never started, or secure event input that the run itself took ended it or was still on after it (before
+every other code), 77 missing permission grant, 124 timed out, 128+N stopped by signal N;
 otherwise the command's own code. A failed front restore turns 0 into 1. Exit 75 means
 "not run", never "passed".
 
@@ -929,12 +931,14 @@ def parse(argv):
 
 
 def exit_of(code, run):
-    """The exit status of a run and its reason. Secure event input that is still on, or that ended the run, comes before
-    everything else: it would block the person's own programs, and 75 would invite a repeat."""
-    if run.secure_left:
-        return EX_SOFTWARE, run.secure_left
-    if run.cause == "secureInput":
-        return EX_SOFTWARE, run.human or "secure event input ended the run"
+    """The exit status of a run and its reason. If the run itself took secure event input and that is still on or ended the
+    run, this comes before everything else: it would block the person's own programs, and 75 would invite a repeat. Secure
+    event input of another program ends a run like input of the person."""
+    if os.path.exists(run.file("secure")):
+        if run.secure_left:
+            return EX_SOFTWARE, run.secure_left
+        if run.cause == "secureInput":
+            return EX_SOFTWARE, run.human or "secure event input ended the run"
     if run.human:
         return EX_NOT_RUN, run.human
     if run.signal:
@@ -951,6 +955,9 @@ def exit_of(code, run):
 def main(argv):
     if argv[:1] == ["--guardian"]:
         return guard(int(argv[1]), int(argv[2]), argv[3], argv[4])
+    if argv == ["--self-test"]:
+        cases = os.path.join(REPO, "scripts", "gui-run-cases.py")
+        os.execv(sys.executable, [sys.executable, "-I", "-B", cases, os.path.abspath(__file__)])
     timeout, log_dir, command, attended = parse(argv)
     is_driver = command[0] == "ProbeDriver"
     screen_free = tuple(command[:2]) in SCREEN_FREE

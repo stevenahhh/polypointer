@@ -1,5 +1,5 @@
-#!/usr/bin/python3 -I
-"""Cases for scripts/gui-run that need no screen, no installed app and no run. Exit 0 when all hold."""
+"""The cases of `scripts/gui-run --self-test`. They need no screen, no installed app and no run.
+usage: gui-run-cases.py GUI-RUN"""
 import importlib.machinery
 import importlib.util
 import os
@@ -7,17 +7,20 @@ import sys
 import tempfile
 import types
 
-sys.dont_write_bytecode = True
-_loader = importlib.machinery.SourceFileLoader("gui_run", os.path.join(os.path.dirname(os.path.abspath(__file__)), "gui-run"))
+_loader = importlib.machinery.SourceFileLoader("gui_run", sys.argv[1])
 g = importlib.util.module_from_spec(importlib.util.spec_from_loader("gui_run", _loader))
 _loader.exec_module(g)
 
 STILL_ON = "secure event input is STILL ON: process 1 (x) holds it"
 
 
-def ended(code=0, **facts):
+def ended(code=0, took_secure=True, **facts):
     known = dict(secure_left=None, cause=None, human=None, signal=None, timed_out=False, failure=None)
-    return g.exit_of(code, types.SimpleNamespace(**{**known, **facts}))
+    with tempfile.TemporaryDirectory() as run_dir:
+        if took_secure:
+            open(os.path.join(run_dir, "secure"), "w").close()
+        run = types.SimpleNamespace(**{**known, **facts}, file=lambda name: os.path.join(run_dir, name))
+        return g.exit_of(code, run)
 
 
 ENDINGS = {
@@ -35,8 +38,11 @@ def the_exit_code():
     for name, (facts, code) in ENDINGS.items():
         yield f"{name} has its own code while secure input is off", ended(**facts)[0] == code
         yield f"after {name} secure input that is still on is a failure and named", ended(**facts, secure_left=STILL_ON) == (70, STILL_ON)
-    yield "an abort because of secure input is a failure and no invitation to repeat", (
-        ended(cause="secureInput", human="secure event input is on") == (70, "secure event input is on"))
+    aborted = dict(cause="secureInput", human="secure event input is on")
+    yield "the run took secure input and it is still on: failed", ended(secure_left=STILL_ON)[0] == 70
+    yield "the run took secure input and it ended the run: failed", ended(**aborted) == (70, aborted["human"])
+    yield "the run took none and that of another program is on: its own code", ended(took_secure=False, secure_left=STILL_ON) == (0, "completed")
+    yield "the run took none and that of another program ended it: not run", ended(took_secure=False, **aborted) == (75, aborted["human"])
     yield "also when a signal or the time limit came after it", (
         ended(cause="secureInput", human="on", signal=15)[0] == 70 and ended(cause="secureInput", human="on", timed_out=True)[0] == 70)
 
@@ -65,8 +71,10 @@ def the_idle_time():
 def main():
     results = [result for group in (the_exit_code, the_secure_input, the_idle_time) for result in group()]
     for name, holds in results:
-        print(f"{'ok' if holds else 'FAILED'}: {name}")
-    return 0 if all(holds for _, holds in results) else 1
+        print(f"{'PASS' if holds else 'FAIL'}  {name}")
+    passed = sum(holds for _, holds in results)
+    print(f"gui-run self-test: {passed}/{len(results)} passed")
+    return 0 if passed == len(results) else 1
 
 
 if __name__ == "__main__":

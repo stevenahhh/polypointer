@@ -49,9 +49,10 @@ public struct Surroundings: Hashable, Sendable {
     public static func changesByItself(_ text: String) -> Bool {
         let plain = visible(text).precomposedStringWithCanonicalMapping
         // Drivers ask this about every text of a window, and the expressions are slow. Each form starts and
-        // ends with one of these.
+        // ends with one of these, and only a clock ends with a digit.
         guard let first = plain.unicodeScalars.first, let last = plain.unicodeScalars.last,
-              "0123456789방약오aAjJ".unicodeScalars.contains(first), "0123456789금전후음wWoOtTgGmM".unicodeScalars.contains(last)
+              "0123456789방약오aAjJ".unicodeScalars.contains(first), "0123456789금전후음wWoOtTgGmM".unicodeScalars.contains(last),
+              !("0"..."9").contains(last) || plain.unicodeScalars.contains(":")
         else { return false }
         let korean = #/\s*(방금(\s?전)?|(약\s?)?[0-9]+\s?(초|분|시간)\s?(전|후|남음))\s*/#
         let english = #/\s*(just now|(about\s)?([0-9]+|an?)\s?(s|secs?|seconds?|m|mins?|minutes?|h|hrs?|hours?)\s(ago|left|remaining))\s*/#

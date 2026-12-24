@@ -88,12 +88,21 @@ public protocol InputBackend: Sendable {
     /// Call `permit.authorize()` before every posted event. Throw `notDispatched` only
     /// when nothing reached the target.
     func perform(_ intent: Intent, permit: borrowing ActionPermit) async throws(ActionError) -> Delivery
-    /// Releases every button, key or gesture this backend still holds for the seat.
-    /// Must return promptly; the engine bounds the wait and reports a backend that does not.
+    /// Releases every button, key or gesture this backend still holds for the seat. Must be
+    /// idempotent and return promptly; the engine runs one release per seat at a time, bounds
+    /// the wait and quarantines the window when a release does not return.
     func releaseAll(seat: SeatID) async
 }
 
-/// The human's current key window, kept current by observers (no polling).
+/// The window the human is using. The engine reads it before every permit and every posted
+/// event, so an implementation must guarantee:
+/// - Freshness: a key-window or activation change is visible here no later than the system's
+///   notification of it is delivered, and before the human's next key or click can reach the new
+///   window. Todo 8 measures and tests this latency; todo 12 depends on it.
+/// - During a guard's focus borrow it reports the human's window (the one the guard restores),
+///   never the borrowed one.
+/// - Reads are synchronous, non-blocking and safe from any thread; it is kept current by
+///   observers, never by polling.
 public protocol HumanFocusSource: Sendable {
     var humanKeyWindow: WindowRef? { get }
 }

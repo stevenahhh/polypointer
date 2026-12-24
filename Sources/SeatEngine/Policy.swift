@@ -3,19 +3,24 @@ import SeatCore
 
 /// Rates an intent before it runs; agent-declared risk is applied on top and can only raise it.
 public protocol RiskClassifier: Sendable {
-    /// Resolves the target and rates it. The engine calls this again after an approval; a
-    /// different result voids the approval and the action is refused as `staleElement`.
+    /// Resolves the target and rates it. The engine calls this again before every permit, so
+    /// also after every approval: a different identity, or a missing one after an approval, voids
+    /// it (`staleElement`); a higher level or a new label needs a new approval.
     func classify(_ intent: Intent, context: OfferContext) async -> RiskAssessment
 }
 
 public struct RiskAssessment: Hashable, Sendable {
     public let level: RiskLevel
-    /// The resolved target (for example role and label), shown in the confirmation prompt.
+    /// The resolved target as shown in the confirmation prompt (for example role and label).
     public let label: String?
+    /// A stable identity of the resolved target (for example element reference, role and frame),
+    /// so two targets with the same level and label are never taken for one. Nil when unknown.
+    public let identity: String?
 
-    public init(level: RiskLevel, label: String? = nil) {
+    public init(level: RiskLevel, label: String? = nil, identity: String? = nil) {
         self.level = level
         self.label = label
+        self.identity = identity
     }
 }
 

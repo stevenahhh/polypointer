@@ -55,11 +55,12 @@ final class StopEpoch: Sendable {
 }
 
 /// What one action's permit checks before each event: whether the action was sealed, the
-/// deadline and whether the target has become the human's key window. It counts the events it
-/// authorized under the same lock as the seal, so a count read after `seal` is final.
+/// deadline and whether the chosen guard plan still fits the human's focus. It counts the events
+/// it authorized under the same lock as the seal, so a count read after `seal` is final.
 final class ActionValidity: PermitValidity {
     private struct State {
         var sealed: ActionError?
+        var fits: (@Sendable (Proximity) -> Bool)?
         var lostFocus = false
         var events = 0
     }
@@ -81,13 +82,20 @@ final class ActionValidity: PermitValidity {
 
     var currentEpoch: UInt64 { stop.current }
 
+    /// Sets the guard-fit test for the dispatch about to start.
+    func arm(fits: @escaping @Sendable (Proximity) -> Bool) {
+        state.withLock { $0.fits = fits }
+    }
+
     func authorizeEvent(deadline: Moment) throws(ActionError) {
         let expired = clock.now >= deadline
-        let humanHasTarget = focus.humanKeyWindow == window
+        let proximity = Proximity(target: window, humanKeyWindow: focus.humanKeyWindow)
+        let fits = state.withLock { $0.fits }
+        let planStillFits = fits?(proximity) ?? (proximity != .sameWindow)
         try state.withLock { state throws(ActionError) in
             if let sealed = state.sealed { throw sealed }
             if expired { throw .deadline }
-            if humanHasTarget {
+            if !planStillFits {
                 state.lostFocus = true
                 throw .stopped
             }
@@ -101,8 +109,6 @@ final class ActionValidity: PermitValidity {
             if state.sealed == nil { state.sealed = error }
         }
     }
-
-    func revoke() { seal(.deadline) }
 
     var focusLost: Bool { state.withLock { $0.lostFocus } }
 

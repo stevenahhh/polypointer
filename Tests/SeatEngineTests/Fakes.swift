@@ -9,6 +9,7 @@ final class FakeClock: EngineClock {
         var sleepers: [UInt64: (deadline: Moment, continuation: CheckedContinuation<Void, any Error>)] = [:]
         var cancelled: Set<UInt64> = []
         var next: UInt64 = 0
+        var countWaiters: [(count: Int, continuation: CheckedContinuation<Void, Never>)] = []
     }
 
     private let state = Mutex(State())
@@ -28,7 +29,7 @@ final class FakeClock: EngineClock {
                     state.sleepers[id] = (deadline, continuation)
                     return nil
                 }
-                if let immediate { continuation.resume(with: immediate) }
+                if let immediate { continuation.resume(with: immediate) } else { resumeCountWaiters() }
             }
         } onCancel: {
             let sleeper = state.withLock { state in
@@ -40,6 +41,27 @@ final class FakeClock: EngineClock {
             }
             sleeper?.resume(throwing: CancellationError())
         }
+    }
+
+    /// Returns once at least `count` sleepers are waiting on this clock.
+    func waitForSleepers(_ count: Int) async {
+        await withCheckedContinuation { continuation in
+            let ready = state.withLock { state in
+                if state.sleepers.count >= count { return true }
+                state.countWaiters.append((count, continuation))
+                return false
+            }
+            if ready { continuation.resume() }
+        }
+    }
+
+    private func resumeCountWaiters() {
+        let ready = state.withLock { state in
+            let ready = state.countWaiters.filter { $0.count <= state.sleepers.count }
+            state.countWaiters.removeAll { $0.count <= state.sleepers.count }
+            return ready.map(\.continuation)
+        }
+        for continuation in ready { continuation.resume() }
     }
 
     /// Moves time forward; a sleeper that registers later with an earlier deadline returns at once.
@@ -156,16 +178,24 @@ final class GestureBackend: InputBackend {
     let releaseEntered = Signal()
     private let pause: Pause
     private let releaseGate: Signal?
+    private let sameAppDisturbances: Set<Disturbance>
     private let log = Mutex<(events: [String], lateError: ActionError?, releases: [SeatID], inFlight: Bool)>(([], nil, [], false))
 
-    /// `releaseGate`, when given, holds every `releaseAll` until it fires.
-    init(_ kind: BackendKind = .cdp, pause: Pause = .midGesture, releaseGate: Signal? = nil) {
+    /// `releaseGate`, when given, holds every `releaseAll` until it fires. `sameAppDisturbances`
+    /// is what the offer reports when the human is in another window of the target's app.
+    init(
+        _ kind: BackendKind = .cdp, pause: Pause = .midGesture, releaseGate: Signal? = nil,
+        sameAppDisturbances: Set<Disturbance> = []
+    ) {
         self.kind = kind
         self.pause = pause
         self.releaseGate = releaseGate
+        self.sameAppDisturbances = sameAppDisturbances
     }
 
-    func offer(_ intent: Intent, context: OfferContext) -> Offer? { Offer() }
+    func offer(_ intent: Intent, context: OfferContext) -> Offer? {
+        Offer(disturbances: context.proximity == .sameApp ? sameAppDisturbances : [])
+    }
 
     func perform(_ intent: Intent, permit: borrowing ActionPermit) async throws(ActionError) -> Delivery {
         log.withLock { $0.inFlight = true }
@@ -217,26 +247,51 @@ final class FakeFocus: HumanFocusSource {
 struct FixedRisk: RiskClassifier {
     let level: RiskLevel
 
-    func classify(_ intent: Intent, context: OfferContext) async -> RiskAssessment { RiskAssessment(level: level) }
+    func classify(_ intent: Intent, context: OfferContext) async -> RiskAssessment {
+        RiskAssessment(level: level, identity: "fixed-target")
+    }
 }
 
-/// Returns the labels in order, one per call, and runs `onCall` first.
+/// Returns the scripted assessments in order, one per call (the last repeats), and runs
+/// `onCall` first.
 final class ScriptedClassifier: RiskClassifier {
-    private let level: RiskLevel
-    private let labels: Mutex<[String]>
+    private let steps: Mutex<[RiskAssessment]>
+    private let count = Mutex(0)
     private let onCall: @Sendable () -> Void
 
-    init(level: RiskLevel, labels: [String], onCall: @escaping @Sendable () -> Void = {}) {
-        self.level = level
-        self.labels = Mutex(labels)
+    init(_ steps: [RiskAssessment], onCall: @escaping @Sendable () -> Void = {}) {
+        self.steps = Mutex(steps)
         self.onCall = onCall
+    }
+
+    /// Each label is its own target identity.
+    convenience init(level: RiskLevel, labels: [String], onCall: @escaping @Sendable () -> Void = {}) {
+        self.init(labels.map { RiskAssessment(level: level, label: $0, identity: $0) }, onCall: onCall)
     }
 
     func classify(_ intent: Intent, context: OfferContext) async -> RiskAssessment {
         onCall()
-        let label = labels.withLock { $0.count > 1 ? $0.removeFirst() : $0.first }
-        return RiskAssessment(level: level, label: label)
+        count.withLock { $0 += 1 }
+        return steps.withLock { $0.count > 1 ? $0.removeFirst() : $0[0] }
     }
+
+    var calls: Int { count.withLock { $0 } }
+}
+
+/// Approves every request, records what was asked, and runs `onDecide` first.
+final class RecordingGate: ConfirmationGate {
+    private let asked = Mutex<[ConfirmationReason]>([])
+    private let onDecide: @Sendable () -> Void
+
+    init(onDecide: @escaping @Sendable () -> Void = {}) { self.onDecide = onDecide }
+
+    func decide(_ request: ConfirmationRequest) async -> ConfirmationAnswer {
+        onDecide()
+        asked.withLock { $0.append(request.reason) }
+        return .approved
+    }
+
+    var reasons: [ConfirmationReason] { asked.withLock { $0 } }
 }
 
 struct ApprovingGate: ConfirmationGate {

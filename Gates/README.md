@@ -334,12 +334,14 @@ is never a child of ProbeDriver, because it would get the grants.
 - **Who can connect:** the relay signed like ProbeDriver itself, as in the app, and only the child of an agent that this very
   run started. The socket is in the private directory of the run and not where the app listens. Another program can start a
   run of its own; it reaches nothing but ProbeTarget with it.
-- **Where agents act:** in the windows of the ProbeTarget of this run. They learn of no other window. The window is
-  checked before the lease, and before each action again.
+- **Where agents act:** in windows of the ProbeTargets that this run started, and only in the processes it started. They learn
+  of no other window. The window is checked before the lease, and before each action again.
+- **One ProbeTarget for each agent.** The product presses a native button only in the main window of its app, so in one process
+  only one agent could press. The front stays with the app that had it before.
 - **What the agent can use:** the tools of the relay and nothing else; `scripts/agent-test --help` says how.
 - **Which omo and Claude Code:** only the versions in `TRIED` of `scripts/agent-test`. For others run `scripts/agent-test
   try-isolation` first: it asks no model and works in an invented home, not in that of the person.
-- **How it ends:** the script gives the host 15 s, then it kills ProbeDriver and ProbeTarget, and the run has failed.
+- **How it ends:** the script gives the host 15 s, then it kills ProbeDriver and every ProbeTarget of the run, and the run has failed.
 - **What it does not prove:** the prompts of the installed app with their texts and limits, a connection that is held or not
   answered, quitting, its own grants, and anything about the hand of a person.
 

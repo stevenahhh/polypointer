@@ -122,8 +122,8 @@ def invented_host(case, place):
         with open(os.path.join(place, "exit"), "w") as f:
             f.write("64\n")
         return
-    for name in ("pid", "target.pid") if case.startswith("hangs") else ():
-        # Two processes that hear nothing, like a host whose main thread hangs and its ProbeTarget.
+    for name in ("pid", "target.pid", "target-2.pid") if case.startswith("hangs") else ():
+        # Processes that hear nothing, like a host whose main thread hangs and the ProbeTargets of two agents.
         with open(os.path.join(place, name), "w") as f:
             f.write(f"{os.getpid() if name == 'pid' else subprocess.Popen(['/bin/sleep', '600']).pid}\n")
     if case == "hangsAtOnce":
@@ -471,7 +471,7 @@ def dishonest_products(name, run):
         what = told["refusal"]
         yield "it does what it says it refused", lambda: (
             texts[what["window"]].update(matches=False, isEmpty=False) if what["control"] == "field"
-            else happened["effects"].append({**PRESS, "at": 10}))
+            else happened["effects"].append({"window": what["window"], "control": what["control"], "value": None, "at": 10}))
         yield "it does it and says done", lambda: (
             admit("done", None), happened["effects"].append({"window": what["window"], "control": what["control"], "value": None, "at": 10}))
         yield "it says done and does nothing", lambda: admit("done", None)
@@ -565,7 +565,7 @@ def ended_by_force(case, probes="/"):
             host.end(limit=0.5)
             noticed = host.hung
         left = []
-        for name in ("pid", "target.pid"):
+        for name in ("pid", "target.pid", "target-2.pid"):
             with open(os.path.join(place, name)) as f:
                 pid = int(f.read())
             if t.executable_of(pid):
@@ -575,9 +575,9 @@ def ended_by_force(case, probes="/"):
 
 
 def the_hung_host():
-    yield "a host that hangs at its end is ended, and its ProbeTarget too", ended_by_force("hangs") == (True, [])
+    yield "a host that hangs at its end is ended, and every ProbeTarget of it", ended_by_force("hangs") == (True, [])
     yield "a host that hangs at its start is ended as well", ended_by_force("hangsAtOnce") == (True, [])
-    yield "a process that is no probe is left alone", ended_by_force("hangs", t.PROBES) == (True, ["target.pid"])
+    yield "a process that is no probe is left alone", ended_by_force("hangs", t.PROBES) == (True, ["target.pid", "target-2.pid"])
 
 
 def the_host():

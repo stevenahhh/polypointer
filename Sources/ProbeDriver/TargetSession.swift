@@ -63,16 +63,18 @@ final class TargetSession {
     }
 
     /// In the run directory, which gui-run removes even when this process was killed.
-    static var controlPath: String {
-        Run.runDirectory.map { $0 + "/control.sock" } ?? NSTemporaryDirectory() + "pp-\(getpid()).sock"
+    private static func controlPath(_ suffix: String) -> String {
+        Run.runDirectory.map { $0 + "/control\(suffix).sock" } ?? NSTemporaryDirectory() + "pp-\(getpid())\(suffix).sock"
     }
 
-    static func launch(tag: UInt64, log: GateLog, extraArguments: [String] = [], readyTimeout: Double = 15) async throws
-        -> TargetSession
-    {
+    /// `number` tells several of one run apart. gui-run looks only for the first; scripts/agent-test ends them all.
+    static func launch(
+        tag: UInt64, log: GateLog, number: Int = 1, extraArguments: [String] = [], readyTimeout: Double = 15
+    ) async throws -> TargetSession {
+        let suffix = number == 1 ? "" : "-\(number)"
         let url = targetURL
         guard FileManager.default.fileExists(atPath: url.path) else { throw ProbeError.targetMissing(url.lastPathComponent) }
-        let path = controlPath
+        let path = controlPath(suffix)
         let listenFD = try listen(at: path)
         let app: NSRunningApplication
         do {
@@ -86,7 +88,7 @@ final class TargetSession {
         }
         log.process(app.processIdentifier, role: .target)
         let session = TargetSession(pid: app.processIdentifier, log: log, socketPath: path, listenFD: listenFD)
-        Run.writeRunFile("target.pid", "\(session.pid)")
+        Run.writeRunFile("target\(suffix).pid", "\(session.pid)")
         Run.atExit { session.shutdown(restorePid: Run.restorePid) }
         guard let ready = await session.waitFor(from: 0, timeout: readyTimeout, { $0.kind == "ready" }) else {
             throw ProbeError.notReady

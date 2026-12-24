@@ -12,6 +12,7 @@ enum AgentHostCheck {
     private static let agent = RunProcess(pid: 200, parent: 100, startedAt: 2)
     private static let relay = RunProcess(pid: 300, parent: 200, startedAt: 3)
     private static let target = RunProcess(pid: 400, parent: 1, startedAt: 4)
+    private static let second = RunProcess(pid: 401, parent: 1, startedAt: 5)
     private static let names: [UInt32: String] = [41: "A", 42: "B"]
     private static let windowA = WindowRef(pid: 400, windowID: 41), windowB = WindowRef(pid: 400, windowID: 42)
     private static let ofPerson = WindowRef(pid: 500, windowID: 51)
@@ -63,7 +64,7 @@ enum AgentHostCheck {
 
     private static func fence(_ check: (String, Bool) -> Void) async {
         let processes = InventedProcesses([target])
-        let fence = TestWindows(of: target, names: names, lookUp: processes.lookUp)
+        let fence = TestWindows(of: [.init(process: target, names: names)], lookUp: processes.lookUp)
         var edges = AppEdges.live()
         edges.confine(to: fence)
         check("an agent learns only of test windows", !edges.hides(windowA) && edges.hides(ofPerson))
@@ -84,6 +85,16 @@ enum AgentHostCheck {
         check("a number that ProbeTarget did not name is not", fence.name(of: WindowRef(pid: 400, windowID: 51)) == nil)
         processes.set([RunProcess(pid: 400, parent: 1, startedAt: 9)])
         check("nor is a window of a later process with its identifier", fence.name(of: windowA) == nil)
+
+        processes.set([target, second, RunProcess(pid: 402, parent: 1, startedAt: 6)])
+        let both = TestWindows(
+            of: [.init(process: target, names: [41: "A"]), .init(process: second, names: [52: "B"])], lookUp: processes.lookUp)
+        func name(_ pid: pid_t, _ number: UInt32) -> String? { both.name(of: WindowRef(pid: pid, windowID: number)) }
+        check("the windows of every ProbeTarget of the run are known", name(400, 41) == "A" && name(401, 52) == "B")
+        check("a number belongs to one of the processes only", name(400, 52) == nil && name(401, 41) == nil)
+        check("a ProbeTarget that this run did not start is not known", name(402, 41) == nil && name(402, 52) == nil)
+        processes.set([target])
+        check("when one of them ended, the other is still known", name(400, 41) == "A" && name(401, 52) == nil)
     }
 
     private static func actions(_ check: (String, Bool) -> Void) async {
@@ -150,7 +161,8 @@ enum AgentHostCheck {
         check("controls, commands, keys and clicks are effects, and a moved pointer is none", AgentFacts.effects(in: events) == [
             .init(window: "A", control: "table", value: 1), .init(window: "B", control: "command"), .init(window: "C", control: "keyDown"),
         ])
-        check("an effect has the time of its event", events.compactMap(AgentFacts.logged).map { $0["at"] as? Double } == [0, 2, 3])
+        check("an effect has the time of its event and the name of its window in the scenario", events.compactMap { AgentFacts.logged($0) { "\($0) of 2" } }
+            .map { "\($0["at"] as? Double ?? -1) \($0["window"] ?? "")" } == ["0.0 A of 2", "2.0 B of 2", "3.0 C of 2"])
         check("what comes after the stop is late, a changed text as well, and an answer is not",
               AgentFacts.late(in: events, after: 0.5) == 3 && AgentFacts.late(in: events, after: 3) == 0)
     }
@@ -158,6 +170,19 @@ enum AgentHostCheck {
     private static func scenarios(_ check: (String, Bool) -> Void) {
         let all = AgentScenario.all
         check("every scenario has a name of its own", Set(all.map(\.name)).count == all.count)
+        check("every window has one name, and each agent finds its own", all.allSatisfy { scenario in
+            let names = scenario.orders.indices.flatMap { index in AgentScenario.windows.map { scenario.name(of: $0, in: index) } }
+            return Set(names).count == names.count && scenario.orders.indices.allSatisfy { index in
+                let window = scenario.orders[index].window
+                return scenario.orders.indices.filter { scenario.shown(in: $0).contains(window) } == [index]
+            }
+        })
+        // A is the main window of the first process, and the window of its agent that of every other.
+        check("a press is expected only in the main window of a process", all.allSatisfy { scenario in
+            let main = Set(["A"] + scenario.orders.dropFirst().map(\.window))
+            return scenario.effects.allSatisfy { main.contains($0.window) }
+        })
+        check("only one agent can run into the stop", all.allSatisfy { $0.stopAfter == nil || $0.orders.count == 1 })
         check("a scenario allows and expects something only in the windows of its agents", all.allSatisfy { scenario in
             let windows = Set(scenario.orders.map(\.window))
             return windows.isSuperset(of: scenario.allowed.map(\.request.window) + scenario.effects.map(\.window) + scenario.texts.keys)
@@ -190,7 +215,8 @@ private final class Stage {
     private let host: SeatHost
 
     init(allowed: [AgentApprover.Request]) {
-        fence = TestWindows(of: RunProcess(pid: 400, parent: 1, startedAt: 4), names: [41: "A", 42: "B"], lookUp: processes.lookUp)
+        fence = TestWindows(
+            of: [.init(process: RunProcess(pid: 400, parent: 1, startedAt: 4), names: [41: "A", 42: "B"])], lookUp: processes.lookUp)
         approver = AgentApprover(allowed: allowed, windows: fence) { _ in }
         host = SeatHost(
             backends: [FencedBackend(backend: backend, fence: fence)], humanFocus: InventedFocus(),

@@ -2,7 +2,7 @@ import Foundation
 import MCPHost
 import OverlayUI
 
-/// `agent-host SCENARIO`: the product, put together by the app's own `Composition`, with ProbeTarget in front of it, for
+/// `agent-host SCENARIO`: the product, put together by the app's own `Composition`, with a ProbeTarget for each agent, for
 /// real agents. scripts/agent-test starts it and starts the agents. That must not happen here: a child process would get
 /// the grants of ProbeDriver.
 ///   agent-host --self-check   the rules, with invented processes, windows and requests; no screen, no grant
@@ -57,11 +57,8 @@ enum AgentHost {
     private static func serve(
         _ scenario: AgentScenario, _ link: RunnerLink, _ log: GateLog, tag: UInt64, front: pid_t
     ) async throws {
-        let target = try await TargetSession.launch(tag: tag, log: log)
-        let numbers = try await setStage(scenario, target, front: front)
-        guard let process = RunProcess.running(target.pid) else { throw Failure(description: "ProbeTarget ended") }
-        let names = Dictionary(uniqueKeysWithValues: numbers.map { (UInt32($0.value), $0.key) })
-        let fence = TestWindows(of: process, names: names)
+        let targets = try await setStage(scenario, tag: tag, log, front: front)
+        let fence = TestWindows(of: targets.map(\.known))
         let approver = AgentApprover(allowed: scenario.allowed.map(\.request), windows: fence) { log.note("answer", detail: $0.json) }
         let socket = (Run.runDirectory ?? "") + "/mcp/relay.sock"
         var edges = AppEdges.live()
@@ -77,8 +74,9 @@ enum AgentHost {
         guard product.menu.connections == .open else {
             throw Failure(description: "no agent can connect: \(product.menu.connections)")
         }
-        let start = target.mark, stop = StopMark()
+        let started = targets.map { AgentFacts.Seen(target: $0.session, start: $0.session.mark) }, stop = StopMark()
         if let count = scenario.stopAfter {
+            let (target, start) = (started[0].target, started[0].start)
             Task {
                 let reached = await target.waitFor(from: start, timeout: 3600) { _ in
                     AgentFacts.effects(in: target.events(since: start)).count >= count
@@ -90,12 +88,15 @@ enum AgentHost {
                 link.tell("stopped")
             }
         }
-        link.tell("ready", scenario.json.merging(["socket": socket, "windows": numbers]) { $1 })
+        link.tell("ready", scenario.json.merging([
+            "socket": socket,
+            "windows": Dictionary(uniqueKeysWithValues: targets.flatMap { $0.known.names.map { ($0.value, Int($0.key)) } }),
+        ]) { $1 })
         orders: for await order in link.orders {
             switch order {
             case .agent(let pid): link.tell("expected", ["pid": Int(pid), "ok": relays.expectAgent(pid)])
             case .judge:
-                let facts = await AgentFacts.gather(scenario, target, since: start, stoppedAt: stop.time, approver, fence)
+                let facts = await AgentFacts.gather(scenario, started, stoppedAt: stop.time, approver, fence)
                 log.note("facts", detail: facts)
                 link.tell("facts", facts)
             case .end: break orders
@@ -104,16 +105,32 @@ enum AgentHost {
         await product.shutDown()
     }
 
-    /// The numbers of the windows. In the end another app is in front, as when a person works there: the product acts
-    /// in no window that has the keyboard, and presses a native button only in the window that is the first of its app.
+    /// Starts a ProbeTarget for each agent. In the end another app is in front, as when a person works there: the product acts
+    /// in no window that has the keyboard, and presses a native button only in the main window of its app.
     private static func setStage(
-        _ scenario: AgentScenario, _ target: TargetSession, front: pid_t
-    ) async throws -> [String: Int] {
-        for command in scenario.stage.flatMap(\.commands) {
-            guard await target.request(command)?.bool("ok") == true else {
-                throw Failure(description: "ProbeTarget did not set the stage: \(command["cmd"] ?? "")")
+        _ scenario: AgentScenario, tag: UInt64, _ log: GateLog, front: pid_t
+    ) async throws -> [(session: TargetSession, known: TestWindows.Target)] {
+        var targets: [(session: TargetSession, known: TestWindows.Target)] = []
+        for (index, order) in scenario.orders.enumerated() {
+            let target = try await TargetSession.launch(tag: tag, log: log, number: index + 1)
+            // ProbeTarget starts with A as its main window.
+            let commands = index == 0 ? scenario.stage.flatMap(\.commands) : [["cmd": "focus", "win": order.window]]
+            for command in commands {
+                guard await target.request(command)?.bool("ok") == true else {
+                    throw Failure(description: "ProbeTarget did not set the stage: \(command["cmd"] ?? "")")
+                }
             }
+            let numbers = try await yield(target, to: front)
+            guard let process = RunProcess.running(target.pid) else { throw Failure(description: "ProbeTarget ended") }
+            let shown = numbers.filter { scenario.shown(in: index).contains($0.key) }
+            targets.append((target, TestWindows.Target(
+                process: process, names: Dictionary(uniqueKeysWithValues: shown.map { (UInt32($0.value), $0.key) }))))
         }
+        return targets
+    }
+
+    /// Gives the front back and returns the numbers of the windows.
+    private static func yield(_ target: TargetSession, to front: pid_t) async throws -> [String: Int] {
         let before = target.mark
         _ = await target.request(["cmd": "yield", "pid": Int(front)])
         _ = await target.waitFor(from: before, timeout: 3) { $0.kind == "otherActivation" && $0.int("pid") == Int(front) }
@@ -128,26 +145,38 @@ enum AgentHost {
 /// What happened, from the log of ProbeTarget and the answers of the approver. No text leaves ProbeDriver, only
 /// whether it is the right one.
 enum AgentFacts {
+    /// The process of one agent, and where its events begin that belong to the scenario.
+    @MainActor
+    struct Seen {
+        let target: TargetSession
+        let start: Int
+    }
+
     @MainActor
     static func gather(
-        _ scenario: AgentScenario, _ target: TargetSession, since start: Int, stoppedAt stop: Double?,
-        _ approver: AgentApprover, _ fence: TestWindows
+        _ scenario: AgentScenario, _ seen: [Seen], stoppedAt stop: Double?, _ approver: AgentApprover, _ fence: TestWindows
     ) async -> [String: Any] {
-        var texts: [[String: Any]] = []
-        for window in ["A", "B", "C"] {
-            let found = await target.request(["cmd": "text", "win": window])
-            guard let field = found?.string("field"), let view = found?.string("textView") else {
-                return ["error": found?.string("error") ?? "ProbeTarget does not answer"]
+        var texts: [[String: Any]] = [], effects: [[String: Any]] = [], events: [ProbeEvent] = []
+        for (index, one) in seen.enumerated() {
+            for letter in AgentScenario.windows {
+                let found = await one.target.request(["cmd": "text", "win": letter]), window = scenario.name(of: letter, in: index)
+                guard let field = found?.string("field"), let view = found?.string("textView") else {
+                    return ["error": found?.string("error") ?? "ProbeTarget does not answer"]
+                }
+                texts.append([
+                    "window": window, "matches": field == scenario.texts[window] ?? "" && view.isEmpty,
+                    "isEmpty": field.isEmpty && view.isEmpty,
+                ])
             }
-            texts.append([
-                "window": window, "matches": field == scenario.texts[window] ?? "" && view.isEmpty,
-                "isEmpty": field.isEmpty && view.isEmpty,
-            ])
         }
         // The answers above came after everything that had happened before.
-        let events = target.events(since: start)
+        for (index, one) in seen.enumerated() {
+            let new = one.target.events(since: one.start)
+            events += new
+            effects += new.compactMap { logged($0) { scenario.name(of: $0, in: index) } }
+        }
         return [
-            "texts": texts, "effects": events.compactMap(logged), "answers": approver.answers.map(\.json),
+            "texts": texts, "effects": effects, "answers": approver.answers.map(\.json),
             "late": stop.map { late(in: events, after: $0) } ?? 0, "wasStopped": stop != nil,
             "tookFocus": events.contains { $0.bool("isKey") == true || $0.bool("isActive") == true },
             "breaches": fence.breaches,
@@ -169,8 +198,11 @@ enum AgentFacts {
     }
 
     /// An effect with its time, which tells whether the question came first. Without a time it counts as the first of all.
-    static func logged(_ event: ProbeEvent) -> [String: Any]? {
-        effect(of: event)?.json.merging(["at": event.fields["t"] as? Double ?? 0]) { $1 }
+    /// `name` gives the window its name in the scenario.
+    static func logged(_ event: ProbeEvent, name: (String) -> String) -> [String: Any]? {
+        effect(of: event).map { effect in
+            effect.json.merging(["window": name(effect.window), "at": event.fields["t"] as? Double ?? 0]) { $1 }
+        }
     }
 
     /// How much arrived after `time`, changed texts as well. ProbeTarget writes the time of each event by the same clock.

@@ -52,6 +52,7 @@ lacks a grant.
 """
 import argparse
 import collections
+import glob
 import hashlib
 import http.server
 import json
@@ -553,10 +554,10 @@ class Host:
         self.connection.close()
 
     def kill(self):
-        """Ends ProbeDriver without its help, and ProbeTarget with it. The product sends keys and buttons only to
-        ProbeTarget, and the approver never gives it the pointer, so nothing stays held down once both are gone."""
-        for name in ("pid", "target.pid"):
-            pid = int(self._text(name) or 0)
+        """Ends ProbeDriver without its help, and every ProbeTarget of this run with it. The product sends keys and buttons
+        only to those, and the approver never gives it the pointer, so nothing stays held down once all are gone."""
+        for path in [os.path.join(self.place, "pid"), *glob.glob(os.path.join(glob.escape(self.place), "target*.pid"))]:
+            pid = int(self._text(os.path.basename(path)) or 0)
             # The number may belong to another program by now.
             if pid and executable_of(pid).startswith(self.probes):
                 try:

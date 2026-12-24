@@ -1,6 +1,8 @@
 import SeatCore
 
-/// A task for real agents in the windows of ProbeTarget. Everything about it is fixed here and nothing comes from the
+/// A task for real agents in the windows of ProbeTarget. Every agent has a process of ProbeTarget for itself: a press goes only
+/// to the main window of an app, so in one process only one of them could press. The front belongs to the app that had it
+/// before, never to a ProbeTarget. Everything about it is fixed here and nothing comes from the
 /// caller: how the windows stand, what each agent is told, what may be allowed in the place of the person, and
 /// what ProbeTarget must have logged in the end.
 struct AgentScenario: Sendable {
@@ -54,6 +56,7 @@ struct AgentScenario: Sendable {
     }
 
     let name: String
+    /// For the process of the first agent. In that of another one its window becomes the main one.
     var stage: [Step] = []
     let orders: [Order]
     /// Each may be allowed once. Everything else is denied.
@@ -66,6 +69,19 @@ struct AgentScenario: Sendable {
     var refusal: Refusal?
     /// "Stop all" is pressed once so many effects were logged.
     var stopAfter: Int?
+
+    static let windows = ["A", "B", "C"]
+
+    /// What agents may know of in the process of the agent `index`, so that no name comes twice: of the first process all
+    /// that no other agent works in, of the others only the window of their agent.
+    func shown(in index: Int) -> [String] {
+        index > 0 ? [orders[index].window] : Self.windows.filter { !orders.dropFirst().map(\.window).contains($0) }
+    }
+
+    /// The window `letter` of the process `index`, which has a name of its own when no agent may know of it.
+    func name(of letter: String, in index: Int) -> String {
+        shown(in: index).contains(letter) ? letter : "\(letter) of process \(index + 1)"
+    }
 
     private static func typing(_ text: String, in window: String) -> Order {
         Order(window, "type exactly this text into the single-line text field, without the quotes: \"\(text)\".")

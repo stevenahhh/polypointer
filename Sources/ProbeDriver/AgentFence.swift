@@ -15,25 +15,31 @@ struct RunProcess: Hashable, Sendable {
     }
 }
 
-/// The windows of the ProbeTarget that this run started. Every other window belongs to the person: an agent does
+/// The windows of the ProbeTargets that this run started. Every other window belongs to the person: an agent does
 /// not learn of it, and nothing here acts in it or reads it.
 final class TestWindows: Sendable {
-    private let target: RunProcess
-    private let names: [UInt32: String]
+    /// One process of ProbeTarget with the windows that agents may know of, by their names in the scenario.
+    struct Target: Sendable {
+        let process: RunProcess
+        let names: [UInt32: String]
+    }
+
+    private let targets: [Target]
     private let lookUp: RunProcess.LookUp
     private let refused = Mutex(0)
 
-    init(of target: RunProcess, names: [UInt32: String], lookUp: @escaping RunProcess.LookUp = RunProcess.running) {
-        self.target = target
-        self.names = names
+    init(of targets: [Target], lookUp: @escaping RunProcess.LookUp = RunProcess.running) {
+        self.targets = targets
         self.lookUp = lookUp
     }
 
     /// Nil for a window of anybody else, also when ProbeTarget ended and its identifier was given to another process.
     func name(of window: WindowRef) -> String? {
-        guard window.pid == target.pid, lookUp(window.pid) == target else { return nil }
-        return names[window.windowID]
+        guard let known = target(of: window), lookUp(window.pid) == known.process else { return nil }
+        return known.names[window.windowID]
     }
+
+    private func target(of window: WindowRef) -> Target? { targets.first { $0.process.pid == window.pid } }
 
     /// How often the product was about to touch another window. The list hides them all, so this stays zero.
     var breaches: Int { refused.withLock { $0 } }
@@ -41,7 +47,7 @@ final class TestWindows: Sendable {
     fileprivate func admits(_ window: WindowRef) -> Bool {
         if name(of: window) != nil { return true }
         // Without ProbeTarget its windows are refused as well, but then the product did not mean another one.
-        if window.pid != target.pid || names[window.windowID] == nil { refused.withLock { $0 += 1 } }
+        if target(of: window)?.names[window.windowID] == nil { refused.withLock { $0 += 1 } }
         return false
     }
 }

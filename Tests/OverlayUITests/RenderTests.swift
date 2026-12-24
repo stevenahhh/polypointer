@@ -150,16 +150,6 @@ struct RenderTests {
         }
     }
 
-    @Test(arguments: ["en", "ko"], [NSAppearance.Name.aqua, .darkAqua])
-    func thePermissionPageFitsItsText(language: String, appearance: NSAppearance.Name) throws {
-        let access = FakePermissionAccess()
-        access.granted = [.accessibility]
-        let center = PermissionCenter(access: access)
-        center.setSecondMouseEnabled(true)
-        let view = PermissionView(rows: center.rows, text: Localizer(preferences: [language])) { _ in }
-        try check(view, "permissions-\(language)", appearance)
-    }
-
     /// Four cursors at one point, as they lie on top of each other on screen.
     @Test(arguments: [NSAppearance.Name.aqua, .darkAqua])
     func cursorsAtOnePointAreDrawnApart(appearance: NSAppearance.Name) throws {

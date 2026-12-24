@@ -1,0 +1,259 @@
+import Foundation
+import MCP
+import SeatCore
+import SeatEngine
+
+/// One connection's seat: runs its tool calls against the engine and keeps every receipt until the
+/// bytes that carry it were written to the client. A result that a tool returned proves nothing:
+/// the SDK sends no response when the request was cancelled, the input ended or the server stops.
+///
+/// Until then a receipt also goes into every later result, so the client may see one twice; its
+/// number tells. Written means handed to the socket: a client that is gone, or that never reads what
+/// it was sent, is not told, and nobody can tell it.
+actor SeatSession {
+    private struct Outcome {
+        var fields: [String: Value]
+        var image: ObservedImage?
+        var receipt: Int?
+        var isError = false
+    }
+
+    /// With this many receipts waiting, new actions are refused instead of dropping one.
+    static let keptReceipts = 64
+
+    private let seat: SeatID
+    private let engine: SeatEngine
+    private let denyList: LeaseDenyList
+    private let windows: any WindowListing
+    private let observer: any WindowObserving
+    private let clock: any EngineClock
+    private let limits: SeatServerLimits
+
+    private var running = 0
+    private var acting = 0
+    private var closed = false
+    private var actionsEnded: CheckedContinuation<Void, Never>?
+    private var lastReceipt = 0
+    private var undelivered: [Int: ActionReceipt] = [:]
+
+    init(
+        seat: SeatID, engine: SeatEngine, denyList: LeaseDenyList, windows: any WindowListing, observer: any WindowObserving,
+        clock: any EngineClock, limits: SeatServerLimits
+    ) {
+        self.seat = seat
+        self.engine = engine
+        self.denyList = denyList
+        self.windows = windows
+        self.observer = observer
+        self.clock = clock
+        self.limits = limits
+    }
+
+    /// Refuses new calls and waits until every action has its receipt. Call it after the seat
+    /// closed, which ends every action.
+    func finish() async {
+        closed = true
+        if acting > 0 { await withCheckedContinuation { actionsEnded = $0 } }
+    }
+
+    /// The receipts the client was not told of yet.
+    var undeliveredFields: [String: Value] { undeliveredFields(except: nil) }
+
+    /// Forgets the receipts in a message that was written to the client.
+    func delivered(_ message: Data) {
+        guard !undelivered.isEmpty, let message = try? JSONDecoder().decode(Value.self, from: message) else { return }
+        for part in message.arrayValue ?? [message] {
+            let part = part.objectValue
+            let body = part?["result"]?.objectValue?["structuredContent"] ?? part?["params"]?.objectValue?["data"]
+            guard let body = body?.objectValue else { continue }
+            for receipt in [body] + (body["earlier_receipts"]?.arrayValue?.compactMap(\.objectValue) ?? []) {
+                if let number = receipt["receipt"]?.intValue { undelivered[number] = nil }
+            }
+        }
+    }
+
+    func call(_ tool: SeatTool, _ values: [String: Value]) async throws -> CallTool.Result {
+        var outcome: Outcome
+        do throws(ToolProblem) {
+            guard !closed else { throw ToolProblem(.unknownSeat) }
+            guard running < limits.concurrentCalls else {
+                throw ToolProblem(code: "too_many_calls", message: "Too many calls are running. Wait for one to finish.")
+            }
+            running += 1
+            defer { running -= 1 }
+            outcome = try await run(tool, ToolArguments(values, allowed: tool.allowedArguments))
+        } catch {
+            guard error.code != ToolProblem.invalidArguments else { throw MCPError.invalidParams(error.message) }
+            outcome = Outcome(fields: ["error": .string(error.code), "message": .string(error.message)], isError: true)
+        }
+        outcome.fields.merge(undeliveredFields(except: outcome.receipt)) { own, _ in own }
+        return try .json(outcome.fields, image: outcome.image, isError: outcome.isError)
+    }
+
+    private func undeliveredFields(except own: Int?) -> [String: Value] {
+        let others = undelivered.filter { $0.key != own }.sorted { $0.key < $1.key }
+        guard !others.isEmpty else { return [:] }
+        return ["earlier_receipts": .array(others.map { .object(Self.fields($0.value, number: $0.key)) })]
+    }
+
+    private static func fields(_ receipt: ActionReceipt, number: Int) -> [String: Value] {
+        receipt.fields.merging(["receipt": .int(number)]) { own, _ in own }
+    }
+
+    private func run(_ tool: SeatTool, _ arguments: ToolArguments) async throws(ToolProblem) -> Outcome {
+        switch tool {
+        case .windowsList:
+            return try await listWindows()
+        case .windowLease:
+            return try await lease(arguments.windowID())
+        case .observe:
+            return try await observe(includeImage: arguments.bool("include_image"))
+        case .waitFor:
+            return try await waitFor(arguments)
+        case .click:
+            return try await perform(
+                .click(arguments.requiredTarget("target"), expect: arguments.condition("expect")), arguments)
+        case .typeText:
+            return try await perform(
+                .typeText(arguments.requiredString("text"), into: arguments.target("target")), arguments)
+        case .pressKey:
+            let key = KeyPress(key: try arguments.requiredString("key"), modifiers: try arguments.modifiers())
+            return try await perform(.pressKey(key, expect: arguments.condition("expect")), arguments)
+        case .scroll:
+            return try await perform(
+                .scroll(
+                    arguments.requiredTarget("target"), dx: arguments.number("dx") ?? 0, dy: arguments.number("dy") ?? 0
+                ), arguments)
+        case .drag:
+            return try await perform(
+                .drag(
+                    from: arguments.requiredTarget("from"), to: arguments.requiredTarget("to"),
+                    kind: arguments.dragKind(), expect: arguments.condition("expect")
+                ), arguments)
+        }
+    }
+
+    private func perform(_ intent: Intent, _ arguments: ToolArguments) async throws(ToolProblem) -> Outcome {
+        let risk = try arguments.declaredRisk()
+        guard undelivered.count < Self.keptReceipts else {
+            throw ToolProblem(
+                code: "receipts_pending", message: "Read the earlier receipts in this result first. Nothing was done."
+            )
+        }
+        acting += 1
+        let receipt = await engine.perform(intent, seat: seat, declaredRisk: risk)
+        acting -= 1
+        lastReceipt += 1
+        let number = lastReceipt
+        undelivered[number] = receipt
+        if acting == 0 {
+            actionsEnded?.resume()
+            actionsEnded = nil
+        }
+        return Outcome(fields: Self.fields(receipt, number: number), receipt: number, isError: !receipt.succeeded)
+    }
+
+    /// The windows an agent may know of. The others are left out here, before anything else looks at
+    /// them, so a hidden window cannot be told from one that does not exist.
+    private func catalog() async throws(ToolProblem) -> [WindowDescription] {
+        let raced = await race(until: clock.now + limits.readTimeout, on: clock, { [windows] in
+            await Result { () async throws(PerceptionError) in try await windows.windows() }
+        })
+        return try Self.value(raced).filter { !denyList.denies($0.bundleIdentifier) }
+    }
+
+    private func listWindows() async throws(ToolProblem) -> Outcome {
+        let listed = try await catalog()
+        let leased = await engine.leasedWindow(for: seat)
+        return Outcome(fields: ["windows": .array(listed.map { entry in
+            var fields: [String: Value] = [
+                "window_id": .int(Int(entry.window.windowID)), "pid": .int(Int(entry.window.pid)),
+                "leased_by_you": .bool(entry.window == leased),
+            ]
+            if let app = entry.appName { fields["app"] = .string(app) }
+            if let bundle = entry.bundleIdentifier { fields["bundle_id"] = .string(bundle) }
+            if let title = entry.title { fields["title"] = .string(title) }
+            return .object(fields)
+        })])
+    }
+
+    /// The agent names only a window identifier; the process and the app come from the catalog.
+    private func lease(_ id: UInt32) async throws(ToolProblem) -> Outcome {
+        guard let entry = try await catalog().first(where: { $0.window.windowID == id }) else { throw .windowGone }
+        let candidate = LeaseCandidate(window: entry.window, bundleIdentifier: entry.bundleIdentifier)
+        do throws(LeaseError) {
+            try await engine.lease(candidate, for: seat)
+        } catch {
+            throw ToolProblem(error)
+        }
+        return Outcome(fields: ["leased_window_id": .int(Int(id))])
+    }
+
+    private func observe(includeImage: Bool) async throws(ToolProblem) -> Outcome {
+        let raced = try await whileLeased(for: limits.readTimeout) { [observer] window in
+            await Result { () async throws(PerceptionError) in
+                try await observer.observe(window, includeImage: includeImage)
+            }
+        }
+        let seen = try Self.value(raced)
+        var fields: [String: Value] = ["elements": .array(seen.elements.map(\.fields))]
+        if let image = seen.image { fields["image_pixels_per_point"] = .double(image.scale) }
+        return Outcome(fields: fields, image: seen.image)
+    }
+
+    private func waitFor(_ arguments: ToolArguments) async throws(ToolProblem) -> Outcome {
+        guard let condition = try arguments.condition("condition") else { throw .invalid("'condition' is required.") }
+        let seconds = try arguments.number("timeout_seconds") ?? 10
+        guard seconds > 0, seconds <= 60 else { throw .invalid("'timeout_seconds' must be above 0 and at most 60.") }
+        let raced = try await whileLeased(for: .seconds(seconds)) { [observer] window in
+            await Result { () async throws(PerceptionError) in try await observer.waitFor(condition, in: window) }
+        }
+        if case .timedOut = raced { return Outcome(fields: ["met": false, "reason": "timed_out"]) }
+        return Outcome(fields: ["met": true, "observed": .string(try Self.value(raced).summary)])
+    }
+
+    /// Reads the leased window for at most `duration`, and only while the seat keeps it: a lease
+    /// that ends or moves ends the read, and nothing read from the window is returned.
+    private func whileLeased<T: Sendable>(
+        for duration: Duration, _ read: @escaping @Sendable (WindowRef) async -> Result<T, PerceptionError>
+    ) async throws(ToolProblem) -> Raced<Result<T, PerceptionError>> {
+        let events = engine.cursorEvents()
+        guard let window = await engine.leasedWindow(for: seat) else { throw .noLease }
+        let raced = await race(
+            until: clock.now + duration, on: clock,
+            { [seat] () -> Result<T, PerceptionError>? in
+                for await update in events {
+                    switch update.event {
+                    case .leased(seat, let now) where now != window: return nil
+                    case .closed(seat): return nil
+                    default: continue
+                    }
+                }
+                return nil
+            },
+            { await read(window) }
+        )
+        guard await engine.leasedWindow(for: seat) == window else { throw .noLease }
+        switch raced {
+        case .value(let result?): return .value(result)
+        case .value(nil): throw .noLease
+        case .timedOut: return .timedOut
+        case .cancelled: return .cancelled
+        }
+    }
+
+    private static func value<T>(_ raced: Raced<Result<T, PerceptionError>>) throws(ToolProblem) -> T {
+        switch raced {
+        case .value(.success(let value)): return value
+        case .value(.failure(let error)): throw ToolProblem(error)
+        case .timedOut: throw .timedOut
+        case .cancelled: throw .cancelled
+        }
+    }
+}
+
+private extension Result {
+    init(_ body: () async throws(Failure) -> Success) async {
+        do throws(Failure) { self = .success(try await body()) } catch { self = .failure(error) }
+    }
+}

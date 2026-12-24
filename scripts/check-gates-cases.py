@@ -150,7 +150,8 @@ def seize(metrics=None, cut=None, end="summary", **extra):
 
 
 BEHIND = {"targetInactive": True, "driverInFront": True, "driverOverB": True}
-CLICKED = {"deliveries": 1, "activations": 0, "passedWindows": 0, "frontLost": 0}
+CLICKED = {"deliveries": 1, "activations": 0, "passedWindows": 0, "frontLost": 0, "longestGapMs": 8.0}
+BLURRED = {**CLICKED, "longestGapMs": 8.1}
 COMMANDED = {"pressed": 1, "mainIsB": 1, "commandsInPressedWindow": 1, "commandsInOtherWindow": 0, "activations": 0,
              "passedWindows": 0, "frontLost": 0}
 
@@ -1241,12 +1242,27 @@ def all_cases(checker):
         go(f"clicks into another application, {name}", "other-app-click", other_app(extra=[
             ("click", 1, {**CLICKED, **change}, {"pass": False})]), "no-go", click="no-go")
     one("a click into another application without the order of the window server", "other-app-click", other_app(extra=[
-        ("click", 1, {"deliveries": 1, "activations": 0, "frontLost": 0}, {})]), 1, "passedWindows")
+        ("click", 1, {"deliveries": 1, "activations": 0, "frontLost": 0, "longestGapMs": 2.0}, {})]), 1, "passedWindows")
     go("clicks into another application, once without a reading of the window server", "other-app-click", other_app(extra=[
-        ("click", 1, {"deliveries": 1, "activations": 0, "frontLost": 0}, {"notMeasured": {"passedWindows": "not read"}, "pass": False})]),
+        ("click", 1, {"deliveries": 1, "activations": 0, "frontLost": 0, "longestGapMs": 2.0}, {"notMeasured": {"passedWindows": "not read"}, "pass": False})]),
        "no-go", click="no-go")
     go("clicks into another application, one that shows late, before the next trial", "other-app-click", other_app(extra=[
         ("click", 1, CLICKED, {"without": ["targetInactive"]})]), "no-go", click="no-go")
+    for name, count, blurred, want in (("do not count", 200, 200, "go"), ("do not fill a series", 199, 201, "untested"),
+                                       ("beyond twice the planned number", 200, 201, "untested")):
+        go(f"passing clicks with a long gap {name}", "other-app-click", other_app(count, extra=[("click", blurred, BLURRED, {})]),
+           want, click=want)
+    @case("clicks with a long gap are tallied and make no batch short", 0, None, both(
+        verdict("other-app-click", "go"), tally("other-app-click", "click", {"setAside:longestGapMs": 50})))
+    def _(r):
+        return r.record("other-app-click", other_app(), build("other-app-click", [("click", 50, BLURRED, {})], number=2, planned=50,
+                        preconditions=BEHIND, settings={"series": "count"}))
+
+    go("a failed click with a long gap", "other-app-click", other_app(extra=[
+        ("click", 1, {**BLURRED, "deliveries": 0}, {"pass": False})]), "no-go", click="no-go")
+    one("a click that passes without a measured gap", "other-app-click", other_app(extra=[
+        ("click", 1, {k: v for k, v in CLICKED.items() if k != "longestGapMs"}, {"notMeasured": {"longestGapMs": "not read"}})]),
+        1, "longestGapMs not measured")
     one("a survey of other applications never counts", "other-app-click", other_app(series="survey"), 1, "settings.series")
     both_controls = [("commandMainB", 50, COMMANDED, {"variant": name}) for name in ("button", "toolbar", "checkBox")]
     go("commands stay in the main window", "other-app-click", other_app(extra=both_controls), "go", commandMainB="go")
@@ -1389,6 +1405,10 @@ def all_cases(checker):
                       {"metric": "delivered", "stat": "sum", "below": 1, "x": 1}, {"metric": "delivered", "stat": "sum"},
                       {"metric": "delivered", "stat": "sum", "below": "1"}):
         sub_rule("bad untestedWhen", untestedWhen=[condition])
+    aside = {"metric": "latencyMs", "above": 8, "maxTrials": 400}
+    for bad in ({**aside, "metric": "nope"}, {**aside, "metric": "delivered"}, {**aside, "above": "8"}, {**aside, "maxTrials": 1},
+                {**aside, "x": 1}, {"metric": "latencyMs", "above": 8}):
+        sub_rule("bad setAside", setAside=bad)
     sub_rule("requires unknown sub-verdict", requires=["nope"])
 
     @case("messages hold no absolute path", 1, "is missing")

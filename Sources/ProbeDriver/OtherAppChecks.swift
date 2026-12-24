@@ -108,11 +108,15 @@ enum OtherAppChecks {
             check("\(one.sub) \(one.name): the preconditions of the checker",
                   Set(holds(ready, []).keys) == Set(rule["preconditions"] as? [String] ?? []))
             let outcome = await attempt(one).outcome, metrics = rule["metrics"] as? [String: [String: Any]] ?? [:]
+            check("\(one.sub) \(one.name): the gap between two readings is logged", outcome.metrics["longestGapMs"] != nil)
             let needed = Set(metrics.filter { $0.value["bounds"] != nil }.keys).union((rule["passRequires"] as? [String: Any] ?? [:]).keys)
             let written = Set(outcome.metrics.keys).union(outcome.notMeasured.keys)
             check("\(one.sub) \(one.name): the metrics of the checker",
                   !metrics.isEmpty && written.isSubset(of: metrics.keys) && needed.isSubset(of: written))
         }
+        let aside = subs?["click"]?["setAside"] as? [String: Any]
+        check("the longest gap that counts is that of the checker",
+              aside?["metric"] as? String == "longestGapMs" && aside?["above"] as? Double == OtherAppGate.longestGapThatCounts)
         Run.say("other-app-gate self-test: \(count - failed) of \(count) checks passed")
         return failed == 0 ? ExitCode.ok : ExitCode.failure
     }

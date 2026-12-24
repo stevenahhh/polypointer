@@ -214,8 +214,10 @@
             "deliveries": {"range": [0, null], "integer": true, "bounds": {"min": {"min": 1}, "max": {"max": 1}}},
             "activations": {"range": [0, null], "integer": true, "bounds": {"sum": {"max": 0}}},
             "passedWindows": {"range": [0, null], "integer": true, "bounds": {"sum": {"max": 0}}},
-            "frontLost": {"range": [0, 1], "integer": true, "bounds": {"sum": {"max": 0}}}
-          }
+            "frontLost": {"range": [0, 1], "integer": true, "bounds": {"sum": {"max": 0}}},
+            "longestGapMs": {"range": [0, null]}
+          },
+          "setAside": {"metric": "longestGapMs", "above": 8, "maxTrials": 400}
         },
         "scroll": {
           "required": false,
@@ -230,7 +232,8 @@
             "deliveries": {"range": [0, null], "integer": true, "bounds": {"min": {"min": 1}, "max": {"max": 1}}},
             "activations": {"range": [0, null], "integer": true, "bounds": {"sum": {"max": 0}}},
             "passedWindows": {"range": [0, null], "integer": true, "bounds": {"sum": {"max": 0}}},
-            "frontLost": {"range": [0, 1], "integer": true, "bounds": {"sum": {"max": 0}}}
+            "frontLost": {"range": [0, 1], "integer": true, "bounds": {"sum": {"max": 0}}},
+            "longestGapMs": {"range": [0, null]}
           }
         },
         "commandMainB": {
@@ -250,7 +253,8 @@
             "commandsInOtherWindow": {"range": [0, null], "integer": true, "bounds": {"sum": {"max": 0}}},
             "activations": {"range": [0, null], "integer": true, "bounds": {"sum": {"max": 0}}},
             "passedWindows": {"range": [0, null], "integer": true, "bounds": {"sum": {"max": 0}}},
-            "frontLost": {"range": [0, 1], "integer": true, "bounds": {"sum": {"max": 0}}}
+            "frontLost": {"range": [0, 1], "integer": true, "bounds": {"sum": {"max": 0}}},
+            "longestGapMs": {"range": [0, null]}
           }
         },
         "command": {
@@ -273,7 +277,8 @@
             "commandsInOtherWindow": {"range": [0, null], "integer": true},
             "activations": {"range": [0, null], "integer": true},
             "passedWindows": {"range": [0, null], "integer": true},
-            "frontLost": {"range": [0, 1], "integer": true}
+            "frontLost": {"range": [0, 1], "integer": true},
+            "longestGapMs": {"range": [0, null]}
           }
         },
         "variants": {
@@ -295,7 +300,8 @@
             "deliveries": {"range": [0, null], "integer": true},
             "activations": {"range": [0, null], "integer": true},
             "passedWindows": {"range": [0, null], "integer": true},
-            "frontLost": {"range": [0, 1], "integer": true}
+            "frontLost": {"range": [0, 1], "integer": true},
+            "longestGapMs": {"range": [0, null]}
           }
         }
       }

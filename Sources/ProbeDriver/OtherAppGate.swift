@@ -11,6 +11,10 @@ import AppKit
 ///     --trials  1...1000; one run does at most 50, so repeat it until the series is complete
 ///   other-app-gate --self-test   checks the logic against a simulated target; no screen, no permission
 enum OtherAppGate {
+    /// Between two readings of the window order, in ms: about the shortest time that a window was seen in front.
+    /// The checker does not count a click that passed with a longer gap; one that failed always counts.
+    static let longestGapThatCounts = 8.0
+
     struct Case: Equatable {
         enum Action: Equatable {
             case click(FocusShape)
@@ -113,7 +117,7 @@ enum OtherAppGate {
         await OverlayStage.startAppKit()
         let cover = CoverWindow(over: rig.frameOfB)
 
-        var valid = 0, passes = 0, attempts = 0, lostState = false
+        var valid = 0, passes = 0, attempts = 0, blurred = 0, lostState = false
         var last = LastTrial(mark: rig.session.mark, decides: false)
         var fates: [String: [String: Int]] = [:]
         while valid < options.planned && attempts < options.planned + max(2, options.planned / 10) {
@@ -145,10 +149,11 @@ enum OtherAppGate {
             if trial.end(pass: outcome.pass, metrics: outcome.metrics, notMeasured: outcome.notMeasured, detail: outcome.detail) {
                 valid += 1
                 if outcome.pass { passes += 1 }
+                if outcome.pass, outcome.metrics["longestGapMs", default: 0] > longestGapThatCounts { blurred += 1 }
             }
         }
         log.finish(detail: ["fates": fates])
-        Run.say("other-app-gate: \(valid)/\(options.planned) valid, \(passes) passed")
+        Run.say("other-app-gate: \(valid)/\(options.planned) valid, \(passes) passed, \(blurred) of them with a gap that does not count")
         return valid == options.planned && passes == valid && !lostState ? ExitCode.ok : ExitCode.failure
     }
 
@@ -356,10 +361,11 @@ extension FocusTrial {
             if let orders, orders.served.reads > 1 {
                 let passes = orders.served.passes(by: Set(windowNames.keys))
                 metrics["passedWindows"] = Double(passes.count)
+                metrics["longestGapMs"] = orders.served.longestGapMs
                 if let first = passes.firstAt { detail["passedAfterMs"] = (first - began) * 1000 }
                 detail["orders"] = orders.detail
             } else {
-                notMeasured["passedWindows"] = "the list of the window server was not read"
+                for name in ["passedWindows", "longestGapMs"] { notMeasured[name] = "the list of the window server was not read" }
             }
             let wanted = wanted.merging(Self.calm) { $1 }
             for (name, good) in wanted {
@@ -372,7 +378,8 @@ extension FocusTrial {
                     notMeasured[name] = why
                 }
             }
-            return FocusOutcome(pass: metrics == wanted, metrics: metrics, notMeasured: notMeasured, detail: detail)
+            let passes = wanted.allSatisfy { metrics[$0.key] == $0.value }
+            return FocusOutcome(pass: passes, metrics: metrics, notMeasured: notMeasured, detail: detail)
         }
 
         let state = await stage.request(["cmd": "state"], timeout: 3)

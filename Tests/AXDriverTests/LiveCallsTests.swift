@@ -24,6 +24,15 @@ import Testing
         #expect(try !parse(["AXRole": role, "AXSubrole": kCFNull]).isSecure)
     }
 
+    @Test func whatAnElementDoesNotTellIsUnknownAndWhatItLacksIsNot() throws {
+        let role = "AXButton" as NSString, name = "Send" as NSString
+        #expect(try parse(["AXRole": role, "AXTitle": failed(.noValue), "AXDescription": name]).label == "Send")
+        #expect(try parse(["AXRole": role, "AXTitle": failed(.noValue), "AXEnabled": failed(.attributeUnsupported)]).unread.isEmpty)
+        let found = try parse(["AXRole": role, "AXTitle": failed(.failure), "AXDescription": name, "AXEnabled": failed(.cannotComplete)])
+        #expect(found.label == nil)
+        #expect(found.unread == [.label, .isEnabled])
+    }
+
     @Test func readsStatesAndFrames() throws {
         var origin = CGPoint(x: 1, y: 2)
         var size = CGSize(width: 3, height: 4)

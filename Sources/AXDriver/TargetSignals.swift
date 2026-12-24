@@ -54,7 +54,7 @@ extension AccessibilityDriver {
             return TargetSignals(
                 role: content.role, label: content.label, visibleText: try visibleText(of: found, content),
                 isSecure: content.isSecure, isDefaultButton: defaultButton == found.element,
-                defaultButtonLabel: try defaultButton.flatMap { try calls.attributesUnlessGone(of: $0)?.label },
+                defaultButtonLabel: try defaultButton.flatMap(label),
                 isInForm: try form != nil || isBesideField(found), asksPassword: try asksPassword(form ?? root),
                 identity: ref.token
             )
@@ -83,6 +83,12 @@ extension AccessibilityDriver {
         return ref
     }
 
+    private func label(of button: AXElement) throws -> String? {
+        guard let found = try calls.attributesUnlessGone(of: button) else { throw Problem.stale }
+        guard !found.unread.contains(.label) else { throw Problem.noAnswer }
+        return found.label
+    }
+
     private func defaultButton(around target: Referenced) throws -> AXElement? {
         for element in target.path.reversed() {
             if let button = try calls.element(.defaultButton, of: element) { return button }
@@ -94,7 +100,7 @@ extension AccessibilityDriver {
     private func visibleText(of target: Referenced, _ content: NodeContent) throws -> String? {
         guard !content.isSecure, !Self.textRoles.contains(content.role) else { return nil }
         let tree = try readTree(target.element, limits: WindowTree.Limits(elements: 50))
-        guard tree.end == .complete else { return nil }
+        guard tree.end == .complete, tree.contents.allSatisfy({ $0.unread.isDisjoint(with: [.label, .value]) }) else { return nil }
         let texts = tree.readingOrder.map { tree.nodes[$0].content }.filter { $0.role == "AXStaticText" }
             .compactMap { $0.value?.string ?? $0.label }.filter { !$0.isEmpty }
         return texts.isEmpty ? nil : texts.joined(separator: " ")

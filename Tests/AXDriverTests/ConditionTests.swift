@@ -51,6 +51,14 @@ import Testing
         #expect(try judge(.textPresent, "Error") == .unknown)
     }
 
+    @Test(arguments: [AXPart.label, .value])
+    func aTextThatCannotBeReadProvesNoAbsence(part: AXPart) throws {
+        app.add(10, "AXStaticText", value: .text("Saved")) { $0.attributes.unread = [part] }
+        #expect(try judge(.textPresent, "Saved") == .holds)
+        #expect(try judge(.textAbsent, "Error") == .unknown)
+        #expect(try judge(.textPresent, "Error") == .unknown)
+    }
+
     @Test func aSecureFieldTakesPartOnlyWithItsLabel() throws {
         app.addSecureField(10, "hunter2")
         #expect(try judge(.textPresent, "Password") == .holds)

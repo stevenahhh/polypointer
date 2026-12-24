@@ -122,7 +122,7 @@ public final class AccessibilityDriver: Sendable {
                 frame: tree.nodes[index].frame?.offsetBy(dx: -origin.x, dy: -origin.y)
             )
         }
-        return WindowContent(elements: elements, isComplete: tree.end == .complete && !isClipped)
+        return WindowContent(elements: elements, isComplete: tree.end == .complete && !isClipped && tree.contents.allSatisfy(\.unread.isEmpty))
     }
 
     /// Returns once `condition` holds, by the rules of `Condition`. It looks again when the app reports

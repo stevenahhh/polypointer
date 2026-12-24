@@ -24,6 +24,8 @@ enum AXContent: Hashable, Sendable {
     case number(Double)
 }
 
+enum AXPart: Hashable, Sendable { case label, identifier, value, isEnabled, isSelected, isExpanded }
+
 /// What is read of an element in one call. The value is not part of it: whether it may be read
 /// depends on `isSecure`.
 struct AXAttributes: Hashable, Sendable {
@@ -38,6 +40,8 @@ struct AXAttributes: Hashable, Sendable {
     var isExpanded: Bool?
     /// In global points, origin at the top left of the main display.
     var frame: CGRect?
+    /// What the element has but did not tell. It reads as nothing above, or as enabled.
+    var unread: Set<AXPart> = []
 }
 
 enum AXSettable: Hashable, Sendable { case value, selectedText, selected }
@@ -86,8 +90,17 @@ struct LiveAccessibilityCalls: AccessibilityCalls {
         guard let values = copied as? [AnyObject], values.count == names.count else { throw AXCallFailure(.failure) }
         let found = Dictionary(uniqueKeysWithValues: zip(names, values))
         var attributes = try Self.attributes(from: found)
-        if attributes.label == nil { attributes.label = try title(from: found[kAXTitleUIElementAttribute]) }
-        if attributes.label == nil { attributes.label = Self.string(kAXPlaceholderValueAttribute, in: found) }
+        guard attributes.label == nil, !attributes.unread.contains(.label) else { return attributes }
+        do {
+            attributes.label = try title(from: found[kAXTitleUIElementAttribute])
+        } catch {
+            guard error != .cannotComplete, error != .permissionMissing else { throw error }
+            attributes.unread.insert(.label)
+            return attributes
+        }
+        let others = attributes.label == nil ? [kAXTitleUIElementAttribute, kAXPlaceholderValueAttribute] : []
+        if others.contains(where: { Self.isUnread($0, in: found) }) { attributes.unread.insert(.label) }
+        attributes.label = attributes.label ?? Self.string(kAXPlaceholderValueAttribute, in: found)
         return attributes
     }
 
@@ -95,7 +108,12 @@ struct LiveAccessibilityCalls: AccessibilityCalls {
         (found[name] as? String).flatMap { $0.isEmpty ? nil : $0 }
     }
 
-    /// An attribute that could not be read is an error value in its place.
+    /// An attribute that could not be read is an error value in its place, and so is one that the
+    /// element does not have.
+    private static func isUnread(_ name: String, in found: [String: AnyObject]) -> Bool {
+        error(in: found[name]).map { !$0.isAbsence } ?? false
+    }
+
     static func attributes(from found: [String: AnyObject]) throws(AXCallFailure) -> AXAttributes {
         func string(_ name: String) -> String? { Self.string(name, in: found) }
 
@@ -103,14 +121,26 @@ struct LiveAccessibilityCalls: AccessibilityCalls {
             throw error(in: found[kAXRoleAttribute]) ?? AXCallFailure(.noValue)
         }
         let subrole = string(kAXSubroleAttribute)
-        let isSubroleKnown = error(in: found[kAXSubroleAttribute])?.isAbsence ?? true
+        func isUnread(_ name: String) -> Bool { Self.isUnread(name, in: found) }
         var attributes = AXAttributes(role: role, subrole: subrole)
-        attributes.isSecure = subrole == kAXSecureTextFieldSubrole || !isSubroleKnown
+        attributes.isSecure = subrole == kAXSecureTextFieldSubrole || isUnread(kAXSubroleAttribute)
         attributes.label = string(kAXTitleAttribute) ?? string(kAXDescriptionAttribute)
         attributes.identifier = string(kAXIdentifierAttribute)
         attributes.isEnabled = found[kAXEnabledAttribute] as? Bool ?? true
         attributes.isSelected = found[kAXSelectedAttribute] as? Bool
         attributes.isExpanded = found[kAXExpandedAttribute] as? Bool ?? found[kAXDisclosingAttribute] as? Bool
+        // The first name that an element has counts, so one that is unread hides which it would be.
+        if isUnread(kAXTitleAttribute) || attributes.label == nil && isUnread(kAXDescriptionAttribute) {
+            attributes.label = nil
+            attributes.unread.insert(.label)
+        }
+        if isUnread(kAXIdentifierAttribute) { attributes.unread.insert(.identifier) }
+        if isUnread(kAXEnabledAttribute) { attributes.unread.insert(.isEnabled) }
+        if isUnread(kAXSelectedAttribute) { attributes.unread.insert(.isSelected) }
+        if isUnread(kAXExpandedAttribute) || attributes.isExpanded == nil && isUnread(kAXDisclosingAttribute) {
+            attributes.isExpanded = nil
+            attributes.unread.insert(.isExpanded)
+        }
         var origin = CGPoint.zero
         var size = CGSize.zero
         if let position = axValue(found[kAXPositionAttribute]), AXValueGetValue(position, .cgPoint, &origin),
@@ -231,22 +261,23 @@ struct LiveAccessibilityCalls: AccessibilityCalls {
     private func list(_ name: String, of element: AXElement, limit: Int) throws(AXCallFailure) -> [AXElement] {
         var values: CFArray?
         let error = AXUIElementCopyAttributeValues(ready(element), name as CFString, 0, limit, &values)
-        // An empty list has no index 0, which some apps answer with an illegal argument.
-        guard error != .illegalArgument, try answers(error) else { return [] }
+        if error == .illegalArgument {
+            // An empty list has no index 0, which some apps answer like this.
+            var count: CFIndex = -1
+            try check(AXUIElementGetAttributeValueCount(ready(element), name as CFString, &count))
+            guard count == 0 else { throw AXCallFailure(error) }
+            return []
+        }
+        guard try answers(error) else { return [] }
         return (values as? [AXUIElement] ?? []).map(AXElement.init)
     }
 
     /// The text of the element that serves as a title. Only static text has its text as the value.
     private func title(from reference: AnyObject?) throws(AXCallFailure) -> String? {
         guard let element = Self.element(reference) else { return nil }
-        do {
-            if let title = try copy(kAXTitleAttribute, of: element) as? String, !title.isEmpty { return title }
-            guard try copy(kAXRoleAttribute, of: element) as? String == kAXStaticTextRole else { return nil }
-            return try copy(kAXValueAttribute, of: element) as? String
-        } catch {
-            guard error != .cannotComplete else { throw error }
-            return nil
-        }
+        if let title = try copy(kAXTitleAttribute, of: element) as? String, !title.isEmpty { return title }
+        guard try copy(kAXRoleAttribute, of: element) as? String == kAXStaticTextRole else { return nil }
+        return try copy(kAXValueAttribute, of: element) as? String
     }
 
     private static func element(_ value: CFTypeRef?) -> AXElement? {

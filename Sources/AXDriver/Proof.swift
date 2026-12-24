@@ -102,12 +102,12 @@ extension AccessibilityDriver {
         after acted: Acted, _ windowBefore: [NodeContent]?, _ elementBefore: NodeContent?, in window: WindowRef
     ) throws -> String? {
         let wasRefused = acted.failure != nil && acted.failure != .cannotComplete
-        if let elementBefore, let now = try calls.contentUnlessGone(of: acted.element), now != elementBefore {
+        if let elementBefore, let now = try calls.contentUnlessGone(of: acted.element), now.differs(from: elementBefore) {
             return "the element changed"
         }
         do {
             let now = try readTree(acted.root).comparableContents
-            guard let windowBefore, !wasRefused, let now, now != windowBefore else { return nil }
+            guard let windowBefore, !wasRefused, let now, now.differs(from: windowBefore) else { return nil }
             return "the window changed"
         } catch where error == .invalidElement {
             // Neither the window server nor the app may list it any more. An app that quit does not answer.

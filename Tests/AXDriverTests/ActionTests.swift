@@ -1,3 +1,4 @@
+import ApplicationServices
 import CoreGraphics
 import Foundation
 import SeatCore
@@ -202,6 +203,40 @@ private func type(_ text: String, _ ref: ElementRef) -> Intent { .typeText(text,
         }
         #expect(try await harness.perform(click(ref)).isUnverified)
         #expect(app.pressed == [10])
+    }
+
+    /// One attribute answers with an error in its place. Everything else is as before.
+    @Test(
+        arguments: ["AXTitle", "AXDescription", "AXIdentifier", "AXEnabled", "AXSelected", "AXExpanded"],
+        [AXError.failure, .cannotComplete, .invalidUIElement])
+    func anAttributeThatCannotBeReadIsNoEffect(name: String, error: AXError) async throws {
+        let whole: [String: AnyObject] = [
+            "AXRole": "AXCheckBox" as NSString, "AXIdentifier": "id" as NSString, "AXEnabled": false as NSNumber,
+            "AXSelected": true as NSNumber, "AXExpanded": true as NSNumber,
+            name == "AXDescription" ? "AXDescription" : "AXTitle": "Ready" as NSString,
+        ]
+        var error = error
+        var partial = whole
+        partial[name] = AXValueCreate(.axError, &error)!
+        let (before, after) = (try LiveAccessibilityCalls.attributes(from: whole), Result { try LiveAccessibilityCalls.attributes(from: partial) })
+        app.add(9, "AXGroup")
+        app.addButton(10, "Light", to: 9)
+        app.add(20, "AXCheckBox", to: 9) { $0.attributes = before }
+        let ref = try await harness.ref("Light")
+        app.change { state in
+            state.onPress = { _, state in
+                if let after = try? after.get() { state.change(20) { $0.attributes = after } }
+            }
+        }
+        #expect(try await harness.perform(click(ref)).isUnverified)
+        #expect(app.pressed == [10])
+    }
+
+    @Test func aValueThatCannotBeReadIsNoEffect() async throws {
+        app.add(10, "AXCheckBox", label: "Wrap", value: .number(0)) { $0.canPress = true }
+        let ref = try await harness.ref("Wrap")
+        app.change { $0.onPress = { _, state in state.failures[.value] = AXCallFailure(.failure) } }
+        #expect(try await harness.perform(click(ref)).isUnverified)
     }
 
     @Test func anAppThatQuitsProvesNothing() async throws {

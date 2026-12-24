@@ -12,6 +12,8 @@ struct NodeContent: Hashable, Sendable {
     let isEnabled: Bool
     let isSelected: Bool?
     let isExpanded: Bool?
+    /// What is not known. It is neither the same as anything nor different from it.
+    let unread: Set<AXPart>
 
     init(_ attributes: AXAttributes, value: AXContent?) {
         role = attributes.isSecure ? kAXSecureTextFieldSubrole : attributes.role
@@ -21,13 +23,31 @@ struct NodeContent: Hashable, Sendable {
         isEnabled = attributes.isEnabled
         isSelected = attributes.isSelected
         isExpanded = attributes.isExpanded
+        unread = attributes.unread
     }
 
     var isSecure: Bool { role == kAXSecureTextFieldSubrole }
 
-    /// A reference names an element only as long as this stays the same.
+    /// A reference names an element only as long as this is known to stay the same.
     func isSameThing(as other: NodeContent) -> Bool {
-        role == other.role && label == other.label && identifier == other.identifier
+        unread.union(other.unread).isDisjoint(with: [.label, .identifier])
+            && role == other.role && label == other.label && identifier == other.identifier
+    }
+
+    /// Whether something that is known on both sides differs.
+    func differs(from other: NodeContent) -> Bool {
+        let unread = unread.union(other.unread)
+        func differs<Value: Equatable>(_ part: AXPart, _ path: KeyPath<NodeContent, Value>) -> Bool {
+            !unread.contains(part) && self[keyPath: path] != other[keyPath: path]
+        }
+        return role != other.role || differs(.label, \.label) || differs(.identifier, \.identifier) || differs(.value, \.value)
+            || differs(.isEnabled, \.isEnabled) || differs(.isSelected, \.isSelected) || differs(.isExpanded, \.isExpanded)
+    }
+}
+
+extension [NodeContent] {
+    func differs(from other: [NodeContent]) -> Bool {
+        count != other.count || zip(self, other).contains { $0.differs(from: $1) }
     }
 }
 
@@ -146,9 +166,15 @@ struct WindowTree: Sendable {
 extension AccessibilityCalls {
     /// The only place that reads the value of an element for its content.
     func describe(_ element: AXElement) throws(AXCallFailure) -> (content: NodeContent, frame: CGRect?) {
-        let attributes = try attributes(of: element)
-        let value = attributes.isSecure ? nil : try value(of: element)
-        return (NodeContent(attributes, value: value), attributes.frame)
+        var attributes = try attributes(of: element)
+        var content: AXContent?
+        do {
+            if !attributes.isSecure { content = try value(of: element) }
+        } catch {
+            guard ![.cannotComplete, .permissionMissing, .invalidElement].contains(error) else { throw error }
+            attributes.unread.insert(.value)
+        }
+        return (NodeContent(attributes, value: content), attributes.frame)
     }
 
     func attributesUnlessGone(of element: AXElement) throws(AXCallFailure) -> AXAttributes? {

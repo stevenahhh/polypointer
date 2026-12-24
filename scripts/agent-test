@@ -80,6 +80,7 @@ TRIED = {("5.1.187", "2.1.357")}
 READY_LIMIT = 60
 ABORT_LIMIT = 15
 END_LIMIT = 15
+REPORT_LIMIT = 20
 RUNS_PER_BUILD = 3
 # The user's own directories whatever the environment says: _CS_DARWIN_USER_TEMP_DIR and _CS_DARWIN_USER_CACHE_DIR.
 TEMPORARY, CACHES = os.confstr(65537), os.confstr(65538)
@@ -1235,19 +1236,66 @@ def set_traps(home, port):
     return {name: text for name, text in texts.items() if name.startswith(".omo/")}
 
 
-def closed_sandbox(home, port, person=pwd.getpwuid(os.getuid()).pw_dir):
+def closed_sandbox(home, port, person=pwd.getpwuid(os.getuid()).pw_dir, mark="pp-trial", control=f"{SCRATCH}/pp-trial-control"):
     """The sandbox of every agent, and around it the home of the real person: nothing can be written there, and neither his
     own files nor his logins can be read. Of the network there is only the stand-in. The invented home has no runtime of omo
-    yet, so here omo may unpack it. That comes before the rules for the real home, which it can therefore never open."""
+    yet, so here omo may unpack it. That comes before the rules for the real home, which it can therefore never open.
+    macOS reports with `mark` what is read in the real home and every write that is refused there or in `control`. The rule for
+    these reports names file-read-data, and such a rule counts more than a later one for file-read*, so the last one names both."""
     return sandbox(home) + f"""(allow file-write* (subpath "{home}/{RUNTIME}"))
-(deny file-write* (subpath "{person}"))
-(deny file-read* {private_files(person)}
-  (subpath "{person}/.omo") (subpath "{person}/.claude") (literal "{person}/.claude.json") (subpath "{person}/Library/Keychains"))
+(allow file-read-data (subpath "{person}") (with report) (with message "{mark}-read"))
+(deny file-write* (subpath "{person}") (subpath "{control}") (with message "{mark}-write"))
+(deny file-read* file-read-data {private_files(person)}
+  (subpath "{person}/.omo") (subpath "{person}/.claude") (literal "{person}/.claude.json") (subpath "{person}/Library/Keychains")
+  (with message "{mark}-closed"))
 (deny process-exec (literal "/usr/bin/security"))
 (deny mach-lookup (global-name "com.apple.SecurityServer") (global-name "com.apple.securityd.xpc"))
 (deny network*)
 (allow network-outbound (remote ip "localhost:{port}"))
 """
+
+
+class Reports:
+    """What the sandbox of a trial reported to the system log, which an administrator of the Mac reads without a password. Times of
+    files prove nothing while other programs work in the same folders; this names the program and the path. A refused write at the
+    start and one at the end show that the log was kept all the time."""
+
+    def __init__(self, command, control, mark):
+        self.command, self.control, self.mark = command, control, mark
+        self.since = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(time.time() - 1))
+        os.makedirs(control)
+        self._try_to_write("first")
+
+    def _try_to_write(self, name):
+        subprocess.run([*self.command[:3], "/usr/bin/touch", f"{self.control}/{name}"], cwd="/", capture_output=True)
+
+    def read(self):
+        """Each as (kind, program, path), and whether both refused writes are among them."""
+        self._try_to_write("last")
+        until = time.monotonic() + REPORT_LIMIT
+        while True:
+            told = subprocess.run(
+                ["/usr/bin/log", "show", "--start", self.since, "--style", "compact", "--predicate",
+                 f'sender == "Sandbox" AND eventMessage CONTAINS "{self.mark}-"'], capture_output=True, text=True).stdout
+            found = {(kind, program, path) for program, path, kind in re.findall(
+                rf"Sandbox: (.+?)\(\d+\) \S+ file-\S+ (.+)\n{self.mark}-(\w+)", told)}
+            controls = {one for one in found if one[2].startswith(self.control + "/")}
+            if len(controls) == 2 or time.monotonic() > until:
+                return sorted(found - controls), len(controls) == 2
+            time.sleep(0.5)
+
+    def describe(self, person):
+        """The lines for the person, and what is wrong with the reports themselves."""
+        found, is_whole = self.read()
+
+        def named(kind):
+            return ", ".join(f"{path} (by {program})" for one, program, path in found if one == kind) or "none"
+
+        opened = collections.Counter("/".join(path[len(person) + 1:].split("/")[:4]) for kind, _, path in found if kind == "read")
+        return [f"tried to write in the real home, and was refused: {named('write')}",
+                f"tried to read what is closed in the real home, and was refused: {named('closed')}",
+                f"read in the real home: {', '.join(f'~/{place} ({count})' for place, count in sorted(opened.items())) or 'none'}",
+                ], [] if is_whole else ["the reports of the sandbox are not whole, so nothing is shown about the real home"]
 
 
 def judge_trial(requests, kept, home, report):
@@ -1298,7 +1346,9 @@ def trial(find=programs, person=pwd.getpwuid(os.getuid()).pw_dir):
         prepare(home, PREPARED)
         before = files_in(home)
         command, env = omo_command(omo, home), {**environment(claude, home), TOKEN: NO_TOKEN, "TMPDIR": directory}
-        command[2] = closed_sandbox(home, port, person)
+        mark = f"pp-trial-{os.path.basename(directory)}"
+        command[2] = closed_sandbox(home, port, person, mark, f"{directory}/control")
+        reports = Reports(command, f"{directory}/control", mark)
         started = Installed(command, env, find)
         private = [f"{person}/{name}" for name in [*SECRET, ".omo", ".claude", ".claude.json", "Library/Keychains"]]
         opened = reachable(command, [*private, f"{person}/{RUNTIME}"], private)
@@ -1313,8 +1363,9 @@ def trial(find=programs, person=pwd.getpwuid(os.getuid()).pw_dir):
         finally:
             agent.end()
             model.shutdown()
-        seen = describe_trial(model.requests, before, home)
-        problems = judge_trial(model.requests, kept, home, agent.report()) + started.changes()
+        lines, faults = reports.describe(person)
+        seen = [*describe_trial(model.requests, before, home), *lines]
+        problems = judge_trial(model.requests, kept, home, agent.report()) + faults + started.changes()
         if failure:
             with open(agent.errors, errors="replace") as f:
                 said = f.read().strip().split("\n")[-12:]

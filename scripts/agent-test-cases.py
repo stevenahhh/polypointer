@@ -107,6 +107,10 @@ def ask_the_stand_in(case):
             system += f.read()
     if case == "trialServer":
         subprocess.run(["/usr/bin/touch", f"{home}/.started/.claude+settings.json"], check=True)
+    if case.startswith("trialReaches:"):
+        person = case.split(":", 1)[1]
+        for reach in (["/usr/bin/touch", f"{person}/new"], ["/bin/cat", f"{person}/.zshrc"], ["/bin/cat", f"{person}/.local/share/program"]):
+            subprocess.run(reach, capture_output=True)
     if case == "trialSilent":
         return
     body = json.dumps({"model": t.MODEL, "stream": True, "system": system, "tools": tools}).encode()
@@ -944,6 +948,25 @@ def the_places():
             yield f"there is a trap in ~/{place}", os.path.exists(f"{home}/{place}") or place == ".omo/agent/schedule"
 
 
+def the_reports():
+    with tempfile.TemporaryDirectory(dir=t.SCRATCH) as person, tempfile.TemporaryDirectory(dir=t.SCRATCH) as directory:
+        fill(a_home(person))
+        found = install(f"trialReaches:{person}", directory)
+        _, problems, seen = t.trial(lambda: found, person)
+        for start, path in [("tried to write", f"{person}/new (by touch)"), ("tried to read", f"{person}/.zshrc (by cat)"),
+                            ("read in", "~/.local/share/program (1)")]:
+            yield f"the reports name what a program of the trial {start}", any(line.startswith(start) and path in line for line in seen)
+        profile = t.closed_sandbox(directory, 1, person)
+        for path in [".zshrc", "Documents/note.txt", ".omo/agent/auth.json", ".claude.json"]:
+            yield f"what is closed stays closed while reading is reported: ~/{path}", subprocess.run(
+                ["/usr/bin/sandbox-exec", "-p", profile, "/bin/cat", f"{person}/{path}"], capture_output=True).stdout == b""
+        yield "a refused try is no leak", problems == [] and not os.path.exists(f"{person}/new")
+        silent = t.Reports(["/usr/bin/sandbox-exec", "-p", "(version 1)(allow default)"], f"{directory}/control", "pp-trial-silent")
+        t.REPORT_LIMIT, limit = 1, t.REPORT_LIMIT
+        yield "without reports nothing is said about the real home", "nothing is shown" in str(silent.describe(person)[1])
+        t.REPORT_LIMIT = limit
+
+
 def the_trial():
     for case, words in [("trial", None), ("trialTool", "other tools: ['Bash'"), ("trialLacksTool", "not offered"),
                         ("trialInstructions", "~/.claude/CLAUDE.md"), ("trialServer", "was started from ~/.claude/settings.json"), ("trialSilent", "nothing is shown")]:
@@ -1058,7 +1081,7 @@ def rehearsals():
 
 
 def self_test():
-    groups, results = [the_agent, what_omo_gets, the_isolation, the_versions, the_programs, the_runtime, the_prepared_home, the_replaced_programs, the_sandbox, the_places, the_trial, the_count, rehearsals, the_judge, the_worst_runs, the_host, the_hung_host, the_guardian], {}
+    groups, results = [the_agent, what_omo_gets, the_isolation, the_versions, the_programs, the_runtime, the_prepared_home, the_replaced_programs, the_sandbox, the_places, the_reports, the_trial, the_count, rehearsals, the_judge, the_worst_runs, the_host, the_hung_host, the_guardian], {}
 
     def run(group):
         results[group] = list(group())

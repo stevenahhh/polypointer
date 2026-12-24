@@ -76,4 +76,12 @@ final class FakeClock: EngineClock {
         }
         for outcome in due { outcome.settle(true) }
     }
+
+    /// Lets one timer after the other fire, each as soon as it is pending.
+    func advance(through delays: [Duration]) async throws {
+        for delay in delays {
+            try await waitForSleeper(in: delay)
+            advance(by: delay)
+        }
+    }
 }

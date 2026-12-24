@@ -120,15 +120,8 @@ struct FocusRecheckTests {
 
     @Test func appThatNeverAnswersIsLeftUnknownWithNoTimerRunning() async throws {
         harness.accessibility.stopAnsweringFocus(pid: Fixture.editor)
-        focus.appActivated(Fixture.editor)
-        for delay in HumanFocusMonitor.retryDelays {
-            try await harness.clock.waitForSleeper(in: delay)
-            harness.clock.advance(by: delay)
-        }
-        try await harness.settle()
+        try await giveUp()
         #expect(harness.accessibility.focusReads == HumanFocusMonitor.retryDelays.count + 1)
-        #expect(current == .unknown(frontApp: Fixture.editor))
-        #expect(harness.clock.sleeperCount == 0)
     }
 
     /// The key window is on another Space until every retry has failed. No app reports its return.
@@ -167,10 +160,7 @@ struct FocusRecheckTests {
     /// Activates the editor and lets every retry fail.
     private func giveUp() async throws {
         focus.appActivated(Fixture.editor)
-        for delay in HumanFocusMonitor.retryDelays {
-            try await harness.clock.waitForSleeper(in: delay)
-            harness.clock.advance(by: delay)
-        }
+        try await harness.clock.advance(through: HumanFocusMonitor.retryDelays)
         try await harness.settle()
         #expect(current == .unknown(frontApp: Fixture.editor))
         #expect(harness.clock.sleeperCount == 0)

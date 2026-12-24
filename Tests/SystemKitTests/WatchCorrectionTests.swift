@@ -20,17 +20,11 @@ struct WatchCorrectionTests {
     private func closeA() async throws {
         harness.server.set([Fixture.info(Fixture.b, Fixture.frameA, nil)])
         harness.accessibility.notifyClose(Fixture.shown(1, Fixture.frameA, nil))
-        for delay in WindowCatalog.watchRetryDelays {
-            try await harness.clock.waitForSleeper(in: delay)
-            harness.clock.advance(by: delay)
-        }
+        try await advanceThroughARecheck()
     }
 
     private func advanceThroughARecheck() async throws {
-        for delay in WindowCatalog.watchRetryDelays {
-            try await harness.clock.waitForSleeper(in: delay)
-            harness.clock.advance(by: delay)
-        }
+        try await harness.clock.advance(through: WindowCatalog.watchRetryDelays)
     }
 
     @Test func closeOfAnotherWindowMovesTheWatchToTheRightOne() async throws {
@@ -117,10 +111,7 @@ struct WatchCorrectionTests {
         let observed = harness.server.nextListing()
         harness.accessibility.notifyClose(Fixture.shown(1, Fixture.frameA, nil))
         try await within { await observed.wait() }
-        for delay in WindowCatalog.watchRetryDelays {
-            try await harness.clock.waitForSleeper(in: delay)
-            harness.clock.advance(by: delay)
-        }
+        try await advanceThroughARecheck()
         #expect(try await harness.closes() == [Fixture.a, Fixture.b], "b only now, by the listing")
     }
 
@@ -225,10 +216,7 @@ struct WatchCorrectionTests {
         harness.appReportsMoveOfA(title: nil)
         harness.accessibility.refuseObservers()
         #expect(try catalog.match(Fixture.b) == .changed)
-        for delay in WindowCatalog.watchRetryDelays {
-            try await harness.clock.waitForSleeper(in: delay)
-            harness.clock.advance(by: delay)
-        }
+        try await advanceThroughARecheck()
         #expect(try await harness.next(of: catalog.lostWatches) == Fixture.b)
         #expect(try catalog.match(Fixture.b) == .one(Fixture.shown(2, Fixture.frameA, nil)))
     }

@@ -102,10 +102,7 @@ struct WindowWatchTests {
             }
         }
         let watch = Task { try await catalog.watch(Fixture.a) }
-        for delay in WindowCatalog.watchRetryDelays {
-            try await harness.clock.waitForSleeper(in: delay)
-            harness.clock.advance(by: delay)
-        }
+        try await harness.clock.advance(through: WindowCatalog.watchRetryDelays)
         #expect(try await within { try await watch.value } == .unavailable)
         #expect(harness.clock.sleeperCount == 0)
     }

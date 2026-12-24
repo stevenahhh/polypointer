@@ -260,7 +260,7 @@ final class FakeApp: AccessibilityCalls, WindowLocating {
     static func element(_ id: Int32) -> AXElement { AXElement(AXUIElementCreateApplication(id)) }
     static func window(_ id: Int32) -> AXWindow { AXWindow(element: element(id), title: nil, frame: .zero) }
 
-    private static func id(_ element: AXElement) -> Int32 {
+    static func id(_ element: AXElement) -> Int32 {
         var pid: pid_t = 0
         AXUIElementGetPid(element.raw, &pid)
         return pid

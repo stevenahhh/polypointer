@@ -89,10 +89,23 @@ import Testing
         #expect(app.pressed.isEmpty)
     }
 
-    @Test func aRowNamedOnlyByAFieldIsNotTold() async throws {
-        addRow(10, nil)
-        app.add(12, "AXTextField", value: .text("a.txt"), to: 11)
+    @Test(arguments: [nil, "today"])
+    func aRowNamedByAFieldIsToldByIt(date: String?) async throws {
+        addRow(10, date)
+        app.add(15, "AXTextField", value: .text("a.txt"), to: 11)
+        let ref = try await deleteButtons()[0]
+        #expect(try await !signalsAreStale(ref))
+        app.change { state in state.change(15) { $0.value = .text("b.txt") } }
+        #expect(try await signalsAreStale(ref))
+        #expect(try await press(ref) == .notDispatched(.staleElement))
+        #expect(app.pressed.isEmpty)
+    }
+
+    @Test func aRowWithASecureFieldIsRefusedAndTheFieldIsNeverRead() async throws {
+        addRow(10, "Alice")
+        app.addSecureField(15, "secret", to: 11)
         #expect(try await isIndistinct(deleteButtons()[0]))
+        #expect(app.change { $0.secretReads } == 0)
     }
 
     @Test func rowsThatDifferInANumberAreTold() async throws {

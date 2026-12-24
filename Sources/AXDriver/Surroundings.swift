@@ -1,7 +1,17 @@
 import SystemKit
 
-/// What tells the human which row of a list this is. A list may reuse the elements of a row for other
-/// content, and then nothing but this shows that the target is another one.
+/// What tells the person which item an element belongs to. A list may show another item in the same
+/// elements, and then nothing but this shows that the target is another one.
+///
+/// Everything around the target that has a sibling of its kind may be an item: rows, cells, what is
+/// directly in a list, and any other element with a sibling of the same role. All texts and field
+/// values inside the outermost one count. The shape of a row is not guessed.
+///
+/// An outer element is only a pane, such as the one beside a sidebar, when a list by role is between
+/// it and the target, or when no sibling of it holds anything like the target. A pane would end every
+/// reference with each new mail, so less of it counts: not what fields contain, not the lists in it,
+/// and not its parts that hold something like the target, which are other items. This gives up an item
+/// without siblings of its shape when only a field or such a part names it.
 struct Surroundings: Hashable, Sendable {
     enum Certainty: Hashable, Sendable {
         case known
@@ -11,26 +21,40 @@ struct Surroundings: Hashable, Sendable {
         case indistinct
     }
 
-    /// One of several rows in view with the same texts.
-    struct Twin: Hashable, Sendable {
-        /// Among all siblings.
-        let place: Int
-        /// Among the rows with these texts.
-        let order: Int
-        let count: Int
+    struct Text: Hashable, Sendable {
+        /// What a control says never names an item. When it changes, the item may still be another one.
+        enum Kind: Hashable, Sendable { case text, field, control }
+
+        let kind: Kind
+        let text: String
     }
 
-    /// The texts of the row around the target, and the names inside the target.
-    let texts: [String]
-    let twin: Twin?
+    /// Siblings with the same texts, by their places. `level` is an index in the path to the target.
+    struct Twins: Hashable, Sendable {
+        let level: Int
+        let place: Int
+        let places: [Int]
+    }
+
+    let texts: [Text]
+    let twins: [Twins]
     let certainty: Certainty
 }
 
-/// The row around an element, or else what directly contains it, as far as it is not a whole window,
+/// An element to read again right before an action, with what it showed.
+struct Reading: Sendable {
+    let element: AXElement
+    let texts: [Surroundings.Text]
+    let isInPane: Bool
+    /// Nil when other children do not matter.
+    let children: [AXElement]?
+}
+
+/// The item around an element, or else what directly contains it, as far as it is not a whole window,
 /// page or list. A change in it can be the effect of an action on the element.
 struct Vicinity: Hashable, Sendable {
     let parent: AXElement
-    let members: [AXElement]
+    let member: AXElement
     let contents: [NodeContent]
 }
 
@@ -41,103 +65,125 @@ struct Openings: Hashable, Sendable {
     let isComplete: Bool
 }
 
-/// A tree with its elements by parent, and the rows of its lists.
-///
-/// Controls never name a row: the text of a button is the same in every row, and what a field
-/// contains was typed into it. A link can do both, so it names a row only together with the rest.
+/// A tree with its elements by parent.
 final class TreeOutline {
     private static let controlRoles = AccessibilityDriver.textRoles.union([
         "AXSecureTextField", "AXButton", "AXCheckBox", "AXRadioButton", "AXSwitch", "AXPopUpButton", "AXMenuButton",
         "AXSlider", "AXIncrementor", "AXDisclosureTriangle", "AXColorWell", "AXScrollBar", "AXMenu", "AXMenuItem",
     ])
-    /// Elements that are rows without saying so, when they are among others of their kind or in a list.
-    private static let itemRoles: Set<String> = ["AXGroup", "AXLayoutItem"]
     private static let listRoles: Set<String> = ["AXList", "AXTable", "AXOutline", "AXGrid", "AXBrowser"]
-    private static let largeRoles = listRoles.union(["AXWindow", "AXSheet", "AXWebArea", "AXScrollArea", "AXSplitGroup", "AXTabGroup"])
+    private static let containerRoles = listRoles.union(["AXWindow", "AXSheet", "AXWebArea", "AXScrollArea", "AXSplitGroup", "AXTabGroup"])
     private static let openingRoles: Set<String> = ["AXSheet", "AXDrawer", "AXPopover", "AXMenu"]
 
-    private struct Row {
-        /// The elements that make up the row, and the text of which tells it from others.
-        let members: [Int]
-        let texts: [String]
-        let twin: Surroundings.Twin?
+    /// What makes elements look alike: of a control its name, of anything else the texts that can name it.
+    private struct Look: Hashable {
+        let role: String
+        let texts: [Surroundings.Text]
     }
 
-    private struct Kind: Hashable {
-        let role: String
-        let depth: Int?
+    /// Levels are indices in the path from the window to the target.
+    private struct Scope {
+        let path: [Int]
+        /// The outermost level that counts, and the one from which on everything counts.
+        let start: Int?
+        let whole: Int?
+        let hasLikeBeside: Bool
     }
 
-    private struct Name: Hashable {
-        let role: String
-        let text: String
+    private struct Part {
+        let index: Int
+        let isInPane: Bool
+        var isOnPath = false
     }
 
     let tree: WindowTree
     private let nodes: [Node]
     private let children: [[Int]]
-    private lazy var names: [String] = nodes.indices.map(name)
-    private lazy var namesakes = Dictionary(grouping: nodes.indices) { Name(role: nodes[$0].content.role, text: names[$0]) }
-    private var rowsByTexts: [Kind: [[String]: [Int]]] = [:]
+    /// Of each element with everything inside it.
+    private var texts: [[Surroundings.Text]]
+    private var controls: [Set<Look>]
+    private var isWhole: [Bool]
+    private var parts: [Int: [Part]] = [:]
+    private var looks: [Int: [Look: [Int]]] = [:]
 
     init(_ tree: WindowTree) {
         self.tree = tree
         nodes = tree.nodes
         children = tree.childIndices
+        texts = nodes.map { Self.texts(of: $0.content) }
+        controls = Array(repeating: [], count: nodes.count)
+        isWhole = nodes.map(\.isWhole)
+        // Children always come after their parent.
+        for index in nodes.indices.reversed() {
+            let content = nodes[index].content
+            if !AccessibilityDriver.textRoles.contains(content.role) { texts[index] += children[index].flatMap { texts[$0] } }
+            controls[index] = children[index].reduce(into: []) { $0.formUnion(controls[$1]) }
+            isWhole[index] = isWhole[index] && children[index].allSatisfy { isWhole[$0] }
+            if isControl(index) { controls[index].insert(look(index)) }
+        }
+    }
+
+    static func texts(of content: NodeContent, isInPane: Bool = false) -> [Surroundings.Text] {
+        let isField = AccessibilityDriver.textRoles.contains(content.role)
+        let value: String? = switch content.value {
+        case .text(let text) where !(isField && isInPane): text
+        case .number where content.role == "AXStaticText": content.value?.string
+        default: nil
+        }
+        let kind: Surroundings.Text.Kind = controlRoles.contains(content.role) ? .control : .text
+        return [(kind, content.label), (isField ? .field : kind, value)].compactMap { kind, text in
+            text.flatMap { $0.isEmpty ? nil : Surroundings.Text(kind: kind, text: $0) }
+        }
+    }
+
+    /// Whether a target shows the same, apart from the value of a control.
+    static func isSameText(_ now: NodeContent, _ before: NodeContent) -> Bool {
+        controlRoles.contains(now.role) || !now.unread.contains(.value) && texts(of: now) == texts(of: before)
     }
 
     func surroundings(of target: Int) -> Surroundings {
-        let inner = innerTexts(of: target)
-        func result(_ row: Row?, _ certainty: Surroundings.Certainty) -> Surroundings {
-            Surroundings(texts: (row?.texts ?? []) + inner, twin: row?.twin, certainty: certainty)
-        }
-        let (row, isInList) = row(around: target)
-        let isNamed = !names[target].isEmpty
-        let others = namesakes[Name(role: nodes[target].content.role, text: names[target])]!.filter { $0 != target }
-        guard let row else {
-            return result(nil, !others.isEmpty && (isInList || !isNamed) ? .indistinct : .known)
-        }
-        let parts = row.members.flatMap(subtree)
-        guard tree.end != .time, parts.allSatisfy({ nodes[$0].isWhole && nodes[$0].content.unread.isDisjoint(with: [.label, .value]) }) else {
-            return result(row, .unread)
-        }
-        if row.texts.isEmpty {
-            // What a field contains may be the name of the row, but it does not say so.
-            let hasFilledField = parts.contains { $0 != target && isFilledField($0) }
-            return result(row, others.isEmpty && !hasFilledField ? .known : .indistinct)
-        }
-        return result(row, !isNamed && others.contains(where: parts.contains) ? .indistinct : .known)
+        let scope = scope(of: target)
+        let parts = parts(of: scope)
+        let isShared = scope.start != nil && scope.start == scope.whole && !isField(target)
+        let found = isShared ? texts[scope.path[scope.whole!]] : parts.flatMap { texts(of: $0, target: target) }
+        return Surroundings(texts: found, twins: twins(of: scope), certainty: certainty(of: scope, parts, found))
     }
 
-    /// The other elements whose texts `surroundings` compares.
-    func nodes(telling target: Int) -> [Node] {
-        let inRow = row(around: target).row.map { textNodes(in: $0.members, withLinks: true) } ?? []
-        return (inRow + innerTextNodes(of: target)).filter { $0 != target }.map { nodes[$0] }
+    /// All that the surroundings of the target come from, except the target itself.
+    func evidence(of target: Int) -> [Reading] {
+        let scope = scope(of: target)
+        func reading(_ part: Part, isOpen: Bool) -> Reading {
+            Reading(
+                element: nodes[part.index].element, texts: texts(of: part, target: target), isInPane: part.isInPane,
+                children: isOpen || isField(part.index) ? nil : children[part.index].map { nodes[$0].element })
+        }
+        let twins = twins(of: scope).flatMap { twins in
+            let parent = scope.path[twins.level - 1]
+            let others = twins.places.filter { $0 != twins.place }.flatMap { subtree(of: children[parent][$0]) }
+            return [reading(Part(index: parent, isInPane: true), isOpen: false)]
+                + others.map { reading(Part(index: $0, isInPane: false), isOpen: false) }
+        }
+        return twins + parts(of: scope).filter { $0.index != target }.map { reading($0, isOpen: $0.isInPane && $0.isOnPath) }
     }
 
     // MARK: - Effects
 
     /// Nil when not all of it was read.
     func vicinity(of target: Int) -> Vicinity? {
-        guard let parent = nodes[target].parent else { return nil }
-        var members = [target]
-        if let row = row(around: target).row {
-            members = row.members
-        } else if parent != 0, !Self.largeRoles.contains(nodes[parent].content.role) {
-            members = [parent]
-        }
-        guard let first = members.first, let around = nodes[first].parent else { return nil }
-        let elements = members.map { nodes[$0].element }
-        return contents(of: elements, in: nodes[around].element).map {
-            Vicinity(parent: nodes[around].element, members: elements, contents: $0)
+        let scope = scope(of: target)
+        let candidates = [scope.whole.map { scope.path[$0] }, nodes[target].parent].compactMap { $0 }
+        let member = candidates.first { $0 != 0 && !Self.containerRoles.contains(nodes[$0].content.role) } ?? target
+        guard let parent = nodes[member].parent else { return nil }
+        return contents(of: nodes[member].element, in: nodes[parent].element).map {
+            Vicinity(parent: nodes[parent].element, member: nodes[member].element, contents: $0)
         }
     }
 
-    /// A member that is gone has no content. Nil when it is not known whether one is gone.
-    func contents(of members: [AXElement], in parent: AXElement) -> [NodeContent]? {
+    /// A member that is gone has no content. Nil when it is not known whether it is gone.
+    func contents(of member: AXElement, in parent: AXElement) -> [NodeContent]? {
         guard tree.end != .time, let parent = index(of: parent), nodes[parent].isWhole else { return nil }
-        let present = members.compactMap { member in children[parent].first { nodes[$0].element == member } }.flatMap(subtree)
-        return present.allSatisfy { nodes[$0].isWhole } ? present.map { nodes[$0].content } : nil
+        guard let member = children[parent].first(where: { nodes[$0].element == member }) else { return [] }
+        return isWhole[member] ? subtree(of: member).map { nodes[$0].content } : nil
     }
 
     /// Nil when an element could not be read, because it may be one of them.
@@ -148,123 +194,148 @@ final class TreeOutline {
         return Openings(elements: Set(windows + inside.map(\.element)), isComplete: isComplete)
     }
 
-    // MARK: - Rows
+    // MARK: - What counts
 
-    /// The row the target is in. Without one, what is between two elements that look like the target.
-    /// Without that, the innermost item that no other item in the window has the texts of.
-    private func row(around target: Int) -> (row: Row?, isInList: Bool) {
-        let path = indices(to: target)
-        if let row = path.last(where: { nodes[$0].content.role == "AXRow" }) {
-            return (self.row(row, among: Kind(role: "AXRow", depth: nil)), true)
+    private func scope(of target: Int) -> Scope {
+        let path = Array(sequence(first: target) { [nodes] in nodes[$0].parent }).reversed() as [Int]
+        let last = path.count - 1
+        let lastList = path.dropLast().lastIndex { Self.listRoles.contains(nodes[$0].content.role) } ?? 0
+        // Buttons with their texts beside them: which text belongs to which button is not said.
+        let beside = last > 0 ? children[path[last - 1]].compactMap(repeatable) : []
+        let isBesideAlike = Set(beside).count < beside.count
+        var start = isBesideAlike ? last - 1 : nil
+        var whole = start
+        var hasLikeBeside = isControl(target) && siblings(of: target).contains { isAlike($0, target) }
+        for level in path.indices.dropFirst() where isItem(path[level]) && !(level == last && isControl(target)) {
+            start = min(start ?? level, level)
+            let alike = siblings(of: path[level]).filter { nodes[$0].content.role == nodes[path[level]].content.role }
+            let isBesideLike = alike.contains { holdsLike(target, $0, path[level...]) }
+            let isListed = isRow(path[level])
+                || alike.contains { !isWhole[$0] || !fields(in: $0).isDisjoint(with: fields(in: path[level])) }
+            if level > lastList, isListed || isBesideLike {
+                if level < whole ?? .max { hasLikeBeside = isBesideLike }
+                whole = min(whole ?? level, level)
+                break
+            }
         }
-        let flat = flatRow(around: target)
-        if let flat, !flat.texts.isEmpty { return (flat, true) }
-
-        let items = path.filter(isItem)
-        func item(_ index: Int) -> Row { row(index, among: Kind(role: nodes[index].content.role, depth: nodes[index].depth)) }
-        let named = items.reversed().filter { !texts(in: [$0], withLinks: false).isEmpty }.map(item)
-        if let row = named.first(where: { $0.twin == nil }) ?? named.first { return (row, true) }
-        let other = items.first { !texts(in: [$0], withLinks: true).isEmpty } ?? items.last { nodes[$0].content.role == "AXCell" }
-        return (other.map(item), flat != nil || !items.isEmpty)
+        return Scope(path: path, start: start, whole: whole, hasLikeBeside: hasLikeBeside)
     }
 
-    private func row(_ index: Int, among kind: Kind) -> Row {
-        let texts = texts(in: [index], withLinks: true)
-        let twins = rows(of: kind)[texts] ?? []
-        let twin = twins.count < 2 ? nil : Surroundings.Twin(place: place(of: index), order: twins.firstIndex(of: index)!, count: twins.count)
-        return Row(members: [index], texts: texts, twin: twin)
+    /// Two of these side by side show a list: the same control again, or links.
+    private func repeatable(_ index: Int) -> Look? {
+        isControl(index) ? look(index) : nodes[index].content.role == "AXLink" ? Look(role: "AXLink", texts: []) : nil
     }
 
-    private func rows(of kind: Kind) -> [[String]: [Int]] {
-        if let known = rowsByTexts[kind] { return known }
-        let rows = nodes.indices.filter { nodes[$0].content.role == kind.role && (kind.depth == nil || nodes[$0].depth == kind.depth) }
-        let grouped = Dictionary(grouping: rows) { texts(in: [$0], withLinks: true) }
-        rowsByTexts[kind] = grouped
-        return grouped
-    }
-
-    /// For a list that has its texts and buttons side by side. Whether the text comes before or after
-    /// its button is not known, so both sides belong to the row.
-    private func flatRow(around target: Int) -> Row? {
-        guard let parent = nodes[target].parent else { return nil }
-        let siblings = children[parent]
-        let alike = siblings.indices.filter { isAlike(siblings[$0], target) }
-        guard alike.count > 1 else { return nil }
-        func members(_ order: Int) -> [Int] {
-            let start = order == 0 ? 0 : alike[order - 1] + 1
-            let end = order == alike.count - 1 ? siblings.count : alike[order + 1]
-            return Array(siblings[start..<end])
-        }
-        let order = alike.firstIndex { siblings[$0] == target }!
-        let texts = texts(in: members(order), withLinks: true)
-        let twins = alike.indices.filter { self.texts(in: members($0), withLinks: true) == texts }
-        let twin = twins.count < 2 ? nil : Surroundings.Twin(place: alike[order], order: twins.firstIndex(of: order)!, count: twins.count)
-        return Row(members: members(order), texts: texts, twin: twin)
+    private func isRow(_ index: Int) -> Bool {
+        ["AXRow", "AXCell"].contains(nodes[index].content.role)
+            || nodes[index].parent.map { Self.listRoles.contains(nodes[$0].content.role) } ?? false
     }
 
     private func isItem(_ index: Int) -> Bool {
-        if nodes[index].content.role == "AXCell" { return true }
-        guard let parent = nodes[index].parent, Self.itemRoles.contains(nodes[index].content.role) else { return false }
-        return Self.listRoles.contains(nodes[parent].content.role)
-            || children[parent].contains { $0 != index && nodes[$0].content.role == nodes[index].content.role }
+        let role = nodes[index].content.role
+        guard !Self.containerRoles.contains(role) else { return false }
+        return isRow(index) || siblings(of: index).contains { nodes[$0].content.role == role }
     }
 
-    // MARK: - Texts
-
-    private func texts(in members: [Int], withLinks: Bool) -> [String] { textNodes(in: members, withLinks: withLinks).flatMap(texts) }
-
-    private func textNodes(in members: [Int], withLinks: Bool) -> [Int] {
-        subtree(of: members) { index in
-            let role = nodes[index].content.role
-            return !Self.controlRoles.contains(role) && (withLinks || role != "AXLink")
-        }.filter { !texts(of: $0).isEmpty }
+    /// `path` leads to the target from the level of `index`. A control is known by its name wherever it
+    /// is, anything else by the same place in the same kind of element.
+    private func holdsLike(_ target: Int, _ index: Int, _ path: ArraySlice<Int>) -> Bool {
+        if isControl(target) { return controls[index].contains(look(target)) }
+        guard let first = path.first, nodes[index].content.role == nodes[first].content.role else { return false }
+        return path.count == 1 || children[index].contains { holdsLike(target, $0, path.dropFirst()) }
     }
 
-    private func texts(of index: Int) -> [String] {
-        let content = nodes[index].content
-        let value: String? = switch content.value {
-        case .text(let text): text
-        case .number where content.role == "AXStaticText": content.value?.string
-        default: nil
+    private func parts(of scope: Scope) -> [Part] {
+        let target = scope.path.last!
+        guard let start = scope.start else {
+            return (isControl(target) && !isField(target) ? subtree(of: target) : [target]).map { Part(index: $0, isInPane: false) }
         }
-        return [content.label, value].compactMap { $0 }.filter { !$0.isEmpty }
+        var found: [Part] = []
+        for level in start..<scope.path.count {
+            let index = scope.path[level]
+            if level == scope.whole {
+                let known = parts[index] ?? subtree(of: index).map { Part(index: $0, isInPane: false) }
+                parts[index] = known
+                return found + known
+            }
+            found.append(Part(index: index, isInPane: true, isOnPath: true))
+            let next = level + 1 < scope.path.count ? scope.path[level + 1] : nil
+            for child in children[index] where child != next {
+                // Lists and other items beside the way to the target.
+                if let next, Self.listRoles.contains(nodes[child].content.role) || isRow(child) && isRow(next)
+                    || holdsLike(target, child, scope.path[(level + 1)...]) { continue }
+                found += subtree(of: child).map { Part(index: $0, isInPane: true) }
+            }
+        }
+        return found
     }
 
-    /// The names inside a control, such as the visible text of a button.
-    private func innerTexts(of target: Int) -> [String] { innerTextNodes(of: target).flatMap(texts) }
-
-    private func innerTextNodes(of target: Int) -> [Int] {
-        let role = nodes[target].content.role
-        guard Self.controlRoles.contains(role), !AccessibilityDriver.textRoles.contains(role) else { return [] }
-        return subtree(of: target).dropFirst().filter { !texts(of: $0).isEmpty }
+    /// The value of a field that is the target does not count, because typing changes it.
+    private func texts(of part: Part, target: Int) -> [Surroundings.Text] {
+        Self.texts(of: nodes[part.index].content, isInPane: part.isInPane || part.index == target)
     }
 
-    private func name(_ index: Int) -> String { nodes[index].content.label ?? innerTexts(of: index).joined(separator: " ") }
-
-    private func isAlike(_ index: Int, _ other: Int) -> Bool {
-        nodes[index].content.role == nodes[other].content.role && names[index] == names[other]
+    private func twins(of scope: Scope) -> [Surroundings.Twins] {
+        guard let start = scope.start else { return [] }
+        return (max(start, 1)..<scope.path.count).compactMap { level in
+            let index = scope.path[level], parent = scope.path[level - 1]
+            let looks = looks[parent] ?? Dictionary(grouping: children[parent].indices) { look(children[parent][$0]) }
+            self.looks[parent] = looks
+            let places = looks[look(index)]!
+            return places.count < 2 ? nil : Surroundings.Twins(level: level, place: children[parent].firstIndex(of: index)!, places: places)
+        }
     }
 
-    private func isFilledField(_ index: Int) -> Bool {
-        AccessibilityDriver.textRoles.contains(nodes[index].content.role) && !texts(of: index).isEmpty
+    private func look(_ index: Int) -> Look {
+        Look(role: nodes[index].content.role, texts: isControl(index)
+            ? [Surroundings.Text(kind: .control, text: name(index))] : texts[index].filter { $0.kind != .control })
+    }
+
+    private func certainty(of scope: Scope, _ parts: [Part], _ found: [Surroundings.Text]) -> Surroundings.Certainty {
+        let target = scope.path.last!
+        let isUnread = parts.contains { part in
+            let node = nodes[part.index]
+            let isValueLeftOut = isField(part.index) && (part.isInPane || part.index == target)
+            return node.content.unread.contains(.label) || node.content.unread.contains(.value) && !isValueLeftOut
+                || !node.isWhole && !(part.isInPane && part.isOnPath)
+        }
+        guard tree.end != .time, !isUnread else { return .unread }
+        // Observing again would not read a secure field either.
+        if parts.contains(where: { !$0.isInPane && $0.index != target && nodes[$0.index].content.isSecure }) { return .indistinct }
+        let isNameless = isControl(target) && name(target).isEmpty
+        let near = scope.whole == nil ? Array(nodes.indices) : parts.map(\.index)
+        if isNameless, near.contains(where: { $0 != target && isAlike($0, target) }) { return .indistinct }
+        guard scope.whole != nil else { return .known }
+        let own = isControl(target) ? texts[target].filter { $0.kind == .control }.count : 0
+        let isNamed = found.contains { $0.kind != .control }
+        return isNamed || !scope.hasLikeBeside && found.count <= own ? .known : .indistinct
     }
 
     // MARK: - The tree
 
     func index(of element: AXElement) -> Int? { nodes.firstIndex { $0.element == element } }
 
-    private func place(of index: Int) -> Int { nodes[index].parent.flatMap { children[$0].firstIndex(of: index) } ?? 0 }
+    private func isControl(_ index: Int) -> Bool { Self.controlRoles.contains(nodes[index].content.role) }
 
-    private func indices(to index: Int) -> [Int] { Array(sequence(first: index) { [nodes] in nodes[$0].parent }).reversed() }
+    private func isField(_ index: Int) -> Bool { AccessibilityDriver.textRoles.contains(nodes[index].content.role) }
 
-    private func subtree(of index: Int) -> [Int] { subtree(of: [index]) { _ in true } }
+    private func name(_ index: Int) -> String {
+        nodes[index].content.label ?? (isField(index) ? "" : texts[index].map(\.text).joined(separator: " "))
+    }
 
-    /// In reading order. What `includes` rejects is left out with everything inside it.
-    private func subtree(of members: [Int], where includes: (Int) -> Bool) -> [Int] {
+    private func isAlike(_ index: Int, _ other: Int) -> Bool {
+        isControl(index) && look(index) == look(other)
+    }
+
+    private func fields(in index: Int) -> Set<Look> { controls[index].filter { AccessibilityDriver.textRoles.contains($0.role) } }
+
+    private func siblings(of index: Int) -> [Int] { nodes[index].parent.map { children[$0].filter { $0 != index } } ?? [] }
+
+    /// In reading order.
+    private func subtree(of index: Int) -> [Int] {
         var order: [Int] = []
-        var stack = Array(members.reversed())
+        var stack = [index]
         while let next = stack.popLast() {
-            guard includes(next) else { continue }
             order.append(next)
             stack.append(contentsOf: children[next].reversed())
         }

@@ -8,11 +8,13 @@ import Testing
 @testable import AXDriver
 
 /// Forwards to the fake app and changes something right before one chosen call of the last look.
-private final class SteppedCalls: AccessibilityCalls, WindowLocating {
+final class SteppedCalls: AccessibilityCalls, WindowLocating {
     private struct State {
         var isArmed = false
         var index = 0
         var names: [String] = []
+        /// The element a call reads, negative when it reads the value and not the attributes, or 0.
+        var read: [Int32] = []
         var change: (@Sendable () -> Void)?
     }
 
@@ -24,14 +26,17 @@ private final class SteppedCalls: AccessibilityCalls, WindowLocating {
     /// The calls since `arm`, up to the one that acts.
     var names: [String] { state.withLock { $0.names } }
 
+    var read: [Int32] { state.withLock { $0.read } }
+
     func arm(before index: Int, _ change: @escaping @Sendable () -> Void) {
         state.withLock { $0 = State(isArmed: true, index: index, change: change) }
     }
 
-    private func step(_ name: String) {
+    private func step(_ name: String, reads element: AXElement? = nil) {
         let change: (@Sendable () -> Void)? = state.withLock { state in
             guard state.isArmed else { return nil }
             state.names.append(name)
+            state.read.append(element.map(FakeApp.id).map { name == "value" ? -$0 : $0 } ?? 0)
             if name == "act" { state.isArmed = false }
             return state.names.count - 1 == state.index ? state.change : nil
         }
@@ -39,8 +44,8 @@ private final class SteppedCalls: AccessibilityCalls, WindowLocating {
     }
 
     var isTrusted: Bool { true }
-    func attributes(of element: AXElement) throws(AXCallFailure) -> AXAttributes { step("attributes"); return try app.attributes(of: element) }
-    func value(of element: AXElement) throws(AXCallFailure) -> AXContent? { step("value"); return try app.value(of: element) }
+    func attributes(of element: AXElement) throws(AXCallFailure) -> AXAttributes { step("attributes", reads: element); return try app.attributes(of: element) }
+    func value(of element: AXElement) throws(AXCallFailure) -> AXContent? { step("value", reads: element); return try app.value(of: element) }
     func selection(of element: AXElement) throws(AXCallFailure) -> NSRange? { step("selection"); return try app.selection(of: element) }
     func children(of element: AXElement, limit: Int) throws(AXCallFailure) -> (elements: [AXElement], isAll: Bool) {
         step("children")

@@ -110,7 +110,7 @@ extension AccessibilityDriver {
         do {
             let outline = TreeOutline(try readTree(acted.root))
             guard acted.failure == nil || acted.failure == .cannotComplete else { return nil }
-            if let vicinity, let now = outline.contents(of: vicinity.members, in: vicinity.parent), now.differs(from: vicinity.contents) {
+            if let vicinity, let now = outline.contents(of: vicinity.member, in: vicinity.parent), now.differs(from: vicinity.contents) {
                 return "what is around the element changed"
             }
             if let openings, let now = outline.openings(windows: try calls.windows(pid: window.pid)),

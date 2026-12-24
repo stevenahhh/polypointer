@@ -7,22 +7,21 @@ import SystemKit
 extension AccessibilityDriver {
     /// The look that every step takes twice: before its authorization, so that most changes end it
     /// without an event, and again directly before its call. First it reads what the action needs and
-    /// what its effect is compared with, which can take seconds. Then it finds the window, the path to
-    /// the element, the texts of its row and the element itself again, and asks last where the person
-    /// is and which window has the commands of the app.
+    /// what its effect is compared with, which can take seconds. Then it finds the window and the path
+    /// to the element again, reads everything that tells its item once more, the element last, and asks
+    /// where the person is and which window has the commands of the app.
     ///
     /// Accessibility offers no way to check and act at once. Not seen is what changes after its own
     /// last read: the person only between the last answer of the app and the arrival of the call, the
-    /// element also during the few reads about the person, and the row also during the reads of the
-    /// texts that follow. Of a row, `toldTexts` texts at most are read again. Nil when there is
-    /// nothing to do.
+    /// element also during the few reads about the person, and a text of its item also during the reads
+    /// of the rest of the item. Nil when there is nothing to do.
     func look(_ operation: Operation, on target: Referenced, in window: WindowRef, expect: Condition?) throws -> LookBefore? {
         do {
             let gathered = Result { try facts(operation, target, expect, in: window) }
             if case .failure(let failure as AXCallFailure) = gathered, failure != .invalidElement { throw failure }
             let root = try locate(window)
             // An element that is another one by now is stale, whatever else was wrong with it.
-            let content = try check(target, root: root, told: (try? gathered.get())?.told ?? [])
+            let content = try check(target, root: root, evidence: (try? gathered.get())?.evidence ?? [])
             guard let facts = try gathered.get() else { return nil }
             guard content.isEnabled, !content.isSecure else { throw Problem.unsupported }
             let seen = try facts.seen(content)
@@ -37,8 +36,8 @@ extension AccessibilityDriver {
     private struct Facts {
         let act: Act
         let element: AXElement
-        /// What tells the row of the target.
-        let told: [Node]
+        /// What tells the item of the target.
+        let evidence: [Reading]
         /// The state before the action, given what the target is at its last check.
         let seen: (NodeContent) throws -> LookBefore.Seen
     }
@@ -47,8 +46,10 @@ extension AccessibilityDriver {
         switch operation {
         case .click:
             let tree = try readTree(target.window)
-            let told = try checkSurroundings(target, in: tree)
+            let evidence = try checkSurroundings(target, in: tree)
             let content = try calls.describe(target.element).content
+            // Unlike typing, a click has no reason to find another value in a field.
+            guard !Self.textRoles.contains(content.role) || content.value == target.content.value else { throw Problem.stale }
             guard !MenuReference.opensMenu(content) else { throw Problem.unsupported }
             let (act, element) = try clickAct(target, content)
             let other = element == target.element ? nil : try calls.describe(element).content
@@ -57,7 +58,7 @@ extension AccessibilityDriver {
             let vicinity = outline.index(of: target.element).flatMap(outline.vicinity)
             // Not knowing the windows of the app only leaves out one kind of proof.
             let openings = (try? calls.windows(pid: window.pid)).flatMap(outline.openings)
-            return Facts(act: act, element: element, told: told) { content in
+            return Facts(act: act, element: element, evidence: evidence) { content in
                 let state = other ?? content
                 if let shown = tree.nodes.first(where: { $0.element == element }), shown.content != state {
                     // The window changed during this look, so the tree is not its state before the action.
@@ -67,11 +68,11 @@ extension AccessibilityDriver {
             }
 
         case .insert(let text):
-            let told = try checkSurroundings(target, in: readTree(target.window))
+            let evidence = try checkSurroundings(target, in: readTree(target.window))
             let content = try calls.describe(target.element).content
             let insertion = try insertion(of: text, into: target.element, content: content)
             let act = insertion.atCaret ? Act.set(.selectedText, .text(text)) : .set(.value, .text(insertion.expected))
-            return Facts(act: act, element: target.element, told: told) { now in
+            return Facts(act: act, element: target.element, evidence: evidence) { now in
                 guard now.value == content.value else { throw Problem.stale }
                 return .text(insertion)
             }
@@ -85,7 +86,7 @@ extension AccessibilityDriver {
                 else { throw Problem.unsupported }
                 let goal = min(max(position + points / hidden, 0), 1)
                 guard goal != position else { return nil }
-                return Facts(act: .set(.value, .number(goal)), element: bar, told: []) { _ in .position(position, forward: goal > position) }
+                return Facts(act: .set(.value, .number(goal)), element: bar, evidence: []) { _ in .position(position, forward: goal > position) }
             }
             throw Problem.unsupported
         }
@@ -105,6 +106,7 @@ extension AccessibilityDriver {
             throw Problem.stale
         }
         guard let last else { throw Problem.stale }
+        if case (.text(let before), .text(let now)) = (first.seen, last.seen), before.before != now.before { throw Problem.stale }
         guard step.beginActing() else { throw Problem.cancelled }
         var failure: AXCallFailure?
         do {

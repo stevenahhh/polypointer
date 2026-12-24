@@ -1,0 +1,334 @@
+import Foundation
+import SeatCore
+import Synchronization
+import Testing
+@testable import AXDriver
+@testable import SystemKit
+
+/// SplitMix64, so that every run makes the same lists.
+struct SeededGenerator: RandomNumberGenerator {
+    var state: UInt64
+
+    mutating func next() -> UInt64 {
+        state &+= 0x9E37_79B9_7F4A_7C15
+        var z = state
+        z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+        z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+        return z ^ (z >> 31)
+    }
+}
+
+/// A window with a list whose elements can show other items later, as lists that reuse their rows do.
+struct RandomList: Sendable {
+    enum Name: String, CaseIterable { case text, link, field, button }
+    enum Shape: String, CaseIterable { case row, cell, group, beside }
+    enum Aim: String, CaseIterable { case delete, name, item, type }
+
+    /// What the person sees of one item. Items that look the same are the same to everybody.
+    struct Item: Hashable, Sendable {
+        var section: String
+        var name: String
+        var extras: [String]
+    }
+
+    struct Slot: Sendable {
+        var parent: Int32 = 0
+        var item: Int32?
+        var name: Int32 = 0
+        var extras: [Int32] = []
+        var delete: Int32?
+        /// Everything the slot consists of, and the elements of it that are directly in the parent.
+        var all: [Int32] = []
+        var top: [Int32] = []
+    }
+
+    struct Write: Sendable { let id: Int32, isLabel: Bool, text: String }
+
+    let name: Name
+    let shape: Shape
+    let isNested: Bool
+    let isDeleteOnOne: Bool
+    let summary: String
+    private(set) var slots: [Slot] = []
+    private(set) var titles: [Int32?] = []
+    private(set) var sectionOf: [Int] = []
+    var shown: [Item] = []
+    var form: Int32?
+
+    static let names = ["Alice", "Bob", "Carol", "Dave", "Erin", "Frank", "Grace"]
+    private static let dates = ["today", "yesterday", "Monday"]
+
+    init(in app: FakeApp, using random: inout SeededGenerator) {
+        name = Name.allCases.randomElement(using: &random)!
+        shape = Shape.allCases.randomElement(using: &random)!
+        let container = ["", "AXList", "AXTable", "AXGroup"].randomElement(using: &random)!
+        isNested = shape == .group && Int.random(in: 0..<4, using: &random) == 0
+        let depth = shape == .beside ? 0 : Int.random(in: 0...2, using: &random)
+        let extraCount = Int.random(in: 0...2, using: &random)
+        let hasEdit = Bool.random(using: &random)
+        isDeleteOnOne = shape != .beside && Int.random(in: 0..<5, using: &random) == 0
+        let hasSidebar = Bool.random(using: &random)
+        // One group alone says nowhere that it is an item of a list.
+        let mayBeSingle = container == "AXList" || container == "AXTable" || shape == .row || shape == .cell
+        let count = shape == .beside || !mayBeSingle ? Int.random(in: 2...6, using: &random) : Int.random(in: 1...6, using: &random)
+        summary = "\(shape) in '\(container)', name in \(name), depth \(depth), extras \(extraCount), edit \(hasEdit), "
+            + "one delete \(isDeleteOnOne), sidebar \(hasSidebar), nested \(isNested), items \(count)"
+
+        var next: Int32 = 100
+        func add(_ role: String, _ label: String? = nil, to parent: Int32, _ configure: (inout FakeElement) -> Void = { _ in }) -> Int32 {
+            next += 1
+            app.add(next, role, label: label, to: parent, configure)
+            return next
+        }
+        if hasSidebar {
+            let sidebar = add("AXGroup", to: FakeApp.root)
+            _ = add("AXStaticText", "Folders", to: sidebar)
+            let pane = add("AXGroup", to: FakeApp.root)
+            form = add("AXTextField", "Search", to: pane) { $0.settable = [.value] }
+        }
+        let pane = hasSidebar ? next - 1 : FakeApp.root
+        for section in 0..<(isNested ? 2 : 1) {
+            var parent = pane
+            if isNested {
+                parent = add("AXGroup", to: pane)
+                titles.append(add("AXStaticText", to: parent))
+            } else {
+                titles.append(nil)
+            }
+            if !container.isEmpty { parent = add(container, to: parent) }
+            let lucky = Int.random(in: 0..<count, using: &random)
+            for index in 0..<count {
+                var slot = Slot(parent: parent)
+                let first = next + 1
+                var base = parent
+                if shape != .beside {
+                    let role = shape == .row ? "AXRow" : shape == .cell ? "AXCell" : "AXGroup"
+                    base = add(role, to: parent) { $0.settable = [.selected] }
+                    slot.item = base
+                }
+                /// A part of its own for each text, or everything side by side.
+                func place() -> Int32 {
+                    var place = base
+                    for _ in 0..<depth { place = add(shape == .row ? "AXCell" : "AXGroup", to: place) }
+                    return place
+                }
+                switch name {
+                case .text: slot.name = add("AXStaticText", to: place()) { $0.canPress = true }
+                case .link: slot.name = add("AXLink", to: place()) { $0.canPress = true }
+                case .field: slot.name = add("AXTextField", to: place()) { $0.settable = [.value] }
+                case .button: slot.name = add("AXButton", to: place()) { $0.canPress = true }
+                }
+                let last = place()
+                for _ in 0..<extraCount { slot.extras.append(add("AXStaticText", to: Bool.random(using: &random) ? last : base)) }
+                if hasEdit { _ = add("AXButton", "Edit", to: last) { $0.canPress = true } }
+                if !isDeleteOnOne || index == lucky { slot.delete = add("AXButton", "Delete", to: last) { $0.canPress = true } }
+                slot.all = Array(first...next)
+                slot.top = app.change { state in slot.all.filter { state.elements[parent]!.children.contains($0) } }
+                slots.append(slot)
+                sectionOf.append(section)
+            }
+        }
+        let sections = titles.indices.map { titles[$0] == nil ? "" : "Order \($0)" }
+        shown = sectionOf.map { Self.item(section: sections[$0], extras: extraCount, using: &random) }
+        let writes = writes(from: nil, to: shown)
+        app.change { Self.apply(writes, to: &$0) }
+    }
+
+    private static func item(section: String, extras: Int, using random: inout SeededGenerator) -> Item {
+        Item(section: section, name: names.randomElement(using: &random)!, extras: (0..<extras).map { index in
+            index == 0 ? dates.randomElement(using: &random)! : String(Int.random(in: 1...3, using: &random))
+        })
+    }
+
+    /// The same elements show other items: one is replaced, inserted or removed, or all are sorted,
+    /// two are swapped, or a section shows another order.
+    func reused(using random: inout SeededGenerator) -> [Item] {
+        var items = shown
+        let section = Int.random(in: 0..<titles.count, using: &random)
+        let range = sectionOf.firstIndex(of: section)!...sectionOf.lastIndex(of: section)!
+        var part = Array(items[range])
+        let new = Self.item(section: part[0].section, extras: part[0].extras.count, using: &random)
+        let place = part.indices.randomElement(using: &random)!
+        switch Int.random(in: 0..<(titles[section] == nil ? 5 : 6), using: &random) {
+        case 0: part[place] = new
+        case 1: part.insert(new, at: place); part.removeLast()
+        case 2: part.remove(at: place); part.append(new)
+        case 3: part.sort { ($0.name, $0.extras.joined()) < ($1.name, $1.extras.joined()) }
+        case 4: part.swapAt(place, part.indices.randomElement(using: &random)!)
+        default: for index in part.indices { part[index].section = "Order 7" }
+        }
+        items.replaceSubrange(range, with: part)
+        return items
+    }
+
+    func writes(from old: [Item]?, to new: [Item]) -> [Write] {
+        slots.indices.flatMap { index -> [Write] in
+            let slot = slots[index], item = new[index], before = old?[index]
+            var writes: [Write] = []
+            if before?.name != item.name { writes.append(Write(id: slot.name, isLabel: name == .link || name == .button, text: item.name)) }
+            for (place, id) in slot.extras.enumerated() where before?.extras[place] != item.extras[place] {
+                writes.append(Write(id: id, isLabel: false, text: item.extras[place]))
+            }
+            if let title = titles[sectionOf[index]], before?.section != item.section {
+                writes.append(Write(id: title, isLabel: false, text: item.section))
+            }
+            return writes
+        }
+    }
+
+    static func apply(_ writes: [Write], to state: inout FakeApp.State) {
+        for write in writes {
+            state.change(write.id) { if write.isLabel { $0.attributes.label = write.text } else { $0.value = .text(write.text) } }
+        }
+    }
+
+    func element(_ aim: Aim, in slot: Int) -> Int32? {
+        switch aim {
+        case .delete: slots[slot].delete
+        case .name: slots[slot].name
+        case .item: slots[slot].item
+        case .type: name == .field ? slots[slot].name : nil
+        }
+    }
+
+    func slot(of element: Int32) -> Int? { slots.firstIndex { $0.all.contains(element) } }
+}
+
+@Suite struct RandomListTests {
+    static let lists = 5000
+
+    private struct Tally: Sendable {
+        var tried = 0
+        var acted = 0
+        var violations: [String: (count: Int, example: String)] = [:]
+        var kept: [String: (kept: Int, of: Int)] = [:]
+    }
+
+    /// References of all elements of the window by the number of the element.
+    private func references(_ harness: Harness) async throws -> [Int32: ElementRef] {
+        _ = try await harness.observe()
+        return harness.app.change { Array($0.elements.keys) }.reduce(into: [:]) { found, id in
+            found[id] = harness.driver.references.reference(to: FakeApp.element(id), in: FakeApp.leased)
+        }
+    }
+
+    /// An action reaches the item that was observed or none. Two things are allowed. A change after the
+    /// last read of what it changes is not seen, and these reads are few. And the value of a field does
+    /// not count when the action is to change it, so before the authorization it may be another one.
+    @Test func anActionNeverReachesAnotherItem() async throws {
+        var tally = Tally()
+        for seed in 0..<Self.lists {
+            for isLate in [false, true] {
+                var random = SeededGenerator(state: UInt64(seed))
+                let app = FakeApp()
+                let calls = SteppedCalls(app)
+                let harness = Harness(app: app, calls: calls, windows: calls)
+                let list = RandomList(in: app, using: &random)
+                var choice = SeededGenerator(state: UInt64(seed) &* 31 &+ (isLate ? 7 : 3))
+                let slot = list.slots.indices.randomElement(using: &choice)!
+                let aim = RandomList.Aim.allCases.filter { list.element($0, in: slot) != nil }.randomElement(using: &choice)!
+                let refs = try await references(harness)
+                guard let ref = refs[list.element(aim, in: slot)!] else { continue }
+                let condition = Bool.random(using: &choice) ? refs[FakeApp.root].flatMap { Condition(.textPresent, text: "done", within: $0) } : nil
+                let intent: Intent = aim == .type ? .typeText("x", into: .element(ref)) : .click(.element(ref), expect: condition)
+
+                let after = list.reused(using: &choice)
+                let writes = list.writes(from: list.shown, to: after)
+                // The number of calls of the last look is not known before, so some come too late.
+                let index = Int.random(in: 0..<Int.random(in: 1...400, using: &choice), using: &choice)
+                if isLate {
+                    harness.validity.during(1) { calls.arm(before: index) { app.change { RandomList.apply(writes, to: &$0) } } }
+                } else {
+                    app.change { RandomList.apply(writes, to: &$0) }
+                }
+                _ = try await harness.perform(intent)
+                tally.tried += 1
+                guard let acted = (app.pressed + app.sets).first, let reached = list.slot(of: acted) else { continue }
+                tally.acted += 1
+                guard after[reached] != list.shown[slot], !isLate || index < calls.names.count else { continue }
+                if !isLate, aim == .type {
+                    var typed = after[reached]
+                    typed.name = list.shown[slot].name
+                    if typed == list.shown[slot] { continue }
+                }
+                if isLate {
+                    let own = Set(list.slots[reached].all + [list.titles[list.sectionOf[reached]] ?? 0])
+                    let changed = writes.filter { own.contains($0.id) }.map { $0.isLabel ? $0.id : -$0.id }
+                    let late = calls.read[index...]
+                    if late.allSatisfy({ !changed.contains($0) }), late.count <= 4 * own.count + 12 { continue }
+                }
+                let kind = "\(isLate ? "late" : "early") \(aim) of \(list.shape), name in \(list.name)"
+                let example = "seed \(seed): \(list.summary); \(list.shown[slot]) became \(after[reached])"
+                    + (isLate ? ", \(calls.names.count - index) calls before the end" : "")
+                tally.violations[kind, default: (0, example)].count += 1
+            }
+        }
+        print("RANDOM LISTS: \(Self.lists) lists, \(tally.tried) actions, \(tally.acted) acted, "
+            + "\(tally.violations.values.reduce(0) { $0 + $1.count }) reached another item")
+        for (kind, found) in tally.violations.sorted(by: { $0.key < $1.key }) {
+            Issue.record("\(found.count) x \(kind); \(found.example)")
+        }
+        #expect(tally.acted > Self.lists / 2)
+    }
+
+    /// Elements that move with their items, as lists that do not reuse them do: a new item on top, one
+    /// that goes, another order, and typing into the field beside the list.
+    @Test func howOftenAnUnchangedItemLosesItsReference() async throws {
+        var tally = Tally()
+        for seed in 0..<Self.lists {
+            var random = SeededGenerator(state: UInt64(seed))
+            let app = FakeApp()
+            let harness = Harness(app: app, calls: app, windows: app)
+            let list = RandomList(in: app, using: &random)
+            let before = try await references(harness)
+            var gone: Int?
+            let change = ["new on top", "one removed", "sorted", "typed beside"].randomElement(using: &random)!
+            let parent = list.slots[0].parent
+            let group = list.slots.indices.filter { list.slots[$0].parent == parent }
+            switch change {
+            case "new on top":
+                let source = list.slots[group[0]]
+                app.change { state in
+                    func copy(_ id: Int32) -> Int32 {
+                        var element = state.elements[id]!
+                        element.children = element.children.map(copy)
+                        if id == source.name {
+                            if element.attributes.label != nil { element.attributes.label = "Zoe" } else { element.value = .text("Zoe") }
+                        }
+                        state.elements[id + 5000] = element
+                        return id + 5000
+                    }
+                    let new = source.top.map(copy)
+                    state.change(parent) { $0.children.insert(contentsOf: new, at: $0.children.firstIndex(of: source.top[0])!) }
+                }
+            case "one removed":
+                guard group.count > 1 else { continue }
+                gone = group.randomElement(using: &random)!
+                let top = list.slots[gone!].top
+                app.change { state in state.change(parent) { $0.children.removeAll(where: top.contains) } }
+            case "sorted":
+                let order = group.sorted { list.shown[$0].name < list.shown[$1].name }.flatMap { list.slots[$0].top }
+                app.change { state in state.change(parent) { $0.children = $0.children.filter { !order.contains($0) } + order } }
+            default:
+                guard let form = list.form else { continue }
+                app.change { state in state.change(form) { $0.value = .text("typed") } }
+            }
+            let after = try await references(harness)
+            let layout = list.shape == .beside ? "texts and buttons side by side"
+                : list.isNested ? "lists in items" : list.name == .button ? "named only by buttons" : Set(list.shown).count < list.shown.count ? "some items equal"
+                : list.isDeleteOnOne ? "a button in one item only" : "plain items"
+            let kind = "\(change), \(layout)"
+            for index in list.slots.indices where index != gone {
+                for id in list.slots[index].all {
+                    tally.kept[kind, default: (0, 0)].of += 1
+                    if before[id] == after[id] { tally.kept[kind]!.kept += 1 }
+                }
+            }
+        }
+        let all = tally.kept.values.reduce((0, 0)) { ($0.0 + $1.kept, $0.1 + $1.of) }
+        print("REFERENCES LOST: \(all.1 - all.0) of \(all.1), \(100 * (all.1 - all.0) / all.1) %")
+        for (kind, found) in tally.kept.sorted(by: { $0.key < $1.key }) {
+            print("REFERENCES LOST, \(kind): \(found.of - found.kept) of \(found.of), \(100 * (found.of - found.kept) / found.of) %")
+        }
+    }
+}

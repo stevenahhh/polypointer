@@ -61,11 +61,12 @@ extension WindowCatalog: WindowLocating {}
 /// Reads and operates leased windows through accessibility, without changing the human's focus.
 ///
 /// A reference names one element. It expires when an observation or an action finds that the element
-/// was replaced, moved to another place in the tree, or has another role, label or identifier. In a
-/// list it also expires when the texts of its row change, because a list may reuse a row for other
-/// content. The place of the row counts only while other rows in view have the same texts. Text in
-/// buttons and fields does not name a row. When nothing tells an element from another one, no action
-/// on it begins. A new value, frame or state of the element itself does not end its reference.
+/// was replaced, moved to another place in the tree, or has another role, label or identifier. A
+/// reference stands for the element together with the texts and field values of every item it belongs
+/// to, because a list may show another item in the same elements; see `Surroundings`. The place counts
+/// only among items with the same texts. When nothing tells an element from another one, no action
+/// on it begins. A new frame or state of the element itself does not end its reference, and neither
+/// does a new value of a field.
 ///
 /// The driver acts only on elements named by a reference: a point does not say which of two
 /// overlapping elements is on top, and what is focused in a window
@@ -174,33 +175,33 @@ public final class AccessibilityDriver: Sendable {
         try WindowTree(below: root, calls: calls, limits: limits ?? self.limits, until: clock.now + Self.treeTimeout, clock: clock)
     }
 
-    /// More texts than a person looks at to tell a row.
-    static let toldTexts = 50
-
-    /// Finds the element again, starting at the window, and returns what it is now. The element itself
-    /// is read last. `told` is what `checkSurroundings` found to tell its row.
-    func check(_ target: Referenced, root: AXElement, told: [Node]) throws -> NodeContent {
+    /// Finds the element again, starting at the window, and returns what it is now. `evidence` is all
+    /// that `checkSurroundings` found to tell its item; the element itself is read last.
+    func check(_ target: Referenced, root: AXElement, evidence: [Reading] = []) throws -> NodeContent {
         try checkPath(target, root: root)
-        for node in told.prefix(Self.toldTexts) {
-            let now = try unlessGone { () throws(AXCallFailure) in try calls.describe(node.element).content }
-            guard now.unread.isDisjoint(with: [.label, .value]), now.label == node.content.label, now.value == node.content.value else {
-                throw Problem.stale
+        let end = clock.now + Self.treeTimeout
+        for before in evidence {
+            let (now, children) = try unlessGone { () throws(AXCallFailure) in
+                (try calls.describe(before.element).content, before.children == nil
+                    ? nil : try calls.children(of: before.element, limit: limits.childrenPerElement).elements)
             }
+            guard clock.now < end, children == before.children, TreeOutline.texts(of: now, isInPane: before.isInPane) == before.texts,
+                  !now.unread.contains(.label), before.isInPane || !now.unread.contains(.value)
+            else { throw Problem.stale }
         }
         let content = try unlessGone { () throws(AXCallFailure) in try calls.describe(target.element).content }
-        guard content.isSameThing(as: target.content) else { throw Problem.stale }
+        guard content.isSameThing(as: target.content), TreeOutline.isSameText(content, target.content) else { throw Problem.stale }
         return content
     }
 
-    /// Throws unless the element is in the same row of `tree`, a look at the whole window. Returns what
-    /// tells the row.
-    func checkSurroundings(_ target: Referenced, in tree: WindowTree) throws -> [Node] {
+    /// Throws unless the element is in the same item in `tree`, a look at the whole window.
+    func checkSurroundings(_ target: Referenced, in tree: WindowTree) throws -> [Reading] {
         let outline = TreeOutline(tree)
         guard let index = outline.index(of: target.element) else { throw Problem.stale }
         let now = outline.surroundings(of: index)
         guard now == target.surroundings, now.certainty != .unread else { throw Problem.stale }
         guard now.certainty == .known else { throw Problem.indistinct }
-        return outline.nodes(telling: index)
+        return outline.evidence(of: index)
     }
 
     private func checkPath(_ target: Referenced, root: AXElement) throws {

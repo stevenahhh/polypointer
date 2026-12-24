@@ -49,4 +49,48 @@ struct StopShortcutTests {
         #expect(try !pressInMenu(kVK_Escape, [.maskControl, .maskAlternate, .maskCommand]))
         #expect(harness.control.calls.isEmpty)
     }
+
+    enum Look: CaseIterable { case menuOpens, personIsBack }
+
+    private func look(_ look: Look) throws {
+        switch look {
+        case .menuOpens:
+            let menu = try #require(overlay.menuItems[0].menu)
+            menu.delegate?.menuNeedsUpdate?(menu)
+        case .personIsBack: overlay.checkStopShortcut()
+        }
+    }
+
+    @Test(arguments: Look.allCases) func theWantedShortcutIsTakenOnceItIsFreeAndNeverWithoutOne(_ look: Look) throws {
+        registrar.taken = [Self.candidates[0]]
+        overlay.follow()
+        try self.look(look)
+        #expect(registrar.history == [[], [Self.candidates[1]]])
+        registrar.taken = []
+        try self.look(look)
+        #expect(registrar.history.dropFirst(2) == [[Self.candidates[1], Self.candidates[0]], [Self.candidates[0]]])
+        #expect(!harness.titles.contains { $0.contains("is already in use") })
+        #expect(try pressInMenu(kVK_Escape, [.maskControl, .maskAlternate, .maskCommand]))
+        registrar.press()
+        #expect(harness.control.calls == ["stop", "stop"])
+    }
+
+    @Test(arguments: Look.allCases) func aLostShortcutIsReplacedAndReported(_ look: Look) throws {
+        overlay.follow()
+        registrar.taken = [Self.candidates[0]]
+        try self.look(look)
+        #expect(registrar.registered == Self.candidates[1])
+        #expect(harness.titles.contains { $0.contains("is already in use") })
+        #expect(try pressInMenu(kVK_Delete, [.maskControl, .maskAlternate, .maskCommand]))
+        #expect(try !pressInMenu(kVK_Escape, [.maskControl, .maskAlternate, .maskCommand]))
+    }
+
+    @Test func nothingIsRegisteredBeforeTheStartOrAfterTheEnd() {
+        overlay.checkStopShortcut()
+        #expect(registrar.history == [[]])
+        overlay.follow()
+        overlay.shutDown()
+        overlay.checkStopShortcut()
+        #expect(registrar.registered == nil)
+    }
 }

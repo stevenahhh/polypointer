@@ -169,6 +169,30 @@ struct HostilePageTests {
         }
     }
 
+    /// A clock ticks somewhere else, and the action itself does nothing.
+    @Test(arguments: [
+        ("key", ""), ("blank", ""), ("Idle", "<div id=app>#<div><div>@</div></div></div>"),
+        ("Idle", "<form><div>#</div><div style='position:absolute;top:0;width:700px;height:500px;pointer-events:none'>@</div></form>"),
+        ("Idle", "<div role=group aria-label=All style='position:absolute;width:800px;height:600px'>#@</div>"),
+    ])
+    func whatChangesInThePageProvesNoAction(target: String, html: String) async throws {
+        let parts = html.isEmpty ? "#@" : html
+        let button = "<button type=button class=at>Idle</button>", clock = "<p id=clock style='position:absolute;left:300px;top:300px'>0</p>"
+        // Every event of the action moves the clock, so that no test waits for one.
+        try await Self.on(parts.replacingOccurrences(of: "#", with: button).replacingOccurrences(of: "@", with: clock) + """
+            <script>for(const e of ['mouseup','keyup'])addEventListener(e,()=>setTimeout(()=>{clock.textContent=+clock.textContent+1}))</script>
+            """) { live in
+            let intent: Intent = switch target {
+            case "key": .pressKey(KeyPress(key: "Escape"))
+            case "blank": .click(.point(WindowPoint(x: 400, y: 500)))
+            default: .click(.element(try await live.element(target).ref))
+            }
+            let result = try await live.perform(intent)
+            #expect(result.isUncertain && result.text.contains("expect"), "\(result.text)")
+            #expect(try await live.page("clock.textContent") == "1")
+        }
+    }
+
     @Test func aChangeDoesNotReplaceTheExpectedOne() async throws {
         try await Self.on("<button class=at onclick=\"out.textContent='failed'\">Save</button>") { live in
             let save = try await live.element("Save")

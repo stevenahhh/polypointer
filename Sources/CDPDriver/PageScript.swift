@@ -508,14 +508,28 @@ enum PageScript {
       // MARK: Proof
 
       const digest = (root) => JSON.stringify(scan(root).items.map((item) => [item.role, item.label, item.value]));
-      // The part of the page that belongs to the element: the closest item, row, form or dialog around
-      // it, or else its parent. The page as a whole belongs to nothing.
+      // Whether the element is the page or a wrapper around most of it. A change in there can be anyone's.
+      const isPage = (el) => ['html', 'body'].includes(tagOf(el));
+      const wrapsPage = (el) => {
+        if (isPage(el)) return true;
+        let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
+        for (const part of [el, ...list(call(el, 'querySelectorAll', '*'))]) {
+          const area = call(part, 'getBoundingClientRect');
+          if (area.width < 1 || area.height < 1) continue;
+          left = Math.min(left, area.left); right = Math.max(right, area.right);
+          top = Math.min(top, area.top); bottom = Math.max(bottom, area.bottom);
+          if ((right - left) * (bottom - top) > innerWidth * innerHeight / 2) return true;
+        }
+        return false;
+      };
+      // The part of the page that belongs to the element: the closest item, row, form or dialog around it. Many
+      // elements have none.
       const ITEMS = 'li, tr, form, fieldset, dialog, article, details, [role=row], [role=listitem], [role=option], [role=group], '
         + '[role=treeitem], [role=dialog], [role=alertdialog], [role=form], [role=article]';
       const containerOf = (el) => {
         const parent = get(el, 'parentElement');
-        const container = parent && (call(parent, 'closest', ITEMS) || parent);
-        return container && ![get(document, 'body'), get(document, 'documentElement')].includes(container) ? container : null;
+        const container = parent && call(parent, 'closest', ITEMS);
+        return container && !wrapsPage(container) ? container : null;
       };
       // Which dialogs and menus are open.
       const OVERLAYS = 'dialog, [popover], [role=dialog], [role=alertdialog], [role=menu], [role=listbox], [aria-modal=true]';
@@ -551,8 +565,12 @@ enum PageScript {
         addEventListener(kind, seen(kind), { capture: true, passive: true });
       }
       const baseline = (el, condition) => {
-        const container = el && containerOf(el);
+        const isWide = el !== null && !actsItself(el) && wrapsPage(el);
+        // Escape without a focus and a click on an empty place have no target. Only a condition proves them.
+        const hasTarget = el !== null && !isPage(el) && !(isWide && !roleOf(el));
+        const container = hasTarget ? containerOf(el) : null;
         return {
+          hasTarget, owns: hasTarget && !isWide,
           element: el && stateOf(el), content: el && digest(el), container, around: container && digest(container),
           overlays: overlays(), active: deepActive(), caret: caretOf(el), condition: condition && judge(condition),
         };
@@ -604,12 +622,12 @@ enum PageScript {
         const report = (by) => ({ by, arrived, elsewhere: hit !== null && !arrived, condition: now, before: before.condition });
         if (now === 'gone') return report('gone');
         if (condition) return report(now === 'holds' && before.condition === 'fails' ? 'expect' : null);
-        if (!arrived) return report(null);
+        if (!arrived || !before.hasTarget) return report(null);
         if (kind === 'drop') {
-          return report(!moves.element && get(el, 'isConnected') && digest(el) !== before.content ? 'dropTarget' : null);
+          return report(before.owns && !moves.element && get(el, 'isConnected') && digest(el) !== before.content ? 'dropTarget' : null);
         }
-        if (el && !moves.element && stateOf(el) !== before.element) return report('element');
-        if (kind === 'keydown' && el && (deepActive() !== before.active || caretOf(el) !== before.caret)) return report('focus');
+        if (before.owns && !moves.element && stateOf(el) !== before.element) return report('element');
+        if (kind === 'keydown' && (deepActive() !== before.active || caretOf(el) !== before.caret)) return report('focus');
         if (!moves.overlays && overlays() !== before.overlays) return report('overlay');
         const { container } = before;
         if (container && !moves.around && get(container, 'isConnected') && digest(container) !== before.around) return report('container');

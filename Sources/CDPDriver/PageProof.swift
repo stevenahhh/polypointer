@@ -49,7 +49,7 @@ extension PageAction {
         switch settled {
         case .pageChanged:
             guard let expect else {
-                return .unverified(Observation("the \(name) was sent and the page navigated, which can have another cause"))
+                return .unverified(Observation("the \(name) was sent and the page navigated, which can have another cause" + Self.hint))
             }
             guard expect.within == nil else {
                 return .unverified(Observation("the page navigated; the element named by 'within' is gone"))
@@ -89,6 +89,8 @@ extension PageAction {
         return false
     }
 
+    private static let hint = "; name what should appear or vanish with expect to have it checked"
+
     /// Says what was seen without the text of the condition or of the page.
     private static func missing(_ name: String, _ report: JSONValue) -> String {
         let delivery = if report["arrived"]?.bool == true {
@@ -103,7 +105,7 @@ extension PageAction {
         case "fails": return delivery + "; the expected condition does not hold"
         case "secure": return delivery + "; a secure field cannot be checked"
         case "unknown": return delivery + "; the page could not be read completely"
-        default: return delivery
+        default: return delivery + hint
         }
     }
 }

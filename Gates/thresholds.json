@@ -1,8 +1,11 @@
 {
-  "version": 2,
+  "version": 3,
   "gates": {
     "selftest": {
       "optionalFailuresDecide": false,
+      "settings": {
+
+      },
       "subs": {
         "control": {
           "required": true,
@@ -10,6 +13,8 @@
           "belowMinTrials": "untested",
           "minPassRate": 1.0,
           "maxInvalidShare": 0.1,
+          "preconditions": ["aFront", "aKey", "targetActive", "targetFrontmost"],
+          "interference": ["otherProcessActivation"],
           "metrics": {
             "latencyMs": {"range": [0, null]},
             "delivered": {"range": [0, 1], "integer": true, "bounds": {"min": {"min": 1}}},
@@ -25,7 +30,14 @@
     "same-app-focus": {
       "optionalFailuresDecide": false,
       "causeRequired": "always",
-      "causeSupport": {"sub": "variants", "minTrialsPerVariant": 20},
+      "causeSupport": {
+        "sub": "variants",
+        "minTrialsPerVariant": 20
+      },
+      "settings": {
+        "recipe": null,
+        "stallMs": 0
+      },
       "subs": {
         "recipe": {
           "required": true,
@@ -33,6 +45,8 @@
           "belowMinTrials": "no-go",
           "minPassRate": 1.0,
           "maxInvalidShare": 0.05,
+          "preconditions": ["aFront", "aKey", "targetActive", "targetFrontmost"],
+          "interference": ["otherProcessActivation"],
           "metrics": {
             "deliveries": {"range": [0, null], "integer": true, "bounds": {"min": {"min": 1}, "max": {"max": 1}}},
             "restoredToA": {"range": [0, 1], "integer": true, "bounds": {"min": {"min": 1}}},
@@ -45,18 +59,65 @@
           "minValidTrials": 1,
           "belowMinTrials": "untested",
           "minPassRate": 0.0,
-          "maxInvalidShare": 0.2,
+          "maxInvalidShare": 0.05,
+          "preconditions": ["aFront", "aKey", "targetActive", "targetFrontmost"],
+          "interference": [],
           "metrics": {
             "deliveries": {"range": [0, null], "integer": true},
             "restoredToA": {"range": [0, 1], "integer": true},
             "orderChanged": {"range": [0, 1], "integer": true},
             "noKeyMs": {"range": [0, null]}
+          },
+          "passRequires": {"deliveries": {"min": 1, "max": 1}, "restoredToA": {"min": 1}, "orderChanged": {"max": 0}}
+        },
+        "inactiveApp": {
+          "required": false,
+          "minValidTrials": 100,
+          "belowMinTrials": "untested",
+          "minPassRate": 1.0,
+          "maxInvalidShare": 0.05,
+          "preconditions": ["targetInactive"],
+          "interference": [],
+          "metrics": {
+            "deliveries": {"range": [0, null], "integer": true, "bounds": {"min": {"min": 1}, "max": {"max": 1}}},
+            "activations": {"range": [0, null], "integer": true, "bounds": {"sum": {"max": 0}}}
+          }
+        },
+        "scroll": {
+          "required": false,
+          "minValidTrials": 100,
+          "belowMinTrials": "untested",
+          "minPassRate": 1.0,
+          "maxInvalidShare": 0.05,
+          "preconditions": ["aFront", "aKey", "targetActive", "targetFrontmost"],
+          "interference": [],
+          "metrics": {
+            "deliveries": {"range": [0, null], "integer": true, "bounds": {"min": {"min": 1}, "max": {"max": 1}}},
+            "keyChanges": {"range": [0, null], "integer": true, "bounds": {"sum": {"max": 0}}}
+          }
+        },
+        "hover": {
+          "required": false,
+          "minValidTrials": 100,
+          "belowMinTrials": "untested",
+          "minPassRate": 1.0,
+          "maxInvalidShare": 0.05,
+          "preconditions": ["aFront", "aKey", "targetActive", "targetFrontmost"],
+          "interference": [],
+          "metrics": {
+            "deliveries": {"range": [0, null], "integer": true, "bounds": {"min": {"min": 1}, "max": {"max": 1}}},
+            "keyChanges": {"range": [0, null], "integer": true, "bounds": {"sum": {"max": 0}}}
           }
         }
       }
     },
     "same-app-focus-private": {
       "optionalFailuresDecide": false,
+      "settings": {
+        "accelerators": null,
+        "recipe": null,
+        "stallMs": 0
+      },
       "subs": {
         "recipe": {
           "required": true,
@@ -64,6 +125,8 @@
           "belowMinTrials": "no-go",
           "minPassRate": 1.0,
           "maxInvalidShare": 0.05,
+          "preconditions": ["aFront", "aKey", "targetActive", "targetFrontmost"],
+          "interference": ["otherProcessActivation"],
           "metrics": {
             "deliveries": {"range": [0, null], "integer": true, "bounds": {"min": {"min": 1}, "max": {"max": 1}}},
             "restoredToA": {"range": [0, 1], "integer": true, "bounds": {"min": {"min": 1}}},
@@ -76,7 +139,11 @@
     "key-hold": {
       "optionalFailuresDecide": true,
       "requiresGates": ["same-app-focus"],
-      "requiredSettings": {"keysPerSecond": 15},
+      "settings": {
+        "inject": "none",
+        "keysPerSecond": 15,
+        "recipe": null
+      },
       "subs": {
         "roundTrip": {
           "required": true,
@@ -84,6 +151,8 @@
           "belowMinTrials": "untested",
           "minPassRate": 1.0,
           "maxInvalidShare": 0.05,
+          "preconditions": ["aFront", "aKey", "targetActive", "targetFrontmost"],
+          "interference": ["otherProcessActivation"],
           "metrics": {
             "keysInB": {"range": [0, null], "integer": true, "bounds": {"sum": {"max": 0}}},
             "missing": {"range": [0, null], "integer": true, "bounds": {"sum": {"max": 0}}},
@@ -98,30 +167,119 @@
           "belowMinTrials": "untested",
           "minPassRate": 1.0,
           "maxInvalidShare": 0.05,
-          "requires": ["koreanNegativeControl"],
+          "preconditions": ["aFront", "aKey", "targetActive", "targetFrontmost", "koreanInputSource"],
+          "interference": [],
           "metrics": {
+            "identicalToControl": {"range": [0, 1], "integer": true, "bounds": {"min": {"min": 1}}},
             "roundTripsDuringComposition": {"range": [0, null], "integer": true, "bounds": {"sum": {"max": 0}}}
-          }
+          },
+          "requires": ["koreanNegativeControl"]
         },
         "koreanNegativeControl": {
           "required": false,
           "minValidTrials": 1,
           "belowMinTrials": "untested",
           "minPassRate": 0.0,
-          "maxInvalidShare": 0.2,
-          "untestedWhen": [{"metric": "corruptions", "stat": "sum", "below": 1}],
-          "metrics": {"corruptions": {"range": [0, null], "integer": true}}
+          "maxInvalidShare": 0.05,
+          "preconditions": ["aFront", "aKey", "targetActive", "targetFrontmost", "koreanInputSource"],
+          "interference": [],
+          "metrics": {"corruptions": {"range": [0, null], "integer": true}},
+          "untestedWhen": [{"metric": "corruptions", "stat": "sum", "below": 1}]
         },
-        "modifier": {"required": true, "minValidTrials": 100, "belowMinTrials": "untested", "minPassRate": 1.0, "maxInvalidShare": 0.05, "metrics": {}},
-        "clickDuringHold": {"required": true, "minValidTrials": 100, "belowMinTrials": "untested", "minPassRate": 1.0, "maxInvalidShare": 0.05, "metrics": {}},
-        "commandTab": {"required": true, "minValidTrials": 100, "belowMinTrials": "untested", "minPassRate": 1.0, "maxInvalidShare": 0.05, "metrics": {}},
-        "tapDisabled": {"required": true, "minValidTrials": 100, "belowMinTrials": "untested", "minPassRate": 1.0, "maxInvalidShare": 0.05, "metrics": {}},
-        "autorepeat": {"required": false, "minValidTrials": 100, "belowMinTrials": "untested", "minPassRate": 1.0, "maxInvalidShare": 0.05, "metrics": {}},
-        "secureInput": {"required": false, "minValidTrials": 100, "belowMinTrials": "untested", "minPassRate": 1.0, "maxInvalidShare": 0.05, "metrics": {}}
+        "modifier": {
+          "required": true,
+          "minValidTrials": 100,
+          "belowMinTrials": "untested",
+          "minPassRate": 1.0,
+          "maxInvalidShare": 0.05,
+          "preconditions": ["aFront", "aKey", "targetActive", "targetFrontmost"],
+          "interference": [],
+          "metrics": {
+            "keysInB": {"range": [0, null], "integer": true, "bounds": {"sum": {"max": 0}}},
+            "missing": {"range": [0, null], "integer": true, "bounds": {"sum": {"max": 0}}},
+            "duplicated": {"range": [0, null], "integer": true, "bounds": {"sum": {"max": 0}}},
+            "reordered": {"range": [0, null], "integer": true, "bounds": {"sum": {"max": 0}}}
+          }
+        },
+        "clickDuringHold": {
+          "required": true,
+          "minValidTrials": 100,
+          "belowMinTrials": "untested",
+          "minPassRate": 1.0,
+          "maxInvalidShare": 0.05,
+          "preconditions": ["aFront", "aKey", "targetActive", "targetFrontmost"],
+          "interference": [],
+          "metrics": {
+            "keysInB": {"range": [0, null], "integer": true, "bounds": {"sum": {"max": 0}}},
+            "missing": {"range": [0, null], "integer": true, "bounds": {"sum": {"max": 0}}},
+            "duplicated": {"range": [0, null], "integer": true, "bounds": {"sum": {"max": 0}}},
+            "reordered": {"range": [0, null], "integer": true, "bounds": {"sum": {"max": 0}}}
+          }
+        },
+        "commandTab": {
+          "required": true,
+          "minValidTrials": 100,
+          "belowMinTrials": "untested",
+          "minPassRate": 1.0,
+          "maxInvalidShare": 0.05,
+          "preconditions": ["aFront", "aKey", "targetActive", "targetFrontmost"],
+          "interference": [],
+          "metrics": {
+            "keysInB": {"range": [0, null], "integer": true, "bounds": {"sum": {"max": 0}}},
+            "missing": {"range": [0, null], "integer": true, "bounds": {"sum": {"max": 0}}},
+            "duplicated": {"range": [0, null], "integer": true, "bounds": {"sum": {"max": 0}}},
+            "reordered": {"range": [0, null], "integer": true, "bounds": {"sum": {"max": 0}}}
+          }
+        },
+        "tapDisabled": {
+          "required": true,
+          "minValidTrials": 100,
+          "belowMinTrials": "untested",
+          "minPassRate": 1.0,
+          "maxInvalidShare": 0.05,
+          "preconditions": ["aFront", "aKey", "targetActive", "targetFrontmost"],
+          "interference": [],
+          "metrics": {
+            "tapReenabled": {"range": [0, 1], "integer": true, "bounds": {"min": {"min": 1}}},
+            "aKeyAfter": {"range": [0, 1], "integer": true, "bounds": {"min": {"min": 1}}},
+            "unaccountedKeys": {"range": [0, null], "integer": true, "bounds": {"sum": {"max": 0}}}
+          }
+        },
+        "autorepeat": {
+          "required": false,
+          "minValidTrials": 100,
+          "belowMinTrials": "untested",
+          "minPassRate": 1.0,
+          "maxInvalidShare": 0.05,
+          "preconditions": ["aFront", "aKey", "targetActive", "targetFrontmost"],
+          "interference": [],
+          "metrics": {
+            "keysInB": {"range": [0, null], "integer": true, "bounds": {"sum": {"max": 0}}},
+            "missing": {"range": [0, null], "integer": true, "bounds": {"sum": {"max": 0}}},
+            "duplicated": {"range": [0, null], "integer": true, "bounds": {"sum": {"max": 0}}},
+            "reordered": {"range": [0, null], "integer": true, "bounds": {"sum": {"max": 0}}}
+          }
+        },
+        "secureInput": {
+          "required": false,
+          "minValidTrials": 100,
+          "belowMinTrials": "untested",
+          "minPassRate": 1.0,
+          "maxInvalidShare": 0.05,
+          "preconditions": ["aFront", "aKey", "targetActive", "targetFrontmost", "secureInputOn"],
+          "interference": [],
+          "metrics": {"roundTripsStarted": {"range": [0, null], "integer": true, "bounds": {"sum": {"max": 0}}}}
+        }
       }
     },
     "browser-background": {
       "optionalFailuresDecide": false,
+      "settings": {
+        "antiThrottling": null,
+        "focusEmulation": null,
+        "launchMethod": null,
+        "page": "drop-target"
+      },
       "subs": {
         "launch": {
           "required": true,
@@ -129,7 +287,12 @@
           "belowMinTrials": "untested",
           "minPassRate": 1.0,
           "maxInvalidShare": 0.1,
-          "metrics": {"frontmostChanges": {"range": [0, null], "integer": true, "bounds": {"sum": {"max": 0}}}}
+          "preconditions": ["otherAppFrontmost"],
+          "interference": [],
+          "metrics": {
+            "frontmostChanges": {"range": [0, null], "integer": true, "bounds": {"sum": {"max": 0}}},
+            "pageLoaded": {"range": [0, 1], "integer": true, "bounds": {"min": {"min": 1}}}
+          }
         },
         "coveredDrag": {
           "required": true,
@@ -137,7 +300,13 @@
           "belowMinTrials": "untested",
           "minPassRate": 1.0,
           "maxInvalidShare": 0.1,
-          "metrics": {"frontmostChanges": {"range": [0, null], "integer": true, "bounds": {"sum": {"max": 0}}}}
+          "preconditions": ["otherAppFrontmost", "windowCovered"],
+          "interference": [],
+          "metrics": {
+            "frontmostChanges": {"range": [0, null], "integer": true, "bounds": {"sum": {"max": 0}}},
+            "trustedDrop": {"range": [0, 1], "integer": true, "bounds": {"min": {"min": 1}}},
+            "payloadIntact": {"range": [0, 1], "integer": true, "bounds": {"min": {"min": 1}}}
+          }
         },
         "sameSiteIframe": {
           "required": false,
@@ -145,7 +314,14 @@
           "belowMinTrials": "untested",
           "minPassRate": 1.0,
           "maxInvalidShare": 0.1,
-          "metrics": {"frontmostChanges": {"range": [0, null], "integer": true, "bounds": {"sum": {"max": 0}}}}
+          "preconditions": ["otherAppFrontmost", "windowCovered"],
+          "interference": [],
+          "metrics": {
+            "frontmostChanges": {"range": [0, null], "integer": true, "bounds": {"sum": {"max": 0}}},
+            "trustedDrop": {"range": [0, 1], "integer": true, "bounds": {"min": {"min": 1}}},
+            "payloadIntact": {"range": [0, 1], "integer": true, "bounds": {"min": {"min": 1}}}
+          },
+          "trialsPerVariant": {"intoFrame": 50, "outOfFrame": 50}
         },
         "crossOriginIframe": {
           "required": false,
@@ -153,7 +329,14 @@
           "belowMinTrials": "untested",
           "minPassRate": 1.0,
           "maxInvalidShare": 0.1,
-          "metrics": {"frontmostChanges": {"range": [0, null], "integer": true, "bounds": {"sum": {"max": 0}}}}
+          "preconditions": ["otherAppFrontmost", "windowCovered"],
+          "interference": [],
+          "metrics": {
+            "frontmostChanges": {"range": [0, null], "integer": true, "bounds": {"sum": {"max": 0}}},
+            "trustedDrop": {"range": [0, 1], "integer": true, "bounds": {"min": {"min": 1}}},
+            "payloadIntact": {"range": [0, 1], "integer": true, "bounds": {"min": {"min": 1}}}
+          },
+          "trialsPerVariant": {"intoFrame": 50, "outOfFrame": 50}
         },
         "minimized": {
           "required": false,
@@ -161,7 +344,13 @@
           "belowMinTrials": "untested",
           "minPassRate": 1.0,
           "maxInvalidShare": 0.1,
-          "metrics": {"frontmostChanges": {"range": [0, null], "integer": true, "bounds": {"sum": {"max": 0}}}}
+          "preconditions": ["otherAppFrontmost", "windowMinimized"],
+          "interference": [],
+          "metrics": {
+            "frontmostChanges": {"range": [0, null], "integer": true, "bounds": {"sum": {"max": 0}}},
+            "trustedDrop": {"range": [0, 1], "integer": true, "bounds": {"min": {"min": 1}}},
+            "payloadIntact": {"range": [0, 1], "integer": true, "bounds": {"min": {"min": 1}}}
+          }
         },
         "otherSpace": {
           "required": false,
@@ -169,29 +358,37 @@
           "belowMinTrials": "untested",
           "minPassRate": 1.0,
           "maxInvalidShare": 0.1,
-          "metrics": {"frontmostChanges": {"range": [0, null], "integer": true, "bounds": {"sum": {"max": 0}}}}
+          "preconditions": ["otherAppFrontmost", "windowOnOtherSpace"],
+          "interference": [],
+          "metrics": {
+            "frontmostChanges": {"range": [0, null], "integer": true, "bounds": {"sum": {"max": 0}}},
+            "trustedDrop": {"range": [0, 1], "integer": true, "bounds": {"min": {"min": 1}}},
+            "payloadIntact": {"range": [0, 1], "integer": true, "bounds": {"min": {"min": 1}}}
+          }
         }
       }
     },
     "mouse-seize": {
       "optionalFailuresDecide": false,
+      "settings": {
+
+      },
       "subs": {
         "seize": {
           "required": true,
           "minValidTrials": 1,
           "belowMinTrials": "untested",
           "minPassRate": 1.0,
-          "maxInvalidShare": 0.5,
-          "untestedWhen": [
-            {"metric": "deviceCount", "stat": "max", "below": 2},
-            {"metric": "observedMovement", "stat": "sum", "below": 1}
-          ],
+          "maxInvalidShare": 0,
+          "preconditions": [],
+          "interference": [],
           "metrics": {
             "deviceCount": {"range": [0, null], "integer": true},
             "observedMovement": {"range": [0, null]},
             "systemCursorMovement": {"range": [0, null], "bounds": {"sum": {"max": 0}}},
             "releasedAfterSigkill": {"range": [0, 1], "integer": true, "bounds": {"min": {"min": 1}}}
-          }
+          },
+          "untestedWhen": [{"metric": "deviceCount", "stat": "max", "below": 2}, {"metric": "observedMovement", "stat": "sum", "below": 1}]
         }
       }
     }

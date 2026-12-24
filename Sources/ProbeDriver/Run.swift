@@ -16,15 +16,20 @@ enum ExitCode {
 ///   pid, target.pid   written by this process          exit       exit status
 ///   sentinel          HumanSentinel is watching          heartbeat  sentinel heartbeat (mtime)
 ///   human             "<epoch> <reason>", run aborted    handoff    written by gui-run: go ahead
+///   timeout           written by gui-run before it stops a run that took too long
 @MainActor
 enum Run {
     nonisolated static let runDirectory = ProcessInfo.processInfo.environment["POLY_RUN_DIR"]
     static let restorePid = ProcessInfo.processInfo.environment["POLY_RESTORE_PID"].flatMap { pid_t($0) }
+    private nonisolated static let home = FileManager.default.homeDirectoryForCurrentUser.path
     private static var exitActions: [() -> Void] = []
     private static var sources: [any DispatchSourceProtocol] = []
     private static var finishing = false
 
     static func start() {
+        signal(SIGPIPE, SIG_IGN)  // a runner that died must not cost us the cleanup
+        // gui-run removes the directory when it ends, so this launch came too late.
+        if let runDirectory, access(runDirectory, F_OK) != 0 { finish(ExitCode.notRun) }
         writeRunFile("pid", "\(getpid())")
         for sig in [SIGINT, SIGTERM, SIGHUP] {
             signal(sig, SIG_IGN)
@@ -32,6 +37,7 @@ enum Run {
             source.setEventHandler {
                 MainActor.assumeIsolated {
                     say("received signal \(sig); cleaning up")
+                    GateLog.abortActive(runFileExists("timeout") ? .timeout : .signal)
                     finish(128 + sig)
                 }
             }
@@ -43,6 +49,7 @@ enum Run {
             source.setEventHandler {
                 MainActor.assumeIsolated {
                     say("the runner exited; aborting")
+                    GateLog.abortActive(.runnerGone)
                     finish(ExitCode.notRun)
                 }
             }
@@ -65,6 +72,10 @@ enum Run {
         exit(code)
     }
 
+    private static func runFileExists(_ name: String) -> Bool {
+        runDirectory.map { access("\($0)/\(name)", F_OK) == 0 } ?? false
+    }
+
     /// Atomic and async-signal-tolerant (plain POSIX calls), so any thread may use it.
     nonisolated static func writeRunFile(_ name: String, _ contents: String) {
         guard let runDirectory else { return }
@@ -73,7 +84,7 @@ enum Run {
         let fd = open(staging, O_WRONLY | O_CREAT | O_TRUNC, 0o600)
         guard fd >= 0 else { return say("cannot write run file \(name)") }
         let bytes = Array("\(contents)\n".utf8)
-        let written = bytes.withUnsafeBytes { write(fd, $0.baseAddress, $0.count) }
+        let written = bytes.withUnsafeBytes { Darwin.write(fd, $0.baseAddress, $0.count) }
         close(fd)
         if written != bytes.count || rename(staging, final) != 0 {
             unlink(staging)
@@ -109,13 +120,26 @@ enum Run {
         }
     }
 
+    /// Messages may end up in committed logs, so they never show the home directory.
     nonisolated static func say(_ message: String) {
-        FileHandle.standardError.write(Data("ProbeDriver: \(message)\n".utf8))
+        write(Data("ProbeDriver: \(message.replacingOccurrences(of: home, with: "~"))\n".utf8), to: STDERR_FILENO)
     }
 
-    static func emit(_ object: [String: Any]) {
-        let data = try! JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
-        FileHandle.standardOutput.write(data + Data([0x0A]))
+    nonisolated static func write(_ object: [String: Any], to fd: Int32) {
+        write(try! JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]) + Data([0x0A]), to: fd)
+    }
+
+    /// Plain writes: FileHandle raises an exception when the runner that reads the pipe is gone.
+    private nonisolated static func write(_ data: Data, to fd: Int32) {
+        data.withUnsafeBytes { raw in
+            var offset = 0
+            while offset < raw.count {
+                let n = Darwin.write(fd, raw.baseAddress! + offset, raw.count - offset)
+                if n < 0 && errno == EINTR { continue }
+                if n <= 0 { return }
+                offset += n
+            }
+        }
     }
 
     static func notImplemented(_ name: String, todo: Int) -> Int32 {

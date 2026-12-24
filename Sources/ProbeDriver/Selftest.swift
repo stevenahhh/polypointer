@@ -3,9 +3,8 @@ import AppKit
 /// Control trials: A is key, a tagged key is posted to ProbeTarget, and A must stay key and
 /// receive it.
 ///   selftest [--trials N]   N valid trials, 1...50 (default 20)
-/// Validity follows GateLog's rule: the preconditions are checked before the key is posted,
-/// and only an activation by another process during the trial is interference. Losing key
-/// focus, a missing key or a stray key is a failure, never an invalid trial.
+/// The preconditions are checked before the key is posted. A state that is lost between trials is
+/// logged with the outside activations since the previous trial; without one it is a failure.
 /// Each trial also posts one tagged event through the session tap; `tapSawGeneratedEvent`
 /// records that the human detector saw it without counting it as human input.
 enum Selftest {
@@ -26,8 +25,7 @@ enum Selftest {
         }
 
         let tag = UInt64.random(in: 1...UInt64.max)
-        let log = GateLog(handle: .standardOutput)
-        log.meta(gate: "selftest", settings: ["trials": trials])
+        let log = GateLog(gate: "selftest", settings: [:], planned: trials)
         log.note("identity", detail: Identity.report)
         guard let sentinel = await HumanSentinel.guardRun(tag: tag) else { return ExitCode.notRun }
         let input = SyntheticInput(tag: tag)
@@ -40,7 +38,7 @@ enum Selftest {
         let afterProbe = IdleReading.now()
         let session: TargetSession
         do {
-            session = try await TargetSession.launch(tag: tag)
+            session = try await TargetSession.launch(tag: tag, log: log)
         } catch {
             Run.say("\(error)")
             return ExitCode.failure
@@ -56,6 +54,7 @@ enum Selftest {
         ])
 
         var valid = 0, invalid = 0, passes = 0, attempts = 0
+        var previousEnd = session.mark, lostState = false
         let maxAttempts = trials + max(2, trials / 10)
         while valid < trials && attempts < maxAttempts {
             attempts += 1
@@ -71,9 +70,12 @@ enum Selftest {
             ]
             if preconditions.values.contains(false) {
                 invalid += 1
-                log.trial(sub: "control", index: attempts, preconditions: preconditions, pass: false, metrics: [:])
+                let interference = session.interference(since: previousEnd)
+                if valid > 0 && interference.isEmpty { lostState = true }
+                log.trial(sub: "control", preconditions: preconditions, interference: interference)
                 _ = await session.request(["cmd": "focus", "win": "A"])
                 _ = await session.waitFor(from: session.mark, timeout: 2) { $0.kind == "active" && $0.bool("isActive") == true }
+                previousEnd = session.mark
                 continue
             }
 
@@ -106,7 +108,7 @@ enum Selftest {
             let pass = delivered && after?.string("key") == "A" && after?.bool("active") == true
                 && keyChanges == 0 && untagged == 0 && tapSaw
             let counted = log.trial(
-                sub: "control", index: attempts, preconditions: preconditions,
+                sub: "control", preconditions: preconditions,
                 interference: session.interference(since: mark), pass: pass,
                 metrics: [
                     "latencyMs": latency * 1000,
@@ -124,14 +126,12 @@ enum Selftest {
             } else {
                 invalid += 1
             }
+            previousEnd = mark
             if attempts == 1 { Run.stallMainIfRequested() }
         }
 
-        log.write([
-            "type": "summary", "trialsRequested": trials, "attempts": attempts, "valid": valid, "invalid": invalid,
-            "passes": passes, "sentinelSawTaggedEvents": sentinel.taggedEventsSeen,
-        ])
+        log.finish(detail: ["sentinelSawTaggedEvents": sentinel.taggedEventsSeen])
         Run.say("selftest: \(valid)/\(trials) valid, \(passes) passed, \(invalid) invalid")
-        return valid == trials && passes == trials ? ExitCode.ok : ExitCode.failure
+        return valid == trials && passes == trials && !lostState ? ExitCode.ok : ExitCode.failure
     }
 }

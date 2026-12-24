@@ -35,6 +35,7 @@ final class TargetSession {
     let pid: pid_t
     private(set) var events: [ProbeEvent] = []
     private(set) var exited = false
+    private let log: GateLog
     private let socketPath: String
     private let listenFD: Int32
     private var connectionFD: Int32 = -1
@@ -59,7 +60,7 @@ final class TargetSession {
         Bundle.main.bundleURL.deletingLastPathComponent().appendingPathComponent("ProbeTarget.app")
     }
 
-    static func launch(tag: UInt64, extraArguments: [String] = [], readyTimeout: Double = 15) async throws
+    static func launch(tag: UInt64, log: GateLog, extraArguments: [String] = [], readyTimeout: Double = 15) async throws
         -> TargetSession
     {
         let url = targetURL
@@ -79,7 +80,8 @@ final class TargetSession {
             unlink(path)
             throw ProbeError.launch("\(error)")
         }
-        let session = TargetSession(pid: app.processIdentifier, socketPath: path, listenFD: listenFD)
+        log.process(app.processIdentifier, role: .target)
+        let session = TargetSession(pid: app.processIdentifier, log: log, socketPath: path, listenFD: listenFD)
         Run.writeRunFile("target.pid", "\(session.pid)")
         Run.atExit { session.shutdown(restorePid: Run.restorePid) }
         guard await session.waitFor(from: 0, timeout: readyTimeout, { $0.kind == "ready" }) != nil else {
@@ -88,8 +90,9 @@ final class TargetSession {
         return session
     }
 
-    private init(pid: pid_t, socketPath: String, listenFD: Int32) {
+    private init(pid: pid_t, log: GateLog, socketPath: String, listenFD: Int32) {
         self.pid = pid
+        self.log = log
         self.socketPath = socketPath
         self.listenFD = listenFD
         let accept = DispatchSource.makeReadSource(fileDescriptor: listenFD, queue: .main)
@@ -134,15 +137,12 @@ final class TargetSession {
         events[min(mark, events.count)...]
     }
 
-    /// Activations of processes outside the harness that the target recorded since `mark`: the
-    /// only interference that makes a trial invalid (Gates/README.md).
+    /// Activations since `mark` by processes shown to be outside the harness. Pass them only to a
+    /// sub-verdict that declares otherProcessActivation in Gates/thresholds.json; everywhere else an
+    /// activation is an outcome.
     func interference(since mark: Int) -> [GateLog.Interference] {
-        events(since: mark).compactMap { event in
-            guard event.kind == "otherActivation", let other = event.int("pid").map({ pid_t($0) }),
-                  other != pid, other != getpid()
-            else { return nil }
-            return .otherProcessActivation(pid: other)
-        }
+        events(since: mark).filter { $0.kind == "otherActivation" }
+            .compactMap { $0.int("pid").flatMap { log.outsideActivation(pid_t($0)) } }
     }
 
     /// Asks the target to hand the front back and quit, then makes sure it is gone.

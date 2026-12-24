@@ -1,4 +1,5 @@
 @_spi(PermitMint) import SeatCore
+import Dispatch
 import Synchronization
 import Testing
 @testable import SystemKit
@@ -126,6 +127,32 @@ struct ProcessLanesTests {
         blocker.open()
         #expect(try await laneError(start(1) {}) == nil)
         #expect(ran.withLock { $0 } == 0)
+    }
+
+    @Test func callGivenUpBeforeItBeganNeverRuns() async throws {
+        let held = DispatchQueue(label: "held")
+        held.suspend()
+        let lanes = ProcessLanes(clock: clock, queueTarget: held)
+        let clock = self.clock
+        let ran = Mutex<[String]>([])
+        let late = Task {
+            try await lanes.withTurn(for: 1, until: clock.now + .seconds(100)) { turn in
+                try await turn.call(until: clock.now + .seconds(1)) { ran.withLock { $0.append("late") } }
+            }
+        }
+        do {
+            defer { held.resume() }
+            try await clock.waitForSleeper(in: .seconds(1))
+            clock.advance(by: .seconds(1))
+            #expect(try await laneError(late) == .notStarted(.deadline))
+        }
+        let next = Task {
+            try await lanes.withTurn(for: 1, until: clock.now + .seconds(100)) { turn in
+                try await turn.call(until: clock.now + .seconds(100)) { ran.withLock { $0.append("next") } }
+            }
+        }
+        #expect(try await laneError(next) == nil)
+        #expect(ran.withLock { $0 } == ["next"])
     }
 
     /// A lane that resumed a waiter under its own lock would deadlock with the waiter's cancellation.

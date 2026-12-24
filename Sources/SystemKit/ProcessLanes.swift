@@ -32,9 +32,16 @@ public enum HungLanePolicy: Hashable, Sendable {
 /// exits, everything on its lane fails and the next caller for that pid gets a new lane.
 public final class ProcessLanes: Sendable {
     private let clock: any EngineClock
+    private let queueTarget: DispatchQueue?
     private let lanes = Mutex<[Int32: Lane]>([:])
 
-    public init(clock: any EngineClock) { self.clock = clock }
+    public convenience init(clock: any EngineClock) { self.init(clock: clock, queueTarget: nil) }
+
+    /// `queueTarget` lets a test hold back calls that were made but have not begun.
+    init(clock: any EngineClock, queueTarget: DispatchQueue?) {
+        self.clock = clock
+        self.queueTarget = queueTarget
+    }
 
     /// Waits for the lane, first come first served, and holds it while `body` runs. Call
     /// `permit.authorize()` inside `body`, right before `turn.call`: authorizing before the wait
@@ -47,7 +54,7 @@ public final class ProcessLanes: Sendable {
     ) async throws -> T {
         let lane = lanes.withLock { lanes in
             if let lane = lanes[pid] { return lane }
-            let lane = Lane(pid: pid)
+            let lane = Lane(pid: pid, queueTarget: queueTarget)
             lanes[pid] = lane
             return lane
         }
@@ -148,7 +155,9 @@ private final class Lane: Sendable {
     let queue: DispatchQueue
     private let state = Mutex(State())
 
-    init(pid: Int32) { queue = DispatchQueue(label: "polypointer.lane.\(pid)", qos: .userInitiated) }
+    init(pid: Int32, queueTarget: DispatchQueue?) {
+        queue = DispatchQueue(label: "polypointer.lane.\(pid)", qos: .userInitiated, target: queueTarget)
+    }
 
     /// Resuming a task takes that task's own lock, and so does cancelling it, which then calls
     /// `dropWaiter`. A task resumed under `state` could therefore deadlock with its cancellation.

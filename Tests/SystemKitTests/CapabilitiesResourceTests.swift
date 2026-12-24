@@ -10,14 +10,14 @@ struct CapabilitiesTests {
     }
 
     private func isOff(_ report: CapabilityReport) -> Bool {
-        !report.isBuildMeasured && Gate.allCases.allSatisfy { report[$0] == .untested && !report[$0].isGo }
+        !report.isBuildMeasured && Gate.allCases.allSatisfy { report[$0] == .untested }
     }
 
     @Test func measuredBuildReportsItsVerdicts() {
         let report = report(#"{"mouse-seize": {"verdict": "go", "subVerdicts": {}}, "key-hold": {"verdict": "no-go", "subVerdicts": {}}}"#)
         #expect(report.isBuildMeasured)
-        #expect(report[.mouseSeize].isGo)
-        #expect(report[.keyHold].verdict == .noGo && !report[.keyHold].isGo)
+        #expect(report[.mouseSeize].verdict == .go)
+        #expect(report[.keyHold].verdict == .noGo)
         #expect(report[.sameAppFocus].verdict == .untested)
     }
 
@@ -38,32 +38,52 @@ struct CapabilitiesTests {
         let report = report(#"{"key-hold": {"verdict": \#(value), "subVerdicts": {}}, "browser-background": {"verdict": "go", "subVerdicts": {"launch": \#(value)}}}"#)
         #expect(report[.keyHold].verdict == .untested)
         #expect(report[.browserBackground].sub("launch") == .untested)
-        #expect(!report[.browserBackground].isGo)
     }
 
     @Test func subVerdictsCountNextToTheGateVerdict() {
         let gate = report(#"{"browser-background": {"verdict": "go", "subVerdicts": {"launch": "go", "cross-origin": "no-go"}}}"#)[.browserBackground]
         #expect(gate.verdict == .go)
         #expect(gate.sub("launch") == .go && gate.sub("cross-origin") == .noGo && gate.sub("not-listed") == .untested)
-        #expect(!gate.isGo)
     }
 
     @Test func damagedEntryLeavesTheOthersReadable() {
         let report = report(#"{"key-hold": 7, "mouse-seize": {"verdict": "go", "subVerdicts": {}}}"#)
-        #expect(!report[.keyHold].isGo && report[.mouseSeize].isGo)
+        #expect(report[.keyHold] == .untested && report[.mouseSeize].verdict == .go)
     }
 
-    /// Holds for the empty file and for generated content: every entry must be readable, so a
-    /// generator that writes another layout fails here instead of turning features off silently.
+    /// Every place in a capability file that would not be read as it is written.
+    private func misread(_ data: Data) throws -> [String] {
+        guard let builds = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { return ["file"] }
+        return builds.flatMap { build, value -> [String] in
+            guard let gates = value as? [String: Any] else { return [build] }
+            let results = CapabilitiesFile.results(in: data, osBuild: build) ?? [:]
+            return gates.flatMap { name, value -> [String] in
+                guard let entry = value as? [String: Any], let parts = entry["subVerdicts"] as? [String: Any],
+                      let result = Gate(rawValue: name).flatMap({ results[$0] })
+                else { return [name] }
+                let wrong = parts.filter { $0.value as? String != result.sub($0.key).rawValue }.map { "\(name).\($0.key)" }
+                return entry["verdict"] as? String == result.verdict.rawValue ? wrong : wrong + ["\(name).verdict"]
+            }
+        }
+    }
+
+    @Test(arguments: [
+        (#"{"verdict": "go", "subVerdicts": {"autorepeat": "untested"}}"#, []),
+        (#"{"verdict": "go", "subVerdicts": {"autorepeat": {"verdict": "go"}}}"#, ["key-hold.autorepeat"]),
+        (#"{"verdict": "go", "subVerdicts": {"autorepeat": "GO"}}"#, ["key-hold.autorepeat"]),
+        (#"{"verdict": {"verdict": "go"}, "subVerdicts": {}}"#, ["key-hold.verdict"]),
+        (#"{"verdict": "go"}"#, ["key-hold"]),
+    ])
+    func misreadPlacesAreNoticed(_ gate: String, _ expected: [String]) throws {
+        #expect(try misread(Data(#"{"26C62": {"key-hold": \#(gate)}}"#.utf8)) == expected)
+    }
+
+    /// Holds for the empty file and for generated content: a generator that writes another layout
+    /// fails here instead of turning features off silently.
     @Test func bundledFileUsesTheLayoutThatIsRead() throws {
         let url = try #require(Bundle.module.url(forResource: "capabilities", withExtension: "json"))
         let data = try Data(contentsOf: url)
-        let builds = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
-        for (build, value) in builds {
-            let gates = try #require(value as? [String: Any])
-            let results = try #require(CapabilitiesFile.results(in: data, osBuild: build))
-            #expect(Set(results.keys.map(\.rawValue)) == Set(gates.keys))
-        }
+        #expect(try misread(data) == [])
         #expect(isOff(CapabilityReport(json: data, osBuild: "no such build")))
     }
 

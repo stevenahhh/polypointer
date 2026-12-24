@@ -40,6 +40,8 @@ protocol AccessibilitySystem: Sendable {
     /// Nil when the app answers that it has none.
     func focusedWindow(pid: Int32) throws -> AXWindow?
     func observeFocus(pid: Int32, _ onChange: @escaping @Sendable () -> Void) throws -> any AXObservation
+    /// Reports that a window of the app appeared, moved, or changed its size or title.
+    func observeLayout(pid: Int32, _ onChange: @escaping @Sendable () -> Void) throws -> any AXObservation
     func observeClose(of window: AXWindow, pid: Int32, _ onClose: @escaping @Sendable () -> Void) throws -> any AXObservation
 }
 
@@ -81,6 +83,18 @@ final class LiveAccessibility: AccessibilitySystem {
         try LiveObservation(
             pid: pid, element: window.element.raw, notifications: [kAXUIElementDestroyedNotification],
             thread: thread, handler: onClose
+        )
+    }
+
+    /// An app without one of these notifications is still followed, only checked less often.
+    func observeLayout(pid: Int32, _ onChange: @escaping @Sendable () -> Void) throws -> any AXObservation {
+        try LiveObservation(
+            pid: pid, element: application(pid),
+            notifications: [
+                kAXWindowMovedNotification, kAXWindowResizedNotification, kAXTitleChangedNotification,
+                kAXWindowCreatedNotification, kAXWindowDeminiaturizedNotification,
+            ],
+            allowsUnsupported: true, thread: thread, handler: onChange
         )
     }
 
@@ -165,7 +179,7 @@ private final class LiveObservation: AXObservation, @unchecked Sendable {
     private let thread: ObserverThread
 
     init(
-        pid: Int32, element: AXUIElement, notifications: [String], thread: ObserverThread,
+        pid: Int32, element: AXUIElement, notifications: [String], allowsUnsupported: Bool = false, thread: ObserverThread,
         handler: @escaping @Sendable () -> Void
     ) throws {
         var created: AXObserver?
@@ -179,7 +193,9 @@ private final class LiveObservation: AXObservation, @unchecked Sendable {
         CFRunLoopAddSource(thread.runLoop, AXObserverGetRunLoopSource(created), .commonModes)
         let context = Unmanaged.passUnretained(subscription.handler).toOpaque()
         for name in notifications {
-            try AXFailure.check(AXObserverAddNotification(created, element, name as CFString, context))
+            let error = AXObserverAddNotification(created, element, name as CFString, context)
+            if allowsUnsupported, error == .notificationUnsupported { continue }
+            try AXFailure.check(error)
         }
     }
 

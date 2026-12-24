@@ -107,12 +107,168 @@ struct HumanFocusTests {
         harness.server.set([Fixture.infoA, Fixture.info(Fixture.b, Fixture.frameA, "A")])
         focus.appActivated(Fixture.editor)
         try await harness.clock.waitForSleeper(in: .milliseconds(100))
-        #expect(harness.accessibility.focusReads == 1)
+        #expect(harness.accessibility.focusReads == 2, "one attempt reads before and after the listing")
         #expect(current == .unknown(frontApp: Fixture.editor))
         harness.server.set([Fixture.infoA, Fixture.infoB])
         harness.accessibility.notifyFocus(Fixture.editor)
         try await harness.settle()
         #expect(current == .window(Fixture.a))
+    }
+
+    @Test(arguments: [nil, "Untitled"] as [String?])
+    func windowThatMovesBetweenReadAndListingIsNotTakenForAnother(title: String?) async throws {
+        let mark = focus.trail(since: nil).mark
+        harness.stack(title: title)
+        harness.accessibility.duringNextFocusRead { [harness] in
+            harness.serverMovesA(title: title)
+            harness.appReportsMoveOfA(title: title)
+        }
+        focus.appActivated(Fixture.editor)
+        try await harness.retry()
+        #expect(focus.trail(since: mark).focuses == [
+            .unknown(frontApp: nil), .unknown(frontApp: Fixture.editor), .window(Fixture.a),
+        ])
+    }
+
+    /// B is on another Space, so only the second read can tell that A moved.
+    @Test func windowThatMovesIsNotTakenForOneTheAppDoesNotShow() async throws {
+        harness.stack(title: nil)
+        harness.accessibility.setWindows([Fixture.shown(1, Fixture.frameA, nil)], pid: Fixture.editor)
+        let mark = focus.trail(since: nil).mark
+        harness.accessibility.duringNextFocusRead { [harness] in
+            harness.serverMovesA(title: nil)
+        }
+        harness.server.afterListing(1) { [harness] in
+            harness.accessibility.setFocused(Fixture.shown(1, Fixture.frameB, nil), pid: Fixture.editor)
+            harness.accessibility.setWindows([Fixture.shown(1, Fixture.frameB, nil)], pid: Fixture.editor)
+        }
+        focus.appActivated(Fixture.editor)
+        try await harness.retry()
+        #expect(focus.trail(since: mark).focuses == [
+            .unknown(frontApp: nil), .unknown(frontApp: Fixture.editor), .window(Fixture.a),
+        ])
+    }
+
+    @Test func windowThatMovesDuringARetryIsNotTakenForAnother() async throws {
+        harness.stack(title: nil)
+        focus.appActivated(Fixture.editor)
+        try await harness.clock.waitForSleeper(in: .milliseconds(100))
+        let mark = focus.trail(since: nil).mark
+        harness.accessibility.duringNextFocusRead { [harness] in
+            harness.serverMovesA(title: nil)
+            harness.appReportsMoveOfA(title: nil)
+        }
+        harness.clock.advance(by: .milliseconds(100))
+        try await harness.retry(after: .milliseconds(500))
+        #expect(focus.trail(since: mark).focuses == [.unknown(frontApp: Fixture.editor), .window(Fixture.a)])
+    }
+
+    @Test func moveThatTheAppHasNotReportedYetIsNotTakenForAnotherWindow() async throws {
+        harness.stack(title: nil)
+        harness.serverMovesA(title: nil)
+        focus.appActivated(Fixture.editor)
+        try await harness.clock.waitForSleeper(in: .milliseconds(100))
+        #expect(current == .unknown(frontApp: Fixture.editor))
+        harness.appReportsMoveOfA(title: nil)
+        harness.accessibility.notifyLayout(Fixture.editor)
+        try await harness.settle()
+        #expect(current == .window(Fixture.a))
+    }
+
+    /// The documented limit: the app does not show B, for example because it is on another Space,
+    /// and still reports the old frame of A.
+    @Test func wrongAnswerIsCorrectedWhenTheMoveIsNotified() async throws {
+        harness.stack(title: nil)
+        harness.accessibility.setWindows([Fixture.shown(1, Fixture.frameA, nil)], pid: Fixture.editor)
+        harness.serverMovesA(title: nil)
+        try await harness.activate(Fixture.editor)
+        #expect(current == .window(Fixture.b))
+        harness.appReportsMoveOfA(title: nil)
+        harness.accessibility.notifyLayout(Fixture.editor)
+        try await harness.settle()
+        #expect(current == .window(Fixture.a))
+    }
+
+    @Test func layoutChangeThatConfirmsTheAnswerLeavesNoTrace() async throws {
+        try await harness.activate(Fixture.editor)
+        let mark = focus.trail(since: nil).mark
+        harness.accessibility.notifyLayout(Fixture.editor)
+        harness.accessibility.notifyLayout(Fixture.browser)
+        try await harness.settle()
+        #expect(harness.accessibility.focusReads == 4)
+        #expect(focus.trail(since: mark).focuses == [.window(Fixture.a)])
+    }
+
+    @Test func layoutChangeThatDoesNotConfirmTheAnswerMakesItUnknown() async throws {
+        try await harness.activate(Fixture.editor)
+        harness.stack(title: nil)
+        harness.accessibility.notifyLayout(Fixture.editor)
+        try await harness.clock.waitForSleeper(in: .milliseconds(100))
+        #expect(current == .unknown(frontApp: Fixture.editor))
+    }
+
+    @Test func layoutChangeDuringACheckVoidsIt() async throws {
+        try await harness.activate(Fixture.editor)
+        let mark = focus.trail(since: nil).mark
+        harness.accessibility.duringNextFocusRead { [accessibility = harness.accessibility] in
+            accessibility.notifyLayout(Fixture.editor)
+        }
+        harness.accessibility.notifyLayout(Fixture.editor)
+        try await harness.settle()
+        #expect(focus.trail(since: mark).focuses == [
+            .window(Fixture.a), .unknown(frontApp: Fixture.editor), .window(Fixture.a),
+        ])
+    }
+
+    @Test func unknownWindowIsFoundWhenALaterChangeSettlesIt() async throws {
+        harness.stack(title: nil)
+        try await giveUp()
+        harness.serverMovesA(title: nil)
+        harness.appReportsMoveOfA(title: nil)
+        harness.accessibility.notifyLayout(Fixture.editor)
+        try await harness.settle()
+        #expect(current == .window(Fixture.a))
+    }
+
+    @Test func unknownWindowIsFoundWhenItsLookAlikeCloses() async throws {
+        harness.stack(title: nil)
+        try await giveUp()
+        #expect(harness.accessibility.liveCloseObservations == 2)
+        let remaining = Fixture.shown(1, Fixture.frameA, nil)
+        harness.server.set([Fixture.info(Fixture.a, Fixture.frameA, nil)])
+        harness.accessibility.setWindows([remaining], pid: Fixture.editor)
+        harness.accessibility.notifyClose(Fixture.shown(2, Fixture.frameA, nil))
+        try await harness.settle()
+        #expect(current == .window(Fixture.a))
+        #expect(harness.accessibility.liveCloseObservations == 0)
+    }
+
+    /// Activates the editor and lets every retry fail.
+    private func giveUp() async throws {
+        focus.appActivated(Fixture.editor)
+        for delay in HumanFocusMonitor.retryDelays {
+            try await harness.clock.waitForSleeper(in: delay)
+            harness.clock.advance(by: delay)
+        }
+        try await harness.settle()
+        #expect(current == .unknown(frontApp: Fixture.editor))
+        #expect(harness.clock.sleeperCount == 0)
+    }
+
+    @Test func appThatGetsAKeyWindowDuringTheListingIsNotWithoutOne() async throws {
+        harness.accessibility.setNoFocusedWindow(pid: Fixture.editor)
+        harness.server.set([Fixture.infoPage])
+        harness.server.afterListing(1) { [accessibility = harness.accessibility] in
+            accessibility.setFocused(Fixture.shownA, pid: Fixture.editor)
+        }
+        focus.appActivated(Fixture.editor)
+        try await harness.clock.waitForSleeper(in: .milliseconds(100))
+        #expect(current == .unknown(frontApp: Fixture.editor))
+    }
+
+    @Test func frontAppWithoutAProcessIdentifierIsNotKnown() {
+        focus.appActivated(-1)
+        #expect(current == .unknown(frontApp: nil))
     }
 
     @Test func visitStaysInTheTrailAfterTheHumanLeft() async throws {
@@ -140,7 +296,7 @@ struct HumanFocusTests {
         harness.accessibility.setNoFocusedWindow(pid: Fixture.editor)
         focus.appActivated(Fixture.editor)
         try await harness.clock.waitForSleeper(in: .milliseconds(100))
-        #expect(harness.accessibility.focusReads == 1)
+        #expect(harness.accessibility.focusReads == 2)
         #expect(current == .unknown(frontApp: Fixture.editor))
     }
 

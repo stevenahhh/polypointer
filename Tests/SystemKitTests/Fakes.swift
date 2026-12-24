@@ -164,6 +164,7 @@ final class FakeAccessibility: AccessibilitySystem {
         var focused: [Int32: AXWindow?] = [:]
         var blockers: [Int32: Blocker] = [:]
         var focusHandlers: [Int32: @Sendable () -> Void] = [:]
+        var layoutHandlers: [Int32: @Sendable () -> Void] = [:]
         var closeHandlers: [AXWindow: @Sendable () -> Void] = [:]
         var closeObservations: [Weak] = []
         var onFocusRead: (@Sendable () -> Void)?
@@ -197,6 +198,7 @@ final class FakeAccessibility: AccessibilitySystem {
     func closeOnObserve() { state.withLock { $0.closesOnObserve = true } }
 
     func notifyFocus(_ pid: Int32) { state.withLock { $0.focusHandlers[pid] }?() }
+    func notifyLayout(_ pid: Int32) { state.withLock { $0.layoutHandlers[pid] }?() }
     func notifyClose(_ window: AXWindow) { state.withLock { $0.closeHandlers[window] }?() }
 
     private func enter(_ pid: Int32) { state.withLock { $0.blockers.removeValue(forKey: pid) }?.block() }
@@ -221,6 +223,11 @@ final class FakeAccessibility: AccessibilitySystem {
 
     func observeFocus(pid: Int32, _ onChange: @escaping @Sendable () -> Void) throws -> any AXObservation {
         state.withLock { $0.focusHandlers[pid] = onChange }
+        return FakeObservation()
+    }
+
+    func observeLayout(pid: Int32, _ onChange: @escaping @Sendable () -> Void) throws -> any AXObservation {
+        state.withLock { $0.layoutHandlers[pid] = onChange }
         return FakeObservation()
     }
 
@@ -291,6 +298,32 @@ struct Harness: Sendable {
     }
 
     func settle() async throws { try await within { await focus.settled() } }
+
+    /// Lets the pending retry of the focus monitor run and waits for its end.
+    func retry(after delay: Duration = .milliseconds(100)) async throws {
+        try await clock.waitForSleeper(in: delay)
+        clock.advance(by: delay)
+        try await settle()
+    }
+
+    /// Both windows of the editor at the frame of A, so only a title could tell them apart.
+    func stack(title: String?) {
+        server.set([Fixture.info(Fixture.a, Fixture.frameA, title), Fixture.info(Fixture.b, Fixture.frameA, title)])
+        accessibility.setFocused(Fixture.shown(1, Fixture.frameA, title), pid: Fixture.editor)
+        accessibility.setWindows(
+            [Fixture.shown(1, Fixture.frameA, title), Fixture.shown(2, Fixture.frameA, title)], pid: Fixture.editor)
+    }
+
+    /// The window server moves A away. The app reports it only after `appReportsMoveOfA`.
+    func serverMovesA(title: String?) {
+        server.set([Fixture.info(Fixture.a, Fixture.frameB, title), Fixture.info(Fixture.b, Fixture.frameA, title)])
+    }
+
+    func appReportsMoveOfA(title: String?) {
+        accessibility.setFocused(Fixture.shown(1, Fixture.frameB, title), pid: Fixture.editor)
+        accessibility.setWindows(
+            [Fixture.shown(1, Fixture.frameB, title), Fixture.shown(2, Fixture.frameA, title)], pid: Fixture.editor)
+    }
 
     /// Every close reported so far, in order.
     func closes() async throws -> [WindowRef] {

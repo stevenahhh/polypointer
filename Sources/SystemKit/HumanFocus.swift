@@ -8,21 +8,41 @@ import Synchronization
 /// identified, and it stays unknown if the app does not answer, if two of its windows look alike
 /// or if Accessibility is not granted. A panel that takes keys without activating its app, such as
 /// a launcher, sends no such notification and is not seen.
+///
+/// Windows are told apart by frame and title. When a window of the app in front moves, or changes
+/// its size or title, the answer is checked again, and a known window becomes unknown unless that
+/// one check confirms it. An app reports a move only after the window server made it. If it still
+/// reports the old frame before and after the listing, and does not show the window that now has
+/// that frame, the answer can be wrong until the notification of the move was handled.
 public final class HumanFocusMonitor: HumanFocusSource {
     private struct State {
         var live = HumanFocus.unknown(frontApp: nil)
         var log = HumanFocusLog(.unknown(frontApp: nil))
         var borrowedFrom: WindowRef?
-        /// Advances with every notification; an answer for an older one is dropped.
+        /// Advances with every new search for the window; the answer of an older one is dropped.
         var generation: UInt64 = 0
-        var observation: (any AXObservation)?
+        /// Of the app in front.
+        var observations: [any AXObservation] = []
+        /// Closes of its windows, observed only while the key window is unknown.
+        var closeObservations: [any AXObservation] = []
         var resolving: Task<Void, Never>?
+        var isReading = false
+        /// A window changed since the current read began, so its answer does not count.
+        var changedDuringRead = false
 
         var reported: HumanFocus {
             guard let borrowedFrom, live.frontApp == borrowedFrom.pid else { return live }
             return .window(borrowedFrom)
         }
     }
+
+    private struct Answer: Sendable {
+        /// Nil when the answers of the app do not settle where the human is.
+        let focus: HumanFocus?
+        let closeObservations: [any AXObservation]
+    }
+
+    private enum ReadEnd { case settled, unsettled, changed, outdated }
 
     private static let turnTimeout = Duration.seconds(60)
     private static let callTimeout = Duration.seconds(1)
@@ -66,8 +86,10 @@ public final class HumanFocusMonitor: HumanFocusSource {
     }
 
     func appActivated(_ pid: Int32?) {
+        // Some apps have the process identifier -1, which names none.
+        let pid = pid.flatMap { $0 > 0 ? $0 : nil }
         update { state in
-            if state.live.frontApp != pid { state.observation = nil }
+            if state.live.frontApp != pid { state.observations = [] }
             return if let pid { restart(pid, &state) } else { forget(&state) }
         }
     }
@@ -75,7 +97,7 @@ public final class HumanFocusMonitor: HumanFocusSource {
     func processExited(_ pid: Int32) {
         update { state in
             guard state.live.frontApp == pid else { return nil }
-            state.observation = nil
+            state.observations = []
             return forget(&state)
         }
     }
@@ -91,12 +113,25 @@ public final class HumanFocusMonitor: HumanFocusSource {
         }
     }
 
-    private func windowChanged(in pid: Int32) {
+    private func focusChanged(in pid: Int32) {
         update { state in state.live.frontApp == pid ? restart(pid, &state) : nil }
     }
 
+    /// A read in progress is marked instead of restarted: a drag sends notifications faster than an
+    /// app answers, and restarting for each would postpone every answer to the end of the drag.
+    private func layoutChanged(in pid: Int32) {
+        update { state in
+            guard state.live.frontApp == pid else { return nil }
+            if state.isReading {
+                state.changedDuringRead = true
+                return nil
+            }
+            return search(pid, &state)
+        }
+    }
+
     /// The only way the focus changes, so every change is in the log. `change` returns the outdated
-    /// read; it is cancelled after unlocking, because cancelling runs the handlers of whatever it
+    /// search; it is cancelled after unlocking, because cancelling runs the handlers of whatever it
     /// waits for.
     private func update(_ change: (inout State) -> Task<Void, Never>?) {
         state.withLock { state in
@@ -109,6 +144,8 @@ public final class HumanFocusMonitor: HumanFocusSource {
     private func forget(_ state: inout State) -> Task<Void, Never>? {
         state.generation += 1
         state.live = .unknown(frontApp: nil)
+        state.closeObservations = []
+        state.isReading = false
         defer { state.resolving = nil }
         return state.resolving
     }
@@ -116,47 +153,90 @@ public final class HumanFocusMonitor: HumanFocusSource {
     private func restart(_ pid: Int32, _ state: inout State) -> Task<Void, Never>? {
         let outdated = forget(&state)
         state.live = .unknown(frontApp: pid)
+        _ = search(pid, &state)
+        return outdated
+    }
+
+    /// Starts looking for the key window and leaves what is known as it is until the first answer.
+    private func search(_ pid: Int32, _ state: inout State) -> Task<Void, Never>? {
+        state.generation += 1
         let generation = state.generation
+        let outdated = state.resolving
         state.resolving = Task.detached { [weak self] in await self?.resolve(pid, generation) }
         return outdated
     }
 
     private func resolve(_ pid: Int32, _ generation: UInt64) async {
-        for delay in [.zero] + Self.retryDelays {
-            if delay > .zero, (try? await clock.sleep(until: clock.now + delay)) == nil { return }
+        let delays = [.zero] + Self.retryDelays
+        var attempt = 0
+        while attempt < delays.count {
+            if attempt > 0, (try? await clock.sleep(until: clock.now + delays[attempt])) == nil { return }
+            guard beginRead(generation) else { return }
             // Any failure leaves the state unknown, which is what the engine must see.
-            guard let focus = try? await readFocus(pid) else { continue }
-            update { state in
-                if state.generation == generation { state.live = focus }
-                return nil
+            let answer = try? await readFocus(pid)
+            switch endRead(answer, pid, generation) {
+            case .settled, .outdated: return
+            case .changed: attempt = 0
+            case .unsettled: attempt += 1
             }
-            return
         }
     }
 
-    /// Subscribes before it reads, so a change during the read is not missed. Nil when the answer
-    /// does not settle where the human is.
-    private func readFocus(_ pid: Int32) async throws -> HumanFocus? {
+    private func beginRead(_ generation: UInt64) -> Bool {
+        state.withLock { state in
+            guard state.generation == generation else { return false }
+            state.isReading = true
+            state.changedDuringRead = false
+            return true
+        }
+    }
+
+    private func endRead(_ answer: Answer?, _ pid: Int32, _ generation: UInt64) -> ReadEnd {
+        var end = ReadEnd.outdated
+        update { state in
+            guard state.generation == generation else { return nil }
+            state.isReading = false
+            if let focus = answer?.focus, !state.changedDuringRead {
+                state.live = focus
+                state.closeObservations = []
+                end = .settled
+            } else {
+                state.live = .unknown(frontApp: pid)
+                state.closeObservations = answer?.closeObservations ?? []
+                end = state.changedDuringRead ? .changed : .unsettled
+            }
+            return nil
+        }
+        return end
+    }
+
+    /// Subscribes before it reads, so a change during the read is not missed.
+    private func readFocus(_ pid: Int32) async throws -> Answer {
         let accessibility = self.accessibility
+        let catalog = self.catalog
         let clock = self.clock
-        let changed: @Sendable () -> Void = { [weak self] in self?.windowChanged(in: pid) }
-        let read = try await lanes.withTurn(for: pid, until: clock.now + Self.turnTimeout, whenHung: .wait) { turn in
-            if state.withLock({ $0.live.frontApp == pid && $0.observation == nil }) {
-                let observation = try await turn.call(until: clock.now + Self.callTimeout) {
-                    try accessibility.observeFocus(pid: pid, changed)
+        let focusChanged: @Sendable () -> Void = { [weak self] in self?.focusChanged(in: pid) }
+        let layoutChanged: @Sendable () -> Void = { [weak self] in self?.layoutChanged(in: pid) }
+        return try await lanes.withTurn(for: pid, until: clock.now + Self.turnTimeout, whenHung: .wait) { turn in
+            if state.withLock({ $0.live.frontApp == pid && $0.observations.isEmpty }) {
+                let observations = try await turn.call(until: clock.now + Self.callTimeout) {
+                    [
+                        try accessibility.observeFocus(pid: pid, focusChanged),
+                        try accessibility.observeLayout(pid: pid, layoutChanged),
+                    ]
                 }
                 state.withLock { state in
-                    if state.live.frontApp == pid { state.observation = observation }
+                    if state.live.frontApp == pid { state.observations = observations }
                 }
             }
-            return try await turn.call(until: clock.now + Self.callTimeout) { try accessibility.focusedWindow(pid: pid) }
+            return try await turn.call(until: clock.now + Self.callTimeout) {
+                let (focus, shown) = try catalog.focus(of: pid)
+                guard focus == nil else { return Answer(focus: focus, closeObservations: []) }
+                // The close of a look-alike can settle it. One that is gone already cannot be
+                // observed; the next attempt sees that.
+                let closes = shown.compactMap { try? accessibility.observeClose(of: $0, pid: pid, layoutChanged) }
+                return Answer(focus: nil, closeObservations: closes)
+            }
         }
-        guard let read else {
-            // Some apps name no window although one is key, so an app with a window on screen is unknown.
-            let hasWindow = try catalog.windows().contains { $0.window.pid == pid && $0.isOnScreen }
-            return hasWindow ? nil : .noKeyWindow(frontApp: pid)
-        }
-        guard case .one(let window) = try catalog.match(read, pid: pid) else { return nil }
-        return .window(window)
     }
 }

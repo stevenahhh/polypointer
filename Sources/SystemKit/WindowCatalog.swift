@@ -52,8 +52,8 @@ public enum WindowWatch: Hashable, Sendable {
     case closed
     /// The window cannot be told apart from another one of its process.
     case ambiguous
-    /// Accessibility did not answer or does not show the window. The close is reported only by a
-    /// later `windows()` call or when the process exits.
+    /// Accessibility did not answer, does not show the window, or the window kept changing. The
+    /// close is reported only by a later `windows()` call or when the process exits.
     case unavailable
 }
 
@@ -76,6 +76,8 @@ public final class WindowCatalog: Sendable {
     }
 
     private static let watchTimeout = Duration.seconds(2)
+    /// How long `watch` waits before it asks again when a window changed during the comparison.
+    static let watchRetryDelays: [Duration] = [.milliseconds(100), .milliseconds(500)]
 
     /// Every closed window once, for `SeatEngine.windowClosed`. It supports one consumer.
     public let closedWindows: AsyncStream<WindowRef>
@@ -117,15 +119,43 @@ public final class WindowCatalog: Sendable {
         }
     }
 
-    /// Finds the window that an accessibility window of `pid` shows, in a fresh listing.
-    public func match(_ window: AXWindow, pid: Int32) throws(WindowCatalogError) -> WindowMatch<WindowRef> {
-        WindowMatching.window(for: window, pid: pid, in: try windows())
+    /// Finds the accessibility window that shows `window`. It blocks on calls into the process, so
+    /// run it inside a turn on the lane of that process. Throws when the app or the window server
+    /// gives no answer. A match counts only if the app says the same before and after the listing.
+    public func match(_ window: WindowRef) throws -> WindowMatch<AXWindow> {
+        let before = try accessibility.windows(pid: window.pid)
+        let listed = try windows()
+        let after = try accessibility.windows(pid: window.pid)
+        let found = WindowMatching.accessibilityWindow(for: window, among: before, in: listed)
+        guard found == WindowMatching.accessibilityWindow(for: window, among: after, in: listed) else { return .changed }
+        if case .one = found { return found }
+        return before == after ? found : .changed
     }
 
-    /// Finds the accessibility window that shows `window`, in a fresh listing. `candidates` must
-    /// be all accessibility windows of its process.
-    public func match(_ window: WindowRef, among candidates: [AXWindow]) throws(WindowCatalogError) -> WindowMatch<AXWindow> {
-        WindowMatching.accessibilityWindow(for: window, among: candidates, in: try windows())
+    /// Where the human is while `pid` is in front, by the same rule as `match` and blocking like it.
+    /// Nil when the answers do not settle it. `shown` is what the app answered last.
+    func focus(of pid: Int32) throws -> (focus: HumanFocus?, shown: [AXWindow]) {
+        let before = try read(pid)
+        let listed = try windows()
+        let after = try read(pid)
+        let focus = Self.focus(before, pid: pid, in: listed)
+        let isStable = before.focused == after.focused && focus == Self.focus(after, pid: pid, in: listed)
+        return (isStable ? focus : nil, after.all)
+    }
+
+    private func read(_ pid: Int32) throws -> AXWindows {
+        AXWindows(focused: try accessibility.focusedWindow(pid: pid), all: try accessibility.windows(pid: pid))
+    }
+
+    private static func focus(_ shown: AXWindows, pid: Int32, in listed: [WindowInfo]) -> HumanFocus? {
+        guard let focused = shown.focused else {
+            // Some apps name no window although one is key, so an app with a window on screen is unknown.
+            let hasWindow = listed.contains { $0.window.pid == pid && $0.isOnScreen }
+            return hasWindow ? nil : .noKeyWindow(frontApp: pid)
+        }
+        let match = WindowMatching.window(for: focused, among: shown.all, pid: pid, in: listed)
+        guard case .one(let window) = match else { return nil }
+        return .window(window)
     }
 
     /// Reports the close of `window` as it happens. Call it after leasing: a window that closed
@@ -133,7 +163,12 @@ public final class WindowCatalog: Sendable {
     public func watch(_ window: WindowRef) async throws(WindowCatalogError) -> WindowWatch {
         try windows()
         guard let incarnation = state.withLock({ $0.entries[window]?.incarnation }) else { return .closed }
-        let found = await subscribe(to: window, incarnation: incarnation)
+        let deadline = clock.now + Self.watchTimeout
+        var found = await subscribe(to: window, incarnation: incarnation, until: deadline)
+        for delay in Self.watchRetryDelays {
+            guard case .changed = found, (try? await clock.sleep(until: clock.now + delay)) != nil else { break }
+            found = await subscribe(to: window, incarnation: incarnation, until: deadline)
+        }
         try windows()
         return state.withLock { state in
             guard state.entries[window]?.incarnation == incarnation else { return .closed }
@@ -142,23 +177,21 @@ public final class WindowCatalog: Sendable {
                 state.entries[window]?.watch = observation
                 return .watching
             case .ambiguous: return .ambiguous
-            case .notFound: return .unavailable
+            case .notFound, .changed: return .unavailable
             }
         }
     }
 
-    private func subscribe(to window: WindowRef, incarnation: UInt64) async -> WindowMatch<any AXObservation> {
-        let deadline = clock.now + Self.watchTimeout
+    private func subscribe(
+        to window: WindowRef, incarnation: UInt64, until deadline: Moment
+    ) async -> WindowMatch<any AXObservation> {
         do {
             return try await lanes.withTurn(for: window.pid, until: deadline) { turn in
-                try await turn.call(until: deadline) { [self] () -> WindowMatch<any AXObservation> in
-                    switch try match(window, among: accessibility.windows(pid: window.pid)) {
-                    case .notFound: return .notFound
-                    case .ambiguous: return .ambiguous
-                    case .one(let shown):
-                        return .one(try accessibility.observeClose(of: shown, pid: window.pid) { [weak self] in
+                try await turn.call(until: deadline) { [self] in
+                    try match(window).map { shown in
+                        try accessibility.observeClose(of: shown, pid: window.pid) { [weak self] in
                             self?.windowDestroyed(window, incarnation: incarnation)
-                        })
+                        }
                     }
                 }
             }

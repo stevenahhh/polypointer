@@ -20,15 +20,13 @@ public enum Gate: String, Hashable, Sendable, CaseIterable {
 public struct GateResult: Hashable, Sendable {
     static let untested = GateResult(verdict: .untested, subVerdicts: [:])
 
+    /// Decides features that need the whole gate. Optional parts can be untested or `no-go` although
+    /// this is `go`, so a feature that needs a part asks `sub` too.
     public let verdict: Verdict
     public let subVerdicts: [String: Verdict]
 
     /// The verdict of one part; a part that is not listed is untested.
     public func sub(_ name: String) -> Verdict { subVerdicts[name] ?? .untested }
-
-    /// Whether the gate and every listed part passed. Ask `sub` for a feature that needs only
-    /// one part, and to tell an untested part from a failed one.
-    public var isGo: Bool { verdict == .go && subVerdicts.values.allSatisfy { $0 == .go } }
 }
 
 /// What was measured on this macOS build. Everything else is untested, and untested means off.

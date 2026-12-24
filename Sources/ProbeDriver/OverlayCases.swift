@@ -327,8 +327,11 @@ final class OverlayCases {
     /// The place in `shortcuts` of the one the menu names.
     static func shortcut(in title: String) -> Int? { shortcuts.firstIndex { title.hasSuffix($0.symbols) } }
 
-    private func pressShortcut(_ index: Int, _ tap: CGEventTapLocation) {
+    /// If nothing takes the shortcut, it reaches the app in front, so ProbeTarget must be that app.
+    private func pressShortcut(_ index: Int, _ tap: CGEventTapLocation) -> Bool {
+        guard targetIsFront else { return false }
         poster.key(CGKeyCode(Self.shortcuts[index].code), flags: Self.shortcuts[index].flags, tap: tap)
+        return true
     }
 
     private func shortcut(_ tally: inout Tally) async {
@@ -347,7 +350,7 @@ final class OverlayCases {
                     guard let index, let tap = way.tap else { return Outcome(notMeasured: ["stopped": "no shortcut"]) }
                     let before = await stage.stopCount()
                     let began = ProcessInfo.processInfo.systemUptime
-                    pressShortcut(index, tap)
+                    guard pressShortcut(index, tap) else { return Outcome(notMeasured: ["stopped": "ProbeTarget was not in front"]) }
                     guard await OverlayStage.wait(1, until: { await self.stage.stopCount() > before }) else {
                         return Outcome(notMeasured: ["stopped": "the posted shortcut did not arrive"])
                     }
@@ -401,7 +404,10 @@ final class OverlayCases {
             }
             if named != true { outcome.failed["noticeShown"] = 0 }
             guard outcome.failed.isEmpty, let index else { return outcome }
-            pressShortcut(index, .cgSessionEventTap)
+            guard pressShortcut(index, .cgSessionEventTap) else {
+                outcome.notMeasured["stopped"] = "ProbeTarget was not in front"
+                return outcome
+            }
             if await OverlayStage.wait(1, until: { await second.stopCount() == 1 }) {
                 outcome.metrics["stopped"] = 1
             } else {

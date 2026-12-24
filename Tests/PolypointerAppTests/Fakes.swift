@@ -178,7 +178,7 @@ struct FakeReader: WindowReader {
     }
     func waitFor(_ condition: Condition, in window: WindowRef) async throws(PerceptionError) -> Observation { Observation("holds") }
     func facts(about target: Target?, in window: WindowRef) async -> TargetAnswer {
-        .known(TargetFacts(identity: "e1", role: "button", label: label, surroundings: surroundings.value))
+        .known(TargetFacts(identity: "e1", role: "button", label: label, surroundings: surroundings.value, alsoActs: []))
     }
 }
 
@@ -195,7 +195,8 @@ struct HarmlessReader: WindowReader {
         asked.set(asked.value + 1)
         return answer ?? .known(TargetFacts(
             identity: "e1", role: "AXButton", roleOrigin: .native, clickHandlers: RiskTarget.ClickHandlers.none, label: "Search",
-            visibleText: "Search", inItem: false, isSecure: false, isDefaultButton: false, submitsForm: false, form: .none
+            visibleText: "Search", inItem: false, isSecure: false, isDefaultButton: false, submitsForm: false, form: .none,
+            alsoActs: []
         ))
     }
 }

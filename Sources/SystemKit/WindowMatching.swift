@@ -6,7 +6,8 @@ public enum WindowMatch<Found: Sendable>: Sendable {
     case one(Found)
     /// More than one window fits. The caller must refuse, never pick.
     case ambiguous
-    /// A window moved, or changed otherwise, while the two sides were compared. Ask again.
+    /// A window moved, or changed otherwise, while the two sides were compared, or the two sides disagree
+    /// about a window on screen. Ask again.
     case changed
 
     func map<Other>(_ transform: (Found) throws -> Other) rethrows -> WindowMatch<Other> {
@@ -93,6 +94,9 @@ extension WindowCatalog {
             return (.changed, after)
         }
         if case .one = found { return (mayBeAnother ? .ambiguous : found, after) }
+        // The app shows every window on screen, so when none fits, one side is ahead of the other. While a
+        // window opens, the window server lists the frames of the animation and the app the final one.
+        if case .notFound = found, Self.isOnScreen(window, in: listed) { return (.changed, after) }
         return (before == after ? found : .changed, after)
     }
 

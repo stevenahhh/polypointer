@@ -34,8 +34,9 @@ enum SeatTool: String, CaseIterable {
         again. target_unknown means that Polypointer cannot tell what is at the point you named or has the \
         focus: name an element from observe instead, if the tool takes one. indistinct_element means that \
         nothing tells the element apart from others, and observing again does not change that. other_control \
-        means that a press there would set off another control than the one you named, or more than one. \
-        Repeating it does not help: choose another element that does what you want. approval_void means that \
+        means that a press there would set off another control than the one you named, or more than one, or \
+        that this cannot be told, as on web pages in other browsers. Repeating it does not help: choose \
+        another element that does what you want, or open the page in the browser of Polypointer. approval_void means that \
         the person approved, but right before the action the target or the texts around it were not the \
         approved ones any more, or could not be read. Nothing was done and the approval is used up. Observe \
         again; if the action is still right, repeat it, and the person is asked again. surroundings_unknown \

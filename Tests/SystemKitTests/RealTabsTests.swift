@@ -78,8 +78,10 @@ struct RealTabsTests {
         for (name, window) in windows {
             let element = try #require(["B": 2, "C": 5][name])
             let frame = name == "B" ? step.shownB : step.shownC
+            // On screen for the window server, and nothing that the app shows fits: one of them is ahead.
+            let isOnScreen = (name == "B" ? step.b : step.c).isOnScreen
             let expected: WindowMatch<AXWindow> = step.matched.contains(name)
-                ? .one(Fixture.shown(Int32(element), try #require(frame), name)) : .notFound
+                ? .one(Fixture.shown(Int32(element), try #require(frame), name)) : isOnScreen ? .changed : .notFound
             #expect(try harness.catalog.match(window) == expected, "\(name)")
             let isUnselected = try await within { await harness.catalog.isUnselectedTab(window) }
             #expect(isUnselected == step.unselected.contains(name), "\(name)")

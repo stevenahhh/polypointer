@@ -122,6 +122,8 @@ public final class PromptCenter: ConfirmationPrompt {
     private var shown: Shown?
     private var state = PromptState() { didSet { if state != oldValue { surface.update(state) } } }
     private(set) var isPausing = false
+    /// No prompt appears before this moment.
+    private var gapEnd: Moment?
     private var press: Press?
     private var nextID: UInt64 = 0
     private var isClosed = false
@@ -263,7 +265,8 @@ public final class PromptCenter: ConfirmationPrompt {
             if case .newApp(let app) = request.subject { pace.ended(app, approved: answer == .approved, at: clock.now) }
             self.shown = nil
             surface.hide()
-            if !pending.isEmpty { startPause() }
+            gapEnd = clock.now + Self.pause
+            showNext()
         }
         countWaiting()
         request.continuation.resume(returning: answer)
@@ -274,10 +277,11 @@ public final class PromptCenter: ConfirmationPrompt {
         if shown != nil { state.waiting = pending.count - 1 }
     }
 
-    private func startPause() {
+    private func startPause(until end: Moment) {
         isPausing = true
-        startTimer(until: clock.now + Self.pause) { [weak self] in
+        startTimer(until: end) { [weak self] in
             self?.isPausing = false
+            self?.gapEnd = nil
             self?.showNext()
         }
     }
@@ -302,6 +306,8 @@ public final class PromptCenter: ConfirmationPrompt {
                 settle(next.id, .unanswered)
                 continue
             }
+            // Also for a request that came only after the last answer.
+            if let gapEnd, now < gapEnd { return startPause(until: gapEnd) }
             let end = min(now + timeout, next.answerBy ?? now + timeout)
             surface.show(next.subject, id: next.id)
             state = PromptState()

@@ -49,6 +49,7 @@ struct MenuTests {
     }
 
     private func deny(_ app: ConnectingApp) async throws {
+        try await harness.prompt.pause()
         let task = try await harness.prompt.ask(.newApp(app))
         harness.prompt.settle()
         harness.prompt.click(.deny)

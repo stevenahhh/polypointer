@@ -136,6 +136,7 @@ struct ConnectionPromptTests {
     private func answer(_ task: Task<PromptAnswer, Never>) async throws -> PromptAnswer { try await within { await task.value } }
 
     private func timesOut(_ signer: ProgramSigner) async throws {
+        try await prompt.pause()
         let task = try await ask(signer)
         prompt.clock.advance(by: .seconds(60))
         #expect(try await answer(task) == .unanswered)

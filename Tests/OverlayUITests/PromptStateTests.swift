@@ -40,6 +40,19 @@ struct PromptStateTests {
         #expect(try await answer(task) == .approved)
     }
 
+    @Test func aRequestRightAfterAnAnswerIsNotTakenForTheSamePrompt() async throws {
+        let first = try await prompt.ask()
+        prompt.settle()
+        prompt.click(.approve)
+        #expect(try await answer(first) == .approved)
+        let second = try await prompt.ask()
+        #expect(!prompt.surface.isVisible && prompt.surface.history.count == 1)
+        try await prompt.pause()
+        #expect(prompt.surface.isVisible && prompt.surface.history.count == 2)
+        prompt.center.cancelAll()
+        #expect(try await answer(second) == .unanswered)
+    }
+
     @Test func thePromptKnowsHowManyRequestsWait() async throws {
         var tasks = [try await prompt.ask()]
         #expect(prompt.surface.state.waiting == 0)

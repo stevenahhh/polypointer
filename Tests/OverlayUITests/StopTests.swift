@@ -59,6 +59,7 @@ struct StopTests {
         try await within { await resume.value }
         #expect(harness.control.calls == ["stop"])
 
+        try await harness.prompt.pause()
         let later = try #require(overlay.askToResume())
         try await harness.prompt.surface.shown.wait(for: 2)
         harness.showEngine()

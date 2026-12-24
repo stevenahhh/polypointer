@@ -353,6 +353,8 @@ struct PageScriptTests {
         ("<a href=# aria-label=B><button aria-label=T class=in>x</button></a>", "T and B"),
         ("<label aria-label=T>x<input type=checkbox aria-label=B style='position:absolute;left:300px'></label>", "B"),
         ("<label>x<input aria-label=T class=in></label>", "T"),
+        ("<label>I accept <a href=# aria-label=T class=in>the terms</a><input type=checkbox aria-label=B></label>", "T"),
+        ("<label>I accept <a href=#>the terms</a><input type=checkbox aria-label=T></label>", "T"),
         ("<div role=group aria-label=T><p class=in>plain</p></div>", "T"),
         ("<details><summary aria-label=T>x<i class=in>y</i></summary></details>", "T"),
     ])

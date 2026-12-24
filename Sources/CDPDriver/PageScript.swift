@@ -374,13 +374,20 @@ enum PageScript {
       const actsItself = (el) => (tagOf(el) === 'input' ? get(el, 'type') !== 'hidden'
         : ['button', 'summary', 'textarea', 'select'].includes(tagOf(el)) || isLink(el) || isEditingHost(el));
       // Everything that a click on these nodes reaches: the nodes, all that is around them, and the same for
-      // the control of every label on the way.
+      // the control of every label on the way. A label leaves its control alone when the click met one of these
+      // inside of it.
       const reachOf = (...starts) => {
-        const reached = new Set();
+        const reached = new Set(), free = new Set();
         const walk = (start) => {
-          for (let node = start; node && !reached.has(node); node = parentOf(node)) {
+          let isMet = false;
+          for (let node = start; node && !(isMet ? reached : free).has(node); node = parentOf(node)) {
             reached.add(node);
-            if (isElement(node) && tagOf(node) === 'label') walk(get(node, 'control'));
+            if (!isElement(node)) continue;
+            isMet ||= isLink(node) || ['button', 'select', 'textarea'].includes(tagOf(node))
+              || (tagOf(node) === 'input' && get(node, 'type') !== 'hidden');
+            if (isMet) continue;
+            free.add(node);
+            if (tagOf(node) === 'label') walk(get(node, 'control'));
           }
         };
         starts.forEach(walk);

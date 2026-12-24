@@ -8,7 +8,10 @@ final class PermissionView: NSView {
 
     init(rows: [PermissionCenter.Row], text: Localizer, onRequest: @escaping @MainActor (Permission) -> Void) {
         super.init(frame: .zero)
-        let stack = NSStackView(views: [Self.label(text(.permissionIntro), size: 13, color: .labelColor, width: Self.innerWidth)])
+        let intro = NSTextField.wrapping(
+            text(.permissionIntro), font: .systemFont(ofSize: 13), color: .labelColor, width: Self.innerWidth
+        )
+        let stack = NSStackView(views: [intro])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 18
@@ -53,8 +56,8 @@ final class PermissionView: NSView {
         // A wrapping label has no width of its own, so it gets what the state leaves over.
         let textWidth = innerWidth - spacing - ceil(state.fittingSize.width)
         let texts = NSStackView(views: [
-            label(text(name), size: 13, weight: .semibold, color: .labelColor, width: textWidth),
-            label(text(use), size: 12, color: .secondaryLabelColor, width: textWidth),
+            NSTextField.wrapping(text(name), font: .systemFont(ofSize: 13, weight: .semibold), color: .labelColor, width: textWidth),
+            NSTextField.wrapping(text(use), font: .systemFont(ofSize: 12), color: .secondaryLabelColor, width: textWidth),
         ])
         texts.orientation = .vertical
         texts.alignment = .leading
@@ -63,19 +66,6 @@ final class PermissionView: NSView {
         let line = NSStackView(views: [texts, state])
         line.spacing = spacing
         return line
-    }
-
-    private static func label(
-        _ text: String, size: CGFloat, weight: NSFont.Weight = .regular, color: NSColor, width: CGFloat
-    ) -> NSTextField {
-        let label = NSTextField(wrappingLabelWithString: text)
-        label.font = .systemFont(ofSize: size, weight: weight)
-        label.textColor = color
-        label.isSelectable = false
-        label.lineBreakStrategy = .hangulWordPriority
-        label.preferredMaxLayoutWidth = width
-        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        return label
     }
 
     private final class RequestButton: NSButton {

@@ -86,19 +86,19 @@ extension WindowCatalog {
            !accessibility.isPutAway(shown, pid: window.pid) {
             return (.changed, before)
         }
+        // Read before the second answer, which then shows a switch in between.
+        let mayBeAnother = if case .one(let shown) = found { try mayBeAnotherTab(window, of: shown, in: listed) } else { false }
         let after = try accessibility.windows(pid: window.pid)
         guard found == WindowMatching.accessibilityWindow(for: window, among: after, in: listed) else {
             return (.changed, after)
         }
-        if case .one(let shown) = found {
-            return (try mayBeAnotherTab(window, of: shown, in: listed) ? .ambiguous : found, after)
-        }
+        if case .one = found { return (mayBeAnother ? .ambiguous : found, after) }
         return (before == after ? found : .changed, after)
     }
 
     private func mayBeAnotherTab(_ window: WindowRef, of shown: AXWindow, in listed: [WindowInfo]) throws -> Bool {
         guard let info = listed.first(where: { $0.window == window }) else { return false }
-        return TabRules.mayBeAnotherTab(info, of: shown, bars: try accessibility.tabBars(of: shown))
+        return TabRules.mayBeAnotherTab(info, of: shown, bars: try accessibility.tabBars(of: shown), in: listed)
     }
 
     private static func isOnScreen(_ window: WindowRef, in listed: [WindowInfo]) -> Bool {
@@ -110,14 +110,14 @@ extension WindowCatalog {
     func focus(of pid: Int32) throws -> (focus: HumanFocus?, shown: [AXWindow]) {
         let before = try read(pid)
         let listed = try windows()
-        let after = try read(pid)
         let focus = Self.focus(before, pid: pid, in: listed)
-        let isStable = before.focused == after.focused && focus == Self.focus(after, pid: pid, in: listed)
-        if isStable, case .window(let window)? = focus, let focused = after.focused,
-           try mayBeAnotherTab(window, of: focused, in: listed) {
-            return (nil, after.all)
+        var mayBeAnother = false
+        if case .window(let window)? = focus, let focused = before.focused {
+            mayBeAnother = try mayBeAnotherTab(window, of: focused, in: listed)
         }
-        return (isStable ? focus : nil, after.all)
+        let after = try read(pid)
+        let isStable = before.focused == after.focused && focus == Self.focus(after, pid: pid, in: listed)
+        return (isStable && !mayBeAnother ? focus : nil, after.all)
     }
 
     private func read(_ pid: Int32) throws -> AXWindows {

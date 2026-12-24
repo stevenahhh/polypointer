@@ -78,6 +78,39 @@ struct WindowTabsTests {
         #expect(try catalog.focus(of: Fixture.editor).focus == nil)
     }
 
+    /// The same, when the tab bar does not tell: tabs with names of their own, or a window without a title.
+    @Test(arguments: ["A", nil] as [String?])
+    func aTabIsNotTakenForAnotherWhateverTheTabsAreCalled(_ shownTitle: String?) throws {
+        let front = Fixture.shown(2, Fixture.frameA, shownTitle)
+        harness.server.set([Fixture.infoA, Fixture.info(Fixture.b, Fixture.frameB, shownTitle ?? "", onScreen: false)])
+        harness.accessibility.setWindows([front], pid: Fixture.editor)
+        harness.accessibility.setFocused(front, pid: Fixture.editor)
+        harness.accessibility.setTabs([Harness.tab("One", false), Harness.tab("Two", true)], of: front)
+        #expect(try catalog.match(Fixture.a) == .ambiguous)
+        #expect(try catalog.focus(of: Fixture.editor).focus == nil)
+    }
+
+    /// The person goes back to A right after the app answered for the second time, and B has no tab bar then.
+    @Test func aSwitchBackDuringTheMatchDoesNotHideTheTabBar() throws {
+        let front = Fixture.shown(2, Fixture.frameA, "A")
+        harness.server.set([Fixture.infoA, Fixture.info(Fixture.b, Fixture.frameB, "A", onScreen: false)])
+        harness.accessibility.setWindows([front], pid: Fixture.editor)
+        harness.accessibility.setTabs([Harness.tab("A", false), Harness.tab("A", true)], of: front)
+        let reads = Atomic(0)
+        harness.accessibility.afterEachCall { [accessibility = harness.accessibility] in
+            if reads.add(1, ordering: .relaxed).newValue == 2 { accessibility.setTabs([], of: front) }
+        }
+        #expect(try catalog.match(Fixture.a) == .ambiguous)
+    }
+
+    /// AppKit keeps hidden windows without a title, and they must not make every tab ambiguous.
+    @Test func theSelectedTabIsMatchedBesideHiddenWindowsWithoutATitle() throws {
+        harness.showTabs()
+        let untitled = Fixture.info(WindowRef(pid: Fixture.editor, windowID: 7), Fixture.framePage, "", onScreen: false)
+        harness.server.set([Fixture.infoA, Fixture.info(Fixture.b, Fixture.frameB, "B", onScreen: false), untitled])
+        #expect(try catalog.match(Fixture.a) == .one(Fixture.shownA))
+    }
+
     @Test func aTabBarThatChangesDuringTheQuestionSettlesNothing() async throws {
         harness.showTabs()
         let reads = Atomic(0)

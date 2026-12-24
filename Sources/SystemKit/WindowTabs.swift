@@ -51,11 +51,14 @@ enum TabRules {
 
     /// Whether the window listed as `info` may be another tab of the shown one. Right after a switch the
     /// window server still lists the tab that was selected before, at the frame where the app shows the new one.
-    static func mayBeAnotherTab(_ info: WindowInfo, of shown: AXWindow, bars: [[AXTab]]) -> Bool {
-        guard let bar = tabBar(bars, of: shown) else { return false }
-        return bar.contains { tab in
-            guard let title = tab.title, let listed = info.title, !title.isEmpty, !listed.isEmpty else { return !tab.isSelected }
-            return !tab.isSelected && title == listed
+    /// The names in the tab bar do not count, because a tab can have one of its own: only titles that are both
+    /// known, and that no hidden window of the app shares, tell the two apart. Tabs inside a window look the same
+    /// and are refused with it.
+    static func mayBeAnotherTab(_ info: WindowInfo, of shown: AXWindow, bars: [[AXTab]], in listed: [WindowInfo]) -> Bool {
+        guard bars.contains(where: { $0.count > 1 }) else { return false }
+        guard let title = shown.title, !title.isEmpty, info.title?.isEmpty == false else { return true }
+        return listed.contains {
+            $0.window.pid == info.window.pid && $0.window != info.window && $0.layer == 0 && !$0.isOnScreen && $0.title == title
         }
     }
 

@@ -69,15 +69,11 @@ struct RealTabsTests {
                 [Harness.tab("B", step.shownB != nil), Harness.tab("C", step.shownC != nil)], of: shown[1])
         }
         harness.accessibility.setWindows(shown, pid: Fixture.editor)
-        // The untitled ones are windows that AppKit keeps for itself.
-        let own = [CGRect(x: 0, y: 669, width: 500, height: 500), CGRect(x: 0, y: 0, width: 1800, height: 39)]
         harness.server.set([
             Fixture.info(Fixture.a, frameA, "A"),
             Fixture.info(Fixture.b, step.b.frame, "B", onScreen: step.b.isOnScreen),
             Fixture.info(WindowRef(pid: Fixture.editor, windowID: 5), step.c.frame, "C", onScreen: step.c.isOnScreen),
-        ] + own.enumerated().map { index, frame in
-            Fixture.info(WindowRef(pid: Fixture.editor, windowID: UInt32(20 + index)), frame, "", onScreen: false)
-        })
+        ])
 
         for (name, window) in windows {
             let element = try #require(["B": 2, "C": 5][name])

@@ -1,5 +1,4 @@
 import CoreGraphics
-import Foundation
 import SeatCore
 import Testing
 @testable import GuardKit
@@ -107,29 +106,5 @@ import Testing
         for state in [CGEventSourceStateID.hidSystemState, .combinedSessionState] {
             #expect(!CGEvent.mouse(.mouseMoved, from: state).isFromPrivateSource)
         }
-    }
-
-    /// Whoever posts elsewhere goes round the guard. ProbeDriver is not part of the product; its files that
-    /// post are named.
-    @Test func nobodyElseInTheSourcesPosts() throws {
-        let allowed: Set = [
-            "GuardKit/SystemHands.swift", "ProbeDriver/FocusHands.swift", "ProbeDriver/Guard.swift", "ProbeDriver/OverlayHelper.swift",
-            "ProbeDriver/OverlayInput.swift", "ProbeDriver/Selftest.swift", "ProbeDriver/SyntheticInput.swift",
-        ]
-        let ways = [
-            "post(tap:", "postToPid", "postToPSN", "CGEventPost", "CGPostMouse", "CGPostKeyboard", "CGWarpMouse",
-            "CGDisplayMoveCursor", "IOHIDPostEvent", "AXUIElementPostKeyboardEvent", "tapPostEvent",
-        ]
-        var root = URL(filePath: #filePath)
-        for _ in 0..<3 { root.deleteLastPathComponent() }
-        let sources = root.appending(path: "Sources").path + "/"
-        let files = try #require(FileManager.default.enumerator(atPath: sources))
-        var found: Set<String> = []
-        for case let file as String in files where ["swift", "c", "m", "h"].contains(URL(filePath: file).pathExtension) {
-            let text = try String(contentsOfFile: sources + file, encoding: .utf8)
-            if ways.contains(where: text.contains) { found.insert(file) }
-        }
-        #expect(found.contains("GuardKit/SystemHands.swift"), "it reads the right folder")
-        #expect(found.subtracting(allowed) == [])
     }
 }

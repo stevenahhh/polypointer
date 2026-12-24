@@ -300,7 +300,6 @@ enum FocusGate {
         return ExitCode.failure
     }
 
-
     static func preconditions(_ next: Case, _ state: ProbeEvent, pid: pid_t) -> [String: Bool] {
         if next.needsInactiveTarget {
             return ["targetInactive": state.bool("active") == false && state.int("frontmostPid") != Int(pid)]

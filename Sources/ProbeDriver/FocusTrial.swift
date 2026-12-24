@@ -353,7 +353,8 @@ struct FocusTrial {
             notMeasured["selectionChanged"] = "ProbeTarget did not report the selection"
         }
         for (name, good) in Self.wanted where metrics[name].map({ $0 != good }) == true { report(name, metrics[name]!) }
-        // A recipe has to work, so there a call that fails is a failure. A variant that was not tried did not lose.
+        // A recipe has to work: there only the result counts, and the error of a call goes into the detail. A
+        // variant of the diagnosis whose call failed was not tried and did not lose.
         if miss == nil {
             func untried(_ names: [String], _ why: String) {
                 for name in names {

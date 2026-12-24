@@ -14,7 +14,7 @@ public struct ElementRiskClassifier: RiskClassifier {
 
     /// A click is rated as the riskiest of all controls it sets off. Typing, keys and pointer drags that would
     /// set off several are refused, and so is a click that nobody could judge. All of them are refused when it
-    /// is not known what else they set off.
+    /// is not known what else they set off. Text that accessibility inserts is not: it presses nothing.
     ///
     /// Rates the action for one backend, and for no other. Without a backend any of them may perform it,
     /// so that rating is never lower than the one for any single backend. Label and identity do not
@@ -41,7 +41,8 @@ public struct ElementRiskClassifier: RiskClassifier {
             )
         case .typeText(let text, let target):
             let found = await resolve(target)
-            if let found, found.alsoActs != [] { return Self.setsOffOthers }
+            let isInserted = backend == .accessibility
+            if let found, found.alsoActs != [], !(isInserted && found.alsoActs == nil) { return Self.setsOffOthers }
             let presses = text.unicodeScalars.contains { CharacterSet.controlCharacters.union(.newlines).contains($0) }
             return RiskAssessment(
                 level: presses ? .risky : found?.typingLevel(by: backend) ?? .risky,

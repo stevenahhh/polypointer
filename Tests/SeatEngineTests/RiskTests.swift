@@ -460,6 +460,44 @@ private extension RiskControl {
         #expect(await rated(alice, .unknown) == .unknown)
     }
 
+    @Test func textInsertedByAccessibilityIsRatedThoughTheOthersAreUnknown() async {
+        func rated(_ others: [RiskTarget]?, _ backend: BackendKind?) async -> RiskAssessment {
+            let classifier = ElementRiskClassifier(resolver: FakeElements([place: pressed("Message", alsoActs: others)]))
+            return await classifier.classify(.typeText("y", into: place), context: context, by: backend)
+        }
+        for backend in BackendKind.allCases.map(Optional.some) + [nil] {
+            #expect(await rated(nil, backend).refusal == (backend == .accessibility ? nil : .otherControl), "\(String(describing: backend))")
+            #expect(await rated([folder], backend).refusal == .otherControl)
+        }
+        #expect(await rated(nil, .accessibility).level == .risky)
+    }
+
+    @Test(arguments: [true, false])
+    func textIsInsertedAfterAnApprovalButNeverTypedInstead(isInserted: Bool) async throws {
+        let ax = FakeBackend(.accessibility, script: isInserted ? FakeBackend.verified : FakeBackend.failing(.notDispatched(.unsupported)))
+        let keys = FakeBackend(.processEvents)
+        let gate = HumanGate()
+        let elements = FakeElements([place: pressed("Message", alsoActs: nil)])
+        let h = try Harness([ax, keys], classifier: ElementRiskClassifier(resolver: elements), gate: gate)
+
+        let receipt = try await h.perform(.typeText("y", into: place), try await h.seat())
+        #expect(receipt.outcome == (isInserted ? Fixture.verifiedClick : .refused(.otherControl)))
+        #expect(gate.requests.count == 1)
+        #expect(ax.performCount == 1)
+        #expect(keys.performCount == 0)
+    }
+
+    @Test func textThatWouldBeTypedAsksNobodyWhenTheOthersAreUnknown() async throws {
+        let keys = FakeBackend(.processEvents)
+        let gate = HumanGate()
+        let elements = FakeElements([place: pressed("Message", alsoActs: nil)])
+        let h = try Harness([keys], classifier: ElementRiskClassifier(resolver: elements), gate: gate)
+
+        #expect(try await h.perform(.typeText("y", into: place), try await h.seat()).outcome == .refused(.otherControl))
+        #expect(gate.requests.isEmpty)
+        #expect(keys.performCount == 0)
+    }
+
     @Test func harmlessControlsTogetherAskNobody() async throws {
         let backend = FakeBackend(.accessibility)
         let gate = HumanGate(approvals: 0)

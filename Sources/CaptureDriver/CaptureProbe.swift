@@ -47,6 +47,10 @@ import SystemKit
     /// was started.
     public fileprivate(set) var pictureStart: UInt64?
     public fileprivate(set) var pictureEnd: UInt64?
+    /// On the same clock: when the last size lookup before the picture call began, and when the first one
+    /// after it ended. A window that has another size only between them is not noticed.
+    public fileprivate(set) var lookupBeforePicture: UInt64?
+    public fileprivate(set) var lookupAfterPicture: UInt64?
     /// How long before the return the last answers were asked for.
     public fileprivate(set) var answerAge: Duration?
     fileprivate var sizeChanged = false
@@ -206,9 +210,16 @@ private struct MeasuredLookup: WindowLookup {
 
     func facts(of window: WindowRef) throws -> WindowFacts? {
         record.asked(at: clock.now)
+        let began = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW)
         let facts = try base.facts(of: window)
+        let ended = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW)
         if let size = facts?.size {
             record.update { measurement in
+                if measurement.pictureStart == nil {
+                    measurement.lookupBeforePicture = began
+                } else if measurement.lookupAfterPicture == nil {
+                    measurement.lookupAfterPicture = ended
+                }
                 if let first = measurement.windowSize {
                     if !CaptureGeometry.isSame(first, size) { measurement.sizeChanged = true }
                 } else {

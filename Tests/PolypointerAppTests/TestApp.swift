@@ -101,7 +101,7 @@ final class TestApp {
     private let first: TestApp?
 
     init(
-        drivers: Drivers = Drivers(), refusal: HostRefusal? = nil, capabilities: CapabilityReport = CapabilityReport(json: nil, osBuild: "X"),
+        drivers: Drivers = Drivers(), connect: ((SystemServices, any EngineClock) -> Drivers)? = nil, refusal: HostRefusal? = nil, capabilities: CapabilityReport = CapabilityReport(json: nil, osBuild: "X"),
         environment: [String: String] = [:], delegated: Bool = false, beside first: TestApp? = nil,
         onProcessEnd: @escaping @Sendable () -> Void = {}
     ) throws {
@@ -124,7 +124,7 @@ final class TestApp {
         edges.capabilities = capabilities
         edges.environment = environment
         edges.permissions = Permissions(check: { [granted] in granted.value.contains($0) }, prompt: { _ in false })
-        edges.drivers = drivers
+        edges.drivers = connect?(services, clock) ?? drivers
         edges.text = AppText(languages: ["en"])
         edges.makeOverlay = { [clock, surface, registrar, access, uptime] control, directory, _, _, items in
             let ticker = FakeTicker(), names = SeatNames(directory: directory, text: Localizer(preferences: ["en"]))
@@ -179,6 +179,7 @@ final class TestApp {
 
     deinit { try? FileManager.default.removeItem(atPath: directory) }
 
+    var services: SystemServices { edges.services }
     var host: SeatHost { composition.host }
     var overlay: SeatOverlay { composition.overlay }
     var socket: String { (first?.directory ?? directory) + "/run/s" }

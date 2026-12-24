@@ -1,3 +1,5 @@
+import Foundation
+
 /// The texts that tell the person which item an action is about, such as the name in the row of a
 /// Delete button. A driver gives them nearest first and never the value of a secure field. The prompt
 /// shows them, and an approval holds only while they stay the same.
@@ -38,6 +40,19 @@ public struct Surroundings: Hashable, Sendable {
             [texts, others].filter { place < $0.count }.map { $0[place] }
         }
         return Surroundings(texts: Self.shortened(turns), whole: [whole, other.whole].hashValue)
+    }
+
+    /// Whether the whole text is a time that goes on by itself: seconds, minutes or hours ago or left, or a
+    /// clock with seconds. Drivers leave such a text out before they give or compare surroundings, or it
+    /// would void every approval. Everything else stays, also "10:30", "2 days ago" and a percentage,
+    /// because it can be what tells two items apart.
+    public static func changesByItself(_ text: String) -> Bool {
+        let korean = #/\s*(방금(\s?전)?|(약\s?)?[0-9]+\s?(초|분|시간)\s?(전|후|남음))\s*/#
+        let english = #/\s*(just now|(about\s)?([0-9]+|an?)\s?(s|secs?|seconds?|m|mins?|minutes?|h|hrs?|hours?)\s(ago|left|remaining))\s*/#
+        let clock = #/\s*((오전|오후)\s?)?[0-9]{1,2}:[0-9]{2}:[0-9]{2}(\s?(am|pm))?\s*/#
+        let plain = visible(text).precomposedStringWithCanonicalMapping
+        return plain.wholeMatch(of: korean) != nil || plain.wholeMatch(of: english.ignoresCase()) != nil
+            || plain.wholeMatch(of: clock.ignoresCase()) != nil
     }
 
     /// Without the characters that show nothing and with single spaces between words, so that neither

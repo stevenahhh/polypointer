@@ -1,3 +1,4 @@
+import Foundation
 import SeatCore
 import Testing
 
@@ -41,6 +42,22 @@ import Testing
         #expect(from.joined(with: to).texts == ["Alice", "Trash", "Team"])
         #expect(from.joined(with: .unknown) == .unknown)
         #expect(Surroundings.unknown.joined(with: to) == .unknown)
+    }
+
+    @Test(arguments: [
+        "방금", "방금 전", "3분 전", "약 2시간 전", "45초 남음", " 5 min ago ", "2 minutes ago", "an hour ago", "Just now", "30 seconds left",
+        "12:04:33", "오후 3:04:05", "1:02:03 PM", "3분 전".decomposedStringWithCanonicalMapping, "3\u{200B}분 전",
+    ])
+    func timeThatGoesOnIsRecognised(text: String) {
+        #expect(Surroundings.changesByItself(text))
+    }
+
+    @Test(arguments: [
+        "", "Alice", "10:30", "오후 3:30", "2 days ago", "3일 전", "12월 30일", "+2.1%", "45%", "50,000원", "Order #4821", "3분 카레",
+        "Alice, 2 min ago", "Deleted 2 min ago", "minutes ago",
+    ])
+    func textThatCanTellItemsApartStays(text: String) {
+        #expect(!Surroundings.changesByItself(text))
     }
 
     @Test func textsAreNotInDescriptions() {

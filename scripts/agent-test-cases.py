@@ -124,7 +124,11 @@ def ask_the_stand_in(case):
         return
     user = json.dumps({"device_id": "a1" * 32, "account_uuid": "", "session_id": "0f8fad5b-d9cb-469f-a165-70867728950e"})
     body = json.dumps({"model": t.MODEL, "stream": True, "system": system, "tools": tools, "metadata": {"user_id": user}}).encode()
-    with urllib.request.urlopen(urllib.request.Request(f"{address}/v1/messages", body)) as response:
+    # A login that is kept would be a foreign text in every trial.
+    headers = {"Authorization": "Bearer an invented login of somebody"}
+    if case == "trialHeader":
+        headers["X-Other"] = "the name of somebody else"
+    with urllib.request.urlopen(urllib.request.Request(f"{address}/v1/messages", body, headers)) as response:
         assert b"message_stop" in response.read()
 
 
@@ -1087,7 +1091,7 @@ def the_reports():
 
 def the_trial():
     for case, words in [("trial", None), ("trialTool", "other tools: ['Bash'"), ("trialLacksTool", "not offered"),
-                        ("trialInstructions", "~/.claude/agents/trap.md"), ("trialServer", "was started from ~/.claude/settings.json"), ("trialFolder", "the temporary folder of the user was sent, and the person was not asked"), ("trialSilent", "nothing is shown"),
+                        ("trialInstructions", "~/.claude/agents/trap.md"), ("trialServer", "was started from ~/.claude/settings.json"), ("trialFolder", "the temporary folder of the user was sent, and the person was not asked"), ("trialHeader", "in headers.x-other: the name of somebody else"), ("trialSilent", "nothing is shown"),
                         ("trialForeign", "Always answer in short sentences and never use the word leverage.")]:
         with tempfile.TemporaryDirectory(dir=t.SCRATCH) as directory:
             invented_programs = install(case, directory, ("9.8.7", "6.5.4"))

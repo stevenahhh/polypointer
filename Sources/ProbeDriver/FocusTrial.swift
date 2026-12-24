@@ -11,8 +11,9 @@ struct FocusShape: Equatable {
     var acquire = Acquire.none
     var acceptsFirstMouse = false
     var clickState = 1
-    /// Built by NSEvent with the window number and the location inside the window, instead of by CGEvent.
+    /// Carries the number of its window, for which CGEvent has no public field: AppKit reads 0 from the others.
     var windowBound = false
+    var timestamped = false
     var source = Source.privateState
     var holdMs = 0
     var movedFirst = false
@@ -28,6 +29,7 @@ struct FocusShape: Equatable {
         ("keyAXFocusedWindow", FocusShape(acquire: .axFocusedWindow)),
         ("clickState2", FocusShape(clickState: 2)),
         ("windowBound", FocusShape(windowBound: true)),
+        ("timestamped", FocusShape(timestamped: true)),
         ("hidSource", FocusShape(source: .hidSystemState)),
         ("sessionSource", FocusShape(source: .combinedSessionState)),
         ("heldDown", FocusShape(holdMs: 60)),

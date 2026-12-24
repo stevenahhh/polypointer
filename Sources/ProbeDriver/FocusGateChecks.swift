@@ -1,4 +1,4 @@
-import CoreGraphics
+import AppKit
 import Foundation
 
 /// `focus-gate --self-test`: the trials of this gate against a simulated ProbeTarget with its own clock.
@@ -39,6 +39,14 @@ enum FocusGateChecks {
         let plain = FocusShape.causes[0].shape
         for (name, shape) in FocusShape.causes.dropFirst() {
             check("\(name) differs from the baseline in one factor", factors(shape, plain) == 1)
+        }
+
+        for (name, shape) in FocusShape.causes.dropFirst() {
+            let own = ["clickState2", "windowBound", "timestamped", "hidSource", "sessionSource"].contains(name)
+            for type in [CGEventType.leftMouseDown, .leftMouseUp] {
+                let differing = zip(traits(type, plain), traits(type, shape)).filter { $0 != $1 }.count
+                check("the event of \(name) differs in \(own ? "one trait" : "none")", differing == (own ? 1 : 0))
+            }
         }
 
         // What must never count as a success.
@@ -115,9 +123,26 @@ enum FocusGateChecks {
         return failed == 0 ? ExitCode.ok : ExitCode.failure
     }
 
+    /// What the public fields of an event that is never posted say.
+    private static func traits(_ type: CGEventType, _ shape: FocusShape) -> [String] {
+        let spot = FocusSpot(window: 77, global: CGPoint(x: 600, y: 500), local: CGPoint(x: 210, y: 57))
+        guard let event = LiveFocusHands.event(type, shape, spot, tag: 4242) else { return [] }
+        let fields: [CGEventField] = [
+            .mouseEventNumber, .mouseEventClickState, .mouseEventButtonNumber, .mouseEventDeltaX, .mouseEventDeltaY,
+            .mouseEventSubtype, .mouseEventWindowUnderMousePointer, .mouseEventWindowUnderMousePointerThatCanHandleThisEvent,
+            .eventSourceUserData, .eventSourceUnixProcessID, .eventTargetUnixProcessID,
+        ]
+        let state = event.getIntegerValueField(.eventSourceStateID)  // a private source has a new number each time
+        return fields.map { "\(event.getIntegerValueField($0))" } + [
+            state == 0 ? "session" : state == 1 ? "hid" : "private", "\(event.timestamp == 0)", "\(event.flags.rawValue)",
+            "\(event.getDoubleValueField(.mouseEventPressure))", "\(event.location)",
+            "\(NSEvent(cgEvent: event)?.windowNumber ?? -1)",
+        ]
+    }
+
     private static func factors(_ a: FocusShape, _ b: FocusShape) -> Int {
         [a.acquire != b.acquire, a.acceptsFirstMouse != b.acceptsFirstMouse, a.clickState != b.clickState,
-         a.windowBound != b.windowBound, a.source != b.source, a.holdMs != b.holdMs, a.movedFirst != b.movedFirst,
+         a.windowBound != b.windowBound, a.timestamped != b.timestamped, a.source != b.source, a.holdMs != b.holdMs, a.movedFirst != b.movedFirst,
          a.exposed != b.exposed].filter { $0 }.count
     }
 }

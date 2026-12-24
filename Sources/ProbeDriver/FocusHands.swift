@@ -47,7 +47,7 @@ final class LiveFocusHands: FocusHands {
             wheel2: 0, wheel3: 0)
         else { return false }
         event.location = spot.global
-        mark(event, spot)
+        Self.mark(event, spot, tag)
         event.postToPid(pid)
         return true
     }
@@ -80,7 +80,17 @@ final class LiveFocusHands: FocusHands {
     }
 
     private func event(_ type: CGEventType, _ shape: FocusShape, _ spot: FocusSpot) -> CGEvent? {
+        Self.event(type, shape, spot, tag: tag)
+    }
+
+    static func event(_ type: CGEventType, _ shape: FocusShape, _ spot: FocusSpot, tag: UInt64) -> CGEvent? {
         let clicks = type == .mouseMoved ? 0 : shape.clickState
+        let state: CGEventSourceStateID = switch shape.source {
+        case .privateState: .privateState
+        case .hidSystemState: .hidSystemState
+        case .combinedSessionState: .combinedSessionState
+        }
+        let source = CGEventSource(stateID: state)
         let event: CGEvent?
         if shape.windowBound {
             let kind: NSEvent.EventType = switch type {
@@ -89,25 +99,26 @@ final class LiveFocusHands: FocusHands {
             default: .mouseMoved
             }
             event = NSEvent.mouseEvent(
-                with: kind, location: spot.local, modifierFlags: [], timestamp: now, windowNumber: spot.window,
+                with: kind, location: spot.local, modifierFlags: [], timestamp: 0, windowNumber: spot.window,
                 context: nil, eventNumber: 0, clickCount: clicks, pressure: type == .leftMouseDown ? 1 : 0)?.cgEvent
+            // NSEvent chooses a source and a time of its own, which would be two more factors.
+            event?.setSource(source)
+            event?.timestamp = 0
             event?.location = spot.global
         } else {
-            let state: CGEventSourceStateID = switch shape.source {
-            case .privateState: .privateState
-            case .hidSystemState: .hidSystemState
-            case .combinedSessionState: .combinedSessionState
-            }
             event = CGEvent(
-                mouseEventSource: CGEventSource(stateID: state), mouseType: type, mouseCursorPosition: spot.global,
+                mouseEventSource: source, mouseType: type, mouseCursorPosition: spot.global,
                 mouseButton: .left)
             event?.setIntegerValueField(.mouseEventClickState, value: Int64(clicks))
         }
-        if let event { mark(event, spot) }
+        // The session source brings the modifier keys the person holds, which would be a second factor.
+        event?.flags = []
+        if shape.timestamped { event?.timestamp = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) }
+        if let event { mark(event, spot, tag) }
         return event
     }
 
-    private func mark(_ event: CGEvent, _ spot: FocusSpot) {
+    private static func mark(_ event: CGEvent, _ spot: FocusSpot, _ tag: UInt64) {
         event.setIntegerValueField(.eventSourceUserData, value: Int64(bitPattern: tag))
         event.setIntegerValueField(.mouseEventWindowUnderMousePointer, value: Int64(spot.window))
         event.setIntegerValueField(.mouseEventWindowUnderMousePointerThatCanHandleThisEvent, value: Int64(spot.window))

@@ -54,8 +54,22 @@ EMAIL = re.compile(rb"[A-Za-z0-9._%+-]{1,64}@([A-Za-z0-9][A-Za-z0-9-]*(?:\.[A-Za
 SCALE_SUFFIX = re.compile(r"[0-9]x\.(?:png|jpe?g|gif|heic|webp|pdf|svg|tiff?)")
 
 
-def has_letter_and_digit(value):
-    return re.search(rb"[A-Za-z]", value) is not None and re.search(rb"[0-9]", value) is not None
+# A dotted name such as SecureEnclave.P256.Signing and a variable reference such as $NAME are not values.
+DOTTED_NAME = re.compile(rb"[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)+")
+VARIABLE_REFERENCE = re.compile(rb"\$[A-Za-z_][A-Za-z0-9_]*")
+
+
+def looks_like_secret(value):
+    """A value that is not a name or a reference and mixes letters and digits, has a symbol, or is digits only.
+    Letters only is not searched: an identifier looks the same."""
+    if DOTTED_NAME.fullmatch(value) or VARIABLE_REFERENCE.fullmatch(value):
+        return False
+    return ((re.search(rb"[A-Za-z]", value) is not None and re.search(rb"[0-9]", value) is not None)
+            or value.isdigit() or re.search(rb"[!#$%&*^~]", value) is not None)
+
+
+CREDENTIAL_NAME = rb"(?i)(?:api[_-]?key|secret|token|passw(?:or)?d|credential)[A-Za-z0-9_]{0,40}"
+VALUE_BYTES = rb"[^\s\"'`\\<>{}(),;]"
 
 
 # (kind, pattern, group holding the secret value or 0, extra test on that value)
@@ -71,20 +85,11 @@ SECRET_PATTERNS = [
     ("secret:api-secret-key", re.compile(rb"\bsk-(?:ant-|proj-)?[A-Za-z0-9_-]{32,}"), 0, None),
     ("secret:jwt", re.compile(rb"\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}"), 0, None),
     ("secret:url-credentials", re.compile(rb"[A-Za-z][A-Za-z0-9+.-]*://[^/\s:@\"']+:[^/\s:@\"']+@"), 0, None),
-    (
-        "secret:assigned-credential",
-        re.compile(
-            rb"(?i)(?:api[_-]?key|secret|token|passw(?:or)?d|credential)[A-Za-z0-9_]*[\"']?\s*[:=]\s*[\"']([A-Za-z0-9+/=_-]{20,})[\"']"
-        ),
-        1,
-        has_letter_and_digit,
-    ),
-    (
-        "secret:assigned-credential",
-        re.compile(rb"(?i)(?:api[_-]?key|secret|token|passw(?:or)?d|credential)[A-Za-z0-9_]*\s*[:=]\s*(?![\"'])([A-Za-z0-9+/=_.~-]{16,})"),
-        1,
-        has_letter_and_digit,
-    ),
+    ("secret:assigned-credential",
+     re.compile(CREDENTIAL_NAME + rb"[\"']?\s*(?:[:=]|=>)\s*[\"'](" + VALUE_BYTES + rb"{16,})[\"']"), 1, looks_like_secret),
+    ("secret:assigned-credential",
+     re.compile(CREDENTIAL_NAME + rb"\s*(?:[:=]|=>)\s*(?![\"'])(" + VALUE_BYTES + rb"{16,})"), 1, looks_like_secret),
+    ("secret:bearer-token", re.compile(rb"(?i)\bbearer\s+(" + VALUE_BYTES + rb"{20,})"), 1, looks_like_secret),
 ]
 
 
@@ -585,6 +590,29 @@ def self_test():
             check("a %s secret is found" % name, re.search(r"secret:%s .* %s\.txt:1" % (kind, name), output))
         check("placeholders are not credentials", "placeholders.txt" not in output)
         check("no credential value is printed", value not in output and "Ab1Ab1" not in output and "Zq3Zq3" not in output)
+
+        more = repo_with("more-credentials")
+        shapes = {
+            "symbols": "password = " + "Ab1!Cd2#Ef3$Gh4%\n",
+            "quoted16": "secret = \"Ab12Cd34Ef56Gh78\"\n",
+            "quoted19": "api_key: '" + "Ab12Cd34Ef56Gh78Ij9'\n",
+            "digits": "pin_secret: " + "1234567890123456\n",
+            "bearer": "Authorization: Bearer " + "Ab12Cd34Ef56Gh78Ij90Kl\n",
+            "arrow": "password => \"" + "Ab12Cd34Ef56Gh78Ij90Kl\"\n",
+        }
+        files = {name + ".txt": text for name, text in shapes.items()}
+        files["names.txt"] = (
+            "let key = SecureEnclave.P256.Signing\nsecret: SecureEnclave.P256.KeyAgreement.PrivateKey\n"
+            "token = \"com.example.app.token2\"\npassword = $SOME_PASSWORD_VARIABLE\n"
+            "secret_path = /var/run/secrets/the-key\n")
+        commit(more, "x", files)
+        code, output = audit_run("--repo", more)
+        for name in shapes:
+            kind = "bearer-token" if name == "bearer" else "assigned-credential"
+            check("a %s credential is found" % name, re.search(r"secret:%s .* %s\.txt:1" % (kind, name), output))
+        check("dotted names, paths and variable references are not credentials", "names.txt" not in output)
+        check("no value of these credentials is printed", "Ab1!Cd2" not in output and "Ab12Cd34" not in output
+              and "1234567890" not in output)
 
         fake_mac(identities=False)
         code, output = audit_run("--repo", clean)

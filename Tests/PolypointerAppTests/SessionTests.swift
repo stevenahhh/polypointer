@@ -18,7 +18,7 @@ import Testing
     }
 
     /// The input is released when the handler returns, because the Mac sleeps then.
-    @Test(arguments: causes)
+    @Test(arguments: causes + [(.notResponding, "polypointer_not_responding", "Stopped because Polypointer did not respond")])
     func theNewsStopsTheAgentsUntilThePersonResumes(_ cause: StopCause, _ reason: String, _ title: String) async throws {
         let backend = HoldingBackend(), app = try Self.app(backend)
         try await app.start()

@@ -113,6 +113,7 @@ private extension StopCause {
         case .screenLocked: "screen_locked"
         case .otherUser: "other_user_active"
         case .screenLockUnknown: "screen_lock_unknown"
+        case .notResponding: "polypointer_not_responding"
         case .humanTookFocus: "person_took_focus"
         case .humanFocusUnknown: "person_focus_unknown"
         case .seatClosed: "seat_closed"

@@ -11,12 +11,15 @@ import Testing
 /// Holds input until its permit is void, and says on which thread it heard of that.
 private final class ToldBackend: InputBackend {
     let kind = BackendKind.accessibility
-    let holds = Shared(false), toldOnMainThread = Shared<Bool?>(nil)
+    let holds = Shared(false), toldOnMainThread = Shared<Bool?>(nil), told = DispatchSemaphore(value: 0)
 
     func offer(_ intent: Intent, context: OfferContext) -> Offer? { Offer() }
 
     func perform(_ intent: Intent, permit: borrowing ActionPermit) async throws(ActionError) -> Delivery {
-        let watch = permit.stopCheck.whenStopped { [toldOnMainThread] in toldOnMainThread.set(Thread.isMainThread) }
+        let watch = permit.stopCheck.whenStopped { [toldOnMainThread, told] in
+            toldOnMainThread.set(Thread.isMainThread)
+            told.signal()
+        }
         defer { watch.end() }
         try permit.authorize()
         holds.set(true)
@@ -50,7 +53,7 @@ extension WholeProcessTests {
     @MainActor
     @Suite struct FullPoolTests {
         enum Way: CaseIterable {
-            case menu, shortcut, testHook, sleep, lock, lockUnknown, otherUser, quitFromMenu, logout
+            case menu, shortcut, testHook, sleep, lock, lockUnknown, otherUser, quitFromMenu, logout, hang
 
             var cause: StopCause {
                 switch self {
@@ -58,6 +61,7 @@ extension WholeProcessTests {
                 case .lock: .screenLocked
                 case .lockUnknown: .screenLockUnknown
                 case .otherUser: .otherUser
+                case .hang: .notResponding
                 case .menu, .shortcut, .testHook, .quitFromMenu, .logout: .humanStop
                 }
             }
@@ -70,7 +74,7 @@ extension WholeProcessTests {
             _ = item.target?.perform(item.action, with: item)
         }
 
-        private static func stop(_ app: TestApp, _ way: Way) throws {
+        private static func stop(_ app: TestApp, _ way: Way, _ backend: ToldBackend) throws {
             switch way {
             case .menu: try press("Stop All Agents", in: app.overlay.menuItems)
             case .shortcut: app.registrar.press()
@@ -78,6 +82,11 @@ extension WholeProcessTests {
             case .sleep, .lock, .lockUnknown, .otherUser: app.report(way.cause)
             case .quitFromMenu: try press("Quit Polypointer", in: app.composition.menu.items())
             case .logout: _ = app.delegate?.applicationShouldTerminate(NSApplication.shared)
+            case .hang:
+                app.waits.expire(MainThreadWatch.rest)
+                for _ in 0..<MainThreadWatch.patience { app.waits.expire(MainThreadWatch.pause) }
+                // It holds the main thread, so the watch gets no answer. The limit only turns a hang of the test into a failure.
+                try #require(backend.told.wait(timeout: .now() + 10) == .success)
             }
         }
 
@@ -101,11 +110,11 @@ extension WholeProcessTests {
 
             // From here to `free` nothing waits, so other tests are held up only for a moment.
             let pool = FullPool()
-            let failure = Result { try Self.stop(app, way) }
+            let failure = Result { try Self.stop(app, way, backend) }
             let toldOnMainThread = backend.toldOnMainThread.value, unseen = control.unseenStop(since: epoch), hadRoom = pool.hadRoom.value
             pool.free()
             try failure.get()
-            #expect(toldOnMainThread == true)
+            #expect(toldOnMainThread == (way != .hang))
             #expect(unseen == way.cause)
             #expect(!hadRoom)
 

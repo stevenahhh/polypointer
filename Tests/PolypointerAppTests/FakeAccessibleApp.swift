@@ -17,6 +17,9 @@ final class FakeAccessibleApp: AccessibilityCalls {
         var value: AXContent?
         var canPress = false
         var isField = false
+        var settable: Set<AXSettable> = []
+        var frame = CGRect(x: 510, y: 50, width: 80, height: 20)
+        var scrollBar: Int32?
         var children: [Int32] = []
         /// Instead of the element that has this one as a child.
         var parent: Int32?
@@ -30,11 +33,14 @@ final class FakeAccessibleApp: AccessibilityCalls {
         var defaultButton: Int32?
         var main = FakeAccessibleApp.window
         var pressed: [Int32] = []
+        var sets = 0
+        var afterRead: (id: Int32, run: @Sendable () -> Void)?
     }
 
     private let state = Mutex(State())
 
     var pressed: [Int32] { state.withLock { $0.pressed } }
+    var hasActed: Bool { state.withLock { !$0.pressed.isEmpty || $0.sets > 0 } }
 
     func add(_ id: Int32, _ element: Element, to parent: Int32 = window) {
         state.withLock { state in
@@ -48,6 +54,8 @@ final class FakeAccessibleApp: AccessibilityCalls {
     }
 
     func change(_ id: Int32, _ change: (inout Element) -> Void) { state.withLock { change(&$0.elements[id]!) } }
+    /// Runs once, right after somebody has read the value of the element.
+    func afterNextRead(of id: Int32, _ run: @escaping @Sendable () -> Void) { state.withLock { $0.afterRead = (id, run) } }
     func setDefaultButton(_ id: Int32) { state.withLock { $0.defaultButton = id } }
     func setMain(_ id: Int32) { state.withLock { $0.main = id } }
     func text(of id: Int32) -> String? { state.withLock { $0.elements[id]?.value?.string } }
@@ -77,11 +85,20 @@ final class FakeAccessibleApp: AccessibilityCalls {
         let found = try find(element)
         return AXAttributes(
             role: found.role, subrole: found.subrole, isSecure: found.subrole == "AXSecureTextField", label: found.label,
-            frame: CGRect(x: 510, y: 50, width: 80, height: 20)
+            frame: found.frame
         )
     }
 
-    func value(of element: AXElement) throws(AXCallFailure) -> AXContent? { try find(element).value }
+    func value(of element: AXElement) throws(AXCallFailure) -> AXContent? {
+        let value = try find(element).value
+        let run = state.withLock { state -> (@Sendable () -> Void)? in
+            guard state.afterRead?.id == Self.id(element) else { return nil }
+            defer { state.afterRead = nil }
+            return state.afterRead?.run
+        }
+        run?()
+        return value
+    }
 
     func selection(of element: AXElement) throws(AXCallFailure) -> NSRange? {
         try find(element).isField ? NSRange(location: 0, length: 0) : nil
@@ -98,7 +115,10 @@ final class FakeAccessibleApp: AccessibilityCalls {
     }
 
     func canPress(_ element: AXElement) throws(AXCallFailure) -> Bool { try find(element).canPress }
-    func canSet(_ attribute: AXSettable, of element: AXElement) throws(AXCallFailure) -> Bool { try find(element).isField }
+    func canSet(_ attribute: AXSettable, of element: AXElement) throws(AXCallFailure) -> Bool {
+        let found = try find(element)
+        return found.isField || found.settable.contains(attribute)
+    }
 
     func element(_ link: AXLink, of element: AXElement) throws(AXCallFailure) -> AXElement? {
         let found = try find(element), id = Self.id(element)
@@ -106,7 +126,8 @@ final class FakeAccessibleApp: AccessibilityCalls {
             switch link {
             case .parent: found.parent ?? state.elements.first { $0.value.children.contains(id) }?.key
             case .defaultButton: id == Self.window ? state.defaultButton : nil
-            case .verticalScrollBar, .horizontalScrollBar: nil
+            case .verticalScrollBar: found.scrollBar
+            case .horizontalScrollBar: nil
             }
         }.map(Self.reference)
     }
@@ -132,6 +153,7 @@ final class FakeAccessibleApp: AccessibilityCalls {
 
     func set(_ attribute: AXSettable, to content: AXContent, of element: AXElement) throws(AXCallFailure) {
         _ = try find(element)
+        state.withLock { $0.sets += 1 }
         change(Self.id(element)) { field in
             field.value = attribute == .selectedText ? .text(content.string + (field.value?.string ?? "")) : content
         }

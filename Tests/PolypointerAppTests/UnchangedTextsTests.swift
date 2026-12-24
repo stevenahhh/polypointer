@@ -1,4 +1,6 @@
+import CoreGraphics
 import SeatCore
+import struct SeatCore.WindowRef // QuickDraw declares a type of the same name.
 import Synchronization
 import SystemKit
 import Testing
@@ -6,12 +8,32 @@ import Testing
 @testable import OverlayUI
 @testable import PolypointerApp
 
-/// What every driver has to bring to the test below: a window in which a button "Delete" belongs to "Alice".
+enum Way: CaseIterable {
+    case press, select, type, scroll
+
+    func call(_ element: String) -> (tool: String, arguments: [String: Any]) {
+        let target = ["element": element]
+        return switch self {
+        case .press, .select: ("click", ["target": target, "risky": true])
+        case .type: ("type_text", ["target": target, "text": "X", "risky": true])
+        case .scroll: ("scroll", ["target": target, "dy": 100, "risky": true])
+        }
+    }
+}
+
+enum Change: CaseIterable { case none, beforeTheDriver, afterItsFirstLook }
+
+/// What every driver has to bring to the test below: a window with an item that belongs to "Alice", and in it an
+/// element for each way to act.
 struct ShownItem: Sendable {
     let connect: @Sendable (SystemServices, any EngineClock) -> Drivers
+    /// By their labels. A way that the driver does not have is left out.
+    let elements: [Way: String]
     /// Alice becomes Bob. It is a text of the item that the prompt does not show.
     let change: @Sendable () -> Void
-    let hasPressed: @Sendable () -> Bool
+    /// Makes the change as soon as the driver has read that text once more, which is its first look for the action.
+    let changeAfterNextLook: @Sendable () -> Void
+    let hasActed: @Sendable () -> Bool
 }
 
 enum DriverUnderTest: CaseIterable {
@@ -27,13 +49,19 @@ enum DriverUnderTest: CaseIterable {
                 app.add(id, .init(role: "AXStaticText", value: .text(text)), to: 50)
             }
             app.addButton(56, "Delete", to: 50)
+            app.add(57, .init(role: "AXImage", label: "Photo", settable: [.selected]), to: 50)
+            app.add(58, .init(role: "AXTextArea", label: "Note", value: .text("abc"), isField: true), to: 50)
+            app.add(59, .init(role: "AXScrollArea", frame: CGRect(x: 510, y: 50, width: 80, height: 100), scrollBar: 61), to: 50)
+            app.add(60, .init(role: "AXImage", label: "Page", frame: CGRect(x: 510, y: 50, width: 80, height: 1100)), to: 59)
+            app.add(61, .init(role: "AXScrollBar", value: .number(0), settable: [.value]), to: 59)
+            let change: @Sendable () -> Void = { app.change(52) { $0.value = .text("Bob") } }
             return ShownItem(
                 connect: { services, clock in
                     let driver = app.driver(services, clock)
                     return Drivers(backends: [driver], readers: [AccessibilityReader(driver: driver)])
                 },
-                change: { app.change(52) { $0.value = .text("Bob") } },
-                hasPressed: { !app.pressed.isEmpty }
+                elements: [.press: "Delete", .select: "Photo", .type: "Note", .scroll: "Page"],
+                change: change, changeAfterNextLook: { app.afterNextRead(of: 52, change) }, hasActed: { app.hasActed }
             )
         }
     }
@@ -73,13 +101,20 @@ private final class AfterThePermit: InputBackend {
 /// The permit believes a driver that says it compared the texts, so every driver has to pass this.
 @MainActor
 @Suite struct UnchangedTextsTests {
-    @Test(arguments: DriverUnderTest.allCases, [true, false])
-    func aTextThatChangesAfterThePermitEndsTheAction(driver: DriverUnderTest, changes: Bool) async throws {
+    @Test(arguments: DriverUnderTest.allCases, Way.allCases.flatMap { way in Change.allCases.map { (way, $0) } })
+    func aTextThatChangesAfterThePermitEndsTheAction(driver: DriverUnderTest, when: (way: Way, change: Change)) async throws {
         let item = driver.item
+        guard let label = item.elements[when.way] else { return }
         var wrapped: AfterThePermit?
         let app = try TestApp(connect: { services, clock in
             let drivers = item.connect(services, clock)
-            let backend = AfterThePermit(drivers.backends[0]) { if changes { item.change() } }
+            let backend = AfterThePermit(drivers.backends[0]) {
+                switch when.change {
+                case .none: break
+                case .beforeTheDriver: item.change()
+                case .afterItsFirstLook: item.changeAfterNextLook()
+                }
+            }
             wrapped = backend
             return Drivers(backends: [backend], readers: drivers.readers)
         })
@@ -87,20 +122,19 @@ private final class AfterThePermit: InputBackend {
         let agent = try await app.agent(leasing: Desk.first)
         try await eventually("the focus is known") { await app.isFocusKnown() }
         let elements = try #require(try await agent.call("observe")["elements"] as? [[String: Any]])
-        let button = try #require(elements.first(where: { $0["label"] as? String == "Delete" }))
-        let delete = try #require(button["ref"] as? String)
+        let element = try #require(elements.first(where: { $0["label"] as? String == label }))
+        let call = when.way.call(try #require(element["ref"] as? String))
 
-        async let answer = agent.call("click", ["target": ["element": delete]]) as [String: Any]
+        async let answer = agent.call(call.tool, call.arguments) as [String: Any]
         guard case .action(let request) = try await app.answer(.approve) else {
             Issue.record("another prompt was shown")
             return
         }
         #expect(request.surroundings.texts?.contains("Alice") == false)
-        let receipt = try await answer
-        #expect(receipt["outcome"] as? String == (changes ? "refused" : "done"), "\(receipt)")
-        #expect(receipt["reason"] as? String == (changes ? "approval_void" : nil), "\(receipt)")
-        #expect(wrapped?.error == (changes ? .notDispatched(.surroundingsChanged) : nil))
-        #expect(item.hasPressed() == !changes)
+        let receipt = try await answer, isUnchanged = when.change == .none
+        #expect(wrapped?.error == (isUnchanged ? nil : .notDispatched(.surroundingsChanged)), "\(receipt)")
+        #expect((receipt["reason"] as? String == "approval_void") == !isUnchanged, "\(receipt)")
+        #expect(item.hasActed() == isUnchanged)
         await app.stop()
     }
 }

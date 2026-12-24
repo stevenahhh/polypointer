@@ -31,7 +31,24 @@
       "causeRequired": "always",
       "causeSupport": {
         "sub": "variants",
-        "minTrialsPerVariant": 20
+        "minTrialsPerVariant": 20,
+        "pairs": [
+          ["baseline", "firstMouse"],
+          ["baseline", "keyPrimer"],
+          ["baseline", "keyAXMain"],
+          ["baseline", "keyAXFocusedWindow"],
+          ["baseline", "clickState2"],
+          ["baseline", "timestamped"],
+          ["baseline", "hidSource"],
+          ["baseline", "sessionSource"],
+          ["baseline", "heldDown"],
+          ["baseline", "movedFirst"],
+          ["baseline", "exposed"],
+          ["baseline", "noWindow"],
+          ["noWindow", "globalPoint"],
+          ["globalPoint", "globalPointFirstMouse"],
+          ["globalPoint", "globalPointKeyAXMain"]
+        ]
       },
       "settings": {
         "recipe": null,

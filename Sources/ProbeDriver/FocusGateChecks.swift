@@ -53,6 +53,13 @@ enum FocusGateChecks {
             }
         }
 
+        let rules = (try? Data(contentsOf: URL(fileURLWithPath: "Gates/thresholds.json")))
+            .flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]
+        let support = ((rules?["gates"] as? [String: Any])?["same-app-focus"] as? [String: Any])?["causeSupport"] as? [String: Any]
+        let pairs = FocusShape.causes.dropFirst().map { [FocusShape.comparedWith[$0.name] ?? "baseline", $0.name] }
+        check("the checker knows the pairs that differ in one factor (run this in the root of the package)",
+              (support?["pairs"] as? [[String]]).map(Set.init) == Set(pairs))
+
         let aimed = LiveFocusHands.event(.leftMouseDown, plain, aim, tag: 4242)
         check("a click names its window and its point there",
               aimed.flatMap { NSEvent(cgEvent: $0) }?.windowNumber == aim.window && aimed?.location == aim.fromTop)

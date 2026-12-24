@@ -106,7 +106,7 @@ struct OverlayTests {
         let hardware = FakeHardware()
         let shown = Counter()
         let names = SeatNames(directory: harness.directory, text: Localizer(preferences: ["en"]))
-        let panel = PromptPanel(names: names, displays: { cursors.displays }, activeDisplay: { cursors.displays.last?.id }, present: { _, _ in shown.add() })
+        let panel = PromptPanel(names: names, displays: { cursors.displays }, activeDisplay: { cursors.displays.last?.id }, present: { _ in shown.add() }, announce: { _ in })
         let center = PromptCenter(
             clock: FakeClock(), timeout: .seconds(60), engineTimeout: .seconds(60), policy: hardware.policy, surface: panel
         )

@@ -1,3 +1,4 @@
+import Foundation
 import SeatCore
 import Testing
 
@@ -9,6 +10,15 @@ import Testing
         #expect(texts?.first == "Alice")
         #expect(texts?[1].unicodeScalars.count == Surroundings.maxLength)
         #expect(texts?.last == "Team")
+    }
+
+    @Test(arguments: ["\u{200B}", "\u{2060}\u{FEFF}", "\u{3164}", "\u{2800}", "\u{202E}", "\u{0}", "\u{E000}", "\u{200B} \u{AD}", "\u{301}", "\u{20DD}\u{FE0F}", "\u{302} \u{303}"])
+    func invisibleTextTakesNoPlace(invisible: String) {
+        #expect(Surroundings([invisible, invisible, invisible, "Bob"]).texts == ["Bob"])
+        #expect(Surroundings([invisible]) == .none)
+        #expect(Surroundings([String(repeating: invisible, count: 300) + "Bob"]).texts == ["Bob"])
+        #expect(Surroundings(["Bob" + String(repeating: " ", count: 300) + "Smith"]).texts == ["Bob Smith"])
+        #expect(Surroundings(["e\u{301}"]).texts == ["\u{E9}"])
     }
 
     @Test func noTextsAreNotTheSameAsUnknownOnes() {
@@ -33,6 +43,22 @@ import Testing
         #expect(from.joined(with: to).texts == ["Alice", "Trash", "Team"])
         #expect(from.joined(with: .unknown) == .unknown)
         #expect(Surroundings.unknown.joined(with: to) == .unknown)
+    }
+
+    @Test(arguments: [
+        "방금", "방금 전", "3분 전", "약 2시간 전", "45초 남음", " 5 min ago ", "2 minutes ago", "an hour ago", "Just now", "30 seconds left",
+        "12:04:33", "오후 3:04:05", "1:02:03 PM", "3분 전".decomposedStringWithCanonicalMapping, "3\u{200B}분 전",
+    ])
+    func timeThatGoesOnIsRecognised(text: String) {
+        #expect(Surroundings.changesByItself(text))
+    }
+
+    @Test(arguments: [
+        "", "Alice", "10:30", "오후 3:30", "2 days ago", "3일 전", "12월 30일", "+2.1%", "45%", "50,000원", "Order #4821", "3분 카레",
+        "Alice, 2 min ago", "Deleted 2 min ago", "minutes ago",
+    ])
+    func textThatCanTellItemsApartStays(text: String) {
+        #expect(!Surroundings.changesByItself(text))
     }
 
     @Test func textsAreNotInDescriptions() {

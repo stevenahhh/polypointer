@@ -102,6 +102,15 @@ public actor SeatEngine: CursorStream {
 
     public func leasedWindow(for id: SeatID) -> WindowRef? { seats[id]?.lease }
 
+    func remember(_ approval: UnusedApproval, for id: SeatID) { seats[id]?.approvalWithOldTexts = approval }
+
+    /// Whether this approval went unused before. It is told once.
+    func takeUnused(_ approval: UnusedApproval, for id: SeatID) -> Bool {
+        guard seats[id]?.approvalWithOldTexts == approval else { return false }
+        seats[id]?.approvalWithOldTexts = nil
+        return true
+    }
+
     /// The window catalog reports a closed window: the action in flight on it stops, its lease
     /// ends and any record of stuck input in it is dropped.
     public func windowClosed(_ window: WindowRef) {
@@ -141,6 +150,7 @@ public actor SeatEngine: CursorStream {
         if let stuck = stuckInput[window] { hub.emit(.inputStuck(window, unreleased: stuck)) }
         if seats[id] != nil {
             seats[id]?.lease = nil
+            seats[id]?.approvalWithOldTexts = nil
             hub.emit(.leased(id, nil))
         }
     }
@@ -288,4 +298,14 @@ private struct Seat {
     var action: LiveAction?
     /// Set while the lease ends because its app is denied.
     var isLosingLease = false
+    /// Set until the next prompt for the same kind of action on the same name, or until the lease ends.
+    var approvalWithOldTexts: UnusedApproval?
+}
+
+/// An approval that was not used because the texts around the target had changed. The identity is left
+/// out: a driver may give the element a new one together with its new texts.
+struct UnusedApproval: Hashable {
+    let window: WindowRef
+    let intent: IntentKind
+    let label: String?
 }

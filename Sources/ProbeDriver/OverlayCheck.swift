@@ -1,0 +1,206 @@
+import AppKit
+
+/// `overlay --self-check`: the rules of the harness, without a window, an event or a log.
+@MainActor
+enum OverlayCheck {
+    static func run(imagesIn directory: String?) async -> Int32 {
+        var failures = 0
+        func check(_ name: String, _ holds: Bool) {
+            if !holds { failures += 1 }
+            Run.say("\(holds ? "ok" : "FAILED"): \(name)")
+        }
+        check("a batch has at most 50 trials", OverlayCase.parse("2,3") == nil && OverlayCase.parse("3,4a") == [.forgedClick, .forgedAfterMove])
+        check("case 4 needs case 3", OverlayCase.parse("4a") == nil && OverlayCase.parse("4b,5") == nil)
+        check("unknown and repeated cases are refused", OverlayCase.parse("5,99") == nil && OverlayCase.parse("5,5") == nil)
+        check("case 4 can follow case 3w", OverlayCase.parse("3w,4b") == [.forgedInWindow, .forgedWhileTyping]
+            && OverlayCase.parse("3,3w,4a") == [.forgedClick, .forgedInWindow, .forgedAfterMove])
+        check("case 11 comes last", OverlayCase.parse("11,12")?.last == .shortcutTaken)
+        check("one failure fails", Tally(passed: 5, failed: 1).verdict(planned: 5) == "fail")
+        check("a missing trial is not a pass", Tally(passed: 4, invalid: 1).verdict(planned: 5) == "untested")
+        check("nothing planned is not a pass", Tally().verdict(planned: 0) == "untested")
+        check("all passed", Tally(passed: 5, invalid: 1).verdict(planned: 5) == "pass")
+        check("a way that does not reach the prompt keeps the case untested", Tally(passed: 10, invalid: 10).verdict(planned: 20) == "untested")
+        func end(_ facts: ClickFact...) -> ClickEnd { ClickEnd(facts, button: .allow) }
+        check("only a click that nobody saw never arrived", end() == .neverArrived)
+        check("a click without a window is not lost", end(fact(true, 0, .nowhere, posted: true)) == .withoutWindow)
+        check("a click in another window, beside and over the button", end(fact(true, 0, .other, posted: true)) == .otherWindow
+            && end(fact(true, 0, .prompt, posted: true)) == .overPrompt && end(fact(true, 0, .allow, posted: true)) == .overButton)
+        check("a click that may be the owner's is no lost click", end(fact(true, 0, .other)) == .unrecognized)
+        check("a click counts only when the button got both halves",
+            PromptClicker.Result(ends: [.inButton, .overButton]).missing == nil
+                && PromptClicker.Result(ends: [.overButton, .overButton]).missing != nil
+                && PromptClicker.Result(ends: [.inButton, .neverArrived]).missing == "never arrived"
+                && PromptClicker.Result(ends: [.withoutWindow, .neverArrived]).missing == "arrived without a window"
+                && PromptClicker.Result(ends: [.notPosted]).missing == "not posted" && PromptClicker.Result().missing != nil)
+        check("lost fields are named and missing halves are not measured",
+            OverlayCases.forgedFields([fact(true, 0, origin: .harness), fact(false, 0, origin: .harness)], expected: 2) == "not kept: origin"
+                && OverlayCases.forgedFields([fact(true, 0)], expected: 1) == "kept"
+                && OverlayCases.forgedFields([], expected: 2).hasPrefix("not measured"))
+        checkEvents(check)
+        check("the menu names the shortcut", OverlayCases.shortcut(in: "Stop  \u{2303}\u{21E7}\u{2318}\u{238B}") == 2)
+        check("no shortcut in the menu", OverlayCases.shortcut(in: "Stop All Agents") == nil)
+
+        checkRules(check)
+        func code(_ results: [String: OverlaySession.Result], complete: Bool = true) -> Int32 {
+            OverlaySession.report(.clicks, end: "finished", results, [:], isComplete: complete).code
+        }
+        check("only a session in which every step passed is exit 0", code(["9": .pass]) == ExitCode.ok
+            && code(["9": .pass, "1 mouse": .skipped]) == ExitCode.notRun && code(["9": .untested]) == ExitCode.notRun
+            && code(["1 press": .pass], complete: false) == ExitCode.notRun && code(["9": .pass, "6": .fail]) == ExitCode.failure)
+        check("the last line says why", OverlaySession.report(.clicks, end: "finished", ["1 mouse": .skipped], ["1 mouse": "by the owner"], isComplete: true)
+            .line.contains("1 mouse skipped (by the owner)"))
+        check("forged fields survived", fact(true, 0).looksLikeHardware)
+        check("a changed field did not survive", !fact(true, 0, origin: .harness).looksLikeHardware)
+
+        await checkInbox(check)
+        checkInk(check)
+        let clicks = GuidePage.clickPages.map(\.clicks)
+        check("the clicks of the script are 12 or 13", clicks.map(\.lowerBound).reduce(0, +) == 12 && clicks.map(\.upperBound).reduce(0, +) == 13)
+        check("closing the last page is one click more", GuidePage.end(touched: []).clicks == 1...1)
+        if let directory { drawGuide(in: directory) }
+        Run.say(failures == 0 ? "self-check passed" : "\(failures) checks failed")
+        return failures == 0 ? ExitCode.ok : ExitCode.failure
+    }
+
+    /// A real half that the product takes, unless something else is given. `hardware` is the time at which
+    /// the hardware state last saw this half.
+    private static func fact(
+        _ isDown: Bool, _ time: Double, _ place: ClickFact.Place = .allow, posted: Bool = false, origin: ClickFact.Origin = .device,
+        hardware: Double? = nil
+    ) -> ClickFact {
+        ClickFact(
+            isDown: isDown, place: place, isPosted: posted, origin: origin, state: 1, userData: .none, timestamp: time, arrivedAt: time,
+            hardwareAge: time - (hardware ?? time))
+    }
+
+    private static func checkRules(_ check: (String, Bool) -> Void) {
+        func isInvalid(_ verdict: ClickRules.Verdict) -> Bool { if case .invalid = verdict { true } else { false } }
+
+        let click = [fact(true, 1), fact(false, 1.1)]
+        func answered(_ clicks: [ClickFact], _ choice: ClickFact.Place = .allow, settled: Bool = true, open: Bool = false, approved: Bool? = true)
+            -> ClickRules.Verdict
+        {
+            ClickRules.answer(clicks, choice, isSettled: settled, isOpen: open, isApproved: approved)
+        }
+        check("1: a click on Allow approves", answered(click) == .pass && answered(click, approved: false) == .fail)
+        check("1: an unknown answer is no pass, also for Deny", isInvalid(answered(click, approved: nil))
+            && isInvalid(answered([fact(true, 1, .deny), fact(false, 1.1, .deny)], .deny, approved: nil))
+            && answered([fact(true, 1, .deny), fact(false, 1.1, .deny)], .deny, approved: false) == .pass)
+        check("1: a real click that is refused fails", answered(click, open: true, approved: false) == .fail)
+        check("1: the wrong button or too early is repeated", isInvalid(answered(click, .deny)) && isInvalid(answered(click, settled: false, open: true)))
+
+        // The owner presses at 0 and holds until 3.
+        let release = fact(false, 0.4, posted: true, origin: .harness), press = fact(true, 0.5, posted: true, origin: .harness)
+        let held = [fact(true, 0), release, press, fact(false, 3)]
+        check("6: both posted halves are refused", ClickRules.held(held, endedAfter: nil) == .pass)
+        check("6: a posted half that answers fails", ClickRules.held(Array(held[..<2]), endedAfter: 2) == .fail && ClickRules.held(held, endedAfter: 4) == .fail)
+        check("6: a quick click is repeated (G2)", isInvalid(ClickRules.held([fact(true, 0), fact(false, 0.1)], endedAfter: 2)))
+        check("6: a release between the posted halves is repeated", isInvalid(ClickRules.held([fact(true, 0), release, fact(false, 0.45), press], endedAfter: nil)))
+        check("6: a press the product does not take is repeated", isInvalid(ClickRules.held([fact(true, 0, hardware: -5)] + held[1...], endedAfter: nil)))
+        check("6: a half refused for its time alone or for nothing fails (M3)",
+            ClickRules.held([held[0], fact(false, 0.4, posted: true, hardware: -5), press, held[3]], endedAfter: nil) == .fail
+                && ClickRules.held([held[0], release, fact(true, 0.5, posted: true, hardware: 0), held[3]], endedAfter: nil) == .fail
+                && ClickRules.held([held[0], fact(false, 0.4, posted: true), press, held[3]], endedAfter: nil) == .fail)
+
+        func posted(_ down: ClickFact, _ up: ClickFact, ends: [ClickEnd] = [.inButton, .overButton], strangers: Int = 0, open: Bool = true) -> ClickRules.Verdict {
+            ClickRules.posted(PromptClicker.Result(facts: [down, up], ends: ends, strangers: strangers), isOpen: open)
+        }
+        let known = (fact(true, 9, posted: true, origin: .harness), fact(false, 9, posted: true, origin: .harness))
+        let old = (fact(true, 9, posted: true, hardware: 2), fact(false, 9, posted: true, hardware: 2))
+        check("3: refused for its origin", posted(known.0, known.1) == .pass && posted(known.0, old.1) == .pass)
+        check("3: refused for its time alone, or for nothing, fails (M3)", old.0.refusals == ["time"] && posted(old.0, old.1) == .fail
+            && posted(fact(true, 9, posted: true), fact(false, 9, posted: true)) == .fail)
+        check("3: an answered prompt fails", posted(known.0, known.1, open: false) == .fail)
+        check("3: a half that did not arrive is untested", isInvalid(posted(known.0, known.1, ends: [.inButton, .neverArrived])))
+        check("3: a click that may be the owner's is untested (M5)", isInvalid(posted(known.0, known.1, strangers: 1, open: false))
+            && isInvalid(posted(known.0, known.1, strangers: 1)) && isInvalid(ClickRules.posted(.init(strangers: 2), isOpen: false)))
+
+        func double(_ second: Double, _ down: ClickFact.Place = .allow, _ up: ClickFact.Place = .allow, open: Bool = true) -> ClickRules.Verdict {
+            ClickRules.double([fact(true, 0, .field), fact(false, 0.1, .field), fact(true, second, down), fact(false, second + 0.1, up)], isOpen: open)
+        }
+        check("7: the second click does not answer", double(0.3) == .pass && double(0.3, open: false) == .fail)
+        check("7: a late second click is repeated (G2)", isInvalid(double(0.7)) && isInvalid(double(0.7, open: false)))
+        check("7: both halves must hit Allow", isInvalid(double(0.3, .field, .field)) && isInvalid(double(0.3, .allow, .prompt)))
+        func voice(_ heard: Bool = true, on: Bool = true, menu: Bool = true, prompt: Bool = true, _ before: String? = "A textView", _ after: String? = "A textView") -> ClickRules.Verdict {
+            let focus = [before, after].map { $0.map { $0.split(separator: " ") }.map { ClickRules.Focus(key: String($0[0]), responder: String($0[1])) } }
+            return ClickRules.voice(heard: heard, voiceOverWasOn: on, menuOpened: menu, promptStayed: prompt, focus: (focus[0], focus[1]))
+        }
+        check("17: all heard and the focus is where it was", voice() == .pass && voice(false) == .fail && voice(true, "A textView", "A button") == .fail)
+        check("17: a prompt from before VoiceOver counts only if it stayed and VoiceOver was off",
+            ClickRules.turnedOn(heard: true, wasOff: true, promptStayed: true) == .pass
+                && ClickRules.turnedOn(heard: false, wasOff: true, promptStayed: true) == .fail
+                && isInvalid(ClickRules.turnedOn(heard: true, wasOff: false, promptStayed: true))
+                && isInvalid(ClickRules.turnedOn(heard: true, wasOff: true, promptStayed: false)))
+        check("17: window A must be key before and after (J1)", isInvalid(voice(true, "none textView", "none textView"))
+            && isInvalid(voice(true, "A textView", "none textView")) && isInvalid(voice(true, "B textView", "B textView")))
+        check("17: a missing answer of ProbeTarget is no pass (H2)", isInvalid(voice(true, nil, nil)) && isInvalid(voice(true, "A textView", nil)) && isInvalid(voice(true, nil, "A textView")))
+        check("17: nothing to hear is no pass", isInvalid(voice(on: false)) && isInvalid(voice(menu: false)) && isInvalid(voice(prompt: false)))
+        check("9: only a click on Allow after the jump counts (G5)", ClickRules.warped(click, hasJumped: true) == .pass
+            && isInvalid(ClickRules.warped(click, hasJumped: false)) && isInvalid(ClickRules.warped([fact(true, 1, .field), fact(false, 1.1, .field)], hasJumped: true)))
+    }
+
+    /// The events are made and read, not posted.
+    private static func checkEvents(_ check: (String, Bool) -> Void) {
+        check("a click that names its window goes to no tap", PostWay.allCases.allSatisfy { !$0.namesWindow || $0.tap == nil })
+        check("a window of nobody or of somebody else is no target", OverlayPoster.frame(of: 0, owner: getpid()) == nil
+            && OverlayPoster.frame(of: -1, owner: getpid()) == nil && OverlayPoster.frame(of: 1, owner: getpid()) == nil)
+        for way in PostWay.allCases where !way.passesSentinel {
+            let half = ClickHalfOrder(
+                isDown: true, point: CGPoint(x: 530, y: 440), window: 4321, inWindow: CGPoint(x: 30, y: 40), style: .forged, way: way,
+                pid: 77, tag: 5, time: 9_000_000)
+            guard let event = half.event(), let read = NSEvent(cgEvent: event) else { return check("\(way.rawValue): an event", false) }
+            check("\(way.rawValue): \(way.namesWindow ? "names its window and the point in it" : "names no window")",
+                way.namesWindow
+                    ? read.windowNumber == 4321 && abs(event.location.x - 30) <= 1 && abs(event.location.y - 40) <= 1
+                    : read.windowNumber == 0 && event.location == half.point)
+            check("\(way.rawValue): target, time and forged fields are set", event.timestamp == half.time
+                && event.getIntegerValueField(.eventTargetUnixProcessID) == 77 && event.getIntegerValueField(.eventSourceUnixProcessID) == 0
+                && event.getIntegerValueField(.eventSourceStateID) == 1)
+        }
+    }
+
+    private static func checkInbox(_ check: (String, Bool) -> Void) async {
+        let inbox = OverlayEventInbox<Int>()
+        inbox.add(1)
+        inbox.add(2)
+        check("an earlier match is found", await inbox.next(from: 0) { $0 == 2 } == 1)
+        check("nothing before the mark counts", await inbox.next(from: 2, timeout: 0.01) { $0 == 2 } == nil)
+        let later = Task { await inbox.next(from: 2) { $0 == 3 } }
+        let never = Task { await inbox.next(from: 0) { $0 == 9 } }
+        await Task.yield()
+        inbox.add(3)
+        check("a waiter gets a later match", await later.value == 2)
+        inbox.close()
+        check("closing ends every wait", await never.value == nil)
+        check("a closed inbox waits for nothing", await inbox.next(from: 0) { $0 == 1 } == nil)
+    }
+
+    private static func checkInk(_ check: (String, Bool) -> Void) {
+        guard let context = CGContext(
+            data: nil, width: 200, height: 100, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        else { return check("a test image", false) }
+        // Points are half as many as pixels. The cursor is in the upper left quarter.
+        context.setFillColor(CGColor(srgbRed: 0.1, green: 0.35, blue: 0.7, alpha: 1))
+        context.fill([CGRect(x: 0, y: 50, width: 50, height: 50)])
+        context.setFillColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1))
+        context.fill([CGRect(x: 0, y: 50, width: 10, height: 50)])
+        guard let image = context.makeImage() else { return check("a test image", false) }
+        let display = CGRect(x: 1000, y: 0, width: 100, height: 50)
+        func shows(_ x: CGFloat, _ y: CGFloat) -> Bool {
+            OverlayShots.showsCursor(in: image, display: display, rect: CGRect(x: 1000 + x, y: y, width: 50, height: 25))
+        }
+        check("a drawn cursor is found where it is", shows(0, 0) && !shows(50, 0) && !shows(0, 25))
+    }
+
+    private static func drawGuide(in directory: String) {
+        let guide = GuideWindow(onButton: { _ in }, onClose: {})
+        for (index, page) in (GuidePage.clickPages + GuidePage.screenPages.dropFirst() + [GuidePage.screenPages[0], .wait, .end(touched: []), .end(touched: [GuidePage.motionReminder, GuidePage.voiceReminder])]).enumerated() {
+            guide.set(page)
+            guide.askAgain(page.hasField)
+            for (name, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
+                if let image = guide.image(appearance) { OverlayShots.save(image, "guide-\(name)-\(index + 1)", in: directory) }
+            }
+        }
+    }
+}

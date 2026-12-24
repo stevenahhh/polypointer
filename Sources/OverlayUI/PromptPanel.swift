@@ -76,7 +76,7 @@ final class PromptView: NSView {
 
         func button(_ choice: PromptChoice, _ title: String) -> ClickOnlyButton {
             ClickOnlyButton(
-                title: title, help: content.hardwareOnly, onDown: { onDown(choice, $0) },
+                title: title, help: content.voiceOverHelp, onDown: { onDown(choice, $0) },
                 onUp: { inside, input in onUp(inside ? choice : nil, input) }
             )
         }
@@ -156,21 +156,33 @@ final class PromptPanel: NSObject, PromptSurface, NSWindowDelegate {
     private let names: SeatNames
     private let displays: @MainActor () -> [Display]
     private let activeDisplay: @MainActor () -> CGDirectDisplayID?
-    private let present: @MainActor (NSPanel, _ announcement: String) -> Void
+    private let present: @MainActor (NSPanel) -> Void
+    private let announce: @MainActor (String) -> Void
+    private let voiceOver: VoiceOverWatch
+    /// Of the prompt on screen.
+    private var announcement: String?
     weak var center: PromptCenter?
 
     init(
         names: SeatNames, displays: @escaping @MainActor () -> [Display] = { Displays.current() },
         activeDisplay: @escaping @MainActor () -> CGDirectDisplayID? = { NSScreen.main?.displayID },
-        present: @escaping @MainActor (NSPanel, _ announcement: String) -> Void = PromptPanel.orderFront
+        present: @escaping @MainActor (NSPanel) -> Void = { $0.orderFrontRegardless() },
+        announce: @escaping @MainActor (String) -> Void = PromptPanel.postAnnouncement, voiceOver: VoiceOverWatch = .system()
     ) {
         self.names = names
         self.displays = displays
         self.activeDisplay = activeDisplay
         self.present = present
+        self.announce = announce
+        self.voiceOver = voiceOver
         super.init()
         panel.hasShadow = true
         panel.delegate = self
+        // What was announced before VoiceOver was on, nobody heard.
+        voiceOver.onTurnedOn = { [weak self] in
+            guard let self, let announcement = self.announcement else { return }
+            self.announce(announcement)
+        }
     }
 
     func show(_ subject: PromptSubject, id: UInt64) {
@@ -181,11 +193,12 @@ final class PromptPanel: NSObject, PromptSurface, NSWindowDelegate {
             onUp: { [weak self] in self?.center?.mouseUp($0, prompt: id, input: $1) }
         )
         reposition()
-        present(panel, "\(content.title) \(content.hardwareOnly)")
+        present(panel)
+        announcement = content.announcement
+        announce(content.announcement)
     }
 
-    private static func orderFront(_ panel: NSPanel, announcement: String) {
-        panel.orderFrontRegardless()
+    private static func postAnnouncement(_ announcement: String) {
         NSAccessibility.post(element: NSApplication.shared, notification: .announcementRequested, userInfo: [
             .announcement: announcement, .priority: NSAccessibilityPriorityLevel.high.rawValue,
         ])
@@ -195,6 +208,7 @@ final class PromptPanel: NSObject, PromptSurface, NSWindowDelegate {
     func windowDidResize(_ notification: Notification) { center?.promptMoved() }
 
     func hide() {
+        announcement = nil
         panel.orderOut(nil)
         panel.contentView = nil
     }

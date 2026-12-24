@@ -2,13 +2,13 @@ import Foundation
 
 /// Why a click on window B is lost while A of the same app is key, and which restore gives A the focus back.
 ///   focus-gate [--part PART] [--recipe SHAPE+RESTORE] [--trials N] [--variants A,B] [--passing A,B] [--stall-ms MS]
-///     --part      survey    every case twice, under the setting "survey": which ones are worth more trials
+///     --part      survey    every case twice, the inactive ones last, under the setting "survey": which ones are worth more trials
 ///                 cause     the variants of FocusShape.causes, which differ in one factor from the one they are compared with
 ///                 restore   the shape of the recipe with each way of restoring
 ///                 recipe    the recipe itself (default), every fifth trial on a view that accepts the first click
 ///                 inactive, scroll, hover, command
 ///     --recipe    a shape of FocusShape.causes and a restore, such as keyAXMain+axMain (the default).
-///                 It must click once on every view, so keyPrimer and clickState2 are refused
+///                 It must click once on every view, so keyPrimer, clickState2 and clicks without a window are refused
 ///     --trials    1...1000; one run does at most 50, so repeat it until the series is complete
 ///     --variants  only these cases of the part, in turn
 ///     --passing   variants of the parts cause and restore that must pass; a miss counts as a failure
@@ -47,6 +47,21 @@ enum FocusGate {
         }
 
         var needsInactiveTarget: Bool { sub == "inactiveApp" }
+
+        /// The checker takes a variant only where it judges variants. Elsewhere the detail names it.
+        var loggedVariant: String? { ["variants", "recipe"].contains(sub) ? variant : nil }
+
+        @MainActor
+        func perform(_ trial: FocusTrial) async -> FocusOutcome {
+            var outcome = switch self {
+            case .click(_, let variant): await trial.click(variant)
+            case .inactive(_, let shape): await trial.inactive(shape)
+            case .pointer(_, _, let type, _): await trial.pointer(type)
+            case .command: await trial.command()
+            }
+            if let variant { outcome.detail["variant"] = variant }
+            return outcome
+        }
     }
 
     struct Options {
@@ -95,8 +110,15 @@ enum FocusGate {
                 return refuse("--passing names a variant that does not run")
             }
             options.cases = chosen
-            options.planned = min(trials ?? (part == "survey" ? chosen.count * 2 : batch), batch)
-            if part == "survey" { options.recipe = "survey" }
+            options.planned = min(trials ?? batch, batch)
+            if part == "survey" {
+                // ProbeTarget may not get the front back after an inactive trial, so nothing comes after those.
+                let others = chosen.filter { !$0.needsInactiveTarget }, last = chosen.filter(\.needsInactiveTarget)
+                options.cases = others + others + last + last
+                guard options.cases.count <= batch else { return refuse("a survey of \(chosen.count) cases does not fit one run") }
+                options.planned = min(trials ?? batch, options.cases.count)
+                options.recipe = "survey"
+            }
             return options
         }
 
@@ -205,7 +227,7 @@ enum FocusGate {
                 let interference = session.interference(since: previousEnd)
                 if valid > 0 && interference.isEmpty { lostState = true }
                 log.skip(sub: next.sub, preconditions: preconditions,
-                         interference: next.sub == "recipe" ? interference : [], variant: next.variant)
+                         interference: next.sub == "recipe" ? interference : [], variant: next.loggedVariant)
                 _ = await session.request(["cmd": "focus", "win": "A"])
                 _ = await session.waitFor(from: session.mark, timeout: 2) { $0.kind == "active" && $0.bool("isActive") == true }
                 previousEnd = session.mark
@@ -213,19 +235,14 @@ enum FocusGate {
             }
 
             let mark = session.mark
-            let trial = log.start(sub: next.sub, preconditions: preconditions, variant: next.variant)
+            let trial = log.start(sub: next.sub, preconditions: preconditions, variant: next.loggedVariant)
             let mustPass = next.sub != "variants" || options.passing.contains(next.variant ?? "")
             var spot = next.shape.exposed ? spots.exposed : spots.covered
             if next.sub == "hover" { spot = spot.moved(by: attempts.isMultiple(of: 2) ? 3 : -3) }  // a move must move
             let focus = FocusTrial(
                 stage: session, hands: hands, before: before, spot: spot,
                 miss: mustPass ? { trial.fail($0) } : nil)
-            let outcome = switch next {
-            case .click(_, let variant): await focus.click(variant)
-            case .inactive(_, let shape): await focus.inactive(shape)
-            case .pointer(_, _, let type, _): await focus.pointer(type)
-            case .command: await focus.command()
-            }
+            let outcome = await next.perform(focus)
             if let fate = outcome.detail["fate"] as? String { fates["\(next.sub) \(next.variant ?? "")", default: [:]][fate, default: 0] += 1 }
             let counted = trial.end(
                 pass: outcome.pass, metrics: outcome.metrics, notMeasured: outcome.notMeasured,
@@ -292,7 +309,6 @@ enum FocusGate {
         Run.say("focus-gate stopped, \(missing)")
         return ExitCode.failure
     }
-
 
     static func preconditions(_ next: Case, _ state: ProbeEvent, pid: pid_t) -> [String: Bool] {
         if next.needsInactiveTarget {

@@ -24,12 +24,18 @@ struct PromptContent: Equatable {
     let approve: String
     let deny: String
     let hardwareOnly: String
+    /// Only for VoiceOver, whose own press the prompt refuses: any program could send one.
+    let voiceOverHelp: String
+
+    /// Read aloud, so it holds no text from apps, pages or agents. That is in the fields.
+    var announcement: String { "\(title) \(voiceOverHelp)" }
 
     @MainActor
     init(_ subject: PromptSubject, names: SeatNames) {
         let text = names.text
         deny = text(.promptDeny)
         hardwareOnly = text(.promptHardwareOnly)
+        voiceOverHelp = text(.promptVoiceOver)
         switch subject {
         case .action(let request):
             let window = names.directory.describe(request.window)

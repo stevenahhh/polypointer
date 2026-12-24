@@ -24,8 +24,11 @@ struct FocusShape: Equatable {
     var exposed = false
 
     /// One single click that works on any view. A primer clicks twice where the first click is accepted, and
-    /// a click state of 2 is a double click for the app. The other two are properties of the target.
-    var canBeRecipe: Bool { acquire != .primer && clickState == 1 && !acceptsFirstMouse && !exposed }
+    /// a click state of 2 is a double click for the app. A click without its window is there for the diagnosis.
+    /// The other two are properties of the target.
+    var canBeRecipe: Bool {
+        acquire != .primer && clickState == 1 && address == .window && !acceptsFirstMouse && !exposed
+    }
 
     /// In the order in which a survey runs them.
     static let causes: [(name: String, shape: FocusShape)] = [
@@ -163,8 +166,10 @@ struct FocusFacts {
     var wrongWindowClicks = 0
     var misplacedClicks = 0
     var arrivedUps = 0
-    /// The window of every press that ProbeTarget got, "none" for a press that names no window.
-    var pressedIn: [String] = []
+    /// Every press with the tag that ProbeTarget got: its window, "none" if it names none, and its point there.
+    var presses: [(window: String, x: Double, y: Double, isAtSpot: Bool)] = []
+    /// The canvas of B got the press, at the point.
+    var canvasPresses = 0
     var untaggedPresses = 0
     var keyChanges = 0
     var activations = 0
@@ -205,7 +210,12 @@ struct FocusFacts {
                 guard type == "leftMouseDown" || type == "leftMouseUp" else { continue }
                 if event.string("at") == "app" {
                     let window = event.string("win") ?? "none"
-                    if type == "leftMouseUp" { arrivedUps += 1 } else { pressedIn.append(window) }
+                    if type == "leftMouseUp" {
+                        arrivedUps += 1
+                    } else {
+                        presses.append((window, event.fields["x"] as? Double ?? -1, event.fields["y"] as? Double ?? -1,
+                                        Self.isAt(spot, event)))
+                    }
                     if type == "leftMouseDown", window != "B", window != "none" { wrongWindowClicks += 1 }
                 } else if event.string("win") == "B" {
                     if !Self.isAt(spot, event) { misplacedClicks += 1 } else if type == "leftMouseDown" { downs += 1 } else { ups += 1 }
@@ -214,20 +224,28 @@ struct FocusFacts {
             }
         }
         if let lostAt { noKeyMs += max(0, now - lostAt) * 1000 }
+        canvasPresses = downs
         // Half a click is no delivery, but a second half is already one too many.
         deliveries = downs == ups ? downs : max(downs, ups) > 1 ? max(downs, ups) : 0
     }
 
-    /// Where the press ended. Only a swallowed click shows that window B itself refused it.
-    enum Fate: String { case neverArrived, arrivedWithoutTag, arrivedWithoutWindow, arrivedInOtherWindow, swallowed, misplaced, delivered }
+    /// Where the press ended. Swallowed: it reached window B at the point, and the canvas got no press.
+    /// Half delivered: the canvas got the press and no release.
+    enum Fate: String {
+        case neverArrived, arrivedWithoutTag, arrivedWithoutWindow, arrivedInOtherWindow, misplaced, halfDelivered, swallowed,
+             delivered
+    }
 
     var fate: Fate {
-        if pressedIn.isEmpty { return untaggedPresses > 0 ? .arrivedWithoutTag : .neverArrived }
+        if presses.isEmpty { return untaggedPresses > 0 ? .arrivedWithoutTag : .neverArrived }
         if deliveries > 0 { return .delivered }
-        if misplacedClicks > 0 { return .misplaced }
-        if pressedIn.contains("B") { return .swallowed }
+        if canvasPresses > 0 { return .halfDelivered }
+        let inB = presses.filter { $0.window == "B" }
+        if !inB.isEmpty { return misplacedClicks == 0 && inB.allSatisfy(\.isAtSpot) ? .swallowed : .misplaced }
         return wrongWindowClicks > 0 ? .arrivedInOtherWindow : .arrivedWithoutWindow
     }
+
+    var pressDetail: [[String: Any]] { presses.map { ["win": $0.window, "x": $0.x, "y": $0.y] } }
 
     static func ofA(_ key: String, _ state: ProbeEvent) -> Any? { (state.fields[key] as? [String: Any])?["A"] }
 
@@ -335,7 +353,8 @@ struct FocusTrial {
             notMeasured["selectionChanged"] = "ProbeTarget did not report the selection"
         }
         for (name, good) in Self.wanted where metrics[name].map({ $0 != good }) == true { report(name, metrics[name]!) }
-        // A recipe has to work, so there a call that fails is a failure. A variant that was not tried did not lose.
+        // A recipe has to work: there only the result counts, and the error of a call goes into the detail. A
+        // variant of the diagnosis whose call failed was not tried and did not lose.
         if miss == nil {
             func untried(_ names: [String], _ why: String) {
                 for name in names {
@@ -359,6 +378,7 @@ struct FocusTrial {
         if !pass { await Task.yield() }
         return FocusOutcome(pass: pass, metrics: metrics, notMeasured: notMeasured, detail: [
             "acquireError": Int(acquireError), "restoreError": Int(restoreError), "posted": posted, "fate": fate.rawValue,
+            "presses": facts.pressDetail,
             "arrivedUps": facts.arrivedUps, "misplacedClicks": facts.misplacedClicks, "keyChanges": facts.keyChanges,
             "restoredLate": isBack && facts.noKeyMs > Self.leaseMs,
         ])
@@ -394,7 +414,8 @@ struct FocusTrial {
         return judge(
             ["deliveries": Double(facts.deliveries), "activations": Double(max(facts.activations, isActive ? 1 : 0))],
             wanted: ["deliveries": 1, "activations": 0],
-            detail: ["posted": posted, "arrivedUps": facts.arrivedUps, "fate": facts.fate.rawValue])
+            detail: ["posted": posted, "arrivedUps": facts.arrivedUps, "fate": facts.fate.rawValue,
+                     "presses": facts.pressDetail])
     }
 
     /// Presses, through accessibility, a button of B that has no target of its own.
@@ -402,18 +423,19 @@ struct FocusTrial {
         let start = stage.mark
         let error = await hands.ax(.pressCommandButton)
         _ = await stage.waitFor(from: start, timeout: Self.signal) { $0.kind == "command" }
-        _ = await stage.request(["cmd": "state"], timeout: 3)
+        let after = await stage.request(["cmd": "state"], timeout: 3)
         let events = stage.events(since: start)
         let facts = FocusFacts(events, before: before, spot: spot, now: hands.now)
         let receivers = events.filter { $0.kind == "command" }.map { $0.string("win") ?? "none" }
         if error != 0 {
             if facts.keyChanges > 0 { miss?(["keyChanges": Double(facts.keyChanges)]) }
+            await giveBack(after)
             let why = "the accessibility call on the button failed (\(error))"
             return FocusOutcome(
                 pass: false, metrics: ["pressed": 0, "keyChanges": Double(facts.keyChanges)],
                 notMeasured: ["commandsInPressedWindow": why, "commandsInKeyWindow": why], detail: ["receivers": receivers])
         }
-        return judge(
+        let outcome = judge(
             [
                 "pressed": 1,
                 "commandsInPressedWindow": Double(receivers.filter { $0 == "B" }.count),
@@ -422,6 +444,8 @@ struct FocusTrial {
             ],
             wanted: ["pressed": 1, "commandsInPressedWindow": 1, "commandsInKeyWindow": 0, "keyChanges": 0],
             detail: ["receivers": receivers])
+        await giveBack(after)
+        return outcome
     }
 
     /// Whatever a trial did, the next one finds A key and the windows in their order.

@@ -57,6 +57,7 @@ enum Message: String, CaseIterable, Sendable {
     case promptResumeNote = "prompt.resume.note"
     case promptNamesNote = "prompt.namesNote"
     case promptHardwareOnly = "prompt.hardwareOnly"
+    case promptVoiceOver = "prompt.voiceOver"
     case promptAllowOnce = "prompt.allowOnce"
     case promptAllowApp = "prompt.allowApp"
     case promptResume = "prompt.resume"

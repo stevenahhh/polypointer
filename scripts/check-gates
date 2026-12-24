@@ -166,6 +166,9 @@ def load_thresholds():
         support = spec.get("causeSupport")
         if support is not None and (support.get("sub") not in subs or not is_int(support.get("minTrialsPerVariant"))):
             raise GateError(f"{where}: causeSupport needs a known 'sub' and 'minTrialsPerVariant'")
+        if support is not None and not (isinstance(support.get("pairs"), list) and support["pairs"] and all(
+                isinstance(pair, list) and len(pair) == 2 and all(map(is_text, pair)) for pair in support["pairs"])):
+            raise GateError(f"{where}: causeSupport needs 'pairs' of variants that differ in one factor")
         for sub, rule in subs.items():
             check_sub_rule(f"{where}.{sub}", rule, subs)
     return gates
@@ -786,11 +789,12 @@ def decide(spec, logs, dependencies):
         verdict = "go"
     support = spec.get("causeSupport")
     if support and verdict == "go":
-        enough = [g for g in verdicts[support["sub"]]["variants"].values() if g["trials"] >= support["minTrialsPerVariant"]]
-        if not (any(g["passes"] == g["trials"] for g in enough) and any(g["passes"] < g["trials"] for g in enough)):
+        enough = {name: g["passes"] == g["trials"] for name, g in verdicts[support["sub"]]["variants"].items()
+                  if g["trials"] >= support["minTrialsPerVariant"]}
+        if not any(one in enough and other in enough and enough[one] != enough[other] for one, other in support["pairs"]):
             verdict = "no-go"
             verdicts[support["sub"]]["reasons"].append(
-                "the cause needs a passing and a failing variant with enough trials each")
+                "the cause needs a passing and a failing variant that differ in one factor, with enough trials each")
         elif verdicts[support["sub"]]["verdict"] != "go":  # what may hide a failure supports nothing
             verdict = verdicts[support["sub"]]["verdict"]
     for other, other_verdict in dependencies.items():

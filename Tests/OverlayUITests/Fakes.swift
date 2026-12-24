@@ -152,7 +152,6 @@ final class FakeCursorSurface: CursorSurface {
     private(set) var tip: CGPoint?
     private(set) var placement: CursorPlacement?
     private(set) var isClosed = false
-    private(set) var shows = 0
 
     init(style: CursorStyle) { self.style = style }
 
@@ -164,7 +163,6 @@ final class FakeCursorSurface: CursorSurface {
     func show(at tip: CGPoint, placement: CursorPlacement) {
         self.tip = tip
         self.placement = placement
-        shows += 1
     }
 
     func hide() { tip = nil }

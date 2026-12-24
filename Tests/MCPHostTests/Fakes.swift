@@ -117,6 +117,12 @@ final class ManualClock: EngineClock {
         }
     }
 
+    /// Waits until something sleeps for exactly `duration` from now.
+    func sleepBegan(_ duration: Duration) async throws {
+        let deadline = now + duration
+        try await state.wait { $0.sleepers.values.contains { $0.deadline == deadline } }
+    }
+
     /// Ends every sleep of `duration` until the task is cancelled, including sleeps that begin only
     /// after time has already moved.
     func keepExpiring(_ duration: Duration) -> Task<Void, Never> {
@@ -214,20 +220,20 @@ final class FakeObserver: WindowObserving {
         return WindowObservation(elements: [element], image: includeImage ? image : nil)
     }
 
-    func waitFor(_ condition: SeatCore.Expectation, in window: WindowRef) async throws(PerceptionError) -> Observation {
+    func waitFor(_ condition: Condition, in window: WindowRef) async throws(PerceptionError) -> Observation {
         started.fire()
         await gate?.hold()
-        return Observation("saw \(condition.condition)")
+        return Observation("the condition holds")
     }
 }
 
 /// Answers from a list, one per call; the last one repeats.
 final class FakePeers: PeerVerifying {
     static let app = LaunchingApp(
-        name: "Agent", path: "/Applications/Agent.app", signingIdentifier: "com.example.agent", designatedRequirement: "agent"
+        claimedName: "Agent", path: "/Applications/Agent.app", identity: .team(identifier: "com.example.agent", team: "TEAM1")
     )
     static let otherApp = LaunchingApp(
-        name: "Other", path: "/Applications/Other.app", signingIdentifier: "com.example.other", designatedRequirement: "other"
+        claimedName: "Agent", path: "/Applications/Agent.app", identity: .team(identifier: "com.example.agent", team: "TEAM2")
     )
     private let answers: Mutex<[Result<LaunchingApp, PeerRefusal>]>
 
@@ -240,6 +246,7 @@ final class FakePeers: PeerVerifying {
 
 final class FakePrompt: LaunchPrompt {
     let requests = Watched<[LaunchRequest]>([])
+    let cancelled = Signal()
     private let answer: ConfirmationAnswer
     private let gate: Signal?
 
@@ -250,7 +257,7 @@ final class FakePrompt: LaunchPrompt {
 
     func ask(_ request: LaunchRequest) async -> ConfirmationAnswer {
         requests.update { $0.append(request) }
-        await gate?.hold()
+        await withTaskCancellationHandler { await gate?.hold() } onCancel: { cancelled.fire() }
         return answer
     }
 }
@@ -317,6 +324,8 @@ struct Host: Sendable {
     func stop(at location: SourceLocation = #_sourceLocation) async throws { try await within(at: location) { await server.stop() } }
 }
 
+struct CannotConnect: Error {}
+
 /// Closes a descriptor once nobody uses it. A descriptor closed while a thread still reads it can
 /// be reused by another connection, whose bytes that thread would then take.
 private final class Descriptor: Sendable {
@@ -354,7 +363,7 @@ final class TestClient: Sendable {
                 connect(descriptor, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
             }
         }
-        try #require(connected == 0)
+        guard connected == 0 else { throw CannotConnect() }
         if reading {
             Thread.detachNewThread { [received] in Self.readLines(socket, into: received) }
         }
@@ -436,7 +445,7 @@ final class TestClient: Sendable {
             state.messages.lazy.compactMap(\.objectValue).first(where: matches)
         }
         let state = try await received.wait { find($0) != nil || $0.ended }
-        return try #require(find(state))
+        return try #require(find(state), "received \(state.messages)")
     }
 
     func response(_ id: Int) async throws -> [String: Value] { try await message { $0["id"] == .int(id) } }
@@ -446,13 +455,18 @@ final class TestClient: Sendable {
         try #require(try await response(id)["result"]?.objectValue?["structuredContent"]?.objectValue)
     }
 
+    /// The code of the protocol error that answered a tool call.
+    func errorCode(_ tool: String, _ arguments: Value) async throws -> Value? {
+        try await response(startCall(tool, arguments))["error"]?.objectValue?["code"]
+    }
+
     func call(_ tool: String, _ arguments: Value = [:]) async throws -> [String: Value] {
         try await result(startCall(tool, arguments))
     }
 
-    func initialize() async throws {
+    func initialize(version: String = "2025-11-25") async throws {
         let id = try request("initialize", [
-            "protocolVersion": "2025-11-25", "capabilities": [:], "clientInfo": ["name": "test", "version": "1"],
+            "protocolVersion": .string(version), "capabilities": [:], "clientInfo": ["name": "test", "version": "1"],
         ])
         _ = try #require(try await response(id)["result"])
         try send(["jsonrpc": "2.0", "method": "notifications/initialized"])
@@ -474,6 +488,22 @@ final class TestClient: Sendable {
     }
 
     func ended() async throws { try await received.wait { $0.ended } }
+
+    /// The outcomes this client was told of: in the response to `id`, or as a receipt that came with
+    /// a later message. One action told twice counts once.
+    func receipts(for id: Int) -> [String] {
+        var told: [Value: String] = [:]
+        for message in received.value.messages.compactMap(\.objectValue) {
+            let body = message["result"]?.objectValue?["structuredContent"] ?? message["params"]?.objectValue?["data"]
+            guard let body = body?.objectValue else { continue }
+            var receipts = body["earlier_receipts"]?.arrayValue?.compactMap(\.objectValue) ?? []
+            if message["id"] == .int(id) { receipts.append(body) }
+            for receipt in receipts {
+                if let outcome = receipt["outcome"]?.stringValue { told[receipt["receipt"] ?? "unnumbered"] = outcome }
+            }
+        }
+        return Array(told.values)
+    }
 
     /// Lines that were not JSON objects.
     var garbage: [String] { received.value.garbage }

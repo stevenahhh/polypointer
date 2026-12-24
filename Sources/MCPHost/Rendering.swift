@@ -134,8 +134,8 @@ extension ToolProblem {
         case .windowGone: self = .windowGone
         case .ambiguousWindow:
             self.init(code: "ambiguous_window", message: "This window cannot be told apart from another one.")
-        case .unsupportedCondition:
-            self.init(code: "unsupported_condition", message: "This condition cannot be checked in this window.")
+        case .staleElement:
+            self.init(code: "stale_element", message: "The element named by 'within' is gone. Call observe again.")
         }
     }
 }

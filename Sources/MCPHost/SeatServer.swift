@@ -14,6 +14,9 @@ public struct SeatServerLimits: Sendable {
     public var readTimeout: Duration = .seconds(10)
     /// How long one message may take to reach a client before the client counts as stuck.
     public var sendTimeout: Duration = .seconds(30)
+    /// How long a closing connection may take to tell its client what is still untold. Together with
+    /// the engine's release timeout it must stay below the time the relay waits for the end.
+    public var closeTimeout: Duration = .seconds(5)
     public var messageBytes = 1 << 20
     /// Unsent bytes one client may let pile up.
     public var backlogBytes = 64 << 20
@@ -26,6 +29,11 @@ public struct SeatServerLimits: Sendable {
 
 /// Serves MCP on a Unix socket. One connection is one seat and one lease owner. It holds the
 /// engine but not the `SeatHost`, so nothing a client sends can resume after a stop.
+///
+/// A client learns the receipt of every action as long as it can still read: in the response, in a
+/// later result, or in a last `notifications/message` with the event `seat_closed`, which is sent
+/// when the client ended its input or the server stops. If the client is gone or takes longer than
+/// `closeTimeout` to read, nobody can be told and the receipts are lost.
 public actor SeatServer {
     private enum Phase {
         case idle
@@ -77,17 +85,23 @@ public actor SeatServer {
     public func stop() async {
         if case .listening(let socket) = phase { socket.close() }
         phase = .stopped
-        await approvals.cancelQuestions()
+        await approvals.close()
         let open = Array(connections.values)
         for connection in open { connection.cancel() }
         for connection in open { await connection.value }
     }
 
-    private func accept(_ descriptor: Int32) {
-        _ = fcntl(descriptor, F_SETFD, FD_CLOEXEC)
-        _ = fcntl(descriptor, F_SETFL, O_NONBLOCK)
+    /// Takes over a new connection. Nothing is written to it unless SO_NOSIGPIPE is set, because
+    /// a write to a client that left would otherwise end this process. Setting it fails when the
+    /// client has already left, and then nobody is there to read anything.
+    func accept(_ descriptor: Int32) {
         var on: Int32 = 1
-        setsockopt(descriptor, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
+        guard setsockopt(descriptor, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size)) == 0,
+            fcntl(descriptor, F_SETFD, FD_CLOEXEC) == 0, fcntl(descriptor, F_SETFL, O_NONBLOCK) == 0
+        else {
+            close(descriptor)
+            return
+        }
         guard case .listening = phase, connections.count < limits.connections else {
             refuse(descriptor, .tooManyConnections)
             close(descriptor)
@@ -130,7 +144,8 @@ public actor SeatServer {
         let socket = FileDescriptor(rawValue: descriptor)
         let transport = BoundedTransport(
             StdioTransport(input: socket, output: socket, maximumMessageLength: limits.messageBytes),
-            clock: clock, timeout: limits.sendTimeout, backlog: limits.backlogBytes
+            clock: clock, timeout: limits.sendTimeout, backlog: limits.backlogBytes,
+            written: { await session.delivered($0) }
         )
         if (try? await server.start(transport: transport)) != nil {
             // Ends with the client's input, a broken connection or the cancellation by `stop`.
@@ -138,13 +153,18 @@ public actor SeatServer {
         }
 
         let closure = await engine.closeSeat(seat)
-        var report = await session.finish()
-        if case .closed(let unreleased) = closure, !unreleased.isEmpty { report["unreleased_input"] = unreleased.toolValue }
-        if !report.isEmpty {
-            report["event"] = "seat_closed"
-            // In its own task: a cancelled one could not send, and `stop` cancels this one.
-            await Task { [report] in await transport.sendReport(report) }.value
-        }
+        await session.finish()
+        // In its own task: a cancelled one could not send, and `stop` cancels this one.
+        await Task { [clock, limits] in
+            _ = await race(until: clock.now + limits.closeTimeout, on: clock, {
+                await transport.sendsEnded()
+                var report = await session.undeliveredFields
+                if case .closed(let unreleased) = closure, !unreleased.isEmpty { report["unreleased_input"] = unreleased.toolValue }
+                guard !report.isEmpty else { return }
+                report["event"] = "seat_closed"
+                await transport.sendReport(report)
+            })
+        }.value
         await server.stop()
         return nil
     }
@@ -171,7 +191,8 @@ public actor SeatServer {
         return server
     }
 
-    /// Tells the client why in one JSON-RPC error. A new socket has room for it, so this never waits.
+    /// Tells the client why in one JSON-RPC error. A new socket has room for it, so this never
+    /// waits. The client may have left; `accept` made sure that this raises no signal.
     private nonisolated func refuse(_ descriptor: Int32, _ refusal: ConnectionRefusal) {
         log.notice("connection refused: \(refusal.message, privacy: .public)")
         let line = #"{"error":{"code":-32000,"message":"\#(refusal.message)"},"id":null,"jsonrpc":"2.0"}"# + "\n"
@@ -198,19 +219,31 @@ private enum ConnectionRefusal: Error {
     }
 }
 
-/// Cuts off a client that stops reading, so its answers cannot pile up or hold its seat forever.
+/// Cuts off a client that stops reading, so its answers cannot pile up or hold its seat forever, and
+/// says which messages were written.
 private actor BoundedTransport: TransportWrapper {
     nonisolated let wrapped: any Transport
     private let clock: any EngineClock
     private let timeout: Duration
     private let backlog: Int
+    private let written: @Sendable (Data) async -> Void
     private var unsent = 0
+    private var waitingForSends: [CheckedContinuation<Void, Never>] = []
 
-    init(_ wrapped: any Transport, clock: any EngineClock, timeout: Duration, backlog: Int) {
+    init(
+        _ wrapped: any Transport, clock: any EngineClock, timeout: Duration, backlog: Int,
+        written: @escaping @Sendable (Data) async -> Void
+    ) {
         self.wrapped = wrapped
         self.clock = clock
         self.timeout = timeout
         self.backlog = backlog
+        self.written = written
+    }
+
+    /// Returns once no message is being sent.
+    func sendsEnded() async {
+        if unsent > 0 { await withCheckedContinuation { waitingForSends.append($0) } }
     }
 
     func send(_ data: Data, options: TransportSendOptions) async throws {
@@ -219,7 +252,13 @@ private actor BoundedTransport: TransportWrapper {
             throw MCPError.connectionClosed
         }
         unsent += data.count
-        defer { unsent -= data.count }
+        defer {
+            unsent -= data.count
+            if unsent == 0 {
+                for waiter in waitingForSends { waiter.resume() }
+                waitingForSends = []
+            }
+        }
         let deadline = clock.now + timeout
         let timer = Task { [clock, wrapped] in
             guard (try? await clock.sleep(until: deadline)) != nil else { return }
@@ -227,6 +266,7 @@ private actor BoundedTransport: TransportWrapper {
         }
         defer { timer.cancel() }
         try await wrapped.send(data, options: options)
+        await written(data)
     }
 
     /// The last message of a connection. The client may be gone, so a failure is expected.

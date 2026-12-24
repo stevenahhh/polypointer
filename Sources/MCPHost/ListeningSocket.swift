@@ -1,6 +1,7 @@
 import Darwin
 import Dispatch
 import Foundation
+import SeatCore
 import Synchronization
 
 public enum EndpointError: Error, Hashable, Sendable {
@@ -12,15 +13,13 @@ public enum EndpointError: Error, Hashable, Sendable {
     case system(call: String, code: Int32)
 }
 
-/// Where the host listens. The relay looks in the same standard place.
 public struct SocketEndpoint: Hashable, Sendable {
     public let path: String
 
     public init(path: String) { self.path = path }
 
-    public static let standard = SocketEndpoint(
-        path: NSHomeDirectory() + "/Library/Application Support/Polypointer/run/relay.sock"
-    )
+    /// Where the relay connects.
+    public static let standard = SocketEndpoint(path: NSHomeDirectory() + "/" + RelaySocket.pathInHome)
 
     var directory: String { (path as NSString).deletingLastPathComponent }
 }
@@ -122,8 +121,6 @@ final class ListeningSocket: Sendable {
 
         let descriptor = socket(AF_UNIX, SOCK_STREAM, 0)
         guard descriptor >= 0 else { throw .system(call: "socket", code: errno) }
-        _ = fcntl(descriptor, F_SETFD, FD_CLOEXEC)
-        _ = fcntl(descriptor, F_SETFL, O_NONBLOCK)
         unlink(staged)
         let bound = withUnsafePointer(to: &address) { pointer in
             pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) {
@@ -131,6 +128,7 @@ final class ListeningSocket: Sendable {
             }
         }
         for (call, succeeded) in [
+            ("fcntl", { fcntl(descriptor, F_SETFD, FD_CLOEXEC) == 0 && fcntl(descriptor, F_SETFL, O_NONBLOCK) == 0 }),
             ("bind", { bound == 0 }),
             ("chmod", { chmod(staged, 0o600) == 0 }),
             ("listen", { Darwin.listen(descriptor, SOMAXCONN) == 0 }),

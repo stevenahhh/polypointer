@@ -5,6 +5,7 @@
 //   SeatRelay --socket <path>  connects to this socket and never starts an app (tests)
 
 import AppKit
+import SeatCore
 import Synchronization
 
 struct RelayFailure: Error {
@@ -18,12 +19,14 @@ enum Relay {
     static let clientEnded = Atomic<Bool>(false)
 
     static func run(_ arguments: [String]) throws -> Never {
-        signal(SIGPIPE, SIG_IGN)
+        // Either side can leave at any time; a write must then fail instead of ending the relay.
+        var ignore = sigaction()
+        ignore.__sigaction_u.__sa_handler = SIG_IGN
+        guard sigaction(SIGPIPE, &ignore, nil) == 0 else { throw RelayFailure(message: "cannot ignore SIGPIPE") }
         let socket: Int32
         switch arguments.count {
         case 0:
-            // The same place as `SocketEndpoint.standard` in MCPHost, which this target cannot import.
-            socket = try connectStartingApp(NSHomeDirectory() + "/Library/Application Support/Polypointer/run/relay.sock")
+            socket = try connectStartingApp(NSHomeDirectory() + "/" + RelaySocket.pathInHome)
         case 2 where arguments[0] == "--socket":
             guard let connected = try connect(to: arguments[1]) else {
                 throw RelayFailure(message: "nothing listens on the given socket")
@@ -94,7 +97,10 @@ enum Relay {
         withUnsafeMutableBytes(of: &address.sun_path) { $0.copyBytes(from: path.utf8) }
         let descriptor = socket(AF_UNIX, SOCK_STREAM, 0)
         guard descriptor >= 0 else { throw RelayFailure(message: "cannot create a socket") }
-        _ = fcntl(descriptor, F_SETFD, FD_CLOEXEC)
+        guard fcntl(descriptor, F_SETFD, FD_CLOEXEC) == 0 else {
+            close(descriptor)
+            throw RelayFailure(message: "cannot set up the socket")
+        }
         let connected = withUnsafePointer(to: &address) { pointer in
             pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) {
                 Darwin.connect(descriptor, $0, socklen_t(MemoryLayout<sockaddr_un>.size))

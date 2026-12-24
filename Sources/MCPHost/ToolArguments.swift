@@ -6,7 +6,10 @@ struct ToolProblem: Error {
     let code: String
     let message: String
 
-    static func invalid(_ message: String) -> ToolProblem { ToolProblem(code: "invalid_arguments", message: message) }
+    /// Answered with the protocol error -32602 instead of a result, before anything is performed.
+    static let invalidArguments = "invalid_arguments"
+
+    static func invalid(_ message: String) -> ToolProblem { ToolProblem(code: invalidArguments, message: message) }
 }
 
 /// Reads the arguments of one call. An argument the tool does not declare is an error, so an agent
@@ -68,8 +71,19 @@ struct ToolArguments {
         return target
     }
 
-    func expectation() throws(ToolProblem) -> Expectation? {
-        values["expect"] == nil ? nil : Expectation(condition: try requiredString("expect"))
+    func condition(_ key: String) throws(ToolProblem) -> Condition? {
+        guard let value = values[key] else { return nil }
+        guard let object = value.objectValue else { throw .invalid("'\(key)' must be an object.") }
+        let fields = try ToolArguments(object, allowed: ["kind", "text", "within"])
+        let kind = try fields.string("kind")
+        guard let kind = Condition.Kind.allCases.first(where: { $0.toolName == kind }) else {
+            throw .invalid("The 'kind' of '\(key)' must be text_present or text_absent.")
+        }
+        let within = fields.values["within"] == nil ? nil : ElementRef(token: try fields.requiredString("within"))
+        guard let condition = Condition(kind, text: try fields.requiredString("text"), within: within) else {
+            throw .invalid("The 'text' of '\(key)' must not be empty.")
+        }
+        return condition
     }
 
     func modifiers() throws(ToolProblem) -> Set<KeyModifier> {
@@ -95,6 +109,15 @@ struct ToolArguments {
 
     /// The engine takes the higher of this and its own rating, so `false` lowers nothing.
     func declaredRisk() throws(ToolProblem) -> RiskLevel { try bool("risky") ? .risky : .safe }
+}
+
+extension Condition.Kind {
+    var toolName: String {
+        switch self {
+        case .textPresent: "text_present"
+        case .textAbsent: "text_absent"
+        }
+    }
 }
 
 extension KeyModifier {

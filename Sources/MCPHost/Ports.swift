@@ -23,8 +23,8 @@ public enum PerceptionError: Error, Hashable, Sendable {
     case windowGone
     /// The window cannot be told apart from another one.
     case ambiguousWindow
-    /// The observer cannot evaluate the condition of `wait_for`.
-    case unsupportedCondition
+    /// The element that limits the condition of `wait_for` can no longer be found.
+    case staleElement
 }
 
 /// The list of windows on screen. The app adapts the window catalog to it.
@@ -88,37 +88,51 @@ public struct WindowObservation: Hashable, Sendable {
 /// call and cancels its task at the limit.
 public protocol WindowObserving: Sendable {
     func observe(_ window: WindowRef, includeImage: Bool) async throws(PerceptionError) -> WindowObservation
-    /// Returns what was seen once `condition` holds. Driven by observers, never by polling; it
-    /// ends its observation when its task is cancelled.
-    func waitFor(_ condition: Expectation, in window: WindowRef) async throws(PerceptionError) -> Observation
+    /// Returns once `condition` holds, by the rules of `Condition`. What it returns must not contain
+    /// the text of the condition. Driven by observers, never by polling; it ends its observation
+    /// when its task is cancelled.
+    func waitFor(_ condition: Condition, in window: WindowRef) async throws(PerceptionError) -> Observation
 }
 
-/// The program that started the relay, read from the relay's parent process and its code
-/// signature, never from anything the client reports.
-public struct LaunchingApp: Hashable, Sendable {
-    public let name: String
-    public let path: String
-    public let signingIdentifier: String
-    /// The designated requirement of its signature; two processes with the same one are one app.
-    public let designatedRequirement: String
+/// Who a program is, as far as its running code was proven to meet. An approval belongs to one of
+/// these, so two programs share it only when both proved the same identity.
+public enum LaunchIdentity: Hashable, Sendable {
+    /// Part of macOS, signed by Apple.
+    case apple(identifier: String)
+    /// Signed with a certificate that Apple issued to this team.
+    case team(identifier: String, team: String)
+    /// Exactly this build of a program whose signer is not proven, such as one signed ad hoc.
+    case program(hash: String)
+}
 
-    public init(name: String, path: String, signingIdentifier: String, designatedRequirement: String) {
-        self.name = name
+/// The program that is the relay's parent process, read from the kernel and its code signature,
+/// never from anything the client reports.
+public struct LaunchingApp: Hashable, Sendable {
+    /// What the program calls itself. Anyone can choose any name, so show it beside `identity`.
+    public let claimedName: String
+    public let path: String
+    public let identity: LaunchIdentity
+
+    public init(claimedName: String, path: String, identity: LaunchIdentity) {
+        self.claimedName = claimedName
         self.path = path
-        self.signingIdentifier = signingIdentifier
-        self.designatedRequirement = designatedRequirement
+        self.identity = identity
     }
 }
 
 public struct LaunchRequest: Hashable, Sendable {
-    /// Something the prompt must tell the human, for the prompt to localize.
-    public enum Caution: String, Hashable, Sendable {
-        case anyProgramOfThisUserCanStartTheRelay =
-            "Any program running as this user can start the relay, so this names the program that started it, not who controls that program."
+    /// What the prompt must tell the human. The raw value is the English text; the prompt localizes
+    /// it by case.
+    public enum Caution: String, Hashable, Sendable, CaseIterable {
+        case onlyTheParentIsKnown =
+            "Any program of this user can start the relay. This is the program that is the relay's parent process now; which program is behind it is not known."
+        case lastsUntilQuit = "Your answer applies until Polypointer quits."
+        case coversWhatItStarts =
+            "Allowing it covers everything this program starts. For a shell or a script runtime, that is every script it runs."
     }
 
     public let app: LaunchingApp
-    public let caution = Caution.anyProgramOfThisUserCanStartTheRelay
+    public let cautions = Caution.allCases
 
     public init(app: LaunchingApp) { self.app = app }
 }

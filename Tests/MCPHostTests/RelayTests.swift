@@ -91,22 +91,118 @@ import Testing
 
     @Test func aReusedParentIdentifierIsNotTheLauncher() throws {
         // The parent exits while its signature is read, and another program gets its identifier.
-        var parents: [pid_t] = [500, 1]
+        let parent = PeerToken(words: Array(1...8)), successor = PeerToken(words: Array(2...9))
+        var parents = [parent, successor]
         #expect(throws: PeerRefusal.launcherExited) {
             _ = try SignedRelayVerifier.launcher(parent: { parents.removeFirst() }, describe: { _ in FakePeers.app })
         }
         #expect(throws: PeerRefusal.launcherUnidentified) {
-            _ = try SignedRelayVerifier.launcher(parent: { 500 }, describe: { _ in nil })
+            _ = try SignedRelayVerifier.launcher(parent: { parent }, describe: { _ in nil })
         }
-        #expect(try SignedRelayVerifier.launcher(parent: { 500 }, describe: { _ in FakePeers.app }) == FakePeers.app)
+        #expect(try SignedRelayVerifier.launcher(parent: { parent }, describe: { _ in FakePeers.app }) == FakePeers.app)
     }
 
-    @Test func aReleaseBuildAcceptsOnlyTheRelayOfItsOwnTeam() {
-        #expect(
-            SignedRelayVerifier.relayRequirement(team: "ABCDE12345")
-                == "identifier \"local.polypointer.relay\" and anchor apple generic and certificate leaf[subject.OU] = \"ABCDE12345\""
-        )
+    @Test func anAdHocRelayDoesNotPassForTheRelayOfATeam() async throws {
+        let relay = try await SignedRelay()
+        let requirement = try #require(LaunchIdentity.team(identifier: SignedRelayVerifier.relayIdentifier, team: "ABCDE12345").requirement)
+        let verifier = RecordingVerifier(SignedRelayVerifier(relayRequirement: requirement))
+        let host = try await Host(peers: verifier)
+        #expect(try await RelayRun(relay.path, host.scratch.endpoint.path).exitCode() == 1)
+        #expect(verifier.refusals.value == [.notTheRelay])
+        try await host.stop()
     }
+
+    /// Both copies of the launcher are signed ad hoc. One claims to be zsh, in words that codesign
+    /// accepts and that the program does not meet.
+    @Test func anApprovalIsNotSharedWithAProgramThatOnlyClaimsTheSameSignature() async throws {
+        let relay = try await SignedRelay()
+        let prompt = FakePrompt()
+        let host = try await Host(peers: relay.verifier, prompt: prompt)
+        let socket = host.scratch.endpoint.path, shell = ["/bin/zsh", "-f", "-c", "\"$0\" --socket \"$1\"; exit $?", relay.path, socket]
+        let launcher = relay.scratch.path + "/launcher", forged = launcher + "-forged"
+        try launcherSource.write(toFile: launcher + ".c", atomically: true, encoding: .utf8)
+        try await output(of: "/usr/bin/cc", "-o", launcher, launcher + ".c")
+        try FileManager.default.copyItem(atPath: launcher, toPath: forged)
+        try await output(of: "/usr/bin/codesign", "-f", "-s", "-", "--identifier", "com.example.launcher", launcher)
+        try await output(
+            of: "/usr/bin/codesign", "-f", "-s", "-", "--identifier", "com.apple.zsh",
+            "-r=designated => identifier \"com.apple.zsh\" and anchor apple", forged
+        )
+
+        var runs: [RelayRun] = []
+        for (command, prompts) in [(shell, 1), (shell, 1), ([forged, relay.path, "--socket", socket], 2), ([launcher, relay.path, "--socket", socket], 3)] {
+            runs.append(try RelayRun(command))
+            let seats = runs.count
+            try await host.events.wait { $0.count { if case .opened = $0 { true } else { false } } == seats }
+            #expect(prompt.requests.value.count == prompts)
+        }
+        let identities = prompt.requests.value.map(\.app.identity)
+        #expect(identities.first == .apple(identifier: "com.apple.zsh"))
+        #expect(identities.dropFirst().allSatisfy { if case .program = $0 { true } else { false } })
+        for run in runs { run.endInput() }
+        for run in runs { #expect(try await run.exitCode() == 0) }
+        try await host.stop()
+    }
+
+    @Test func aNameThatReadsAsRequirementLanguageProvesNothing() {
+        let hostile = "x\" or always or identifier \"x"
+        #expect(LaunchIdentity.apple(identifier: hostile).requirement == nil)
+        #expect(LaunchIdentity.team(identifier: hostile, team: "ABCDE12345").requirement == nil)
+        #expect(LaunchIdentity.team(identifier: "x", team: hostile).requirement == nil)
+        #expect(LaunchIdentity.program(hash: "").requirement == nil)
+    }
+
+    @Test func theRelayFailsWithoutASignalWhenItsClientStoppedReading() async throws {
+        let relay = try await SignedRelay()
+        let gate = Signal()
+        let host = try await Host(peers: relay.verifier, prompt: FakePrompt(.denied, gate: gate))
+        let script = "{ \"$0\" --socket \"$1\"; echo \"exit $?\" >&2; } | { exec <&-; echo closed >&2; }"
+        let run = try RelayRun(["/bin/zsh", "-f", "-c", script, relay.path, host.scratch.endpoint.path])
+        try await run.errors.wait { $0.contains("closed") }
+        gate.fire()
+        _ = try await run.exitCode()
+        #expect(run.errors.value.hasSuffix("exit 1\n"))
+        try await host.stop()
+    }
+
+    @Test func theRelayFailsWithoutASignalWhenTheHostClosesWhileItWrites() async throws {
+        let relay = try await SignedRelay()
+        let scratch = try Scratch()
+        let listener = try ListeningSocket(scratch.endpoint) { close($0) }
+        for _ in 0..<20 {
+            let run = try RelayRun(["/bin/zsh", "-f", "-c", "\"$0\" --socket \"$1\" </dev/zero; exit $?", relay.path, scratch.endpoint.path])
+            #expect(try await run.exitCode() == 1)
+        }
+        listener.close()
+    }
+}
+
+/// Runs its arguments as a child and stays the parent until the child ends.
+private let launcherSource = """
+    #include <sys/wait.h>
+    #include <unistd.h>
+    int main(int count, char **arguments) {
+        int status = 0;
+        if (fork() == 0) { execv(arguments[1], arguments + 1); _exit(9); }
+        wait(&status);
+        return WEXITSTATUS(status);
+    }
+    """
+
+/// The standard error of a tool that must succeed.
+@discardableResult
+private func output(of tool: String, _ arguments: String...) async throws -> String {
+    let process = Process()
+    process.executableURL = URL(filePath: tool)
+    process.arguments = arguments
+    let output = Pipe()
+    process.standardError = output
+    let ended = Watched<Int32?>(nil)
+    process.terminationHandler = { process in ended.update { $0 = process.terminationStatus } }
+    try process.run()
+    let text = String(decoding: try output.fileHandleForReading.readToEnd() ?? Data(), as: UTF8.self)
+    try #require(try await ended.wait { $0 != nil } == 0)
+    return text
 }
 
 /// A copy of the built relay with an ad hoc signature, and a verifier for exactly that signature.
@@ -121,26 +217,12 @@ private struct SignedRelay {
         path = scratch.path + "/SeatRelay"
         let products = Bundle(for: Scratch.self).bundleURL.deletingLastPathComponent()
         try FileManager.default.copyItem(at: products.appending(path: "SeatRelay"), to: URL(filePath: path))
-        _ = try await Self.codesign("--force", "--sign", "-", "--identifier", identifier, path)
-        let details = try await Self.codesign("-d", "-vvv", path)
+        try await output(of: "/usr/bin/codesign", "--force", "--sign", "-", "--identifier", identifier, path)
+        let details = try await output(of: "/usr/bin/codesign", "-d", "-vvv", path)
         let hash = try #require(details.split(separator: "\n").first { $0.hasPrefix("CDHash=") }).dropFirst(7)
         verifier = RecordingVerifier(SignedRelayVerifier(
             relayRequirement: "identifier \"\(SignedRelayVerifier.relayIdentifier)\" and cdhash H\"\(hash)\""
         ))
-    }
-
-    private static func codesign(_ arguments: String...) async throws -> String {
-        let process = Process()
-        process.executableURL = URL(filePath: "/usr/bin/codesign")
-        process.arguments = arguments
-        let output = Pipe()
-        process.standardError = output
-        let ended = Watched<Int32?>(nil)
-        process.terminationHandler = { process in ended.update { $0 = process.terminationStatus } }
-        try process.run()
-        let text = String(decoding: try output.fileHandleForReading.readToEnd() ?? Data(), as: UTF8.self)
-        try #require(try await ended.wait { $0 != nil } == 0)
-        return text
     }
 }
 
@@ -183,10 +265,12 @@ private final class RelayRun: Sendable {
     private let outputPipe = Pipe(), errorPipe = Pipe()
     private let ended = Watched<(code: Int32?, open: Int)>((nil, 2))
 
-    init(_ relay: String, _ socket: String) throws {
+    convenience init(_ relay: String, _ socket: String) throws { try self.init([relay, "--socket", socket]) }
+
+    init(_ command: [String]) throws {
         let process = Process()
-        process.executableURL = URL(filePath: relay)
-        process.arguments = ["--socket", socket]
+        process.executableURL = URL(filePath: command[0])
+        process.arguments = Array(command.dropFirst())
         process.standardInput = input
         process.terminationHandler = { [ended] process in ended.update { $0.code = process.terminationStatus } }
         process.standardOutput = outputPipe

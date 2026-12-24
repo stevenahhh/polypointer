@@ -1,17 +1,25 @@
+import Foundation
 import MCP
 import SeatCore
 import SeatEngine
 
-/// One connection's seat: runs its tool calls against the engine and keeps receipts that could
-/// not be delivered, because MCP sends no response to a cancelled request.
+/// One connection's seat: runs its tool calls against the engine and keeps every receipt until the
+/// bytes that carry it were written to the client. A result that a tool returned proves nothing:
+/// the SDK sends no response when the request was cancelled, the input ended or the server stops.
+///
+/// Until then a receipt also goes into every later result, so the client may see one twice; its
+/// number tells. Written means handed to the socket: a client that is gone, or that never reads what
+/// it was sent, is not told, and nobody can tell it.
 actor SeatSession {
     private struct Outcome {
         var fields: [String: Value]
         var image: ObservedImage?
-        var receipt: ActionReceipt?
+        var receipt: Int?
+        var isError = false
     }
 
-    private static let keptReceipts = 64
+    /// With this many receipts waiting, new actions are refused instead of dropping one.
+    static let keptReceipts = 64
 
     private let seat: SeatID
     private let engine: SeatEngine
@@ -21,10 +29,11 @@ actor SeatSession {
     private let limits: SeatServerLimits
 
     private var running = 0
+    private var acting = 0
     private var closed = false
-    private var idle: CheckedContinuation<Void, Never>?
-    private var undelivered: [ActionReceipt] = []
-    private var forgotten = 0
+    private var actionsEnded: CheckedContinuation<Void, Never>?
+    private var lastReceipt = 0
+    private var undelivered: [Int: ActionReceipt] = [:]
 
     init(
         seat: SeatID, engine: SeatEngine, windows: any WindowListing, observer: any WindowObserving,
@@ -38,66 +47,55 @@ actor SeatSession {
         self.limits = limits
     }
 
-    /// Refuses new calls, waits for the running ones and returns what the agent was never told.
-    /// Call it after the seat closed: that ends every action and every wait for the window.
-    func finish() async -> [String: Value] {
+    /// Refuses new calls and waits until every action has its receipt. Call it after the seat
+    /// closed, which ends every action.
+    func finish() async {
         closed = true
-        if running > 0 { await withCheckedContinuation { idle = $0 } }
-        return takeUndelivered()
+        if acting > 0 { await withCheckedContinuation { actionsEnded = $0 } }
+    }
+
+    /// The receipts the client was not told of yet.
+    var undeliveredFields: [String: Value] { undeliveredFields(except: nil) }
+
+    /// Forgets the receipts in a message that was written to the client.
+    func delivered(_ message: Data) {
+        guard !undelivered.isEmpty, let message = try? JSONDecoder().decode(Value.self, from: message) else { return }
+        for part in message.arrayValue ?? [message] {
+            let part = part.objectValue
+            let body = part?["result"]?.objectValue?["structuredContent"] ?? part?["params"]?.objectValue?["data"]
+            guard let body = body?.objectValue else { continue }
+            for receipt in [body] + (body["earlier_receipts"]?.arrayValue?.compactMap(\.objectValue) ?? []) {
+                if let number = receipt["receipt"]?.intValue { undelivered[number] = nil }
+            }
+        }
     }
 
     func call(_ tool: SeatTool, _ values: [String: Value]) async throws -> CallTool.Result {
+        var outcome: Outcome
         do throws(ToolProblem) {
             guard !closed else { throw ToolProblem(.unknownSeat) }
             guard running < limits.concurrentCalls else {
                 throw ToolProblem(code: "too_many_calls", message: "Too many calls are running. Wait for one to finish.")
             }
             running += 1
-            defer { callEnded() }
-            var outcome = try await run(tool, ToolArguments(values, allowed: tool.allowedArguments))
-            if closed || Task.isCancelled {
-                if let receipt = outcome.receipt { keep(receipt) }
-            } else {
-                outcome.fields.merge(takeUndelivered()) { own, _ in own }
-            }
-            return try Self.result(outcome)
+            defer { running -= 1 }
+            outcome = try await run(tool, ToolArguments(values, allowed: tool.allowedArguments))
         } catch {
-            return try .json(["error": .string(error.code), "message": .string(error.message)], isError: true)
+            guard error.code != ToolProblem.invalidArguments else { throw MCPError.invalidParams(error.message) }
+            outcome = Outcome(fields: ["error": .string(error.code), "message": .string(error.message)], isError: true)
         }
+        outcome.fields.merge(undeliveredFields(except: outcome.receipt)) { own, _ in own }
+        return try .json(outcome.fields, image: outcome.image, isError: outcome.isError)
     }
 
-    private static func result(_ outcome: Outcome) throws(ToolProblem) -> CallTool.Result {
-        do {
-            return try .json(outcome.fields, image: outcome.image, isError: outcome.receipt.map { !$0.succeeded } ?? false)
-        } catch {
-            throw ToolProblem(code: "internal_error", message: "The result could not be encoded.")
-        }
+    private func undeliveredFields(except own: Int?) -> [String: Value] {
+        let others = undelivered.filter { $0.key != own }.sorted { $0.key < $1.key }
+        guard !others.isEmpty else { return [:] }
+        return ["earlier_receipts": .array(others.map { .object(Self.fields($0.value, number: $0.key)) })]
     }
 
-    private func callEnded() {
-        running -= 1
-        guard running == 0 else { return }
-        idle?.resume()
-        idle = nil
-    }
-
-    private func keep(_ receipt: ActionReceipt) {
-        undelivered.append(receipt)
-        if undelivered.count > Self.keptReceipts {
-            undelivered.removeFirst()
-            forgotten += 1
-        }
-    }
-
-    private func takeUndelivered() -> [String: Value] {
-        guard !undelivered.isEmpty else { return [:] }
-        defer {
-            undelivered = []
-            forgotten = 0
-        }
-        var fields: [String: Value] = ["earlier_receipts": .array(undelivered.map { .object($0.fields) })]
-        if forgotten > 0 { fields["earlier_receipts_dropped"] = .int(forgotten) }
-        return fields
+    private static func fields(_ receipt: ActionReceipt, number: Int) -> [String: Value] {
+        receipt.fields.merging(["receipt": .int(number)]) { own, _ in own }
     }
 
     private func run(_ tool: SeatTool, _ arguments: ToolArguments) async throws(ToolProblem) -> Outcome {
@@ -112,13 +110,13 @@ actor SeatSession {
             return try await waitFor(arguments)
         case .click:
             return try await perform(
-                .click(arguments.requiredTarget("target"), expect: arguments.expectation()), arguments)
+                .click(arguments.requiredTarget("target"), expect: arguments.condition("expect")), arguments)
         case .typeText:
             return try await perform(
                 .typeText(arguments.requiredString("text"), into: arguments.target("target")), arguments)
         case .pressKey:
             let key = KeyPress(key: try arguments.requiredString("key"), modifiers: try arguments.modifiers())
-            return try await perform(.pressKey(key, expect: arguments.expectation()), arguments)
+            return try await perform(.pressKey(key, expect: arguments.condition("expect")), arguments)
         case .scroll:
             return try await perform(
                 .scroll(
@@ -128,14 +126,29 @@ actor SeatSession {
             return try await perform(
                 .drag(
                     from: arguments.requiredTarget("from"), to: arguments.requiredTarget("to"),
-                    kind: arguments.dragKind(), expect: arguments.expectation()
+                    kind: arguments.dragKind(), expect: arguments.condition("expect")
                 ), arguments)
         }
     }
 
     private func perform(_ intent: Intent, _ arguments: ToolArguments) async throws(ToolProblem) -> Outcome {
-        let receipt = await engine.perform(intent, seat: seat, declaredRisk: try arguments.declaredRisk())
-        return Outcome(fields: receipt.fields, receipt: receipt)
+        let risk = try arguments.declaredRisk()
+        guard undelivered.count < Self.keptReceipts else {
+            throw ToolProblem(
+                code: "receipts_pending", message: "Read the earlier receipts in this result first. Nothing was done."
+            )
+        }
+        acting += 1
+        let receipt = await engine.perform(intent, seat: seat, declaredRisk: risk)
+        acting -= 1
+        lastReceipt += 1
+        let number = lastReceipt
+        undelivered[number] = receipt
+        if acting == 0 {
+            actionsEnded?.resume()
+            actionsEnded = nil
+        }
+        return Outcome(fields: Self.fields(receipt, number: number), receipt: number, isError: !receipt.succeeded)
     }
 
     private func catalog() async throws(ToolProblem) -> [WindowDescription] {
@@ -185,7 +198,7 @@ actor SeatSession {
     }
 
     private func waitFor(_ arguments: ToolArguments) async throws(ToolProblem) -> Outcome {
-        let condition = Expectation(condition: try arguments.requiredString("condition"))
+        guard let condition = try arguments.condition("condition") else { throw .invalid("'condition' is required.") }
         let seconds = try arguments.number("timeout_seconds") ?? 10
         guard seconds > 0, seconds <= 60 else { throw .invalid("'timeout_seconds' must be above 0 and at most 60.") }
         let raced = try await whileLeased(for: .seconds(seconds)) { [observer] window in

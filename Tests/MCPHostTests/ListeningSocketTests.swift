@@ -41,6 +41,22 @@ import Testing
         try ListeningSocket(host.scratch.endpoint) { close($0) }.close()
     }
 
+    /// A process that is being started has a copy of every descriptor until its `exec`.
+    @Test func aCopyOfTheLockDescriptorDoesNotKeepTheNextHostOut() throws {
+        let scratch = try Scratch()
+        let listener = try ListeningSocket(scratch.endpoint) { close($0) }
+        var lock = stat()
+        try #require(stat(scratch.path + "/run/host.lock", &lock) == 0)
+        let held = (0..<getdtablesize()).first { descriptor in
+            var status = stat()
+            return fstat(descriptor, &status) == 0 && status.st_ino == lock.st_ino && status.st_dev == lock.st_dev
+        }
+        let copy = dup(try #require(held))
+        defer { close(copy) }
+        listener.close()
+        try ListeningSocket(scratch.endpoint) { close($0) }.close()
+    }
+
     @Test func onlyAPrivateDirectoryOfThisUserIsUsed() throws {
         let scratch = try Scratch()
         let run = scratch.path + "/run", real = scratch.path + "/real"

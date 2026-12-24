@@ -130,13 +130,65 @@ import Testing
         action.cancel()
         _ = try await within { try await action.value }
 
-        let next = try await session.call(.windowsList, [:]).structuredContent?.objectValue
-        let receipt = try #require(next?["earlier_receipts"]?.arrayValue?.first?.objectValue)
+        // A result that was returned but never written tells the client nothing.
+        _ = try await session.call(.windowsList, [:])
+        let next = try await session.call(.windowsList, [:])
+        let receipt = try #require(next.structuredContent?.objectValue?["earlier_receipts"]?.arrayValue?.first?.objectValue)
         #expect(receipt["outcome"] == "stopped")
         #expect(receipt["reason"] == "cancelled")
         #expect(receipt["events_posted"] == 1)
+        await session.delivered(try JSONEncoder().encode(["result": Value(encoding: next)] as Value))
         let last = try await session.call(.windowsList, [:]).structuredContent?.objectValue
         #expect(last?["earlier_receipts"] == nil)
+        try await host.stop()
+    }
+
+    @Test func writtenReceiptsMakeRoomForNewOnes() async throws {
+        let host = try await Host()
+        let client = try await host.seated(FakeCatalog.first)
+        for _ in 0..<2 * SeatSession.keptReceipts { #expect(try await client.click()["outcome"] == "done") }
+        try await host.stop()
+    }
+
+    @Test func aSessionEndsOnlyWithTheReceiptOfItsRunningAction() async throws {
+        let started = Signal(), resume = Signal()
+        let host = try await Host(backend: FakeBackend(script: FakeBackend.pausing(started, resume)))
+        let engine = host.app.engine
+        let session = SeatSession(
+            seat: try await engine.openSeat(), engine: engine, windows: FakeCatalog(), observer: FakeObserver(),
+            clock: host.clock, limits: SeatServerLimits()
+        )
+        _ = try await session.call(.windowLease, ["window_id": 10])
+        let action = Task { try await session.call(.click, TestClient.clickArguments) }
+        try await started.wait()
+        let ending = Task {
+            await session.finish()
+            return await session.undeliveredFields
+        }
+        // The session refuses calls once it is ending.
+        try await within {
+            while try await session.call(.windowsList, [:]).structuredContent?.objectValue?["error"] != "seat_closed" {}
+        }
+        resume.fire()
+        #expect(try await within { await ending.value }["earlier_receipts"]?.arrayValue?.count == 1)
+        _ = try await within { try await action.value }
+        try await host.stop()
+    }
+
+    @Test func actionsAreRefusedBeforeAReceiptWouldBeDropped() async throws {
+        let backend = FakeBackend()
+        let host = try await Host(backend: backend)
+        let engine = host.app.engine
+        let session = SeatSession(
+            seat: try await engine.openSeat(), engine: engine, windows: FakeCatalog(), observer: FakeObserver(),
+            clock: host.clock, limits: SeatServerLimits()
+        )
+        _ = try await session.call(.windowLease, ["window_id": 10])
+        for _ in 0..<SeatSession.keptReceipts { _ = try await session.call(.click, TestClient.clickArguments) }
+        let refused = try await session.call(.click, TestClient.clickArguments).structuredContent?.objectValue
+        #expect(refused?["error"] == "receipts_pending")
+        #expect(refused?["earlier_receipts"]?.arrayValue?.count == SeatSession.keptReceipts)
+        #expect(backend.seen.value.count == SeatSession.keptReceipts)
         try await host.stop()
     }
 
@@ -199,13 +251,18 @@ import Testing
 
     @Test(arguments: [
         ["guard_plan": "takeOverPointer"], ["window_id": 11], ["resume": true], ["risky": "no"],
-        ["target": ["x": 1]], ["target": ["element": "e1", "x": 1, "y": 2]], ["expect": 5],
+        ["target": ["x": 1]], ["target": ["element": "e1", "x": 1, "y": 2]], ["expect": "Saved"],
+        ["expect": ["text": "Saved"]], ["expect": ["kind": "text_matches", "text": "Saved"]],
+        ["expect": ["kind": "text_present"]], ["expect": ["kind": "text_absent", "text": ""]],
+        ["expect": ["kind": "text_present", "text": "Saved", "within": ""]],
+        ["expect": ["kind": "text_present", "text": "Saved", "ignore_case": true]],
     ] as [[String: Value]])
     func undeclaredOrMalformedArgumentsAreRefused(_ extra: [String: Value]) async throws {
         let backend = FakeBackend()
         let host = try await Host(backend: backend)
         let client = try await host.seated(FakeCatalog.first)
-        #expect(try await client.click(extra)["error"] == "invalid_arguments")
+        let arguments = TestClient.clickArguments.merging(extra) { _, new in new }
+        #expect(try await client.errorCode("click", .object(arguments)) == -32602)
         #expect(backend.seen.value.isEmpty)
         try await host.stop()
     }
@@ -225,19 +282,21 @@ import Testing
         let host = try await Host(backend: backend)
         let client = try await host.seated(FakeCatalog.first)
         let point: Value = ["x": 3, "y": 4.5]
-        _ = try await client.call("click", ["target": point, "expect": "Saved"])
+        _ = try await client.call("click", ["target": point, "expect": ["kind": "text_present", "text": "Saved"]])
         _ = try await client.call("type_text", ["text": "hello", "target": ["element": "e1"]])
-        _ = try await client.call("press_key", ["key": "s", "modifiers": ["command", "shift"], "expect": "Saved"])
+        _ = try await client.call("press_key", ["key": "s", "modifiers": ["command", "shift"], "expect": [
+            "kind": "text_absent", "text": "Draft", "within": "e9",
+        ]])
         _ = try await client.call("scroll", ["target": point, "dy": -20])
-        let from = Target.point(WindowPoint(x: 3, y: 4.5)), expect = SeatCore.Expectation(condition: "Saved")
+        let from = Target.point(WindowPoint(x: 3, y: 4.5))
         #expect(backend.seen.value.map(\.intent) == [
-            .click(from, expect: expect),
+            .click(from, expect: Condition(.textPresent, text: "Saved")),
             .typeText("hello", into: .element(ElementRef(token: "e1"))),
-            .pressKey(KeyPress(key: "s", modifiers: [.command, .shift]), expect: expect),
+            .pressKey(KeyPress(key: "s", modifiers: [.command, .shift]), expect: Condition(.textAbsent, text: "Draft", within: ElementRef(token: "e9"))),
             .scroll(from, dx: 0, dy: -20),
         ])
         // The engine offers an HTML5 drag only to the browser and takeover routes, absent here.
-        let drag = try await client.call("drag", ["from": point, "to": ["element": "e2"], "kind": "html5", "expect": "Saved"])
+        let drag = try await client.call("drag", ["from": point, "to": ["element": "e2"], "kind": "html5", "expect": ["kind": "text_present", "text": "Saved"]])
         #expect(drag["action"] == "html5Drag")
         #expect(drag["reason"] == "no_backend")
         try await host.stop()
@@ -250,26 +309,28 @@ import Testing
         let observer = FakeObserver(gate: gate)
         let host = try await Host(observer: observer)
         let client = try await host.seated(FakeCatalog.first)
-        let id = try client.startCall("wait_for", ["condition": "Saved"])
+        let id = try client.startCall("wait_for", ["condition": ["kind": "text_present", "text": "Saved"]])
         try await observer.started.wait()
         gate.fire()
         let result = try await client.result(id)
         #expect(result["met"] == true)
-        #expect(result["observed"] == "saw Saved")
+        #expect(result["observed"] == "the condition holds")
         try await host.stop()
     }
 
     @Test func waitForEndsAtItsTimeoutEvenWhenTheObserverHangs() async throws {
         let host = try await Host(observer: FakeObserver(gate: Signal()))
         let client = try await host.seated(FakeCatalog.first)
-        let id = try client.startCall("wait_for", ["condition": "Saved", "timeout_seconds": 7])
+        let id = try client.startCall("wait_for", ["condition": ["kind": "text_present", "text": "Saved"], "timeout_seconds": 7])
         try await host.clock.expire(.seconds(7))
         #expect(try await client.result(id)["met"] == false)
-        #expect(try await client.call("wait_for", ["condition": "a", "timeout_seconds": 61])["error"] == "invalid_arguments")
+        #expect(try await client.errorCode("wait_for", ["condition": ["kind": "text_present", "text": "Saved"], "timeout_seconds": 61]) == -32602)
+        #expect(try await client.errorCode("wait_for", ["condition": "Saved"]) == -32602)
+        #expect(try await client.errorCode("wait_for", [:]) == -32602)
         try await host.stop()
     }
 
-    @Test(arguments: [("wait_for", ["condition": "Saved"]), ("observe", [:])] as [(String, Value)])
+    @Test(arguments: [("wait_for", ["condition": ["kind": "text_present", "text": "Saved"]]), ("observe", [:])] as [(String, Value)])
     func aReadEndsWithTheLeaseAndReturnsNothing(_ tool: String, _ arguments: Value) async throws {
         let observer = FakeObserver(gate: Signal())
         let host = try await Host(observer: observer)
@@ -398,7 +459,29 @@ import Testing
         try await host.stop()
     }
 
+    @Test func aClientThatNeverReadsCannotHoldUpAStop() async throws {
+        let observer = FakeObserver(image: ObservedImage(data: Data(count: 8 << 20), mimeType: "image/png", scale: 2))
+        let host = try await Host(observer: observer)
+        let client = try host.client(reading: false)
+        _ = try client.startCall("window_lease", ["window_id": 10])
+        try await host.events.wait { $0.contains { if case .leased(_, FakeCatalog.first) = $0 { true } else { false } } }
+        _ = try client.startCall("observe", ["include_image": true])
+        try await observer.started.wait()
+        try await host.clock.sleepBegan(SeatServerLimits().sendTimeout)
+        let timeouts = host.clock.keepExpiring(SeatServerLimits().closeTimeout)
+        defer { timeouts.cancel() }
+        try await host.stop()
+    }
+
     // MARK: Admission
+
+    @Test func noQuestionOpensOnceTheServerStops() async throws {
+        let prompt = FakePrompt(gate: Signal())
+        let approvals = LaunchApprovals(prompt: prompt, clock: ManualClock(), timeout: .seconds(60))
+        await approvals.close()
+        #expect(try await within { await approvals.answer(for: FakePeers.app) } == nil)
+        #expect(prompt.requests.value.isEmpty)
+    }
 
     @Test func connectionsWaitingForThePersonAreLimited() async throws {
         let prompt = FakePrompt(gate: Signal())
@@ -426,7 +509,7 @@ import Testing
         let clients = [try host.client(), try host.client()]
         try await prompt.requests.wait { !$0.isEmpty }
         #expect(prompt.requests.value.first?.app == FakePeers.app)
-        #expect(prompt.requests.value.first?.caution == .anyProgramOfThisUserCanStartTheRelay)
+        #expect(prompt.requests.value.first?.cautions == LaunchRequest.Caution.allCases)
         gate.fire()
         for client in clients { try await client.initialize() }
         _ = try await host.seated()
@@ -471,6 +554,7 @@ import Testing
         let undecided = try waiting.client()
         try await prompt.requests.wait { !$0.isEmpty }
         try await waiting.stop()
+        try await prompt.cancelled.wait()
         try await undecided.ended()
 
         let host = try await Host()

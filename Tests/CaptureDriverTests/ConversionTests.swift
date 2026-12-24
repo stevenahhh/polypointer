@@ -5,8 +5,9 @@ import Testing
 
 struct ConversionTests {
     /// The scales are what the system may pick: 1, 2, scaled modes, and any of them for a window on
-    /// two displays. The sizes include windows that must be reduced and sizes with half points.
-    @Test(arguments: [1.0, 1.5, 2.0, 3.0], [
+    /// two displays. The sizes include windows that must be reduced and sizes with half points. One after
+    /// another, because together their pictures take hundreds of megabytes.
+    @Test(.serialized, arguments: [1.0, 1.5, 2.0, 3.0], [
         CGSize(width: 800, height: 600), CGSize(width: 1001, height: 733), CGSize(width: 640.5, height: 480.5),
         CGSize(width: 3001, height: 1999), CGSize(width: 5120, height: 2880), CGSize(width: 401, height: 4999),
     ])

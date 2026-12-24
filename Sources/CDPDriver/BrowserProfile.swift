@@ -27,10 +27,30 @@ public struct BrowserProfile: Hashable, Sendable {
         url.resolvingSymlinksInPath().standardizedFileURL.pathComponents.map { $0.lowercased() }
     }
 
+    /// Nothing protects the cookies in it but the permissions of the directory, so no backup gets a copy.
     func create() throws {
         try FileManager.default.createDirectory(
             at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700]
         )
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        var directory = directory
+        try directory.setResourceValues(values)
+    }
+
+    /// Chrome reads its settings when it starts, so call this before. Other settings stay as they are.
+    func turnOffPasswordSaving() throws {
+        let folder = directory.appending(path: "Default")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        let file = folder.appending(path: "Preferences")
+        // Chrome starts afresh from a file it cannot read, and so does this.
+        let read = (try? Data(contentsOf: file)).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+        var settings = read ?? [:]
+        var profile = settings["profile"] as? [String: Any] ?? [:]
+        profile["password_manager_enabled"] = false
+        settings["profile"] = profile
+        settings["credentials_enable_service"] = false
+        try JSONSerialization.data(withJSONObject: settings).write(to: file, options: .atomic)
     }
 
     /// Chrome keeps a link named SingletonLock that points to "<host>-<pid>" while it uses a profile.

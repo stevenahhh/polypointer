@@ -111,6 +111,18 @@ public final class BrowserHost: Sendable {
         held = HeldInput(clock: clock)
     }
 
+    /// How the browser of this app is started. The browser gate must start it with exactly these, or its
+    /// verdicts say nothing about this app; what varies between its runs comes as `extraArguments`.
+    public static func arguments(profile directory: URL) -> [String] {
+        [
+            "--user-data-dir=\(directory.path(percentEncoded: false))", "--remote-debugging-port=0",
+            "--no-first-run", "--no-default-browser-check",
+            // Otherwise it asks for the keychain entry of the person's own Chrome, and that dialog would take
+            // the keyboard. The price is that whoever can read the profile can read its cookies.
+            "--use-mock-keychain",
+        ]
+    }
+
     func link(for pid: Int32) -> BrowserLink? { state.withLock { $0.links[pid] } }
 
     // MARK: The browser of this app
@@ -156,12 +168,10 @@ public final class BrowserHost: Sendable {
         let pid: Int32
         do {
             try profile.create()
+            try profile.turnOffPasswordSaving()
             try profile.removeOldEndpoint()
             changes = try profile.endpointChanges()
-            pid = try await launcher.launch(arguments: [
-                "--user-data-dir=\(profile.directory.path(percentEncoded: false))", "--remote-debugging-port=0",
-                "--no-first-run", "--no-default-browser-check",
-            ] + extraArguments)
+            pid = try await launcher.launch(arguments: Self.arguments(profile: profile.directory) + extraArguments)
         } catch {
             return .failure(.launchFailed)
         }

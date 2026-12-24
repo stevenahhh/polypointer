@@ -72,8 +72,28 @@ struct HostTests {
             // Once it runs, an agent may use it: nothing is launched.
             #expect(try await Self.opening(host, for: .agent) == nil)
             let arguments = try #require(launches.withLock { $0.count == 1 ? $0[0] : nil })
-            #expect(arguments.contains("--remote-debugging-port=0"))
-            #expect(arguments.contains("--user-data-dir=\(profile.directory.path(percentEncoded: false))"))
+            // The browser gate measures with this list. Change both or neither.
+            #expect(arguments == [
+                "--user-data-dir=\(profile.directory.path(percentEncoded: false))", "--remote-debugging-port=0",
+                "--no-first-run", "--no-default-browser-check", "--use-mock-keychain",
+            ])
+        }
+    }
+
+    @Test func theProfileSavesNoPasswordsAndGoesIntoNoBackup() async throws {
+        try await Self.withProfile { profile in
+            let file = profile.directory.appending(path: "Default/Preferences")
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data(#"{"credentials_enable_service":true,"profile":{"name":"Agent","password_manager_enabled":true},"zoom":2}"#.utf8).write(to: file)
+            let seen = Mutex<JSONValue?>(nil)
+            let host = Self.host(profile, launcher: Self.launcher(profile) { _ in
+                seen.withLock { $0 = (try? Data(contentsOf: file)).flatMap(JSONValue.init(parsing:)) }
+            })
+            #expect(try await Self.opening(host, for: .person) == nil)
+            #expect(seen.withLock { $0 } == [
+                "credentials_enable_service": false, "profile": ["name": "Agent", "password_manager_enabled": false], "zoom": 2,
+            ], "off before Chrome starts, and nothing else changed")
+            #expect(try profile.directory.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup == true)
         }
     }
 

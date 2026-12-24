@@ -98,6 +98,7 @@ import Testing
         #expect(throws: AXCallFailure.ownProcess) { try calls.focusedElement(pid: own) }
         #expect(throws: AXCallFailure.ownProcess) { try calls.element(at: .zero, pid: own) }
         #expect(throws: AXCallFailure.ownProcess) { try calls.isFrontmost(pid: own) }
+        #expect(throws: AXCallFailure.ownProcess) { try calls.isModal(element) }
         #expect(throws: AXCallFailure.ownProcess) { try calls.press(element) }
         #expect(throws: AXCallFailure.ownProcess) { try calls.set(.selected, to: .number(1), of: element) }
         #expect(throws: AXCallFailure.ownProcess) { _ = try calls.observeChanges(pid: own) {} }

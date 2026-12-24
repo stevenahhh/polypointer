@@ -74,6 +74,8 @@ protocol AccessibilityCalls: Sendable {
     func focusedWindow(pid: Int32) throws(AXCallFailure) -> AXElement?
     func mainWindow(pid: Int32) throws(AXCallFailure) -> AXElement?
     func focusedElement(pid: Int32) throws(AXCallFailure) -> AXElement?
+    /// Whether the window holds up every other window of its app.
+    func isModal(_ window: AXElement) throws(AXCallFailure) -> Bool
     /// The element of the app at a global point. A window of the same app that lies in front hides what is behind it.
     func element(at point: CGPoint, pid: Int32) throws(AXCallFailure) -> AXElement?
     func isFrontmost(pid: Int32) throws(AXCallFailure) -> Bool
@@ -251,6 +253,8 @@ struct LiveAccessibilityCalls: AccessibilityCalls {
     func focusedElement(pid: Int32) throws(AXCallFailure) -> AXElement? {
         Self.element(try copy(kAXFocusedUIElementAttribute, of: application(pid)))
     }
+
+    func isModal(_ window: AXElement) throws(AXCallFailure) -> Bool { try copy(kAXModalAttribute, of: window) as? Bool ?? false }
 
     func element(at point: CGPoint, pid: Int32) throws(AXCallFailure) -> AXElement? {
         var found: AXUIElement?

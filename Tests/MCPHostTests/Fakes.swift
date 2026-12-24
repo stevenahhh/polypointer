@@ -238,8 +238,10 @@ final class FakeObserver: WindowObserving {
 
     private let readsElements: Bool
     private let failure: PerceptionError?
+    private let blocker: WindowBlocker?
 
-    init(gate: Signal? = nil, image: ObservedImage? = nil, readsElements: Bool = true, failure: PerceptionError? = nil) {
+    init(gate: Signal? = nil, image: ObservedImage? = nil, readsElements: Bool = true, failure: PerceptionError? = nil, blocker: WindowBlocker? = nil) {
+        self.blocker = blocker
         self.readsElements = readsElements
         self.failure = failure
         self.gate = gate
@@ -254,7 +256,7 @@ final class FakeObserver: WindowObserving {
         await duringRead.withLock { $0 }.action?()
         let element = ObservedElement(ref: ElementRef(token: "e1"), role: "button", label: "Save", value: nil, frame: nil)
         if let failure { throw failure }
-        return WindowObservation(elements: readsElements ? [element] : nil, image: includeImage ? image : nil)
+        return WindowObservation(elements: readsElements ? [element] : nil, image: includeImage ? image : nil, blockedBy: blocker)
     }
 
     func waitFor(_ condition: Condition, in window: WindowRef) async throws(PerceptionError) -> Observation {

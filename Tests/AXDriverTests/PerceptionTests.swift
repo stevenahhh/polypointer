@@ -193,6 +193,23 @@ import Testing
         #expect(app.count(.match) == AccessibilityDriver.changedDelays.count + 1)
     }
 
+    @Test func saysWhatBlocksTheWindow() async throws {
+        #expect(try await harness.observe().blockedBy == nil)
+        app.change { $0.modal = [FakeApp.humanWindow] }
+        #expect(try await harness.observe().blockedBy == .dialog)
+        // The sheet of another window, and the leased window itself, block nothing here.
+        app.change { state in state.change(FakeApp.humanWindow) { $0.attributes.role = "AXSheet" } }
+        #expect(try await harness.observe().blockedBy == nil)
+        app.change { $0.modal = [FakeApp.root] }
+        #expect(try await harness.observe().blockedBy == nil)
+        // A page can claim to be a sheet, but not directly in the window.
+        app.add(8, "AXWebArea")
+        app.add(9, "AXSheet", to: 8)
+        #expect(try await harness.observe().blockedBy == nil)
+        app.add(10, "AXSheet")
+        #expect(try await harness.observe().blockedBy == .sheet)
+    }
+
     @Test func saysWhyAWindowCannotBeRead() async throws {
         app.change { ($0.match, $0.isListed) = (.notFound, false) }
         #expect(try await observeError() == .windowGone)

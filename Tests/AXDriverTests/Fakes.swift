@@ -203,6 +203,7 @@ final class FakeApp: AccessibilityCalls, WindowLocating {
         var focused: Int32? = FakeApp.root
         var main: Int32? = FakeApp.root
         var windows = [FakeApp.root, FakeApp.humanWindow]
+        var modal: Set<Int32> = []
         var focusedElement: Int32?
         /// The element at every point, and the last point asked for.
         var hit: Int32?
@@ -431,6 +432,8 @@ final class FakeApp: AccessibilityCalls, WindowLocating {
             return state.hit
         }.map(Self.element)
     }
+    func isModal(_ window: AXElement) throws(AXCallFailure) -> Bool { change { $0.modal.contains(Self.id(window)) } }
+
     func isFrontmost(pid: Int32) throws(AXCallFailure) -> Bool {
         guard !change({ $0.hasQuit }) else { throw .invalidElement }
         return change { $0.isFrontmost }

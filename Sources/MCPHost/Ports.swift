@@ -91,10 +91,13 @@ public struct WindowObservation: Hashable, Sendable {
     /// Nil when nothing here can read them. An empty list says that the window has none.
     public let elements: [ObservedElement]?
     public let image: ObservedImage?
+    /// Nil when nothing is known to block the window.
+    public let blockedBy: WindowBlocker?
 
-    public init(elements: [ObservedElement]?, image: ObservedImage?) {
+    public init(elements: [ObservedElement]?, image: ObservedImage?, blockedBy: WindowBlocker? = nil) {
         self.elements = elements
         self.image = image
+        self.blockedBy = blockedBy
     }
 }
 

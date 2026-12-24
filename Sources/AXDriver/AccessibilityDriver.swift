@@ -36,6 +36,8 @@ public struct WindowContent: Hashable, Sendable {
     public let elements: [ElementSnapshot]
     /// False when elements or parts of long texts were left out, or an element could not be read.
     public let isComplete: Bool
+    /// What has to be closed before the rest of the window can be used. Nil also when that could not be read.
+    public let blockedBy: WindowBlocker?
 }
 
 public enum AXPerceptionError: Error, Hashable, Sendable {
@@ -148,7 +150,10 @@ public final class AccessibilityDriver: Sendable {
 
     /// Reads the elements of the window and issues references to them.
     public func observe(_ window: WindowRef) async throws(AXPerceptionError) -> WindowContent {
-        let tree = try await perceive(window) { [self] root in try readTree(root) }
+        let (tree, blocker) = try await perceive(window) { [self] root in
+            let tree = try readTree(root)
+            return (tree, blocker(of: tree, pid: window.pid))
+        }
         let references = references.record(tree, of: window)
         let origin = tree.nodes[0].frame?.origin ?? .zero
         var isClipped = false
@@ -166,7 +171,18 @@ public final class AccessibilityDriver: Sendable {
                 isDistinct: references[index].isDistinct
             )
         }
-        return WindowContent(elements: elements, isComplete: tree.end == .complete && !isClipped && tree.contents.allSatisfy(\.unread.isEmpty))
+        return WindowContent(
+            elements: elements, isComplete: tree.end == .complete && !isClipped && tree.contents.allSatisfy(\.unread.isEmpty),
+            blockedBy: blocker)
+    }
+
+    /// A sheet is directly in its window, where no page can claim to be one.
+    private func blocker(of tree: WindowTree, pid: Int32) -> WindowBlocker? {
+        if tree.nodes.contains(where: { $0.parent == 0 && $0.content.role == "AXSheet" }) { return .sheet }
+        let others = ((try? calls.windows(pid: pid)) ?? []).filter { $0 != tree.nodes[0].element }
+        // The sheet of another window is modal too, and holds up only that one.
+        let isHeldUp = others.contains { (try? calls.isModal($0)) == true && (try? calls.attributes(of: $0))?.role == "AXWindow" }
+        return isHeldUp ? .dialog : nil
     }
 
     /// Returns once `condition` holds, by the rules of `Condition`. It looks again when the app reports

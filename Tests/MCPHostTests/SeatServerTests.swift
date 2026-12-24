@@ -162,6 +162,14 @@ import Testing
         try await host.stop()
     }
 
+    @Test(arguments: [(nil, nil), (.sheet, "sheet"), (.dialog, "dialog")] as [(WindowBlocker?, Value?)])
+    func observeSaysWhatBlocksTheWindow(blocker: WindowBlocker?, told: Value?) async throws {
+        let host = try await Host(observer: FakeObserver(blocker: blocker))
+        let client = try await host.seated(FakeCatalog.first)
+        #expect(try await client.call("observe")["blocked_by"] == told)
+        try await host.stop()
+    }
+
     @Test func whatWasReadIsDroppedWhenTheAppWasDeniedDuringTheRead() async throws {
         let observer = FakeObserver()
         let host = try await Host(observer: observer)

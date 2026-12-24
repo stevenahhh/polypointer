@@ -1,48 +1,5 @@
-import CoreGraphics
 import SeatCore
 import Synchronization
-
-public struct WindowInfo: Hashable, Sendable {
-    public let window: WindowRef
-    /// In global points, origin at the top left of the main display.
-    public let frame: CGRect
-    /// Nil when the window has no title or Screen Recording is not granted.
-    public let title: String?
-    /// 0 for ordinary windows; panels, menus and the Dock use others.
-    public let layer: Int
-    public let isOnScreen: Bool
-    public let appName: String?
-    public let bundleIdentifier: String?
-    /// When the owning process started; tells a reused process identifier from the original. Nil when
-    /// the system did not say, which is no evidence of a different process.
-    public let processStart: ProcessStart?
-
-    init(
-        window: WindowRef, frame: CGRect, title: String? = nil, layer: Int = 0, isOnScreen: Bool = true,
-        appName: String? = nil, bundleIdentifier: String? = nil, processStart: ProcessStart? = nil
-    ) {
-        self.window = window
-        self.frame = frame
-        self.title = title
-        self.layer = layer
-        self.isOnScreen = isOnScreen
-        self.appName = appName
-        self.bundleIdentifier = bundleIdentifier
-        self.processStart = processStart
-    }
-}
-
-/// The start time of a process since 1970. Two processes that used the same identifier one after the
-/// other differ in it.
-public struct ProcessStart: Hashable, Sendable {
-    public let seconds: UInt64
-    public let microseconds: UInt64
-}
-
-/// Lists every window of the login session, or nil when the window server gives no answer.
-protocol WindowServer: Sendable {
-    func windows() -> [WindowInfo]?
-}
 
 public enum WindowCatalogError: Error, Hashable, Sendable {
     /// The window server gave no list. This says nothing about any window being closed.
@@ -120,7 +77,7 @@ public final class WindowCatalog: Sendable {
     public let lostWatches: AsyncStream<WindowRef>
     private let lost: AsyncStream<WindowRef>.Continuation
     private let server: any WindowServer
-    private let accessibility: any AccessibilitySystem
+    let accessibility: any AccessibilitySystem
     private let lanes: ProcessLanes
     private let clock: any EngineClock
     private let state = Mutex(State())
@@ -176,22 +133,6 @@ public final class WindowCatalog: Sendable {
         return isTrusted(one, as: window, among: shown) ? found : .changed
     }
 
-    private func find(_ window: WindowRef) throws -> (match: WindowMatch<AXWindow>, shown: [AXWindow]) {
-        let before = try accessibility.windows(pid: window.pid)
-        let listed = try windows()
-        let found = WindowMatching.accessibilityWindow(for: window, among: before, in: listed)
-        if case .one(let shown) = found, !Self.isOnScreen(window, in: listed),
-           !accessibility.isPutAway(shown, pid: window.pid) {
-            return (.changed, before)
-        }
-        let after = try accessibility.windows(pid: window.pid)
-        guard found == WindowMatching.accessibilityWindow(for: window, among: after, in: listed) else {
-            return (.changed, after)
-        }
-        if case .one = found { return (found, after) }
-        return (before == after ? found : .changed, after)
-    }
-
     /// Compares a match with what the watch follows. Another element than before means that the watch
     /// was wrong, so the new one is followed too. But if the app no longer shows the element followed
     /// so far, the window may have closed and the new element may belong to its successor.
@@ -209,36 +150,6 @@ public final class WindowCatalog: Sendable {
             recheck(window, incarnation: incarnation)
         }
         return false
-    }
-
-    private static func isOnScreen(_ window: WindowRef, in listed: [WindowInfo]) -> Bool {
-        listed.contains { $0.window == window && $0.isOnScreen }
-    }
-
-    /// Where the human is while `pid` is in front, by the same rule as `match` and blocking like it.
-    /// Nil when the answers do not settle it. `shown` is what the app answered last.
-    func focus(of pid: Int32) throws -> (focus: HumanFocus?, shown: [AXWindow]) {
-        let before = try read(pid)
-        let listed = try windows()
-        let after = try read(pid)
-        let focus = Self.focus(before, pid: pid, in: listed)
-        let isStable = before.focused == after.focused && focus == Self.focus(after, pid: pid, in: listed)
-        return (isStable ? focus : nil, after.all)
-    }
-
-    private func read(_ pid: Int32) throws -> AXWindows {
-        AXWindows(focused: try accessibility.focusedWindow(pid: pid), all: try accessibility.windows(pid: pid))
-    }
-
-    private static func focus(_ shown: AXWindows, pid: Int32, in listed: [WindowInfo]) -> HumanFocus? {
-        guard let focused = shown.focused else {
-            // Some apps name no window although one is key, so an app with a window on screen is unknown.
-            let hasWindow = listed.contains { $0.window.pid == pid && $0.isOnScreen }
-            return hasWindow ? nil : .noKeyWindow(frontApp: pid)
-        }
-        let match = WindowMatching.window(for: focused, among: shown.all, pid: pid, in: listed)
-        guard case .one(let window) = match, isOnScreen(window, in: listed) else { return nil }
-        return .window(window)
     }
 
     /// Reports the close of `window` as it happens. Call it after leasing: a window that closed

@@ -285,11 +285,7 @@ struct FocusTrial {
         }
         let pass = Self.wanted.allSatisfy { metrics[$0.key] == $0.value }
 
-        if !isBack {
-            let from = stage.mark
-            _ = await stage.request(["cmd": "focus", "win": "A"], timeout: 3)
-            _ = await stage.waitFor(from: from, timeout: 2) { Self.becameKey("A", $0) }
-        }
+        await giveBack(after)
         if !pass { await Task.yield() }
         return FocusOutcome(pass: pass, metrics: metrics, notMeasured: notMeasured, detail: [
             "acquireError": Int(acquireError), "restoreError": Int(restoreError), "posted": posted,
@@ -303,7 +299,7 @@ struct FocusTrial {
         let start = stage.mark
         let posted = type == "scrollWheel" ? hands.scroll(at: spot) : hands.hover(at: spot)
         _ = await stage.waitFor(from: start, timeout: Self.signal) { Self.isAtCanvas(type, $0) }
-        _ = await stage.request(["cmd": "state"], timeout: 3)
+        let after = await stage.request(["cmd": "state"], timeout: 3)
         let events = stage.events(since: start)
         let facts = FocusFacts(events, before: before, spot: spot, now: hands.now)
         let metrics = [
@@ -311,8 +307,10 @@ struct FocusTrial {
             "keyChanges": Double(facts.keyChanges),
         ]
         let arrived = events.filter { $0.string("at") == "app" && $0.string("type") == type && $0.bool("tagged") == true }
-        return judge(metrics, wanted: ["deliveries": 1, "keyChanges": 0],
-                     detail: ["posted": posted, "arrivedIn": arrived.map { $0.string("win") ?? "none" }])
+        let outcome = judge(metrics, wanted: ["deliveries": 1, "keyChanges": 0],
+                            detail: ["posted": posted, "arrivedIn": arrived.map { $0.string("win") ?? "none" }])
+        await giveBack(after)
+        return outcome
     }
 
     /// One click on B while another app is active, which must stay active.
@@ -354,6 +352,15 @@ struct FocusTrial {
             ],
             wanted: ["pressed": 1, "commandsInPressedWindow": 1, "commandsInKeyWindow": 0, "keyChanges": 0],
             detail: ["receivers": receivers])
+    }
+
+    /// Whatever a trial did, the next one finds A key and the windows in their order.
+    private func giveBack(_ after: ProbeEvent?) async {
+        let isKey = after?.string("key") == "A" && after?.bool("active") == true
+        guard !isKey || after?.fields["order"] as? [String] != before.fields["order"] as? [String] else { return }
+        let from = stage.mark
+        _ = await stage.request(["cmd": "focus", "win": "A"], timeout: 3)
+        if !isKey { _ = await stage.waitFor(from: from, timeout: 2) { Self.becameKey("A", $0) } }
     }
 
     private func judge(_ metrics: [String: Double], wanted: [String: Double], detail: [String: Any]) -> FocusOutcome {

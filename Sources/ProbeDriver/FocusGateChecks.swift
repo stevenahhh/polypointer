@@ -63,6 +63,11 @@ enum FocusGateChecks {
         let raised = await click { $0.clickRaisesB = true }
         check("an order that changed for a moment fails",
               !raised.0.pass && raised.missed == ["orderChanged"] && raised.2.order == ["A", "B", "C"])
+        let left = await click(mustPass: false) {
+            $0.clickRaisesB = true
+            $0.restoreKeepsOrder = true
+        }
+        check("A is in front again after a variant that raised B", !left.0.pass && left.2.order.first == "A")
         let selection = await click { $0.restoreSelects = true }
         check("a changed selection fails", !selection.0.pass && selection.missed == ["selectionChanged"])
         let responder = await click { $0.restoreMovesResponder = true }
@@ -93,6 +98,7 @@ enum FocusGateChecks {
             let stealing = SimulatedTarget()
             stealing.pointerTakesKey = true
             check("\(type) that moves the focus fails", await !trial(stealing).pointer(type).pass)
+            check("A has the focus again after \(type)", stealing.key == "A")
         }
         let sent = SimulatedTarget()
         check("a command that goes to the person's window fails", await !trial(sent).command().pass)
@@ -178,6 +184,7 @@ private final class SimulatedTarget: FocusStage, FocusHands {
     var restoreWorks = true
     var doubles = false
     var clickRaisesB = false
+    var restoreKeepsOrder = false
     var restoreSelects = false
     var restoreMovesResponder = false
     var clicksLandInA = false
@@ -213,6 +220,7 @@ private final class SimulatedTarget: FocusStage, FocusHands {
 
     func request(_ command: [String: Any], timeout: Double) async -> ProbeEvent? {
         if command["cmd"] as? String == "focus" {
+            order = ["A"] + order.filter { $0 != "A" }
             makeKey("A")
             return emit("reply", ["ok": true])
         }
@@ -240,7 +248,7 @@ private final class SimulatedTarget: FocusStage, FocusHands {
         case .pressCommandButton: emit("command", ["win": commandStaysInB ? "B" : key])
         default:
             guard restoreWorks else { break }
-            order = ["A", "B", "C"]
+            if !restoreKeepsOrder { order = ["A", "B", "C"] }
             if restoreSelects { selection = [0, 0] }
             if restoreMovesResponder {
                 responder = "window"

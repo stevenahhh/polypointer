@@ -43,6 +43,13 @@ enum OverlayCheck {
         check("the menu names the shortcut", OverlayCases.shortcut(in: "Stop  \u{2303}\u{21E7}\u{2318}\u{238B}") == 2)
         check("10a: a shortcut that is late, lost in the menu or never seen has three names", OverlayCases.lostShortcut(cameLate: true).contains("only after the menu had closed")
             && OverlayCases.lostShortcut(cameLate: false).contains("lost while the menu was open") && !OverlayCases.lostShortcut(cameLate: nil).contains("menu"))
+        check("10a: a miss in the own menu fails when the way arrived elsewhere", [true, false].allSatisfy {
+            OverlayCases.menuMiss(arrivedElsewhere: true, cameLate: $0).failed == ["stopped": 0]
+        })
+        check("10a: otherwise it is untested", [true, false].allSatisfy {
+            let outcome = OverlayCases.menuMiss(arrivedElsewhere: false, cameLate: $0)
+            return outcome.failed.isEmpty && !outcome.notMeasured.isEmpty
+        })
         check("no shortcut in the menu", OverlayCases.shortcut(in: "Stop All Agents") == nil)
 
         checkRules(check)

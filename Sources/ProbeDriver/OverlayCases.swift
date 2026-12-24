@@ -440,6 +440,8 @@ final class OverlayCases {
 
     private func shortcut(_ tally: inout Tally) async {
         for way in [PostWay.hid, .session] {
+            // The own menu comes last, so that it is known by then whether the shortcut arrives by this way at all.
+            var arrivedElsewhere = false
             for situation in ["other app", "prompt", "menu"] {
                 await stage.host.resume()
                 var isReady = true
@@ -460,10 +462,11 @@ final class OverlayCases {
                         let stayedOpen = stage.menuIsOpen
                         _ = await stage.closeMenu()
                         let cameLate = await OverlayStage.wait(1) { await self.stage.stopCount() > before }
-                        return Outcome(
-                            notMeasured: ["stopped": Self.lostShortcut(cameLate: cameLate)],
-                            detail: ["menuStayedOpen": stayedOpen, "stoppedAfterMenu": cameLate])
+                        var outcome = Self.menuMiss(arrivedElsewhere: arrivedElsewhere, cameLate: cameLate)
+                        outcome.detail = ["menuStayedOpen": stayedOpen, "stoppedAfterMenu": cameLate, "reason": Self.lostShortcut(cameLate: cameLate)]
+                        return outcome
                     }
+                    arrivedElsewhere = true
                     let latency = (ProcessInfo.processInfo.systemUptime - began) * 1000
                     let promptGone = await OverlayStage.wait(1) { self.stage.promptPanel == nil }
                     // Time for anything that would resume by itself.
@@ -478,6 +481,12 @@ final class OverlayCases {
             }
         }
         await stage.host.resume()
+    }
+
+    /// A stop that is not heard while the own menu is open. The menu shows the shortcut at that moment, so it is a
+    /// failure when the same way arrived in another situation of the run. Otherwise the way may be at fault.
+    static func menuMiss(arrivedElsewhere: Bool, cameLate: Bool) -> Outcome {
+        arrivedElsewhere ? Outcome(failed: ["stopped": 0]) : Outcome(notMeasured: ["stopped": lostShortcut(cameLate: cameLate)])
     }
 
     /// `cameLate`: whether the stop came once the menu of the app had closed; nil when it was not open.

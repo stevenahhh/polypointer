@@ -231,6 +231,10 @@ struct MenuTests {
         other.overlay.follow()
         #expect(other.registrar.registered == nil)
         #expect(other.overlay.menuItems[1].title == "Stop All Agents")
-        #expect(other.titles.contains("Every combination for the stop shortcut is in use. To stop, choose “Stop All Agents” in this menu."))
+        #expect(other.titles.contains("No stop shortcut"))
+        // Once agents can act the first row says it, and nothing says it twice.
+        other.showEngine()
+        #expect(other.overlay.menuItems[0].subtitle == "The stop shortcut does not work. Stop from this menu.")
+        #expect(!other.titles.contains("No stop shortcut"))
     }
 }

@@ -39,6 +39,12 @@ struct MenuModel: Equatable {
         let cure: Cure
     }
 
+    /// Something about the stop shortcut the person must know, where the first row does not say it.
+    struct Notice: Equatable {
+        let title: String
+        var detail: String?
+    }
+
     static let maxHeldRows = 4
 
     /// An app that asked to connect: who signed it, then what it says about itself.
@@ -66,8 +72,7 @@ struct MenuModel: Equatable {
     let status: Status
     let canResume: Bool
     let stopShortcut: KeyCombination?
-    /// Something about the stop shortcut the human must know.
-    let notice: String?
+    let notice: Notice?
     let warnings: [Warning]
     let seats: [Row]
     let held: [HeldRow]
@@ -131,9 +136,10 @@ struct MenuModel: Equatable {
             (stopShortcut, notice) = (nil, nil)
         case .registered(let combination, let wanted):
             stopShortcut = combination
-            notice = combination == wanted ? nil : text(.hotKeyAlternate, wanted.symbols, combination.symbols)
+            notice = combination == wanted ? nil : Notice(title: text(.hotKeyAlternate, wanted.symbols, combination.symbols))
         case .unavailable:
-            (stopShortcut, notice) = (nil, text(.hotKeyUnavailable, text(.menuStopAll)))
+            stopShortcut = nil
+            notice = status.symbol == .noShortcut ? nil : Notice(title: text(.hotKeyUnavailable), detail: text(.hotKeyUnavailableDetail))
         }
     }
 }

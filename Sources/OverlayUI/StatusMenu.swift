@@ -98,7 +98,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     private func rebuildVariablePart(_ model: MenuModel) {
         while menu.items.count > fixedCount { menu.removeItem(at: fixedCount) }
         addHeldRows(model)
-        if let notice = model.notice { menu.addItem(note(notice)) }
+        if let notice = model.notice { menu.addItem(note(notice.title, notice.detail)) }
         addSeparator()
         for warning in model.warnings { menu.addItem(warningItem(warning)) }
         addSeparator()
@@ -120,9 +120,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         let rows = openRows ?? model.held
         guard !rows.isEmpty else { return }
         addSeparator()
-        let header = note(text(.menuHeld))
-        header.subtitle = text(.menuHeldDetail)
-        menu.addItem(header)
+        menu.addItem(note(text(.menuHeld), text(.menuHeldDetail)))
         for row in rows {
             let now = model.held.first { $0.app == row.app }
             let item = NSMenuItem()
@@ -176,8 +174,9 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         item.action = action
     }
 
-    private func note(_ title: String) -> NSMenuItem {
+    private func note(_ title: String, _ detail: String? = nil) -> NSMenuItem {
         let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+        item.subtitle = detail
         item.isEnabled = false
         return item
     }

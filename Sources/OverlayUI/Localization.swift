@@ -36,6 +36,7 @@ enum Message: String, CaseIterable, Sendable {
     case menuConnectDetail = "menu.connect.detail"
     case hotKeyAlternate = "hotKey.alternate"
     case hotKeyUnavailable = "hotKey.unavailable"
+    case hotKeyUnavailableDetail = "hotKey.unavailable.detail"
     case seatDefaultName = "seat.defaultName"
     case seatNoWindow = "seat.noWindow"
     case seatDetail = "seat.detail"

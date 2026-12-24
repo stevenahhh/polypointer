@@ -27,7 +27,8 @@
 "menu.connect" = "How to Connect an Agent…";
 "menu.connect.detail" = "Add Polypointer to your agent app.";
 "hotKey.alternate" = "%1$@ is already in use. The stop shortcut is %2$@.";
-"hotKey.unavailable" = "Every combination for the stop shortcut is in use. To stop, choose “%1$@” in this menu.";
+"hotKey.unavailable" = "No stop shortcut";
+"hotKey.unavailable.detail" = "Every combination is in use. Stop from this menu.";
 "seat.defaultName" = "Agent %1$@";
 "seat.noWindow" = "No window yet";
 "seat.detail" = "%1$@: %2$@";

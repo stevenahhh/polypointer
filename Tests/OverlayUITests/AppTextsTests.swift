@@ -59,9 +59,11 @@ struct AppTextsTests {
         let (none, unknown) = (try nearby(.none), try nearby(.unknown))
         #expect(none.label == "The app gives no further text." && none.lines.isEmpty)
         #expect(unknown.label == "The texts around the target could not be read." && unknown.lines.isEmpty)
-        let unreadable = try nearby(Surroundings([Self.unreadable, "Alice"]))
-        #expect(unreadable.lines.map(\.shown) == ["Unreadable text", quoted("Alice")])
-        #expect(unreadable.lines.map(\.isQuote) == [false, true])
+        // `Surroundings` leaves such a text out. The line is for the case that the two ever clean differently.
+        let lines = [Self.unreadable, "Alice"].map { AppTexts.Line($0, text: Localizer(preferences: ["en"])) }
+        #expect(lines.map(\.shown) == ["Unreadable text", quoted("Alice")])
+        #expect(lines.map(\.spoken) == ["Unreadable text", "From the app: Alice"])
+        #expect(lines.map(\.isQuote) == [false, true])
     }
 
     @Test(arguments: IntentKind.allCases)
@@ -130,7 +132,7 @@ struct AppTextsTests {
 
     /// VoiceOver finds the cells of the fields, not the fields.
     @Test func voiceOverReadsThePromptInTheOrderInWhichItIsSeen() throws {
-        let view = view(Surroundings(["Alice Kim", Self.unreadable, "Design team"]), again: true)
+        let view = view(Surroundings(["Alice Kim", "Design team"]), again: true)
         // Never shown. Without a window the fields have no place on the screen, by which AppKit orders them.
         let panel = OverlayPanel(level: .statusBar, clickThrough: false)
         panel.contentView = view
@@ -139,9 +141,9 @@ struct AppTextsTests {
         let cells = try #require(view.accessibilityChildrenInNavigationOrder()).compactMap { $0 as? NSCell }
         let read = cells.compactMap { $0.accessibilityValue() as? String }
         let reason = Localizer(preferences: ["en"])(.promptTextsChanged)
-        #expect(Array(read.prefix(16)) == [
+        #expect(Array(read.prefix(15)) == [
             "Allow this action?", reason, "Agent", "Agent 1", "Action", "Click", "Target", "Delete",
-            "What the app shows around the target", "From the app: Alice Kim", "Unreadable text", "From the app: Design team",
+            "What the app shows around the target", "From the app: Alice Kim", "From the app: Design team",
             "App", "Editor", "Window", "Notes",
         ])
         let places = try cells.map { cell in

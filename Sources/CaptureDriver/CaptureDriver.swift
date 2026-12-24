@@ -202,12 +202,23 @@ public final class WindowCapture: Sendable {
         }
     }
 
-    private func changeUnanswered(of ticket: Ticket, by change: Int) {
+    private func startWaiting(_ ticket: Ticket) {
         let isGivenUp = state.withLock { state in
-            state.pending[ticket]?.unanswered += change
+            state.pending[ticket]?.unanswered += 1
             return state.pending[ticket].map { $0.isWaiting && $0.parts == 1 } ?? false
         }
         if isGivenUp { releaseClosed() }
+    }
+
+    /// False when the capture must not go on: its window was gone for a moment, and others have the places now.
+    private func takeAnswer(_ ticket: Ticket) -> Bool {
+        state.withLock { state in
+            state.pending[ticket]?.unanswered -= 1
+            guard state.pending[ticket]?.isClosed == true else { return true }
+            guard state.pending.values.count(where: { !$0.isClosed }) < Self.maxPending else { return false }
+            state.pending[ticket]?.isClosed = false
+            return true
+        }
     }
 
     /// Looks which windows with an unanswered call are gone. Their calls no longer take a place. Only one look
@@ -261,7 +272,7 @@ public final class WindowCapture: Sendable {
         let start = try await check(window, against: nil, until: deadline, isLeased: isLeased)
 
         try await requirePermission()
-        let listed = await ask(ticket) { [screen] in screen.windows($0) }
+        let listed = try await ask(ticket) { [screen] in screen.windows($0) }
         // Checked before the outcome is judged: a window that closed is the reason for what failed.
         _ = try await check(window, against: start, until: deadline, isLeased: isLeased)
         let windows = try listed.get()
@@ -277,7 +288,7 @@ public final class WindowCapture: Sendable {
         else { throw .geometryUncertain }
 
         try await requirePermission()
-        let taken = await ask(ticket) { found.filter.frame(width: geometry.width, height: geometry.height, $0) }
+        let taken = try await ask(ticket) { found.filter.frame(width: geometry.width, height: geometry.height, $0) }
         _ = try await check(window, against: start, until: deadline, isLeased: isLeased)
         let frame = try taken.get()
         // The lookups before and after the picture agree. They cannot see a window that was resized for
@@ -333,14 +344,13 @@ public final class WindowCapture: Sendable {
     /// A call into ScreenCaptureKit, which answers later or never.
     private func ask<T: Sendable>(
         _ ticket: Ticket, _ start: @escaping @Sendable (@escaping @Sendable (T) -> Void) -> Void
-    ) async -> T {
-        await answer { [self] done in
-            start { result in
-                self.changeUnanswered(of: ticket, by: -1)
-                done(result)
-            }
-            changeUnanswered(of: ticket, by: 1)
+    ) async throws(CaptureError) -> T {
+        let (result, mayGoOn): (T, Bool) = await answer { [self] done in
+            start { result in done((result, self.takeAnswer(ticket))) }
+            startWaiting(ticket)
         }
+        guard mayGoOn else { throw .overloaded }
+        return result
     }
 
     private func answer<T: Sendable>(_ start: @escaping @Sendable (@escaping @Sendable (T) -> Void) -> Void) async -> T {

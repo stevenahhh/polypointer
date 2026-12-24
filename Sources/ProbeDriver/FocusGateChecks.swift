@@ -553,7 +553,7 @@ final class SimulatedTarget: FocusStage, FocusHands, ServerWatch {
             }))
         }
         if let losesFrontLate { due.append((now + losesFrontLate, { [self] in isThirdInFront = true })) }
-        if active { makeKey(window) }
+        if active { makeKey(window) } else if !mainStays { main = window }
         if delivers { mouse("leftMouseDown", window, "canvas") }
         mouse("leftMouseUp", window, "app")
         if delivers && !losesRelease { mouse("leftMouseUp", window, "canvas") }

@@ -153,6 +153,8 @@ log.finish()                                      // the run did what it set out
   detail names the time. What shows later still is a failed precondition of the next trial (`lost`).
   A click that passed counts only if no two readings are more than 8 ms apart (`longestGapMs`, up to 50 ms after the
   last answer; `lateGapMs` in the detail is for the time after it). At most 400 clicks may be made for the 200.
+  `repeatClick` has the same bounds for a second and a third click into B, which the click before it made the main
+  window. Nothing is set back in between; if B is not the main window any more, the click is `lost`.
   Nobody opens, closes or moves windows meanwhile: a window of another application that goes back by itself looks
   the same. A `go` holds only for views that accept the first click; the name says so, because the capability is
   read by its name. Survey logs have the setting `series: survey` and never count.

@@ -13,9 +13,8 @@ enum OtherAppChecks {
             }
         }
         func attempt(
-            _ one: OtherAppGate.Case, _ change: (SimulatedTarget) -> Void = { _ in }
+            _ one: OtherAppGate.Case, on target: SimulatedTarget = SimulatedTarget(), _ change: (SimulatedTarget) -> Void = { _ in }
         ) async -> (outcome: FocusOutcome, missed: Set<String>) {
-            let target = SimulatedTarget()
             target.active = false
             target.isBehindOther = true
             target.acceptsFirstMouse = one.acceptsFirstMouse
@@ -61,6 +60,18 @@ enum OtherAppChecks {
         check("without the list of the window server nothing passes",
               !blind.outcome.pass && blind.missed.isEmpty && blind.outcome.notMeasured["passedWindows"] != nil)
 
+        let repeats = OtherAppGate.Options.repeats, sameTarget = SimulatedTarget()
+        var mains: [String?] = [], good = 0
+        for one in repeats {
+            mains.append(await sameTarget.mainWindow())
+            if await attempt(one, on: sameTarget).outcome.pass { good += 1 }
+        }
+        check("three clicks in a row pass, the second and third into the main window", good == 3 && mains == ["A", "B", "B"])
+        check("a second click that is swallowed fails", await attempt(repeats[1]) { $0.acceptsFirstMouse = false }.missed.contains("deliveries"))
+        check("after a skip the clicks begin again with the first one",
+              [0, 1, 2, 3, 4, 5].map { OtherAppGate.firstTurn(of: $0, repeats) } == [0, 0, 0, 3, 3, 3])
+        check("cases that stand alone are repeated where they are", OtherAppGate.firstTurn(of: 4, OtherAppGate.Options.commands) == 4)
+
         let survey = OtherAppGate.Options.parse(["--part", "survey"])
         func named(_ sub: String, _ name: String) -> OtherAppGate.Case {
             survey!.cases.first { $0.sub == sub && $0.name == name }!
@@ -95,6 +106,11 @@ enum OtherAppChecks {
         }
         check("ready behind the window of ProbeDriver", !holds(ready, [100, 5, 6]).values.contains(false))
         check("B in front of the window of ProbeDriver is not ready", holds(ready, [6, 100, 5])["driverOverB"] == false)
+        let common = holds(ready, [100, 5, 6])
+        check("a second click is not ready once A is the main window again",
+              OtherAppGate.holds(common, for: repeats[1], main: "A")["bIsMain"] == false
+                  && !OtherAppGate.holds(common, for: repeats[1], main: "B").values.contains(false))
+        check("a first click does not ask for the main window", OtherAppGate.holds(common, for: click, main: "A") == common)
         let backAgain = OtherAppGate.preconditions(
             ready, windows: [100, 5, 6], target: 1, cover: 100, b: 6, driver: 9, cameForward: true)
         check("a target that came forward and went back between two trials is not ready", backAgain["targetInactive"] == false)
@@ -111,7 +127,7 @@ enum OtherAppChecks {
             let rule = subs?[one.sub] ?? [:], names = rule["trialsPerVariant"] as? [String: Int]
             check("\(one.sub) \(one.name): the variant that the checker wants", one.loggedVariant.map { names?[$0] != nil } ?? (names == nil))
             check("\(one.sub) \(one.name): the preconditions of the checker",
-                  Set(holds(ready, []).keys) == Set(rule["preconditions"] as? [String] ?? []))
+                  Set(OtherAppGate.holds(holds(ready, []), for: one, main: nil).keys) == Set(rule["preconditions"] as? [String] ?? []))
             let outcome = await attempt(one).outcome, metrics = rule["metrics"] as? [String: [String: Any]] ?? [:]
             check("\(one.sub) \(one.name): the gap between two readings is logged", outcome.metrics["longestGapMs"] != nil)
             let needed = Set(metrics.filter { $0.value["bounds"] != nil }.keys).union((rule["passRequires"] as? [String: Any] ?? [:]).keys)
@@ -119,9 +135,11 @@ enum OtherAppChecks {
             check("\(one.sub) \(one.name): the metrics of the checker",
                   !metrics.isEmpty && written.isSubset(of: metrics.keys) && needed.isSubset(of: written))
         }
-        let aside = subs?["click"]?["setAside"] as? [String: Any]
-        check("the longest gap that counts is that of the checker",
-              aside?["metric"] as? String == "longestGapMs" && aside?["above"] as? Double == OtherAppGate.longestGapThatCounts)
+        for sub in ["click", "repeatClick"] {
+            let aside = subs?[sub]?["setAside"] as? [String: Any]
+            check("\(sub): the longest gap that counts is that of the checker",
+                  aside?["metric"] as? String == "longestGapMs" && aside?["above"] as? Double == OtherAppGate.longestGapThatCounts)
+        }
         Run.say("other-app-gate self-test: \(count - failed) of \(count) checks passed")
         return failed == 0 ? ExitCode.ok : ExitCode.failure
     }

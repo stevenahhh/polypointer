@@ -17,6 +17,7 @@
         "click": "go",
         "command": "untested",
         "commandMainB": "untested",
+        "repeatClick": "untested",
         "scroll": "go",
         "variants": "untested"
       },

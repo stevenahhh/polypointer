@@ -112,6 +112,7 @@
         "p99": 0
       }
     },
+    "repeatClick": {},
     "commandMainB": {},
     "command": {},
     "variants": {}
@@ -142,6 +143,20 @@
       "notMeasured": {},
       "variants": {},
       "reasons": []
+    },
+    "repeatClick": {
+      "verdict": "untested",
+      "required": false,
+      "trials": 0,
+      "passes": 0,
+      "invalid": 0,
+      "byReason": {},
+      "longestSeconds": 0,
+      "notMeasured": {},
+      "variants": {},
+      "reasons": [
+        "no valid trials"
+      ]
     },
     "commandMainB": {
       "verdict": "untested",

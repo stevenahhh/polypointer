@@ -14,6 +14,35 @@ extension SeatHost: SeatControl {
     public func cursorEvents() -> AsyncStream<CursorUpdate> { engine.cursorEvents() }
 }
 
+/// Decides which changes ask for a snapshot at once and which wait for the end of the pause.
+struct SnapshotPace {
+    private var isPaused = false
+    /// A change arrived during the pause.
+    private var missed = false
+    private var round: UInt64 = 0
+
+    /// Whether to ask now.
+    mutating func change() -> Bool {
+        if isPaused { missed = true }
+        return !isPaused
+    }
+
+    mutating func begin() -> UInt64 {
+        isPaused = true
+        missed = false
+        round += 1
+        return round
+    }
+
+    /// Whether to ask now. The end of an older round does not end a newer one.
+    mutating func end(_ round: UInt64) -> Bool {
+        guard self.round == round else { return false }
+        isPaused = false
+        defer { missed = false }
+        return missed
+    }
+}
+
 /// Follows the engine. The state is always a snapshot; an event only says that there is a newer
 /// one. The stream loses its oldest events when its reader is slow, so an event follows every loss
 /// and corrects it. Snapshots are taken one after another, so an older one never replaces a newer.
@@ -33,10 +62,7 @@ final class EngineWatch: Sendable {
     static let pause = Duration.milliseconds(50)
 
     private struct Pace {
-        var isPaused = false
-        /// An event arrived during the pause.
-        var missed = false
-        var round: UInt64 = 0
+        var snapshots = SnapshotPace()
         var timer: Task<Void, Never>?
         var liveTimers = 0
         var tasks: [Task<Void, Never>] = []
@@ -97,11 +123,7 @@ final class EngineWatch: Sendable {
 
     /// Asks for a new snapshot at once, or when the pause ends. For everything agents can cause.
     func refreshSoon() {
-        let isPaused = pace.withLock { pace in
-            if pace.isPaused { pace.missed = true }
-            return pace.isPaused
-        }
-        if !isPaused { refresh() }
+        if pace.withLock({ $0.snapshots.change() }) { refresh() }
     }
 
     /// Called before the snapshot is asked for: it covers every event so far, and a later one
@@ -110,11 +132,8 @@ final class EngineWatch: Sendable {
         let deadline = clock.now + Self.pause
         pace.withLock { pace in
             pace.timer?.cancel()
-            pace.isPaused = true
-            pace.missed = false
-            pace.round += 1
             pace.liveTimers += 1
-            let round = pace.round
+            let round = pace.snapshots.begin()
             pace.timer = Task.detached(priority: .userInitiated) { [self] in
                 try? await clock.sleep(until: deadline)
                 endPause(round)
@@ -125,10 +144,7 @@ final class EngineWatch: Sendable {
     private func endPause(_ round: UInt64) {
         let missed = pace.withLock { pace in
             pace.liveTimers -= 1
-            guard pace.round == round else { return false }
-            pace.isPaused = false
-            defer { pace.missed = false }
-            return pace.missed
+            return pace.snapshots.end(round)
         }
         if missed { refresh() }
     }

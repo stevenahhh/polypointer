@@ -48,6 +48,15 @@ struct SeatNames {
         return UntrustedText.clean(window.title) ?? text(.windowUntitled)
     }
 
+    func signer(_ signer: ProgramSigner) -> String {
+        switch signer {
+        case .apple: text(.signerApple)
+        case .team(_, let team):
+            text(.signerTeam, UntrustedText.isolated(UntrustedText.clean(team, maxLength: 20) ?? text(.appUnknown)))
+        case .unproven: text(.signerUnproven)
+        }
+    }
+
     /// A menu grows with its widest item, so names in it are cut.
     func menuSeat(_ id: SeatID) -> String { UntrustedText.fit(seat(id), width: 200) }
 

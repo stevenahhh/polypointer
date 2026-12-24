@@ -4,8 +4,10 @@
 /// it has finished and is dropped when a stop was decided after it, here or elsewhere. A stop that
 /// finds a resume already sent is sent again after it, so the engine cannot end up resumed.
 ///
-/// The engine counts every stop. Those beyond the ones sent here are foreign. While a stop from
-/// here is under way it can hide a foreign one, so a resume counts again just before it is sent.
+/// The engine counts every stop. Those beyond the ones sent here are foreign. A resume counts them
+/// just before it is sent, because a stop from here can hide one while it is under way, and once
+/// more afterwards: a foreign stop that slipped in between is sent again. The engine can then run
+/// for the moment between the two, but it ends up stopped.
 @MainActor
 final class StopControl {
     /// How many stops had been decided at some moment.
@@ -66,6 +68,7 @@ final class StopControl {
             let epoch = await stopEpoch()
             guard self.mark == mark, foreignStops(in: epoch) <= foreign else { return }
             await resumeAll()
+            if foreignStops(in: await stopEpoch()) > foreignStops(in: epoch) { await send() }
         }
         last = task
         return task

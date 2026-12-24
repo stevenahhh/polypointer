@@ -89,15 +89,39 @@ struct RenderTests {
         }
     }
 
+    private func labels(_ parent: NSView) -> [NSTextField] {
+        parent.subviews.flatMap { ($0 as? NSTextField).map { [$0] } ?? labels($0) }
+    }
+
+    @Test func whatAProgramClaimsIsDrawnWeakerThanWhoSignedIt() throws {
+        let app = Fixture.app(.team(identifier: "com.apple.Terminal", team: "EVIL000001"), name: "Terminal", path: "/tmp/tool")
+        let content = PromptContent(.newApp(app), names: names("en", long: false))
+        let view = PromptView(content, onDown: { _, _ in }, onUp: { _, _ in })
+        func style(_ value: String) throws -> (weight: CGFloat, color: NSColor) {
+            let label = try #require(labels(view).first { $0.stringValue == value })
+            let attributes = label.attributedStringValue.attributes(at: 0, effectiveRange: nil)
+            let font = try #require(attributes[.font] as? NSFont)
+            let traits = font.fontDescriptor.object(forKey: .traits) as? [NSFontDescriptor.TraitKey: Any]
+            return (try #require(traits?[.weight] as? CGFloat), try #require(attributes[.foregroundColor] as? NSColor))
+        }
+        let signer = try style(content.rows[0].value)
+        #expect(signer.color == .labelColor)
+        for row in content.rows where row.isClaim {
+            let claim = try style(row.value)
+            #expect(claim.weight < signer.weight, "\(row.label)")
+            #expect(claim.color == .secondaryLabelColor, "\(row.label)")
+        }
+        #expect(content.rows.filter(\.isClaim).count == 2)
+    }
+
     /// The path is already cut in the middle, so the layout must not cut its end off again.
     @Test(arguments: LongClusterTests.hostile + [PathTests.nested, PathTests.wideWords])
     func theLayoutShowsTheEndOfAPath(raw: String) throws {
         for language in ["en", "ko"] {
-            let content = PromptContent(.newApp(Fixture.app(.unproven, path: raw)), names: names(language, long: false))
+            let content = PromptContent(.newApp(Fixture.app(.team(identifier: raw, team: "ABCDE12345"), path: raw)), names: names(language, long: false))
             let value = try #require(content.rows.first { !$0.isClaim && $0.label != content.rows[0].label }?.value)
             let view = PromptView(content, onDown: { _, _ in }, onUp: { _, _ in })
             try check(view, "prompt-path\(raw.hasSuffix("tool-name") ? "" : "\(raw.unicodeScalars.count)")-\(language)", .aqua)
-            func labels(_ parent: NSView) -> [NSTextField] { parent.subviews.flatMap { ($0 as? NSTextField).map { [$0] } ?? labels($0) } }
             let label = try #require(labels(view).first { $0.stringValue == value })
             let whole = label.attributedStringValue.boundingRect(
                 with: CGSize(width: label.bounds.width - 4, height: 10_000), options: [.usesLineFragmentOrigin]

@@ -2,12 +2,12 @@ import Foundation
 import SeatCore
 import SeatEngine
 
-/// Who signed a program, as the caller verified on its running code. An identifier belongs here only
-/// when the signature proved it.
+/// Who signed a program, as the caller verified on its running code.
 public enum ProgramSigner: Hashable, Sendable {
-    /// Part of macOS.
+    /// Part of macOS. Apple chose the identifier.
     case apple(identifier: String)
-    /// A developer team that Apple issued a certificate to.
+    /// A developer team that Apple issued a certificate to. The team chose the identifier, which can
+    /// be that of a program of somebody else.
     case team(identifier: String, team: String)
     /// Nobody known. Every other build is another program.
     case unproven
@@ -31,10 +31,12 @@ public enum PromptAnswer: Hashable, Sendable {
     case approved
     /// A click on "Deny" that `HardwareInputPolicy` accepted.
     case denied
-    /// Nobody answered: timeout, cancellation, "stop all", shutdown, too many open requests, or a
-    /// program that asked again too soon.
+    /// Nobody answered: timeout, cancellation, "stop all", shutdown or too many open requests.
     /// Treat it as a denial, but do not remember it as the human's decision.
     case unanswered
+    /// The human was not asked, because the program must wait before it may ask again. Do not
+    /// remember it either.
+    case onHold
 }
 
 enum PromptSubject: Hashable, Sendable {
@@ -127,6 +129,15 @@ public final class PromptCenter: ConfirmationPrompt {
 
     var openRequests: Int { pending.count }
 
+    /// Programs that asked during a pause that still lasts, the latest first.
+    var heldBack: [ConnectingApp] { pace.heldBack(at: clock.now) }
+
+    /// The human wants to see the next request of this program, whatever pause it is in.
+    func letNextThrough(_ app: ConnectingApp) {
+        pace.letNextThrough(app)
+        onChange?()
+    }
+
     /// Seats with an action that waits for an answer, on screen or queued.
     var waitingSeats: Set<SeatID> {
         Set(pending.compactMap { if case .action(let request) = $0.subject { request.seat } else { nil } })
@@ -135,7 +146,10 @@ public final class PromptCenter: ConfirmationPrompt {
     func answer(_ subject: PromptSubject, within limit: Duration? = nil) async -> PromptAnswer {
         let open = pending.count { $0.subject.kind == subject.kind }
         guard !isClosed, !Task.isCancelled, open < Self.limits[subject.kind, default: 0] else { return .unanswered }
-        if case .newApp(let app) = subject, !pace.allows(app.signer, at: clock.now) { return .unanswered }
+        if case .newApp(let app) = subject, !pace.allows(app, at: clock.now) {
+            pace.hold(app)
+            return .onHold
+        }
         nextID += 1
         let id = nextID
         let answerBy = (subject.kind == .action ? engineTimeout : limit).map { clock.now + $0 }
@@ -155,9 +169,7 @@ public final class PromptCenter: ConfirmationPrompt {
 
     func cancelAll() {
         // The one on screen goes last, so none of the others flashes up in between.
-        while let next = pending.first(where: { $0.id != shown?.id }) ?? pending.first {
-            settle(next.id, .unanswered, countsForPace: false)
-        }
+        while let next = pending.first(where: { $0.id != shown?.id }) ?? pending.first { settle(next.id, .unanswered) }
     }
 
     /// Ends every open request and refuses all later ones.
@@ -190,15 +202,13 @@ public final class PromptCenter: ConfirmationPrompt {
         settle(prompt, press.choice == .approve ? .approved : .denied)
     }
 
-    /// Ending all prompts is the human's doing and says nothing about the programs that asked.
-    private func settle(_ id: UInt64, _ answer: PromptAnswer, countsForPace: Bool = true) {
+    private func settle(_ id: UInt64, _ answer: PromptAnswer) {
         guard let index = pending.firstIndex(where: { $0.id == id }) else { return }
         let request = pending.remove(at: index)
         timers[id]?.cancel()
         if shown?.id == id {
-            if countsForPace, case .newApp(let app) = request.subject {
-                if answer == .unanswered { pace.wentUnanswered(app.signer, at: clock.now) } else { pace.wasAnswered(app.signer) }
-            }
+            // The only place where a question on screen ends, so no way to end it can avoid the bound.
+            if case .newApp(let app) = request.subject { pace.ended(app, approved: answer == .approved, at: clock.now) }
             shown = nil
             showNext()
         }
@@ -215,8 +225,12 @@ public final class PromptCenter: ConfirmationPrompt {
                 return
             }
             let now = clock.now
-            let mustPause = if case .newApp(let app) = next.subject { !pace.allows(app.signer, at: now) } else { false }
-            if mustPause || next.answerBy.map({ $0 < now + Self.minimumAnswerTime }) ?? false {
+            if case .newApp(let app) = next.subject, !pace.allows(app, at: now) {
+                pace.hold(app)
+                settle(next.id, .onHold)
+                continue
+            }
+            if let answerBy = next.answerBy, answerBy < now + Self.minimumAnswerTime {
                 settle(next.id, .unanswered)
                 continue
             }

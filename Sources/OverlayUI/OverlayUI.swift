@@ -75,7 +75,8 @@ public final class SeatOverlay {
         hotKey = StopHotKey(registrar: registrar)
         menu = StatusMenu(
             text: names.text, stop: { [weak self] in self?.stopAll() }, resume: { [weak self] in self?.askToResume() },
-            openPermissions: { [weak self] in self?.openPermissions() }, appItems: appItems,
+            openPermissions: { [weak self] in self?.openPermissions() },
+            letNextThrough: { [weak self] in self?.prompts.letNextThrough($0) }, appItems: appItems,
             refresh: { [weak self] in
                 self?.watch.refresh()
                 self?.updateMenu()
@@ -177,7 +178,7 @@ public final class SeatOverlay {
     }
 
     private func updateMenu() {
-        menu.show(MenuModel(board: board, waiting: prompts.waitingSeats, names: names, hotKey: hotKey.status))
+        menu.show(MenuModel(board: board, waiting: prompts.waitingSeats, heldBack: prompts.heldBack, names: names, hotKey: hotKey.status))
     }
 
     private func openPermissions() {

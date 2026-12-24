@@ -45,7 +45,7 @@ private final class OverlayHarness {
 
     func press(_ index: Int) {
         let item = overlay.menuItems[index]
-        if item.isEnabled, let action = item.action { _ = item.target?.perform(action) }
+        if item.isEnabled, let action = item.action { _ = item.target?.perform(action, with: item) }
     }
 }
 
@@ -84,6 +84,40 @@ struct OverlayTests {
         harness.prompt.click(.approve)
         #expect(harness.details.first?.hasPrefix("Clicking") == true)
         _ = try await within { await request.value }
+    }
+
+    @Test func theMenuListsHeldRequestsAndShowsTheNextOneOnDemand() async throws {
+        let tool = Fixture.app(.team(identifier: "com.example.tool", team: "ABCDE12345"), name: "Tool\nApple")
+        let system = Fixture.app(.apple(identifier: "com.apple.Terminal"), name: "Other")
+        func ask(_ app: ConnectingApp) async throws -> PromptAnswer {
+            try await within { await overlay.prompts.askToConnect(app, within: .seconds(60)) }
+        }
+        let note = "Connection requests on hold. Choose one to show its next request."
+        for app in [tool, system] {
+            let first = try await harness.prompt.ask(.newApp(app))
+            harness.prompt.settle()
+            harness.prompt.click(.deny)
+            #expect(try await within { await first.value } == .denied)
+        }
+        #expect(!harness.titles.contains(note))
+        #expect(try await ask(system) == .onHold)
+        #expect(try await ask(tool) == .onHold)
+        #expect(harness.prompt.surface.history.count == 2)
+
+        let menu = try #require(overlay.menuItems[0].menu)
+        menu.delegate?.menuNeedsUpdate?(menu)
+        let start = try #require(harness.titles.firstIndex(of: note))
+        #expect(harness.titles[(start + 1)...(start + 2)] == ["Developer team \u{2068}ABCDE12345\u{2069}", "Apple"])
+        #expect(overlay.menuItems[start + 1].subtitle == "Claimed name: \u{2068}Tool Apple\u{2069}")
+        #expect(overlay.menuItems[start + 2].subtitle == "Identifier: \u{2068}com.apple.Terminal\u{2069}")
+        #expect(harness.prompt.surface.history.count == 2)
+        harness.press(start + 1)
+        #expect(!harness.titles.contains("Developer team \u{2068}ABCDE12345\u{2069}"))
+        let next = try await harness.prompt.ask(.newApp(tool))
+        #expect(harness.prompt.surface.history.count == 3)
+        overlay.prompts.cancelAll()
+        _ = try await within { await next.value }
+        #expect(try await ask(tool) == .onHold)
     }
 
     @Test func aSecondStopFromHereDoesNotUndoALaterResume() async throws {
@@ -355,6 +389,31 @@ struct OverlayTests {
 
 @MainActor
 struct RealEngineStopTests {
+    @Test func aForeignStopRightBeforeTheResumeIsNotLost() async throws {
+        let host = SeatHost(backends: [], humanFocus: NoFocus(), denyList: try .bundled(), clock: FakeClock())
+        let control = StopControl(
+            stopEpoch: { await host.snapshot().stopEpoch }, stopAll: { await host.stopAll() },
+            resumeAll: {
+                await host.stopAll()
+                await host.resume()
+            }
+        )
+        try await within { await control.stop().value }
+        try await within { await control.resume(decidedAfter: control.mark).value }
+        #expect(await host.snapshot().isStopped)
+    }
+
+    @Test func aResumeWithoutAForeignStopResumes() async throws {
+        let host = SeatHost(backends: [], humanFocus: NoFocus(), denyList: try .bundled(), clock: FakeClock())
+        let control = StopControl(
+            stopEpoch: { await host.snapshot().stopEpoch }, stopAll: { await host.stopAll() }, resumeAll: { await host.resume() }
+        )
+        try await within { await control.stop().value }
+        try await within { await control.stop().value }
+        try await within { await control.resume(decidedAfter: control.mark).value }
+        #expect(await !host.snapshot().isStopped)
+    }
+
     @Test func aStopRightAfterTheApprovingClickWins() async throws {
         let host = SeatHost(backends: [], humanFocus: NoFocus(), denyList: try .bundled(), clock: FakeClock())
         let harness = OverlayHarness(engine: host)

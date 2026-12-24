@@ -168,20 +168,21 @@ struct PromptContentTests {
     }
 
     @Test(arguments: [
-        (ProgramSigner.apple(identifier: "com.apple.Terminal"), ["Apple", "com.apple.Terminal"], true),
-        (.team(identifier: "com.example.tool", team: "ABCDE12345"), ["Team \u{2068}ABCDE12345\u{2069}", "com.example.tool"], true),
-        (.unproven, ["No known developer"], false),
-    ])
-    func whoSignedTheProgramComesBeforeWhatItClaims(signer: ProgramSigner, verified: [String], coversUpdates: Bool) {
+        (ProgramSigner.apple(identifier: "com.apple.Terminal"), ["Apple", "com.apple.Terminal"], [], true),
+        (.team(identifier: "com.apple.Terminal", team: "EVIL000001"), ["Developer team \u{2068}EVIL000001\u{2069}"], ["com.apple.Terminal"], true),
+        (.unproven, ["No known developer"], [], false),
+    ] as [(ProgramSigner, [String], [String], Bool)])
+    func whoSignedTheProgramComesBeforeWhatItClaims(signer: ProgramSigner, verified: [String], claimed: [String], coversUpdates: Bool) {
         let content = content(.newApp(Fixture.app(signer, name: "Terminal", path: "/tmp/tool")))
-        #expect(content.rows.map(\.value) == verified + ["/tmp/tool", "Terminal"])
-        #expect(content.rows.map(\.isClaim) == verified.map { _ in false } + [false, true])
+        #expect(content.rows.filter { !$0.isClaim }.map(\.value) == verified + ["/tmp/tool"])
+        #expect(content.rows.filter(\.isClaim).map(\.value) == ["Terminal"] + claimed)
+        #expect(content.rows.map(\.isClaim) == content.rows.map(\.isClaim).sorted { !$0 && $1 })
         #expect(content.rows.first?.label == "Signed by")
-        #expect(content.rows.last?.label == "Claimed name")
+        #expect(content.rows.filter(\.isClaim).map(\.label) == (claimed.isEmpty ? ["Claimed name"] : ["Claimed name", "Claimed ID"]))
         #expect(!content.title.contains("Terminal"))
         #expect(content.notes.count == 6)
         #expect(content.notes.contains("It also covers updates of this app.") == coversUpdates)
-        #expect(content.notes.contains("If the app changes, you are asked again.") == !coversUpdates)
+        #expect(content.notes.contains("You are asked again whenever this app changes.") == !coversUpdates)
         #expect(content.notes.last == "Names come from the app and can be misleading.")
     }
 

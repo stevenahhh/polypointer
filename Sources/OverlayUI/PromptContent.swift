@@ -14,7 +14,7 @@ struct PromptContent: Equatable {
 
     /// Less than two lines of the value column. Wrapped at words, two neighboring lines are always
     /// fuller than one line, so a path of this width never needs more than three.
-    static let pathWidth: CGFloat = 500
+    static let pathWidth: CGFloat = 460
 
     let title: String
     let rows: [Row]
@@ -48,19 +48,23 @@ struct PromptContent: Equatable {
             approve = text(.promptAllowOnce)
         case .newApp(let app):
             title = text(.promptNewAppTitle)
-            let (signer, verified): (String, String?) = switch app.signer {
-            case .apple(let identifier): (text(.signerApple), identifier)
-            case .team(let identifier, let team):
-                (text(.signerTeam, UntrustedText.isolated(UntrustedText.clean(team, maxLength: 20) ?? text(.appUnknown))), identifier)
-            case .unproven: (text(.signerUnproven), nil)
+            let (verified, claimed): (String?, String?) = switch app.signer {
+            case .apple(let identifier): (identifier, nil)
+            case .team(let identifier, _): (nil, identifier)
+            case .unproven: (nil, nil)
             }
             let identifier = UntrustedText.clean(verified).map { Row(label: text(.fieldIdentifier), value: $0, maxLines: 2) }
+            let claimedIdentifier = UntrustedText.clean(claimed).map {
+                Row(label: text(.fieldClaimedIdentifier), value: $0, maxLines: 2, isClaim: true)
+            }
             let path = UntrustedText.cleanPath(app.path, width: Self.pathWidth, font: PromptView.valueFont).map {
                 Row(label: text(.fieldLocation), value: $0, maxLines: 3)
             }
             let name = UntrustedText.clean(app.claimedName) ?? text(.appUnknown)
-            rows = [Row(label: text(.fieldSigner), value: signer)] + [identifier, path].compactMap(\.self)
-                + [Row(label: text(.fieldClaimedName), value: name, isClaim: true)]
+            rows = [
+                Row(label: text(.fieldSigner), value: names.signer(app.signer)), identifier, path,
+                Row(label: text(.fieldClaimedName), value: name, isClaim: true), claimedIdentifier,
+            ].compactMap(\.self)
             notes = [
                 text(.promptNewAppSetUp), text(.promptNewAppNote), text(.promptNewAppLasts),
                 text(app.signer == .unproven ? .promptNewAppNewBuild : .promptNewAppUpdates),

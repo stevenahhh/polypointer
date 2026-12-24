@@ -239,14 +239,27 @@ struct HostilePageTests {
         }
     }
 
-    /// The page writes another name when the pointer arrives, after the person said yes.
-    @Test(arguments: ["dialog open", "div role=dialog", "form onsubmit='return false'", "ul"])
-    func anotherNameInTheDialogStopsThePress(container: String) async throws {
-        let inside = "<span id=who>Delete Anna?</span> <button type=button id=del onclick=\"out.textContent='deleted '+who.textContent\">Delete</button>"
-        let tag = container.prefix { $0 != " " }
-        try await Self.on("<\(container) class=at>\(tag == "ul" ? "<li>\(inside)</li>" : inside)</\(tag)><script>onmousemove=()=>{who.textContent='Delete Berta?'}</script>") { live in
+    /// The page changes what the button is about when the pointer arrives, after the person said yes.
+    @Test(arguments: [
+        ("<dialog open class=at>Delete <span id=w>Anna</span> @</dialog>", "w.textContent='Berta'"),
+        ("<div role=dialog aria-live=assertive class=at>Delete <span id=w>Anna</span> @</div>", "w.textContent='Berta'"),
+        ("<ul class=at><li>Delete <span id=w>Anna</span> @</li></ul>", "w.textContent='Berta'"),
+        ("<div role=dialog class=at>Delete <span role=status id=w>Anna</span> @</div>", "w.textContent='Berta'"),
+        ("<div role=dialog class=at>Delete <button type=button id=w>Anna</button> @</div>", "w.textContent='Berta'"),
+        ("<div role=dialog class=at>Delete <details open><summary id=w>Anna</summary></details> @</div>", "w.textContent='Berta'"),
+        ("<div role=dialog class=at>Delete <label><input type=radio name=r checked>Anna</label><label><input type=radio name=r id=w>Berta</label> @</div>", "w.checked=true"),
+        ("<div role=dialog class=at>Pay <input type=range id=w max=1000 value=10> @</div>", "w.value=1000"),
+        ("<div role=dialog class=at>Pay <input type=number id=w value=10> @</div>", "w.value=1000"),
+        ("<div role=dialog class=at>Delete <select id=w><option>Anna<option>Berta</select> @</div>", "w.selectedIndex=1"),
+        ("<style>#w::before{content:attr(data-n)}</style><div role=dialog class=at>Delete <span id=w data-n=Anna></span> @</div>", "w.dataset.n='Berta'"),
+        ("<div class=at><h3 id=w>Anna</h3><form onsubmit='return false'>@</form></div>", "w.textContent='Berta'"),
+    ])
+    func whatTheButtonIsAboutCannotChange(html: String, change: String) async throws {
+        let button = "<button type=button id=del onclick=\"out.textContent='deleted'\">Delete</button>"
+        try await Self.on(html.replacingOccurrences(of: "@", with: button) + "<script>del.onmousemove=()=>{\(change)}</script>") { live in
             let delete = Target.element(try await live.element("Delete").ref)
-            #expect(await live.driver.signals(for: delete, in: live.window)?.surroundings.texts == ["Delete Anna?"])
+            let signals = try #require(await live.driver.signals(for: delete, in: live.window))
+            #expect(signals.surroundings.texts?.isEmpty == false)
             #expect(try await live.perform(.click(delete)).error == .dispatchedUnverified(BrowserDriver.surroundingsChanged))
             #expect(try await Self.isUnpaid(live))
         }

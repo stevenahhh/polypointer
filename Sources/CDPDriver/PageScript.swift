@@ -539,9 +539,6 @@ enum PageScript {
 
       const DIALOGS = 'dialog, [role=dialog], [role=alertdialog]';
       const LISTED = 'li, tr, article, [role=row], [role=listitem], [role=option], [role=treeitem], [role=article]';
-      // These say themselves that what they show goes on without anyone acting.
-      const MOVING = 'progress, [role=progressbar], [role=timer], [role=marquee], [role=status], [role=log], '
-        + '[aria-live=polite], [aria-live=assertive]';
       const JOINED = new Set(['b', 'i', 'em', 'strong', 'mark', 'u']);
       const around = (el, selector) => {
         for (let at = parentOf(el); at; at = parentOf(at)) if (isElement(at) && call(at, 'matches', selector)) return at;
@@ -588,48 +585,71 @@ enum PageScript {
         }
         return closest < path.length ? path[closest - 1] : null;
       };
-      // Every text in `scope` outside of `el`, nearest to it first. Names of other controls say nothing about the
-      // item. Of a frame only its title counts. Null when there is too much to read.
+      // Everything that a person reads in `scope` outside of `el`, nearest to it first. `texts` tell what it is about;
+      // the names of other controls do not, and stand in `rest`. `states` counts the changes of every field, box and
+      // list. Null when there is too much to read.
       const textsAround = (el, scope) => {
-        const found = [], path = [];
+        const found = [], states = [], path = [];
         for (let at = el; at && at !== scope; at = parentOf(at)) path.push(at);
-        let nodes = 0, length = 0, run = '', owner = scope;
+        let nodes = 0, length = 0, run = '', owner = scope, inControl = false, frame = null;
         const add = (text, at) => {
           const shown = squash(text);
-          if (shown) found.push({ text: shown, rank: [...path, scope].findIndex((outer) => contains(outer, at)) });
+          if (shown) found.push({ text: shown, inControl, rank: [...path, scope].findIndex((outer) => contains(outer, frame ?? at)) });
           length += shown.length;
         };
         const flush = () => { add(run, owner); run = ''; };
+        const drawn = (node, part) => {
+          const text = get(get(node, 'ownerDocument'), 'defaultView').getComputedStyle(node, part).content.match(/^"(.+)"$/);
+          if (text) run += text[1];
+        };
         const visit = (node, shown) => {
           if (++nodes > MAX_NODES / 10) return;
           if (isText(node)) { if (shown) run += textFrom(node, 'data'); return; }
           if (!isElement(node) || node === el || SKIPPED.has(tagOf(node))) return;
-          const style = styleOf(node);
-          if (style.display === 'none' || hides(node) || call(node, 'matches', MOVING)) return;
-          const tag = tagOf(node), isShown = style.visibility === 'visible', before = owner;
-          if (!JOINED.has(tag)) { flush(); owner = node; }
-          if (isFrame(node)) add(textFrom(node, 'title'), node);
-          else if (tag === 'img') add(textFrom(node, 'alt'), node);
-          else if (['textfield', 'combobox'].includes(roleOf(node))) add(valueOf(node, roleOf(node)) || '', node);
-          else if (roleOf(node) !== 'button' && tag !== 'input') {
-            add(textFrom(node, 'aria-label'), node);
+          const style = styleOf(node), tag = tagOf(node), role = roleOf(node);
+          if (style.display === 'none') return;
+          if (isField(node)) states.push(versionOf(node));
+          if (hides(node) || isTextField(node)) return;
+          const isShown = style.visibility === 'visible', before = [owner, inControl, frame], isJoined = JOINED.has(tag);
+          if (!isJoined) { flush(); owner = node; }
+          inControl ||= role === 'button';
+          const inner = isFrame(node) && frameDocument(node);
+          if (tag === 'img') add(textFrom(node, 'alt'), node);
+          else if (tag === 'select') add(valueOf(node, role), node);
+          else if (buttonText(node) !== null) add(buttonText(node), node);
+          else if (inner) {
+            frame ??= node;
+            visit(get(inner, 'documentElement'), true);
+          } else {
+            add(textFrom(node, isFrame(node) ? 'title' : 'aria-label'), node);
+            drawn(node, '::before');
             for (const child of childrenOf(node)) visit(child, isShown);
+            drawn(node, '::after');
           }
-          if (!JOINED.has(tag)) { flush(); owner = before; }
+          if (!isJoined) { flush(); [owner, inControl, frame] = before; }
         };
         visit(scope, true);
         flush();
-        return nodes > MAX_NODES / 10 || length > 20000 ? null : found.sort((a, b) => a.rank - b.rank).map(({ text }) => text);
+        if (nodes > MAX_NODES / 10 || length > 20000) return null;
+        const told = (isRest) => found.filter((item) => item.inControl === isRest).sort((a, b) => a.rank - b.rank).map(({ text }) => text);
+        return { texts: told(false), rest: told(true), states: states.join(' ') };
       };
-      // Whether the element belongs to an item of a list, and the texts that tell what it is about: those of the
-      // item, or else of the dialog or form around it.
+      // Whether the element belongs to an item of a list, and what tells what it is about: the texts of the item, or of
+      // the dialog or form around it, or of the smallest part of the page around it that shows any other text.
+      const NOTHING = { texts: [], rest: [], states: '' }, UNKNOWN = { texts: null, rest: [], states: '' };
       const surroundingsOf = (el) => {
         const item = around(el, LISTED) || repeatedPart(el);
-        if (item === undefined || item === el) return { inItem: 'unknown', texts: null };
-        if (item) return { inItem: 'yes', texts: textsAround(el, item) };
-        const scope = around(el, DIALOGS + ', form, fieldset, details');
-        const isOwn = scope && (call(scope, 'matches', DIALOGS) || !wrapsPage(scope));
-        return { inItem: 'no', texts: isOwn ? textsAround(el, scope) : [] };
+        if (item === undefined || item === el) return { inItem: 'unknown', ...UNKNOWN };
+        if (item) return { inItem: 'yes', ...(textsAround(el, item) ?? UNKNOWN) };
+        const named = around(el, DIALOGS + ', form, fieldset, details');
+        const first = named && (call(named, 'matches', DIALOGS) || !wrapsPage(named)) ? named : parentOf(el);
+        for (let at = first; at; at = parentOf(at)) {
+          if (!isElement(at)) continue;
+          if (at !== named && wrapsPage(at)) break;
+          const found = textsAround(el, at);
+          if (!found || found.texts.length) return { inItem: 'no', ...(found ?? UNKNOWN) };
+        }
+        return { inItem: 'no', ...NOTHING };
       };
 
       // Whether the element stands in something that lies over the page and that the page cannot merely claim: an
@@ -762,14 +782,14 @@ enum PageScript {
         const { el } = item, form = formOf(el), shown = shownIn(el);
         // What a field or a list of choices shows is its value, which is not told here.
         const isTold = shown.isWhole && !item.secure && !['textfield', 'combobox'].includes(item.role);
-        const { inItem, texts } = surroundingsOf(el);
+        const { inItem, ...near } = surroundingsOf(el);
         return {
           facts: {
             role: item.role, origin: roleAndOrigin(el)[1], label: clip(item.label, MAX_LABEL), text: isTold ? clip(shown.text, MAX_LABEL) : null,
             secure: item.secure, mayBeSecret: mayBeSecret(el), isDefault: form !== null && defaultButtonOf(form) === el, submits: isSubmit(el) && form !== null,
             form: form && describeForm(form, el), unproven: unprovenOf(el, node), inItem, inDialogOrBar: standsInDialog(el) ? 'yes' : 'no',
           },
-          texts,
+          near,
         };
       };
       // What was told about an element, and where it leads.
@@ -784,8 +804,8 @@ enum PageScript {
       const compared = (token, node) => {
         const item = token && resolve(token);
         if (!item) return token ? { same: false } : { same: true };
-        const { facts, texts } = factsOf(item, node);
-        return { same: factPrint(item.el, facts) === told.get(token), inItem: facts.inItem, texts };
+        const { facts, near } = factsOf(item, node);
+        return { same: factPrint(item.el, facts) === told.get(token), inItem: facts.inItem, ...near };
       };
       // What changed since `arm` changes by itself, or by the pointer moving there, so it can prove nothing later.
       const steady = (answer) => {
@@ -961,10 +981,10 @@ enum PageScript {
         signals(token, isKey) {
           const item = resolve(token);
           if (!item) return { problem: 'stale' };
-          const { facts, texts } = factsOf(item, isKey ? null : aimed && contains(item.el, aimed) ? aimed : null);
+          const { facts, near } = factsOf(item, isKey ? null : aimed && contains(item.el, aimed) ? aimed : null);
           told.set(token, factPrint(item.el, facts));
           if (told.size > MAX_TOKENS) told.delete(told.keys().next().value);
-          return { ...facts, token, texts };
+          return { ...facts, token, ...near };
         },
         size: () => ({ width: innerWidth, height: innerHeight }),
         untold: () => untold.length,

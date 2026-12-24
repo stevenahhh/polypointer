@@ -288,10 +288,13 @@ struct PageScriptTests {
         ("<table><tr><td>12</td><td><b>An</b>na</td><td><button>Edit</button><button>T</button></td></tr></table>", "yes", ["12", "Anna"]),
         ("<main><div><h3>One</h3><p><button>T</button></p></div><div><h3>Two</h3><p><button>T</button></p></div></main>", "yes", ["One"]),
         ("<div class=card>One <button>T</button></div><div class=card>Two <button>T</button></div>", "yes", ["One"]),
-        // The nearest text comes first, and what moves by its role stays out.
-        ("<ul><li><h3>Far</h3><p>Near <span role=timer>9</span><progress></progress><button>T</button></p></li></ul>", "yes", ["Near", "Far"]),
+        // The nearest text comes first. A role of the page leaves nothing out.
+        ("<ul><li><h3>Far</h3><p>Near <span role=timer>9</span><progress></progress><button>T</button></p></li></ul>", "yes", ["Near", "9", "Far"]),
         ("<ul><li><input value=Mine><input type=password value=hunter2 aria-label=Key><button>T</button></li></ul>", "yes", []),
-        ("<ul><li><span role=status>Only this</span><button>T</button></li></ul>", "yes", []),
+        ("<ul><li><span role=status>Only this</span><button>T</button></li></ul>", "yes", ["Only this"]),
+        ("<div style='width:200px'><h3>Anna</h3><form><button>T</button></form></div>", "no", ["Anna"]),
+        ("<div role=dialog aria-live=assertive>Delete Anna? <button>T</button></div>", "no", ["Delete Anna?"]),
+        ("<div role=dialog>Delete <iframe srcdoc=Anna></iframe><button>T</button><button>Other</button></div>", "no", ["Delete", "Anna"]),
         ("<main><h3>One</h3><button>T</button><h3>Two</h3><button>T</button></main>", "unknown", nil),
         ("<p>Page</p><button>T</button><button>Other</button>", "no", []),
         ("<div><button>Save</button></div><div><button>T</button></div>", "no", []),

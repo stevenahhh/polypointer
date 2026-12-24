@@ -353,7 +353,7 @@ private final class Line: Sendable {
         let client = try host.client(reading: false)
         let sent = Self.flood(client, 1000)
         // An answer is stuck, because nobody reads it.
-        try await host.clock.sleepBegan(SeatServerLimits().sendTimeout)
+        try await host.awake.sleepBegan(SeatServerLimits().sendTimeout)
         let other = try await host.seated(FakeCatalog.first)
         #expect(try await other.click()["outcome"] == "done")
         client.startReading()
@@ -369,7 +369,7 @@ private final class Line: Sendable {
         let host = try await Host()
         let client = try host.client(reading: false)
         let sent = Self.flood(client, 1000)
-        try await host.clock.sleepBegan(SeatServerLimits().sendTimeout)
+        try await host.awake.sleepBegan(SeatServerLimits().sendTimeout)
         // Ends the blocked writes, so that no thread uses the descriptor when it is closed.
         client.disconnect()
         try await sent.wait { $0 != nil }
@@ -383,8 +383,8 @@ private final class Line: Sendable {
         let host = try await Host()
         let client = try host.client(reading: false)
         _ = Self.flood(client, 1000)
-        try await host.clock.sleepBegan(SeatServerLimits().sendTimeout)
-        let timeouts = host.clock.keepExpiring(SeatServerLimits().closeTimeout)
+        try await host.awake.sleepBegan(SeatServerLimits().sendTimeout)
+        let timeouts = host.awake.keepExpiring(SeatServerLimits().closeTimeout)
         defer { timeouts.cancel() }
         try await host.stop()
     }

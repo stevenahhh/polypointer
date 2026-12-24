@@ -32,6 +32,23 @@ public struct RiskTarget: Hashable, Sendable {
         case none, onElement, onAncestor, unknown
     }
 
+    /// Whether the element belongs to an item of a list, such as a row or a card. There a harmless name
+    /// acts on the item: Cancel beside an order cancels the order.
+    public enum InItem: Hashable, Sendable {
+        case yes, no
+        /// The driver cannot tell. It counts as yes.
+        case unknown
+    }
+
+    /// Whether the element stands in a dialog, sheet, popover or toolbar, or is the button that closes a
+    /// window. Only there Cancel, Close and Save are known to act on that alone. A role that a page only
+    /// claims is no proof of it, so such a place is unknown.
+    public enum InDialogOrBar: Hashable, Sendable {
+        case yes, no
+        /// The driver cannot tell. It counts as no.
+        case unknown
+    }
+
     /// The same for the same element and for nothing else.
     public let identity: String
     /// As the driver names it: an accessibility role such as `AXButton`, or a page role such as `button`.
@@ -45,6 +62,8 @@ public struct RiskTarget: Hashable, Sendable {
     public let label: String?
     public let visibleText: String?
     public let surroundings: Surroundings
+    public let inItem: InItem
+    public let inDialogOrBar: InDialogOrBar
     public let isSecure: Bool
     public let isDefaultButton: Bool
     public let submitsForm: Bool
@@ -52,7 +71,8 @@ public struct RiskTarget: Hashable, Sendable {
 
     public init(
         identity: String, role: String, roleOrigin: RoleOrigin, clickHandlers: ClickHandlers, takesInsertedText: Bool,
-        label: String?, visibleText: String?, surroundings: Surroundings, isSecure: Bool,
+        label: String?, visibleText: String?, surroundings: Surroundings, inItem: InItem,
+        inDialogOrBar: InDialogOrBar, isSecure: Bool,
         isDefaultButton: Bool, submitsForm: Bool, form: Form?
     ) {
         self.identity = identity
@@ -63,6 +83,8 @@ public struct RiskTarget: Hashable, Sendable {
         self.label = label
         self.visibleText = visibleText
         self.surroundings = surroundings
+        self.inItem = inItem
+        self.inDialogOrBar = inDialogOrBar
         self.isSecure = isSecure
         self.isDefaultButton = isDefaultButton
         self.submitsForm = submitsForm

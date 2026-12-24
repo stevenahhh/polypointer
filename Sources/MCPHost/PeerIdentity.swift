@@ -58,12 +58,22 @@ public struct PeerToken: Hashable, Sendable {
 public enum PeerRefusal: Error, Hashable, Sendable {
     /// The peer is not the relay signed by this app's team.
     case notTheRelay
+    /// Another program could load code into the relay.
+    case relayNotHardened
     /// The process that started the relay has exited, so nobody can say who it was.
     case launcherExited
     /// The process that started the relay has become another program (`exec`).
     case launcherChanged
     /// The process that started the relay has no valid signature to recognize it by.
     case launcherUnidentified
+}
+
+/// Why this app must not let anybody connect.
+public enum HostRefusal: Error, Hashable, Sendable {
+    /// Another program could load code into the app and use its permissions.
+    case notHardened
+    /// Without a team signature the app cannot tell its own relay from another program.
+    case notSigned
 }
 
 /// Decides whether a peer is the relay and which app is its parent.
@@ -79,14 +89,19 @@ public struct SignedRelayVerifier: PeerVerifying {
     /// `relayRequirement` is a code requirement in Apple's requirement language.
     init(relayRequirement: String) { self.relayRequirement = relayRequirement }
 
-    /// Accepts only the relay signed by the team that signed the running app. Nil when the app has
-    /// no team signature; the host must then not listen.
-    public init?() {
+    /// Accepts only the relay signed by the team that signed the running app. When this throws, the
+    /// host must not listen.
+    public init() throws(HostRefusal) {
         var host: SecCode?
-        guard SecCodeCopySelf([], &host) == errSecSuccess, let host,
-            let team = Self.signingInformation(of: host)?[kSecCodeInfoTeamIdentifier as String] as? String,
+        guard SecCodeCopySelf([], &host) == errSecSuccess, let host else { throw .notSigned }
+        try self.init(host: host)
+    }
+
+    init(host: SecCode) throws(HostRefusal) {
+        guard Self.isHardened(host) else { throw .notHardened }
+        guard let team = Self.signingInformation(of: host)?[kSecCodeInfoTeamIdentifier as String] as? String,
             let requirement = LaunchIdentity.team(identifier: Self.relayIdentifier, team: team).requirement
-        else { return nil }
+        else { throw .notSigned }
         self.init(relayRequirement: requirement)
     }
 
@@ -102,6 +117,7 @@ public struct SignedRelayVerifier: PeerVerifying {
 
     private func identify(_ peer: PeerToken) throws(PeerRefusal) -> LaunchingApp {
         guard let relay = Self.process(peer), Self.satisfies(relay, relayRequirement) else { throw .notTheRelay }
+        guard Self.isHardened(relay) else { throw .relayNotHardened }
         return try Self.launcher(
             parent: { () throws(PeerRefusal) in
                 try Self.parent(identifier: { () throws(PeerRefusal) in try Self.parentIdentifier(of: peer) }, token: PeerToken.init(process:))
@@ -149,15 +165,35 @@ public struct SignedRelayVerifier: PeerVerifying {
         return pid_t(info.pbi_ppid)
     }
 
-    private static func process(_ token: PeerToken) -> SecCode? {
+    static func process(_ token: PeerToken) -> SecCode? {
         var code: SecCode?
         let attributes = [kSecGuestAttributeAudit: token.data] as CFDictionary
         guard SecCodeCopyGuestWithAttributes(nil, attributes, [], &code) == errSecSuccess else { return nil }
         return code
     }
 
+    /// With one of these the hardened runtime lets other code in after all.
+    private static let opened = [
+        "com.apple.security.get-task-allow", "com.apple.security.cs.allow-dyld-environment-variables",
+        "com.apple.security.cs.disable-library-validation", "com.apple.security.cs.disable-executable-page-protection",
+        "com.apple.security.cs.allow-unsigned-executable-memory", "com.apple.security.cs.allow-jit",
+    ]
+
+    /// Whether the running code keeps the code of other programs out. The kernel says so, and not the
+    /// file, which may have been replaced since the start.
+    private static func isHardened(_ code: SecCode) -> Bool {
+        var information: CFDictionary?
+        // The function takes running code too, which Swift does not import.
+        let running = unsafeBitCast(code, to: SecStaticCode.self)
+        guard SecCodeCopySigningInformation(running, SecCSFlags(rawValue: kSecCSDynamicInformation), &information) == errSecSuccess,
+            let status = (information as? [String: Any])?[kSecCodeInfoStatus as String] as? NSNumber,
+            status.uint32Value & SecCodeSignatureFlags.runtime.rawValue != 0
+        else { return false }
+        return satisfies(code, opened.map { "!(entitlement[\"\($0)\"] exists)" }.joined(separator: " and "))
+    }
+
     /// Whether the running code has a valid signature that meets `requirement`.
-    private static func satisfies(_ code: SecCode, _ requirement: String) -> Bool {
+    static func satisfies(_ code: SecCode, _ requirement: String) -> Bool {
         var compiled: SecRequirement?
         guard SecRequirementCreateWithString(requirement as CFString, [], &compiled) == errSecSuccess, let compiled else {
             return false
@@ -188,7 +224,19 @@ public struct SignedRelayVerifier: PeerVerifying {
         )
     }
 
-    private static func signingInformation(of code: SecCode) -> [String: Any]? {
+    /// What the signature of this program says. It is read from the file, which can be exchanged while the
+    /// program runs, so it counts only when the running code still is what the file holds.
+    static func ownInformation() -> [String: Any]? {
+        var own: SecCode?
+        guard SecCodeCopySelf([], &own) == errSecSuccess, let own, SecCodeCheckValidity(own, [], nil) == errSecSuccess,
+            let information = signingInformation(of: own), let hash = information[kSecCodeInfoUnique as String] as? Data,
+            let requirement = LaunchIdentity.program(hash: hash.map { String(format: "%02x", $0) }.joined()).requirement,
+            satisfies(own, requirement)
+        else { return nil }
+        return information
+    }
+
+    static func signingInformation(of code: SecCode) -> [String: Any]? {
         var file: SecStaticCode?
         var information: CFDictionary?
         guard SecCodeCopyStaticCode(code, [], &file) == errSecSuccess, let file,

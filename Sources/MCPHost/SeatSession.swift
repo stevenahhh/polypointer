@@ -34,7 +34,7 @@ actor SeatSession {
     private var closed = false
     private var actionsEnded: CheckedContinuation<Void, Never>?
     private var lastReceipt = 0
-    private var undelivered: [Int: ActionReceipt] = [:]
+    private var undelivered: [Int: [String: Value]] = [:]
 
     init(
         seat: SeatID, engine: SeatEngine, denyList: LeaseDenyList, windows: any WindowListing, observer: any WindowObserving,
@@ -94,11 +94,19 @@ actor SeatSession {
     private func undeliveredFields(except own: Int?) -> [String: Value] {
         let others = undelivered.filter { $0.key != own }.sorted { $0.key < $1.key }
         guard !others.isEmpty else { return [:] }
-        return ["earlier_receipts": .array(others.map { .object(Self.fields($0.value, number: $0.key)) })]
+        return ["earlier_receipts": .array(others.map { .object($0.value) })]
     }
 
-    private static func fields(_ receipt: ActionReceipt, number: Int) -> [String: Value] {
-        receipt.fields.merging(["receipt": .int(number)]) { own, _ in own }
+    private static func fields(_ receipt: ActionReceipt, of intent: Intent, number: Int) -> [String: Value] {
+        var fields = receipt.fields
+        fields["receipt"] = .int(number)
+        // Observing again helps only an agent that named an element.
+        if case .refused(.staleElement) = receipt.outcome, !intent.namesElements { fields["reason"] = "target_unknown" }
+        if case .refused(.tabNotSelected) = receipt.outcome { fields["advice"] = .string(ToolProblem.tabNotSelected.message) }
+        if case .uncertain = receipt.outcome, intent.lacksExpectation {
+            fields["advice"] = "Look at the window before anything else. Next time name in 'expect' what should change, so the receipt can say done."
+        }
+        return fields
     }
 
     private func run(_ tool: SeatTool, _ arguments: ToolArguments, in window: WindowRef?) async throws(ToolProblem) -> Outcome {
@@ -152,12 +160,13 @@ actor SeatSession {
         acting -= 1
         lastReceipt += 1
         let number = lastReceipt
-        undelivered[number] = receipt
+        let fields = Self.fields(receipt, of: intent, number: number)
+        undelivered[number] = fields
         if acting == 0 {
             actionsEnded?.resume()
             actionsEnded = nil
         }
-        return Outcome(fields: Self.fields(receipt, number: number), receipt: number, isError: !receipt.succeeded)
+        return Outcome(fields: fields, receipt: number, isError: !receipt.succeeded)
     }
 
     /// The windows an agent may know of. The others are left out here, before anything else looks at
@@ -195,7 +204,10 @@ actor SeatSession {
     /// The agent names only a window identifier; the process and the app come from the catalog.
     private func lease(_ id: UInt32) async throws(ToolProblem) -> Outcome {
         guard let entry = try await catalog().first(where: { $0.window.windowID == id }) else { throw .windowGone }
-        let candidate = LeaseCandidate(window: entry.window, bundleIdentifier: entry.bundleIdentifier)
+        let candidate = LeaseCandidate(
+            window: entry.window, bundleIdentifier: entry.bundleIdentifier,
+            otherTabs: await engine.tabs?.otherTabs(of: entry.window) ?? []
+        )
         do throws(LeaseError) {
             try await engine.lease(candidate, for: seat)
         } catch {
@@ -211,7 +223,12 @@ actor SeatSession {
             }
         }
         let seen = try Self.value(raced)
-        var fields: [String: Value] = ["elements": .array(seen.elements.map(\.fields))]
+        var fields: [String: Value] = [:]
+        if let elements = seen.elements {
+            fields["elements"] = .array(elements.map(\.fields))
+        } else {
+            fields["elements_missing"] = .string(ToolProblem.noElements.code)
+        }
         if let image = seen.image { fields["image_pixels_per_point"] = .double(image.scale) }
         return Outcome(fields: fields, image: seen.image)
     }
@@ -236,6 +253,7 @@ actor SeatSession {
         let events = engine.cursorEvents()
         guard let window, await engine.leasedWindow(for: seat) == window else { throw .noLease }
         try await requireKnown(window)
+        guard await !isUnselectedTab(window) else { throw .tabNotSelected }
         let raced = await race(
             until: clock.now + duration, on: clock,
             { [seat] () -> Result<T, PerceptionError>? in
@@ -250,16 +268,22 @@ actor SeatSession {
             },
             { await read(window) }
         )
+        // Asked first, so that nothing slow comes after the last look at the lease and the app.
+        let isTabLeft = await isUnselectedTab(window)
         guard await engine.leasedWindow(for: seat) == window else { throw .noLease }
         if case .cancelled = raced { return .cancelled }
         try await requireKnown(window)
         switch raced {
+        // The read may have seen the other tab, or took the leased one for a window that is gone.
+        case .value(_?) where isTabLeft: throw .tabNotSelected
         case .value(let result?): return .value(result)
         case .value(nil): throw .noLease
         case .timedOut: return .timedOut
         case .cancelled: return .cancelled
         }
     }
+
+    private func isUnselectedTab(_ window: WindowRef) async -> Bool { await engine.tabs?.isUnselectedTab(window) == true }
 
     private static func value<T>(_ raced: Raced<Result<T, PerceptionError>>) throws(ToolProblem) -> T {
         switch raced {
@@ -268,6 +292,19 @@ actor SeatSession {
         case .timedOut: throw .timedOut
         case .cancelled: throw .cancelled
         }
+    }
+}
+
+private extension Intent {
+    var lacksExpectation: Bool {
+        switch self {
+        case .click(_, let expect), .pressKey(_, let expect), .drag(_, _, _, let expect): expect == nil
+        case .hover, .typeText, .scroll: false
+        }
+    }
+
+    var namesElements: Bool {
+        allTargets.allSatisfy { if case .element? = $0 { true } else { false } }
     }
 }
 

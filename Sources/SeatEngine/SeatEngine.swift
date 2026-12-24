@@ -1,4 +1,5 @@
 @_spi(PermitMint) import SeatCore
+import Synchronization
 
 /// Owns the seats, the leases, the stop latch and the release of input. That state is private to
 /// this file: the loop that runs an action asks for it and cannot change it.
@@ -11,6 +12,8 @@ public actor SeatEngine: CursorStream {
     let gate: any ConfirmationGate
     let guardPolicy: any GuardPolicy
     let limits: EngineLimits
+    /// Nil when nobody knows about tabs.
+    public nonisolated let tabs: (any TabSource)?
     let stopEpoch = StopEpoch()
     let hub = CursorHub()
 
@@ -22,13 +25,17 @@ public actor SeatEngine: CursorStream {
     /// Releases still running, at most one per seat and backend, with the callers waiting for each.
     /// While one runs, that backend gets no new action from that seat.
     private var releasing: [ReleaseKey: [ReleaseWait]] = [:]
-    private var latched = false
+    private(set) var stopCause: StopCause?
+    /// Why nobody may act right now, whatever was reported before.
+    private let session: @Sendable () -> StopCause?
     private var nextSerial: UInt64 = 0
+    /// Until their input was released. Readable while the engine does not answer.
+    private let openSeats = Mutex<Set<SeatID>>([])
 
     init(
         backends: [any InputBackend], humanFocus: any HumanFocusSource, denyList: LeaseDenyList,
         clock: any EngineClock, classifier: any RiskClassifier, gate: any ConfirmationGate,
-        guardPolicy: any GuardPolicy, limits: EngineLimits
+        guardPolicy: any GuardPolicy, limits: EngineLimits, tabs: (any TabSource)?, session: @escaping @Sendable () -> StopCause?
     ) {
         self.backends = Dictionary(uniqueKeysWithValues: backends.map { ($0.kind, $0) })
         self.humanFocus = humanFocus
@@ -38,16 +45,18 @@ public actor SeatEngine: CursorStream {
         self.gate = gate
         self.guardPolicy = guardPolicy
         self.limits = limits
+        self.tabs = tabs
+        self.session = session
     }
 
     public nonisolated func cursorEvents() -> AsyncStream<CursorUpdate> { hub.subscribe() }
 
-    public var isStopped: Bool { latched }
+    public var isStopped: Bool { stopCause != nil }
 
     /// Offered by `SeatHost` only: the MCP host has no use for the seats of other clients.
     func snapshot() -> EngineSnapshot {
         EngineSnapshot(
-            position: hub.position, isStopped: latched, stopEpoch: stopEpoch.current,
+            position: hub.position, isStopped: isStopped, stopCause: stopCause, stopEpoch: stopEpoch.current,
             seats: seats.sorted { $0.key.slot < $1.key.slot }.map { id, seat in
                 EngineSnapshot.Seat(id: id, lease: seat.lease, runningAction: seat.action?.intent)
             },
@@ -63,6 +72,7 @@ public actor SeatEngine: CursorStream {
         nextSerial += 1
         let id = SeatID(slot: slot, serial: nextSerial)
         seats[id] = Seat()
+        openSeats.withLock { _ = $0.insert(id) }
         hub.emit(.opened(id))
         return id
     }
@@ -81,6 +91,7 @@ public actor SeatEngine: CursorStream {
         for kind in backends.keys {
             for wait in releasing.removeValue(forKey: ReleaseKey(seat: id, kind: kind)) ?? [] { wait.arbiter.settle(()) }
         }
+        openSeats.withLock { _ = $0.remove(id) }
         return .closed(unreleased: unreleased.union(stuck))
     }
 
@@ -93,6 +104,7 @@ public actor SeatEngine: CursorStream {
         }
         let holder = leaseHolders[candidate.window]
         if let holder, holder != id { throw .heldByAnotherSeat }
+        if holder == nil, candidate.otherTabs.contains(where: { leaseHolders[$0].map { $0 != id } == true }) { throw .otherTabHeld }
         if holder == nil, stuckInput[candidate.window] != nil { throw .inputNotReleased }
         if let previous = seat.lease, previous != candidate.window { vacate(previous, from: id) }
         seats[id]?.lease = candidate.window
@@ -101,6 +113,15 @@ public actor SeatEngine: CursorStream {
     }
 
     public func leasedWindow(for id: SeatID) -> WindowRef? { seats[id]?.lease }
+
+    func remember(_ approval: UnusedApproval, for id: SeatID) { seats[id]?.approvalWithOldTexts = approval }
+
+    /// Whether this approval went unused before. It is told once.
+    func takeUnused(_ approval: UnusedApproval, for id: SeatID) -> Bool {
+        guard seats[id]?.approvalWithOldTexts == approval else { return false }
+        seats[id]?.approvalWithOldTexts = nil
+        return true
+    }
 
     /// The window catalog reports a closed window: the action in flight on it stops, its lease
     /// ends and any record of stuck input in it is dropped.
@@ -141,20 +162,39 @@ public actor SeatEngine: CursorStream {
         if let stuck = stuckInput[window] { hub.emit(.inputStuck(window, unreleased: stuck)) }
         if seats[id] != nil {
             seats[id]?.lease = nil
+            seats[id]?.approvalWithOldTexts = nil
             hub.emit(.leased(id, nil))
         }
     }
 
-    func stopAll() {
-        latched = true
+    /// Does not wait for the engine. No permit authorizes an event any more, so nothing is posted after the
+    /// releases.
+    nonisolated func releaseAtOnce() async {
+        stopEpoch.advance()
+        let seats = openSeats.withLock { $0 }
+        await withTaskGroup(of: Void.self) { group in
+            for seat in seats {
+                for backend in backends.values { group.addTask { await backend.releaseAll(seat: seat) } }
+            }
+        }
+    }
+
+    func stopAll(for cause: StopCause) {
+        stopCause = stopCause ?? cause
         let epoch = stopEpoch.advance()
         hub.emit(.stopped(epoch: epoch))
-        for seat in seats.values { seat.action?.interrupt(.humanStop) }
+        for seat in seats.values { seat.action?.interrupt(cause) }
+    }
+
+    /// The news of a sleep or a locked screen can come late, so the state is looked at before an action
+    /// starts and before its input is allowed.
+    func checkSession() {
+        if !isStopped, let cause = session() { stopAll(for: cause) }
     }
 
     func resume() {
-        guard latched else { return }
-        latched = false
+        guard isStopped else { return }
+        stopCause = nil
         hub.emit(.resumed)
     }
 
@@ -163,7 +203,7 @@ public actor SeatEngine: CursorStream {
     public func perform(
         _ intent: Intent, seat id: SeatID, in window: WindowRef?, declaredRisk: RiskLevel = .safe
     ) async -> ActionReceipt {
-        guard latched || seats[id]?.lease == window else {
+        guard isStopped || seats[id]?.lease == window else {
             let refused = receipt(id, intent, .refused(.leaseLost))
             hub.emit(.finished(refused))
             return refused
@@ -174,8 +214,9 @@ public actor SeatEngine: CursorStream {
 
     public func perform(_ intent: Intent, seat id: SeatID, declaredRisk: RiskLevel = .safe) async -> ActionReceipt {
         let result: ActionReceipt
-        if latched {
-            result = receipt(id, intent, .stopped(.humanStop, eventsPosted: 0))
+        checkSession()
+        if let stopCause {
+            result = receipt(id, intent, .stopped(stopCause, eventsPosted: 0))
         } else if let seat = seats[id], let window = seat.lease, !seat.isLosingLease {
             if seat.action != nil {
                 result = receipt(id, intent, .refused(.busy))
@@ -288,4 +329,14 @@ private struct Seat {
     var action: LiveAction?
     /// Set while the lease ends because its app is denied.
     var isLosingLease = false
+    /// Set until the next prompt for the same kind of action on the same name, or until the lease ends.
+    var approvalWithOldTexts: UnusedApproval?
+}
+
+/// An approval that was not used because the texts around the target had changed. The identity is left
+/// out: a driver may give the element a new one together with its new texts.
+struct UnusedApproval: Hashable {
+    let window: WindowRef
+    let intent: IntentKind
+    let label: String?
 }

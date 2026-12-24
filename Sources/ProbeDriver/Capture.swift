@@ -99,7 +99,7 @@ enum Capture {
             report["callsIntoCaptureKit"] = seen.callsIntoCaptureKit
         }
         guard let data = try? JSONSerialization.data(withJSONObject: report, options: [.sortedKeys]),
-              (try? data.write(to: URL(filePath: output), options: .atomic)) != nil else { return ExitCode.failure }
+              Run.create(data, at: output) else { return ExitCode.failure }
         return ExitCode.ok
     }
 }

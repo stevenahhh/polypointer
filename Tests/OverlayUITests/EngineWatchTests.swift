@@ -9,7 +9,7 @@ private struct OtherStream: SeatControl {
     let host: SeatHost
     let updates: AsyncStream<CursorUpdate>
 
-    func stopAll() async { await host.stopAll() }
+    func stopAll(for cause: StopCause) async { await host.stopAll(for: cause) }
     func resume() async { await host.resume() }
     func snapshot() async -> EngineSnapshot { await host.snapshot() }
     func cursorEvents() -> AsyncStream<CursorUpdate> { updates }

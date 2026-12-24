@@ -72,6 +72,11 @@ private extension RiskTarget {
         "AXButton", "AXLink", "AXMenuItem", "AXMenuBarItem", "AXMenuButton", "AXPopUpButton", "AXCheckBox", "AXRadioButton",
     ]
 
+    /// Roles whose press changes a setting. "Show order history" on one of them can publish the item.
+    static let settingRoles: Set<String> = [
+        "menuitemcheckbox", "menuitemradio", "checkbox", "radio", "switch", "AXCheckBox", "AXRadioButton",
+    ]
+
     /// The only role that makes anything harmless, so it counts only when the driver vouches for it.
     var isText: Bool { roleOrigin == .native && hasTextRole }
 
@@ -95,12 +100,25 @@ private extension RiskTarget {
         return first == last ? first : "\(first) / \(last)"
     }
 
+    func isHarmlessHere(_ name: String) -> Bool {
+        guard inItem == .no else { return RiskWords.onlyShows(name) && !Self.settingRoles.contains(role) }
+        return RiskWords.isSafe(name) && (inDialogOrBar == .yes || !RiskWords.closesOrSaves(name))
+    }
+
+    /// Cancel and Close leave the dialog they stand in and send nothing, so neither the fields of the dialog
+    /// nor being its default button count against them. A submit button sends the form whatever its name is.
+    var onlyLeavesDialog: Bool {
+        Self.actionRoles.contains(role) && inDialogOrBar == .yes && inItem == .no && !submitsForm
+            && !texts.isEmpty && texts.allSatisfy(RiskWords.onlyCloses)
+    }
+
     var clickLevel: RiskLevel {
-        if saysRisky { return .risky }
-        // The click only places the caret.
+        // The click only places the caret. The name tells what to write there, not what the click does.
         if isText, clickHandlers == .none, !submitsForm, !isDefaultButton { return .safe }
+        if saysRisky { return .risky }
+        if onlyLeavesDialog { return .safe }
         if let form, form.asksPayment || form.asksPassword { return .risky }
-        guard Self.actionRoles.contains(role), !texts.isEmpty, texts.allSatisfy(RiskWords.isSafe) else { return .risky }
+        guard Self.actionRoles.contains(role), !texts.isEmpty, texts.allSatisfy(isHarmlessHere) else { return .risky }
         // What a default button agrees to stands in the dialog, not on the button.
         let hasKnownEffect = submitsForm ? form?.posts == false : !isDefaultButton
         return hasKnownEffect ? .safe : .unclassified
@@ -118,7 +136,8 @@ private extension RiskTarget {
         guard isText, let form else { return .risky }
         return RiskTarget(
             identity: identity, role: "button", roleOrigin: .unknown, clickHandlers: .unknown, takesInsertedText: false,
-            label: form.defaultButtonLabel, visibleText: nil, surroundings: .none, isSecure: false,
+            label: form.defaultButtonLabel, visibleText: nil, surroundings: .none, inItem: inItem,
+            inDialogOrBar: inDialogOrBar, isSecure: false,
             isDefaultButton: true, submitsForm: true, form: form
         ).clickLevel
     }

@@ -99,6 +99,8 @@ public final class PromptCenter: ConfirmationPrompt {
     private var nextID: UInt64 = 0
     private var isClosed = false
     private var pace = ConnectionPace()
+    /// The last stop that ended the open requests.
+    private var stop: Task<Void, Never>?
     /// A request was opened or ended. The engine has no event for an action that starts to wait.
     var onChange: (@MainActor () -> Void)?
     /// Timers that have not ended yet. A cancelled one stays until its task is really over.
@@ -118,7 +120,11 @@ public final class PromptCenter: ConfirmationPrompt {
     }
 
     public func ask(_ request: ConfirmationRequest) async -> ConfirmationAnswer {
-        await answer(.action(request)) == .approved ? .approved : .denied
+        let answer = await answer(.action(request))
+        // A stop ends the prompt before it arrives at the engine. An answer that overtook it would be
+        // told to the agent as a denial.
+        if answer == .unanswered { await stop?.value }
+        return answer == .approved ? .approved : .denied
     }
 
     /// `limit` is how long the caller waits, counted from now. The prompt states that the answer
@@ -179,7 +185,9 @@ public final class PromptCenter: ConfirmationPrompt {
         return Task.isCancelled ? .unanswered : answer
     }
 
-    func cancelAll() {
+    /// `stop` is the stop on its way to the engine that is the reason, if there is one.
+    func cancelAll(for stop: Task<Void, Never>? = nil) {
+        if let stop { self.stop = stop }
         // The one on screen goes last, so none of the others flashes up in between.
         while let next = pending.first(where: { $0.id != shown?.id }) ?? pending.first { settle(next.id, .unanswered) }
     }

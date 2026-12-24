@@ -6,6 +6,7 @@ import Synchronization
 struct EngineTruth: Sendable {
     private var position: UInt64 = 0
     private var isStopped = false
+    private var stopCause: StopCause?
     private var stopEpoch: UInt64 = 0
     private var seats: [SeatID: (lease: WindowRef?, action: IntentKind?)] = [:]
     private var stuck: [WindowRef: Set<BackendKind>] = [:]
@@ -19,17 +20,20 @@ struct EngineTruth: Sendable {
         case .acting(let seat, let window, let kind, _, _): seats[seat] = (window, kind)
         case .finished(let receipt): seats[receipt.seat]?.action = nil
         case .stopped(let epoch): (isStopped, stopEpoch) = (true, epoch)
-        case .resumed: isStopped = false
+        case .resumed: (isStopped, stopCause) = (false, nil)
         case .inputStuck(let window, let unreleased): stuck[window] = unreleased
         }
         return CursorUpdate(position: position, event: event)
     }
 
-    mutating func stop() { _ = apply(.stopped(epoch: stopEpoch + 1)) }
+    mutating func stop(for cause: StopCause) {
+        _ = apply(.stopped(epoch: stopEpoch + 1))
+        stopCause = stopCause ?? cause
+    }
 
     var snapshot: EngineSnapshot {
         EngineSnapshot(
-            position: position, isStopped: isStopped, stopEpoch: stopEpoch,
+            position: position, isStopped: isStopped, stopCause: stopCause, stopEpoch: stopEpoch,
             seats: seats.sorted { $0.key.slot < $1.key.slot }.map { .init(id: $0, lease: $1.lease, runningAction: $1.action) },
             stuckInput: stuck
         )
@@ -61,10 +65,10 @@ final class FakeControl: SeatControl {
 
     var truth: EngineSnapshot { state.withLock { $0.truth.snapshot } }
 
-    func stopAll() async {
+    func stopAll(for cause: StopCause) async {
         state.withLock {
             $0.calls.append("stop")
-            $0.truth.stop()
+            $0.truth.stop(for: cause)
         }
         stopped.add()
     }

@@ -23,8 +23,14 @@ enum Fixture {
 
     static func seat(_ slot: Int, serial: UInt64? = nil) -> SeatID { SeatID(slot: slot, serial: serial ?? UInt64(slot + 1)) }
 
-    static func request(label: String?, slot: Int = 0) -> ConfirmationRequest {
-        ConfirmationRequest(seat: seat(slot), window: window, intent: .click, reason: .risk(.risky), label: label)
+    static func request(
+        label: String?, slot: Int = 0, intent: IntentKind = .click, reason: ConfirmationReason = .risk(.risky),
+        surroundings: Surroundings = .none, textsChanged: Bool = false
+    ) -> ConfirmationRequest {
+        ConfirmationRequest(
+            seat: seat(slot), window: window, intent: intent, reason: reason, label: label, surroundings: surroundings,
+            textsChangedAfterApproval: textsChanged
+        )
     }
 
     static func receipt(_ seat: SeatID, _ outcome: ActionReceipt.Outcome) -> ActionReceipt {

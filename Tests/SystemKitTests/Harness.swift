@@ -79,6 +79,19 @@ struct Harness: Sendable {
             [Fixture.shown(1, Fixture.frameA, title), Fixture.shown(2, Fixture.frameA, title)], pid: Fixture.editor)
     }
 
+    static func tab(_ title: String?, _ isSelected: Bool) -> AXTab { AXTab(title: title, isSelected: isSelected) }
+
+    /// A and B are tabs of one window, and one of them is selected.
+    func showTabs(titleOfB: String = "B", selectsB: Bool = false) {
+        server.set([
+            Fixture.info(Fixture.a, Fixture.frameA, "A", onScreen: !selectsB),
+            Fixture.info(Fixture.b, Fixture.frameA, titleOfB, onScreen: selectsB), Fixture.infoPage,
+        ])
+        let front = selectsB ? Fixture.shown(2, Fixture.frameA, titleOfB) : Fixture.shownA
+        accessibility.setWindows([front], pid: Fixture.editor)
+        accessibility.setTabs([Self.tab("A", !selectsB), Self.tab(titleOfB, selectsB)], of: front)
+    }
+
     /// The window server moves A away. The app reports it only after `appReportsMoveOfA`.
     func serverMovesA(title: String?, bOnScreen: Bool = true) {
         server.set([

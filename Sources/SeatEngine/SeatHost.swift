@@ -25,6 +25,8 @@ public struct EngineLimits: Sendable {
 public final class SeatHost: Sendable {
     public let engine: SeatEngine
 
+    /// `session` says why nobody may act right now, or nil. The engine asks it before every action and
+    /// stops everyone if it gets an answer. It must return at once.
     public init(
         backends: [any InputBackend],
         humanFocus: any HumanFocusSource,
@@ -33,18 +35,27 @@ public final class SeatHost: Sendable {
         classifier: any RiskClassifier = IntentRiskClassifier(),
         gate: any ConfirmationGate = DenyingConfirmationGate(),
         guardPolicy: any GuardPolicy = VerifyOnlyGuardPolicy(),
-        limits: EngineLimits = EngineLimits()
+        limits: EngineLimits = EngineLimits(),
+        tabs: (any TabSource)? = nil,
+        session: @escaping @Sendable () -> StopCause? = { nil }
     ) {
         engine = SeatEngine(
             backends: backends, humanFocus: humanFocus, denyList: denyList, clock: clock,
-            classifier: classifier, gate: gate, guardPolicy: guardPolicy, limits: limits
+            classifier: classifier, gate: gate, guardPolicy: guardPolicy, limits: limits, tabs: tabs, session: session
         )
     }
 
     /// Ends every action in flight and starts no new one until `resume`.
-    public func stopAll() async { await engine.stopAll() }
+    public func stopAll(for cause: StopCause) async { await engine.stopAll(for: cause) }
+
+    public func stopAll() async { await stopAll(for: .humanStop) }
 
     public func resume() async { await engine.resume() }
+
+    /// Only for a process that ends while the engine does not answer, for example because a backend blocks
+    /// it: every backend is asked directly to release what it holds. The engine must not be used
+    /// afterwards. This has no limit of its own.
+    public func releaseAtOnce() async { await engine.releaseAtOnce() }
 
     /// The engine's state, taken in one step, so its parts agree with each other.
     public func snapshot() async -> EngineSnapshot { await engine.snapshot() }

@@ -5,9 +5,9 @@ import SeatCore
 public protocol RiskClassifier: Sendable {
     /// Resolves the target and rates it. The engine calls this again before every permit, so
     /// also after every approval: a different or missing identity and other or unreadable
-    /// surroundings void it (`staleElement`); a higher level or a new label needs a new approval. An
-    /// action that needs an approval is refused with `staleElement`, without a prompt, while the
-    /// identity or the surroundings are unknown.
+    /// surroundings void it (`approvalVoid`); a higher level or a new label needs a new approval. An
+    /// action that needs an approval is refused without a prompt while the identity
+    /// (`staleElement`) or the surroundings (`surroundingsUnknown`) are unknown.
     func classify(_ intent: Intent, context: OfferContext) async -> RiskAssessment
     /// The same for the case that `backend` performs the action, or any backend when it is nil. A
     /// rating without a backend is never lower than the one for any single backend: the engine does
@@ -30,14 +30,18 @@ public struct RiskAssessment: Hashable, Sendable {
     public let identity: String?
     /// The texts around the target, shown in the prompt too.
     public let surroundings: Surroundings
+    /// Why the action must not run, whoever would approve it.
+    public let refusal: Refusal?
 
     public init(
-        level: RiskLevel, label: String? = nil, identity: String? = nil, surroundings: Surroundings = .unknown
+        level: RiskLevel, label: String? = nil, identity: String? = nil, surroundings: Surroundings = .unknown,
+        refusal: Refusal? = nil
     ) {
         self.level = level
         self.label = label
         self.identity = identity
         self.surroundings = surroundings
+        self.refusal = refusal
     }
 }
 

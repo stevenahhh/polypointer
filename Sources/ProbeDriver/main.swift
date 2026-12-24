@@ -28,7 +28,7 @@ guard let name = arguments.first, let command = commands[name] else {
     Run.say("usage: ProbeDriver <\(commands.keys.sorted().joined(separator: "|"))> [options]")
     Run.finish(ExitCode.usage)
 }
-if let ms = ProcessInfo.processInfo.environment["POLY_HANG_BEFORE_PID_MS"].flatMap({ UInt32($0) }) {
+if !arguments.contains("--hold"), let ms = ProcessInfo.processInfo.environment["POLY_HANG_BEFORE_PID_MS"].flatMap({ UInt32($0) }) {
     usleep(ms * 1000)
 }
 Run.start()

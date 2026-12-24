@@ -1,3 +1,5 @@
+import Foundation
+
 /// The texts that tell the person which item an action is about, such as the name in the row of a
 /// Delete button. A driver gives them nearest first and never the value of a secure field. The prompt
 /// shows them, and an approval holds only while they stay the same.
@@ -19,10 +21,10 @@ public struct Surroundings: Hashable, Sendable {
     /// Stands for everything that was given, so a change behind a cut is noticed too.
     private let whole: Int
 
-    /// Blank texts are left out.
+    /// Texts without a visible character are left out.
     public init(_ texts: [String]) {
-        let given = texts.filter { !$0.allSatisfy(\.isWhitespace) }
-        self.init(texts: Self.shortened(given), whole: given.hashValue)
+        let given = texts.map { (whole: $0, visible: Self.visible($0)) }.filter { !$0.visible.isEmpty }
+        self.init(texts: Self.shortened(given.map(\.visible)), whole: given.map(\.whole).hashValue)
     }
 
     private init(texts: [String]?, whole: Int) {
@@ -38,6 +40,48 @@ public struct Surroundings: Hashable, Sendable {
             [texts, others].filter { place < $0.count }.map { $0[place] }
         }
         return Surroundings(texts: Self.shortened(turns), whole: [whole, other.whole].hashValue)
+    }
+
+    /// Whether the whole text is a time that goes on by itself: seconds, minutes or hours ago or left, or a
+    /// clock with seconds. Drivers leave such a text out before they give or compare surroundings, or it
+    /// would void every approval. Everything else stays, also "10:30", "2 days ago" and a percentage,
+    /// because it can be what tells two items apart.
+    public static func changesByItself(_ text: String) -> Bool {
+        let plain = visible(text).precomposedStringWithCanonicalMapping
+        // Drivers ask this about every text of a window, and the expressions are slow. Each form starts and
+        // ends with one of these, and only a clock ends with a digit.
+        guard let first = plain.unicodeScalars.first, let last = plain.unicodeScalars.last,
+              "0123456789방약오aAjJ".unicodeScalars.contains(first), "0123456789금전후음wWoOtTgGmM".unicodeScalars.contains(last),
+              !("0"..."9").contains(last) || plain.unicodeScalars.contains(":")
+        else { return false }
+        let korean = #/\s*(방금(\s?전)?|(약\s?)?[0-9]+\s?(초|분|시간)\s?(전|후|남음))\s*/#
+        let english = #/\s*(just now|(about\s)?([0-9]+|an?)\s?(s|secs?|seconds?|m|mins?|minutes?|h|hrs?|hours?)\s(ago|left|remaining))\s*/#
+        let clock = #/\s*((오전|오후)\s?)?[0-9]{1,2}:[0-9]{2}:[0-9]{2}(\s?(am|pm))?\s*/#
+        return plain.wholeMatch(of: korean) != nil || plain.wholeMatch(of: english.ignoresCase()) != nil
+            || plain.wholeMatch(of: clock.ignoresCase()) != nil
+    }
+
+    /// Without the characters that show nothing and with single spaces between words, so that neither
+    /// uses up the length.
+    private static func visible(_ text: String) -> String {
+        var kept = String.UnicodeScalarView()
+        var pendingSpace = false
+        for scalar in text.unicodeScalars where !scalar.properties.isDefaultIgnorableCodePoint {
+            if scalar.properties.isWhitespace || scalar == "\u{2800}" {
+                pendingSpace = !kept.isEmpty
+                continue
+            }
+            switch scalar.properties.generalCategory {
+            case .control, .format, .surrogate, .privateUse, .unassigned: continue
+            // A mark shows nothing without a character that it stands on.
+            case .nonspacingMark where kept.isEmpty, .enclosingMark where kept.isEmpty: continue
+            default:
+                if pendingSpace { kept.append(" ") }
+                pendingSpace = false
+                kept.append(scalar)
+            }
+        }
+        return String(kept)
     }
 
     private static func shortened(_ texts: [String]) -> [String] {

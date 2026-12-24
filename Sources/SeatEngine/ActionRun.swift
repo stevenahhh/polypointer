@@ -29,6 +29,11 @@ extension SeatEngine {
         /// Text is the only input that one backend inserts and another one types as keys.
         var mayRateForOne = intent.kind == .typeText
         while true {
+            // Before the rating, because the target can change while the app is asked.
+            if let tabs, await tabs.isUnselectedTab(window) {
+                if let cause = action.interrupted { return stopped(cause) }
+                return finish(.refused(.tabNotSelected))
+            }
             let before = freshContext(seat: seat, window: window)?.context
             proximity = before?.proximity
             guard let before, before.proximity != .sameWindow else { return finish(.refused(.wouldDivertHumanInput)) }
@@ -44,20 +49,31 @@ extension SeatEngine {
             )
 
             // Admission: synchronous from here until the permit is minted or a prompt is shown.
+            checkSession()
             if let cause = action.interrupted { return stopped(cause) }
-            guard !isStopped, stopEpoch.current == action.validity.epoch else { return stopped(.humanStop) }
+            guard !isStopped, stopEpoch.current == action.validity.epoch else { return stopped(stopCause ?? .humanStop) }
             guard leasedWindow(for: seat) == window else { return finish(.refused(.leaseLost)) }
             let admitted = freshContext(seat: seat, window: window)
             proximity = admitted?.context.proximity
             guard let (context, mark) = admitted, context.proximity != .sameWindow else {
                 return finish(.refused(.wouldDivertHumanInput))
             }
+            if let ruledOut = resolved.refusal { return finish(.refused(ruledOut)) }
             if let basis = approvedRisk ?? approvedTakeover {
                 guard let identity = assessed.identity, identity == basis.identity,
                       assessed.surroundings == basis.surroundings
                 else {
-                    return finish(.refused(.staleElement))
+                    if assessed.surroundings.texts != nil, assessed.surroundings != basis.surroundings {
+                        remember(UnusedApproval(window: window, intent: intent.kind, label: basis.label), for: seat)
+                    }
+                    return finish(.refused(.approvalVoid))
                 }
+            }
+
+            // Nobody is asked to approve what no backend can do.
+            var unoffered = refusal
+            if assessed.level > .safe, chooseBackend(intent, context: context, skipping: skipped, refusal: &unoffered) == nil {
+                return finish(.refused(unoffered ?? .noBackend))
             }
 
             // An approval of an unknown target could never be honored, so neither prompt asks for one.
@@ -70,7 +86,8 @@ extension SeatEngine {
                     (rated, mayRateForOne) = (choice.kind, false)
                     continue
                 }
-                guard mayPrompt, assessed.surroundings.texts != nil else { return finish(.refused(.staleElement)) }
+                guard mayPrompt else { return finish(.refused(.staleElement)) }
+                guard assessed.surroundings.texts != nil else { return finish(.refused(.surroundingsUnknown)) }
                 prompts += 1
                 switch await confirm(.risk(assessed.level), target: assessed, context: context, intent: intent, action: action) {
                 case .approved: approvedRisk = assessed
@@ -136,7 +153,8 @@ extension SeatEngine {
                 }
             case .value(.failure(.notDispatched(let reason))) where validity.eventsPosted == 0:
                 skipped.insert(kind)
-                refusal = refusal ?? Self.refusal(for: reason)
+                let isVoid = reason == .surroundingsChanged && approvedRisk != nil
+                refusal = refusal ?? (isVoid ? .approvalVoid : Self.refusal(for: reason))
                 continue
             case .value(.failure(.notDispatched)):
                 let seen = Observation("backend reported nothing dispatched after \(validity.eventsPosted) authorized events")
@@ -207,7 +225,10 @@ extension SeatEngine {
     ) async -> Confirmation {
         let request = ConfirmationRequest(
             seat: context.seat, window: context.window, intent: intent.kind, reason: reason, label: target.label,
-            surroundings: target.surroundings
+            surroundings: target.surroundings,
+            textsChangedAfterApproval: takeUnused(
+                UnusedApproval(window: context.window, intent: intent.kind, label: target.label), for: context.seat
+            )
         )
         let answer = await bounded(action, until: clock.now + limits.confirmationTimeout) { [gate] in
             await gate.decide(request)
@@ -222,7 +243,7 @@ extension SeatEngine {
     private static func refusal(for reason: NotDispatchedReason) -> Refusal? {
         switch reason {
         case .unsupported: nil
-        case .staleElement: .staleElement
+        case .staleElement, .surroundingsChanged: .staleElement
         case .permissionMissing: .permissionMissing
         case .humanPresent: .humanPresent
         case .leaseLost: .leaseLost

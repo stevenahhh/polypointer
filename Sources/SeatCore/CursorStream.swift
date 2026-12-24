@@ -49,6 +49,8 @@ public struct EngineSnapshot: Hashable, Sendable {
     /// input can appear in a leased window, or end, without one.
     public let position: UInt64
     public let isStopped: Bool
+    /// Why, since the first stop after the last resume.
+    public let stopCause: StopCause?
     /// The number of "stop all" so far. It stays after a resume.
     public let stopEpoch: UInt64
     /// The open seats by slot.
@@ -58,10 +60,12 @@ public struct EngineSnapshot: Hashable, Sendable {
     public let stuckInput: [WindowRef: Set<BackendKind>]
 
     public init(
-        position: UInt64, isStopped: Bool, stopEpoch: UInt64, seats: [Seat], stuckInput: [WindowRef: Set<BackendKind>]
+        position: UInt64, isStopped: Bool, stopCause: StopCause? = nil, stopEpoch: UInt64, seats: [Seat],
+        stuckInput: [WindowRef: Set<BackendKind>]
     ) {
         self.position = position
         self.isStopped = isStopped
+        self.stopCause = stopCause
         self.stopEpoch = stopEpoch
         self.seats = seats
         self.stuckInput = stuckInput

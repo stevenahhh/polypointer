@@ -24,6 +24,16 @@ struct StopTests {
         #expect(harness.control.calls == ["stop", "stop", "resume"])
     }
 
+    @Test(arguments: [
+        (.humanStop, "Stopped. No"), (.macSlept, "Stopped because the Mac"), (.screenLocked, "Stopped because the screen"),
+        (.otherUser, "Stopped because another user"), (.screenLockUnknown, "Stopped because Polypointer cannot tell"),
+    ] as [(StopCause, String)])
+    func theMenuSaysWhyTheAgentsAreStopped(_ cause: StopCause, _ start: String) async throws {
+        try await within { await overlay.stopAll(for: cause).value }
+        harness.showEngine()
+        #expect(harness.titles.first?.hasPrefix(start) == true)
+    }
+
     @Test func aForeignStopTheOverlayHasNotSeenStillWins() async throws {
         try await within { await overlay.stopAll().value }
         harness.showEngine()
@@ -116,7 +126,7 @@ struct RealEngineStopTests {
     @Test func aForeignStopRightBeforeTheResumeIsNotLost() async throws {
         let host = SeatHost(backends: [], humanFocus: NoFocus(), denyList: try .bundled(), clock: FakeClock())
         let control = StopControl(
-            stopEpoch: { await host.snapshot().stopEpoch }, stopAll: { await host.stopAll() },
+            stopEpoch: { await host.snapshot().stopEpoch }, stopAll: { await host.stopAll(for: $0) },
             resumeAll: {
                 await host.stopAll()
                 await host.resume()
@@ -130,7 +140,7 @@ struct RealEngineStopTests {
     @Test func aResumeWithoutAForeignStopResumes() async throws {
         let host = SeatHost(backends: [], humanFocus: NoFocus(), denyList: try .bundled(), clock: FakeClock())
         let control = StopControl(
-            stopEpoch: { await host.snapshot().stopEpoch }, stopAll: { await host.stopAll() }, resumeAll: { await host.resume() }
+            stopEpoch: { await host.snapshot().stopEpoch }, stopAll: { await host.stopAll(for: $0) }, resumeAll: { await host.resume() }
         )
         try await within { await control.stop().value }
         try await within { await control.stop().value }

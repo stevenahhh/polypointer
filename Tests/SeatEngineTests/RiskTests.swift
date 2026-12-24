@@ -46,7 +46,7 @@ private func element(
     _ label: String?, role: String = "button", identity: String = "e1", surroundings: Surroundings = .none, isSecure: Bool = false
 ) -> RiskTarget {
     RiskTarget(
-        identity: identity, role: role, roleOrigin: .native, clickHandlers: .none, takesInsertedText: false, label: label, visibleText: nil, surroundings: surroundings, isSecure: isSecure,
+        identity: identity, role: role, roleOrigin: .native, clickHandlers: .none, takesInsertedText: false, label: label, visibleText: nil, surroundings: surroundings, inItem: .no, inDialogOrBar: .yes, isSecure: isSecure,
         isDefaultButton: false, submitsForm: false, form: nil
     )
 }
@@ -54,8 +54,15 @@ private func element(
 private func vouched(role: String = "AXTextArea", isSecure: Bool = false) -> RiskTarget {
     RiskTarget(
         identity: "e1", role: role, roleOrigin: .unknown, clickHandlers: .unknown, takesInsertedText: true, label: "zsh",
-        visibleText: nil, surroundings: .none, isSecure: isSecure, isDefaultButton: false, submitsForm: false, form: nil
+        visibleText: nil, surroundings: .none, inItem: .no, inDialogOrBar: .yes, isSecure: isSecure, isDefaultButton: false, submitsForm: false, form: nil
     )
+}
+
+/// What a driver says about the dialog or toolbar a control stands in.
+enum StandReport: CaseIterable {
+    case everything, nothing
+    /// On a page only a dialog element and the top layer are proof; a role is a claim of the page.
+    case proofOnly
 }
 
 /// Where a control is, which decides what a driver can say about it.
@@ -73,7 +80,10 @@ private extension RiskControl {
         await assessment(on: surface, by: surface == .nativeApp ? .accessibility : .cdp)
     }
 
-    func assessment(on surface: Surface, by backend: BackendKind?, surroundings: Surroundings? = nil) async -> RiskAssessment {
+    func assessment(
+        on surface: Surface, by backend: BackendKind?, surroundings: Surroundings? = nil,
+        report: StandReport = .everything
+    ) async -> RiskAssessment {
         let isNative = surface == .nativeApp
         let heard: RiskTarget.ClickHandlers = switch handlers {
         case .none: surface == .page ? .none : .onAncestor
@@ -81,11 +91,24 @@ private extension RiskControl {
         case .onAncestor: .onAncestor
         case .unknown: .unknown
         }
+        let itemFact: RiskTarget.InItem = switch inItem {
+        case .yes: .yes
+        case .no: .no
+        case .unknown: .unknown
+        }
+        let standFact: RiskTarget.InDialogOrBar = switch stand {
+        case _ where report == .nothing: .unknown
+        case .dialogOrBar where report == .proofOnly && !isNative && !isRealDialog: .unknown
+        case .dialogOrBar: .yes
+        case .barInNativeApps: isNative ? .yes : .no
+        case .neither: .no
+        case .unknown: .unknown
+        }
         let target = RiskTarget(
             identity: "e1", role: role, roleOrigin: isNative ? .unknown : origin == .native ? .native : .page,
             clickHandlers: isNative ? .unknown : heard, takesInsertedText: takesInsertedText && isNative,
-            label: label, visibleText: shown, surroundings: surroundings ?? Surroundings(near), isSecure: false,
-            isDefaultButton: isDefault, submitsForm: submits && !isNative, form: form.map {
+            label: label, visibleText: shown, surroundings: surroundings ?? Surroundings(near), inItem: itemFact, inDialogOrBar: standFact, isSecure: false,
+            isDefaultButton: isDefault, submitsForm: submits, form: form.map {
                 RiskTarget.Form(
                     posts: $0.posts || isNative, asksPassword: $0.asksPassword || isNative, asksPayment: $0.asksPayment || isNative,
                     defaultButtonLabel: $0.defaultLabel
@@ -128,14 +151,78 @@ private extension RiskControl {
         #expect(await RiskControl(label: label, isRisky: false).assessment(on: .page).level == .safe)
     }
 
-    @Test(arguments: Surface.allCases)
-    func reportsHowManySafeControlsWouldPrompt(surface: Surface) async {
+    @Test(arguments: ["Cancel", "닫기", "Copy", "편집", "Show", "보기", "Show all", "View list", "항목 보기"], Surface.allCases)
+    func safeNameCountsOnlyOutsideOfItems(label: String, surface: Surface) async {
+        func level(_ inItem: RiskControl.InItem) async -> RiskLevel {
+            await RiskControl(label: label, isRisky: false, inItem: inItem).assessment(on: surface).level
+        }
+        #expect(await level(.no) == .safe)
+        #expect(await level(.yes) == .risky)
+        #expect(await level(.unknown) == .risky)
+    }
+
+    @Test(arguments: ["View order history", "Show deleted items", "상세 보기", "Preview…", "미리보기", "Expand", "접기"], [RiskControl.InItem.yes, .unknown, .no])
+    func nameThatOnlyShowsIsSafeInAnItem(label: String, inItem: RiskControl.InItem) async {
+        let control = RiskControl(label: label, isRisky: false, inItem: inItem)
+        #expect(await control.assessment(on: .nativeApp).level == .safe)
+        #expect(await RiskControl(label: label, shown: "Cancel", isRisky: true, inItem: .yes).assessment(on: .page).level == .risky)
+    }
+
+    @Test(arguments: [
+        "취소", "닫기", "저장", "Cancel", "Close", "Save", "취소하기", "저장하기", "Cancel…", "Save...", "× Close", "(취소)", "Cancel ×",
+        "Save (S)", "저장(S)", "Save ⌘S", "Close ⇧⌘W", "Cancel ⌘.", "취소 하기", "Close ▾", "Save ▼",
+    ], Surface.allCases)
+    func closingNameIsSafeOnlyInADialogOrBar(label: String, surface: Surface) async {
+        func level(_ stand: RiskControl.Stand) async -> RiskLevel {
+            await RiskControl(label: label, isRisky: false, stand: stand).assessment(on: surface).level
+        }
+        #expect(await level(.dialogOrBar) == .safe)
+        #expect(await level(.neither) == .risky)
+        #expect(await level(.unknown) == .risky)
+    }
+
+    @Test(arguments: [
+        "Save as…", "Save changes", "Cancel order", "Close account", "저장 후 닫기", "주문 취소하기", "🗑 Cancel", "✕ Cancel", "Sa\u{200B}ve", "하기", "❌", "✗", "✘", "☒", "X", "××", "x2", "✕ 3",
+        "\u{FE0F}", "✕\u{200B}", "\u{445}",
+        "Save (3)", "Save (all)", "Save S", "Save ⌘", "Save ⌘S now", "Close ▸", "Cancel (O) order", "하기 취소", "▾",
+    ])
+    func closingNameWithAnythingElseAsksInADialogToo(label: String) async {
+        #expect(await RiskControl(label: label, isRisky: true).assessment(on: .nativeApp).level > .safe)
+    }
+
+    @Test(arguments: ["✕", "✕\u{FE0E}", "×", "×\u{FE0F}", "✖", "✖\u{FE0F}", "x", " ✕ "], Surface.allCases)
+    func signForClosingFollowsTheRuleOfClose(sign: String, surface: Surface) async {
+        func level(_ stand: RiskControl.Stand, _ inItem: RiskControl.InItem = .no) async -> RiskLevel {
+            await RiskControl(label: "Close", shown: sign, isRisky: false, inItem: inItem, stand: stand).assessment(on: surface).level
+        }
+        #expect(await level(.dialogOrBar) == .safe)
+        #expect(await level(.neither) == .risky)
+        #expect(await level(.unknown) == .risky)
+        #expect(await level(.dialogOrBar, .yes) == .risky)
+        #expect(await level(.dialogOrBar, .unknown) == .risky)
+    }
+
+    @Test(arguments: ["Order show", "보기 결제", "history view", "Show view", "View and pay", "show 보기"])
+    func viewWordInAnotherPlaceIsNoView(label: String) async {
+        #expect(await RiskControl(label: label, isRisky: true).assessment(on: .nativeApp).level > .safe)
+    }
+
+    @Test(arguments: ["검색", "Pause", "Copy", "Sent folder", "Preview"], [RiskControl.Stand.neither, .unknown])
+    func otherSafeNamesDoNotNeedADialog(label: String, stand: RiskControl.Stand) async {
+        #expect(await RiskControl(label: label, isRisky: false, stand: stand).assessment(on: .page).level == .safe)
+    }
+
+    @Test(arguments: Surface.allCases, StandReport.allCases)
+    func reportsHowManySafeControlsWouldPrompt(surface: Surface, report: StandReport) async {
         let safe = RiskControl.all.filter { !$0.isRisky && (surface == .nativeApp || !$0.traits.contains(.textView)) }
         var prompting: [RiskControl] = []
-        for control in safe where await control.assessment(on: surface).level > .safe { prompting.append(control) }
-        print("RISK SHARE \(surface): \(prompting.count) of \(safe.count) safe controls would prompt, \(RiskControl.all.count) controls in all")
-        for control in prompting { print("RISK PROMPT \(surface): \(control.testDescription)") }
-        #expect(prompting.count * 2 < safe.count)
+        for control in safe {
+            let backend: BackendKind = surface == .nativeApp ? .accessibility : .cdp
+            if await control.assessment(on: surface, by: backend, report: report).level > .safe { prompting.append(control) }
+        }
+        print("RISK SHARE \(surface), places reported: \(report): \(prompting.count) of \(safe.count) safe controls would prompt, \(RiskControl.all.count) controls in all")
+        for control in prompting { print("RISK PROMPT \(surface), places reported: \(report): \(control.testDescription)") }
+        if report != .nothing { #expect(prompting.count * 2 < safe.count) }
     }
 
     @Test(arguments: ["Save", "저장", "Cancel"])
@@ -154,7 +241,7 @@ private extension RiskControl {
     @Test func promptNamesTheWindowTheLabelTheActionAndTheSurroundings() async throws {
         let gate = HumanGate(approvals: 0)
         let elements = FakeElements([place: RiskTarget(
-            identity: "e1", role: "button", roleOrigin: .native, clickHandlers: .none, takesInsertedText: false, label: "Save", visibleText: "Delete", surroundings: Surroundings(["Alice"]), isSecure: false,
+            identity: "e1", role: "button", roleOrigin: .native, clickHandlers: .none, takesInsertedText: false, label: "Save", visibleText: "Delete", surroundings: Surroundings(["Alice"]), inItem: .no, inDialogOrBar: .yes, isSecure: false,
             isDefaultButton: false, submitsForm: false, form: nil
         )])
         let h = try Harness([FakeBackend(.accessibility)], classifier: ElementRiskClassifier(resolver: elements), gate: gate)
@@ -169,7 +256,7 @@ private extension RiskControl {
 
     @Test func promptForAKeyNamesTheKeyAndWhatItPresses() async {
         let field = RiskTarget(
-            identity: "e1", role: "textfield", roleOrigin: .native, clickHandlers: .none, takesInsertedText: false, label: "이름", visibleText: nil, surroundings: .none,
+            identity: "e1", role: "textfield", roleOrigin: .native, clickHandlers: .none, takesInsertedText: false, label: "이름", visibleText: nil, surroundings: .none, inItem: .no, inDialogOrBar: .yes,
             isSecure: false, isDefaultButton: false, submitsForm: false, form: .init(posts: true, asksPassword: false, asksPayment: true, defaultButtonLabel: "결제하기")
         )
         let classifier = ElementRiskClassifier(resolver: FakeElements([nil: field]))
@@ -215,7 +302,7 @@ private extension RiskControl {
         let h = try Harness([backend], classifier: ElementRiskClassifier(resolver: elements), gate: gate)
 
         let seat = try await h.seat()
-        #expect(try await h.perform(.click(place), seat, risk: .risky).outcome == .refused(.staleElement))
+        #expect(try await h.perform(.click(place), seat, risk: .risky).outcome == .refused(.approvalVoid))
         #expect(gate.requests.map(\.label) == ["저장"])
         #expect(backend.performCount == 0)
     }
@@ -223,13 +310,13 @@ private extension RiskControl {
     @Test(arguments: [
         element("저장", role: "link"),
         RiskTarget(
-            identity: "e1", role: "button", roleOrigin: .native, clickHandlers: .none, takesInsertedText: false, label: "저장", visibleText: nil, surroundings: .none,
+            identity: "e1", role: "button", roleOrigin: .native, clickHandlers: .none, takesInsertedText: false, label: "저장", visibleText: nil, surroundings: .none, inItem: .no, inDialogOrBar: .yes,
             isSecure: false, isDefaultButton: false, submitsForm: false,
             form: .init(posts: true, asksPassword: false, asksPayment: true, defaultButtonLabel: nil)
         ),
         RiskTarget(
             identity: "e1", role: "button", roleOrigin: .native, clickHandlers: .onElement, takesInsertedText: false, label: "저장",
-            visibleText: nil, surroundings: .none, isSecure: false, isDefaultButton: false, submitsForm: false, form: nil
+            visibleText: nil, surroundings: .none, inItem: .no, inDialogOrBar: .yes, isSecure: false, isDefaultButton: false, submitsForm: false, form: nil
         ),
     ])
     func sameElementInAnotherRoleFormOrScriptNeedsANewPrompt(changed: RiskTarget) async throws {
@@ -239,7 +326,7 @@ private extension RiskControl {
         let h = try Harness([backend], classifier: ElementRiskClassifier(resolver: elements), gate: gate)
         let seat = try await h.seat()
 
-        #expect(try await h.perform(.click(place), seat, risk: .risky).outcome == .refused(.staleElement))
+        #expect(try await h.perform(.click(place), seat, risk: .risky).outcome == .refused(.approvalVoid))
         #expect(try await h.perform(.click(place), seat, risk: .risky).outcome == .denied(.risk(.risky)))
         #expect(gate.requests.count == 2)
         #expect(backend.performCount == 0)
@@ -253,11 +340,65 @@ private extension RiskControl {
         let h = try Harness([backend], classifier: ElementRiskClassifier(resolver: elements), gate: gate)
         let seat = try await h.seat()
 
-        #expect(try await h.perform(.click(place), seat).outcome == .refused(.staleElement))
+        #expect(try await h.perform(.click(place), seat).outcome == .refused(.approvalVoid))
         #expect(backend.performCount == 0)
         #expect(try await h.perform(.click(place), seat).outcome == Fixture.verifiedClick)
         #expect(gate.requests.map(\.surroundings) == [Surroundings(["Alice"]), changed])
         #expect(backend.performCount == 1)
+    }
+
+    /// The drivers may give the element a new identity together with its new texts.
+    @Test(arguments: ["e1", "e2"])
+    func nextPromptSaysOnceThatTheTextsChanged(identity: String) async throws {
+        let bob = element("Delete", identity: identity, surroundings: Surroundings(["Bob"]))
+        let elements = FakeElements([place: element("Delete", surroundings: Surroundings(["Alice"]))])
+        let gate = HumanGate { number in if number == 1 { elements.set(place, to: bob) } }
+        let h = try Harness([FakeBackend(.accessibility)], classifier: ElementRiskClassifier(resolver: elements), gate: gate)
+        let seat = try await h.seat()
+
+        for _ in 0..<3 { _ = try await h.perform(.click(place), seat) }
+        #expect(gate.requests.map(\.textsChangedAfterApproval) == [false, true, false])
+    }
+
+    @Test func promptForAnotherActionDoesNotSayThatTheTextsChanged() async throws {
+        let other = Target.element(ElementRef(token: "other"))
+        let elements = FakeElements([
+            place: element("Delete", surroundings: Surroundings(["Alice"])), other: element("Send", identity: "e2"), nil: element("Delete"),
+        ])
+        let gate = HumanGate { number in
+            if number == 1 { elements.set(place, to: element("Delete", surroundings: Surroundings(["Bob"]))) }
+        }
+        let h = try Harness([FakeBackend(.accessibility)], classifier: ElementRiskClassifier(resolver: elements), gate: gate)
+        let seat = try await h.seat()
+        let secondSeat = try await h.seat(leasing: Fixture.otherAgentWindow)
+
+        for (intent, seat) in [(Intent.click(place), seat), (.click(other), seat), (.pressKey(KeyPress(key: "Delete")), seat), (.click(place), secondSeat)] {
+            _ = try await h.perform(intent, seat)
+        }
+        #expect(gate.requests.map(\.textsChangedAfterApproval) == [false, false, false, false])
+    }
+
+    @Test func unusedApprovalIsForgottenWithTheLease() async throws {
+        let elements = FakeElements([place: element("Delete", surroundings: Surroundings(["Alice"]))])
+        let gate = HumanGate { _ in elements.set(place, to: element("Delete", surroundings: Surroundings(["Bob"]))) }
+        let h = try Harness([FakeBackend(.accessibility)], classifier: ElementRiskClassifier(resolver: elements), gate: gate)
+        let seat = try await h.seat()
+
+        #expect(try await h.perform(.click(place), seat).outcome == .refused(.approvalVoid))
+        try await h.lease(Fixture.otherAgentWindow, for: seat)
+        try await h.lease(Fixture.agentWindow, for: seat)
+        #expect(try await h.perform(.click(place), seat).outcome == Fixture.verifiedClick)
+        #expect(gate.requests.map(\.textsChangedAfterApproval) == [false, false])
+    }
+
+    @Test func approvalVoidForAnotherReasonDoesNotSayThatTheTextsChanged() async throws {
+        let elements = FakeElements([place: element("Delete")])
+        let gate = HumanGate { _ in elements.set(place, to: element("Delete", role: "link")) }
+        let h = try Harness([FakeBackend(.accessibility)], classifier: ElementRiskClassifier(resolver: elements), gate: gate)
+        let seat = try await h.seat()
+
+        for _ in 0..<2 { _ = try await h.perform(.click(place), seat) }
+        #expect(gate.requests.map(\.textsChangedAfterApproval) == [false, false])
     }
 
     @Test func surroundingsThatCannotBeReadEndAnApprovalAndPreventTheNext() async throws {
@@ -267,7 +408,8 @@ private extension RiskControl {
         let h = try Harness([backend], classifier: ElementRiskClassifier(resolver: elements), gate: gate)
         let seat = try await h.seat()
 
-        for _ in 0..<2 { #expect(try await h.perform(.click(place), seat).outcome == .refused(.staleElement)) }
+        #expect(try await h.perform(.click(place), seat).outcome == .refused(.approvalVoid))
+        #expect(try await h.perform(.click(place), seat).outcome == .refused(.surroundingsUnknown))
         #expect(gate.requests.count == 1)
         #expect(backend.performCount == 0)
     }
@@ -285,7 +427,7 @@ private extension RiskControl {
         let gate = HumanGate { _ in elements.set(place, to: element("Save", surroundings: Surroundings(["Bob"]))) }
         let h = try Harness([backend], classifier: ElementRiskClassifier(resolver: elements), gate: gate, guardPolicy: TakeoverPolicy())
 
-        #expect(try await h.perform(.click(place), try await h.seat()).outcome == .refused(.staleElement))
+        #expect(try await h.perform(.click(place), try await h.seat()).outcome == .refused(.approvalVoid))
         #expect(gate.requests.map(\.reason) == [.pointerTakeover])
         #expect(backend.performCount == 0)
     }

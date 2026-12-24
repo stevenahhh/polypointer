@@ -52,8 +52,8 @@ Bounds:
   - a driver that never reports its pid: 15 s, then SIGTERM, and SIGKILL 5 s later; a command that ignores SIGTERM: 5 s.
 
 Exit codes: 75 not run (lock busy, human input before or during the run, the tap stopped), 69
-installed app missing or wrongly signed, 70 the command ended without an exit status or the
-driver never started, 77 missing permission grant, 124 timed out, 128+N stopped by signal N;
+installed app missing or wrongly signed, 70 the command ended without an exit status, the
+driver never started, or secure event input ended the run or was still on after it (before every other code), 77 missing permission grant, 124 timed out, 128+N stopped by signal N;
 otherwise the command's own code. A failed front restore turns 0 into 1. Exit 75 means
 "not run", never "passed".
 
@@ -538,6 +538,7 @@ class Run:
         self.unwatched = None  # seconds from the last heartbeat until the harness was gone
         self.previous_pid = None  # the app in front before the run
         self.person = False  # the idle clocks showed input of a person before the handoff
+        self.secure_left = None  # what to say when secure event input is still on after the run
         self.ended = None  # when the driver ended (monotonic)
         self.blind_since = None  # when it was noticed that input goes unseen (monotonic)
         self.front_steps = []  # [(when, who was in front)]
@@ -835,7 +836,7 @@ def run_driver(arguments, run):
     left = secure_input_left(run.run_dir)
     if left:
         say(left)
-        run.failure = run.failure or left
+        run.secure_left = left
     run.see_front("targetEnded")
     if code is None:
         say("ProbeDriver ended without an exit status")
@@ -927,6 +928,26 @@ def parse(argv):
     return timeout, log_dir, rest, attended
 
 
+def exit_of(code, run):
+    """The exit status of a run and its reason. Secure event input that is still on, or that ended the run, comes before
+    everything else: it would block the person's own programs, and 75 would invite a repeat."""
+    if run.secure_left:
+        return EX_SOFTWARE, run.secure_left
+    if run.cause == "secureInput":
+        return EX_SOFTWARE, run.human or "secure event input ended the run"
+    if run.human:
+        return EX_NOT_RUN, run.human
+    if run.signal:
+        return 128 + run.signal, f"signal {run.signal}"
+    if run.timed_out:
+        return EX_TIMEOUT, "timed out"
+    if run.failure:
+        return EX_SOFTWARE, run.failure
+    if code is None:
+        return EX_SOFTWARE, "no exit status"
+    return code, "completed"
+
+
 def main(argv):
     if argv[:1] == ["--guardian"]:
         return guard(int(argv[1]), int(argv[2]), argv[3], argv[4])
@@ -987,17 +1008,7 @@ def main(argv):
         front, left = run.give_front_back()  # a screen-free run knows no previous app
         if screen_free:
             front = "not touched"
-        reason = "completed"
-        if run.human:
-            code, reason = EX_NOT_RUN, run.human
-        elif run.signal:
-            code, reason = 128 + run.signal, f"signal {run.signal}"
-        elif run.timed_out:
-            code, reason = EX_TIMEOUT, "timed out"
-        elif run.failure:
-            code, reason = EX_SOFTWARE, run.failure
-        elif code is None:
-            code, reason = EX_SOFTWARE, "no exit status"
+        code, reason = exit_of(code, run)
         if front == "failed" and code == 0:
             code, reason = 1, "front app not restored"
         if not record_log(read_text(run.file("log"))) and code == 0:

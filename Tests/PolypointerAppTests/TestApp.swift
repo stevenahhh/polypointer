@@ -1,0 +1,143 @@
+import AppKit
+import SeatCore
+import struct SeatCore.WindowRef // QuickDraw declares a type of the same name.
+import SeatEngine
+import Synchronization
+import Testing
+@testable import CaptureDriver
+@testable import MCPHost
+@testable import OverlayUI
+@testable import PolypointerApp
+@testable import SystemKit
+
+enum Desk {
+    static let person = WindowRef(pid: 300, windowID: 9)
+    static let first = WindowRef(pid: 100, windowID: 1)
+    static let second = WindowRef(pid: 100, windowID: 2)
+    static let passwords = WindowRef(pid: 200, windowID: 3)
+
+    /// Distinct pids give distinct element references; no process is contacted.
+    static let shownPerson = AXWindow(element: AXElement(AXUIElementCreateApplication(1)), title: "Mail", frame: frame(0))
+    static let shownFirst = AXWindow(element: AXElement(AXUIElementCreateApplication(2)), title: "A", frame: frame(1))
+    static let shownSecond = AXWindow(element: AXElement(AXUIElementCreateApplication(3)), title: "B", frame: frame(2))
+
+    static func frame(_ place: Int) -> CGRect { CGRect(x: 500 * place, y: 30, width: 400, height: 300) }
+
+    static func info(_ window: WindowRef, _ title: String, _ place: Int, _ app: String?, layer: Int = 0) -> WindowInfo {
+        WindowInfo(
+            window: window, frame: frame(place), title: title, layer: layer, appName: "App", bundleIdentifier: app,
+            processStart: ProcessStart(seconds: 1, microseconds: 0)
+        )
+    }
+
+    static let others = [
+        info(person, "Mail", 0, "com.example.mail"), info(second, "B", 2, "com.example.editor"),
+        info(passwords, "Vault", 3, "com.apple.keychainaccess"),
+        info(WindowRef(pid: 100, windowID: 4), "Palette", 4, "com.example.editor", layer: 3),
+    ]
+
+    static func windows(firstApp: String? = "com.example.editor") -> [WindowInfo] { [info(first, "A", 1, firstApp)] + others }
+}
+
+/// The app as it is composed, with fakes only where it meets the system.
+@MainActor
+final class TestApp {
+    static let agentIdentity = LaunchIdentity.team(identifier: "com.example.agent", team: "TEAM1")
+
+    let clock = TestClock()
+    let server = FakeWindowServer()
+    let accessibility = FakeAccessibility()
+    let peers = FakePeers(TestApp.agentIdentity)
+    let surface = FakePromptSurface()
+    let registrar = FakeRegistrar()
+    let access = FakePermissionAccess()
+    let granted = Shared(Set(SystemKit.Permission.allCases))
+    let directory: String
+    private let uptime = Shared<TimeInterval>(1000)
+    private(set) var composition: Composition!
+    private(set) var quits = 0
+
+    init(
+        drivers: Drivers = Drivers(), isSigned: Bool = true, capabilities: CapabilityReport = CapabilityReport(json: nil, osBuild: "X"),
+        environment: [String: String] = [:]
+    ) throws {
+        var template = Array((NSTemporaryDirectory() + "pp-XXXXXX").utf8CString)
+        directory = String(cString: try #require(mkdtemp(&template)))
+        server.set(Desk.windows())
+        accessibility.show([Desk.shownPerson], pid: Desk.person.pid)
+        accessibility.show([Desk.shownFirst, Desk.shownSecond], pid: Desk.first.pid)
+
+        let services = SystemServices(clock: clock, server: server, accessibility: accessibility)
+        var edges = AppEdges(
+            clock: clock, services: services,
+            capture: WindowCapture(
+                screen: ForbiddenScreen(), lookup: LiveWindowLookup(catalog: services.catalog), clock: clock, timeout: .seconds(5)
+            ),
+            peers: isSigned ? peers : nil
+        )
+        edges.endpoint = SocketEndpoint(path: directory + "/run/s")
+        edges.capabilities = capabilities
+        edges.environment = environment
+        edges.permissions = Permissions(check: { [granted] in granted.value.contains($0) }, prompt: { _ in false })
+        edges.drivers = drivers
+        edges.text = AppText(languages: ["en"])
+        edges.makeOverlay = { [clock, surface, registrar, access, uptime] host, directory, _, _, items in
+            let ticker = FakeTicker(), names = SeatNames(directory: directory, text: Localizer(preferences: ["en"]))
+            let policy = HardwareInputPolicy(uptime: { uptime.value }, timeSince: { _ in 0 })
+            return SeatOverlay(
+                control: host, clock: clock, names: names,
+                deck: CursorDeck(
+                    ticker: ticker, displays: { [] }, reduceMotion: { true }, measure: { _ in 60 },
+                    makeSurface: { _ in FakeCursorSurface() }
+                ),
+                ticker: ticker, registrar: registrar,
+                prompts: PromptCenter(clock: clock, timeout: .seconds(60), engineTimeout: .seconds(60), policy: policy, surface: surface),
+                promptPanel: nil, permissions: PermissionCenter(access: access), appItems: items
+            )
+        }
+        edges.startServices = { $0.focus.appActivated(Desk.person.pid) }
+        // The rest of `start` shows the menu bar item.
+        edges.startOverlay = { $0.follow() }
+        composition = try Composition(edges, quit: { [unowned self] in quits += 1 })
+    }
+
+    deinit { try? FileManager.default.removeItem(atPath: directory) }
+
+    var host: SeatHost { composition.host }
+    var overlay: SeatOverlay { composition.overlay }
+    var socket: String { directory + "/run/s" }
+    var menuTitles: [String] { composition.menu.items().map(\.title) }
+
+    func start() async throws {
+        await composition.start()
+        try #require(composition.menu.connections == .open)
+    }
+
+    /// Answers the prompt on the screen as the person's mouse would.
+    func answer(_ choice: PromptChoice) async throws -> PromptSubject {
+        try await eventually("a prompt is shown") { surface.current != nil }
+        let prompt = try #require(surface.current)
+        uptime.set(uptime.value + 1)
+        let click = InputFacts(sourcePID: 0, sourceStateID: 1, userData: 0, timestamp: uptime.value)
+        overlay.prompts.mouseDown(choice, prompt: prompt.id, input: click)
+        overlay.prompts.mouseUp(choice, prompt: prompt.id, input: click)
+        return prompt.subject
+    }
+
+    /// An agent the person let in.
+    func agent(leasing window: WindowRef? = nil) async throws -> Agent {
+        let agent = try Agent(path: socket)
+        async let refusal = agent.initialize()
+        _ = try await answer(.approve)
+        try #require(try await refusal == nil)
+        if let window {
+            let answer = try await agent.call("window_lease", ["window_id": Int(window.windowID)])
+            #expect(answer["leased_window_id"] as? Int == Int(window.windowID))
+        }
+        return agent
+    }
+
+    func leases() async -> [WindowRef] { await host.snapshot().seats.compactMap(\.lease) }
+
+    func stop() async { await composition.shutDown() }
+}

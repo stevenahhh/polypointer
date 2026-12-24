@@ -310,8 +310,8 @@ public actor SeatEngine: CursorStream {
 
             // Admission: synchronous from here until the permit is minted or a prompt is shown.
             if let cause = action.interrupted { return stopped(cause) }
-            guard !latched, stopEpoch.current == action.validity.epoch else { return stopped(.humanStop) }
-            guard seats[seat]?.lease == window else { return finish(.refused(.leaseLost)) }
+            guard !isStopped, stopEpoch.current == action.validity.epoch else { return stopped(.humanStop) }
+            guard leasedWindow(for: seat) == window else { return finish(.refused(.leaseLost)) }
             let admitted = freshContext(seat: seat, window: window)
             proximity = admitted?.context.proximity
             guard let (context, mark) = admitted, context.proximity != .sameWindow else {
@@ -457,7 +457,7 @@ public actor SeatEngine: CursorStream {
     ) -> Choice? {
         for kind in Self.backendOrder(for: intent) where !skipped.contains(kind) {
             guard let backend = backends[kind], let offer = backend.offer(intent, context: context) else { continue }
-            guard releasing[ReleaseKey(seat: context.seat, kind: kind)] == nil else {
+            guard !isReleasing(kind, for: context.seat) else {
                 refusal = refusal ?? .busy
                 continue
             }
@@ -494,7 +494,7 @@ public actor SeatEngine: CursorStream {
     /// `closeSeat` has already released every backend: this joins that release, or reads its
     /// recorded result once it is over.
     private func releaseAfterAction(_ kind: BackendKind, seat: SeatID, window: WindowRef) async -> Set<BackendKind> {
-        if seats[seat] == nil, releasing[ReleaseKey(seat: seat, kind: kind)] == nil {
+        if seats[seat] == nil, !isReleasing(kind, for: seat) {
             return (stuckInput[window] ?? []).intersection([kind])
         }
         return await releaseInput(seat: seat, window: window, kinds: [kind])
@@ -590,6 +590,10 @@ public actor SeatEngine: CursorStream {
         work.cancel()
         timer.cancel()
         return result
+    }
+
+    func isReleasing(_ kind: BackendKind, for seat: SeatID) -> Bool {
+        releasing[ReleaseKey(seat: seat, kind: kind)] != nil
     }
 
     /// The only caller of `releaseAll`. Every backend releases in its own task, which the caller

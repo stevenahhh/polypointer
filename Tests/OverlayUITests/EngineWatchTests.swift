@@ -4,15 +4,19 @@ import Synchronization
 import Testing
 @testable import OverlayUI
 
-/// The engine with another event stream than its own.
+/// The engine with another event stream than its own. A closed `gate` holds its snapshots back.
 private struct OtherStream: SeatControl {
     let host: SeatHost
     let updates: AsyncStream<CursorUpdate>
+    var gate = Gate()
 
     func beginStop(for cause: StopCause) -> Task<Void, Never> { host.beginStop(for: cause) }
     func unseenStop(since epoch: UInt64) -> StopCause? { host.unseenStop(since: epoch) }
     func resume() async { await host.resume() }
-    func snapshot() async -> EngineSnapshot { await host.snapshot() }
+    func snapshot() async -> EngineSnapshot {
+        await gate.pass()
+        return await host.snapshot()
+    }
     func cursorEvents() -> AsyncStream<CursorUpdate> { updates }
 }
 
@@ -30,9 +34,15 @@ private final class Shown: Sendable {
 
     deinit { watch.stop() }
 
-    func first(where condition: @escaping @Sendable (SeatBoard) -> Bool = { _ in true }) async throws -> SeatBoard {
+    func first(where condition: @escaping @Sendable (SeatBoard) async -> Bool = { _ in true }) async throws -> SeatBoard {
         let states = states
         return try #require(try await within { await states.first(where: condition) })
+    }
+
+    /// The first view that equals the engine as it is by then. The view may skip any earlier state, and
+    /// `vacated` can still change the engine after everything else has ended.
+    func current(of host: SeatHost) async throws -> SeatBoard {
+        try await first { await $0.snapshot == host.snapshot() }
     }
 }
 
@@ -156,6 +166,33 @@ struct EngineWatchTests {
         #expect(control.asked.count == 3)
     }
 
+    /// A window leaves its seat only when its release returns, here after the stop and before the view asks.
+    @Test func theViewSkipsAStateThatALateReleaseEnds() async throws {
+        let rig = try Rig()
+        let host = rig.host
+        let control = OtherStream(host: host, updates: host.cursorEvents())
+        defer {
+            rig.backend.release.open()
+            control.gate.open()
+        }
+        let seat = try await rig.open()
+        try await rig.lease(seat)
+        rig.backend.release.close()
+        try await rig.passingTime { _ = await host.engine.closeSeat(seat) }
+        let shown = Shown(control)
+        _ = try await shown.current(of: host)
+
+        control.gate.close()
+        await host.stopAll()
+        let skipped = await host.snapshot()
+        #expect(skipped.leaving == [Fixture.window])
+        rig.backend.release.open()
+        try await within { while await !host.snapshot().leaving.isEmpty { await Task.yield() } }
+        control.gate.open()
+        let state = try #require(try await shown.current(of: host).snapshot)
+        #expect(state.isStopped && state.leaving.isEmpty && state.position > skipped.position)
+    }
+
     /// After random work with random losses, the next event that arrives makes the view equal to
     /// the engine, without any other request.
     @Test(arguments: 0..<12)
@@ -238,10 +275,10 @@ struct EngineWatchTests {
             keepFrom.withLock { $0 = 0 }
             if await host.snapshot().isStopped { await host.resume() } else { await host.stopAll() }
         }
-        let truth = await host.snapshot()
-        #expect(truth.seats.contains { $0.runningAction != nil } == endsInAnAction)
-        let view = try await shown.first { $0.snapshot == truth }
-        #expect(view.seats.map(\.lease) == truth.seats.map(\.lease))
+        let view = try await shown.current(of: host)
+        let state = try #require(view.snapshot)
+        #expect(state.seats.contains { $0.runningAction != nil } == endsInAnAction)
+        #expect(view.seats.map(\.lease) == state.seats.map(\.lease))
         #expect(lost.count > 0)
     }
 

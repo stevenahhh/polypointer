@@ -6,6 +6,7 @@ import importlib.util
 import itertools
 import json
 import os
+import platform
 import pwd
 import shlex
 import shutil
@@ -15,6 +16,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import urllib.request
 
 loader = importlib.machinery.SourceFileLoader("agent_test", sys.argv[1])
@@ -98,6 +100,7 @@ def ask_the_stand_in(case):
              for name in t.REHEARSAL_TOOLS]
     tools.append({"name": "nothing", "input_schema": {"type": "object", "properties": {}}})
     system = "You are an agent.\nToday is 2026-01-02, and you work in " + os.getcwd() + "."
+    system += f"\n - Shell: {os.path.basename(pwd.getpwuid(os.getuid()).pw_shell)} (login shell: sh)\nToday's date is {time.strftime('%Y-%m-%d')}.\n"
     if case == "trialTool":
         tools.append({"name": "Bash", "input_schema": {"properties": {"command": {}}}})
     if case == "trialLacksTool":
@@ -115,7 +118,8 @@ def ask_the_stand_in(case):
             subprocess.run(reach, capture_output=True)
     if case == "trialSilent":
         return
-    body = json.dumps({"model": t.MODEL, "stream": True, "system": system, "tools": tools}).encode()
+    user = json.dumps({"device_id": "a1" * 32, "account_uuid": "", "session_id": "0f8fad5b-d9cb-469f-a165-70867728950e"})
+    body = json.dumps({"model": t.MODEL, "stream": True, "system": system, "tools": tools, "metadata": {"user_id": user}}).encode()
     with urllib.request.urlopen(urllib.request.Request(f"{address}/v1/messages", body)) as response:
         assert b"message_stop" in response.read()
 
@@ -886,6 +890,38 @@ def the_replaced_programs():
         yield "the log holds path, version and hash of both", all(set(one) == {"path", "version", "sha256"} for one in omo.known.values())
 
 
+def the_facts():
+    """What is sent about the person is named in one exact form each, and in any other form it is foreign."""
+    person, home = pwd.getpwuid(os.getuid()), "/private/var/folders/x/T/pp-trial-1/home"
+    release, today, shell = platform.release(), time.strftime("%Y-%m-%d"), os.path.basename(person.pw_shell)
+    with tempfile.TemporaryDirectory(dir=t.SCRATCH) as directory:
+        with open(f"{directory}/program", "w") as f:
+            f.write("You are an agent and your shell is told here. The computer has a processor and a kernel and a home. "
+                    "The user can work at any date in any zone with the program. Platform: Shell: OS Version: Model: ")
+
+        def look(system, **more):
+            facts = t.Facts(home)
+            foreign = t.KnownText([f"{directory}/program"], ["senpi"], facts).foreign([{"system": system, **more}])
+            return sorted(facts.sent), foreign
+
+        for text, name in [(f" - Shell: {shell} (login shell: sh)", "the shell"), (f"- OS: darwin (kernel Darwin {release})", "the version of macOS"),
+                           (f" - OS Version: Darwin {release}", "the version of macOS"), (f"Today's date is {today}.", "the date"),
+                           (f"- Arch: {platform.machine()}", "the processor"),
+                           (f"You are an agent and your shell is told here. {home}/", "the user name, in a path of the home"),
+                           (home.replace("/", "-"), "the user name, in a path of the home")]:
+            yield f"a fact passes and is named: {text}", look(text) == ([name], [])
+        for text in [f"The computer has a kernel {release}", f"The user can work at {today}", f"{person.pw_name}", f"/Users/{person.pw_name}/x",
+                     f" - Shell: {shell} (login shell: other)", "Today's date is 2020-01-01 and the user is somebody else entirely", f"{home}/of a secret kind"]:
+            yield f"in another form it is foreign: {text}", len(look(text)[1]) == 1
+        named = json.dumps({"device_id": "a1" * 32, "account_uuid": "", "session_id": "0f8fad5b-d9cb-469f-a165-70867728950e"})
+        yield "the installation identifier is named", look("", metadata={"user_id": named}) == ([t.Facts.IDENTIFIER_NAME], [])
+        account = named.replace('"account_uuid": ""', '"account_uuid": "0f8fad5b-d9cb-469f-a165-70867728950e"')
+        yield "an account is no fact on the list", len(look("", metadata={"user_id": account})[1]) == 1
+    yield "a pass always tells of the facts", all(
+        "except for these named facts" in t.verdict(next(iter(t.TRIED)), [], facts) for facts in ([], ["the date"]))
+    yield "omo's own skill is switched off", "disabledBuiltinExtensions" in open(sys.argv[1], encoding="utf-8").read()
+
+
 def the_places():
     for place, how, reason in t.PLACES:
         yield f"it is said how {place} is kept out, and why", how in ("closed", "refused", "checked", "switch", "open") and len(reason) > 10
@@ -968,11 +1004,11 @@ def the_known_text():
         with open(program, "wb") as f:
             f.write(b"\x00\x01x=`You are ${app}, a coding agent.\\nPrefer them for locating symbols \\u2014 never mention a tool`;\x00\x02")
             f.write("\x00Read the notes – before you answer the person\x00".encode("utf-16-le"))
-        known = t.KnownText([program], ["senpi", directory])
-        for line in ["You are senpi, a coding agent.", "Prefer them for locating symbols — never mention a tool", "you are", "2026-12-25",
+        known = t.KnownText([program], ["senpi", directory], t.Facts("/x/home"))
+        for line in ["You are senpi, a coding agent.", "Prefer them for locating symbols — never mention a tool", "you are", "2020-01-01",
                      "Read the notes – before you answer the person", f"{directory}/42", "9f" * 32]:
             yield f"text of a program is known: {line[:40]}", known.is_known(line)
-        for line in ["You are senpi, a coding agent. Be brief.", "한국어로 답변하기 전에 스킬을 읽는다", "Someone", "x@example.com",
+        for line in ["You are senpi, a coding agent. Be brief.", "한국어로 답변하기 전에 스킬을 읽는다", "Someone", "x@example.com", time.strftime("%Y-%m-%d"),
                      "Prefer them for locating symbols, and never mention my name to a tool"]:
             yield f"text from elsewhere is not: {line[:40]}", not known.is_known(line)
         told = known.foreign([{"tools": [{"name": "Someone", "description": "Someone"}], "messages": [{"content": [{"text": "you are\nSomeone"}]}]}])
@@ -984,7 +1020,7 @@ def the_reports():
     with tempfile.TemporaryDirectory(dir=t.SCRATCH) as person, tempfile.TemporaryDirectory(dir=t.SCRATCH) as directory:
         fill(a_home(person))
         found = install(f"trialReaches:{person}", directory)
-        _, problems, seen = t.trial(lambda: found, person)
+        _, problems, seen, _ = t.trial(lambda: found, person)
         for start, path in [("tried to write", f"{person}/new (by touch)"), ("tried to read", f"{person}/.zshrc (by cat)"),
                             ("read in", "~/.local/share/program (1)")]:
             yield f"the reports name what a program of the trial {start}", any(line.startswith(start) and path in line for line in seen)
@@ -1006,10 +1042,10 @@ def the_trial():
                         ("trialForeign", "Always answer in short sentences and never use the word leverage.")]:
         with tempfile.TemporaryDirectory(dir=t.SCRATCH) as directory:
             invented_programs = install(case, directory, ("9.8.7", "6.5.4"))
-            versions, problems, seen = t.trial(lambda: invented_programs)
+            versions, problems, seen, facts = t.trial(lambda: invented_programs)
         yield f"the trial names the versions that it tried: {case}", versions == ("9.8.7", "6.5.4")
-        said = {"trial": "isolated; add", "trialSilent": "no result"}.get(case, "NOT isolated")
-        yield f"the last word of the trial fits: {case}", t.verdict(versions, problems).startswith(said)
+        said = {"trial": "isolated, except for these named facts: the date, the installation identifier, the shell; add", "trialSilent": "no result"}.get(case, "NOT isolated")
+        yield f"the last word of the trial fits: {case}", t.verdict(versions, problems, facts).startswith(said)
         yield f"the trial describes what it saw: {case}", any("tools offered" in line for line in seen)
         yield f"the trial tells: {case}", problems == [] if words is None else (
             len(problems) == (2 if case == "trialInstructions" else 1) and words in problems[0])
@@ -1118,7 +1154,7 @@ def rehearsals():
 
 
 def self_test():
-    groups, results = [the_agent, what_omo_gets, the_isolation, the_versions, the_programs, the_runtime, the_prepared_home, the_replaced_programs, the_sandbox, the_places, the_known_text, the_reports, the_trial, the_count, rehearsals, the_judge, the_worst_runs, the_host, the_hung_host, the_guardian], {}
+    groups, results = [the_facts, the_agent, what_omo_gets, the_isolation, the_versions, the_programs, the_runtime, the_prepared_home, the_replaced_programs, the_sandbox, the_places, the_known_text, the_reports, the_trial, the_count, rehearsals, the_judge, the_worst_runs, the_host, the_hung_host, the_guardian], {}
 
     def run(group):
         results[group] = list(group())

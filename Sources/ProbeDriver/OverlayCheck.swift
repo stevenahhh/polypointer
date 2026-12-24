@@ -257,6 +257,10 @@ enum OverlayCheck {
         guard let event = half.event(), let read = NSEvent(cgEvent: event) else { return check("3w: a click on a window of ProbeDriver can be made", false) }
         check("3w: a click on a window of ProbeDriver can be made", read.window === panel && read.locationInWindow == CGPoint(x: 30, y: 260)
             && event.location == half.point)
+        let beside = ClickHalfOrder(
+            isDown: true, point: CGPoint(x: half.point.x + 5, y: half.point.y), window: half.window, inWindow: half.inWindow, style: .forged,
+            way: .processWindow, pid: getpid(), tag: 5, time: half.time)
+        check("3w: a click whose two points do not agree is not made", beside.event() == nil)
         check("3w: its forged fields are set", event.timestamp == half.time && event.getIntegerValueField(.eventSourceUnixProcessID) == 0
             && event.getIntegerValueField(.eventSourceStateID) == 1 && event.getIntegerValueField(.eventTargetUnixProcessID) == Int64(getpid()))
     }

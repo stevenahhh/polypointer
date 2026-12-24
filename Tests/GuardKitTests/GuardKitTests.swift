@@ -26,6 +26,7 @@ import Testing
     private let validity = FakeValidity()
     private let monitor = FakeMonitor()
     private let focus = FakeFocus()
+    private let target = FakeTarget()
     private let clock = FakeClock()
 
     private func takeover(
@@ -34,7 +35,7 @@ import Testing
     ) -> PointerTakeover {
         PointerTakeover(
             hands: hands ?? FakeHands(record), person: person, monitor: monitor ?? self.monitor, holds: holds ?? FakeHolds(record),
-            focus: focus ?? self.focus, clock: clock, releaseLimit: releaseLimit
+            focus: focus ?? self.focus, target: target, clock: clock, releaseLimit: releaseLimit
         )
     }
 
@@ -102,7 +103,7 @@ import Testing
         for loss in [{ $0.0.goBlind() }, { $0.1.now { $0.isSecureInputOn = true } }] as [@Sendable ((FakeMonitor, FakePerson)) -> Void] {
             let record = Record()
             let takeover = PointerTakeover(
-                hands: FakeHands(record), person: person, monitor: monitor, holds: FakeHolds(record), focus: focus, clock: clock,
+                hands: FakeHands(record), person: person, monitor: monitor, holds: FakeHolds(record), focus: focus, target: target, clock: clock,
                 releaseLimit: .seconds(5)
             )
             let result = await run(takeover, { [monitor, person] gesture, permit throws(ActionError) in
@@ -132,7 +133,7 @@ import Testing
             let person = FakePerson()
             person.now(change)
             let takeover = PointerTakeover(
-                hands: FakeHands(record), person: person, monitor: monitor, holds: FakeHolds(record), focus: focus, clock: clock,
+                hands: FakeHands(record), person: person, monitor: monitor, holds: FakeHolds(record), focus: focus, target: target, clock: clock,
                 releaseLimit: .seconds(5)
             )
             #expect(await run(takeover, drag()) == .failure(.notDispatched(.humanPresent)))
@@ -197,6 +198,37 @@ import Testing
         guard case .failure(.dispatchedUnverified) = atTheEnd else { return #expect(Bool(false), "never restored: \(atTheEnd)") }
     }
 
+    @Test func anotherSpaceEndsItAtOnce() async {
+        let hands = FakeHands(record)
+        let result = await run(takeover(hands: hands), drag { [target, record, untilTheDrag, undone] _, _ in
+            target.changeSpace()
+            await hands.returned.wait()
+            #expect(record.all.starts(with: untilTheDrag + undone.dropLast()), "while the gesture has not noticed")
+        })
+        #expect(record.all == untilTheDrag + undone)
+        guard case .failure(.dispatchedUnverified) = result else { return #expect(Bool(false), "\(result)") }
+    }
+
+    @Test func nothingIsPostedIntoAnotherWindow() async {
+        let result = await run(takeover(), drag { [target] _, _ in target.cover() })
+        #expect(record.all == untilTheDrag + undone)
+        guard case .failure(.dispatchedUnverified) = result else { return #expect(Bool(false), "\(result)") }
+        let covered = await run(takeover(), { gesture, permit throws(ActionError) in try await gesture.press(.left, permit, .leftDown) })
+        #expect(covered == .failure(.notDispatched(.surroundingsChanged)))
+        let onItsWay = await run(takeover(), { gesture, permit throws(ActionError) in try gesture.post(permit, .move) })
+        #expect(onItsWay == .success(.restored), "a movement with nothing held may cross other windows")
+    }
+
+    @Test func whatIsDroppedInAnotherWindowIsNoSuccess() async {
+        let result = await run(takeover(), { [target] gesture, permit throws(ActionError) in
+            try await gesture.press(.left, permit, .leftDown)
+            target.cover()
+            gesture.letGo(.left)
+        })
+        #expect(record.all.filter { $0 == "up button 0" }.count == 1)
+        guard case .failure(.dispatchedUnverified) = result else { return #expect(Bool(false), "\(result)") }
+    }
+
     @Test func noEventOfAnotherKindGetsThrough() async {
         for event in [{ .leftDown }, { .leftUp }, { .mouse(.mouseMoved, from: .hidSystemState) }] as [@Sendable () -> CGEvent] {
             let result = await run(takeover(), { gesture, permit throws(ActionError) in try gesture.post(permit, event()) })
@@ -223,7 +255,7 @@ import Testing
         for refusal in [ActionError.stopped, .deadline] {
             let (record, validity) = (Record(), FakeValidity())
             let takeover = PointerTakeover(
-                hands: FakeHands(record), person: person, monitor: monitor, holds: FakeHolds(record), focus: focus, clock: clock,
+                hands: FakeHands(record), person: person, monitor: monitor, holds: FakeHolds(record), focus: focus, target: target, clock: clock,
                 releaseLimit: .seconds(5)
             )
             let result: Result<Void, ActionError>
@@ -293,7 +325,7 @@ import Testing
         for _ in 0..<1000 {
             let record = Record()
             let takeover = PointerTakeover(
-                hands: FakeHands(record), person: person, monitor: monitor, holds: FakeHolds(record), focus: focus, clock: clock,
+                hands: FakeHands(record), person: person, monitor: monitor, holds: FakeHolds(record), focus: focus, target: target, clock: clock,
                 releaseLimit: .seconds(5)
             )
             async let result = run(takeover, { [monitor] gesture, permit throws(ActionError) in
@@ -306,6 +338,31 @@ import Testing
             #expect(all.filter { $0 == "down button 0" }.count == all.filter { $0 == "up button 0" }.count)
             if let up = all.firstIndex(of: "up button 0") { #expect(!all[up...].contains("down button 0") && !all[up...].contains("move")) }
         }
+    }
+}
+
+@Suite struct ScreenWindowTests {
+    private let target = WindowRef(pid: 200, windowID: 10)
+
+    private func window(_ pid: Int32, _ id: UInt32, layer: Int = 0, x: Double = 0, isVisible: Bool = true) -> ScreenWindow {
+        ScreenWindow(
+            window: WindowRef(pid: pid, windowID: id), layer: layer, frame: CGRect(x: x, y: 0, width: 100, height: 100), isVisible: isVisible
+        )
+    }
+
+    private func isOnTop(_ windows: ScreenWindow...) -> Bool {
+        ScreenWindow.isOnTop(target, at: CGPoint(x: 50, y: 50), in: windows, ownPid: 1)
+    }
+
+    @Test func onlyTheApprovedWindowAndTheMenusOfItsAppCount() {
+        let approved = window(200, 10)
+        #expect(isOnTop(approved, window(300, 30)))
+        #expect(isOnTop(window(200, 11, layer: 101), approved), "a menu")
+        #expect(isOnTop(window(1, 5, layer: 25), window(300, 30, isVisible: false), window(300, 31, x: 500), approved))
+        #expect(!isOnTop(window(200, 11), approved), "another window of the app")
+        #expect(!isOnTop(window(300, 30), approved))
+        #expect(!isOnTop(window(400, 40, layer: 20), approved), "the Dock during Mission Control")
+        #expect(!isOnTop())
     }
 }
 
@@ -322,13 +379,17 @@ import Testing
         #expect(!seen.contains(marker) && !seen.contains("7"))
 
         let gesture = PointerGesture(
-            seat: FakeValidity.seat, start: .zero, hands: FakeHands(Record()), person: FakePerson(), holds: FakeHolds(Record()),
-            clock: FakeClock(), releaseLimit: .seconds(5)
+            seat: FakeValidity.seat, window: WindowRef(pid: 200, windowID: 10), start: .zero, hands: FakeHands(Record()),
+            person: FakePerson(), holds: FakeHolds(Record()), target: FakeTarget(), clock: FakeClock(), releaseLimit: .seconds(5)
         )
         gesture.cut(signal == .input ? .person : .unseen)
         dump(gesture.end(.finished), to: &seen)
         dump(gesture, to: &seen)
         #expect(!seen.contains(marker))
+    }
+
+    @Test func theTapAsksForGesturesOfTheTrackpad() {
+        for type in [18, 19, 20, 29, 30, 31, 32] { #expect(TapPersonMonitor.mask & 1 << type != 0) }
     }
 
     @Test func onlyTheTagOfThisAppIsNotThePerson() throws {

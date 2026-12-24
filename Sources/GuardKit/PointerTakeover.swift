@@ -26,6 +26,7 @@ public final class PointerTakeover: Sendable {
     private let monitor: any PersonMonitor
     private let holds: any HoldReporting
     private let focus: any TakeoverFocus
+    private let target: any PointerTarget
     private let clock: any EngineClock
     private let releaseLimit: DispatchTimeInterval
     /// There is one cursor, so there is one gesture at a time.
@@ -35,16 +36,17 @@ public final class PointerTakeover: Sendable {
     public convenience init(tag: Int64, holds: any HoldReporting, focus: any TakeoverFocus, clock: any EngineClock) {
         self.init(
             hands: SystemPointerHands(tag: tag), person: SystemPersonInput(), monitor: TapPersonMonitor(tag: tag), holds: holds,
-            focus: focus, clock: clock, releaseLimit: .milliseconds(100)
+            focus: focus, target: SystemPointerTarget(), clock: clock, releaseLimit: .milliseconds(100)
         )
     }
 
     init(
         hands: any PointerHands, person: any PersonInput, monitor: any PersonMonitor, holds: any HoldReporting,
-        focus: any TakeoverFocus, clock: any EngineClock, releaseLimit: DispatchTimeInterval
+        focus: any TakeoverFocus, target: any PointerTarget, clock: any EngineClock, releaseLimit: DispatchTimeInterval
     ) {
         (self.hands, self.person, self.monitor) = (hands, person, monitor)
-        (self.holds, self.focus, self.clock, self.releaseLimit) = (holds, focus, clock, releaseLimit)
+        (self.holds, self.focus, self.target) = (holds, focus, target)
+        (self.clock, self.releaseLimit) = (clock, releaseLimit)
     }
 
     /// Whether to offer it at all. It waits for nothing.
@@ -57,7 +59,10 @@ public final class PointerTakeover: Sendable {
     ) async throws(ActionError) -> (T, HumanGuard.Report) {
         guard permit.guardPlan == .takeOverPointer, isAvailable else { throw .notDispatched(.unsupported) }
         guard let start = hands.cursor else { throw .notDispatched(.humanPresent) }
-        let gesture = PointerGesture(seat: permit.seat, start: start, hands: hands, person: person, holds: holds, clock: clock, releaseLimit: releaseLimit)
+        let gesture = PointerGesture(
+            seat: permit.seat, window: permit.window, start: start, hands: hands, person: person, holds: holds, target: target,
+            clock: clock, releaseLimit: releaseLimit
+        )
         guard current.withLock({ running in
             guard running == nil else { return false }
             running = gesture
@@ -71,6 +76,8 @@ public final class PointerTakeover: Sendable {
         gesture.watch(with: watch)
         let holdWatch = holds.whenLost { gesture.cut(.unguarded) }
         defer { holdWatch.stop() }
+        let spaceWatch = target.watchSpace { gesture.cut(.moved) }
+        defer { spaceWatch.stop() }
         guard await isComposing() == false, person.isPressing == false, !gesture.isOver else {
             _ = gesture.end(.finished)
             throw .notDispatched(.humanPresent)
@@ -85,13 +92,14 @@ public final class PointerTakeover: Sendable {
 
         switch ending.cause {
         case .released: throw .stopped
-        case .person, .unseen, .unguarded:
-            guard ending.posted > 0 else { throw .notDispatched(ending.cause == .unguarded ? .unsupported : .humanPresent) }
-            let why = switch ending.cause {
-            case .person: "the person used the mouse or the keyboard"
-            case .unseen: "input of the person could not be seen"
-            default: "nobody would have let go after a crash"
+        case .person, .unseen, .unguarded, .moved:
+            let (reason, why): (NotDispatchedReason, String) = switch ending.cause {
+            case .person: (.humanPresent, "the person used the mouse or the keyboard")
+            case .moved: (.surroundingsChanged, "another window came under the pointer")
+            case .unguarded: (.unsupported, "nobody would have let go after a crash")
+            default: (.humanPresent, "input of the person could not be seen")
             }
+            guard ending.posted > 0 else { throw .notDispatched(reason) }
             throw .dispatchedUnverified(Observation("stopped, because \(why)"))
         case .finished:
             guard ending.isComplete else { throw .dispatchedUnverified(Observation("an event hangs, so nothing is known about its end")) }
@@ -129,7 +137,7 @@ public final class PointerTakeover: Sendable {
 
 /// One running takeover. Every event goes through `post`, `press` or `letGo`.
 public final class PointerGesture: Sendable {
-    enum Cause: Sendable { case finished, person, unseen, unguarded, released }
+    enum Cause: Sendable { case finished, person, unseen, unguarded, moved, released }
 
     struct Ending: Sendable {
         let cause: Cause
@@ -156,10 +164,12 @@ public final class PointerGesture: Sendable {
     static let hurry = Duration.milliseconds(500)
 
     let seat: SeatID
+    private let window: WindowRef
     private let start: CGPoint
     private let hands: any PointerHands
     private let person: any PersonInput
     private let holds: any HoldReporting
+    private let target: any PointerTarget
     private let clock: any EngineClock
     private let releaseLimit: DispatchTimeInterval
     private let state = Mutex(State())
@@ -169,11 +179,12 @@ public final class PointerGesture: Sendable {
     private let queue = DispatchQueue(label: "PointerTakeover", qos: .userInteractive)
 
     init(
-        seat: SeatID, start: CGPoint, hands: any PointerHands, person: any PersonInput, holds: any HoldReporting,
-        clock: any EngineClock, releaseLimit: DispatchTimeInterval
+        seat: SeatID, window: WindowRef, start: CGPoint, hands: any PointerHands, person: any PersonInput,
+        holds: any HoldReporting, target: any PointerTarget, clock: any EngineClock, releaseLimit: DispatchTimeInterval
     ) {
-        (self.seat, self.start, self.hands, self.releaseLimit) = (seat, start, hands, releaseLimit)
-        (self.person, self.holds, self.clock) = (person, holds, clock)
+        (self.seat, self.window, self.start, self.hands) = (seat, window, start, hands)
+        (self.person, self.holds, self.target) = (person, holds, target)
+        (self.clock, self.releaseLimit) = (clock, releaseLimit)
     }
 
     /// For an event that holds nothing down, such as a movement. One that presses or lets go is refused.
@@ -197,6 +208,8 @@ public final class PointerGesture: Sendable {
 
     /// Lets go of it. This needs no permission, and does nothing if it was let go already.
     public func letGo(_ input: HeldInput) {
+        // It is let go in any case, but what is dropped in another window is no success.
+        if let cursor = hands.cursor, !target.isOnTop(window, at: cursor) { cut(.moved) }
         // If an event hangs, the end of the gesture lets go.
         guard turn.wait(timeout: .now() + releaseLimit) == .success else { return }
         defer { turn.signal() }
@@ -273,6 +286,9 @@ public final class PointerGesture: Sendable {
         let isSeen = state.withLock { $0.watch?.isSeeing ?? false } && !person.isSecureInputOn
         if !isSeen { cut(.unseen) }
         if !holds.isAvailable { cut(.unguarded) }
+        // On its way to the window the pointer crosses others, which is harmless while nothing is held.
+        let isOnItsWay = event.type == .mouseMoved && state.withLock { $0.held.isEmpty }
+        if !isOnItsWay, !target.isOnTop(window, at: event.location) { cut(.moved) }
         guard !isOver else { throw .stopped }
         // Without any lock, because the engine asks the backend from inside this call.
         try permit.authorize()

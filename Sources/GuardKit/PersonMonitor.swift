@@ -1,4 +1,4 @@
-import CoreGraphics
+import AppKit
 import Foundation
 
 /// All that is ever kept of an event of the person.
@@ -19,7 +19,8 @@ public protocol PersonWatch: Sendable {
 }
 
 /// Sees every key, button, movement and scroll that does not carry the tag of this app. What another program
-/// posts counts as the person's. Media keys and trackpad gestures are not seen.
+/// posts counts as the person's. Media keys are not seen. Whether the tap gets gestures of the trackpad is not
+/// documented; `PointerTarget` sees what they do to the screen.
 public struct TapPersonMonitor: PersonMonitor {
     private let tag: Int64
 
@@ -29,6 +30,15 @@ public struct TapPersonMonitor: PersonMonitor {
     public func watch(_ report: @escaping @Sendable (PersonSignal) -> Void) -> (any PersonWatch)? {
         TapWatch(tag: tag, report: report)
     }
+
+    private static let eventTypes: [CGEventType] = [
+        .keyDown, .keyUp, .flagsChanged, .leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp, .otherMouseDown, .otherMouseUp,
+        .mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged, .scrollWheel, .tabletPointer, .tabletProximity,
+    ]
+    /// Core Graphics has no names for these, AppKit has.
+    private static let gestureTypes: [NSEvent.EventType] = [.gesture, .beginGesture, .endGesture, .swipe, .magnify, .smartMagnify, .rotate]
+    static let mask = (eventTypes.map { CGEventMask($0.rawValue) } + gestureTypes.map { CGEventMask($0.rawValue) })
+        .reduce(CGEventMask(0)) { $0 | 1 << $1 }
 
     /// Nil for an event of this app.
     static func signal(_ type: CGEventType, _ event: CGEvent, tag: Int64) -> PersonSignal? {
@@ -46,15 +56,10 @@ private final class TapWatch: PersonWatch, @unchecked Sendable {
 
     init?(tag: Int64, report: @escaping @Sendable (PersonSignal) -> Void) {
         (self.tag, self.report) = (tag, report)
-        let types: [CGEventType] = [
-            .keyDown, .keyUp, .flagsChanged, .leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp, .otherMouseDown,
-            .otherMouseUp, .mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged, .scrollWheel,
-            .tabletPointer, .tabletProximity,
-        ]
         // It only listens, so nothing of the person waits for this app.
         tap = CGEvent.tapCreate(
             tap: .cgSessionEventTap, place: .headInsertEventTap, options: .listenOnly,
-            eventsOfInterest: types.reduce(0) { $0 | 1 << CGEventMask($1.rawValue) },
+            eventsOfInterest: TapPersonMonitor.mask,
             callback: { _, type, event, info in
                 info.map { Unmanaged<TapWatch>.fromOpaque($0).takeUnretainedValue().saw(type, event) }
                 return Unmanaged.passUnretained(event)

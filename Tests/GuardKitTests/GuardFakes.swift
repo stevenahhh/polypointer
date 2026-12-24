@@ -85,6 +85,25 @@ final class FakeHands: PointerHands {
     }
 }
 
+final class FakeTarget: PointerTarget {
+    private struct Watch: PersonWatch {
+        var isSeeing: Bool { true }
+        func stop() {}
+    }
+
+    private let state = Mutex<(isOnTop: Bool, changed: (@Sendable () -> Void)?)>((true, nil))
+
+    func watchSpace(_ changed: @escaping @Sendable () -> Void) -> any PersonWatch {
+        state.withLock { $0.changed = changed }
+        return Watch()
+    }
+
+    func isOnTop(_ window: WindowRef, at point: CGPoint) -> Bool { state.withLock { $0.isOnTop } }
+
+    func cover() { state.withLock { $0.isOnTop = false } }
+    func changeSpace() { state.withLock { $0.changed }?() }
+}
+
 final class FakeProcessHands: ProcessHands {
     let record = Record()
     func post(_ event: CGEvent, to pid: Int32) { record.add("\(event.name) to \(pid)") }

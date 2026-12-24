@@ -56,6 +56,8 @@ enum Message: String, CaseIterable, Sendable {
     case promptWaitingOne = "prompt.waiting.one"
     case promptWaitingMore = "prompt.waiting.more"
     case promptCancel = "prompt.cancel"
+    case promptNeedsClick = "prompt.needsClick"
+    case promptButtonHelp = "prompt.button.help"
     case promptNewAppReach = "prompt.newApp.reach"
     case promptNewAppMore = "prompt.newApp.more"
     case promptNewAppTitle = "prompt.newApp.title"

@@ -49,6 +49,8 @@
 "prompt.waiting.one" = "요청 1건이 더 기다리고 있습니다";
 "prompt.waiting.more" = "요청 %1$@건이 더 기다리고 있습니다";
 "prompt.cancel" = "취소";
+"prompt.needsClick" = "실제 마우스나 트랙패드로 클릭해야 합니다. VoiceOver로는 버튼을 누를 수 없습니다.";
+"prompt.button.help" = "실제 마우스나 트랙패드로 클릭해야 합니다.";
 "prompt.newApp.reach" = "이 앱의 에이전트는 보호되지 않은 모든 창을 읽고 조작할 수 있습니다.";
 "prompt.newApp.more" = "허용에 관한 추가 정보";
 "prompt.newApp.title" = "이 앱의 에이전트 연결을 허용할까요?";

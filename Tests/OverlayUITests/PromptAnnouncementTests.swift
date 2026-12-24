@@ -70,14 +70,15 @@ struct PromptAnnouncementTests {
         let app = Fixture.app(.team(identifier: hostile, team: hostile), name: hostile, path: "/" + hostile)
         for subject in [PromptSubject.action(Fixture.request(label: hostile)), .newApp(app), .resume] {
             let content = PromptContent(subject, names: names)
-            #expect(content.announcement == content.title + " " + content.voiceOverHelp)
+            #expect(content.announcement == content.title + " " + names.text(.promptNeedsClick))
             #expect(!content.announcement.contains("Approved"))
-            #expect(content.announcement.contains("F5"))
 
             let view = PromptView(content, onDown: { _, _ in }, onUp: { _, _ in })
             let parts = Self.all(in: view)
             let buttons = parts.compactMap { $0 as? ClickOnlyButton }
-            #expect(buttons.count == 2 && buttons.allSatisfy { $0.accessibilityHelp() == content.voiceOverHelp })
+            #expect(buttons.count == 2 && buttons.allSatisfy { $0.accessibilityHelp() == content.buttonHelp })
+            // The way to click with VoiceOver is long, so it is said once.
+            #expect(view.accessibilityHelp() == content.voiceOverHelp && content.voiceOverHelp.contains("F5"))
             let shown = parts.compactMap { ($0 as? NSTextField)?.stringValue }
             #expect(shown.contains(content.hint) && !shown.contains { $0.contains("F5") })
         }

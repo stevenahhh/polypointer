@@ -48,7 +48,7 @@ final class PromptView: NSView {
         setAccessibilityElement(true)
         setAccessibilityRole(.group)
         setAccessibilityLabel(content.title)
-        setAccessibilityHelp(content.hint)
+        setAccessibilityHelp(content.voiceOverHelp)
         update(PromptState())
         setFrameSize(fittingSize)
     }
@@ -179,7 +179,7 @@ final class PromptView: NSView {
         add(hint, below: 14)
         buttons = [(PromptChoice.deny, content.deny), (.approve, content.approve)].map { choice, title in
             ClickOnlyButton(
-                title: title, help: content.voiceOverHelp, onDown: { onDown(choice, $0) },
+                title: title, help: content.buttonHelp, onDown: { onDown(choice, $0) },
                 onUp: { inside, input in onUp(inside ? choice : nil, input) }
             )
         }

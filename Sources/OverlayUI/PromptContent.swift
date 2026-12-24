@@ -55,6 +55,7 @@ struct PromptContent: Equatable {
     let announcement: String
     /// How to answer with VoiceOver, whose own press does not count: any program could send one.
     let voiceOverHelp: String
+    let buttonHelp: String
 
     @MainActor
     init(_ subject: PromptSubject, names: SeatNames, styles: TextStyles = TextStyles()) {
@@ -63,6 +64,7 @@ struct PromptContent: Equatable {
         hint = text(.promptHint)
         refusal = text(.promptRefused)
         voiceOverHelp = text(.promptVoiceOver)
+        buttonHelp = text(.promptButtonHelp)
         more = text(.promptNewAppMore)
         switch subject {
         case .action(let request):
@@ -96,7 +98,7 @@ struct PromptContent: Equatable {
             note = text(.promptResumeNote)
             (deny, approve) = (text(.promptCancel), text(.promptResume))
         }
-        announcement = "\(title) \(voiceOverHelp)"
+        announcement = "\(title) \(text(.promptNeedsClick))"
     }
 
     func waiting(_ count: Int) -> String {

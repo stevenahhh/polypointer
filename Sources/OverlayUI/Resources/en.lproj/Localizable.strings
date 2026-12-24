@@ -49,6 +49,8 @@
 "prompt.waiting.one" = "1 more request is waiting";
 "prompt.waiting.more" = "%1$@ more requests are waiting";
 "prompt.cancel" = "Cancel";
+"prompt.needsClick" = "Needs a real click; VoiceOver cannot press the buttons.";
+"prompt.button.help" = "Needs a real click.";
 "prompt.newApp.reach" = "Its agents can read and use any window that is not protected.";
 "prompt.newApp.more" = "More about allowing";
 "prompt.newApp.title" = "Let this app connect agents?";

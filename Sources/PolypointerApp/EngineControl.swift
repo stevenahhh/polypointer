@@ -1,3 +1,4 @@
+import Foundation
 import OverlayUI
 import SeatCore
 import SeatEngine
@@ -6,20 +7,25 @@ import Synchronization
 /// The app's hold on the engine until the process is gone. Nothing here needs the main thread, which
 /// can be busy or stuck when it matters most.
 final class EngineControl: SeatControl {
+    /// Blocks the thread until the signal or for this long. Returns whether the signal came.
+    typealias Wait = @Sendable (DispatchSemaphore, Duration) -> Bool
+
     /// Longer than an orderly shutdown takes at worst: releasing input and telling every agent its
     /// receipts, each within its own limit. Like the limits of the agents it counts awake time only.
     static let endLimit = Duration.seconds(10)
+    /// For each of the two attempts to release input after that. The engine gives a release 2 s.
+    static let releaseLimit = Duration.seconds(3)
 
     private let host: SeatHost
     private let session: Session
-    private let awakeClock: any EngineClock
+    private let wait: Wait
     private let endProcess: @Sendable () -> Void
     private let ending = Mutex(false)
 
-    init(host: SeatHost, session: Session, awakeClock: any EngineClock, endProcess: @escaping @Sendable () -> Void) {
+    init(host: SeatHost, session: Session, wait: @escaping Wait, endProcess: @escaping @Sendable () -> Void) {
         self.host = host
         self.session = session
-        self.awakeClock = awakeClock
+        self.wait = wait
         self.endProcess = endProcess
     }
 
@@ -38,7 +44,8 @@ final class EngineControl: SeatControl {
     }
 
     /// The first step of every way to quit. It stops the engine, waits for nothing and works on any
-    /// thread. If the process is still there after `endLimit`, it releases what is held and ends it.
+    /// thread. If the process is still there after `endLimit`, it releases what is held and ends it. That
+    /// runs on a thread of its own: tasks need the engine or a free thread, which may be what hangs.
     func beginEnd() {
         let isFirst = ending.withLock { ending in
             defer { ending = true }
@@ -46,11 +53,20 @@ final class EngineControl: SeatControl {
         }
         guard isFirst else { return }
         Task.detached(priority: .userInitiated) { [host] in await host.stopAll() }
-        Task.detached { [self] in
-            try? await awakeClock.sleep(until: awakeClock.now + Self.endLimit)
-            await closeSeats()
+        Thread.detachNewThread { [self] in
+            _ = wait(DispatchSemaphore(value: 0), Self.endLimit)
+            if !finishes({ [self] in await closeSeats() }) { _ = finishes { [host] in await host.releaseAtOnce() } }
             endProcess()
         }
+    }
+
+    private func finishes(_ release: @escaping @Sendable () async -> Void) -> Bool {
+        let done = DispatchSemaphore(value: 0)
+        Task.detached(priority: .userInitiated) {
+            await release()
+            done.signal()
+        }
+        return wait(done, Self.releaseLimit)
     }
 
     /// Returns when a stop has arrived and no action holds input any more.

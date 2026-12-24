@@ -42,6 +42,38 @@ final class TestClock: EngineClock {
     }
 }
 
+/// The waits of the thread that ends the process. None passes by itself.
+final class FakeWaits: Sendable {
+    private let state = Mutex<(running: [(Duration, DispatchSemaphore)], over: [Duration])>(([], []))
+
+    func wait(for signal: DispatchSemaphore, _ limit: Duration) -> Bool {
+        let isOver = state.withLock { state in
+            if let place = state.over.firstIndex(of: limit) {
+                state.over.remove(at: place)
+                return true
+            }
+            state.running.append((limit, signal))
+            return false
+        }
+        if isOver { return false }
+        signal.wait()
+        // Whoever ended the limit took the entry.
+        return state.withLock { state in
+            guard let place = state.running.firstIndex(where: { $0.1 === signal }) else { return false }
+            state.running.remove(at: place)
+            return true
+        }
+    }
+
+    /// Ends one wait of this length, the running one or else the next.
+    func expire(_ limit: Duration) {
+        state.withLock { state in
+            guard let place = state.running.firstIndex(where: { $0.0 == limit }) else { return state.over.append(limit) }
+            state.running.remove(at: place).1.signal()
+        }
+    }
+}
+
 final class FakeWindowServer: WindowServer {
     private let state = Mutex<(listed: [WindowInfo], next: [WindowInfo]?)>(([], nil))
 

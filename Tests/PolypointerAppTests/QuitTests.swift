@@ -58,6 +58,28 @@ final class HoldingBackend: InputBackend {
     }
 }
 
+/// Its `offer` blocks the engine, which no backend may do.
+final class StuckBackend: InputBackend {
+    let kind = BackendKind.accessibility
+    let free = DispatchSemaphore(value: 0), isAsked = Shared(false)
+    private let onRelease: @Sendable () -> Void
+
+    init(onRelease: @escaping @Sendable () -> Void) { self.onRelease = onRelease }
+
+    func offer(_ intent: Intent, context: OfferContext) -> Offer? {
+        isAsked.set(true)
+        free.wait()
+        free.signal()
+        return nil
+    }
+
+    func perform(_ intent: Intent, permit: borrowing ActionPermit) async throws(ActionError) -> Delivery {
+        throw .notDispatched(.unsupported)
+    }
+
+    func releaseAll(seat: SeatID) async { onRelease() }
+}
+
 /// From the quit to the end of the process. One at a time, because a signal reaches every app here.
 @MainActor
 @Suite(.serialized) struct QuitTests {
@@ -136,12 +158,45 @@ final class HoldingBackend: InputBackend {
         app.composition.control.beginEnd()
         try await eventually("the engine stopped") { await app.host.snapshot().isStopped }
         #expect(!ended.value)
-        try await eventually("the process ended") {
-            app.clock.expire(upTo: EngineControl.endLimit)
-            return ended.value
-        }
+        app.waits.expire(EngineControl.endLimit)
+        try await eventually("the process ended") { ended.value }
         #expect(!endedBeforeRelease.value.isEmpty && !endedBeforeRelease.value.contains(true))
         #expect(await app.leases().isEmpty)
+        withExtendedLifetime(agent) {}
+        await app.stop()
+    }
+
+    /// No stop and no closing of a seat gets through then, so the backends are asked directly.
+    @Test func aStuckEngineDoesNotKeepTheProcessOrItsInput() async throws {
+        let ended = Shared(false), endedBeforeRelease = Shared<[Bool]>([])
+        let backend = StuckBackend(onRelease: { endedBeforeRelease.set(endedBeforeRelease.value + [ended.value]) })
+        let app = try TestApp(drivers: Drivers(backends: [backend], readers: [HarmlessReader()]), onProcessEnd: { ended.set(true) })
+        try await app.start()
+        let agent = try await app.agent(leasing: Desk.first)
+        try await eventually("the focus is known") { await app.isFocusKnown() }
+        async let receipt = agent.click()
+        try await eventually("the engine is stuck") { backend.isAsked.value }
+        app.composition.control.beginEnd()
+        app.waits.expire(EngineControl.endLimit)
+        app.waits.expire(EngineControl.releaseLimit)
+        try await eventually("the process ended") { ended.value }
+        #expect(endedBeforeRelease.value == [false])
+        backend.free.signal()
+        _ = try await receipt
+        await app.stop()
+    }
+
+    /// The release may hang as well.
+    @Test func aStuckReleaseDoesNotKeepTheProcess() async throws {
+        let free = Shared(false), ended = Shared(false)
+        let backend = FakeBackend(onRelease: { while !free.value { await Task.yield() } })
+        let app = try TestApp(drivers: Drivers(backends: [backend], readers: [HarmlessReader()]), onProcessEnd: { ended.set(true) })
+        try await app.start()
+        let agent = try await app.agent(leasing: Desk.first)
+        app.composition.control.beginEnd()
+        for limit in [EngineControl.endLimit, EngineControl.releaseLimit, EngineControl.releaseLimit] { app.waits.expire(limit) }
+        try await eventually("the process ended") { ended.value }
+        free.set(true)
         withExtendedLifetime(agent) {}
         await app.stop()
     }

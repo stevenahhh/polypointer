@@ -32,6 +32,8 @@ struct AppEdges {
     var session = SessionEdge.live
     /// For limits on how long a client may take.
     var awakeClock: any EngineClock = AwakeClock()
+    /// Counts awake time.
+    var waitForEnd: EngineControl.Wait = { $0.wait(timeout: .now() + $1 / .seconds(1)) == .success }
     /// At once, since whatever would still run at an orderly exit may be what hangs.
     var endProcess: @Sendable () -> Void = { _exit(1) }
 
@@ -74,7 +76,7 @@ final class Composition {
             classifier: TargetClassifier(drivers: drivers), gate: prompts, guardPolicy: drivers.guardPolicy, limits: engineLimits,
             session: { session.stopCause() }
         )
-        let control = EngineControl(host: host, session: session, awakeClock: edges.awakeClock, endProcess: edges.endProcess)
+        let control = EngineControl(host: host, session: session, wait: edges.waitForEnd, endProcess: edges.endProcess)
 
         let menu = AppMenu(
             features: features, permissions: edges.permissions, canAct: !drivers.backends.isEmpty, text: edges.text, quit: quit

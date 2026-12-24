@@ -64,6 +64,7 @@ final class TestApp {
     private(set) var quits = 0
     let sessionStop = Shared<StopCause?>(nil)
     let timeAsleep = Shared(Duration.zero)
+    let waits = FakeWaits()
     private var sessionHandler: (@MainActor (StopCause) -> Void)?
     private let first: TestApp?
 
@@ -122,6 +123,7 @@ final class TestApp {
             },
             stopCause: { [sessionStop] in sessionStop.value }, timeAsleep: { [timeAsleep] in timeAsleep.value }
         )
+        edges.waitForEnd = { [waits] in waits.wait(for: $0, $1) }
         edges.endProcess = { [processEnded] in
             processEnded.set(true)
             onProcessEnd()

@@ -47,6 +47,8 @@ final class CaptureCases {
         var pass = true
         var metrics: [String: Double] = [:]
         var detail: [String: Any] = [:]
+        /// Events for the result of the case, added up only when nothing interfered with the trial.
+        var tally: [String: Int] = [:]
     }
 
     private let name: String
@@ -60,6 +62,7 @@ final class CaptureCases {
 
     private var valid = 0, passed = 0, failed = 0
     private var errors: [String: Int] = [:]
+    private var tally: [String: Int] = [:]
     private var untested: [String] = []
     private var summary: [String: Any] = [:]
     private var previousEnd = 0
@@ -109,6 +112,7 @@ final class CaptureCases {
         summary["passed"] = passed
         summary["failed"] = failed
         summary["errors"] = errors
+        if !tally.isEmpty { summary["tally"] = tally }
         if !untested.isEmpty { summary["untested"] = untested }
         let result = failed > 0 ? "failed" : untested.isEmpty && valid > 0 ? "passed" : "untested"
         summary["result"] = result
@@ -240,8 +244,6 @@ final class CaptureCases {
         try await focus("A")
         let first = await shoot(scene)
         guard var call = Self.call(in: first) else { throw Failure(description: "the first capture gave no picture") }
-        var hits = 0, refusedByScreenRect = 0
-        var refusals: [String: Int] = [:]
         for index in 0..<(limit ?? 50) {
             if change == "close", index > 0 { try await ask("restore", ["win": "B"]) }
             scene = try await place(Self.base)
@@ -285,19 +287,22 @@ final class CaptureCases {
                     outcome = self.judgeError(shot, errorsAllowed, trial)
                 }
                 if isHit {
-                    hits += 1
-                    if shot.image == nil { refusals[shot.seen.refusal?.rawValue ?? "\(shot.seen.error!)", default: 0] += 1 }
+                    outcome.tally["hits"] = 1
+                    if let error = shot.seen.error {
+                        outcome.tally["refused: \(shot.seen.refusal?.rawValue ?? "\(error)")"] = 1
+                    }
                 }
-                if CaptureRules.isRefusedByScreenRect(isHit: isHit, shot.seen.refusal) { refusedByScreenRect += 1 }
+                if CaptureRules.isRefusedByScreenRect(isHit: isHit, shot.seen.refusal) {
+                    outcome.tally["refusedByScreenRect"] = 1
+                }
                 outcome.metrics["hit"] = isHit ? 1 : 0
                 return outcome
             }
         }
-        summary["hits"] = hits
-        summary["refusedHits"] = refusals
+        let hits = tally["hits", default: 0]
         // Over all batches of one kind there must be 50, so a batch with fewer is no result of its own.
         if hits < 50 { untested.append("50 hits; this batch has \(hits), add up the batches") }
-        if change == "resizeBack", refusedByScreenRect == 0 {
+        if change == "resizeBack", tally["refusedByScreenRect", default: 0] == 0 {
             untested.append("no hit was refused by screenRect, which may be constant")
         }
     }
@@ -479,7 +484,6 @@ final class CaptureCases {
         let keys = 3
         var last = await shoot(scene)
         guard last.image != nil else { throw Untested(what: "a first picture") }
-        var hits = 0
         try await repeated(limit ?? 50, key: "A") { trial in
             let mark = self.session.mark
             // The last capture says how long this one will take: the keys go at 20, 40 and 60 percent.
@@ -497,8 +501,8 @@ final class CaptureCases {
             let shot = await capture
             last = shot
             let inside = posted.filter { CaptureRules.isInside($0.from, $0.to, shot.startedNs, shot.endedNs) }.count
-            if inside == keys { hits += 1 }
             var outcome = await self.judge(shot, scene, trial)
+            if inside == keys { outcome.tally["hits"] = 1 }
             outcome.metrics["keysDuringCapture"] = Double(inside)
             var arrived = 0
             _ = await self.session.waitFor(from: mark, timeout: 2) { event in
@@ -525,7 +529,7 @@ final class CaptureCases {
             outcome.metrics.merge(facts) { $1 }
             return outcome
         }
-        summary["capturesWithAllKeys"] = hits
+        let hits = tally["hits", default: 0]
         if hits < 50 { untested.append("50 captures with every key inside; this batch has \(hits), add up the batches") }
     }
 
@@ -617,6 +621,7 @@ final class CaptureCases {
             pass: outcome.pass, metrics: outcome.metrics, interference: session.interference(since: mark),
             detail: outcome.detail)
         previousEnd = mark
+        if counts { tally.merge(outcome.tally, uniquingKeysWith: +) }
         // A miss is a miss, also when another app came forward meanwhile.
         if !outcome.pass { failed += 1 }
         guard counts || !outcome.pass else { return false }

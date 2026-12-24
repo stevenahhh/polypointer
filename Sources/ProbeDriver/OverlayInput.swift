@@ -196,7 +196,7 @@ enum ClickStyle: String, Sendable {
 @MainActor
 final class OverlayPoster {
     private let tag: Int64
-    private let sentinel: HumanSentinel
+    let sentinel: HumanSentinel
     private let keySource = CGEventSource(stateID: .privateState)
     /// The press that was posted and not released yet.
     private var held: ClickHalfOrder?

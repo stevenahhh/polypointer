@@ -66,6 +66,7 @@ enum OverlayCheck {
         check("10c: a click that the menu took must stop", taken.failed == ["stopped": 0] && ignored.failed.isEmpty && !ignored.notMeasured.isEmpty)
         check("no shortcut in the menu", OverlayCases.shortcut(in: "Stop All Agents") == nil)
 
+        checkSecureInput(check)
         checkRules(check)
         func code(_ results: [String: OverlaySession.Result], complete: Bool = true) -> Int32 {
             OverlaySession.report(.clicks, end: "finished", results, [:], isComplete: complete).code
@@ -179,6 +180,36 @@ enum OverlayCheck {
         check("17: nothing to hear is no pass", isInvalid(voice(on: false)) && isInvalid(voice(menu: false)) && isInvalid(voice(prompt: false)))
         check("9: only a click on Allow after the jump counts (G5)", ClickRules.warped(click, hasJumped: true) == .pass
             && isInvalid(ClickRules.warped(click, hasJumped: false)) && isInvalid(ClickRules.warped([fact(true, 1, .field), fact(false, 1.1, .field)], hasJumped: true)))
+    }
+
+    private static func checkSecureInput(_ check: (String, Bool) -> Void) {
+        func refused(now: Double = 1, target: pid_t = 7, front: pid_t? = 7, holder: pid_t? = 7) -> Bool {
+            SecureInput.refusal(now: now, until: 1.5, target: target, front: front, holder: holder) != nil
+        }
+        check("10s: secure input is allowed for its time", !refused() && refused(now: 1.6) && SecureInput.longest == 1.5)
+        check("10s: only while ProbeTarget is in front", refused(front: 8) && refused(front: nil))
+        check("10s: only when ProbeTarget holds it", refused(holder: 8) && refused(holder: nil))
+
+        func isForeign(_ reading: Double?, post: (Double, Double)? = (5, 5.001)) -> Bool {
+            var watch = InputWatch(last: 1)
+            if let post {
+                watch.willPost(at: post.0)
+                watch.posted(at: post.1)
+            }
+            return watch.isForeign(reading)
+        }
+        check("10s: no new input, or one at the moment of a post, is not the person's", !isForeign(1.0005) && !isForeign(5) && !isForeign(5.01))
+        check("10s: input at any other moment is", isForeign(4.99) && isForeign(5.03) && isForeign(1.01) && isForeign(5, post: nil))
+        check("10s: a clock that cannot be read counts as input", isForeign(nil))
+        var twice = InputWatch(last: 1)
+        twice.willPost(at: 5)
+        twice.posted(at: 5.001)
+        check("10s: input after a post is seen at the next read", !twice.isForeign(5.002) && twice.isForeign(5.05))
+        check("10s: it needs ten minutes without input", SecureInput.isIdleEnough("600") && !SecureInput.isIdleEnough("599.9")
+            && !SecureInput.isIdleEnough(nil) && !SecureInput.isIdleEnough("x"))
+        check("10s: it runs alone, with four trials", OverlayCase.parse("10s") == [.secureField] && OverlayCase.parse("10a,10s") == nil
+            && OverlayCase.secureField.trials == 4)
+        check("10s: the clock of the HID system can be read", HIDClock.lastInput().map { $0 <= HIDClock.now() } == true)
     }
 
     /// The rule for a way that does not reach the prompt. Each change to a record that meets it breaks one condition.

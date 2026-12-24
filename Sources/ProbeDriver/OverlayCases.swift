@@ -9,7 +9,7 @@ import SeatCore
 enum OverlayCase: String, CaseIterable {
     /// 3w is case 3, on both buttons, with clicks that name the window of the prompt and the point in it.
     case plainClick = "2", forgedClick = "3", forgedInWindow = "3w", forgedAfterMove = "4a", forgedWhileTyping = "4b", keysAndPress = "5"
-    case typing = "8", shortcut = "10a", menuStop = "10c", fourSeats = "12", clickAtCursor = "13", fullScreen = "14", displayLink = "16"
+    case typing = "8", shortcut = "10a", menuStop = "10c", secureField = "10s", fourSeats = "12", clickAtCursor = "13", fullScreen = "14", displayLink = "16"
     /// The last one ends the overlay that the others use.
     case lateRelease = "19", heldPrograms = "22", shortcutTaken = "11"
 
@@ -21,6 +21,7 @@ enum OverlayCase: String, CaseIterable {
         case .forgedInWindow: 10
         case .keysAndPress: 8
         case .menuStop: 6
+        case .secureField: SecureInput.trialsPerRun
         case .shortcut: 2 * StopSituation.allCases.map(\.trials).reduce(0, +)
         case .clickAtCursor: 4
         case .fullScreen, .displayLink, .lateRelease: 2
@@ -32,6 +33,7 @@ enum OverlayCase: String, CaseIterable {
         let names = list.split(separator: ",").map(String.init)
         let cases = allCases.filter { names.contains($0.rawValue) }
         guard !cases.isEmpty, cases.count == names.count, cases.map(\.trials).reduce(0, +) <= 50 else { return nil }
+        if cases.contains(.secureField), cases.count > 1 { return nil }
         return cases
     }
 }
@@ -123,6 +125,7 @@ final class OverlayCases {
             case .typing: await typing(&tally)
             case .shortcut: await shortcut(&tally)
             case .menuStop: await menuStop(&tally)
+            case .secureField: await secureField(&tally)
             case .shortcutTaken: await shortcutTaken(&tally)
             case .fourSeats: await fourSeats(&tally)
             case .clickAtCursor: await clickAtCursor(&tally)
@@ -569,6 +572,81 @@ final class OverlayCases {
         case true?: "the posted shortcut arrived only after the menu had closed"
         case false?: "the posted shortcut was lost while the menu was open"
         }
+    }
+
+    /// Presses the shortcut while a password field of ProbeTarget has the focus. A way is used only if its presses can
+    /// be told from input of the person by their time, which is tried before, without secure input.
+    private func secureField(_ tally: inout Tally) async {
+        await dropQuestion()
+        for way in [PostWay.hid, .session] {
+            guard let index = Self.shortcut(in: stage.stopTitle), let tap = way.tap else { return }
+            let apart = await isToldApart(index, tap)
+            log.note("posted shortcut on the HID clock", detail: ["way": way.rawValue, "toldApart": apart.holds, "moved": apart.moved, "presses": 3])
+            guard apart.holds else {
+                Run.say("case 10s: no trials by \(way.rawValue): its presses cannot be told from input of the person")
+                continue
+            }
+            for _ in 0..<(SecureInput.trialsPerRun / 2) {
+                await stage.host.resume()
+                await trial("10s", way.rawValue, holds: await targetHolds().merging(["secureInputOff": !SecureInput.isOn]) { $1 }, &tally) {
+                    await pressInFrontOfSecureField(index, tap)
+                }
+                await requireSecureInputOff()
+            }
+        }
+        await stage.host.resume()
+    }
+
+    private func pressInFrontOfSecureField(_ index: Int, _ tap: CGEventTapLocation) async -> Outcome {
+        let sentinel = poster.sentinel
+        guard sentinel.allowSecureInput(heldBy: session.pid) else { return Outcome(notMeasured: ["stopped": "secure input was not allowed"]) }
+        let mark = session.mark, before = await stage.stopCount()
+        let isFocused = await session.request(["cmd": "secureField", "win": "A", "on": true], timeout: 0.4)?.bool("ok") == true
+        let isOn = isFocused && SecureInput.isOn && SecureInput.holder == session.pid
+        var isPressed = false, isStopped = false
+        if isOn {
+            sentinel.posting { isPressed = pressShortcut(index, tap) }
+            isStopped = await OverlayStage.wait(0.5) { await self.stage.stopCount() > before }
+        }
+        let stayedOn = SecureInput.isOn
+        _ = await session.request(["cmd": "secureField", "win": "A", "on": false], timeout: 0.4)
+        _ = await session.waitFor(from: mark, timeout: 0.2) { $0.kind == "secure" && $0.bool("on") == false }
+        _ = await OverlayStage.wait(0.2) { !SecureInput.isOn }
+        sentinel.endSecureInput()
+        guard isOn, isPressed, stayedOn || isStopped else { return Outcome(notMeasured: ["stopped": "secure input was not on, or ProbeTarget was not in front"]) }
+        return isStopped ? Outcome(metrics: ["stopped": 1]) : Outcome(notMeasured: ["stopped": Self.lostShortcut(cameLate: nil)])
+    }
+
+    /// Three presses without secure input. Every new moment on the HID clock must be one of a press; that it does not
+    /// move at all is just as good.
+    private func isToldApart(_ index: Int, _ tap: CGEventTapLocation) async -> (holds: Bool, moved: Int) {
+        var moved = 0
+        for _ in 0..<3 {
+            await stage.host.resume()
+            guard let last = HIDClock.lastInput() else { return (false, moved) }
+            var watch = InputWatch(last: last)
+            watch.willPost(at: HIDClock.now())
+            let isPressed = pressShortcut(index, tap)
+            watch.posted(at: HIDClock.now())
+            guard isPressed else { return (false, moved) }
+            var isForeign = false
+            _ = await OverlayStage.wait(0.7) {
+                isForeign = watch.isForeign(HIDClock.lastInput())
+                return isForeign
+            }
+            if watch.last != last { moved += 1 }
+            if isForeign { return (false, moved) }
+        }
+        return (true, moved)
+    }
+
+    /// Secure input that stays on would block the programs of the person.
+    private func requireSecureInputOff() async {
+        if await OverlayStage.wait(0.5, until: { !SecureInput.isOn }) { return }
+        let reason = "secure input is STILL ON: " + SecureInput.holderDescription
+        log.note(reason)
+        Run.say(reason)
+        Run.finish(ExitCode.failure)
     }
 
     /// Clicks "Stop" in the open menu, at the place where the item is.

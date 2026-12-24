@@ -15,6 +15,7 @@ import AppKit
 final class ProbeApp: NSObject, NSApplicationDelegate {
     let recorder: Recorder
     let attachment: Attachment
+    let secureEntry: SecureEntry
     private(set) var windows: [ProbeWindow] = []
     var armed: [any DispatchSourceTimer] = []
     /// Windows that `arm` closed. They are gone for good, as the closed window of an ordinary app is.
@@ -32,6 +33,7 @@ final class ProbeApp: NSObject, NSApplicationDelegate {
     init(recorder: Recorder) {
         self.recorder = recorder
         attachment = Attachment(recorder: recorder)
+        secureEntry = SecureEntry(recorder: recorder)
         super.init()
         // With "Prefer tabs: Always" in System Settings, macOS otherwise shows all three as tabs of one window.
         NSWindow.allowsAutomaticWindowTabbing = false
@@ -47,11 +49,8 @@ final class ProbeApp: NSObject, NSApplicationDelegate {
             .rightMouseDown, .rightMouseUp, .otherMouseDown, .otherMouseUp, .mouseMoved, .scrollWheel,
         ]
         eventMonitor = NSEvent.addLocalMonitorForEvents(matching: mask) { [weak self] event in
-            MainActor.assumeIsolated {
-                guard let self else { return }
-                self.recorder.emit("event", self.recorder.describe(event, at: "app"))
-            }
-            return event
+            let isPassedOn = MainActor.assumeIsolated { self?.received(event) != nil }
+            return isPassedOn ? event : nil
         }
         NSWorkspace.shared.notificationCenter.addObserver(
             self, selector: #selector(otherAppActivated(_:)),
@@ -66,6 +65,13 @@ final class ProbeApp: NSObject, NSApplicationDelegate {
         ]
         if let problem = placeProblem() { ready["problem"] = problem }
         recorder.emit("ready", ready)
+    }
+
+    /// Tells the driver about an event before the app gets it. Nil when it is thrown away.
+    func received(_ event: NSEvent) -> NSEvent? {
+        if secureEntry.throwsAway(event) { return nil }
+        recorder.emit("event", recorder.describe(event, at: "app"))
+        return event
     }
 
     /// Why the windows are not where the gates need them, or nil.

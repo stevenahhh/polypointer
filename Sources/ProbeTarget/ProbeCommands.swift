@@ -34,6 +34,8 @@ import AppKit
 ///   attach      {win, what, w?, h?, color?}   sheet, popover, menu, popup (the menu of the pop-up button).
 ///               Writes "attached" {win, what} when it opens; `detach` {} closes it
 ///   button      {win, op, title?}         replace (equal title and frame), rename, remove, restore
+///   secureField {win, on}                 the focus goes into a password field, which turns on secure event input,
+///               for at most 1 s. Writes "secure" {on}. Keys that come meanwhile are thrown away and never told
 ///   controls    {win, on}                 adds a table, a pop-up button and a secure field
 ///   toolbar     {win, on}                 a toolbar with one item that has no target; replies like controls
 ///   checkBox    {win, on}                 a check box that has no target; replies like controls
@@ -159,6 +161,10 @@ extension ProbeApp {
         case "button":
             return target.changeButton(command["op"] as? String ?? "", title: command["title"] as? String)
                 ? ["ok": true] : ["error": "op is replace, rename, remove or restore"]
+        case "secureField":
+            if command["on"] as? Bool == true { return ["ok": secureEntry.open(in: window)] }
+            secureEntry.close()
+            return ["ok": true]
         case "controls":
             target.showControls(command["on"] as? Bool ?? true)
             return place(of: window)

@@ -26,6 +26,12 @@ enum SeizeCheck {
             && SeizeGate.refusalToSeize(isRun: false, attended: false) != nil
             && SeizeGate.refusalToSeize(isRun: true, attended: false) == nil)
 
+        let move = CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: .zero, mouseButton: .left)
+        let isPlain = move.map(HumanSentinel.isFromTouchDevice) == false
+        move?.setIntegerValueField(.mouseEventSubtype, value: 3)  // NX_SUBTYPE_MOUSE_TOUCH
+        check("only an event with the mark of a touch device is one of the trackpad",
+              isPlain && move.map(HumanSentinel.isFromTouchDevice) == true)
+
         let place = NSTemporaryDirectory() + "pp-run-check-\(UUID().uuidString)"
         guard mkdir(place, 0o700) == 0 else { return ExitCode.failure }
         defer { try? FileManager.default.removeItem(atPath: place) }

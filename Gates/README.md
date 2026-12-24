@@ -133,7 +133,10 @@ log.finish()                                      // the run did what it set out
     app and wherever a grant is held, also in a terminal that has one.
   - A mouse with media or sleep keys, such as a receiver, is refused, because a seizure takes the keys too.
   - A touch of the other mouse, or of any mouse while none is seized, ends the run with `otherPointer`. Run it
-    again; the build is not lost. A key or a click still blocks it.
+    again; the build is not lost. A key or a click still blocks it. So should a touch of the trackpad, by the
+    mark that macOS gives to events of touch devices; that was never tried. Without the mark it is `no-go`.
+  - The lid may be open or closed, but it must stay as it is. Both mice stay connected from the passive run to
+    the last step; otherwise the passive run is needed again.
   - `releaseOnExit` and `releaseOnUnplug` do not decide the gate. The second-mouse seats (todo 17) need
     both to be `go` as well.
   - The gate's own wait for the movement must end before `maxTrialSeconds`, or "not moved" becomes

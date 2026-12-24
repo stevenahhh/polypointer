@@ -1,3 +1,4 @@
+import AppKit
 import Carbon
 import CoreGraphics
 import Foundation
@@ -226,6 +227,11 @@ final class HumanSentinel: @unchecked Sendable {
         DispatchQueue.main.async { [onAbort] in onAbort() }
     }
 
+    /// Whether macOS marks a pointer event as coming from a touch device, such as the trackpad.
+    static func isFromTouchDevice(_ event: CGEvent) -> Bool {
+        event.getIntegerValueField(.mouseEventSubtype) == Int64(NSEvent.EventSubtype.touch.rawValue)
+    }
+
     /// Called on the tap thread for every event. Of input without the tag it keeps only whether the
     /// pointer moved: for a gate that measures the cursor (mouse-seize) that is an outcome.
     func handle(_ type: CGEventType, _ event: CGEvent) {
@@ -248,9 +254,12 @@ final class HumanSentinel: @unchecked Sendable {
         if allowed { lock.withLock { countOwnEvent() }?.resume(returning: true) }
         if allowed || Run.attended { return }
         let moves: [CGEventType] = [.mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged]
+        let isMove = moves.contains(type), excuse = lock.withLock { excuse }
+        let isTouch = isMove && excuse != nil && Self.isFromTouchDevice(event)
         // The reason differs, so that a test does not take a changed event for the owner.
-        abort(changed ? "human input, or the announced event with another time or too late" : "human input",
-              !moves.contains(type) ? .humanInput : lock.withLock { excuse }?() == true ? .otherPointer : .pointerMoved)
+        abort(changed ? "human input, or the announced event with another time or too late"
+                : isTouch ? "human input, by a touch device" : "human input",
+              !isMove ? .humanInput : isTouch || excuse?() == true ? .otherPointer : .pointerMoved)
     }
 
     /// Call it with the lock held, and resume what it returns without the lock.

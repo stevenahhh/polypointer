@@ -379,6 +379,8 @@ enum SeizeGate {
             return ExitCode.notRun
         }
         sentinel.excusePointer { excuse.applies() }
+        log.note("a touch of the trackpad is told from the held mouse only by the mark that macOS gives to events of touch "
+            + "devices. That was never tried on this Mac. Without the mark a touch counts as a moved cursor: pointerMoved, no-go")
         guard refused == nil, let pair else {
             let why = refused ?? "no device"
             let trial = log.start(sub: "seize", preconditions: [:])

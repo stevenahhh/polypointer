@@ -100,6 +100,14 @@ struct AppTextsTests {
         for text in (rows[0].texts + rows[1].texts) { #expect(shown.contains { $0.stringValue == text.shown && !$0.isHidden }) }
     }
 
+    /// The engine writes a dot for a character that can be secret. A target needs no letter, unlike a text around it.
+    @Test func theDotOfASecretCharacterIsShown() throws {
+        let request = Fixture.request(label: "\u{2022}", intent: .pressKey)
+        let content = PromptContent(.action(request), names: SeatNames(directory: FakeDirectory(), text: Localizer(preferences: ["en"])))
+        #expect(try #require(content.box).rows[0].texts.map(\.shown) == [quoted("\u{2022}")])
+        #expect(content.reasons.map(\.text) == ["This may delete, pay for or send something."])
+    }
+
     @Test func thereIsNoBoxWithoutATextOfTheApp() {
         #expect(!all(PromptView(PromptContent(.resume, names: SeatNames(directory: FakeDirectory(), text: Localizer(preferences: ["en"]))),
                                 onDown: { _, _ in }, onUp: { _, _ in })).contains { $0 is AppBoxView })

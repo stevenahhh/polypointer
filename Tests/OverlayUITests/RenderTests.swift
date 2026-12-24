@@ -61,6 +61,10 @@ struct RenderTests {
             Picture.row("Drag with the person's pointer", "prompt-drag") {
                 prompt(action($0, intent: .pointerDrag, reason: .pointerTakeover), $0)
             },
+            Picture.row("A character in a password field", "prompt-secret") {
+                let label = $0 == "ko" ? "\u{2022} · 암호" : "\u{2022} · Password"
+                return prompt(.action(Fixture.request(label: label, intent: .pressKey, reason: .risk(.unclassified))), $0)
+            },
             Picture.row("Resume after a stop", "prompt-resume") { prompt(.resume, $0) },
         ])
     }

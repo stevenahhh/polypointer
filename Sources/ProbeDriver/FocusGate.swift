@@ -194,7 +194,7 @@ enum FocusGate {
             let next = options.cases[valid % options.cases.count]
             let before: ProbeEvent
             do {
-                before = try await prepare(next, options, session, comingBack: wasInactive)
+                before = try await prepare(next, options, session, log, comingBack: wasInactive)
             } catch {
                 return stop(error, log)
             }
@@ -248,7 +248,7 @@ enum FocusGate {
     /// must show up as a failed precondition.
     @MainActor
     private static func prepare(
-        _ next: Case, _ options: Options, _ session: TargetSession, comingBack: Bool
+        _ next: Case, _ options: Options, _ session: TargetSession, _ log: GateLog, comingBack: Bool
     ) async throws -> ProbeEvent {
         _ = try await answer([
             "cmd": "set", "acceptsFirstMouse": next.shape.acceptsFirstMouse, "stallOnKeyChangeMs": options.stallMs,
@@ -258,7 +258,9 @@ enum FocusGate {
         let isActive = state.bool("active") == true
         let mark = session.mark
         if next.needsInactiveTarget, isActive, let pid = Run.restorePid {
-            _ = try await answer(["cmd": "yield", "pid": Int(pid)], session)
+            // A refusal shows as a precondition that fails, and the other cases still run.
+            let reply = await session.request(["cmd": "yield", "pid": Int(pid)])
+            if reply?.bool("ok") != true { log.note("ProbeTarget did not give the front away") }
             _ = await session.waitFor(from: mark, timeout: 2) { $0.kind == "active" && $0.bool("isActive") == false }
         } else if comingBack && !next.needsInactiveTarget {
             _ = try await answer(["cmd": "focus", "win": "A"], session)

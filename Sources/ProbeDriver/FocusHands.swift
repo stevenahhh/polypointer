@@ -92,10 +92,31 @@ final class LiveFocusHands: FocusHands {
                         ?? .invalidUIElement
                 case .pressCommandButton:
                     AXUIElementPerformAction(button.ref, kAXPressAction as CFString)
+                case .pressToolbarItem:
+                    windows["B"].flatMap { Self.toolbarItem(of: $0.ref) }
+                        .map { AXUIElementPerformAction($0, kAXPressAction as CFString) } ?? .invalidUIElement
                 }
                 continuation.resume(returning: error.rawValue)
             }
         }
+    }
+
+    func mainWindow() async -> String? {
+        let app = app
+        return await Self.onQueue {
+            var value: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(app.ref, kAXMainWindowAttribute as CFString, &value) == .success,
+                  let value, CFGetTypeID(value) == AXUIElementGetTypeID()
+            else { return nil }
+            let window = value as! AXUIElement
+            AXUIElementSetMessagingTimeout(window, 0.25)
+            return Self.string(window, kAXTitleAttribute)
+        }
+    }
+
+    private nonisolated static func toolbarItem(of window: AXUIElement) -> AXUIElement? {
+        elements(window, kAXChildrenAttribute).found.first { string($0, kAXRoleAttribute) == kAXToolbarRole }
+            .flatMap { elements($0, kAXChildrenAttribute).found.first { string($0, kAXRoleAttribute) == kAXButtonRole } }
     }
 
     private func event(_ type: CGEventType, _ shape: FocusShape, _ spot: FocusSpot) -> CGEvent? {

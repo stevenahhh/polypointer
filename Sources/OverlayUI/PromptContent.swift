@@ -8,6 +8,8 @@ struct PromptContent: Equatable {
         let value: String
         /// The value never takes more lines than this, whatever it contains.
         var maxLines = 1
+        /// Something the program says about itself, drawn weaker than what was verified.
+        var isClaim = false
     }
 
     /// Less than two lines of the value column. Wrapped at words, two neighboring lines are always
@@ -46,15 +48,24 @@ struct PromptContent: Equatable {
             approve = text(.promptAllowOnce)
         case .newApp(let app):
             title = text(.promptNewAppTitle)
-            let name = UntrustedText.clean(app.name) ?? text(.appUnknown)
-            let identifier = UntrustedText.clean(app.bundleIdentifier).map {
-                Row(label: text(.fieldIdentifier), value: $0, maxLines: 3)
+            let (signer, verified): (String, String?) = switch app.signer {
+            case .apple(let identifier): (text(.signerApple), identifier)
+            case .team(let identifier, let team):
+                (text(.signerTeam, UntrustedText.isolated(UntrustedText.clean(team, maxLength: 20) ?? text(.appUnknown))), identifier)
+            case .unproven: (text(.signerUnproven), nil)
             }
+            let identifier = UntrustedText.clean(verified).map { Row(label: text(.fieldIdentifier), value: $0, maxLines: 2) }
             let path = UntrustedText.cleanPath(app.path, width: Self.pathWidth, font: PromptView.valueFont).map {
                 Row(label: text(.fieldLocation), value: $0, maxLines: 3)
             }
-            rows = [Row(label: text(.fieldApp), value: name, maxLines: 2)] + [identifier, path].compactMap(\.self)
-            notes = [text(.promptNewAppNote)]
+            let name = UntrustedText.clean(app.claimedName) ?? text(.appUnknown)
+            rows = [Row(label: text(.fieldSigner), value: signer)] + [identifier, path].compactMap(\.self)
+                + [Row(label: text(.fieldClaimedName), value: name, isClaim: true)]
+            notes = [
+                text(.promptNewAppSetUp), text(.promptNewAppNote), text(.promptNewAppLasts),
+                text(app.signer == .unproven ? .promptNewAppNewBuild : .promptNewAppUpdates),
+                text(.promptNewAppCovers), text(.promptNamesNote),
+            ]
             approve = text(.promptAllowApp)
         case .resume:
             title = text(.promptResumeTitle)

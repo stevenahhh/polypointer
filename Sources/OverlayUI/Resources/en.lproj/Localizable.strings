@@ -38,7 +38,15 @@
 "prompt.risky" = "This action may send, pay for or delete something.";
 "prompt.unclassified" = "The effect of this action is not known.";
 "prompt.takeover.note" = "The agent uses your real pointer for one gesture. Move the mouse to interrupt it.";
-"prompt.newApp.note" = "Any program you run can start the connection helper. Allow this only if you just set it up.";
+"prompt.newApp.setUp" = "Allow this only if you just set it up.";
+"prompt.newApp.note" = "Any program you run can start the connection helper. This app is its parent process now; which program is behind it is not known.";
+"prompt.newApp.lasts" = "Your answer applies until Polypointer quits.";
+"prompt.newApp.updates" = "It also covers updates of this app.";
+"prompt.newApp.newBuild" = "If the app changes, you are asked again.";
+"prompt.newApp.covers" = "Allowing covers everything this app starts. For a shell or script runtime, that is every script it runs.";
+"signer.apple" = "Apple";
+"signer.team" = "Team %1$@";
+"signer.unproven" = "No known developer";
 "prompt.resume.note" = "Agents can act in their windows again.";
 "prompt.namesNote" = "Names come from the app and can be misleading.";
 "prompt.hardwareOnly" = "Answer by clicking with your mouse or trackpad.";
@@ -46,6 +54,8 @@
 "prompt.allowApp" = "Allow App";
 "prompt.resume" = "Resume";
 "prompt.deny" = "Deny";
+"field.signer" = "Signed by";
+"field.claimedName" = "Claimed name";
 "field.agent" = "Agent";
 "field.app" = "App";
 "field.window" = "Window";

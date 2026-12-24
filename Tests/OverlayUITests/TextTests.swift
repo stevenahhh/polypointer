@@ -42,7 +42,7 @@ struct PathTests {
 
     private var font: NSFont { .systemFont(ofSize: 13, weight: .medium) }
 
-    private func clean(_ path: String?) -> String? { UntrustedText.cleanPath(path, width: 550, font: font) }
+    private func clean(_ path: String?) -> String? { UntrustedText.cleanPath(path, width: PromptContent.pathWidth, font: font) }
     private func width(_ text: String) -> CGFloat { (text as NSString).size(withAttributes: [.font: font]).width }
 
     @Test func aShortPathIsWhole() {
@@ -64,13 +64,13 @@ struct PathTests {
         #expect(text.hasPrefix("/"))
         #expect(text.contains("\u{2026}"))
         #expect(text.unicodeScalars.count <= 2 * UntrustedText.maxLength + 1)
-        #expect(width(text) <= 550)
+        #expect(width(text) <= PromptContent.pathWidth)
     }
 
     @Test(arguments: LongClusterTests.hostile)
     func hostilePathsAreBounded(path: String) throws {
         let text = try #require(clean(path))
-        #expect(width(text) <= 550)
+        #expect(width(text) <= PromptContent.pathWidth)
         #expect(text.unicodeScalars.count <= 2 * UntrustedText.maxLength + 1)
     }
 }
@@ -167,10 +167,27 @@ struct PromptContentTests {
         #expect(content(.action(Fixture.request(label: nil))).rows.map(\.value) == ["Agent 1", "Click", "No label", "Unknown app", "Unknown window"])
     }
 
-    @Test func aConnectingAppIsShownWithTheWarningThatAnyProgramCanStartTheHelper() {
-        let content = content(.newApp(ConnectingApp(name: "Tool", bundleIdentifier: "com.example.tool", path: nil)))
-        #expect(content.rows.map(\.value) == ["Tool", "com.example.tool"])
-        #expect(content.notes == ["Any program you run can start the connection helper. Allow this only if you just set it up."])
+    @Test(arguments: [
+        (ProgramSigner.apple(identifier: "com.apple.Terminal"), ["Apple", "com.apple.Terminal"], true),
+        (.team(identifier: "com.example.tool", team: "ABCDE12345"), ["Team \u{2068}ABCDE12345\u{2069}", "com.example.tool"], true),
+        (.unproven, ["No known developer"], false),
+    ])
+    func whoSignedTheProgramComesBeforeWhatItClaims(signer: ProgramSigner, verified: [String], coversUpdates: Bool) {
+        let content = content(.newApp(Fixture.app(signer, name: "Terminal", path: "/tmp/tool")))
+        #expect(content.rows.map(\.value) == verified + ["/tmp/tool", "Terminal"])
+        #expect(content.rows.map(\.isClaim) == verified.map { _ in false } + [false, true])
+        #expect(content.rows.first?.label == "Signed by")
+        #expect(content.rows.last?.label == "Claimed name")
+        #expect(!content.title.contains("Terminal"))
+        #expect(content.notes.count == 6)
+        #expect(content.notes.contains("It also covers updates of this app.") == coversUpdates)
+        #expect(content.notes.contains("If the app changes, you are asked again.") == !coversUpdates)
+        #expect(content.notes.last == "Names come from the app and can be misleading.")
+    }
+
+    @Test func aHostileNameCannotPoseAsTheSigner() {
+        let content = content(.newApp(Fixture.app(.unproven, name: "Terminal\nSigned by: Apple")))
+        #expect(content.rows.map(\.value) == ["No known developer", "Terminal Signed by: Apple"])
     }
 
     @Test func thePromptStaysOnItsDisplay() {

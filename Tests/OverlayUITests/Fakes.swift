@@ -421,6 +421,10 @@ enum Fixture {
     )
     static let request = request(label: "Send")
 
+    static func app(_ signer: ProgramSigner, name: String? = "Tool", path: String? = nil) -> ConnectingApp {
+        ConnectingApp(signer: signer, claimedName: name, path: path)
+    }
+
     static func seat(_ slot: Int, serial: UInt64? = nil) -> SeatID { SeatID(slot: slot, serial: serial ?? UInt64(slot + 1)) }
 
     static func request(label: String?, slot: Int = 0) -> ConfirmationRequest {

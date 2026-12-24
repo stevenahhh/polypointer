@@ -2,15 +2,27 @@ import Foundation
 import SeatCore
 import SeatEngine
 
-/// A program that wants to connect agents, as found from its process and not from what it says.
+/// Who signed a program, as the caller verified on its running code. An identifier belongs here only
+/// when the signature proved it.
+public enum ProgramSigner: Hashable, Sendable {
+    /// Part of macOS.
+    case apple(identifier: String)
+    /// A developer team that Apple issued a certificate to.
+    case team(identifier: String, team: String)
+    /// Nobody known. Every other build is another program.
+    case unproven
+}
+
+/// A program that wants to connect agents, as found from its process.
 public struct ConnectingApp: Hashable, Sendable {
-    public let name: String?
-    public let bundleIdentifier: String?
+    public let signer: ProgramSigner
+    /// What the program calls itself. Anyone can choose any name.
+    public let claimedName: String?
     public let path: String?
 
-    public init(name: String?, bundleIdentifier: String?, path: String?) {
-        self.name = name
-        self.bundleIdentifier = bundleIdentifier
+    public init(signer: ProgramSigner, claimedName: String?, path: String?) {
+        self.signer = signer
+        self.claimedName = claimedName
         self.path = path
     }
 }
@@ -19,7 +31,8 @@ public enum PromptAnswer: Hashable, Sendable {
     case approved
     /// A click on "Deny" that `HardwareInputPolicy` accepted.
     case denied
-    /// Nobody answered: timeout, cancellation, "stop all", shutdown or too many open requests.
+    /// Nobody answered: timeout, cancellation, "stop all", shutdown, too many open requests, or a
+    /// program that asked again too soon.
     /// Treat it as a denial, but do not remember it as the human's decision.
     case unanswered
 }
@@ -63,7 +76,7 @@ public final class PromptCenter: ConfirmationPrompt {
         let id: UInt64
         let subject: PromptSubject
         let continuation: CheckedContinuation<PromptAnswer, Never>
-        /// When the engine stops waiting for the answer; nil when nobody does.
+        /// When the caller stops waiting for the answer; nil when it does not.
         let answerBy: Moment?
     }
 
@@ -83,6 +96,7 @@ public final class PromptCenter: ConfirmationPrompt {
     private var press: Press?
     private var nextID: UInt64 = 0
     private var isClosed = false
+    private var pace = ConnectionPace()
     /// A request was opened or ended. The engine has no event for an action that starts to wait.
     var onChange: (@MainActor () -> Void)?
     /// Timers that have not ended yet. A cancelled one stays until its task is really over.
@@ -105,7 +119,11 @@ public final class PromptCenter: ConfirmationPrompt {
         await answer(.action(request)) == .approved ? .approved : .denied
     }
 
-    public func askToConnect(_ app: ConnectingApp) async -> PromptAnswer { await answer(.newApp(app)) }
+    /// `limit` is how long the caller waits, counted from now. The prompt states that the answer
+    /// lasts until the app quits, covers updates of a signed program and covers what it starts.
+    public func askToConnect(_ app: ConnectingApp, within limit: Duration) async -> PromptAnswer {
+        await answer(.newApp(app), within: limit)
+    }
 
     var openRequests: Int { pending.count }
 
@@ -114,12 +132,13 @@ public final class PromptCenter: ConfirmationPrompt {
         Set(pending.compactMap { if case .action(let request) = $0.subject { request.seat } else { nil } })
     }
 
-    func answer(_ subject: PromptSubject) async -> PromptAnswer {
+    func answer(_ subject: PromptSubject, within limit: Duration? = nil) async -> PromptAnswer {
         let open = pending.count { $0.subject.kind == subject.kind }
         guard !isClosed, !Task.isCancelled, open < Self.limits[subject.kind, default: 0] else { return .unanswered }
+        if case .newApp(let app) = subject, !pace.allows(app.signer, at: clock.now) { return .unanswered }
         nextID += 1
         let id = nextID
-        let answerBy = subject.kind == .action ? clock.now + engineTimeout : nil
+        let answerBy = (subject.kind == .action ? engineTimeout : limit).map { clock.now + $0 }
         let answer = await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
                 pending.append(Pending(id: id, subject: subject, continuation: continuation, answerBy: answerBy))
@@ -136,7 +155,9 @@ public final class PromptCenter: ConfirmationPrompt {
 
     func cancelAll() {
         // The one on screen goes last, so none of the others flashes up in between.
-        while let next = pending.first(where: { $0.id != shown?.id }) ?? pending.first { settle(next.id, .unanswered) }
+        while let next = pending.first(where: { $0.id != shown?.id }) ?? pending.first {
+            settle(next.id, .unanswered, countsForPace: false)
+        }
     }
 
     /// Ends every open request and refuses all later ones.
@@ -169,11 +190,15 @@ public final class PromptCenter: ConfirmationPrompt {
         settle(prompt, press.choice == .approve ? .approved : .denied)
     }
 
-    private func settle(_ id: UInt64, _ answer: PromptAnswer) {
+    /// Ending all prompts is the human's doing and says nothing about the programs that asked.
+    private func settle(_ id: UInt64, _ answer: PromptAnswer, countsForPace: Bool = true) {
         guard let index = pending.firstIndex(where: { $0.id == id }) else { return }
         let request = pending.remove(at: index)
         timers[id]?.cancel()
         if shown?.id == id {
+            if countsForPace, case .newApp(let app) = request.subject {
+                if answer == .unanswered { pace.wentUnanswered(app.signer, at: clock.now) } else { pace.wasAnswered(app.signer) }
+            }
             shown = nil
             showNext()
         }
@@ -182,7 +207,7 @@ public final class PromptCenter: ConfirmationPrompt {
     }
 
     /// Requests from seats and the human's own resume come before connecting apps. One that can no
-    /// longer be answered in time is denied here without being shown.
+    /// longer be answered in time, or whose program must pause by now, ends here without being shown.
     private func showNext() {
         while shown == nil {
             guard let next = pending.first(where: { $0.subject.kind != .newApp }) ?? pending.first else {
@@ -190,7 +215,8 @@ public final class PromptCenter: ConfirmationPrompt {
                 return
             }
             let now = clock.now
-            if let answerBy = next.answerBy, answerBy < now + Self.minimumAnswerTime {
+            let mustPause = if case .newApp(let app) = next.subject { !pace.allows(app.signer, at: now) } else { false }
+            if mustPause || next.answerBy.map({ $0 < now + Self.minimumAnswerTime }) ?? false {
                 settle(next.id, .unanswered)
                 continue
             }

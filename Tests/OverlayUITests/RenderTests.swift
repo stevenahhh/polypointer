@@ -52,14 +52,17 @@ struct RenderTests {
 
     @Test(arguments: ["en", "ko"], [NSAppearance.Name.aqua, .darkAqua])
     func promptsFitTheirText(language: String, appearance: NSAppearance.Name) throws {
-        let app = ConnectingApp(name: "Terminal", bundleIdentifier: "com.example.terminal", path: "/Applications/Example Terminal.app")
+        let path = "/Applications/Example Terminal.app/Contents/MacOS/Terminal"
+        let team = ProgramSigner.team(identifier: "com.example.terminal", team: "ABCDE12345")
         let takeover = ConfirmationRequest(
             seat: Fixture.seat(0), window: Fixture.window, intent: .pointerDrag, reason: .pointerTakeover, label: Self.longKorean
         )
         let cases: [(String, PromptSubject, Bool)] = [
             ("action", .action(Fixture.request), false), ("long", .action(takeover), true),
             ("unbroken", .action(Fixture.request(label: String(repeating: "W", count: 500))), false),
-            ("app", .newApp(app), false), ("resume", .resume, false),
+            ("apple", .newApp(Fixture.app(.apple(identifier: "com.apple.Terminal"), name: "Terminal", path: path)), false),
+            ("team", .newApp(Fixture.app(team, name: "Terminal", path: path)), false),
+            ("unproven", .newApp(Fixture.app(.unproven, name: "Terminal", path: path)), false), ("resume", .resume, false),
         ]
         for (name, subject, long) in cases {
             let content = PromptContent(subject, names: names(language, long: long))
@@ -76,10 +79,10 @@ struct RenderTests {
         let takeover = ConfirmationRequest(
             seat: Fixture.seat(0), window: Fixture.window, intent: .pointerDrag, reason: .pointerTakeover, label: raw
         )
-        for subject in [PromptSubject.action(takeover), .newApp(ConnectingApp(name: raw, bundleIdentifier: raw, path: raw))] {
+        for subject in [PromptSubject.action(takeover), .newApp(Fixture.app(.team(identifier: raw, team: raw), name: raw, path: raw))] {
             let view = PromptView(PromptContent(subject, names: names), onDown: { _, _ in }, onUp: { _, _ in })
             let frame = PromptContent.frame(size: view.fittingSize, on: Fixture.smallestDisplay)
-            #expect(Fixture.smallestDisplay.visibleFrame.contains(frame), "\(frame)")
+            #expect(Fixture.smallestDisplay.visibleFrame.insetBy(dx: 16, dy: 16).contains(frame), "\(frame)")
             let kind = subject.kind == .action ? "action" : "app"
             let index = try #require(LongClusterTests.hostile.firstIndex(of: raw))
             try check(view, "prompt-hostile\(index)-\(kind)-\(language)", .aqua)
@@ -90,8 +93,8 @@ struct RenderTests {
     @Test(arguments: LongClusterTests.hostile + [PathTests.nested, PathTests.wideWords])
     func theLayoutShowsTheEndOfAPath(raw: String) throws {
         for language in ["en", "ko"] {
-            let content = PromptContent(.newApp(ConnectingApp(name: "Tool", bundleIdentifier: nil, path: raw)), names: names(language, long: false))
-            let value = try #require(content.rows.last?.value)
+            let content = PromptContent(.newApp(Fixture.app(.unproven, path: raw)), names: names(language, long: false))
+            let value = try #require(content.rows.first { !$0.isClaim && $0.label != content.rows[0].label }?.value)
             let view = PromptView(content, onDown: { _, _ in }, onUp: { _, _ in })
             try check(view, "prompt-path\(raw.hasSuffix("tool-name") ? "" : "\(raw.unicodeScalars.count)")-\(language)", .aqua)
             func labels(_ parent: NSView) -> [NSTextField] { parent.subviews.flatMap { ($0 as? NSTextField).map { [$0] } ?? labels($0) } }

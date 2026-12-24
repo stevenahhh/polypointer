@@ -128,7 +128,7 @@ struct PromptTests {
     }
 
     @Test func theQueueIsLimitedPerKindAndSeatsComeBeforeConnectingApps() async throws {
-        let app = PromptSubject.newApp(ConnectingApp(name: "Tool", bundleIdentifier: nil, path: nil))
+        let app = PromptSubject.newApp(Fixture.app(.unproven))
         var tasks: [Task<PromptAnswer, Never>] = []
         for _ in 0..<4 { tasks.append(try await prompt.ask(app)) }
         #expect(try await within { await prompt.center.answer(app) } == .unanswered)
@@ -155,9 +155,9 @@ struct PromptTests {
     }
 
     @Test func theTimeoutCountsFromTheMomentAPromptIsShown() async throws {
-        let app = PromptSubject.newApp(ConnectingApp(name: "Tool", bundleIdentifier: nil, path: nil))
+        let app = PromptSubject.newApp(Fixture.app(.unproven))
         let first = try await prompt.ask(app)
-        let second = try await prompt.ask(app)
+        let second = try await prompt.ask(.newApp(Fixture.app(.team(identifier: "com.example.other", team: "OTHERTEAM1"))))
         #expect(prompt.center.timers.count == 1)
         prompt.clock.advance(by: .seconds(60))
         #expect(try await answer(first) == .unanswered)
@@ -168,7 +168,7 @@ struct PromptTests {
     }
 
     @Test func aRequestTheEngineWillNotWaitForIsNeverShown() async throws {
-        let first = try await prompt.ask(.newApp(ConnectingApp(name: "Tool", bundleIdentifier: nil, path: nil)))
+        let first = try await prompt.ask(.newApp(Fixture.app(.unproven)))
         let late = try await prompt.ask()
         prompt.clock.advance(by: .seconds(57))
         prompt.settle()
@@ -180,7 +180,7 @@ struct PromptTests {
     }
 
     @Test func aWaitingRequestEndsWhenTheEngineStopsWaiting() async throws {
-        let first = try await prompt.ask(.newApp(ConnectingApp(name: "Tool", bundleIdentifier: nil, path: nil)))
+        let first = try await prompt.ask(.newApp(Fixture.app(.unproven)))
         let waiting = try await prompt.ask()
         prompt.clock.advance(by: .seconds(30))
         prompt.settle()

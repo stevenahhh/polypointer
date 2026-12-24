@@ -62,9 +62,13 @@ final class PromptView: NSView {
         stack.alignment = .leading
         stack.spacing = 12
         if !content.rows.isEmpty { stack.addArrangedSubview(Self.grid(content.rows)) }
-        for note in content.notes {
-            stack.addArrangedSubview(Self.label(note, font: .systemFont(ofSize: 12), color: .secondaryLabelColor))
-        }
+        let notes = NSStackView(views: content.notes.map {
+            Self.label($0, font: .systemFont(ofSize: 12), color: .secondaryLabelColor)
+        })
+        notes.orientation = .vertical
+        notes.alignment = .leading
+        notes.spacing = 5
+        stack.addArrangedSubview(notes)
         stack.addArrangedSubview(Self.label(content.hardwareOnly, font: .systemFont(ofSize: 12), color: .labelColor))
 
         func button(_ choice: PromptChoice, _ title: String) -> ClickOnlyButton {
@@ -138,7 +142,10 @@ final class PromptView: NSView {
         paragraph.maximumLineHeight = lineHeight
         paragraph.lineBreakStrategy = .hangulWordPriority
         label.attributedStringValue = NSAttributedString(
-            string: row.value, attributes: [.font: valueFont, .foregroundColor: NSColor.labelColor, .paragraphStyle: paragraph]
+            string: row.value, attributes: [
+                .font: row.isClaim ? .systemFont(ofSize: valueFont.pointSize) : valueFont,
+                .foregroundColor: row.isClaim ? NSColor.secondaryLabelColor : .labelColor, .paragraphStyle: paragraph,
+            ]
         )
         label.maximumNumberOfLines = row.maxLines
         label.cell?.truncatesLastVisibleLine = true

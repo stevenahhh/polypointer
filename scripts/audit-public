@@ -242,15 +242,18 @@ def utf16_text(data):
     return data.decode(codec, "replace").encode("utf-8")
 
 
-def ref_names(repo, flags, refs):
-    """(commit, name) of every ref the scan covers: a name can carry a value too."""
+def ref_names(repo, flags, refs, explicit):
+    """(commit, name) of every ref the scan covers: a name can carry a value too. A selection that
+    the caller chose and that matches no ref is an error; the default one may be empty."""
     namespaces = {"--branches": "refs/heads", "--tags": "refs/tags", "--remotes": "refs/remotes"}
     names = [("(argument)", ref) for ref in refs]
-    if flags:
-        patterns = [] if "--all" in flags else [
-            namespaces.get(flag) or "refs/remotes/" + flag.split("=", 1)[1] for flag in flags]
+    for flag in flags:
+        patterns = [] if flag == "--all" else [namespaces.get(flag) or "refs/remotes/" + flag.split("=", 1)[1]]
         listing = git(repo, "for-each-ref", "--format=%(objectname) %(refname)", *patterns)
-        for line in listing.decode("utf-8", "replace").splitlines():
+        lines = listing.decode("utf-8", "replace").splitlines()
+        if explicit and not lines:
+            raise Unchecked("%s matches no ref" % flag)
+        for line in lines:
             commit, _, name = line.partition(" ")
             names.append((commit, name))
     return names
@@ -378,24 +381,26 @@ def withheld(text, needles):
     return text
 
 
-def report(hits, commits, blobs, out, needles):
+def report(hits, commits, blobs, out, needles, identity_required):
     for kind, commit, path, line in hits:
         out.write("hit %-24s commit %s  %s:%d\n" % (kind, commit[:12], withheld(path, needles), line))
+    skipped = "" if identity_required else "; --no-signing-identity: signing identities were not searched"
     if hits:
-        out.write("audit-public: %d hit(s); values are not printed. Rewrite the history before publishing.\n" % len(hits))
+        out.write("audit-public: %d hit(s)%s; values are not printed. Rewrite the history before publishing.\n"
+                  % (len(hits), skipped))
     else:
-        out.write("audit-public: clean (%d commits, %d blobs scanned)\n" % (commits, blobs))
+        out.write("audit-public: clean (%d commits, %d blobs scanned%s)\n" % (commits, blobs, skipped))
     return EXIT_HITS if hits else EXIT_CLEAN
 
 
-def scan(repo, flags, refs, out, identity_required):
+def scan(repo, flags, refs, out, identity_required, explicit):
     needles = []
     # "--" ends the revisions: a name that is not a ref is an error, never a path that limits the history.
     revisions = flags + (["--end-of-options"] + refs if refs else []) + ["--"]
     try:
         needles = local_needles(identity_required)
-        hits, commits, blobs = audit(repo, revisions, needles, ref_names(repo, flags, refs))
-        return report(hits, commits, blobs, out, needles)
+        hits, commits, blobs = audit(repo, revisions, needles, ref_names(repo, flags, refs, explicit))
+        return report(hits, commits, blobs, out, needles, identity_required)
     except Unchecked as problem:
         out.write("audit-public: could not check: %s\n" % withheld(str(problem), needles))
         return EXIT_UNCHECKED
@@ -562,6 +567,8 @@ def self_test():
         check("local branches and tags do not include a remote branch", code == EXIT_CLEAN)
         code, output = audit_run("--repo", mirror, "--remotes=origin")
         check("--remotes=origin scans what origin holds", code == EXIT_HITS and "b.txt:1" in output)
+        code, output = audit_run("--repo", mirror, "--branches", "--remotes=typo")
+        check("a selection that matches no ref is unchecked, not clean", code == EXIT_UNCHECKED and "matches no ref" in output)
 
         wide = repo_with("wide")
         text16 = ("token = %s\n" % token)
@@ -633,7 +640,14 @@ def self_test():
         check("no signing identity found is unchecked, not clean", code == EXIT_UNCHECKED and "identity" in output)
         code, output = audit_run("--no-signing-identity", "--repo", clean)
         check("a Mac with no identity can say so and then scan", code == EXIT_CLEAN)
+        check("the result line says that --no-signing-identity was used",
+              re.search(r"clean .*--no-signing-identity", output))
         fake_mac()
+        code, output = audit_run("--repo", clean)
+        check("the result line is silent about the option when it was not used", "--no-signing-identity" not in output)
+
+        code, output = audit_run("--repo", clean, "--tags")
+        check("--tags in a repository without tags is unchecked, not clean", code == EXIT_UNCHECKED and "matches no ref" in output)
 
         origin = repo_with("origin")
         run(["git", "-C", origin, "config", "uploadpack.allowFilter", "true"])
@@ -696,7 +710,8 @@ def main(argv):
             return EXIT_UNCHECKED
         else:
             refs.append(argument)
-    return scan(repo, flags or ([] if refs else ["--branches", "--tags"]), refs, sys.stdout, identity_required)
+    return scan(repo, flags or ([] if refs else ["--branches", "--tags"]), refs, sys.stdout, identity_required,
+                explicit=bool(flags))
 
 
 if __name__ == "__main__":

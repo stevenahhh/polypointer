@@ -13,7 +13,8 @@ START = 1000.0
 IN_A = {"aFront": True, "aKey": True, "targetActive": True, "targetFrontmost": True}
 KOREAN = {**IN_A, "koreanInputSource": True}
 COVERED = {"otherAppFrontmost": True, "windowCovered": True}
-PRECONDITIONS = {"launch": {"otherAppFrontmost": True}, "coveredDrag": COVERED, "sameSiteIframe": COVERED,
+PRECONDITIONS = {"launch": {"otherAppFrontmost": True}, "idleOpen": {"otherAppFrontmost": True},
+                 "coveredDrag": COVERED, "sameSiteIframe": COVERED,
                  "crossOriginIframe": COVERED, "minimized": {"otherAppFrontmost": True, "windowMinimized": True},
                  "seize": {}, "korean": KOREAN, "koreanNegativeControl": KOREAN}
 SETTINGS = {"same-app-focus": {"recipe": "r", "stallMs": 0},
@@ -39,6 +40,7 @@ KEYS = {"keysInB": 0, "missing": 0, "duplicated": 0, "reordered": 0}
 DRAG = {"frontmostChanges": 0, "trustedDrop": 1, "payloadIntact": 1,
         "keyWindowChanges": 0, "dragEnded": 1, "leftPlace": 0}
 LAUNCH = {"frontmostChanges": 0, "pageLoaded": 1, "keyWindowChanges": 0, "windowsOverFront": 0, "closed": 1}
+IDLE = dict(LAUNCH, openSeconds=5.1)
 SEIZE = {"deviceCount": 2, "observedMovement": 5.0, "systemCursorMovement": 0.0, "refusedWhileHeld": 1,
          "releasedAfterSigkill": 1}
 NOT_SEIZED = ("observedMovement", "systemCursorMovement", "refusedWhileHeld", "releasedAfterSigkill")
@@ -140,13 +142,27 @@ def hold(autorepeat_fail=(), korean_fail=(), corruptions=1, gate="key-hold", **o
         ("autorepeat", 100 if autorepeat_fail else 0, KEYS, {"fail": autorepeat_fail})], **options)
 
 
-def browser(launches=(("launch", 20, LAUNCH, {}),), drags=(("coveredDrag", 100, DRAG, {}),), rest=(), **options):
-    return build("browser-background", [*launches, *drags, *rest], **options)
+def browser(launches=(("launch", 20, LAUNCH, {}),), idle=(("idleOpen", 20, IDLE, {}),),
+            drags=(("coveredDrag", 100, DRAG, {}),), rest=(), **options):
+    return build("browser-background", [*launches, *idle, *drags, *rest], **options)
 
 
 def seize(metrics=None, cut=None, end="summary", **extra):
     groups = [] if metrics is None else [("seize", 1, metrics, extra)]
     return lambda number=1, **options: build("mouse-seize", groups, number=number, cut=cut, end=end, **options)
+
+
+OTHER_APP = "other-app-first-mouse-click"
+BEHIND = {"targetInactive": True, "driverInFront": True, "driverOverB": True}
+CLICKED = {"deliveries": 1, "activations": 0, "passedWindows": 0, "frontLost": 0, "longestGapMs": 8.0}
+BLURRED = {**CLICKED, "longestGapMs": 8.1}
+COMMANDED = {"pressed": 1, "mainIsB": 1, "commandsInPressedWindow": 1, "commandsInOtherWindow": 0, "activations": 0,
+             "passedWindows": 0, "frontLost": 0}
+
+
+def other_app(count=200, extra=(), series="count", **options):
+    return build(OTHER_APP, [("click", count, CLICKED, {}), *extra], preconditions=BEHIND, settings={"series": series},
+                 **options)
 
 
 def every_sub(checker):
@@ -1165,7 +1181,7 @@ def all_cases(checker):
         return r.update("selftest", control(), chosen="selftest-9.jsonl")
 
     # --- verdict rules that express the plan
-    go("a clean browser gate", "browser-background", browser(), "go", minimized="untested")
+    go("a clean browser gate", "browser-background", browser(), "go", launch="go", idleOpen="go", minimized="untested")
     go("an optional failure does not decide the browser gate", "browser-background",
        browser(rest=[("minimized", 20, DRAG, {"fail": {1}})]), "go", minimized="no-go")
     go("browser cases are always listed as separate verdicts", "browser-background", browser(drags=()), "untested",
@@ -1173,6 +1189,14 @@ def all_cases(checker):
     directions = [(sub, 50, DRAG, {"variant": v}) for sub in ("sameSiteIframe", "crossOriginIframe")
                   for v in ("intoFrame", "outOfFrame")]
     front = dict(DRAG, frontmostChanges=1)
+    go("launches without a browser that was left alone", "browser-background", browser(idle=()), "untested", launch="untested",
+       idleOpen="untested", coveredDrag="go")
+    go("a browser that comes forward while it is left alone", "browser-background", browser(rest=[
+        ("idleOpen", 1, dict(IDLE, frontmostChanges=1), {"pass": False})]), "no-go", launch="untested", idleOpen="no-go")
+    go("a browser that was not left alone for long enough", "browser-background", browser(idle=[
+        ("idleOpen", 20, dict(IDLE, openSeconds=4.9), {"pass": False})]), "no-go", launch="untested", idleOpen="no-go")
+    go("a front that was lost in the set-up of the drags", "browser-background", browser(rest=[
+        ("launch", 1, LAUNCH, {"without": ["otherAppFrontmost"]})]), "no-go", launch="no-go")
     go("an iframe drag that changed the front app", "browser-background", browser(rest=[
         *directions, ("crossOriginIframe", 1, front, {"variant": "intoFrame", "pass": False})]), "go",
        sameSiteIframe="go", crossOriginIframe="no-go")
@@ -1222,6 +1246,43 @@ def all_cases(checker):
     go("a losing variant and its counterpart, whichever comes first", "same-app-focus", focus(variants=False, extra=[
         ("variants", 20, RECIPE, {"variant": "baseline"}),
         ("variants", 20, MISSED, {"variant": "noWindow", "pass": False})]), "go")
+    go("200 clicks into another application", OTHER_APP, other_app(), "go")
+    go("199 clicks into another application", OTHER_APP, other_app(199), "untested")
+    for name, change in (("a window that passed another application", {"passedWindows": 1}), ("an activation", {"activations": 1}),
+                         ("a front that was lost after the click", {"frontLost": 1}),
+                         ("a swallowed click", {"deliveries": 0}), ("a click delivered twice", {"deliveries": 2})):
+        go(f"clicks into another application, {name}", OTHER_APP, other_app(extra=[
+            ("click", 1, {**CLICKED, **change}, {"pass": False})]), "no-go", click="no-go")
+    one("a click into another application without the order of the window server", OTHER_APP, other_app(extra=[
+        ("click", 1, {"deliveries": 1, "activations": 0, "frontLost": 0, "longestGapMs": 2.0}, {})]), 1, "passedWindows")
+    go("clicks into another application, once without a reading of the window server", OTHER_APP, other_app(extra=[
+        ("click", 1, {"deliveries": 1, "activations": 0, "frontLost": 0, "longestGapMs": 2.0}, {"notMeasured": {"passedWindows": "not read"}, "pass": False})]),
+       "no-go", click="no-go")
+    go("clicks into another application, one that shows late, before the next trial", OTHER_APP, other_app(extra=[
+        ("click", 1, CLICKED, {"without": ["targetInactive"]})]), "no-go", click="no-go")
+    for name, count, blurred, want in (("do not count", 200, 200, "go"), ("do not fill a series", 199, 201, "untested"),
+                                       ("beyond twice the planned number", 200, 201, "untested")):
+        go(f"passing clicks with a long gap {name}", OTHER_APP, other_app(count, extra=[("click", blurred, BLURRED, {})]),
+           want, click=want)
+    @case("clicks with a long gap are tallied and make no batch short", 0, None, both(
+        verdict(OTHER_APP, "go"), tally(OTHER_APP, "click", {"setAside:longestGapMs": 50})))
+    def _(r):
+        return r.record(OTHER_APP, other_app(), build(OTHER_APP, [("click", 50, BLURRED, {})], number=2, planned=50,
+                        preconditions=BEHIND, settings={"series": "count"}))
+
+    go("a failed click with a long gap", OTHER_APP, other_app(extra=[
+        ("click", 1, {**BLURRED, "deliveries": 0}, {"pass": False})]), "no-go", click="no-go")
+    one("a click that passes without a measured gap", OTHER_APP, other_app(extra=[
+        ("click", 1, {k: v for k, v in CLICKED.items() if k != "longestGapMs"}, {"notMeasured": {"longestGapMs": "not read"}})]),
+        1, "longestGapMs not measured")
+    one("a survey of other applications never counts", OTHER_APP, other_app(series="survey"), 1, "settings.series")
+    both_controls = [("commandMainB", 50, COMMANDED, {"variant": name}) for name in ("button", "toolbar", "checkBox")]
+    go("commands stay in the main window", OTHER_APP, other_app(extra=both_controls), "go", commandMainB="go")
+    go("only buttons were tried", OTHER_APP, other_app(extra=[
+        ("commandMainB", 150, COMMANDED, {"variant": "button"})]), "go", commandMainB="untested")
+    go("a command that went elsewhere does not decide the clicks", OTHER_APP, other_app(extra=[*both_controls, (
+        "commandMainB", 1, {**COMMANDED, "commandsInPressedWindow": 0, "commandsInOtherWindow": 1},
+        {"variant": "toolbar", "pass": False})]), "go", commandMainB="no-go")
     failed_call = "the accessibility call failed"
     go("a variant that could not be tried does not support the cause", "same-app-focus", focus(variants=False, extra=[
         ("variants", 20, RECIPE, {"variant": "firstMouse"}),
@@ -1356,6 +1417,10 @@ def all_cases(checker):
                       {"metric": "delivered", "stat": "sum", "below": 1, "x": 1}, {"metric": "delivered", "stat": "sum"},
                       {"metric": "delivered", "stat": "sum", "below": "1"}):
         sub_rule("bad untestedWhen", untestedWhen=[condition])
+    aside = {"metric": "latencyMs", "above": 8, "maxTrials": 400}
+    for bad in ({**aside, "metric": "nope"}, {**aside, "metric": "delivered"}, {**aside, "above": "8"}, {**aside, "maxTrials": 1},
+                {**aside, "x": 1}, {"metric": "latencyMs", "above": 8}):
+        sub_rule("bad setAside", setAside=bad)
     sub_rule("requires unknown sub-verdict", requires=["nope"])
 
     @case("messages hold no absolute path", 1, "is missing")

@@ -474,7 +474,7 @@ final class OverlayCases {
         await stage.host.resume()
     }
 
-    /// Replaces the overlay, because a shortcut is registered only once, at its start.
+    /// Replaces the overlay, because a shortcut that works is kept until a better one is free.
     private func shortcutTaken(_ tally: inout Tally) async {
         await dropQuestion()
         stage.end()

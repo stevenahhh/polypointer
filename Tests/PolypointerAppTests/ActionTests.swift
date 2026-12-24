@@ -71,7 +71,7 @@ import Testing
 
     @Test(arguments: [
         (.permissionMissing, .permissionMissing), (.leaseLost, .windowGone), (.notOnScreen, .windowNotVisible),
-        (.borderEmpty, .notCapturable), (.geometryUncertain, .notReadable), (.busy, .notReadable), (.overloaded, .notReadable),
+        (.borderEmpty, .notCapturable), (.usedUp, .picturesUsedUp), (.geometryUncertain, .notReadable), (.busy, .notReadable), (.overloaded, .notReadable),
         (.deadline, .notReadable), (.cancelled, .notReadable), (.unavailable, .notReadable),
     ] as [(CaptureError, PerceptionError)])
     func everyFailedCaptureHasItsAnswer(_ error: CaptureError, _ answer: PerceptionError) {

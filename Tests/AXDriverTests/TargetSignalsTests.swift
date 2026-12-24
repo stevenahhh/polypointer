@@ -281,14 +281,14 @@ import Testing
         app.addButton(10, "Delete", to: 9)
         app.add(11, "AXGroup")
         app.add(12, "AXStaticText", value: .text("Inbox"), to: 11)
-        #expect(try await harness.signals(harness.ref("Delete")).surroundings == .none)
+        #expect(try await harness.signals(harness.ref("Delete")).surroundings.texts == [])
     }
 
     @Test func aSecureFieldTellsNothingAndWhatWasNotReadIsUnknown() async throws {
         app.add(9, "AXGroup")
         app.addSecureField(10, "secret", to: 9)
         app.addButton(11, "Delete", to: 9)
-        #expect(try await harness.signals(harness.ref("Delete")).surroundings == .none)
+        #expect(try await harness.signals(harness.ref("Delete")).surroundings.texts == [])
         #expect(app.change { $0.secretReads } == 0)
         app.add(12, "AXStaticText", value: .text("Alice"), to: 9) { $0.attributes.unread = [.value] }
         #expect(try await harness.signals(harness.ref("Delete")).surroundings == .unknown)

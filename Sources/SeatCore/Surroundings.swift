@@ -32,6 +32,11 @@ public struct Surroundings: Hashable, Sendable {
         self.whole = whole
     }
 
+    /// The same texts to show, but standing for `others` as well, so that a change of one of those is noticed too.
+    public func including(_ others: [String]) -> Surroundings {
+        texts == nil ? .unknown : Surroundings(texts: texts, whole: [whole, others.hashValue].hashValue)
+    }
+
     /// Of an action with two ends, such as a drag: the nearest texts of both take turns. Not known
     /// when one of them is not.
     public func joined(with other: Surroundings) -> Surroundings { .joined([self, other]) }

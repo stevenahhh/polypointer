@@ -80,7 +80,7 @@ import Testing
         app.change(20) { $0.role = "AXRow" }
         app.add(22, .init(role: "AXStaticText", value: .text("Invoice")), to: 20)
         let row = try await Self.facts("Save", in: app)
-        #expect(row.inItem == true && row.surroundings == Surroundings(["Invoice"]))
+        #expect(row.inItem == true && row.surroundings.texts == ["Invoice"])
         #expect(try await Self.facts("Search", in: app).isDefaultButton == true)
         #expect(RiskTarget(row).form?.defaultButtonLabel == "Search")
     }

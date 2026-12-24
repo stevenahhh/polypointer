@@ -208,8 +208,19 @@ public final class AccessibilityDriver: Sendable {
 
     /// Finds the element again, starting at the window, and returns what it is now. `evidence` is all
     /// that `checkFingerprint` found to tell its item; the element itself is read last.
-    func check(_ target: Referenced, root: AXElement, evidence: [Reading] = []) throws -> NodeContent {
+    func check(_ target: Referenced, root: AXElement, evidence: [Reading] = [], mustBeUnchanged: Bool = false) throws -> NodeContent {
         try checkPath(target, root: root)
+        do {
+            try checkEvidence(evidence, of: target)
+        } catch Problem.stale where mustBeUnchanged {
+            throw Problem.textsChanged
+        }
+        let content = try unlessGone { () throws(AXCallFailure) in try calls.describe(target.element).content }
+        guard content.isSameThing(as: target.content), TreeOutline.isSameText(content, target.content) else { throw Problem.stale }
+        return content
+    }
+
+    private func checkEvidence(_ evidence: [Reading], of target: Referenced) throws {
         let end = clock.now + Self.treeTimeout
         for before in evidence {
             let (now, children) = try unlessGone { () throws(AXCallFailure) in
@@ -223,9 +234,6 @@ public final class AccessibilityDriver: Sendable {
                   !now.unread.contains(.label), before.isInPane || !now.unread.contains(.value)
             else { throw target.told == nil ? Problem.stale : .textsChanged }
         }
-        let content = try unlessGone { () throws(AXCallFailure) in try calls.describe(target.element).content }
-        guard content.isSameThing(as: target.content), TreeOutline.isSameText(content, target.content) else { throw Problem.stale }
-        return content
     }
 
     /// Throws unless the element is in the same item in `tree`, a look at the whole window.
@@ -245,11 +253,16 @@ public final class AccessibilityDriver: Sendable {
     }
 
     /// The same before an action, which is also not performed when it would not be about what the
-    /// person was told.
-    func checkItem(_ target: Referenced, in tree: WindowTree) throws -> (outline: TreeOutline, index: Int) {
+    /// person was told. With `mustBeUnchanged` all texts of its section are the ones of the last rating.
+    func checkItem(_ target: Referenced, in tree: WindowTree, mustBeUnchanged: Bool) throws -> (outline: TreeOutline, index: Int) {
         guard tree.end != .time else { throw Problem.tooLarge }
         let outline = TreeOutline(tree)
         guard let index = outline.index(of: target.element) else { throw Problem.stale }
+        if mustBeUnchanged {
+            guard let told = target.told, let section = told.section,
+                  section == outline.section(of: index, isOutsideOfWeb: told.isInWebContent == false)
+            else { throw Problem.textsChanged }
+        }
         guard target.told == nil || target.told?.surroundings == outline.surroundings(of: index) else { throw Problem.textsChanged }
         try checkFingerprint(target, at: index, in: outline)
         return (outline, index)

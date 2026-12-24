@@ -10,17 +10,26 @@ struct SurfaceRenderTests {
     /// The window is never shown, so its title and buttons are grey. It takes a picture of itself, because its
     /// frame cannot lie in another view.
     private func window(_ language: String) -> NSView {
-        let window = PermissionWindow(center: PermissionCenter(access: FakePermissionAccess()), text: Localizer(preferences: [language])).prepared()
-        return WindowPicture(window)
+        let center = PermissionCenter(access: FakePermissionAccess())
+        let page = StartPage(center: center, text: Localizer(preferences: [language])) { Self.content(center.rows) }
+        return WindowPicture(page.prepared())
     }
 
-    @Test func thePermissionPageInEveryState() throws {
+    private static func content(_ rows: [PermissionCenter.Row], problem: AppProblem? = nil) -> StartPageView.Content {
+        StartPageView.Content(permissions: rows, stopShortcut: KeyCombination.stopCandidates[0].symbols, problem: problem)
+    }
+
+    @Test func theStartPageInEveryState() throws {
         let names: [Permission: String] = [.accessibility: "accessibility", .screenRecording: "recording", .inputMonitoring: "input"]
-        func page(_ granted: [Permission], secondMouse: Bool, _ language: String) -> NSView {
+        func page(
+            _ granted: [Permission], secondMouse: Bool = false, _ language: String, problem: AppProblem? = nil, scale: CGFloat = 1
+        ) -> NSView {
             let access = FakePermissionAccess(), center = PermissionCenter(access: access)
             access.granted = Set(granted)
             center.setSecondMouseEnabled(secondMouse)
-            return PermissionView(rows: center.rows, text: Localizer(preferences: [language])) { _ in }
+            return StartPageView(
+                Self.content(center.rows, problem: problem), text: Localizer(preferences: [language]), styles: TextStyles(scale: scale)
+            )
         }
         var rows: [Picture.Row] = []
         for secondMouse in [false, true] {
@@ -33,6 +42,12 @@ struct SurfaceRenderTests {
                 rows.append(try Picture.row(caption, name) { page(granted, secondMouse: secondMouse, $0) })
             }
         }
+        rows.append(try Picture.row("Everything allowed, but no agent can connect", "permissions-problem") { language in
+            page([.accessibility, .screenRecording], language, problem: language == "ko"
+                ? AppProblem(title: "에이전트 연결 불가", detail: "이 Polypointer에는 개발자 서명이 없습니다. 서명된 버전을 설치하세요.")
+                : AppProblem(title: "Agents cannot connect", detail: "This copy has no developer signature. Install a signed one."))
+        })
+        rows.append(try Picture.row("Nothing allowed, larger text", "permissions-larger") { page([], $0, scale: 1.3) })
         rows.append(try Picture.row("The whole window, not in front", "permissions-window", window))
         try Picture.sheet("permissions", rows: rows)
     }

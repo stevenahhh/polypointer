@@ -144,8 +144,15 @@
 "nearby.unknown" = "주변 텍스트를 읽지 못했습니다.";
 "nearby.unreadable" = "주변 텍스트 중 읽지 못한 것이 있습니다.";
 "nearby.spoken" = "앱 텍스트: %1$@";
-"permission.title" = "권한";
-"permission.intro" = "다른 앱의 창에서 작업하려면 다음 권한이 필요합니다.";
+"page.what" = "사용자가 하던 일을 계속하는 동안 AI 에이전트가 이 Mac의 창에서 작업합니다.";
+"page.hint" = "열리는 목록에서 Polypointer를 켠 다음 이 창으로 돌아오세요.";
+"page.data.title" = "에이전트가 보는 정보";
+"page.data" = "에이전트는 보호되지 않은 모든 창의 앱 이름과 제목을 받고 사용할 창을 직접 선택합니다. 그 창의 이미지와 텍스트는 모두 에이전트의 앱으로 전달됩니다. 그 앱이 다른 곳으로 보낼 수도 있습니다. Polypointer는 아무것도 저장하지 않습니다. 시스템 설정, 널리 쓰이는 암호 관리 앱, macOS가 암호를 묻는 창은 보호됩니다.";
+"page.stop.title" = "언제든 정지하는 방법";
+"page.stop" = "%1$@를 누르세요. 메뉴 막대의 Polypointer 아이콘을 클릭하고 “%2$@”를 선택해도 됩니다.";
+"page.stop.noShortcut" = "메뉴 막대의 Polypointer 아이콘을 클릭하고 “%1$@”를 선택하세요.";
+"page.ready" = "Polypointer를 사용할 준비가 되었습니다.";
+"page.done" = "완료";
 "permission.accessibility" = "손쉬운 사용";
 "permission.accessibility.use" = "에이전트가 창을 읽고 조작할 때 필요합니다. 사용자가 입력 중인 창을 에이전트가 피하게 할 때도 사용합니다. 허용하지 않으면 에이전트가 작업하지 못합니다.";
 "permission.screenRecording" = "화면 및 시스템 오디오 녹음";

@@ -144,8 +144,15 @@
 "nearby.unknown" = "The texts nearby could not be read.";
 "nearby.unreadable" = "Some text nearby could not be read.";
 "nearby.spoken" = "From the app: %1$@";
-"permission.title" = "Permissions";
-"permission.intro" = "Polypointer needs these permissions to work in other apps' windows.";
+"page.what" = "AI agents work in windows of this Mac while you keep working.";
+"page.hint" = "Turn on Polypointer in the list that opens, then come back here.";
+"page.data.title" = "What agents see";
+"page.data" = "An agent gets the app and title of every window that is not protected and chooses any of them itself. Every picture and text of that window goes to the app of the agent, and from there wherever that app sends it. Polypointer saves none of it. System Settings, common password managers and windows in which macOS asks for a password are protected.";
+"page.stop.title" = "Stop at any time";
+"page.stop" = "Press %1$@. You can also click the Polypointer icon in the menu bar and choose “%2$@”.";
+"page.stop.noShortcut" = "Click the Polypointer icon in the menu bar and choose “%1$@”.";
+"page.ready" = "Polypointer is ready.";
+"page.done" = "Done";
 "permission.accessibility" = "Accessibility";
 "permission.accessibility.use" = "Lets agents read and use windows, and lets Polypointer see which window you type in, so that they keep out of it. No agent can act without it.";
 "permission.screenRecording" = "Screen & System Audio Recording";

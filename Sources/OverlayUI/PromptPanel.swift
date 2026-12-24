@@ -98,7 +98,7 @@ final class PromptPanel: NSObject, PromptSurface, NSWindowDelegate {
     /// As large as the text styles say, unless the display is too small for that.
     private func view(of subject: PromptSubject, id: UInt64) -> PromptView {
         let hasStopShortcut = hasStopShortcut()
-        func view(_ styles: TextStyles) -> PromptView {
+        return TextStyles.largest(within: display?.promptArea.height) { styles in
             PromptView(
                 PromptContent(subject, names: names, styles: styles, hasStopShortcut: hasStopShortcut),
                 isStrong: NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast,
@@ -106,18 +106,6 @@ final class PromptPanel: NSObject, PromptSurface, NSWindowDelegate {
                 onUp: { [weak self] in self?.center?.mouseUp($0, prompt: id, input: $1) }
             )
         }
-        var styles = TextStyles(), fitting = view(styles)
-        guard let room = display?.promptArea.height else { return fitting }
-        if fitting.frame.height > room {
-            styles.spacing = 0.6
-            fitting = view(styles)
-        }
-        // Margins and buttons do not shrink with the text, so one step is not enough.
-        while fitting.frame.height > room, styles.scale > 0.5 {
-            styles.scale *= min(room / fitting.frame.height, 0.95)
-            fitting = view(styles)
-        }
-        return fitting
     }
 
     func update(_ state: PromptState) {

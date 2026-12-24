@@ -88,7 +88,7 @@ final class PromptView: NSView {
             label.font = small
             label.textColor = .quietLabelColor
         }
-        let icon = SymbolView(Self.appIcon(small))
+        let icon = SymbolView(Self.appIcon(size: 1.4 * small.pointSize))
         icon.contentTintColor = .quietLabelColor
         let space = NSView()
         space.setContentHuggingPriority(.init(1), for: .horizontal)
@@ -99,12 +99,12 @@ final class PromptView: NSView {
     }
 
     /// Without an icon of its own the app is known by its symbol in the menu bar.
-    private static func appIcon(_ font: NSFont) -> NSImage {
+    static func appIcon(size: CGFloat) -> NSImage {
         if Bundle.main.object(forInfoDictionaryKey: "CFBundleIconFile") != nil, let icon = NSApplication.shared.applicationIconImage?.copy() as? NSImage {
-            icon.size = CGSize(width: 1.4 * font.pointSize, height: 1.4 * font.pointSize)
+            icon.size = CGSize(width: size, height: size)
             return icon
         }
-        return symbol("cursorarrow.motionlines", .init(pointSize: font.pointSize, weight: .regular)) ?? NSImage()
+        return symbol("cursorarrow.motionlines", .init(pointSize: size / 1.4, weight: .regular)) ?? NSImage()
     }
 
     /// A second configuration would replace the first one, so size and colors come together.

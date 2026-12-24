@@ -33,4 +33,21 @@ struct TextStyles: Equatable {
     func font(_ style: NSFont.TextStyle, _ weight: NSFont.Weight = .regular) -> NSFont {
         .systemFont(ofSize: scale * NSFont.preferredFont(forTextStyle: style).pointSize, weight: weight)
     }
+
+    /// A view as large as the text styles say, or smaller where there is no room for that, down to half the size.
+    @MainActor
+    static func largest<View: NSView>(within room: CGFloat?, _ make: (TextStyles) -> View) -> View {
+        var styles = TextStyles(), view = make(styles)
+        guard let room else { return view }
+        if view.frame.height > room {
+            styles.spacing = 0.6
+            view = make(styles)
+        }
+        // Margins and buttons do not shrink with the text, so one step is not enough.
+        while view.frame.height > room, styles.scale > 0.5 {
+            styles.scale *= min(room / view.frame.height, 0.95)
+            view = make(styles)
+        }
+        return view
+    }
 }

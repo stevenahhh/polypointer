@@ -20,7 +20,7 @@ protocol PermissionAccess: AnyObject {
     func openSettings(_ permission: Permission)
 }
 
-/// The state behind the permission page. Input Monitoring exists here only while the second
+/// The permissions of the start page. Input Monitoring exists here only while the second
 /// mouse is enabled.
 @MainActor
 public final class PermissionCenter {

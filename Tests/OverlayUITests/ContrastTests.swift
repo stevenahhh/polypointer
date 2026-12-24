@@ -12,7 +12,7 @@ struct ContrastTests {
         }
     }
 
-    /// Every text of a prompt and of the permission page, on the ground it stands on.
+    /// Every text of a prompt and of the start page, on the ground it stands on.
     @Test(arguments: [NSAppearance.Name.aqua, .darkAqua])
     func everyTextStandsOutFromItsGround(appearance: NSAppearance.Name) throws {
         let names = SeatNames(directory: FakeDirectory(), text: Localizer(preferences: ["en"]))
@@ -24,9 +24,10 @@ struct ContrastTests {
             if case .newApp = subject { view.toggleDetails() }
             return view
         }
-        views.append(PermissionView(
-            rows: [.init(permission: .accessibility, isGranted: true), .init(permission: .screenRecording, isGranted: false)], text: names.text
-        ) { _ in })
+        views.append(StartPageView(.init(
+            permissions: [.init(permission: .accessibility, isGranted: true), .init(permission: .screenRecording, isGranted: false)],
+            problem: AppProblem(title: "Agents cannot connect", detail: "Install a signed copy.")
+        ), text: names.text))
         try #require(NSAppearance(named: appearance)).performAsCurrentDrawingAppearance {
             let ground = NSColor.windowBackgroundColor, box = Contrast.over(.quaternarySystemFill, ground)
             for (field, isInBox) in views.flatMap({ fields($0) }) where !field.stringValue.isEmpty {

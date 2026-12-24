@@ -9,7 +9,7 @@ public struct OverlayActivity: Equatable, Sendable {
     public let timers: Int
 }
 
-/// The visible part of the app: cursors, menu, stop shortcut, prompts and the permission page.
+/// The visible part of the app: cursors, menu, stop shortcut, prompts and the start page.
 @MainActor
 public final class SeatOverlay {
     public let prompts: PromptCenter
@@ -23,7 +23,7 @@ public final class SeatOverlay {
     private let hotKey: StopHotKey
     private let promptPanel: PromptPanel?
     private(set) var menu: StatusMenu!
-    private var permissionWindow: PermissionWindow?
+    private var startPage: StartPage?
     private var board = SeatBoard()
     private let watch: EngineWatch
     private let announce: @MainActor (String) -> Void
@@ -85,7 +85,7 @@ public final class SeatOverlay {
         hotKey = StopHotKey(registrar: registrar)
         menu = StatusMenu(
             text: names.text, stop: { [weak self] in self?.stopAll() }, resume: { [weak self] in self?.askToResume() },
-            openPermissions: { [weak self] in self?.openPermissions() },
+            openPermissions: { [weak self] in self?.openStartPage() },
             choose: { [weak self] in self?.prompts.choose($0) }, appItems: appItems,
             refresh: { [weak self] in
                 self?.watch.refresh()
@@ -135,7 +135,7 @@ public final class SeatOverlay {
         hotKey.disable()
         prompts.close()
         deck.closeAll()
-        permissionWindow?.close()
+        startPage?.close()
         menu.remove()
     }
 
@@ -255,9 +255,14 @@ public final class SeatOverlay {
         ))
     }
 
-    private func openPermissions() {
-        let window = permissionWindow ?? PermissionWindow(center: permissions, text: names.text)
-        permissionWindow = window
-        window.open()
+    /// The page with what the app does and needs. `onClose` runs when the person closes it, and not at the end of
+    /// the app.
+    public func openStartPage(onClose: (@MainActor () -> Void)? = nil) {
+        guard !isShutDown else { return }
+        let page = startPage ?? StartPage(center: permissions, text: names.text) { [permissions, hotKey, appProblem] in
+            StartPageView.Content(permissions: permissions.rows, stopShortcut: hotKey.registered?.symbols, problem: appProblem())
+        }
+        startPage = page
+        page.open(onClose: onClose)
     }
 }

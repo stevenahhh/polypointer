@@ -22,6 +22,7 @@ struct EngineTruth: Sendable {
         case .stopped(let epoch): (isStopped, stopEpoch) = (true, epoch)
         case .resumed: (isStopped, stopCause) = (false, nil)
         case .inputStuck(let window, let unreleased): stuck[window] = unreleased
+        case .vacated: break
         }
         return CursorUpdate(position: position, event: event)
     }

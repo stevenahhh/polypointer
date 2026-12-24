@@ -139,6 +139,7 @@ extension SeatEngine {
             }
 
             if case .value(let result) = raced {
+                takeRequestedStop()
                 let believed = Self.believed(result, refusal: validity.refusal)
                 if let cause = Self.cutCause(believed, interrupted: action.interrupted, focusLoss: validity.focusLoss) {
                     return stopped(cause, kind, unreleased: await endAndRelease(kind, seat: seat, window: window, action: action))

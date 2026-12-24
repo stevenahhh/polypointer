@@ -1,15 +1,32 @@
 import SeatCore
 import Synchronization
 
-/// The engine's stop counter. "Stop all" advances it, which invalidates every live permit.
+/// The engine's stop counter. "Stop all" advances it, which invalidates every live permit, on any thread
+/// and whatever the engine is doing.
 final class StopEpoch: Sendable {
     private let value = Atomic<UInt64>(0)
+    /// Stops that have advanced the counter and have not reached the engine yet, by their epoch.
+    private let waiting = Mutex<[UInt64: StopCause]>([:])
 
     var current: UInt64 { value.load(ordering: .acquiring) }
 
     @discardableResult func advance() -> UInt64 {
         value.add(1, ordering: .acquiringAndReleasing).newValue
     }
+
+    /// Advances for a stop that the engine hears of later. Whoever sees the new epoch finds the cause here.
+    func request(_ cause: StopCause) -> UInt64 {
+        waiting.withLock { waiting in
+            let epoch = advance()
+            waiting[epoch] = cause
+            return epoch
+        }
+    }
+
+    func arrived(_ epoch: UInt64) { waiting.withLock { _ = $0.removeValue(forKey: epoch) } }
+
+    /// The cause of the first stop that is on its way.
+    var requested: StopCause? { waiting.withLock { waiting in waiting.min { $0.key < $1.key }?.value } }
 }
 
 /// What one action's permit checks before each event: whether the action was sealed, the

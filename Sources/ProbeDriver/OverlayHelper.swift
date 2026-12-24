@@ -63,15 +63,18 @@ struct ClickHalfOrder {
         }
         let event: CGEvent?
         if way.namesWindow {
-            // AppKit reads the window only from an event that began as an NSEvent. For a window of another
-            // process NSEvent only turns the point over, by the height of the main display.
-            let turned = CGPoint(x: inWindow.x, y: CGDisplayBounds(CGMainDisplayID()).height - inWindow.y)
+            // AppKit reads the window only from an event that began as an NSEvent. For a window of this process it
+            // makes the point global; for one of another process it only turns the point over, by the height of the
+            // main display, and the point in the window is all the event has.
+            let own = NSApplication.shared.window(withWindowNumber: window)
+            let turned = CGPoint(x: inWindow.x, y: (own?.frame.height ?? CGDisplayBounds(CGMainDisplayID()).height) - inWindow.y)
+            let expected = own == nil ? inWindow : point
             event = NSEvent.mouseEvent(
                 with: isDown ? .leftMouseDown : .leftMouseUp, location: turned, modifierFlags: [], timestamp: 0, windowNumber: window,
                 context: nil, eventNumber: 0, clickCount: 1, pressure: isDown ? 1 : 0)?.cgEvent
             event?.setSource(source)
             // Setting the location would erase the point in the window, so a wrong one is not posted.
-            guard let place = event?.location, abs(place.x - inWindow.x) <= 1, abs(place.y - inWindow.y) <= 1 else { return nil }
+            guard let place = event?.location, abs(place.x - expected.x) <= 1, abs(place.y - expected.y) <= 1 else { return nil }
         } else {
             event = CGEvent(
                 mouseEventSource: source, mouseType: isDown ? .leftMouseDown : .leftMouseUp, mouseCursorPosition: point,

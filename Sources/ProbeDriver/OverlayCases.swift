@@ -73,6 +73,7 @@ final class OverlayCases {
     init(log: GateLog, session: TargetSession, stage: OverlayStage, poster: OverlayPoster, inbox: OverlayEventInbox<Happening>) {
         (self.log, self.session, self.stage, self.poster, self.inbox) = (log, session, stage, poster, inbox)
         clicker = PromptClicker(stage: stage, poster: poster, inbox: inbox)
+        poster.target = session.pid
     }
 
     /// True when every case passed.
@@ -198,6 +199,7 @@ final class OverlayCases {
         for way in ways {
             var facts: [ClickFact] = []
             var ends: [String: Int] = [:]
+            let start = session.mark
             for number in 0..<(onDenyToo ? 10 : 5) {
                 let onAllow = !onDenyToo || number % 2 == 0
                 let question = await readyPrompt()
@@ -215,6 +217,9 @@ final class OverlayCases {
                 }
             }
             var detail: [String: Any] = ["case": sub, "way": way.rawValue, "halves": ends, "mayPost": CGPreflightPostEventAccess()]
+            detail["halvesInProbeTarget"] = session.events(since: start).count {
+                $0.kind == "event" && $0.string("at") == "app" && ["leftMouseDown", "leftMouseUp"].contains($0.string("type"))
+            }
             if ends[ClickEnd.neverArrived.rawValue] != nil { detail["inProbeTarget"] = await session.reach(by: way, from: poster) }
             log.note("where clicks ended", detail: detail)
             guard sub.hasPrefix("3") else { continue }

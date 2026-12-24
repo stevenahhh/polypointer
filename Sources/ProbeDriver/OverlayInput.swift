@@ -162,8 +162,8 @@ final class ClickReceiver {
 enum PostWay: String, CaseIterable, Sendable {
     case hid, session, annotated, process
     /// To a process, with the number of the window and the point in it, as an attacker would do it. AppKit finds
-    /// no window for the events of the last two. Such an event has the point in the window as its global point,
-    /// so it may not go to a tap, where it could reach a window of the owner.
+    /// no window for the events of the last two. For a window of another process such an event has the point in the
+    /// window as its global point, so it may not go to a tap, where it could reach a window of the owner.
     case processWindow = "process window"
 
     var namesWindow: Bool { self == .processWindow }
@@ -201,6 +201,8 @@ final class OverlayPoster {
     /// The press that was posted and not released yet.
     private var held: ClickHalfOrder?
     private var pointerBefore: CGPoint?
+    /// ProbeTarget, once it runs.
+    var target: pid_t?
     private static var times: Set<CGEventTimestamp> = []
     /// Ways on which macOS gives a posted event another time. The sentinel cannot match an announced
     /// event there, so such a click is posted only in an attended run.
@@ -231,6 +233,11 @@ final class OverlayPoster {
     ) -> Bool {
         if pointerBefore == nil { pointerBefore = CGEvent(source: nil)?.location }
         guard canPost(style, way) else { return false }
+        // What is posted there was seen in the app in front and not in the window under the point.
+        if way == .annotated {
+            let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
+            guard front == getpid() || front != nil && front == target else { return false }
+        }
         let time = time ?? clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
         if !isDown, var half = held {
             (half.isDown, half.style, half.time) = (false, style, time)

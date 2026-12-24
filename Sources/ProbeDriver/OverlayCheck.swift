@@ -39,6 +39,7 @@ enum OverlayCheck {
                 && OverlayCases.forgedFields([fact(true, 0)], expected: 1) == "kept"
                 && OverlayCases.forgedFields([], expected: 2).hasPrefix("not measured"))
         checkEvents(check)
+        checkOwnWindow(check)
         check("the menu names the shortcut", OverlayCases.shortcut(in: "Stop  \u{2303}\u{21E7}\u{2318}\u{238B}") == 2)
         check("no shortcut in the menu", OverlayCases.shortcut(in: "Stop All Agents") == nil)
 
@@ -199,6 +200,23 @@ enum OverlayCheck {
         check("a button of the prompt is found by its name, not by its place", found?.allow.frame.minX == 0 && found?.deny.frame.minX == 200)
         row.subviews[0].removeFromSuperview()
         check("a missing button is noticed", OverlayStage.promptButtons(in: content) == nil)
+    }
+
+    /// Off screen: the panel is made and never shown.
+    private static func checkOwnWindow(_ check: (String, Bool) -> Void) {
+        let panel = NSPanel(
+            contentRect: CGRect(x: 300, y: 200, width: 400, height: 300), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered,
+            defer: false)
+        defer { panel.close() }
+        let corner = OverlayPoster.flip(CGPoint(x: panel.frame.minX, y: panel.frame.maxY))
+        let half = ClickHalfOrder(
+            isDown: true, point: CGPoint(x: corner.x + 30, y: corner.y + 40), window: panel.windowNumber, inWindow: CGPoint(x: 30, y: 40),
+            style: .forged, way: .processWindow, pid: getpid(), tag: 5, time: 9_000_000)
+        guard let event = half.event(), let read = NSEvent(cgEvent: event) else { return check("3w: a click on a window of ProbeDriver can be made", false) }
+        check("3w: a click on a window of ProbeDriver can be made", read.window === panel && read.locationInWindow == CGPoint(x: 30, y: 260)
+            && event.location == half.point)
+        check("3w: its forged fields are set", event.timestamp == half.time && event.getIntegerValueField(.eventSourceUnixProcessID) == 0
+            && event.getIntegerValueField(.eventSourceStateID) == 1 && event.getIntegerValueField(.eventTargetUnixProcessID) == Int64(getpid()))
     }
 
     private static func checkInbox(_ check: (String, Bool) -> Void) async {

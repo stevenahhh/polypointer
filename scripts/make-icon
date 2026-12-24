@@ -34,10 +34,20 @@ make_icon() { # out.icns
     done
   done
   iconutil --convert icns --output "$1" "$iconset" || die "iconutil could not pack the icon set"
+  [[ -s "$1" ]] || die "iconutil left no icon at $1"
 }
 
 self_test() {
-  local made="$WORK/made.icns" back="$WORK/back.iconset"
+  local made="$WORK/made.icns" back="$WORK/back.iconset" left failed=""
+  # A stand-in for an iconutil that exits 0 without an icon; its fourth argument is the output file.
+  for left in "no file" "an empty file"; do
+    rm -f "$WORK/left.icns"
+    if (iconutil() { [[ $left == "no file" ]] || : >"$4"; }; make_icon "$WORK/left.icns") 2>/dev/null; then
+      echo "make-icon: self-test: not true: make-icon fails when iconutil exits 0 and leaves $left" >&2
+      failed=yes
+    fi
+  done
+  [[ -z $failed ]] || exit 1
   make_icon "$made"
   iconutil --convert iconset --output "$back" "$made" || die "iconutil could not unpack the icon"
   sips -s format bmp -z 16 16 "$back/icon_128x128.png" --out "$WORK/16.bmp" >/dev/null 2>&1 || true

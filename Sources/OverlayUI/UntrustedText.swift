@@ -24,24 +24,69 @@ enum UntrustedText {
         return isCut ? kept + ellipsis : kept
     }
 
-    /// Like `clean`, but what does not fit is cut out of the middle, so a path keeps the name of
-    /// the program at its end. The result also fits `width` when drawn with `font` on one line.
+    /// Like `clean`, but what is too long loses its middle, so a path keeps the name of the program at its
+    /// end. The result also fits `width` when drawn with `font` on one line.
     static func cleanPath(_ raw: String?, width: CGFloat, font: NSFont) -> String? {
-        cleanPath(raw) { ($0 as NSString).size(withAttributes: [.font: font]).width <= width }
+        ends(raw, .path) { ($0 as NSString).size(withAttributes: [.font: font]).width <= width }
     }
 
-    private static func cleanPath(_ raw: String?, fits: (String) -> Bool) -> String? {
-        guard let whole = clean(raw), let raw else { return nil }
-        if !whole.hasSuffix(ellipsis), fits(whole) { return whole }
-        let end = visible(raw.unicodeScalars.suffix(maxInputScalars)).text
-        var tail = String(limited(String(end.reversed()), to: maxLength * 2 / 3).text.reversed())
-        guard !tail.isEmpty else { return cut(whole, fits) }
-        var head = limited(whole, to: maxLength / 3 - 1).text
-        // Both ends shrink in proportion: the start says where the program is, the end what it is.
-        while !fits(head + ellipsis + tail), !tail.isEmpty {
-            if head.count * 2 > tail.count { head.removeLast() } else { tail.removeFirst() }
+    /// The same for the name of a control or a window, whose last word can be the one that matters.
+    static func cleanName(_ raw: String?, maxLength: Int = maxLength) -> String? { ends(raw, .name, maxLength: maxLength) { _ in true } }
+
+    /// What of a text stays when its middle goes.
+    private enum Ends {
+        /// Both ends matter. An ellipsis alone is easily missed, and many names have one of their own.
+        case name
+        /// The start says where the program is, the end what it is.
+        case path
+
+        var gap: String { self == .name ? " [\(ellipsis)] " : ellipsis }
+        /// How much of what stays is the start.
+        var start: Double { self == .name ? 1 / 2 : 1 / 3 }
+    }
+
+    private static func ends(_ raw: String?, _ kind: Ends, maxLength: Int = maxLength, fits: (String) -> Bool) -> String? {
+        guard let raw else { return nil }
+        let front = raw.unicodeScalars.prefix(maxInputScalars), isAll = front.endIndex == raw.unicodeScalars.endIndex
+        let (text, isReduced) = visible(front), (kept, isShortened) = limited(text, to: maxLength)
+        guard !kept.isEmpty else { return nil }
+        let isWhole = isAll && !isShortened, whole = isReduced ? kept + ellipsis : kept
+        if isWhole, fits(whole) { return whole }
+        let back = isAll ? text : visible(raw.unicodeScalars.suffix(maxInputScalars)).text
+        if kind == .name, let words = wholeWords(text, isAll ? nil : back, gap: kind.gap, fits: { $0.count <= maxLength && fits($0) }) {
+            return words
         }
-        return head + ellipsis + tail
+        // Together not longer than the text, so nothing is shown twice.
+        let room = isWhole ? kept.count : maxLength - kind.gap.count, start = Int(kind.start * Double(room))
+        var head = limited(text, to: start).text, tail = String(limited(String(back.reversed()), to: room - start).text.reversed())
+        func joined() -> String {
+            (head.hasSuffix(" ") ? String(head.dropLast()) : head) + kind.gap + (tail.hasPrefix(" ") ? String(tail.dropFirst()) : tail)
+        }
+        while !fits(joined()), !(head.isEmpty && tail.isEmpty) {
+            if tail.isEmpty || Double(head.count) > kind.start * Double(head.count + tail.count) { head.removeLast() } else { tail.removeFirst() }
+        }
+        return joined()
+    }
+
+    /// As many words of the start and of the end as fit. A part of a word can be another word, as "move" is of
+    /// "remove", so words are broken only when this gives nil. `back` is the end of a text of which `front` is not all.
+    private static func wholeWords(_ front: String, _ back: String?, gap: String, fits: (String) -> Bool) -> String? {
+        let first = front.split(separator: " "), last = back?.split(separator: " ") ?? first
+        // At least one word is left out.
+        let limit = back == nil ? first.count - 1 : .max
+        func joined(_ head: Int, _ tail: Int) -> String? {
+            guard head + tail <= limit, head <= first.count, tail <= last.count else { return nil }
+            let text = first.prefix(head).joined(separator: " ") + gap + last.suffix(tail).joined(separator: " ")
+            return fits(text) ? text : nil
+        }
+        guard var text = joined(1, 1) else { return nil }
+        var head = 1, tail = 1, grows = true
+        while grows {
+            grows = false
+            if let longer = joined(head, tail + 1) { (text, tail, grows) = (longer, tail + 1, true) }
+            if let longer = joined(head + 1, tail) { (text, head, grows) = (longer, head + 1, true) }
+        }
+        return text
     }
 
     private static func visible(_ scalars: some Collection<Unicode.Scalar>) -> (text: String, isReduced: Bool) {
@@ -111,9 +156,14 @@ enum UntrustedText {
         return (quote(kept), kept.hasSuffix(ellipsis))
     }
 
-    /// The same for `raw` text whose end matters, which is cut out of the middle.
+    /// The same for a `raw` path, without its middle where it is too long.
     static func quotedPath(_ raw: String?, width: CGFloat, lines: Int, font: NSFont) -> String {
-        quote(cleanPath(raw) { isDrawn(quote($0), width: width, lines: lines, font: font) } ?? "")
+        quote(ends(raw, .path) { isDrawn(quote($0), width: width, lines: lines, font: font) } ?? "")
+    }
+
+    /// And for a `raw` name.
+    static func quotedName(_ raw: String?, width: CGFloat, lines: Int, font: NSFont) -> String {
+        quote(ends(raw, .name) { isDrawn(quote($0), width: width, lines: lines, font: font) } ?? "")
     }
 
     /// Unicode calls none of these a quotation mark, but each can pass for one. No such list is ever complete, so
@@ -133,7 +183,8 @@ enum UntrustedText {
         return "\u{201C}\(isolated(String(inner)))\u{201D}"
     }
 
-    private static func isDrawn(_ text: String, width: CGFloat, lines: Int, font: NSFont) -> Bool {
+    /// Whether a label of this width shows all of `text` on so many lines.
+    static func isDrawn(_ text: String, width: CGFloat, lines: Int, font: NSFont) -> Bool {
         let drawn = NSAttributedString(string: text, attributes: NSTextField.boundedAttributes(font: font))
         // A label keeps 2 points free on both sides.
         guard lines > 1 else { return drawn.size().width <= width - 4 }

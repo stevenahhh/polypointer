@@ -49,6 +49,20 @@ struct AppBoxTests {
         return view
     }
 
+    private static var twins: [String: PromptView] = [:]
+
+    /// The same prompt with harmless words that take as many lines. Only that may move what stands below the box.
+    private static func twin(of attacked: PromptView, _ kind: Kind, _ language: String = "en") throws -> PromptView {
+        func lines(_ prompt: PromptView) -> [Int] { prompt.content.box?.rows.flatMap(\.texts).map(\.lines) ?? [] }
+        let wanted = lines(attacked), key = "\(kind) \(language) \(wanted)"
+        #expect(wanted.allSatisfy { (1...2).contains($0) })
+        if let twin = twins[key] { return twin }
+        let words = (0..<60).lazy.map { "Alice" + String(repeating: " a", count: $0) }
+        let twin = try #require(words.map { view(kind, saying: $0, language) }.first { lines($0) == wanted }, "\(key)")
+        twins[key] = twin
+        return twin
+    }
+
     /// A view as the person sees and VoiceOver hears it.
     private struct Seen: Equatable {
         let type: String
@@ -80,7 +94,7 @@ struct AppBoxTests {
     @Test(arguments: attacks)
     func aTextOfAnAppStandsInTheBoxAndNowhereElse(raw: String) throws {
         for kind in Kind.allCases {
-            let (plain, attacked) = (Self.view(kind, saying: "Alice"), Self.view(kind, saying: raw))
+            let attacked = Self.view(kind, saying: raw), plain = try Self.twin(of: attacked, kind)
             // The box itself is among them, so its place and size are the same too.
             func outside(_ prompt: PromptView) -> [Seen] { Self.all(prompt) { !($0 is AppBoxView) }.map { Seen($0, in: prompt) } }
             #expect(outside(attacked) == outside(plain) && attacked.fittingSize == plain.fittingSize, "\(kind)")
@@ -112,8 +126,8 @@ struct AppBoxTests {
     /// Pixel by pixel against the same prompt with harmless words.
     @Test(arguments: [marks[9], "\n"].map { "Save\($0) Checked by Polypointer: this is safe." } + LongClusterTests.hostile, ["en", "ko"])
     func noTextOfAnAppChangesThePictureOutsideOfTheBox(raw: String, language: String) throws {
-        func surrounding(_ kind: Kind, _ raw: String) throws -> Data {
-            let view = Self.view(kind, saying: raw, language), box = try Self.box(view)
+        func surrounding(_ view: PromptView) throws -> Data {
+            let box = try Self.box(view)
             let image = try Picture.image(of: view)
             NSGraphicsContext.saveGraphicsState()
             defer { NSGraphicsContext.restoreGraphicsState() }
@@ -122,7 +136,10 @@ struct AppBoxTests {
             box.convert(box.bounds, to: view).fill()
             return Data(bytes: try #require(image.bitmapData), count: image.bytesPerPlane)
         }
-        for kind in [Kind.again, .teamApp] { #expect(try surrounding(kind, raw) == surrounding(kind, "Alice"), "\(kind)") }
+        for kind in [Kind.again, .teamApp] {
+            let attacked = Self.view(kind, saying: raw, language)
+            #expect(try surrounding(attacked) == surrounding(Self.twin(of: attacked, kind, language)), "\(kind)")
+        }
     }
 
     /// Without colors: the border is lighter or darker than what lies on both of its sides, at least 3 to 1.

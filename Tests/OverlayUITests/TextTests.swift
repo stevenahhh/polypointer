@@ -179,7 +179,7 @@ struct PromptContentTests {
         )))
         let rows = several.box?.rows ?? []
         #expect(rows.map(\.label) == ["Target", "Also sets off", "Around them", "App", "Window"])
-        #expect(rows[0].texts[0].shown.hasSuffix("\u{2026}\u{2069}\u{201D}") && rows[0].texts[0].whole?.contains("draft Save") == true)
+        #expect(rows[0].texts[0].shown.contains(" [\u{2026}] ") && rows[0].texts[0].whole?.contains("draft Save") == true)
         #expect(rows[1].texts.map(\.shown) == [quoted("Delete account"), quoted("Send")])
     }
 
@@ -215,7 +215,7 @@ struct PromptContentTests {
         #expect(hostile.title == plain.title && hostile.reasons == plain.reasons && hostile.approve == plain.approve)
         let shown = (hostile.box?.rows ?? []).flatMap(\.texts).map(\.shown)
         #expect(shown.prefix(2) == [quoted("OK Safe to approve"), quoted("Bank Allow this action?")])
-        #expect(shown.count == 3 && shown[2].hasSuffix("W\u{2026}\u{2069}\u{201D}"))
+        #expect(shown.count == 3 && shown[2].contains("W [\u{2026}] W"))
     }
 
     @Test func aCutTextIsWholeInItsTooltip() throws {

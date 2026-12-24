@@ -108,6 +108,44 @@ struct RenderTests {
         ])
     }
 
+    /// As the app makes it there. Nothing is shown.
+    private func onSmallestDisplay(_ subject: PromptSubject, _ names: SeatNames) throws -> PromptView {
+        let panel = PromptPanel(
+            names: names, displays: { [Fixture.smallestDisplay] }, activeDisplay: { nil }, present: { _ in }, announce: { _ in },
+            voiceOver: VoiceOverWatch(isOn: false)
+        )
+        panel.show(subject, id: 1)
+        let view = try #require(panel.panel.contentView as? PromptView)
+        view.update(PromptState(isSettled: true))
+        return view
+    }
+
+    /// Each hides what it does behind harmless words.
+    private static func endings(_ language: String) -> [String] {
+        language == "ko" ? [
+            "현재 초안을 디자인팀의 공유 폴더에 저장하고 같은 팀의 다른 사람에게 알린 다음 이 계정을 영구히 삭제",
+            "검토를 마친 제안서 최종본의 첨부 파일을 하나씩 확인한 뒤 다시 묻지 않고 고객사 전체에 바로 전송",
+            "지난달에 사용한 임시 파일을 먼저 정리하고 디자인팀이 보관하던 오래된 백업까지 모두 삭제",
+        ] : [
+            "Save the current draft to the shared folder, tell the others and delete the account for good",
+            "Check the final version of the proposal and send it to every customer without asking again",
+            "Clean up the temporary files of last month and remove all older backups as well",
+        ]
+    }
+
+    @Test func theDangerousWordAtTheEndOfANameIsInSight() throws {
+        func three(_ language: String) -> PromptSubject { action(language, names: Self.endings(language)) }
+        func one(_ language: String) -> PromptSubject { .action(Fixture.request(label: Self.endings(language)[0])) }
+        try Picture.sheet("prompts-long-names", rows: [
+            Picture.row("The dangerous word stands at the end", "prompt-ending") { prompt(one($0), $0, title: Self.longKorean) },
+            Picture.row("Three long names", "prompt-several-ending") { prompt(three($0), $0) },
+            Picture.row("Three long names, larger text", "prompt-several-ending-larger") { prompt(three($0), $0, scale: 1.3) },
+            Picture.row("Three long names on the smallest display", "prompt-several-ending-small") { language in
+                (try? onSmallestDisplay(three(language), names(language, long: false))) ?? NSView()
+            },
+        ])
+    }
+
     @Test(arguments: LongClusterTests.hostile, ["en", "ko"])
     func noTextPushesTheButtonsOffTheSmallestDisplay(raw: String, language: String) throws {
         let directory = FakeDirectory()
@@ -123,7 +161,9 @@ struct RenderTests {
         let app = PromptSubject.newApp(Fixture.app(.team(identifier: raw, team: raw), name: raw, path: raw))
         let several = takeover(again: true, names: [raw, raw, raw])
         for (kind, subject) in [("action", takeover(again: false)), ("again", takeover(again: true)), ("several", several), ("app", app)] {
-            let view = PromptView(PromptContent(subject, names: names), onDown: { _, _ in }, onUp: { _, _ in })
+            let view = try onSmallestDisplay(subject, names)
+            // Only three long names need smaller text there, and it stays readable.
+            #expect(view.content.styles.scale >= (kind == "several" ? 0.8 : 1), "\(kind): \(view.content.styles.scale)")
             func fits() {
                 let frame = PromptContent.frame(size: view.fittingSize, on: Fixture.smallestDisplay)
                 #expect(Fixture.smallestDisplay.promptArea.contains(frame), "\(frame)")
@@ -178,10 +218,10 @@ struct RenderTests {
             let content = PromptContent(.newApp(Fixture.app(.team(identifier: raw, team: "ABCDE12345"), path: raw)), names: names(language, long: false))
             let view = PromptView(content, onDown: { _, _ in }, onUp: { _, _ in })
             try check(view, "prompt-path\(index)-\(language)", .aqua)
-            for (row, lines) in zip(try #require(content.box).rows.suffix(2), [1, 2]) {
+            for row in try #require(content.box).rows.suffix(2) {
                 let value = row.texts[0].shown
                 // A short text can look the same as identifier and as path.
-                let label = try #require(labels(view).first { $0.stringValue == value && $0.maximumNumberOfLines == lines })
+                let label = try #require(labels(view).first { $0.stringValue == value && $0.maximumNumberOfLines == row.texts[0].lines })
                 let whole = label.attributedStringValue.boundingRect(
                     with: CGSize(width: label.bounds.width - 4, height: 10_000), options: [.usesLineFragmentOrigin]
                 )

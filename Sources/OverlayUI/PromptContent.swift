@@ -113,11 +113,10 @@ struct PromptContent: Equatable {
         let nearby: Message = isDrag ? .fieldDragEnds : isOne ? .fieldNearby : .fieldNearbySeveral
         return targets + [
             .init(label: nearby, raws: request.surroundings.texts ?? []), .init(label: .fieldApp, raws: [window?.appName]),
-            .init(label: .fieldWindow, raws: [window?.title]),
+            .init(label: .fieldWindow, style: .window, raws: [window?.title]),
         ]
     }
 
-    /// The path last, since it can leave a line empty.
     private static func fields(_ app: ConnectingApp) -> [AppBox.Field] {
         let identifier: [AppBox.Field] = switch app.signer {
         case .apple(let identifier): [.init(label: .fieldIdentifier, style: .identifier, raws: [identifier])]

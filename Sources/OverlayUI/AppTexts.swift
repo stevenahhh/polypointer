@@ -4,21 +4,33 @@ import AppKit
 /// an app can write one that looks the same: `AppBoxView` is the only view that shows such a text.
 struct AppText: Equatable {
     let shown: String
+    /// As many as it needs, and never more than its style allows.
+    let lines: Int
     /// For VoiceOver. Read out alone, the text could sound like the prompt.
     let spoken: String
-    /// All of it, when `shown` is cut.
+    /// More of it, when `shown` is cut.
     let whole: String?
 
     /// Nil when there is nothing to read.
     @MainActor
     init?(_ raw: String?, style: AppBox.Style, width: CGFloat, styles: TextStyles, text: Localizer) {
-        guard let clean = UntrustedText.clean(raw, maxLength: Self.wholeLength) else { return nil }
-        let font = style.font(styles)
-        shown = style.keepsEnd
-            ? UntrustedText.quotedPath(raw, width: width, lines: style.lines, font: font)
-            : UntrustedText.quoted(UntrustedText.clean(raw) ?? clean, width: width, lines: style.lines, font: font).text
-        spoken = text(.nearbySpoken, UntrustedText.clean(raw) ?? clean)
-        whole = shown == UntrustedText.quote(clean) ? nil : text(.nearbySpoken, clean)
+        guard let clean = UntrustedText.clean(raw) else { return nil }
+        let font = style.font(styles), long: String?
+        switch style {
+        case .target, .control, .window:
+            shown = UntrustedText.quotedName(raw, width: width, lines: style.maxLines, font: font)
+            long = UntrustedText.cleanName(raw, maxLength: Self.wholeLength)
+        case .identifier, .path:
+            shown = UntrustedText.quotedPath(raw, width: width, lines: style.maxLines, font: font)
+            long = UntrustedText.cleanName(raw, maxLength: Self.wholeLength)
+        case .plain:
+            shown = UntrustedText.quoted(clean, width: width, lines: style.maxLines, font: font).text
+            long = UntrustedText.clean(raw, maxLength: Self.wholeLength)
+        }
+        lines = UntrustedText.isDrawn(shown, width: width, lines: 1, font: font) ? 1 : style.maxLines
+        let more = long ?? clean
+        spoken = text(.nearbySpoken, style == .plain ? clean : more)
+        whole = shown == UntrustedText.quote(more) ? nil : text(.nearbySpoken, more)
     }
 
     private static let wholeLength = 200
@@ -34,18 +46,22 @@ struct AppBox: Equatable {
         case control
         case plain
         /// What tells two of them apart is often at the end.
-        case identifier, path
+        case window, identifier, path
 
-        /// Always taken, however short the text is, so a text cannot move what is below it.
-        var lines: Int { self == .path ? 2 : 1 }
-        var keepsEnd: Bool { self == .identifier || self == .path }
+        /// The last word of a name can be the one that matters, so names get a second line.
+        var maxLines: Int {
+            switch self {
+            case .target, .control, .path: 2
+            case .plain, .window, .identifier: 1
+            }
+        }
 
         @MainActor
         func font(_ styles: TextStyles) -> NSFont {
             switch self {
             case .target: styles.font(.title2, .semibold)
             case .control: styles.font(.title3, .semibold)
-            case .plain, .identifier, .path: styles.font(.body)
+            case .plain, .window, .identifier, .path: styles.font(.body)
             }
         }
     }
@@ -91,8 +107,8 @@ struct AppBox: Equatable {
 }
 
 /// The one ground in a prompt on which texts of an app stand. Its border is a line and not only a color. Every
-/// text has a place of fixed size and nothing is drawn past the border, so no text reaches a label or leaves the
-/// box, and none changes its size.
+/// text has a place of fixed width, one or two lines high, and nothing is drawn past the border. So no text
+/// reaches a label or leaves the box, and what stands below moves by whole lines at most.
 final class AppBoxView: NSView {
     private let isStrong: Bool
 
@@ -134,9 +150,9 @@ final class AppBoxView: NSView {
 
     private static func field(_ text: AppText, _ style: AppBox.Style, width: CGFloat, styles: TextStyles) -> NSTextField {
         let font = style.font(styles)
-        let field = NSTextField.bounded(text.shown, font: font, color: .labelColor, width: width, maxLines: style.lines)
+        let field = NSTextField.bounded(text.shown, font: font, color: .labelColor, width: width, maxLines: text.lines)
         field.widthAnchor.constraint(equalToConstant: width).isActive = true
-        field.heightAnchor.constraint(equalToConstant: CGFloat(style.lines) * NSTextField.lineHeight(font) + 2).isActive = true
+        field.heightAnchor.constraint(equalToConstant: CGFloat(text.lines) * NSTextField.lineHeight(font) + 2).isActive = true
         // The accessibility tree has the cell and not the field.
         field.cell?.setAccessibilityValue(text.spoken)
         field.toolTip = text.whole

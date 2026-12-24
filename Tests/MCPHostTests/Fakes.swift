@@ -16,7 +16,7 @@ struct TimedOut: Error {
 func within<T: Sendable>(
     _ seconds: Int = 20, at location: SourceLocation = #_sourceLocation, _ operation: @escaping @Sendable () async throws -> T
 ) async throws -> T {
-    let raced = await race(until: SystemEngineClock.shared.now + .seconds(seconds), on: SystemEngineClock.shared, {
+    let raced = await race(until: AwakeClock.shared.now + .seconds(seconds), on: AwakeClock.shared, {
         () -> Result<T, any Error> in
         do { return .success(try await operation()) } catch { return .failure(error) }
     })
@@ -24,8 +24,8 @@ func within<T: Sendable>(
     return try result.get()
 }
 
-extension SystemEngineClock {
-    static let shared = SystemEngineClock()
+extension AwakeClock {
+    static let shared = AwakeClock()
 }
 
 /// A condition over some state that tests can await.

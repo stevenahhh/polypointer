@@ -178,9 +178,8 @@ enum Guard {
             Run.say("ProbeTarget has no canvas")
             return ExitCode.failure
         }
-        let hands = SystemPointerHands(tag: Int64(bitPattern: tag))
-        let start = hands.cursor
-        defer { if let start { _ = hands.returnCursor(to: start) } }
+        let start = CGEvent(source: nil)?.location
+        defer { if let start { OverlayPoster.warp(to: start) } }
         let order = Order(x: area.midX, y: area.midY, tag: Int64(bitPattern: tag))
         var passed = 0
         for _ in 0..<count {
@@ -205,7 +204,7 @@ enum Guard {
             let passes = down != nil && up != nil && took <= 1 && ups == 1 && !staysDown && !held.hardwareShowsIt
             if !passes { trial.fail(metrics) }
             trial.end(pass: passes, metrics: metrics)
-            if staysDown { hands.letGo(.button(0)) }
+            if staysDown { post(.leftMouseUp, order) }
             guard passes else { break }
             passed += 1
         }
@@ -217,6 +216,15 @@ enum Guard {
     @MainActor
     private static func isTagged(_ event: ProbeEvent, _ type: String) -> Bool {
         event.kind == "event" && event.string("at") == "app" && event.string("type") == type && event.bool("tagged") == true
+    }
+
+    /// With the hands of the harness, which do not depend on what is tested.
+    private static func post(_ type: CGEventType, _ order: Order) {
+        let event = CGEvent(
+            mouseEventSource: CGEventSource(stateID: .privateState), mouseType: type,
+            mouseCursorPosition: CGPoint(x: order.x, y: order.y), mouseButton: .left)
+        event?.setIntegerValueField(.eventSourceUserData, value: order.tag)
+        event?.post(tap: .cgSessionEventTap)
     }
 
     /// The child obeys only a parent that runs this build and made its socket.
@@ -261,16 +269,12 @@ enum Guard {
         let button = HeldInput.button(0)
         guard let id = await link.willHold(button, in: .session, for: .seconds(6)) else { return ExitCode.failure }
         let answered = clock.now.sinceOrigin - asked.sinceOrigin
-        let down = CGEvent(
-            mouseEventSource: CGEventSource(stateID: .privateState), mouseType: .leftMouseDown,
-            mouseCursorPosition: CGPoint(x: order.x, y: order.y), mouseButton: .left)
-        down?.setIntegerValueField(.eventSourceUserData, value: order.tag)
-        down?.post(tap: .cgSessionEventTap)
+        post(.leftMouseDown, order)
         try? await clock.sleep(until: clock.now + .milliseconds(50))
         let held = Held(answerMilliseconds: answered / .milliseconds(1), hardwareShowsIt: SystemPersonInput().holds(button))
         if let line = try? JSONEncoder().encode(held) { FileHandle.standardOutput.write(line) }
         try? await clock.sleep(until: clock.now + .seconds(5))
-        SystemPointerHands(tag: order.tag).letGo(button)
+        post(.leftMouseUp, order)
         link.didRelease(id)
         return ExitCode.failure
     }

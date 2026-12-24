@@ -4,32 +4,6 @@ import SeatCore
 import Synchronization
 import SystemKit
 
-/// The cursor and the buttons that a takeover uses.
-public protocol PointerHands: Sendable {
-    var cursor: CGPoint? { get }
-    /// Without an event. Returns whether the cursor is there.
-    func returnCursor(to point: CGPoint) -> Bool
-    /// Posts the event that lets go, where the cursor is, with the tag of the app.
-    func letGo(_ input: HeldInput)
-}
-
-public struct SystemPointerHands: PointerHands {
-    private let tag: Int64
-
-    public init(tag: Int64) { self.tag = tag }
-
-    public var cursor: CGPoint? { SystemReleasingHands.cursor }
-
-    public func returnCursor(to point: CGPoint) -> Bool {
-        guard CGWarpMouseCursorPosition(point) == .success else { return false }
-        // Otherwise the system ignores the mouse of the person for a quarter of a second after the jump.
-        CGAssociateMouseAndMouseCursorPosition(1)
-        return true
-    }
-
-    public func letGo(_ input: HeldInput) { SystemReleasingHands().letGo(input, in: .session, tag: tag) }
-}
-
 /// Keeps what the takeover does to the focus apart from what the person does.
 public protocol TakeoverFocus: Sendable {
     func beginTakeover() -> Bool
@@ -56,7 +30,15 @@ public final class PointerTakeover: Sendable {
     /// There is one cursor, so there is one gesture at a time.
     private let current = Mutex<PointerGesture?>(nil)
 
-    public init(
+    /// `tag` marks the events of this app.
+    public convenience init(tag: Int64, holds: any HoldReporting, focus: any TakeoverFocus, clock: any EngineClock) {
+        self.init(
+            hands: SystemPointerHands(tag: tag), person: SystemPersonInput(), monitor: TapPersonMonitor(tag: tag), holds: holds,
+            focus: focus, clock: clock
+        )
+    }
+
+    init(
         hands: any PointerHands, person: any PersonInput, monitor: any PersonMonitor, holds: any HoldReporting,
         focus: any TakeoverFocus, clock: any EngineClock
     ) {
@@ -183,14 +165,15 @@ public final class PointerGesture: Sendable {
         (self.person, self.holds, self.clock) = (person, holds, clock)
     }
 
-    /// For an event that holds nothing down, such as a movement. `event` posts it, at once and with the tag
-    /// of the app, and does nothing else. It is not called after the gesture has ended.
-    public func post(_ permit: borrowing ActionPermit, _ event: () -> Void) throws(ActionError) {
+    /// For an event that holds nothing down, such as a movement. One that presses or lets go is refused.
+    public func post(_ permit: borrowing ActionPermit, _ event: CGEvent) throws(ActionError) {
+        guard event.kind == .other else { throw .notDispatched(.unsupported) }
         try deliver(permit, holding: nil, event)
     }
 
-    /// Presses a button or key, after the watchdog knows of it. `event` is as in `post`.
-    public func press(_ input: HeldInput, _ permit: borrowing ActionPermit, _ event: () -> Void) async throws(ActionError) {
+    /// Presses a button or key, after the watchdog knows of it.
+    public func press(_ input: HeldInput, _ permit: borrowing ActionPermit, _ event: CGEvent) async throws(ActionError) {
+        guard case .press(let pressed) = event.kind, pressed.isSame(as: input) else { throw .notDispatched(.unsupported) }
         let left = permit.deadline.sinceOrigin - clock.now.sinceOrigin
         guard let id = await holds.willHold(input, in: .session, for: max(.zero, left) + Self.grace) else {
             throw .notDispatched(.unsupported)
@@ -255,8 +238,9 @@ public final class PointerGesture: Sendable {
     }
 
     private func deliver(
-        _ permit: borrowing ActionPermit, holding: (input: HeldInput, id: HoldID)?, _ event: () -> Void
+        _ permit: borrowing ActionPermit, holding: (input: HeldInput, id: HoldID)?, _ event: CGEvent
     ) throws(ActionError) {
+        guard event.isFromPrivateSource else { throw .notDispatched(.unsupported) }
         let isSeen = state.withLock { $0.watch?.isSeeing ?? false } && !person.isSecureInputOn
         if !isSeen { cut(.unseen) }
         if !holds.isAvailable { cut(.unguarded) }
@@ -268,7 +252,7 @@ public final class PointerGesture: Sendable {
             guard state.ending == nil, cutCause == .finished else { return false }
             state.posted += 1
             if let holding { state.held.append(holding) }
-            event()
+            hands.post(event)
             return true
         }
         guard isPosted else { throw .stopped }

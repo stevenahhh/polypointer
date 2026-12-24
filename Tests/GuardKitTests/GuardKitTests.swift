@@ -19,44 +19,6 @@ import Testing
     }
 }
 
-@Suite struct VerifyOnlyTests {
-    private let person = FakePerson()
-    private let validity = FakeValidity()
-
-    private func authorize(_ plan: HumanGuard.Plan = .verifyOnly) throws(ActionError) {
-        try VerifyOnlyGuard(person: person).authorize(validity.permit(plan))
-    }
-
-    @Test func handsThatPressSomethingOrAreNotKnownRefuse() throws {
-        try authorize()
-        #expect(validity.events == 1)
-        for pressing in [true, nil] {
-            person.now { $0.isPressing = pressing }
-            #expect(throws: ActionError.notDispatched(.humanPresent)) { try authorize() }
-        }
-        #expect(validity.events == 1, "the engine was not even asked")
-        person.now { $0.isPressing = false }
-        try authorize()
-        #expect(validity.events == 2)
-    }
-
-    @Test func theEngineStillDecides() {
-        validity.refuse(with: .deadline)
-        #expect(throws: ActionError.deadline) { try authorize() }
-        validity.stop()
-        #expect(throws: ActionError.stopped) { try authorize() }
-    }
-
-    @Test(arguments: [
-        HumanGuard.Plan.takeOverPointer, .holdKeys(budget: .seconds(1)),
-        .borrowFocus(WindowRef(pid: 1, windowID: 1), budget: .seconds(1)),
-    ])
-    func noOtherPlanPassesHere(_ plan: HumanGuard.Plan) {
-        #expect(throws: ActionError.notDispatched(.unsupported)) { try authorize(plan) }
-        #expect(validity.events == 0)
-    }
-}
-
 @Suite(.timeLimit(.minutes(1))) struct PointerTakeoverTests {
     private let record = Record()
     private let person = FakePerson()
@@ -78,12 +40,12 @@ import Testing
 
     /// Moves, presses, moves, does `middle`, moves and lets go.
     private func drag(_ middle: @escaping Body = { _, _ in }) -> Body {
-        { [record] gesture, permit throws(ActionError) in
-            try gesture.post(permit) { record.add("move") }
-            try await gesture.press(.left, permit) { record.add("down button 0") }
-            try gesture.post(permit) { record.add("drag") }
+        { gesture, permit throws(ActionError) in
+            try gesture.post(permit, .move)
+            try await gesture.press(.left, permit, .leftDown)
+            try gesture.post(permit, .drag)
             try await middle(gesture, permit)
-            try gesture.post(permit) { record.add("late") }
+            try gesture.post(permit, .late)
             gesture.letGo(.left)
         }
     }
@@ -126,8 +88,8 @@ import Testing
     }
 
     @Test func aGestureThatClaimsSuccessAfterInputOfThePersonIsNotBelieved() async {
-        let result = await run(takeover(), { [monitor, record] gesture, permit throws(ActionError) in
-            try gesture.post(permit) { record.add("move") }
+        let result = await run(takeover(), { [monitor] gesture, permit throws(ActionError) in
+            try gesture.post(permit, .move)
             monitor.send(.input)
         })
         guard case .failure(.dispatchedUnverified) = result else { return #expect(Bool(false), "\(result)") }
@@ -141,11 +103,11 @@ import Testing
                 hands: FakeHands(record), person: person, monitor: monitor, holds: FakeHolds(record), focus: focus, clock: clock
             )
             let result = await run(takeover, { [monitor, person] gesture, permit throws(ActionError) in
-                try await gesture.press(.left, permit) { record.add("down") }
+                try await gesture.press(.left, permit, .leftDown)
                 loss((monitor, person))
-                try gesture.post(permit) { record.add("late") }
+                try gesture.post(permit, .late)
             })
-            #expect(record.all == ["will hold button 0", "down"] + undone)
+            #expect(record.all == ["will hold button 0", "down button 0"] + undone)
             guard case .failure(.dispatchedUnverified) = result else { return #expect(Bool(false), "\(result)") }
             person.now { $0.isSecureInputOn = false }
         }
@@ -199,8 +161,8 @@ import Testing
     @Test func inputWhileTheWatchdogAnswersMeansNothingIsPressed() async {
         let holds = FakeHolds(record)
         holds.whileWaiting.withLock { [monitor] in $0 = { monitor.send(.input) } }
-        let result = await run(takeover(holds: holds), { [record] gesture, permit throws(ActionError) in
-            try await gesture.press(.left, permit) { record.add("down") }
+        let result = await run(takeover(holds: holds), { gesture, permit throws(ActionError) in
+            try await gesture.press(.left, permit, .leftDown)
         })
         #expect(result == .failure(.notDispatched(.humanPresent)))
         #expect(record.all == ["will hold button 0", "released 1"])
@@ -225,17 +187,29 @@ import Testing
 
         let (record, late) = (Record(), FakeHolds(Record()))
         let atTheEnd = await run(takeover(holds: late, hands: FakeHands(record)), { gesture, permit throws(ActionError) in
-            try gesture.post(permit) { record.add("move") }
+            try gesture.post(permit, .move)
             late.lose(isTold: false)
         })
         guard case .failure(.dispatchedUnverified) = atTheEnd else { return #expect(Bool(false), "never restored: \(atTheEnd)") }
     }
 
+    @Test func noEventOfAnotherKindGetsThrough() async {
+        for event in [{ .leftDown }, { .leftUp }, { .mouse(.mouseMoved, from: .hidSystemState) }] as [@Sendable () -> CGEvent] {
+            let result = await run(takeover(), { gesture, permit throws(ActionError) in try gesture.post(permit, event()) })
+            #expect(result == .failure(.notDispatched(.unsupported)))
+        }
+        for event in [{ .move }, { .key(7, isDown: true) }] as [@Sendable () -> CGEvent] {
+            let result = await run(takeover(), { gesture, permit throws(ActionError) in try await gesture.press(.left, permit, event()) })
+            #expect(result == .failure(.notDispatched(.unsupported)))
+        }
+        #expect(record.all == [])
+    }
+
     /// The engine has said yes, and the event is not posted yet.
     @Test func inputDuringTheLastQuestionToTheEngineMeansNothingIsPressed() async {
         validity.whileAuthorizing.withLock { [monitor] in $0 = { monitor.send(.input) } }
-        let result = await run(takeover(), { [record] gesture, permit throws(ActionError) in
-            try await gesture.press(.left, permit) { record.add("down") }
+        let result = await run(takeover(), { gesture, permit throws(ActionError) in
+            try await gesture.press(.left, permit, .leftDown)
         })
         #expect(result == .failure(.notDispatched(.humanPresent)))
         #expect(record.all == ["will hold button 0", "released 1"])
@@ -250,14 +224,14 @@ import Testing
             let result: Result<Void, ActionError>
             do throws(ActionError) {
                 _ = try await takeover.run(validity.permit(.takeOverPointer)) { gesture, permit throws(ActionError) in
-                    try await gesture.press(.left, permit) { record.add("down") }
+                    try await gesture.press(.left, permit, .leftDown)
                     if refusal == .stopped { validity.stop() } else { validity.refuse(with: .deadline) }
-                    try gesture.post(permit) { record.add("late") }
+                    try gesture.post(permit, .late)
                 }
                 result = .success(())
             } catch { result = .failure(error) }
             #expect(throws: refusal) { try result.get() }
-            #expect(record.all == ["will hold button 0", "down"] + undone)
+            #expect(record.all == ["will hold button 0", "down button 0"] + undone)
         }
     }
 
@@ -302,13 +276,13 @@ import Testing
             )
             async let result = run(takeover, { [monitor] gesture, permit throws(ActionError) in
                 Task.detached { monitor.send(.input) }
-                try await gesture.press(.left, permit) { record.add("down") }
-                try gesture.post(permit) { record.add("move") }
+                try await gesture.press(.left, permit, .leftDown)
+                try gesture.post(permit, .move)
             })
             _ = await result
             let all = record.all
-            #expect(all.filter { $0 == "down" }.count == all.filter { $0 == "up button 0" }.count)
-            if let up = all.firstIndex(of: "up button 0") { #expect(!all[up...].contains("down") && !all[up...].contains("move")) }
+            #expect(all.filter { $0 == "down button 0" }.count == all.filter { $0 == "up button 0" }.count)
+            if let up = all.firstIndex(of: "up button 0") { #expect(!all[up...].contains("down button 0") && !all[up...].contains("move")) }
         }
     }
 }

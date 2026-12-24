@@ -72,6 +72,40 @@ final class FakeHands: PointerHands {
     }
 
     func letGo(_ input: HeldInput) { record.add("up \(input.name)") }
+    func post(_ event: CGEvent) { record.add(event.name) }
+}
+
+final class FakeProcessHands: ProcessHands {
+    let record = Record()
+    func post(_ event: CGEvent, to pid: Int32) { record.add("\(event.name) to \(pid)") }
+    func letGo(_ input: HeldInput, in sink: InputSink) { record.add("up \(input.name)") }
+}
+
+/// Real events that nobody posts.
+extension CGEvent {
+    static var move: CGEvent { mouse(.mouseMoved) }
+    static var drag: CGEvent { mouse(.leftMouseDragged) }
+    static var late: CGEvent { mouse(.otherMouseDragged) }
+    static var leftDown: CGEvent { mouse(.leftMouseDown) }
+    static var leftUp: CGEvent { mouse(.leftMouseUp) }
+
+    static func mouse(_ type: CGEventType, from state: CGEventSourceStateID = .privateState) -> CGEvent {
+        CGEvent(mouseEventSource: CGEventSource(stateID: state), mouseType: type, mouseCursorPosition: .zero, mouseButton: .left)!
+    }
+
+    static func key(_ code: UInt16, isDown: Bool) -> CGEvent {
+        CGEvent(keyboardEventSource: CGEventSource(stateID: .privateState), virtualKey: code, keyDown: isDown)!
+    }
+
+    var name: String {
+        switch (type, kind) {
+        case (.mouseMoved, _): "move"
+        case (.leftMouseDragged, _): "drag"
+        case (.otherMouseDragged, _): "late"
+        case (_, .press(let input)): "down \(input.name)"
+        default: "event \(type.rawValue)"
+        }
+    }
 }
 
 final class FakeHolds: HoldReporting {

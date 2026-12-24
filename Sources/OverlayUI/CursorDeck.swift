@@ -33,6 +33,10 @@ final class CursorDeck {
         var destination: CGPoint?
         var placement: CursorPlacement?
         var motion: CursorMotion?
+
+        mutating func forgetPlace() {
+            (tip, destination, placement, motion) = (nil, nil, nil, nil)
+        }
     }
 
     private let displays: @MainActor () -> [Display]
@@ -67,10 +71,7 @@ final class CursorDeck {
         }
         guard let point, let place = Displays.locate(point, in: displays()) else {
             cursor.surface.hide()
-            cursor.tip = nil
-            cursor.destination = nil
-            cursor.placement = nil
-            cursor.motion = nil
+            cursor.forgetPlace()
             cursors[seat] = cursor
             stopIfStill()
             return
@@ -110,12 +111,7 @@ final class CursorDeck {
     func displaysChanged(spot: (SeatID) -> CGPoint?) {
         ticker.stop()
         let visible = cursors.filter { $0.value.destination != nil }
-        for seat in visible.keys {
-            cursors[seat]?.tip = nil
-            cursors[seat]?.destination = nil
-            cursors[seat]?.placement = nil
-            cursors[seat]?.motion = nil
-        }
+        for seat in visible.keys { cursors[seat]?.forgetPlace() }
         for (seat, cursor) in visible.sorted(by: { $0.key.slot < $1.key.slot }) {
             place(seat, style: cursor.style, at: spot(seat) ?? cursor.destination)
         }

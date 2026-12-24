@@ -64,18 +64,64 @@ struct ConnectionPaceTests {
         #expect(pace.allows(tool, at: at(60 + 3600 + 60)))
     }
 
-    @Test func theHumanLetsOneQuestionThroughAndThePauseGoesOn() {
+    /// Every program of these tests was refused once, and all of them share a pause.
+    private func paused(_ apps: [ConnectingApp]) -> ConnectionPace {
         var pace = ConnectionPace()
-        for index in 0..<4 { pace.ended(apple(index), approved: false, at: at(0)) }
-        for index in 0..<6 { pace.hold(apple(index)) }
-        #expect(pace.heldBack(at: at(1)) == [apple(5), apple(4), apple(3), apple(2)])
-        pace.letNextThrough(apple(3))
-        #expect(pace.allows(apple(3), at: at(1)))
-        #expect(!pace.allows(apple(2), at: at(1)))
-        #expect(pace.heldBack(at: at(1)) == [apple(5), apple(4), apple(2)])
-        pace.ended(apple(3), approved: false, at: at(1))
-        #expect(!pace.allows(apple(3), at: at(1 + 119)))
-        #expect(pace.heldBack(at: at(3600)).isEmpty)
+        for app in apps { pace.ended(app, approved: false, at: at(0)) }
+        return pace
+    }
+
+    private func heldApps(_ pace: ConnectionPace, at seconds: Int = 1) -> [ConnectingApp] {
+        pace.heldBack(at: at(seconds), queueIsFull: false).map(\.app)
+    }
+
+    @Test func aChoiceBelongsToOneProgramAndIsUsedOnce() {
+        var pace = paused((0..<4).map(apple))
+        let mine = Fixture.app(.unproven, name: "My Script", path: "/Users/Shared/my-script")
+        let others = [
+            Fixture.app(.unproven, name: "My Script", path: "/tmp/my-script"),
+            Fixture.app(.unproven, name: "Other", path: "/Users/Shared/my-script"),
+            Fixture.app(team, name: "My Script", path: "/Users/Shared/my-script"),
+        ]
+        pace.choose(mine, at: at(1))
+        for other in others { #expect(!pace.allows(other, at: at(1))) }
+        #expect(pace.allows(mine, at: at(1)))
+        pace.ended(mine, approved: false, at: at(2))
+        #expect(!pace.allows(mine, at: at(3)))
+    }
+
+    @Test func aChoiceExpiresAfterFiveMinutes() {
+        var pace = paused([tool, tool, tool, tool])
+        pace.hold(tool, at: at(1), queueIsFull: false)
+        pace.choose(tool, at: at(10))
+        #expect(pace.heldBack(at: at(309), queueIsFull: false) == [.init(app: tool, isChosen: true)])
+        #expect(pace.allows(tool, at: at(309)))
+        #expect(!pace.allows(tool, at: at(310)))
+        #expect(pace.heldBack(at: at(310), queueIsFull: false) == [.init(app: tool, isChosen: false)])
+        #expect(pace.heldBack(at: at(480), queueIsFull: false).isEmpty)
+    }
+
+    @Test func aProgramThatNeverHadAPromptIsListedBeforeThoseThatAskAgain() {
+        var pace = paused((0..<4).map(apple))
+        for index in 0..<4 { pace.hold(apple(index), at: at(1), queueIsFull: false) }
+        pace.hold(tool, at: at(2), queueIsFull: false)
+        for index in 0..<4 { pace.hold(apple(index), at: at(3), queueIsFull: false) }
+        #expect(heldApps(pace, at: 3) == [tool] + (0..<4).map(apple))
+    }
+
+    @Test func oneSourceWithManyNamesTakesNoPlaceFromAnother() {
+        let named = (0..<40).map { Fixture.app(.unproven, name: "Script \($0)") }
+        var pace = paused((0..<4).map(apple))
+        for app in named { pace.hold(app, at: at(1), queueIsFull: false) }
+        pace.hold(tool, at: at(2), queueIsFull: false)
+        #expect(heldApps(pace, at: 2).prefix(3) == [named[0], tool, named[1]])
+        #expect(heldApps(pace, at: 2).count == ConnectionPace.heldLimit)
+    }
+
+    @Test func aProgramThatAsksAgainKeepsItsOneRow() {
+        var pace = paused((0..<4).map(apple))
+        for index in [5, 6, 5, 6, 5] { pace.hold(apple(index), at: at(1), queueIsFull: false) }
+        #expect(heldApps(pace) == [apple(5), apple(6)])
     }
 }
 
@@ -128,6 +174,7 @@ struct ConnectionPromptTests {
         prompt.clock.advance(by: .seconds(60))
         #expect(try await answer(tasks[0]) == .unanswered)
         for task in tasks.dropFirst() { #expect(try await answer(task) == .onHold) }
+        #expect(prompt.center.heldBack == [.init(app: Fixture.app(.unproven), isChosen: false)])
         #expect(prompt.surface.history.count == 1)
         #expect(!prompt.surface.isVisible)
         try await timesOut(team)
@@ -194,6 +241,22 @@ struct ConnectionPromptTests {
         #expect(try await answer(open) == .unanswered)
         try await timesOut(team)
         #expect(try await isRefused(team))
+    }
+
+    @Test func aFullQueueIsListedAndAChosenProgramComesNext() async throws {
+        var tasks: [Task<PromptAnswer, Never>] = []
+        for index in 0..<4 { tasks.append(try await ask(.apple(identifier: "com.apple.tool\(index)"))) }
+        #expect(prompt.center.heldBack.isEmpty)
+        #expect(try await isRefused(team))
+        #expect(prompt.center.heldBack == [.init(app: Fixture.app(team), isChosen: false)])
+        prompt.center.choose(Fixture.app(team))
+        tasks.append(try await ask(team))
+        #expect(prompt.surface.history.count == 1)
+        prompt.settle()
+        prompt.click(.deny)
+        #expect(prompt.surface.history.last?.subject == .newApp(Fixture.app(team)))
+        prompt.center.cancelAll()
+        for task in tasks { _ = try await answer(task) }
     }
 
     @Test func aQuestionItsCallerWillNotWaitForIsNeverShown() async throws {

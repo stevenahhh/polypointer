@@ -56,20 +56,24 @@ final class PromptView: NSView {
         onUp: @escaping @MainActor (PromptChoice?, InputFacts) -> Void
     ) {
         super.init(frame: .zero)
-        let title = Self.label(content.title, font: .systemFont(ofSize: 15, weight: .semibold), color: .labelColor)
+        let title = NSTextField.wrapping(
+            content.title, font: .systemFont(ofSize: 15, weight: .semibold), color: .labelColor, width: Self.innerWidth
+        )
         let stack = NSStackView(views: [title])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 12
         if !content.rows.isEmpty { stack.addArrangedSubview(Self.grid(content.rows)) }
         let notes = NSStackView(views: content.notes.map {
-            Self.label($0, font: .systemFont(ofSize: 12), color: .secondaryLabelColor)
+            NSTextField.wrapping($0, font: .systemFont(ofSize: 12), color: .secondaryLabelColor, width: Self.innerWidth)
         })
         notes.orientation = .vertical
         notes.alignment = .leading
         notes.spacing = 5
         stack.addArrangedSubview(notes)
-        stack.addArrangedSubview(Self.label(content.hardwareOnly, font: .systemFont(ofSize: 12), color: .labelColor))
+        stack.addArrangedSubview(NSTextField.wrapping(
+            content.hardwareOnly, font: .systemFont(ofSize: 12), color: .labelColor, width: Self.innerWidth
+        ))
 
         func button(_ choice: PromptChoice, _ title: String) -> ClickOnlyButton {
             ClickOnlyButton(
@@ -136,7 +140,7 @@ final class PromptView: NSView {
     /// Bounded by its layout: a fixed line height, whatever fonts the text needs, and a maximum
     /// number of lines, so the buttons below stay on the display. What does not fit ends in an ellipsis.
     private static func untrustedLabel(_ row: PromptContent.Row, width: CGFloat) -> NSTextField {
-        let label = label("", font: valueFont, color: .labelColor, width: width)
+        let label = NSTextField.wrapping("", font: valueFont, color: .labelColor, width: width)
         let paragraph = NSMutableParagraphStyle()
         paragraph.minimumLineHeight = lineHeight
         paragraph.maximumLineHeight = lineHeight
@@ -150,17 +154,6 @@ final class PromptView: NSView {
         label.maximumNumberOfLines = row.maxLines
         label.cell?.truncatesLastVisibleLine = true
         label.heightAnchor.constraint(lessThanOrEqualToConstant: CGFloat(row.maxLines) * lineHeight + 2).isActive = true
-        return label
-    }
-
-    private static func label(_ text: String, font: NSFont, color: NSColor, width: CGFloat = innerWidth) -> NSTextField {
-        let label = NSTextField(wrappingLabelWithString: text)
-        label.font = font
-        label.textColor = color
-        label.isSelectable = false
-        label.lineBreakStrategy = .hangulWordPriority
-        label.preferredMaxLayoutWidth = width
-        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         return label
     }
 }

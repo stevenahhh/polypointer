@@ -1,7 +1,8 @@
 import CoreGraphics
 
 /// Where a cursor's mark and name tag sit around its point. The mark always touches the point;
-/// it is mirrored and the tag is moved so that both stay on one display and tags do not overlap.
+/// it is mirrored and the tag is moved so that both stay on one display and tags do not overlap,
+/// as long as one of the places tried allows that.
 struct CursorPlacement: Equatable, Sendable {
     static let markSize = CGSize(width: 15, height: 18)
     static let tagHeight: CGFloat = 20

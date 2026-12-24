@@ -25,13 +25,20 @@ private final class ScriptPage: NSObject, WKNavigationDelegate {
     @discardableResult
     func read(_ body: String) async throws -> JSONValue {
         let script = "const r = globalThis.reader ??= (\(PageScript.source))('n'); return JSON.stringify(await (async () => { \(body) })()) ?? 'null'"
-        let result = try await view.callAsyncJavaScript(script, arguments: [:], in: nil, contentWorld: world)
-        return try #require((result as? String).flatMap { JSONValue(parsing: Data($0.utf8)) })
+        let result = try await run(script, in: world)
+        return try #require(result.flatMap { JSONValue(parsing: Data($0.utf8)) })
     }
 
     /// Runs `body` in the world of the page.
     func page(_ body: String) async throws {
-        _ = try await view.callAsyncJavaScript(body + "; return null", arguments: [:], in: nil, contentWorld: .page)
+        _ = try await run(body + "; return null", in: .page)
+    }
+
+    /// A script that runs in circles fails its test instead of holding up all of them.
+    private func run(_ script: String, in world: WKContentWorld) async throws -> String? {
+        try await within { @MainActor [view] in
+            try await view.callAsyncJavaScript(script, arguments: [:], in: nil, contentWorld: world) as? String
+        }
     }
 
     func observe() async throws -> [JSONValue] { try await read("return r.observe()")["elements"]?.array ?? [] }

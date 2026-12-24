@@ -19,3 +19,9 @@ Everything below says what the code is built to do and what its tests showed. Th
 - **Some honest input is refused too.** The prompt is built to refuse clicks from assistive or remapping software, keys and VoiceOver presses, so a person who depends on those cannot approve a program.
 
 Polypointer is not a sandbox. It runs as you, with the permissions you grant it.
+
+## Checking the history before it is published
+
+`scripts/audit-public` scans every blob, commit message, commit and tag header, file name and ref name reachable from the refs to be pushed. It looks for common token kinds, credentials assigned in files, private keys, email addresses other than GitHub noreply, home-directory paths, and the signing identities, team identifiers, account names and device serial numbers of the Mac it runs on. It never prints a value. Exit 0 means no hit, 1 means hits, and 2 means the scan could not run or could not finish (for example a shallow or partial clone, or no signing identity found); 2 is never a clean result.
+
+It searches ASCII, UTF-8 and UTF-16 text. It does **not** search values that are base64-encoded, compressed or otherwise encoded, or values split across lines. Git notes, stashes and a detached HEAD are scanned only when named or with `--all`. A clean result is therefore not proof that nothing leaked.

@@ -22,18 +22,22 @@ final class ProbeApp: NSObject, NSApplicationDelegate {
     private var stallOnKeyChangeMs = 0
     private var acceptsFirstMouse = false
     private var eventMonitor: Any?
+    /// The visible frame that the start places come from.
+    private var visible = NSRect.zero
 
     init(recorder: Recorder) {
         self.recorder = recorder
         attachment = Attachment(recorder: recorder)
         super.init()
+        // With "Prefer tabs: Always" in System Settings, macOS otherwise shows all three as tabs of one window.
+        NSWindow.allowsAutomaticWindowTabbing = false
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         channel?.onLine = { [weak self] line in self?.handle(line) }
         channel?.onClose = { NSApp.terminate(nil) }
 
-        makeWindows()
+        makeWindows(in: NSScreen.screens.first?.visibleFrame ?? .zero)
         let mask: NSEvent.EventTypeMask = [
             .keyDown, .keyUp, .flagsChanged, .leftMouseDown, .leftMouseUp, .leftMouseDragged,
             .rightMouseDown, .rightMouseUp, .otherMouseDown, .otherMouseUp, .mouseMoved, .scrollWheel,
@@ -52,19 +56,39 @@ final class ProbeApp: NSObject, NSApplicationDelegate {
         for window in windows.reversed() { window.window.makeKeyAndOrderFront(nil) }
         _ = windows[0].window.makeFirstResponder(windows[0].textView)
         NSApp.activate()
-        recorder.emit("ready", [
+        var ready: [String: Any] = [
             "pid": Int(getpid()),
             "windowNumbers": Dictionary(uniqueKeysWithValues: windows.map { ($0.name, $0.window.windowNumber) }),
-        ])
+        ]
+        if let problem = placeProblem() { ready["problem"] = problem }
+        recorder.emit("ready", ready)
+    }
+
+    /// Why the windows are not where the gates need them, or nil.
+    func placeProblem() -> String? {
+        layOut()
+        if let missing = ProbeLayout.missingRoom(in: visible) { return missing }
+        let corners = ProbeLayout.corners(in: visible)
+        for target in windows {
+            let frame = target.window.frame, corner = corners[target.name] ?? .zero
+            if let tabs = target.window.tabbedWindows { return "\(target.name) is one of \(tabs.count) tabs of one window" }
+            guard frame.minX == corner.x, frame.maxY == corner.y else {
+                return "\(target.name) was to start at \(NSStringFromPoint(corner)) and has the frame "
+                    + "\(NSStringFromRect(frame)), counted from the bottom left"
+            }
+        }
+        return nil
     }
 
     private static let names = ["A", "B", "C"]
 
-    func makeWindows() { windows = Self.names.map(makeWindow) }
+    func makeWindows(in visible: NSRect) {
+        self.visible = visible
+        windows = Self.names.map(makeWindow)
+    }
 
     private func makeWindow(_ name: String) -> ProbeWindow {
-        let offset = CGFloat(Self.names.firstIndex(of: name) ?? 0) * 60
-        let window = ProbeWindow(name: name, origin: NSPoint(x: 160 + offset, y: 220 + offset), recorder: recorder)
+        let window = ProbeWindow(name: name, topLeft: ProbeLayout.corners(in: visible)[name] ?? .zero, recorder: recorder)
         window.onKeyChange = { [weak self] in self?.stallIfRequested() }
         window.canvas.acceptsFirstMouse = acceptsFirstMouse
         return window

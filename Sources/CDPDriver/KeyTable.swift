@@ -5,6 +5,9 @@ enum KeyTable {
     struct Stroke: Hashable, Sendable {
         let down: JSONValue
         let up: JSONValue
+        /// Lets go of the key without setting anything off. Space presses a button only when it goes up, and a key
+        /// without a name ends that.
+        let letGo: JSONValue
         /// Whether the key can enter a character, which a secure field must not get from an agent.
         let entersText: Bool
     }
@@ -70,6 +73,7 @@ enum KeyTable {
         if let command = editingCommand(for: press) { down["commands"] = [.string(command)] }
         var up = fields
         up["type"] = "keyUp"
-        return Stroke(down: .object(down), up: .object(up), entersText: !isShortcut && text != nil && text != "\r")
+        let isSpace = fields["code"] == "Space"
+        return Stroke(down: .object(down), up: .object(up), letGo: isSpace ? ["type": "keyUp"] : .object(up), entersText: !isShortcut && text != nil && text != "\r")
     }
 }

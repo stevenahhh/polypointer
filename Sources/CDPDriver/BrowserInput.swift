@@ -31,6 +31,12 @@ extension BrowserDriver: InputBackend {
             + "a script of the page that acts on the press itself may have run"
     )
 
+    /// The same for a key that acts when it goes up.
+    public static let keyLetGo = Observation(
+        "the target changed while the key was down, so the key was let go without pressing the target; "
+            + "a script of the page that acts on the key itself may have run"
+    )
+
     public func perform(_ intent: Intent, permit: borrowing ActionPermit) async throws(ActionError) -> Delivery {
         let window = permit.window
         let judged = takeJudged(in: window)

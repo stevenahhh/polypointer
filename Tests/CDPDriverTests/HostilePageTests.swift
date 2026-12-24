@@ -90,6 +90,40 @@ struct HostilePageTests {
         }
     }
 
+    /// A button acts on Space only when the key goes up, so a change until then clicks nothing.
+    @Test(arguments: ["b.textContent='Pay now'", "b.setAttribute('form','pay');b.type='submit'", "c.focus()", "b.remove()"])
+    func aChangeWhileSpaceIsDownClicksNothing(change: String) async throws {
+        try await Self.on(Self.payment + """
+            <button id=b type=button class=at>Refresh</button><button id=c type=button style="position:absolute;top:300px">Other</button>
+            <script>const pay=()=>{out.textContent='PAID'};c.onclick=pay;b.onclick=()=>{if(b.textContent!='Refresh')pay()};b.onkeydown=()=>{\(change)};b.focus()</script>
+            """) { live in
+            #expect(await live.driver.signals(for: nil, in: live.window)?.unproven == nil)
+            let result = try await live.perform(.pressKey(KeyPress(key: " ")))
+            #expect(result.error == .dispatchedUnverified(BrowserDriver.keyLetGo), "\(result.text)")
+            #expect(try await Self.isUnpaid(live))
+        }
+    }
+
+    @Test func aStopWhileSpaceIsDownClicksNothing() async throws {
+        try await Self.on("<button id=b class=at onclick=\"out.textContent='PAID'\">Refresh</button><script>b.focus()</script>") { live in
+            let stopped = try await live.perform(.pressKey(KeyPress(key: " ")), validity: FakeValidity { $0 == 2 ? .stopped : nil })
+            #expect(stopped.error != nil)
+            await live.driver.releaseAll(seat: Fixture.seat)
+            #expect(try await Self.isUnpaid(live))
+            _ = try await live.perform(.pressKey(KeyPress(key: " ")))
+            #expect(try await live.page("out.textContent") == "PAID", "the key works again")
+        }
+    }
+
+    /// The focus is on a part of the control that the key would set off.
+    @Test(arguments: ["<button>@</button>", "<a href=#x>@</a>", "<details><summary>@</summary></details>", "<label>@<input type=checkbox></label>"])
+    func aKeyOnAFocusablePartIsNotProven(html: String) async throws {
+        let part = "<span id=f role=button tabindex=0>Refresh</span>"
+        try await Self.on("<div class=at>" + html.replacingOccurrences(of: "@", with: part) + "</div><script>f.focus()</script>") { live in
+            #expect(await live.driver.signals(for: nil, in: live.window)?.unproven == .otherFocus)
+        }
+    }
+
     @Test func aLinkThatGetsAnotherAddressIsNotFollowed() async throws {
         try await Self.on("<a id=l class=at href=#a>More</a><script>l.onmousedown=()=>{l.href='#paid'}</script>") { live in
             let result = try await live.perform(.click(.element(try await live.element("More").ref)))

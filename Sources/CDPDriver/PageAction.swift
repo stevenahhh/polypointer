@@ -158,7 +158,11 @@ struct PageAction: Sendable {
         default: throw refused(.unsupported)
         }
         try compare(Around(last), of: token, isTyping: false)
-        try await event("Input.dispatchKeyEvent", stroke.down, holding: .key(stroke.up), permit)
+        try await event("Input.dispatchKeyEvent", stroke.down, holding: .key(stroke.letGo), permit)
+        if stroke.letGo != stroke.up, let token, try await read("holdsKey", [.string(token)], document, permit).bool != true {
+            try await event("Input.dispatchKeyEvent", stroke.letGo, holding: .nothing, permit)
+            throw .dispatchedUnverified(BrowserDriver.keyLetGo)
+        }
         try await event("Input.dispatchKeyEvent", stroke.up, holding: .nothing, permit)
         return try await proof(of: "key", expect, before: last["condition"]?.string, document, permit)
     }

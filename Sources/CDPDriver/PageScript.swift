@@ -839,12 +839,20 @@ enum PageScript {
         return item !== null && hit !== null && call(item.el, 'matches', ':active') && belongsTo(item.el, hit, 'press')
           && addressOf(item.el) === pressedAddress;
       };
-      // The same for a key: the focus is still where it was.
+      // The same between down and up of Space. Only what the browser itself presses waits for the up; a field takes
+      // the character at once, and so does a script.
+      const holdsKey = (token) => {
+        const el = elementOf(token), active = deepActive();
+        if (el && (!acts(el) || isEditable(el))) return true;
+        return resolve(token) !== null && Boolean(active) && el === hostOf(active) && addressOf(el) === pressedAddress;
+      };
+      // The last look before a key: the focus is still where it was.
       const confirmFocus = (token, isNamedKey, judged) => {
         const active = deepActive(), isSomething = active && !isBody(active);
         if (token === null ? isSomething : resolve(token)?.el !== (active && hostOf(active))) return { problem: 'stale' };
         if (active && isFrame(active)) return { problem: 'frame' };
         if (active && !isNamedKey && isMasked(active)) return { problem: 'secure' };
+        pressedAddress = isSomething ? addressOf(hostOf(active)) : null;
         return steady(compared(judged, null));
       };
       const received = (el, node, kind) => {
@@ -1018,7 +1026,7 @@ enum PageScript {
           const el = elementOf(token);
           return el ? surroundingsOf(el) : {};
         },
-        aim, arm, confirm, confirmFocus, holds, proof, prepareText, textArrived, armScroll, scrolled, judge,
+        aim, arm, confirm, confirmFocus, holds, holdsKey, proof, prepareText, textArrived, armScroll, scrolled, judge,
         untilProof: (id) => until(id, () => { const report = proof(); return report.by && report; }),
         untilText: (id) => until(id, () => textArrived()),
         untilScrolled: (id) => until(id, () => scrolled()),

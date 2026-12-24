@@ -271,7 +271,7 @@ final class FakeBrowser: CDPSocketOpening {
         case "focused": return ["token": token, "hosts": 1]
         case "proof", "untilProof":
             return ["by": "element", "arrived": true, "elsewhere": false, "condition": .null, "before": .null]
-        case "holds", "hasFocus": return true
+        case "holds", "holdsKey", "hasFocus": return true
         case "isField": return false
         case "textArrived", "untilText", "scrolled", "untilScrolled": return true
         case "untilHolds": return "holds"

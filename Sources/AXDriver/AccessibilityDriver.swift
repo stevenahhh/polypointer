@@ -179,6 +179,8 @@ public final class AccessibilityDriver: Sendable {
     /// A sheet is directly in its window, where no page can claim to be one.
     private func blocker(of tree: WindowTree, pid: Int32) -> WindowBlocker? {
         if tree.nodes.contains(where: { $0.parent == 0 && $0.content.role == "AXSheet" }) { return .sheet }
+        // Of two modal windows the later one can be used, and which one that is nobody says.
+        guard (try? calls.isModal(tree.nodes[0].element)) == false else { return nil }
         let others = ((try? calls.windows(pid: pid)) ?? []).filter { $0 != tree.nodes[0].element }
         // The sheet of another window is modal too, and holds up only that one.
         let isHeldUp = others.contains { (try? calls.isModal($0)) == true && (try? calls.attributes(of: $0))?.role == "AXWindow" }

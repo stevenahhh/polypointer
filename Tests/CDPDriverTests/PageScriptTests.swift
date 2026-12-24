@@ -164,11 +164,13 @@ struct PageScriptTests {
     @Test func aFieldNamedAfterAPasswordIsNeverRead() async throws {
         let named = [
             "name=user_password", "name=userPwd", "name=pw", "name=pass", "type=search placeholder='비밀번호'", "type=tel aria-label='비밀번호'",
-            "aria-label='Wi-Fi password'",
+            "aria-label='Wi-Fi password'", "placeholder='비밀번호 (힌트: 8자 이상)'", "placeholder='Password (hint: 8 characters)'",
+            "name=mail_password_reset_new", "placeholder='(비밀번호)'", "name=user_pass", "placeholder='암호화폐 비밀번호'",
         ]
         let honest = [
             "placeholder='암호화폐 검색'", "id=passwordless-email", "name=password_hint", "placeholder='비밀번호 찾기용 이메일'",
-            "type=email name=reset_password", "name=pass_count",
+            "type=email name=reset_password", "name=pass_count", "placeholder='Boarding pass'", "name=boardingPass",
+            "name=forgot_password_username", "placeholder='이메일 (비밀번호 찾기용)'",
         ]
         for (fields, isRead) in [(named, false), (honest, true)] {
             for field in fields {

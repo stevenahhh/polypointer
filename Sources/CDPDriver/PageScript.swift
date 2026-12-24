@@ -86,16 +86,22 @@ enum PageScript {
       };
       // A field with such a name probably holds a password that this reader never saw as one. Its value is not
       // read either, but as long as it is empty there is nothing to protect, and it can be filled.
-      const SECRET_NAMES = /passw|passcode|passphrase|kennwort|contraseñ|mot de passe|비밀번호|암호|パスワード|密码|密碼|(?<![a-z])(?:pwd?(?![a-z])|pass$)/;
-      const HONEST_NAMES = /암호화|passwordless|hint|힌트|(?:mail|메일).*(?:reset|forgot|recover|찾기|재설정)|(?:reset|forgot|recover|찾기|재설정).*(?:mail|메일)/;
+      const SECRET_NAMES = /passw|passcode|passphrase|kennwort|contraseñ|mot de passe|비밀번호|암호|パスワード|密码|密碼|(?<![a-z])pwd?(?![a-z])/;
+      // The last word says what the field holds. What stands in brackets only explains it.
+      const HONEST_NAMES = /(?:hint|힌트|mail|mail address|메일|메일 주소|user|username|아이디)$/;
+      const isSecretName = (text, isShown) => {
+        const words = text.normalize('NFC').replace(/([a-z0-9])([A-Z])/g, '$1 $2').toLowerCase().replace(/[\s_.-]+/g, ' ').trim();
+        // Cryptocurrency and a login without a password only contain the word. "Boarding pass" is a ticket.
+        const isNamed = SECRET_NAMES.test(words.replace(/암호화|passwordless/g, ''))
+          || (isShown ? /^pass$/ : /(?<!(?:boarding|season|day|travel|bus|rail|ski|guest|event) )(?<![a-z])pass$/).test(words);
+        return isNamed && !HONEST_NAMES.test(words.replace(/\([^)]*\)|\[[^\]]*\]/g, '').trim());
+      };
       const everNamed = new WeakSet();
       const isNamedSecret = (el) => {
         if (everNamed.has(el)) return true;
         const isPlain = tagOf(el) === 'textarea' || (tagOf(el) === 'input' && TEXT_INPUTS.has(get(el, 'type')) && get(el, 'type') !== 'email');
-        const isNamed = isPlain && ['id', 'name', 'aria-label', 'placeholder'].some((name) => {
-          const text = (attribute(el, name) || '').normalize('NFC').replace(/([a-z0-9])([A-Z])/g, '$1 $2').toLowerCase().trim();
-          return SECRET_NAMES.test(text) && !HONEST_NAMES.test(text);
-        });
+        const isNamed = isPlain && (['id', 'name'].some((name) => isSecretName(attribute(el, name) || '', false))
+          || ['aria-label', 'placeholder'].some((name) => isSecretName(attribute(el, name) || '', true)));
         if (isNamed) everNamed.add(el);
         return isNamed;
       };

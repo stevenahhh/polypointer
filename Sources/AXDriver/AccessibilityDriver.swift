@@ -67,7 +67,14 @@ extension WindowCatalog: WindowLocating {}
 /// reference stands for the element together with the texts and field values of every item it belongs
 /// to, because a list may show another item in the same elements; see `Fingerprint`. The place counts
 /// only among items with the same texts. When nothing tells an element from another one, no action
-/// on it begins. A new frame or state of the element itself does not end its reference, and neither
+/// on it begins.
+///
+/// Two items with the same texts are the same to this driver. When a list shows a new one of them on top,
+/// in the elements it already has, between the start of the first look and the action, the new one can be
+/// pressed instead. Times do not count, so "Build failed, 5 min ago" and "Build failed, just now" are such
+/// items. The same holds for a single table that is no item until a second one comes on top of it.
+///
+/// A new frame or state of the element itself does not end its reference, and neither
 /// does a new value of a field.
 ///
 /// The driver acts only on elements named by a reference: a point does not say which of two

@@ -23,7 +23,8 @@ public struct TargetSignals: Hashable, Sendable {
     /// any role.
     public let isInDialogOrBar: Bool?
     /// Whether web content is around the target. False only when every element from the target up to the
-    /// window was read, and nil when that did not succeed. It is compared before an action too.
+    /// window was read, and nil when that did not succeed. It is compared before an action too. An app that
+    /// shows a page without any `AXWebArea` cannot be told from a native one here.
     public let isInWebContent: Bool?
     public let isSecure: Bool
     /// Text can be inserted here without a key press: the text can be set, the element offers no press

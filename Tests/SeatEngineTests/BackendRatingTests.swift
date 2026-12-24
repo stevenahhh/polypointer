@@ -75,15 +75,14 @@ private final class SwitchedBackend: InputBackend {
     @Test(arguments: [true, false])
     func fallbackToKeysAsksFirst(isApproved: Bool) async throws {
         let keys = FakeBackend(.processEvents)
-        let gate = RecordingGate()
+        let gate = RecordingGate(isApproved ? .approved : .denied)
         let h = try Harness(
-            [FakeBackend(.accessibility, script: notDispatched), keys], classifier: PerBackendClassifier(),
-            gate: isApproved ? gate : DenyingConfirmationGate()
+            [FakeBackend(.accessibility, script: notDispatched), keys], classifier: PerBackendClassifier(), gate: gate
         )
 
         let receipt = try await h.perform(typing, try await h.seat())
         #expect(receipt.outcome == (isApproved ? Fixture.verifiedClick : .denied(.risk(.risky))))
-        #expect(gate.reasons == (isApproved ? [.risk(.risky)] : []))
+        #expect(gate.reasons == [.risk(.risky)])
         #expect(keys.performCount == (isApproved ? 1 : 0))
     }
 
@@ -153,6 +152,20 @@ private final class SwitchedBackend: InputBackend {
     }
 
     @Test(arguments: ["other", nil])
+    func otherTargetBetweenTheRatingsIsJudgedByItself(identity: String?) async throws {
+        let ax = FakeBackend(.accessibility)
+        let gate = RecordingGate(.denied)
+        let classifier = PerBackendClassifier { _, number in field(.risky, identity: number == 1 ? "field" : identity) }
+        let h = try Harness([ax], classifier: classifier, gate: gate)
+
+        let receipt = try await h.perform(typing, try await h.seat())
+        #expect(receipt.outcome == (identity == nil ? .refused(.staleElement) : .denied(.risk(.risky))))
+        #expect(gate.reasons == (identity == nil ? [] : [.risk(.risky)]))
+        #expect(classifier.ratings == [nil, .accessibility])
+        #expect(ax.performCount == 0)
+    }
+
+    @Test(arguments: ["other", nil])
     func otherTargetAfterAnApprovalIsRefused(identity: String?) async throws {
         let ax = FakeBackend(.accessibility)
         let gate = RecordingGate()
@@ -208,7 +221,10 @@ private final class SwitchedBackend: InputBackend {
         #expect(keys.performCount == 0)
     }
 
-    @Test(arguments: [Fixture.click, .pressKey(KeyPress(key: "y")), Fixture.pointerDrag])
+    @Test(arguments: [
+        Fixture.click, .pressKey(KeyPress(key: "y")), Fixture.pointerDrag,
+        .drag(from: .point(WindowPoint(x: 1, y: 1)), to: .point(WindowPoint(x: 9, y: 9)), kind: .html5),
+    ])
     func onlyTypedTextIsRatedForOneBackend(intent: Intent) async throws {
         let classifier = PerBackendClassifier()
         let h = try Harness([FakeBackend(.accessibility), FakeBackend(.pointerTakeover)], classifier: classifier, gate: RecordingGate())

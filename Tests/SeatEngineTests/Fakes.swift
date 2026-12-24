@@ -170,17 +170,21 @@ final class ScriptedClassifier: RiskClassifier {
     var calls: Int { count.withLock { $0 } }
 }
 
-/// Approves every request, records what was asked, and runs `onDecide` first.
+/// Gives every request the same answer, records what was asked, and runs `onDecide` first.
 final class RecordingGate: ConfirmationGate {
     private let asked = Mutex<[ConfirmationReason]>([])
+    private let answer: ConfirmationAnswer
     private let onDecide: @Sendable () -> Void
 
-    init(onDecide: @escaping @Sendable () -> Void = {}) { self.onDecide = onDecide }
+    init(_ answer: ConfirmationAnswer = .approved, onDecide: @escaping @Sendable () -> Void = {}) {
+        self.answer = answer
+        self.onDecide = onDecide
+    }
 
     func decide(_ request: ConfirmationRequest) async -> ConfirmationAnswer {
         onDecide()
         asked.withLock { $0.append(request.reason) }
-        return .approved
+        return answer
     }
 
     var reasons: [ConfirmationReason] { asked.withLock { $0 } }

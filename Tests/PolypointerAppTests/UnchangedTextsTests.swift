@@ -15,7 +15,7 @@ struct ShownItem: Sendable {
 }
 
 enum DriverUnderTest: CaseIterable {
-    case accessibility
+    case accessibility, browser
 
     var item: ShownItem {
         switch self {
@@ -34,6 +34,11 @@ enum DriverUnderTest: CaseIterable {
                 },
                 change: { app.change(52) { $0.value = .text("Bob") } },
                 hasPressed: { !app.pressed.isEmpty }
+            )
+        case .browser:
+            let page = FakeWebPage()
+            return ShownItem(
+                connect: { page.drivers($0, $1) }, change: { page.rename("Bob") }, hasPressed: { page.hasPressed }
             )
         }
     }

@@ -274,13 +274,12 @@ public final class BrowserHost: Sendable {
         }
         let exit = DispatchSource.makeProcessSource(identifier: pid, eventMask: .exit)
         exit.setEventHandler { [weak self] in self?.exited(pid) }
-        let replaced = state.withLock { state in
-            state.exits.updateValue(exit, forKey: pid)?.cancel()
-            return state.links.updateValue(link, forKey: pid)
-        }
-        replaced?.disconnect()
+        keep(link)
+        state.withLock { $0.exits.updateValue(exit, forKey: pid) }?.cancel()
         exit.activate()
     }
+
+    func keep(_ link: BrowserLink) { state.withLock { $0.links.updateValue(link, forKey: link.pid) }?.disconnect() }
 
     func exited(_ pid: Int32) {
         let link = state.withLock { state in

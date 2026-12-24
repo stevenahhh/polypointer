@@ -419,8 +419,8 @@ struct TimingTests {
     /// In each step, as many calls block as Swift's pool has threads. If they ran there, nothing
     /// else could, not even the limit of `within`, so the way out runs on a queue of its own.
     /// Serialized, because Dispatch has a limit of blocked threads too.
-    @Test(.serialized, arguments: ["lookup", "permission", "listing", "filter", "imaging", "encoding"])
-    func blockedCallsDoNotHoldBackTheDeadline(kind: String) async throws {
+    @Test(.serialized, arguments: [Step.lookup(1), .permission(1), .listing, .filter, .imaging, .encoding])
+    func blockedCallsDoNotHoldBackTheDeadline(kind: Step) async throws {
         let rig = Rig()
         let count = ProcessInfo.processInfo.activeProcessorCount
         let windows = (1...count).map { WindowRef(pid: Desk.window.pid, windowID: UInt32(100 + $0)) }
@@ -441,12 +441,9 @@ struct TimingTests {
             for _ in windows { gate.signal() }
         }
         let steps: [Step] = switch kind {
-        case "lookup": (1...count).map { .lookup($0) }
-        case "permission": (1...count).map { .permission($0) }
-        case "listing": [.listing]
-        case "filter": [.filter]
-        case "imaging": [.imaging]
-        default: [.encoding]
+        case .lookup: (1...count).map { .lookup($0) }
+        case .permission: (1...count).map { .permission($0) }
+        default: [kind]
         }
         let arrivals = Arrivals(count, allEntered)
         for step in steps {

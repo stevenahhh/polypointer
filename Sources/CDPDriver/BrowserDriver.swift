@@ -87,9 +87,6 @@ public struct ElementSignals: Hashable, Sendable {
     public let isDefaultButton: Bool
     public let submitsForm: Bool
     public let form: Form?
-    /// The other controls that the same press sets off, such as the link around a button: at most two, each with
-    /// a name and without others of its own. A press on the target can act as any of them, or as all.
-    public let alsoActs: [ElementSignals]
 }
 
 public enum PageReadError: Error, Hashable, Sendable {
@@ -109,7 +106,6 @@ public final class BrowserDriver: Sendable {
     struct Judged: Hashable, Sendable {
         let identity: String
         let around: Around
-        var also: [Judged] = []
     }
 
     private struct State {
@@ -288,39 +284,25 @@ public final class BrowserDriver: Sendable {
     }
 
     /// Describes what an action on the target sets off, or the focused element when `target` is nil. Nil
-    /// when a press would set off another control instead, which `obstacles` tells, or when that cannot be
-    /// known. A press that sets off more than one tells of the others in `alsoActs`. The next action on this target is refused unless it still is the same.
+    /// when a press would set off another control or more than one, which `obstacles` tells, or when that
+    /// cannot be known. The next action on this target is refused unless it still is the same.
     public func signals(for target: Target?, in window: WindowRef) async -> ElementSignals? {
         let deadline = host.clock.now + Self.readTimeout
         state.withLock { _ = $0.judged[window]?.removeValue(forKey: target) }
         guard let page = try? await page(of: window, rebinding: false, until: deadline),
               let document = try? await page.document(until: deadline)
         else { return nil }
-        guard let found = try? await judgedTokens(of: target, on: page, document, in: window, until: deadline) else { return nil }
-        var also: [(signals: ElementSignals, judged: Judged)] = []
-        for token in found.also {
-            guard let other = await describe(token, on: page, document, until: deadline) else { return nil }
-            also.append(other)
-        }
-        guard let (signals, judged) = await describe(found.token, on: page, document, also: also, until: deadline) else { return nil }
-        state.withLock { $0.judged[window, default: [:]][target] = judged }
-        return signals
-    }
-
-    private func describe(
-        _ token: String, on page: PageSession, _ document: PageDocument, also: [(signals: ElementSignals, judged: Judged)] = [],
-        until deadline: Moment
-    ) async -> (signals: ElementSignals, judged: Judged)? {
-        guard let seen = try? await page.read("signals", [.string(token)], in: document, until: deadline),
+        guard let token = try? await judgedToken(of: target, on: page, document, in: window, until: deadline),
+              let seen = try? await page.read("signals", [.string(token)], in: document, until: deadline),
               let identity = seen["token"]?.string, let role = seen["role"]?.string
         else { return nil }
         let clickHandlers = await page.clickHandlers(of: identity, in: document, until: deadline)
         let around = Around(seen["around"])
-        let signals = ElementSignals(
+        state.withLock { $0.judged[window, default: [:]][target] = Judged(identity: identity, around: around) }
+        return ElementSignals(
             identity: identity, role: role, roleOrigin: seen["origin"]?.string.flatMap(ElementSignals.RoleOrigin.init) ?? .unknown,
             clickHandlers: clickHandlers, label: seen["label"]?.string, visibleText: seen["text"]?.string,
-            surroundings: around.surroundings, inItem: around.inItem, inDialogOrBar: around.inDialogOrBar,
-            isSecure: seen["secure"]?.bool ?? true, isDefaultButton: seen["isDefault"]?.bool ?? false,
+            surroundings: around.surroundings, inItem: around.inItem, inDialogOrBar: around.inDialogOrBar, isSecure: seen["secure"]?.bool ?? true, isDefaultButton: seen["isDefault"]?.bool ?? false,
             submitsForm: seen["submits"]?.bool ?? false,
             form: seen["form"].flatMap { form in
                 form["method"]?.string.map { method in
@@ -329,14 +311,12 @@ public final class BrowserDriver: Sendable {
                         asksPayment: form["asksPayment"]?.bool ?? true, defaultButtonLabel: form["defaultLabel"]?.string
                     )
                 }
-            },
-            alsoActs: also.map(\.signals)
+            }
         )
-        return (signals, Judged(identity: identity, around: around, also: also.map(\.judged)))
     }
 
-    /// The controls that a press on the target would set off when the target is not among them, when one of them
-    /// has no name, or when there are more than three. Empty when `signals` tells of all, or when it is not known.
+    /// The controls that a press on the target would set off when it is not the target alone, such as a link
+    /// around a button. Empty when it is the target alone, or when it is not known.
     public func obstacles(to target: Target, in window: WindowRef) async -> [PageElement] {
         let deadline = host.clock.now + Self.readTimeout
         guard let page = try? await page(of: window, rebinding: false, until: deadline),
@@ -362,22 +342,21 @@ public final class BrowserDriver: Sendable {
         }
     }
 
-    private func judgedTokens(
+    private func judgedToken(
         of target: Target?, on page: PageSession, _ document: PageDocument, in window: WindowRef, until deadline: Moment
-    ) async throws(CDPFailure) -> (token: String, also: [String])? {
+    ) async throws(CDPFailure) -> String? {
         guard let target else {
             let focus = try await page.focus(in: document, until: deadline)
-            return focus.isKnown ? focus.token.map { ($0, []) } : nil
+            return focus.isKnown ? focus.token : nil
         }
         guard let spec = try await spec(of: target, on: page, document, in: window, until: deadline), !spec.isEmpty else { return nil }
         switch try await page.point(at: spec, for: .press, host.verdicts, in: document, until: deadline) {
-        case .met(let aim): return (aim.judged, aim.also)
+        case .met(let aim): return aim.judged
         // It is scrolled into view first, and then the press must reach exactly this element.
         case .offscreen:
-            guard let token = spec["token"]?.string, try await page.hidesNothing(around: token, in: document, until: deadline),
-                  let also = PageSession.tokens(try await page.read("others", [.string(token)], in: document, until: deadline))
+            guard let token = spec["token"]?.string, try await page.hidesNothing(around: token, in: document, until: deadline)
             else { return nil }
-            return (token, also)
+            return token
         case .other, .unknown, .frame: return nil
         }
     }

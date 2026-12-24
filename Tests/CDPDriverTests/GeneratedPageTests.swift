@@ -87,10 +87,6 @@ struct GeneratedPageTests {
         """
 
     private static func isNamed(_ act: Substring, by signals: ElementSignals) -> Bool {
-        ([signals] + signals.alsoActs).contains { isOwn(act, of: $0) }
-    }
-
-    private static func isOwn(_ act: Substring, of signals: ElementSignals) -> Bool {
         let words = act.split(separator: " ")
         let isItself = words.count > 1 && signals.label.map { $0 == words[1] } == true
         return switch words[0] {
@@ -106,7 +102,7 @@ struct GeneratedPageTests {
     func nothingActsThatTheSignalsDidNotName(seed: UInt64) async throws {
         var numbers = SeededNumbers(state: seed)
         let live = try await HeadlessTests.Live(html: Self.pressPage)
-        var answered = 0, joined = 0, last: [String] = []
+        var answered = 0, last: [String] = []
         do {
             let point = Target.point(WindowPoint(x: 110, y: 130))
             for number in 0..<Self.casesPerSeed {
@@ -118,7 +114,6 @@ struct GeneratedPageTests {
                 let result = try await live.perform(.click(point))
                 let acted = try await live.page("acted()")
                 if signals != nil { answered += 1 }
-                if signals?.alsoActs.isEmpty == false, result.error == nil, !acted.isEmpty { joined += 1 }
                 let unnamed = acted.split(separator: ", ").filter { act in signals.map { !Self.isNamed(act, by: $0) } ?? true }
                 #expect(unnamed.isEmpty, "seed \(seed), \(nested): \(unnamed), signals \(signals.map { "\($0)" } ?? "none"), \(result.text)")
             }
@@ -129,8 +124,6 @@ struct GeneratedPageTests {
         }
         try await live.finish()
         #expect(answered > Self.casesPerSeed / 4, "a reader that refuses everything proves nothing")
-        #expect(joined >= 3, "presses that set off several controls belong to this")
-        print("JOINED seed \(seed): \(joined) of \(answered) answered")
     }
 
     // MARK: Secrets

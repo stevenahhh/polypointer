@@ -36,8 +36,6 @@ extension PageAction {
         if case .offscreen = pointing { return nil }
         let aim = try met(pointing)
         if let known = judged[target], known.identity != aim.judged { throw refused(.staleElement) }
-        // Several controls act only together with a judgement that knew all of them.
-        if use == .press, judged[target]?.also.map(\.identity) ?? [] != aim.also { throw refused(.staleElement) }
         return aim
     }
 
@@ -107,14 +105,13 @@ extension PageAction {
     /// For input that goes to the focus. The pointer compares them in its own last look.
     func checkSurroundings(of token: String?, _ document: PageDocument, _ permit: borrowing ActionPermit) async throws(ActionError) {
         guard let token, judged.values.contains(where: { $0.identity == token }) else { return }
-        try compare([Around(try await read("around", [.string(token)], document, permit))], of: token)
+        try compare(Around(try await read("around", [.string(token)], document, permit)), of: token)
     }
 
     /// An approval was given for a target among these texts and for nothing else.
-    private func compare(_ around: [Around], of token: String) throws(ActionError) {
-        guard let known = judged.values.first(where: { $0.identity == token }) else { return }
-        let before = [known.around] + known.also.map(\.around)
-        if !around.isEmpty, zip(around, before).allSatisfy({ $0.stillFits($1) }) { return }
+    private func compare(_ around: Around?, of token: String) throws(ActionError) {
+        guard let known = judged.values.first(where: { $0.identity == token }), around?.stillFits(known.around) != true
+        else { return }
         // Nothing in the core says this before the first event; a missing element looks the same there.
         throw gesture.hasPosted ? .dispatchedUnverified(BrowserDriver.surroundingsChanged) : .notDispatched(.staleElement)
     }

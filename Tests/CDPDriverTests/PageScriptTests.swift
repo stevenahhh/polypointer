@@ -356,7 +356,7 @@ struct PageScriptTests {
         let aim = try await page.read("return r.aim({token: '\(under)'}, 'press')")
         #expect(aim["x"] == 60 && aim["y"] == 30 && aim["frame"] == "none" && aim["draggable"] == false && aim["inner"] == 0)
         // The last check looks at the same point again.
-        #expect(try await page.read("return r.confirm('\(under)', 60, 30, 'press')") == ["frame": "none", "moved": false, "also": [], "alsoAround": []])
+        #expect(try await page.read("return r.confirm('\(under)', 60, 30, 'press')") == ["frame": "none", "moved": false])
         #expect(try await page.read("return r.confirm('\(under)', 400, 300, 'press')")["problem"] == "other")
         try await page.page("scrollTo(0, 100)")
         #expect(try await page.read("return r.aim({x: 5, y: 7}, 'press')")["row"] == 107)
@@ -383,14 +383,13 @@ struct PageScriptTests {
             <style>body>*{position:absolute;left:0;top:0;width:200px;height:100px;display:block}.in,summary{position:absolute;left:0;top:0;width:200px;height:100px;margin:0}</style>\(html)
             """)
         let hit = try await page.read("""
-            const a = r.aim({x: 100, y: 50}, 'press'); return a.others ? a.others.map(o => o.label).join(' and ') : [a.judged, ...a.also].map(t => r.signals(t).label).join(' and ')
+            const a = r.aim({x: 100, y: 50}, 'press'); return a.others ? a.others.map(o => o.label).join(' and ') : r.signals(a.judged).label
             """)
         #expect(hit.string == winner)
         if html.contains("aria-label=T"), !html.hasPrefix("<label aria") {
             let named = try await page.read("return r.aim({token: '\(try await page.token("T"))'}, 'press')")
-            #expect((named["problem"] == nil) == winner.contains("T"))
-            #expect((named["also"]?.array?.count == 1) == (winner == "T and B"))
-            if !winner.contains("T") { #expect(named["others"]?.array?.compactMap { $0["label"]?.string }.joined(separator: " and ") == winner) }
+            #expect((named["problem"] == nil) == (winner == "T"))
+            if winner != "T" { #expect(named["others"]?.array?.compactMap { $0["label"]?.string }.joined(separator: " and ") == winner) }
         }
     }
 

@@ -49,55 +49,6 @@ struct HostilePageTests {
         }
     }
 
-    /// The page follows the link or not; both were named.
-    @Test func aPressThatSetsOffSeveralNamesAllOfThem() async throws {
-        let button = "<button type=button class=in aria-label=Close>x</button>", style = "<style>.in{width:200px;height:100px}</style>"
-        try await Self.on(style + "<a class=at href=#paid aria-label=Order style='width:200px;height:100px'>\(button)</a><script>onhashchange=()=>{out.textContent='LINK'}</script>") { live in
-            for (label, other) in [("Close", "Order"), ("Order", "Close")] {
-                let target = Target.element(try await live.element(label).ref)
-                let signals = try #require(await live.driver.signals(for: target, in: live.window))
-                #expect(signals.label == label && signals.alsoActs.map(\.label) == [other] && signals.alsoActs[0].alsoActs.isEmpty)
-                #expect(await live.driver.obstacles(to: target, in: live.window).isEmpty)
-                _ = try await live.page("(history.replaceState(0,'','#'),out.textContent='nothing')")
-                #expect(try await live.perform(.click(target, expect: Condition(.textPresent, text: "LINK"))).isVerified)
-            }
-            // Enter on the button would click it, and that can follow the link.
-            _ = try await live.page("(document.querySelector('.in').focus(),1)")
-            #expect(await live.driver.signals(for: nil, in: live.window) == nil)
-            #expect(try await live.perform(.pressKey(KeyPress(key: "Return"))).error == .notDispatched(.staleElement))
-        }
-    }
-
-    @Test func aFieldInALinkGetsNoText() async throws {
-        try await Self.on("<a class=at href=#paid aria-label=Order><input id=t aria-label=Note style='width:200px;height:60px'></a>") { live in
-            let note = Target.element(try await live.element("Note").ref)
-            #expect(await live.driver.signals(for: note, in: live.window)?.alsoActs.map(\.label) == ["Order"])
-            #expect(try await live.perform(.typeText("x", into: note)).error == .notDispatched(.staleElement))
-            #expect(try await live.page("t.value+location.hash") == "")
-        }
-    }
-
-    @Test(arguments: [
-        ("Inner", "<a href=#a class='at in'><button type=button class=in aria-label=Inner></button></a>"),
-        ("Inner", "<a id=four href=#a class='at in' aria-label=A></a>"),
-        ("Box", "<div role=group class='at in' aria-label=Box><a href=#a class=in aria-label=A><button type=button class=in aria-label=B></button></a></div>"),
-    ])
-    func severalThatCannotAllBeNamedAreRefused(label: String, html: String) async throws {
-        try await Self.on("<style>.in{display:block;width:200px;height:100px;margin:0;padding:0}</style>" + html + """
-            <script>let at=document.getElementById('four');if(at)for(const [tag,label] of [['button','B'],['summary','C'],['input','Inner']]){
-            const el=document.createElement(tag);el.type=tag=='input'?'checkbox':'button';el.className='in';el.setAttribute('aria-label',label);
-            if(tag=='summary'){const d=document.createElement('details');at.append(d);at=d}at.append(el);at=el}</script>
-            """) { live in
-            let point = Target.point(WindowPoint(x: 60, y: 130))
-            for target in [point, .element(try await live.element(label).ref)] {
-                if target == point, label == "Box" { continue }
-                #expect(await live.driver.signals(for: target, in: live.window) == nil)
-                #expect(try await live.perform(.click(target)).error == .notDispatched(.staleElement))
-            }
-            #expect(try await live.page("location.hash") == "")
-        }
-    }
-
     @Test func aScriptInsideAContainerIsAnotherControl() async throws {
         try await Self.on("""
             <div class=at role=group aria-label=Box style="width:300px;height:100px"><p id=p style="margin:0;width:300px;height:100px">plain words</p></div>

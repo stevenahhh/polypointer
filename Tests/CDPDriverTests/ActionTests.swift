@@ -86,7 +86,7 @@ struct ActionTests {
                 let harness = try await Harness()
                 harness.browser.onRead { name, _ in
                     switch name {
-                    case "confirm": .result(["frame": "none", "moved": false, "also": [], "condition": .string(before)])
+                    case "confirm": .result(["frame": "none", "moved": false, "condition": .string(before)])
                     case "proof": .result(["by": .null, "arrived": true, "elsewhere": false, "condition": "fails"])
                     case "untilProof": .error(-32000, "Inspected target navigated or closed")
                     case "untilHolds": .result(.string(after))
@@ -172,7 +172,7 @@ struct ActionTests {
     }
 
     @Test func whatThePointerRevealsIsNotPressed() async throws {
-        for (name, arguments) in [("other", ["problem": "other", "others": [["token": "t-9"]]]), ("frame", ["frame": "crossOrigin", "moved": true, "also": []])]
+        for (name, arguments) in [("other", ["problem": "other", "others": [["token": "t-9"]]]), ("frame", ["frame": "crossOrigin", "moved": true])]
             as [(String, JSONValue)] {
             let harness = try await Harness()
             harness.browser.onRead { read, _ in read == "confirm" ? .result(arguments) : nil }
@@ -187,7 +187,7 @@ struct ActionTests {
         let looks = Mutex(0)
         harness.browser.onRead { name, _ in
             guard name == "confirm" else { return nil }
-            return .result(["frame": "none", "also": [], "moved": .bool(looks.withLock { $0 += 1; return $0 } < 3)])
+            return .result(["frame": "none", "moved": .bool(looks.withLock { $0 += 1; return $0 } < 3)])
         }
         #expect(try await harness.perform(.click(Fixture.point)).isVerified)
         looks.withLock { $0 = -9 }

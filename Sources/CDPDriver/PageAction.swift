@@ -78,7 +78,7 @@ struct PageAction: Sendable {
         }
         var token: String?
         if let target {
-            let aim = try await reachable(target, for: .type, document, permit)
+            let aim = try await reachable(target, document, permit)
             guard !aim.isSecure else { throw refused(.unsupported) }
             token = aim.token
             guard let handle = try await handle(of: aim.token, document, permit) else { throw refused(.staleElement) }

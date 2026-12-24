@@ -33,7 +33,7 @@ struct SurroundingsTests {
             case "signals": .result(["token": "t", "role": "button", "around": before])
             case "aim": .result(FakeBrowser.aim("t"))
             case "focused": .result(["token": "t", "isClear": true, "hosts": 0])
-            case "confirm": .result(["frame": "none", "moved": false, "also": [], "around": now])
+            case "confirm": .result(["frame": "none", "moved": false, "around": now])
             case "around": .result(now)
             default: nil
             }
@@ -41,37 +41,6 @@ struct SurroundingsTests {
         let signals = try await within { [driver = harness.driver] in await driver.signals(for: target, in: Fixture.window) }
         #expect(signals?.inItem == .yes && signals?.surroundings.texts == ["Order 12"])
         return harness
-    }
-
-    /// A button in a link: one press, two controls. The question named both.
-    @Test(arguments: [
-        (["link"], ["Order 12"], true), ([], ["Order 12"], false), (["other"], ["Order 12"], false),
-        (["link", "more"], ["Order 12"], false), (["link"], ["Order 13"], false),
-    ] as [([String], [String], Bool)])
-    func allThatActTogetherAreComparedAgain(also: [String], texts: [String], isPressed: Bool) async throws {
-        let harness = try await Harness()
-        let around: JSONValue = ["inItem": "yes", "texts": ["Order 12"], "inDialogOrBar": "no"]
-        let later: JSONValue = ["inItem": "yes", "texts": .array(texts.map { .string($0) }), "inDialogOrBar": "no"]
-        harness.browser.onRead { name, arguments in
-            switch name {
-            case "aim" where arguments.array?[1] == "type": .result(["problem": "other", "others": [["token": "t"], ["token": "link"]]])
-            case "aim": .result(FakeBrowser.aim("t", also: ["link"]))
-            case "signals": .result(["token": arguments.array?[0] ?? .null, "role": "button", "label": "x", "around": around])
-            case "confirm":
-                .result(["frame": "none", "moved": false, "around": around, "also": .array(also.map { .string($0) }), "alsoAround": .array(also.map { _ in later })])
-            default: nil
-            }
-        }
-        #expect(try await harness.perform(.click(Fixture.point)).error == .notDispatched(.staleElement), "nobody was told of the link")
-        #expect(harness.browser.input.isEmpty)
-        func signals() async throws -> ElementSignals? {
-            try await within { [driver = harness.driver] in await driver.signals(for: Fixture.point, in: Fixture.window) }
-        }
-        #expect(try await signals()?.alsoActs.map(\.identity) == ["link"])
-        #expect(try await harness.perform(.click(Fixture.point)).isVerified == isPressed)
-        #expect(harness.browser.input == (isPressed ? ["mouseMoved", "mousePressed", "mouseReleased"] : ["mouseMoved"]))
-        _ = try await signals()
-        #expect(try await harness.perform(.typeText("x", into: Fixture.point)).error == .notDispatched(.staleElement))
     }
 
     @Test func outsideOfAnItemAHintMayAppear() {

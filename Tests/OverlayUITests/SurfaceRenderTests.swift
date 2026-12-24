@@ -1,5 +1,6 @@
 import AppKit
 import SeatCore
+import struct SeatCore.WindowRef // QuickDraw declares a type of the same name.
 import Testing
 @testable import OverlayUI
 
@@ -35,6 +36,50 @@ struct SurfaceRenderTests {
         rows.append(try Picture.row("The whole window, not in front", "permissions-window", window))
         try Picture.sheet("permissions", rows: rows)
     }
+
+    /// The same four agents in every state, their cursors drawn where and as the overlay puts them.
+    @Test func cursorsInEveryState() async throws {
+        let states: [(caption: String, name: String, enter: @MainActor (OverlayHarness) async throws -> Void)] = [
+            ("At rest", "rest", { _ in }),
+            ("Moving, halfway", "moving", { harness in
+                for slot in 0..<4 { harness.apply(CursorStage.click(slot)) }
+                harness.cursors.ticker.tick(0)
+                harness.cursors.ticker.tick(0.03)
+            }),
+            ("Clicking", "clicking", { harness in
+                for slot in 0..<4 { harness.apply(CursorStage.click(slot)) }
+                harness.cursors.ticker.tick(0)
+                harness.cursors.ticker.tick(1)
+            }),
+            ("Waiting for an answer", "waiting", { harness in
+                for slot in 0..<4 { _ = try await harness.prompt.ask(.action(Fixture.request(label: "Delete", slot: slot))) }
+            }),
+            ("Stopped", "stopped", { $0.apply(.stopped(epoch: 1)) }),
+        ]
+        let grounds: [(name: String, make: @MainActor () -> NSView)] = [
+            ("light", { CursorStage(.white) }), ("dark", { CursorStage(NSColor(white: 0.12, alpha: 1)) }), ("busy", { CursorStage(nil) }),
+        ]
+        var rows: [Picture.Row] = []
+        for state in states {
+            var views: [NSView] = []
+            for language in ["en", "ko"] {
+                for ground in grounds {
+                    let harness = OverlayHarness(language: language, cursors: DeckHarness(measure: CursorView.tagWidth))
+                    CursorStage.open(harness, language)
+                    try await state.enter(harness)
+                    let stage = ground.make()
+                    CursorStage.draw(harness, on: stage)
+                    try Picture.save(stage, "cursors-\(state.name)-on-\(ground.name)-\(language)")
+                    views.append(stage)
+                    harness.prompt.center.cancelAll()
+                }
+            }
+            rows.append((state.caption, views))
+        }
+        try Picture.sheet("cursors", columns: ["en", "ko"].flatMap { language in
+            grounds.map { "\(language == "en" ? "English" : "Korean"), \($0.name) ground" }
+        }, rows: rows)
+    }
 }
 
 @MainActor
@@ -52,5 +97,76 @@ private final class WindowPicture: NSView {
         shown.appearance = effectiveAppearance
         guard let frame = shown.contentView?.superview, let image = try? Picture.image(of: frame) else { return }
         image.draw(in: bounds)
+    }
+}
+
+/// A small display with something under the cursors.
+@MainActor
+private final class CursorStage: NSView {
+    static let display = Display(id: 1, frame: CGRect(x: 0, y: 0, width: 400, height: 104), visibleFrame: CGRect(x: 0, y: 0, width: 400, height: 104))
+    private static let tips = [CGPoint(x: 12, y: 8), CGPoint(x: 200, y: 8), CGPoint(x: 12, y: 58), CGPoint(x: 260, y: 58)]
+
+    /// Nil draws a crowded page.
+    private let color: NSColor?
+
+    init(_ color: NSColor?) {
+        self.color = color
+        super.init(frame: Self.display.frame)
+        clipsToBounds = true
+    }
+
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError("not used") }
+
+    override var isFlipped: Bool { true }
+
+    override func draw(_ dirtyRect: NSRect) {
+        (color ?? .white).setFill()
+        bounds.fill()
+        guard color == nil else { return }
+        let tiles: [NSColor] = [.systemRed, .systemYellow, .systemTeal, .black, .systemGreen, .white, .systemIndigo, .systemPink]
+        for column in 0..<14 {
+            for row in 0..<4 {
+                tiles[(column * 3 + row * 5) % tiles.count].setFill()
+                CGRect(x: column * 30, y: row * 26, width: 30, height: 26).fill()
+            }
+        }
+        let text = String(repeating: "Lorem ipsum 가나다 0123 ", count: 6) as NSString
+        for line in 0..<8 {
+            text.draw(at: CGPoint(x: -7 * line, y: line * 13), withAttributes: [
+                .font: NSFont.systemFont(ofSize: 10), .foregroundColor: line % 2 == 0 ? NSColor.black : .white,
+            ])
+        }
+    }
+
+    private static func window(_ slot: Int) -> WindowRef { WindowRef(pid: 200, windowID: UInt32(20 + slot)) }
+
+    /// Four agents, each with a window whose middle is one of the tips.
+    static func open(_ harness: OverlayHarness, _ language: String) {
+        harness.cursors.displays = [display]
+        harness.directory.names = [
+            Fixture.seat(1): language == "ko" ? "자료 조사" : "Research",
+            Fixture.seat(2): language == "ko" ? "아주 긴 이름을 사용하는 문서 정리 에이전트" : "Agent with a very long name for a tag",
+        ]
+        for (slot, tip) in tips.enumerated() {
+            harness.directory.windows[window(slot)] = WindowDescription(
+                appName: "Editor", title: "Notes", frame: CGRect(x: tip.x, y: tip.y, width: 0, height: 0).insetBy(dx: -60, dy: -60)
+            )
+            harness.apply(.opened(Fixture.seat(slot)))
+            harness.apply(.leased(Fixture.seat(slot), window(slot)))
+        }
+    }
+
+    /// A click 24 points to the right of the middle.
+    static func click(_ slot: Int) -> CursorEvent {
+        .acting(Fixture.seat(slot), window(slot), .click, .point(WindowPoint(x: 84, y: 60)), .cdp)
+    }
+
+    static func draw(_ harness: OverlayHarness, on stage: NSView) {
+        for slot in tips.indices {
+            guard let surface = harness.cursors.surface(slot: slot), let tip = surface.tip, let placement = surface.placement else { continue }
+            let cursor = CursorView(style: surface.style, placement: placement, label: "")
+            cursor.frame = placement.bounds.offsetBy(dx: tip.x, dy: tip.y)
+            stage.addSubview(cursor)
+        }
     }
 }

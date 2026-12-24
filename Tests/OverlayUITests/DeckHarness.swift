@@ -50,10 +50,10 @@ final class DeckHarness {
     private(set) var surfaces: [FakeCursorSurface] = []
     private(set) var deck: CursorDeck!
 
-    init() {
+    init(measure: @escaping @MainActor (CursorStyle) -> CGFloat = { _ in 60 }) {
         deck = CursorDeck(
             ticker: ticker, displays: { [unowned self] in displays }, reduceMotion: { [unowned self] in reduceMotion },
-            measure: { _ in 60 },
+            measure: measure,
             makeSurface: { [unowned self] style in
                 let surface = FakeCursorSurface(style: style)
                 surfaces.append(surface)

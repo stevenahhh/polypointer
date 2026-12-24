@@ -6,7 +6,7 @@ import SeatCore
 @MainActor
 final class OverlayHarness {
     let directory = FakeDirectory()
-    let cursors = DeckHarness()
+    let cursors: DeckHarness
     let prompt = PromptHarness()
     let registrar = FakeRegistrar()
     let control: FakeControl
@@ -14,10 +14,11 @@ final class OverlayHarness {
     private var traces = SeatTraces()
 
     /// `engine` replaces the fake engine.
-    init(engine: (any SeatControl)? = nil) {
+    init(engine: (any SeatControl)? = nil, language: String = "en", cursors: DeckHarness = DeckHarness()) {
+        self.cursors = cursors
         control = FakeControl()
         overlay = SeatOverlay(
-            control: engine ?? control, clock: InstantClock(), names: SeatNames(directory: directory, text: Localizer(preferences: ["en"])),
+            control: engine ?? control, clock: InstantClock(), names: SeatNames(directory: directory, text: Localizer(preferences: [language])),
             deck: cursors.deck, ticker: cursors.ticker, registrar: registrar, prompts: prompt.center, promptPanel: nil,
             permissions: PermissionCenter(access: FakePermissionAccess()),
             appItems: { [NSMenuItem(title: "Quit", action: nil, keyEquivalent: "")] }

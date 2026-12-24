@@ -133,7 +133,7 @@ private extension RiskControl {
         #expect(await RiskControl(label: label, isRisky: false).assessment(on: .page).level == .safe)
     }
 
-    @Test(arguments: ["Cancel", "닫기", "Copy", "View order history"], Surface.allCases)
+    @Test(arguments: ["Cancel", "닫기", "Copy", "편집", "Show", "보기"], Surface.allCases)
     func safeNameCountsOnlyOutsideOfItems(label: String, surface: Surface) async {
         func level(_ inItem: RiskControl.InItem) async -> RiskLevel {
             await RiskControl(label: label, isRisky: false, inItem: inItem).assessment(on: surface).level
@@ -141,6 +141,13 @@ private extension RiskControl {
         #expect(await level(.no) == .safe)
         #expect(await level(.yes) == .risky)
         #expect(await level(.unknown) == .risky)
+    }
+
+    @Test(arguments: ["View order history", "상세 보기", "Preview…", "미리보기", "Expand", "접기"], [RiskControl.InItem.yes, .unknown, .no])
+    func nameThatOnlyShowsIsSafeInAnItem(label: String, inItem: RiskControl.InItem) async {
+        let control = RiskControl(label: label, isRisky: false, inItem: inItem)
+        #expect(await control.assessment(on: .nativeApp).level == .safe)
+        #expect(await RiskControl(label: label, shown: "Cancel", isRisky: true, inItem: .yes).assessment(on: .page).level == .risky)
     }
 
     @Test(arguments: Surface.allCases)

@@ -119,11 +119,15 @@ final class PromptPanel: NSObject, PromptSurface, NSWindowDelegate {
         view.update(state)
     }
 
-    /// The view grew or shrank on its left side. What is on the right stays where it is.
+    /// The view grew or shrank on its left side. What is on the right stays where it is, unless the person dragged
+    /// the prompt so far to the left that the details would leave the display.
     private func follow() {
-        guard let view else { return }
-        let frame = panel.frame, size = view.frame.size
-        panel.setFrame(CGRect(x: frame.maxX - size.width, y: frame.maxY - size.height, width: size.width, height: size.height), display: true)
+        let displays = displays()
+        guard let view, let primary = displays.first else { return }
+        let frame = Displays.flip(panel.frame, primaryHeight: primary.frame.height), size = view.frame.size
+        let display = displays.first { $0.frame.contains(CGPoint(x: frame.midX, y: frame.midY)) } ?? primary
+        let origin = CGPoint(x: max(frame.maxX - size.width, display.visibleFrame.minX), y: frame.minY)
+        panel.move(to: CGRect(origin: origin, size: size), primaryHeight: primary.frame.height)
     }
 
     static func postAnnouncement(_ announcement: String) {

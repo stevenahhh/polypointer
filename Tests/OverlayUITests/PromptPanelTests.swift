@@ -91,6 +91,15 @@ struct PromptPanelTests {
         #expect(try places() == before)
     }
 
+    @Test func theDetailsStayOnTheDisplayWhereverThePromptWasDragged() throws {
+        let panel = panel()
+        panel.show(app, id: 1)
+        panel.panel.setFrameOrigin(CGPoint(x: Fixture.display.frame.minX + 4, y: panel.panel.frame.minY))
+        let top = panel.panel.frame.maxY
+        try #require(panel.panel.contentView as? PromptView).toggleDetails()
+        #expect(panel.panel.frame.minX == Fixture.display.visibleFrame.minX && panel.panel.frame.maxY == top)
+    }
+
     @Test func symbolsGrowWithTheText() {
         let heights = [CGFloat(1), 1.3].map { scale in
             let content = PromptContent(.action(Fixture.request), names: names, styles: TextStyles(scale: scale))

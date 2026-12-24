@@ -80,7 +80,8 @@ final class Composition {
         let control = EngineControl(host: host, session: session, wait: edges.waitForEnd, endProcess: edges.endProcess)
 
         let menu = AppMenu(
-            features: features, permissions: edges.permissions, canAct: !drivers.backends.isEmpty, text: edges.text, quit: quit
+            features: features, permissions: edges.permissions, canAct: !drivers.backends.isEmpty, browser: drivers.browser,
+            text: edges.text, quit: quit
         )
         let overlay = edges.makeOverlay(
             control, OverlayWindows(listings: listings), engineLimits, serverLimits.promptTimeout, { menu.items() }
@@ -147,6 +148,8 @@ final class Composition {
             await server?.stop()
             keeper.stop()
             overlay.shutDown()
+            // Nothing acts in it any more. If it does not answer, it stays open and is found at the next start.
+            await edges.drivers.browser?.close()
         }
         self.stopping = stopping
         await stopping.value

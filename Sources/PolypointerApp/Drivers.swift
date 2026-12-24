@@ -13,6 +13,7 @@ struct Drivers: Sendable {
     var guardPolicy: any GuardPolicy = VerifyOnlyGuardPolicy()
     /// Hears of every window that an agent gave up or lost, once its input there was released.
     var windowVacated: @Sendable (WindowRef) -> Void = { _ in }
+    var browser: AgentBrowser?
     /// The gated features whose code is part of this build.
     var gated: Set<Gate> = []
 

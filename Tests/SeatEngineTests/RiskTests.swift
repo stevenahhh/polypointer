@@ -68,6 +68,10 @@ enum Surface: CaseIterable {
 
 private extension RiskControl {
     func assessment(on surface: Surface) async -> RiskAssessment {
+        await assessment(on: surface, by: surface == .nativeApp ? .accessibility : .cdp)
+    }
+
+    func assessment(on surface: Surface, by backend: BackendKind?) async -> RiskAssessment {
         let isNative = surface == .nativeApp
         let heard: RiskTarget.ClickHandlers = switch handlers {
         case .none: surface == .page ? .none : .onAncestor
@@ -94,7 +98,7 @@ private extension RiskControl {
         case .press(let name, let modifiers): (.pressKey(KeyPress(key: name, modifiers: modifiers)), nil)
         }
         let elements = FakeElements(traits.contains(.unresolved) ? [:] : [key: target, file: element("보고서", role: "link", identity: "file")])
-        return await ElementRiskClassifier(resolver: elements).classify(intent, context: context, by: isNative ? .accessibility : .cdp)
+        return await ElementRiskClassifier(resolver: elements).classify(intent, context: context, by: backend)
     }
 }
 
@@ -292,8 +296,28 @@ private extension RiskControl {
         #expect(await classifier.classify(.typeText("x", into: place), context: context, by: .accessibility).level > .safe)
     }
 
+    @Test(arguments: Surface.allCases)
+    func ratingWithoutABackendIsNeverLower(surface: Surface) async {
+        for control in RiskControl.all {
+            let any = await control.assessment(on: surface, by: nil)
+            for backend in BackendKind.allCases {
+                let one = await control.assessment(on: surface, by: backend)
+                #expect(any.level >= one.level, "\(control.testDescription) \(backend)")
+                #expect(any.label == one.label && any.identity == one.identity, "\(control.testDescription) \(backend)")
+                if case .type = control.act { continue }
+                #expect(any == one, "\(control.testDescription) \(backend)")
+            }
+        }
+    }
+
+    @Test func approvedPasswordDoesNotCoverKeys() async {
+        let classifier = ElementRiskClassifier(resolver: FakeElements([place: vouched(isSecure: true)]))
+        let inserted = await classifier.classify(.typeText("x", into: place), context: context, by: .accessibility)
+        #expect(await classifier.classify(.typeText("x", into: place), context: context).level > inserted.level)
+    }
+
     /// The engine tries the next backend when one did not act, and that one may press keys.
-    @Test func insertionAsksWhileTheEngineNamesNoBackend() async throws {
+    @Test func vouchedTextAsksBeforeKeysArePressed() async throws {
         let typing = FakeBackend(.processEvents)
         let gate = HumanGate(approvals: 0)
         let h = try Harness([typing], classifier: ElementRiskClassifier(resolver: FakeElements([place: vouched()])), gate: gate)

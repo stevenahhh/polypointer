@@ -12,8 +12,10 @@ public struct ElementRiskClassifier: RiskClassifier {
         await classify(intent, context: context, by: nil)
     }
 
-    /// Rates the action for one backend. Without a backend any of them may perform it, so nothing is
-    /// free that only some of them do without key presses. The rating holds for no other backend.
+    /// Rates the action for one backend, and for no other. Without a backend any of them may perform it,
+    /// so that rating is never lower than the one for any single backend. Label and identity do not
+    /// depend on the backend: an approval also covers a fallback, for example from inserted text to key
+    /// events, when the prompt would have been the same. A higher level asks again.
     public func classify(_ intent: Intent, context: OfferContext, by backend: BackendKind?) async -> RiskAssessment {
         func resolve(_ target: Target?) async -> RiskTarget? { await resolver.resolve(target, in: context.window) }
 

@@ -384,9 +384,9 @@ import Testing
     /// In web content the page claims a sheet of its own each time.
     @Test(arguments: [
         ("AXSheet", false, true), ("AXPopover", false, true), ("AXToolbar", false, true), ("AXGroup", false, false), ("AXScrollArea", false, false),
-        ("AXSheet", true, true), ("AXGroup", true, nil),
+        ("AXSheet", true, nil), ("AXGroup", true, nil),
     ] as [(String, Bool, Bool?)])
-    func onlyWhatThePageCannotChooseProvesADialogOrBar(role: String, isWeb: Bool, expected: Bool?) async throws {
+    func aDialogOrBarIsOnlyKnownOutsideOfWebContent(role: String, isWeb: Bool, expected: Bool?) async throws {
         app.add(9, role)
         if isWeb {
             app.add(10, "AXWebArea", to: 9)
@@ -395,6 +395,14 @@ import Testing
         app.add(12, "AXGroup", to: isWeb ? 11 : 9)
         app.addButton(13, "Cancel", to: 12)
         #expect(try await isInDialogOrBar() == expected)
+    }
+
+    /// The parents name a web area that the children leave out, or they break off.
+    @Test(arguments: [20, 99] as [Int32]) func aToolbarThatMayBeOfAPageProvesNothing(parent: Int32) async throws {
+        app.add(9, "AXToolbar") { $0.links[.parent] = parent }
+        app.addButton(10, "Cancel", to: 9)
+        app.change { $0.elements[20] = FakeElement(attributes: AXAttributes(role: "AXWebArea")) }
+        #expect(try await isInDialogOrBar() == nil)
     }
 
     /// The toolbar of a card is no place where Cancel only closes something.

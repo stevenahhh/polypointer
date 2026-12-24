@@ -19,7 +19,8 @@ public struct TargetSignals: Hashable, Sendable {
     /// Whether the target is, or belongs to, an item of a list. Nil when that cannot be told.
     public let isInListItem: Bool?
     /// Whether the target stands in a dialog, sheet, popover or toolbar, or is the button that closes the
-    /// window. Nil when that cannot be told, as in web content: a page can claim any role.
+    /// window. Nil when that cannot be told, and always unless `isInWebContent` is false: a page can claim
+    /// any role.
     public let isInDialogOrBar: Bool?
     /// Whether web content is around the target. False only when every element from the target up to the
     /// window was read, and nil when that did not succeed. It is compared before an action too.
@@ -72,7 +73,7 @@ extension AccessibilityDriver {
             return TargetSignals(
                 role: content.role, label: content.label, visibleText: try visibleText(of: found, content),
                 surroundings: surroundings, isInListItem: outline.isInItem(index),
-                isInDialogOrBar: Self.isInDialogOrBar(path) { outline.index(of: found.path[$0]).flatMap(outline.isInItem) == false },
+                isInDialogOrBar: isInWebContent != false ? nil : Self.isInDialogOrBar(path) { outline.index(of: found.path[$0]).flatMap(outline.isInItem) == false },
                 isInWebContent: isInWebContent, isSecure: content.isSecure,
                 takesInsertedText: isInWebContent == false && takesInsertedText(found, content),
                 isDefaultButton: defaultButton == found.element,
@@ -105,11 +106,10 @@ extension AccessibilityDriver {
         return ref
     }
 
-    /// `path` leads from the window to the target. What is around web content comes from the app and counts.
-    /// A toolbar counts when `isOutsideOfItems` is true for its place in the path: a card can have one too.
+    /// `path` leads from the window to the target, outside of web content. A toolbar counts when
+    /// `isOutsideOfItems` is true for its place in the path: a card can have one too.
     static func isInDialogOrBar(_ path: [AXAttributes], isOutsideOfItems: (Int) -> Bool) -> Bool? {
-        let web = path.firstIndex { $0.role == "AXWebArea" }
-        let isProven = path.indices.prefix(web ?? path.count - 1).contains { index in
+        let isProven = path.indices.dropLast().contains { index in
             switch path[index].role {
             case "AXSheet", "AXPopover": true
             case "AXToolbar": isOutsideOfItems(index)
@@ -118,7 +118,7 @@ extension AccessibilityDriver {
             }
         }
         if isProven { return true }
-        guard web == nil, let target = path.last else { return nil }
+        guard let target = path.last else { return nil }
         // The buttons of the title bar are directly in the window.
         if path.count == 2, target.role == "AXButton", target.subrole == "AXCloseButton" { return true }
         // An element that did not tell its subrole reads as secure without one.

@@ -516,18 +516,20 @@ final class OverlayCases {
     ) async -> Outcome {
         guard isOpen(situation) else { return Outcome(notMeasured: ["stopped": "the menu had closed before the press"]) }
         let before = await stage.stopCount()
+        session.pauseReading()
+        defer { session.resumeReading() }
+        let wakes = WakeCounter()
+        defer { wakes.end() }
         let pressed = ProcessInfo.processInfo.systemUptime
         guard pressShortcut(index, tap) else { return Outcome(notMeasured: ["stopped": "ProbeTarget was not in front"]) }
-        var stopped: Double?
-        _ = await OverlayStage.wait(Self.latestStop, until: {
-            guard self.stage.host.unseenStop(since: before) != nil else { return false }
-            stopped = ProcessInfo.processInfo.systemUptime
-            return true
-        })
+        let stopped = await QuietWait.first(until: pressed + Self.latestStop) { [host = stage.host] in host.unseenStop(since: before) != nil }
+        let wakeups = wakes.count(from: pressed, to: stopped ?? pressed + Self.latestStop)
+        session.resumeReading()
         let used = stage.stopItemUsedAt.flatMap { $0 >= pressed ? $0 : nil }
         let closed = [stage.menuClosedAt, situation == .ownSubmenu ? stage.submenu?.closedAt : nil].compactMap(\.self).min()
         let miss = Self.miss(pressed: pressed, stopped: stopped, closed: closed, used: used)
-        var detail: [String: Any] = ["menuOpenAtStop": stopped.map { $0 <= closed ?? .infinity } ?? false]
+        // The harness wakes the main thread only after the stop or at the end of the wait.
+        var detail: [String: Any] = ["menuOpenAtStop": stopped.map { $0 <= closed ?? .infinity } ?? false, "mainThreadWakeups": wakeups]
         detail["menuClosedMs"] = closed.map { ($0 - pressed) * 1000 }
         if let stopped { detail["by"] = Self.stopWay(usedItem: used.map { $0 <= stopped } ?? false) }
         let latency = stopped.map { ["stopMs": ($0 - pressed) * 1000] } ?? [:]

@@ -1,6 +1,7 @@
 import AppKit
 import OverlayUI
 import SeatCore
+import Synchronization
 
 /// `overlay --self-check`: the rules of the harness, without a window, an event or a log.
 @MainActor
@@ -11,6 +12,8 @@ enum OverlayCheck {
             if !holds { failures += 1 }
             Run.say("\(holds ? "ok" : "FAILED"): \(name)")
         }
+        // First, because what the other checks leave behind in AppKit wakes the main thread too.
+        await checkQuietWait(check)
         check("a batch has at most 50 trials", OverlayCase.parse("2,3") == nil && OverlayCase.parse("3,3w,4a") == nil && OverlayCase.parse("4a,4b") == [.forgedAfterMove, .forgedWhileTyping])
         check("case 4 skips no way", OverlayCase.forgedAfterMove.trials == 25 && OverlayCase.forgedWhileTyping.trials == 25 && PostWay.allCases.count == 5)
         check("unknown and repeated cases are refused", OverlayCase.parse("5,99") == nil && OverlayCase.parse("5,5") == nil)
@@ -361,6 +364,25 @@ enum OverlayCheck {
         check("3w: a click whose two points do not agree is not made", beside.event() == nil)
         check("3w: its forged fields are set", event.timestamp == half.time && event.getIntegerValueField(.eventSourceUnixProcessID) == 0
             && event.getIntegerValueField(.eventSourceStateID) == 1 && event.getIntegerValueField(.eventTargetUnixProcessID) == Int64(getpid()))
+    }
+
+    /// The thing that is waited for happens at the 100th look, so no time decides.
+    private static func checkQuietWait(_ check: (String, Bool) -> Void) async {
+        let looks = Mutex(0), wakes = WakeCounter()
+        let begin = ProcessInfo.processInfo.systemUptime
+        let moment = await QuietWait.first(until: begin + 30) {
+            looks.withLock {
+                $0 += 1
+                return $0 == 100
+            }
+        }
+        let quiet = moment.map { wakes.count(from: begin, to: $0) }
+        let never = await QuietWait.first(until: begin) { false }
+        check("10a: the wait tells the moment, or nil at its end", moment.map { $0 > begin } == true && never == nil)
+        let before = wakes.moments.count
+        let isCounted = await OverlayStage.wait(30) { wakes.moments.count >= before + 5 }
+        wakes.end()
+        check("10a: the wait leaves the main thread alone, and one that polls on it is counted", quiet.map { $0 <= 2 } == true && isCounted)
     }
 
     private static func checkInbox(_ check: (String, Bool) -> Void) async {

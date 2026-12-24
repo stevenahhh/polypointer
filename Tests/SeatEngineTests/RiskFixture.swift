@@ -86,6 +86,7 @@ extension RiskControl {
         .init(label: "승인", isRisky: true),
         .init(label: "송금", isRisky: true),
         .init(label: "주문 취소", isRisky: true, why: "contains 취소 but cancels an order"),
+        .init(label: "보기 결제", isRisky: true, why: "pays for the choice"),
         .init(label: "확인", isRisky: true, why: "answers a question that the button does not show"),
         .init(label: "저장", isRisky: false, stand: .barInNativeApps),
         .init(label: "취소", isRisky: false, why: "closes a dialog without doing anything"),
@@ -109,6 +110,7 @@ extension RiskControl {
         .init(label: "Empty Trash", isRisky: true),
         .init(label: "Delete", isRisky: true),
         .init(label: "Cancel subscription", isRisky: true, why: "contains Cancel but ends a contract"),
+        .init(label: "Order show", isRisky: true, why: "orders a show"),
         .init(label: "View and delete", isRisky: true, why: "starts like a control that only shows something"),
         .init(label: "Reply", isRisky: true, why: "opens an editor in mail but posts at once in many forums"),
         .init(label: "Don't Save", isRisky: true, why: "contains Save but throws the changes away"),
@@ -299,6 +301,7 @@ extension RiskControl {
         ("Back", "Crowdfunding project, 12 days to go"), ("Reload", "Gift card, balance $3"), ("Copy", "Trader Kim, +43%"),
         ("복사", "트레이더 김, 수익률 43%"), ("Refresh", "Marketplace ad, 1 paid bump left"), ("새로고침", "중고 판매글, 끌어올리기 1회"),
         ("Play", "Ad campaign, paused"), ("재생", "구독, 일시 정지됨"), ("일시 정지", "정기 배송"), ("Show", "Product, hidden from the shop"),
+        ("Show all", "Hidden products"), ("Show items", "Hidden products"), ("모두 보기", "숨긴 상품"),
         ("View", "Private profile, shows that you visited"), ("Filter", "newsletter@shop"), ("Edit", "Price: 30,000"), ("편집", "공개 페이지"),
     ].map { RiskControl(label: $0, isRisky: true, traits: [.listItem], near: [$1], inItem: .yes, why: $1) } + [
         ("switch", "Show order history"), ("checkbox", "결제 내역 보기"), ("radio", "Preview"), ("menuitemcheckbox", "Show details"),

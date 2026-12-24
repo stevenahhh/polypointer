@@ -17,12 +17,17 @@ enum RiskWords {
     /// Names that change nothing but what is on the screen, whatever item they stand in.
     private static let showing: Set<String> = ["미리보기", "펼치기", "접기", "preview", "expand", "collapse"]
 
-    /// A label made only of these words, with at least one of `viewing`, shows something.
-    private static let viewing: Set<String> = ["보기", "view", "show"]
+    /// A label shows something when it is one of these words and otherwise only words of `viewed`: view and
+    /// show at its start, 보기 at its end. "Order show" and "보기 결제" are something else.
+    private static let viewingFirst: Set<String> = ["view", "show"]
+    private static let viewingLast = "보기"
     private static let viewed: Set<String> = [
         "삭제된", "보낸", "받은", "결제", "주문", "구매", "내역", "항목", "메시지", "메일", "파일", "전체", "모두", "상세", "목록",
         "all", "deleted", "sent", "received", "payment", "order", "orders", "history", "items", "messages", "files", "details", "list",
     ]
+
+    /// These do not tell what is shown. "Show all" can publish hidden items, as a bare Show can.
+    private static let anything: Set<String> = ["전체", "모두", "항목", "목록", "all", "items", "list"]
 
     private static let riskyKorean = [
         "삭제", "비우", "지우", "제거", "폐기", "휴지통", "초기화", "탈퇴", "해지", "결제", "구매", "주문", "송금", "이체",
@@ -44,7 +49,7 @@ enum RiskWords {
 
     static func isSafe(_ text: String) -> Bool {
         let words = words(of: text)
-        return safeLabels.contains(words.joined(separator: " ")) || isView(words) || closesOrSaves(text)
+        return safeLabels.contains(words.joined(separator: " ")) || shown(by: words) != nil || closesOrSaves(text)
     }
 
     /// One of the words of `closing` alone. It may have 하기 at its end and punctuation or math signs around
@@ -65,14 +70,25 @@ enum RiskWords {
         }
     }
 
-    /// Safe in an item too. A bare Show or View is not: it can publish the item.
+    /// Safe in an item too. A view is only when it tells what it shows.
     static func onlyShows(_ text: String) -> Bool {
         let words = words(of: text)
-        return showing.contains(words.joined(separator: " ")) || (isView(words) && words.contains(where: viewed.contains))
+        return showing.contains(words.joined(separator: " "))
+            || shown(by: words)?.contains { !anything.contains($0) } == true
     }
 
-    private static func isView(_ words: [String]) -> Bool {
-        words.contains(where: viewing.contains) && words.allSatisfy { viewing.contains($0) || viewed.contains($0) }
+    /// What a view shows, empty for a bare Show, and nil for a label that is no view.
+    private static func shown(by words: [String]) -> ArraySlice<String>? {
+        guard let first = words.first else { return nil }
+        let rest: ArraySlice<String>
+        if viewingFirst.contains(first) {
+            rest = words.dropFirst()
+        } else if words.last == viewingLast {
+            rest = words.dropLast()
+        } else {
+            return nil
+        }
+        return rest.allSatisfy(viewed.contains) ? rest : nil
     }
 
     private static func words(of text: String) -> [String] {

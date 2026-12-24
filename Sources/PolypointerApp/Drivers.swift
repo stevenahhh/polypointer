@@ -61,8 +61,8 @@ struct TargetFacts: Sendable {
     var isDefaultButton: Bool?
     var submitsForm: Bool?
     var form = Form.unknown
-    /// The other controls that the same press sets off, all of them.
-    var alsoActs: [TargetFacts] = []
+    /// The other controls that the same press sets off, all of them; empty only when the driver looked.
+    var alsoActs: [TargetFacts]?
 }
 
 extension TargetFacts {
@@ -70,9 +70,13 @@ extension TargetFacts {
     /// control sends no form. `isInWebContent` may be false only when every element from the window to the
     /// target was read; nil leaves everything open, as in web content. A password that the dialog asks for
     /// counts in any case, and the default button is named in the prompt for Return.
+    ///
+    /// The driver presses or selects the target itself, not a place, so outside of web content it reaches no other
+    /// control. Inside, a press can go on to what is around it, which accessibility does not tell.
     mutating func setForm(isInWebContent: Bool?, asksPassword: Bool?, defaultButtonLabel: String?) {
         let isNative = isInWebContent == false
         submitsForm = isNative ? false : nil
+        alsoActs = isNative ? [] : nil
         form = isNative && asksPassword == false && defaultButtonLabel == nil ? .none : .known(
             posts: nil, asksPassword: asksPassword, asksPayment: isNative ? false : nil, defaultButtonLabel: defaultButtonLabel
         )
@@ -95,7 +99,7 @@ extension RiskTarget {
             inItem: facts.inItem.map { $0 ? .yes : .no } ?? .unknown,
             inDialogOrBar: facts.inDialogOrBar.map { $0 ? .yes : .no } ?? .unknown,
             isSecure: facts.isSecure ?? true, isDefaultButton: facts.isDefaultButton ?? true, submitsForm: facts.submitsForm ?? true,
-            form: form, alsoActs: facts.alsoActs.map { RiskTarget($0) }
+            form: form, alsoActs: facts.alsoActs?.map { RiskTarget($0) }
         )
     }
 }

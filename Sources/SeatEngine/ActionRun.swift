@@ -58,7 +58,16 @@ extension SeatEngine {
             guard let (context, mark) = admitted, context.proximity != .sameWindow else {
                 return finish(.refused(.wouldDivertHumanInput))
             }
-            if let ruledOut = resolved.refusal { return finish(.refused(ruledOut)) }
+            if let ruledOut = resolved.refusal {
+                // Typing can set off what inserting the same text does not, so the one backend that would act is
+                // rated by itself. A fallback to another one is refused here again.
+                var ignored: Refusal?
+                guard ruledOut == .otherControl, mayRateForOne,
+                      let choice = chooseBackend(intent, context: context, skipping: skipped, refusal: &ignored)
+                else { return finish(.refused(ruledOut)) }
+                (rated, mayRateForOne) = (choice.kind, false)
+                continue
+            }
             if let basis = approvedRisk ?? approvedTakeover {
                 guard let identity = assessed.identity, identity == basis.identity,
                       assessed.surroundings == basis.surroundings

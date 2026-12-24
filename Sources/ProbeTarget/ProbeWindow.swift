@@ -2,6 +2,11 @@ import AppKit
 
 final class RecordingWindow: NSWindow {
     var onFirstResponderChange: ((NSResponder?) -> Void)?
+    var onCommand: (() -> Void)?
+
+    /// The action of the button "Command", which has no target. AppKit sends it to the key window first.
+    @objc func probeCommand(_ sender: Any?) { onCommand?() }
+
     /// AppKit otherwise keeps the title bar on the screen.
     var mayLeaveScreen = false
 
@@ -18,8 +23,10 @@ final class RecordingWindow: NSWindow {
 
 final class Canvas: NSView {
     var onEvent: ((NSEvent) -> Void)?
+    var acceptsFirstMouse = false
 
     override var acceptsFirstResponder: Bool { true }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { acceptsFirstMouse }
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
@@ -80,7 +87,8 @@ final class ProbeWindow: NSObject, NSWindowDelegate, NSTextViewDelegate, NSTextF
             backing: .buffered, defer: false)
         let scroll = NSTextView.scrollableTextView()
         textView = scroll.documentView as! NSTextView
-        stack = NSStackView(views: [scroll, field, button, pressCount, slider, canvas])
+        let command = NSButton(title: "Command", target: nil, action: #selector(RecordingWindow.probeCommand))
+        stack = NSStackView(views: [scroll, field, button, pressCount, command, slider, canvas])
         super.init()
 
         window.identifier = NSUserInterfaceItemIdentifier(name)
@@ -90,6 +98,10 @@ final class ProbeWindow: NSObject, NSWindowDelegate, NSTextViewDelegate, NSTextF
         window.onFirstResponderChange = { [weak self] responder in
             guard let self else { return }
             self.recorder.emit("firstResponder", ["win": self.name, "role": self.role(of: responder)])
+        }
+        window.onCommand = { [weak self] in
+            guard let self else { return }
+            self.recorder.emit("command", ["win": self.name])
         }
         button.target = self
         button.action = #selector(pressed)
@@ -127,6 +139,11 @@ final class ProbeWindow: NSObject, NSWindowDelegate, NSTextViewDelegate, NSTextF
     }
 
     var firstResponderRole: String { role(of: window.firstResponder) }
+
+    /// In AppKit's global coordinates. Nil while a plate replaces the controls.
+    var canvasFrame: NSRect? {
+        canvas.window.map { $0.convertToScreen(canvas.convert(canvas.bounds, to: nil)) }
+    }
 
     @objc private func pressed() {
         presses += 1
@@ -281,8 +298,8 @@ final class ProbeWindow: NSObject, NSWindowDelegate, NSTextViewDelegate, NSTextF
 
     func windowDidMiniaturize(_ notification: Notification) { changed("minimized") }
     func windowDidDeminiaturize(_ notification: Notification) { changed("restored") }
-    func windowDidEnterFullScreen(_ notification: Notification) { changed("enteredFullScreen") }
-    func windowDidExitFullScreen(_ notification: Notification) { changed("exitedFullScreen") }
+    func windowDidEnterFullScreen(_ notification: Notification) { recorder.emit("fullscreen", ["win": name, "on": true]) }
+    func windowDidExitFullScreen(_ notification: Notification) { recorder.emit("fullscreen", ["win": name, "on": false]) }
     func windowDidFailToEnterFullScreen(_ window: NSWindow) { changed("fullScreenFailed") }
     func windowDidFailToExitFullScreen(_ window: NSWindow) { changed("fullScreenFailed") }
 
@@ -291,12 +308,12 @@ final class ProbeWindow: NSObject, NSWindowDelegate, NSTextViewDelegate, NSTextF
     }
 
     func windowDidBecomeKey(_ notification: Notification) {
-        recorder.emit("key", ["win": name, "isKey": true])
+        recorder.emit("key", ["win": name, "isKey": true, "order": recorder.order])
         onKeyChange?()
     }
 
     func windowDidResignKey(_ notification: Notification) {
-        recorder.emit("key", ["win": name, "isKey": false])
+        recorder.emit("key", ["win": name, "isKey": false, "order": recorder.order])
     }
 
     func windowDidBecomeMain(_ notification: Notification) {

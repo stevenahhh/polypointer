@@ -6,10 +6,15 @@ import AppKit
 /// mach_continuous_time in nanoseconds; never log it as it is, because it shows when this Mac was started.
 ///
 /// Transitions reply at once and write a "window" line {win, change} when they are over: minimized,
-/// restored, enteredFullScreen, exitedFullScreen, fullScreenFailed; "app" {change}: hidden, shown.
+/// restored, fullScreenFailed; "fullscreen" {win, on}; "app" {change}: hidden, shown.
 /// frame, markers, fill, restore and controls reply {ok, x, y, w, h, scale, windowNumber, visible, screens}.
 ///   key         {win}                     make that window key without activating the app
 ///   title       {win, title}
+///   arrange     {win, like}               gives `win` the title and the frame of `like`
+///   canvas      {win}                     the frame of the canvas
+///   layout      {}                        number, frame and canvas of every window
+///   prepare     {win, text, selection}    text and selection of the text view, which becomes first responder
+///   yield       {pid}                     gives the front to that app
 ///   frame       {win, x, y, w, h}         no animation, may leave the screen; replies the frame really set
 ///   cover       {win, by}                 put `by` over all of `win`; replies whether it is covered
 ///   swap        {win, with}               the two windows trade frames
@@ -20,8 +25,9 @@ import AppKit
 ///               moveDisplay. Runs by itself and writes "changed" {win, change, back, beforeNs, afterNs}
 ///   disarm      {}                        drops what has not run yet
 ///   hide        {win, how}                minimize, hideApp
-///   restore     {win}                     undoes hide and close, without activating; replies the window number
-///   fullScreen  {win, on}                 the other windows are then on another Space
+///   restore     {win}                     undoes hide, without activating. After a close it makes a new window
+///                                         with a new number and the first look
+///   fullscreen  {win, on}                 the other windows are then on another Space
 ///   attach      {win, what, w?, h?, color?}   sheet, popover, menu, popup (the menu of the pop-up button).
 ///               Writes "attached" {win, what} when it opens; `detach` {} closes it
 ///   button      {win, op, title?}         replace (equal title and frame), rename, remove, restore
@@ -40,6 +46,20 @@ extension ProbeApp {
         case "detach":
             attachment.detach()
             return ["ok": true]
+        case "layout":
+            return ["ok": true, "windows": Dictionary(uniqueKeysWithValues: windows.map { target in
+                (target.name, [
+                    "number": target.window.windowNumber, "frame": Self.json(Self.flip(target.window.frame)),
+                    "canvas": target.canvasFrame.map { Self.json(Self.flip($0)) } ?? NSNull(),
+                ] as [String: Any])
+            })]
+        case "yield":
+            guard let pid = command["pid"] as? Int, let app = NSRunningApplication(processIdentifier: pid_t(pid)) else {
+                return ["error": "unknown pid"]
+            }
+            return ["ok": app.activate(from: .current, options: [])]
+        case "restore":
+            if let name = command["win"] as? String, closed.contains(name) { reopen(name) }
         default: break
         }
         guard let target = window(command["win"]) else {
@@ -54,6 +74,21 @@ extension ProbeApp {
             guard let title = command["title"] as? String else { return ["error": "title missing"] }
             window.title = title
             return ["ok": true]
+        case "arrange":
+            guard let like = self.window(command["like"]) else { return ["error": "unknown window"] }
+            window.title = like.window.title
+            window.mayLeaveScreen = true
+            window.setFrame(like.window.frame, display: true)
+            return ["ok": window.frame == like.window.frame]
+        case "canvas":
+            guard let canvas = target.canvasFrame else { return ["error": "the canvas is not shown"] }
+            return (Self.json(Self.flip(canvas)) as [String: Any]).merging(["ok": true]) { $1 }
+        case "prepare":
+            guard let selection = command["selection"] as? [Int], selection.count == 2 else {
+                return ["error": "selection is location and length"]
+            }
+            return target.setText(
+                command["text"] as? String, control: "textView", location: selection[0], length: selection[1], edit: true)
         case "frame":
             guard let x = Self.number(command["x"]), let y = Self.number(command["y"]),
                   let w = Self.number(command["w"]), let h = Self.number(command["h"]), w > 0, h > 0
@@ -100,10 +135,13 @@ extension ProbeApp {
             if NSApp.isHidden { NSApp.unhideWithoutActivation() }
             if window.isMiniaturized { window.deminiaturize(nil) } else { window.orderFront(nil) }
             return place(of: window)
-        case "fullScreen":
+        case "fullscreen":
             guard let on = command["on"] as? Bool else { return ["error": "on missing"] }
-            if window.styleMask.contains(.fullScreen) == on { return ["ok": true, "unchanged": true] }
-            window.toggleFullScreen(nil)
+            if window.styleMask.contains(.fullScreen) == on {
+                recorder.emit("fullscreen", ["win": target.name, "on": on])
+            } else {
+                window.toggleFullScreen(nil)
+            }
             return ["ok": true]
         case "attach":
             let size = NSSize(width: Self.number(command["w"]) ?? 200, height: Self.number(command["h"]) ?? 120)
@@ -158,7 +196,7 @@ extension ProbeApp {
         window.mayLeaveScreen = true
         schedule(after) { [weak self] in
             self?.run(change, on: target, back: false) {
-                if change == "close" { window.close() } else { window.setFrame(changed, display: true) }
+                if change == "close" { self?.close(target) } else { window.setFrame(changed, display: true) }
             }
         }
         if change != "close", let back = Self.number(command["backAfterMs"]) ?? (change == "resizeBack" ? 30 : nil) {
@@ -181,8 +219,14 @@ extension ProbeApp {
 
     private func schedule(_ milliseconds: Double, _ action: @escaping @MainActor () -> Void) {
         let timer = DispatchSource.makeTimerSource(flags: .strict, queue: .main)
+        let id = ObjectIdentifier(timer)
         timer.schedule(deadline: .now() + milliseconds / 1000, leeway: .nanoseconds(0))
-        timer.setEventHandler { MainActor.assumeIsolated { action() } }
+        timer.setEventHandler { [weak self] in
+            MainActor.assumeIsolated {
+                action()
+                self?.armed.removeAll { ObjectIdentifier($0) == id }
+            }
+        }
         armed.append(timer)
         timer.activate()
     }

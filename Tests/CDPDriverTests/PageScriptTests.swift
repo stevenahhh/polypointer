@@ -168,11 +168,15 @@ struct PageScriptTests {
             "name=user_password", "name=userPwd", "name=pw", "name=pass", "type=search placeholder='비밀번호'", "type=tel aria-label='비밀번호'",
             "aria-label='Wi-Fi password'", "placeholder='비밀번호 (힌트: 8자 이상)'", "placeholder='Password (hint: 8 characters)'",
             "name=mail_password_reset_new", "placeholder='(비밀번호)'", "name=user_pass", "placeholder='암호화폐 비밀번호'",
+            "placeholder='Password for user'", "placeholder='Password for your e-mail'", "placeholder='비밀번호 - 메일'", "name=pwd_mail",
+            "name=passwordForUser", "placeholder='Enter your pass'", "name=userpw", "name=mypass", "placeholder='패스워드'", "placeholder='비번'",
+            "placeholder='비밀 번호'", "placeholder='인증번호 6자리'", "name=otp", "aria-label=PIN", "autocomplete=one-time-code",
         ]
         let honest = [
             "placeholder='암호화폐 검색'", "id=passwordless-email", "name=password_hint", "placeholder='비밀번호 찾기용 이메일'",
             "type=email name=reset_password", "name=pass_count", "placeholder='Boarding pass'", "name=boardingPass",
             "name=forgot_password_username", "placeholder='이메일 (비밀번호 찾기용)'",
+            "placeholder='비밀번호 재설정 이메일'", "name=pin_code", "name=shipping", "name=compass", "name=bypass", "placeholder='암호화 방식'",
         ]
         for (fields, isRead) in [(named, false), (honest, true)] {
             for field in fields {

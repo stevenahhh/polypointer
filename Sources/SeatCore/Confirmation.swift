@@ -19,10 +19,13 @@ public struct ConfirmationRequest: Hashable, Sendable {
     public let label: String?
     /// The texts around the target, shown to the human with it.
     public let surroundings: Surroundings
+    /// The human approved this action of the agent before, but the approval was not used, because the
+    /// texts around the target had changed. The prompt can say why it appears again.
+    public let textsChangedAfterApproval: Bool
 
     public init(
         seat: SeatID, window: WindowRef, intent: IntentKind, reason: ConfirmationReason, label: String?,
-        surroundings: Surroundings = .unknown
+        surroundings: Surroundings = .unknown, textsChangedAfterApproval: Bool = false
     ) {
         self.seat = seat
         self.window = window
@@ -30,6 +33,7 @@ public struct ConfirmationRequest: Hashable, Sendable {
         self.reason = reason
         self.label = label
         self.surroundings = surroundings
+        self.textsChangedAfterApproval = textsChangedAfterApproval
     }
 }
 

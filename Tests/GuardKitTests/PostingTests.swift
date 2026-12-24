@@ -77,6 +77,20 @@ import Testing
         #expect(hands.record.all == [])
     }
 
+    /// After an approval. Nobody has said yet that the texts were compared.
+    @Test func noEventGoesOutWhileTheTextsMustBeUnchanged() {
+        #expect(throws: ActionError.notDispatched(.surroundingsChanged)) {
+            _ = try verify.authorize(validity.permit(.verifyOnly, textsMustBeUnchanged: true))
+        }
+        #expect(validity.events == 0)
+    }
+
+    @Test func onlyWhatIsOnTheListIsPosted() {
+        for type: UInt32 in [23, 24, 29, 32, 40] { #expect(post(.typed(type)) == .notDispatched(.unsupported), "type \(type)") }
+        #expect(post(.scroll) == nil)
+        #expect(hands.record.all == ["scroll to 200"])
+    }
+
     @Test func aPressNeedsTheWatchdogAndIsNeverTakenForAMovement() {
         let refused: [CGEvent] = [
             .leftDown, .leftUp, .key(7, isDown: true), .key(7, isDown: false), .key(56, isDown: true),
@@ -98,7 +112,7 @@ import Testing
         #expect(CGEvent.key(7, isDown: false).kind == .release(.key(code: 7, flags: 0)))
         #expect(CGEvent.key(56, isDown: true).kind == .press(.shift))
         #expect(CGEvent.key(56, isDown: false).kind == .release(.shift))
-        #expect(CGEvent.drag.kind == .other)
+        #expect(CGEvent.drag.kind == .move)
     }
 
     @Test func onlyAPrivateSourceLeavesTheHardwareAlone() {

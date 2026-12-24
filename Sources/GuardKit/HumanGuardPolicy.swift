@@ -47,6 +47,8 @@ public struct VerifyOnlyGuard: Sendable {
     /// needs the `hold` with which the watchdog answered.
     public func authorize(_ permit: borrowing ActionPermit, hold: HoldID? = nil) throws(ActionError) -> EventTicket {
         guard permit.guardPlan == .verifyOnly else { throw .notDispatched(.unsupported) }
+        // Until the driver can say here that it compared them, nobody has.
+        guard !permit.textsMustBeUnchanged else { throw .notDispatched(.surroundingsChanged) }
         guard person.isPressing == false else { throw .notDispatched(.humanPresent) }
         try permit.authorize()
         return EventTicket(window: permit.window, isHeld: hold != nil, stop: permit.stopCheck, end: clock.now + EventTicket.life)
@@ -58,8 +60,8 @@ public struct VerifyOnlyGuard: Sendable {
         switch event.kind {
         case .press where !ticket.isHeld: throw .notDispatched(.unsupported)
         // It needs no permission, so it has a way of its own.
-        case .release: throw .notDispatched(.unsupported)
-        case .press, .other: break
+        case .release, .unlisted: throw .notDispatched(.unsupported)
+        case .press, .move, .scroll: break
         }
         guard clock.now < ticket.end, person.isPressing == false else { throw .notDispatched(.humanPresent) }
         // Directly before the event, with nothing between them that can wait.

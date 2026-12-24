@@ -1,97 +1,118 @@
 import Foundation
 import Testing
 
-/// Finds code that posts an event or moves the cursor, however it is laid out.
+/// Finds built files that can post an event or move the cursor, by the functions that they ask the system for.
+/// However the source is written, the call needs the function. Only looking it up by name at run time hides it.
+///
+/// It is a test and no part of scripts/audit-public, because that reads the history and builds nothing. So
+/// everyone who runs the tests notices.
 enum PostingScan {
-    private static let names = [
-        "post(tap:", "postToPid", "postToPSN", "CGEventPost", "CGPostMouse", "CGPostKeyboard", "CGWarpMouse", "CGDisplayMoveCursor",
-        "IOHIDPostEvent", "AXUIElementPostKeyboardEvent", "tapPostEvent",
+    private static let functions: Set = [
+        "_CGEventPost", "_CGEventPostToPid", "_CGEventPostToPSN", "_CGEventTapPostEvent", "_CGPostMouseEvent", "_CGPostKeyboardEvent",
+        "_CGPostScrollWheelEvent", "_CGWarpMouseCursorPosition", "_CGDisplayMoveCursorToPoint", "_IOHIDPostEvent",
+        "_IOHIDSetMouseLocation", "_AXUIElementPostKeyboardEvent",
     ]
 
-    static func finds(_ source: String) -> Bool {
-        let code = bare(source)
-        if names.contains(where: code.contains) { return true }
-        // The function itself, to be called under another name.
-        return code.firstRange(of: #/\.post(?![\w(])/#) != nil
+    struct Failure: Error { let output: String }
+
+    /// The files among these that need one of the functions.
+    static func finds(in files: [String]) throws -> Set<String> {
+        guard !files.isEmpty else { return [] }
+        let lines = try run(["nm", "-A", "-u"] + files).split(separator: "\n")
+        return Set(lines.compactMap { line in
+            guard let end = line.range(of: ": "), let name = line.split(separator: " ").last, functions.contains(String(name)) else { return nil }
+            return String(line[..<end.lowerBound])
+        })
     }
 
-    /// The code without comments, backticks and the space that no word needs. Texts stay, because code can be inside.
-    static func bare(_ source: String) -> String {
-        let bytes = Array(source.utf8), quote = UInt8(ascii: "\"")
-        var bare: [UInt8] = [], place = 0, depth = 0, isApart = false, isText = false, isLongText = false
-        func starts(_ text: StaticString) -> Bool {
-            let end = place + text.utf8CodeUnitCount
-            return end <= bytes.count && bytes[place..<end].elementsEqual(UnsafeBufferPointer(start: text.utf8Start, count: text.utf8CodeUnitCount))
+    @discardableResult static func run(_ arguments: [String]) throws -> String {
+        let process = Process(), output = Pipe()
+        process.executableURL = URL(filePath: "/usr/bin/xcrun")
+        process.arguments = arguments
+        process.standardOutput = output
+        process.standardError = output
+        try process.run()
+        let text = String(decoding: try output.fileHandleForReading.readToEnd() ?? Data(), as: UTF8.self)
+        process.waitUntilExit()
+        guard process.terminationStatus == 0 else { throw Failure(output: text) }
+        return text
+    }
+
+    /// The object files of each module in Sources, from the build that these tests come from.
+    static func builtFiles(of module: String) throws -> [String] {
+        // From .build/.../Products/Debug/GuardKitTests.xctest to the folders of the modules.
+        let products = Bundle(for: FakeClock.self).bundleURL.deletingLastPathComponent()
+        let build = products.deletingLastPathComponent().deletingLastPathComponent()
+            .appending(path: "Intermediates.noindex/Polypointer.build").appending(path: products.lastPathComponent)
+        let folders = try FileManager.default.contentsOfDirectory(at: build, includingPropertiesForKeys: nil)
+        return folders.filter { $0.lastPathComponent.hasPrefix(module + "-") }.flatMap { folder in
+            (FileManager.default.enumerator(atPath: folder.path)?.compactMap { $0 as? String } ?? [])
+                .filter { $0.hasSuffix(".o") }.map { folder.path + "/" + $0 }
         }
-        func isWord(_ byte: UInt8) -> Bool { byte >= 0x80 || byte == UInt8(ascii: "_") || (byte | 0x20) >= 0x61 && (byte | 0x20) <= 0x7A || byte >= 0x30 && byte <= 0x39 }
-        while place < bytes.count {
-            let byte = bytes[place]
-            if depth > 0 {
-                if starts("/*") { depth += 1; place += 2 } else if starts("*/") { depth -= 1; place += 2 } else { place += 1 }
-                continue
-            }
-            if starts("\"\"\"") {
-                isLongText.toggle()
-                place += 3
-                continue
-            }
-            if isText || isLongText {
-                if byte == UInt8(ascii: "\\") { place += 1 } else if isText, byte == quote || byte == UInt8(ascii: "\n") { isText = false }
-            } else if starts("//") {
-                while place < bytes.count, bytes[place] != UInt8(ascii: "\n") { place += 1 }
-                continue
-            } else if starts("/*") {
-                depth = 1
-                place += 2
-                continue
-            } else if byte == quote {
-                isText = true
-            }
-            if byte <= UInt8(ascii: " ") { isApart = true } else if byte != UInt8(ascii: "`") {
-                if isApart, isWord(byte), let last = bare.last, isWord(last) { bare.append(UInt8(ascii: " ")) }
-                isApart = false
-                bare.append(byte)
-            }
-            place += 1
-        }
-        return String(decoding: bare, as: UTF8.self)
     }
 }
 
-@Suite struct PostingScanTests {
-    @Test(arguments: [
-        "event.post(tap: place)", "event.post(\n    tap: place)", "event.post(/* a /* b */ c */ tap // d\n : place)", "event . post ( tap : place )",
-        "event.`post`(tap: place)", "let send = event.post\nsend(place)", "event\n    .postToPid(7)", "let text = \"a // b\"; event.postToPid(7)",
-        "CGWarpMouseCursorPosition(point)",
-    ])
-    func layoutHidesNothing(_ source: String) {
-        #expect(PostingScan.finds(source))
-    }
+@Suite(.timeLimit(.minutes(1))) struct PostingScanTests {
+    private static let curried = """
+        import CoreGraphics
+        func one(_ event: CGEvent, _ place: CGEventTapLocation) { CGEvent.post(event)(tap: place) }
+        """
+    private static let renamed = """
+        import CoreGraphics
+        extension CGEvent {
+            func two(_ place: CGEventTapLocation) {
+                let send = post
+                send(place)
+            }
+        }
+        """
+    private static let objectiveC = """
+        #include <ApplicationServices/ApplicationServices.h>
+        void three(CGEventRef event) { CGEventPost(kCGHIDEventTap, event); }
+        """
+    private static let fromATap = """
+        #include <ApplicationServices/ApplicationServices.h>
+        void four(CGEventTapProxy proxy, CGEventRef event) { CGEventTapPostEvent(proxy, event); }
+        """
+    private static let harmless = """
+        import CoreGraphics
+        // CGEventPost, event.post(tap: place)
+        let text = "CGWarpMouseCursorPosition"
+        func five(_ event: CGEvent) -> CGPoint { event.location }
+        """
 
+    /// Compiled and never run.
     @Test(arguments: [
-        "// event.post(tap: place)", "/* postToPid /* a */ postToPid */ let one = 1", "center.post(name: name, object: nil)", "gesture.post(permit, event)",
-        "let text = \"\"\"\n // a \" quote\n \"\"\" // postToPid",
+        ("One.swift", curried, true), ("Two.swift", renamed, true), ("three.mm", objectiveC, true), ("four.c", fromATap, true),
+        ("Five.swift", harmless, false),
     ])
-    func nothingElseIsFound(_ source: String) {
-        #expect(!PostingScan.finds(source))
+    func theBuiltFileShowsIt(_ name: String, _ source: String, _ posts: Bool) throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "posting-scan-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appending(path: name).path, built = file + ".o"
+        try source.write(toFile: file, atomically: true, encoding: .utf8)
+        let compiler = name.hasSuffix(".swift") ? ["swiftc", "-parse-as-library", "-module-name", "Case"] : ["clang"]
+        try PostingScan.run(compiler + ["-c", file, "-o", built])
+        #expect(try PostingScan.finds(in: [built]) == (posts ? [built] : []))
     }
 
     /// Whoever posts elsewhere goes round the guard. ProbeDriver is not part of the product; its files that
     /// post are named.
-    @Test func nobodyElseInTheSourcesPosts() throws {
+    @Test func nobodyElsePosts() throws {
         let allowed: Set = [
-            "GuardKit/SystemHands.swift", "ProbeDriver/FocusHands.swift", "ProbeDriver/Guard.swift", "ProbeDriver/OverlayHelper.swift",
-            "ProbeDriver/OverlayInput.swift", "ProbeDriver/Selftest.swift", "ProbeDriver/SyntheticInput.swift",
+            "GuardKit/SystemHands.o", "ProbeDriver/FocusHands.o", "ProbeDriver/Guard.o", "ProbeDriver/OverlayHelper.o",
+            "ProbeDriver/OverlayInput.o", "ProbeDriver/Selftest.o", "ProbeDriver/SyntheticInput.o",
         ]
         var root = URL(filePath: #filePath)
         for _ in 0..<3 { root.deleteLastPathComponent() }
-        let sources = root.appending(path: "Sources").path + "/"
-        let files = try #require(FileManager.default.enumerator(atPath: sources))
         var found: Set<String> = []
-        for case let file as String in files where ["swift", "c", "m", "h"].contains(URL(filePath: file).pathExtension) {
-            if try PostingScan.finds(String(contentsOfFile: sources + file, encoding: .utf8)) { found.insert(file) }
+        for module in try FileManager.default.contentsOfDirectory(atPath: root.appending(path: "Sources").path) where !module.hasPrefix(".") {
+            let files = try PostingScan.builtFiles(of: module)
+            #expect(!files.isEmpty, "no built file of \(module) was found, so nothing is known about it")
+            found.formUnion(try PostingScan.finds(in: files).map { module + "/" + URL(filePath: $0).lastPathComponent })
         }
-        #expect(found.contains("GuardKit/SystemHands.swift"), "it reads the right folder")
+        #expect(found.contains("GuardKit/SystemHands.o"), "it sees the one that may")
         #expect(found.subtracting(allowed) == [])
     }
 }

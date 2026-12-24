@@ -68,6 +68,8 @@ public enum WindowWatch: Hashable, Sendable {
 public final class WindowCatalog: Sendable {
     private struct Entry {
         var info: WindowInfo
+        /// The last start that a listing named; `info` may come from one that named none.
+        var processStart: ProcessStart?
         /// Distinguishes two windows that used the same `WindowRef` one after the other.
         let incarnation: UInt64
         /// Every element that a match took for the watched window, the latest last. An earlier one is
@@ -141,15 +143,15 @@ public final class WindowCatalog: Sendable {
             let present = Set(listed.map(\.window))
             for window in Array(state.entries.keys) where !present.contains(window) { close(window, in: &state) }
             for info in listed {
-                if let known = state.entries[info.window]?.info.processStart, let now = info.processStart, known != now {
-                    close(info.window, in: &state)
-                }
+                let known = state.entries[info.window]?.processStart
+                if let known, let now = info.processStart, known != now { close(info.window, in: &state) }
                 if state.entries[info.window] == nil {
                     state.nextIncarnation += 1
                     state.entries[info.window] = Entry(info: info, incarnation: state.nextIncarnation)
                 } else {
                     state.entries[info.window]?.info = info
                 }
+                state.entries[info.window]?.processStart = info.processStart ?? known
             }
             return listed
         }

@@ -72,8 +72,14 @@ struct WindowCatalogTests {
         #expect(try await harness.closes().first == Fixture.page)
     }
 
-    @Test func reusedNumbersInANewProcessCloseTheOldWindow() async throws {
+    /// `startIsMissingOnce`: a listing in between does not name the start of the process.
+    @Test(arguments: [false, true])
+    func reusedNumbersInANewProcessCloseTheOldWindow(startIsMissingOnce: Bool) async throws {
         try catalog.windows()
+        if startIsMissingOnce {
+            harness.server.set([Fixture.info(Fixture.a, Fixture.frameA, "A", start: nil), Fixture.infoB, Fixture.infoPage])
+            try catalog.windows()
+        }
         harness.server.set([Fixture.info(Fixture.a, Fixture.frameA, "A", start: 2), Fixture.infoB, Fixture.infoPage])
         try catalog.windows()
         #expect(try await harness.closes().filter { $0 == Fixture.a }.count == 2, "the old window, then the new one")

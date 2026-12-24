@@ -305,11 +305,11 @@ enum Fixture {
     static let shownPage = shown(3, framePage, "Page")
 
     static func info(
-        _ window: WindowRef, _ frame: CGRect, _ title: String?, start: UInt64 = 1, onScreen: Bool = true
+        _ window: WindowRef, _ frame: CGRect, _ title: String?, start: UInt64? = 1, onScreen: Bool = true
     ) -> WindowInfo {
         WindowInfo(
             window: window, frame: frame, title: title, isOnScreen: onScreen,
-            processStart: ProcessStart(seconds: start, microseconds: 0))
+            processStart: start.map { ProcessStart(seconds: $0, microseconds: 0) })
     }
 
     static func shown(_ element: Int32, _ frame: CGRect, _ title: String?) -> AXWindow {

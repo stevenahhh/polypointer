@@ -71,7 +71,7 @@ import Testing
 
     @Test(arguments: [
         (.permissionMissing, .permissionMissing), (.leaseLost, .windowGone), (.notOnScreen, .windowNotVisible),
-        (.borderEmpty, .notCapturable), (.geometryUncertain, .notReadable), (.busy, .notReadable), (.overloaded, .notReadable),
+        (.borderEmpty, .notCapturable), (.usedUp, .picturesUsedUp), (.geometryUncertain, .notReadable), (.busy, .notReadable), (.overloaded, .notReadable),
         (.deadline, .notReadable), (.cancelled, .notReadable), (.unavailable, .notReadable),
     ] as [(CaptureError, PerceptionError)])
     func everyFailedCaptureHasItsAnswer(_ error: CaptureError, _ answer: PerceptionError) {
@@ -94,6 +94,13 @@ import Testing
         ))
         #expect(partly.form == RiskTarget.Form(posts: false, asksPassword: true, asksPayment: true, defaultButtonLabel: "Go"))
         #expect(RiskTarget(TargetFacts(identity: "x", role: "button", form: .none)).form == nil)
+        let search = TargetFacts.Form.known(posts: false, asksPassword: false, asksPayment: false, defaultButtonLabel: nil, opensAddress: true)
+        #expect(RiskTarget(TargetFacts(identity: "x", role: "button", form: search)).form?.opensAddress == true)
+        #expect(target.form?.opensAddress == false)
+        #expect(RiskTarget(TargetFacts(identity: "x", role: "textfield", mayBeSecret: true)).mayBeSecret)
+        #expect(!target.mayBeSecret)
+        #expect(RiskTarget(TargetFacts(identity: "x", role: "button", unproven: .otherFocus)).unproven == .otherFocus)
+        #expect(target.unproven == nil)
         let card = RiskTarget(TargetFacts(identity: "x", role: "button", alsoActs: [TargetFacts(identity: "y", role: "link")]))
         #expect(card.alsoActs == [RiskTarget(TargetFacts(identity: "y", role: "link"))])
         #expect(target.alsoActs == nil)

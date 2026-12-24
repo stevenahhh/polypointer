@@ -25,7 +25,7 @@ private final class ScriptedValidity: PermitValidity {
 private func permit(_ validity: ScriptedValidity) -> ActionPermit {
     ActionPermit(
         seat: SeatID(slot: 0, serial: 1), window: WindowRef(pid: 1, windowID: 1), guardPlan: .verifyOnly,
-        epoch: validity.currentEpoch, deadline: Moment(sinceOrigin: .seconds(5)), validity: validity
+        epoch: validity.currentEpoch, deadline: Moment(sinceOrigin: .seconds(5)), textsMustBeUnchanged: false, validity: validity
     )
 }
 

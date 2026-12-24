@@ -480,6 +480,7 @@
           "maxTrialSeconds": 60,
           "preconditions": ["otherAppFrontmost"],
           "interference": [],
+          "requires": ["idleOpen"],
           "metrics": {
             "frontmostChanges": {"range": [0, null], "integer": true, "bounds": {"sum": {"max": 0}}},
             "pageLoaded": {"range": [0, 1], "integer": true, "bounds": {"min": {"min": 1}}},
@@ -490,7 +491,7 @@
           }
         },
         "idleOpen": {
-          "required": false,
+          "required": true,
           "minValidTrials": 20,
           "belowMinTrials": "untested",
           "minPassRate": 1.0,

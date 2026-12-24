@@ -62,7 +62,14 @@ struct PromptContent: Equatable {
             case .risk(.unclassified), .risk(.safe): .promptUnclassified
             case .pointerTakeover: .promptTakeoverNote
             }
-            notes = [text(reason), text(.promptNamesNote)]
+            // It says of the effect and of the names what the two other sentences say, only more plainly.
+            notes = if !request.isNotProven {
+                [text(reason), text(.promptNamesNote)]
+            } else if reason == .promptUnclassified {
+                [text(.promptNotProven)]
+            } else {
+                [text(reason), text(.promptNotProven)]
+            }
             approve = text(.promptAllowOnce)
         case .newApp(let app):
             title = text(.promptNewAppTitle)

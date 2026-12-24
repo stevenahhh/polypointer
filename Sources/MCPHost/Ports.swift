@@ -35,6 +35,8 @@ public enum PerceptionError: Error, Hashable, Sendable {
     case windowTooLarge
     /// No picture of this window can be made as long as it looks like this.
     case notCapturable
+    /// Too many earlier pictures were never finished, so no new one is taken.
+    case picturesUsedUp
     /// Nothing here can read the elements of this window.
     case noElements
 }

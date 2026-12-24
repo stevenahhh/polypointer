@@ -257,7 +257,7 @@ final class FakeValidity: PermitValidity {
     func permit(_ plan: HumanGuard.Plan, deadline: Duration = .seconds(10)) -> ActionPermit {
         ActionPermit(
             seat: Self.seat, window: WindowRef(pid: 200, windowID: 10), guardPlan: plan, epoch: 1,
-            deadline: Moment(sinceOrigin: deadline), validity: self
+            deadline: Moment(sinceOrigin: deadline), textsMustBeUnchanged: false, validity: self
         )
     }
 

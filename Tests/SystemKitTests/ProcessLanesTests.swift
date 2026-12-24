@@ -182,7 +182,7 @@ struct ProcessLanesTests {
         let action = Task { [lanes] in
             let permit = ActionPermit(
                 seat: SeatID(slot: 0, serial: 1), window: WindowRef(pid: 1, windowID: 1), guardPlan: .verifyOnly,
-                epoch: 0, deadline: clock.now + .seconds(100), validity: validity
+                epoch: 0, deadline: clock.now + .seconds(100), textsMustBeUnchanged: false, validity: validity
             )
             try await Self.post(permit, lanes) { posted.withLock { $0 += 1 } }
         }

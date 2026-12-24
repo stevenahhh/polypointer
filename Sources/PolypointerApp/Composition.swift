@@ -110,7 +110,7 @@ final class Composition {
     /// Agents can connect only after everything that protects the person runs.
     func start() async {
         guard !control.isEnding else { return }
-        sessionObserver = edges.session.observe { [weak self] in self?.sessionEnds($0) }
+        sessionObserver = edges.session.observe({ [weak self] in self?.sessionEnds($0) }, { [overlay] in overlay.checkStopShortcut() })
         edges.startServices(edges.services)
         edges.startOverlay(overlay)
         keeper.start()

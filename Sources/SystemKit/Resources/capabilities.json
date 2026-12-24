@@ -4,11 +4,21 @@
       "subVerdicts": {
         "coveredDrag": "go",
         "crossOriginIframe": "go",
-        "idleOpen": "untested",
+        "idleOpen": "go",
         "launch": "go",
         "minimized": "go",
         "otherSpace": "untested",
         "sameSiteIframe": "go"
+      },
+      "verdict": "go"
+    },
+    "other-app-first-mouse-click": {
+      "subVerdicts": {
+        "click": "go",
+        "command": "untested",
+        "commandMainB": "untested",
+        "scroll": "go",
+        "variants": "untested"
       },
       "verdict": "go"
     }

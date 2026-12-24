@@ -6,6 +6,7 @@
 #                       valid "Apple Development" identity in the keychain)
 #   POLY_INSTALL_ROOT   directory the apps are installed into (default: ~/Applications)
 # Every app carries the third-party license notices from notices/ in Contents/Resources/Notices.
+# Polypointer.app gets its icon from scripts/make-icon; the two probe apps get none.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -51,6 +52,7 @@ write_info_plist() { # path executable identifier is_accessory
   [[ "$4" == yes ]] && accessory="<true/>"
   [[ "$3" == local.polypointer.app ]] &&
     localizations="<key>CFBundleLocalizations</key><array><string>en</string><string>ko</string></array>"
+  local icon=""; [[ "$3" == local.polypointer.app ]] && icon="<key>CFBundleIconFile</key><string>AppIcon</string>"
   cat >"$1" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -67,6 +69,7 @@ write_info_plist() { # path executable identifier is_accessory
   <key>LSMinimumSystemVersion</key><string>$MIN_MACOS</string>
   <key>LSUIElement</key>$accessory
   $localizations
+  $icon
 </dict>
 </plist>
 PLIST
@@ -144,6 +147,7 @@ BIN="$(swift build --package-path "$ROOT" -c release --show-bin-path)"
 rm -rf "$BUILD"
 mkdir -p "$BUILD"
 assemble_app Polypointer PolypointerApp local.polypointer.app yes
+"$ROOT/scripts/make-icon" "$BUILD/Polypointer.app/Contents/Resources/AppIcon.icns"
 assemble_app ProbeDriver ProbeDriver local.polypointer.probe-driver yes
 assemble_app ProbeTarget ProbeTarget local.polypointer.probe-target no
 

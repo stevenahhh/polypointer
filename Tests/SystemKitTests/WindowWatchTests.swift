@@ -28,6 +28,15 @@ struct WindowWatchTests {
         #expect(try await harness.next(of: catalog.closedWindows) == Fixture.a)
     }
 
+    @Test func windowThatIsStillOpeningIsWatchedOnceItIsOpen() async throws {
+        harness.server.set([Fixture.info(Fixture.a, Fixture.frameA.insetBy(dx: 3, dy: 3), "A"), Fixture.infoB, Fixture.infoPage])
+        async let watch = harness.watch(Fixture.a)
+        try await harness.clock.waitForSleeper(in: .milliseconds(100))
+        harness.server.set([Fixture.infoA, Fixture.infoB, Fixture.infoPage])
+        harness.clock.advance(by: .milliseconds(100))
+        #expect(try await watch == .watching)
+    }
+
     @Test func closeIsBelievedWhenTheServerGivesNoList() async throws {
         #expect(try await harness.watch(Fixture.a) == .watching)
         harness.server.set(nil)
@@ -76,8 +85,7 @@ struct WindowWatchTests {
             accessibility.setWindows([Fixture.shown(1, Fixture.frameB, nil)], pid: Fixture.editor)
         }
         let watch = Task { try await catalog.watch(Fixture.b) }
-        try await harness.clock.waitForSleeper(in: .milliseconds(100))
-        harness.clock.advance(by: .milliseconds(100))
+        try await harness.clock.advance(through: WindowCatalog.watchRetryDelays)
         #expect(try await within { try await watch.value } == .unavailable)
         #expect(harness.accessibility.liveCloseObservations == 0)
     }

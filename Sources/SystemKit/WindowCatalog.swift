@@ -121,7 +121,9 @@ public final class WindowCatalog: Sendable {
     /// run it inside a turn on the lane of that process. Throws when the app or the window server
     /// gives no answer. A match counts only if the app says the same before and after the listing,
     /// and a window that is not on screen matches only one that is minimized or whose app is hidden.
-    /// For a watched window the answer is `changed` while it is rechecked whether it closed.
+    /// For a watched window the answer is `changed` while it is rechecked whether it closed. It is
+    /// `changed` too when the window is on screen and no window of the app fits, as while it opens; for a
+    /// window that its app never names this does not end.
     /// `notFound` does not say that the window closed: an unselected tab, of which `isUnselectedTab`
     /// knows, and a window on another Space give it too. Tabs with one title and frame are
     /// ambiguous: which of them is on screen does not tell, because app and window server can disagree

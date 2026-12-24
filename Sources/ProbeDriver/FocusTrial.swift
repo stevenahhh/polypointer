@@ -210,12 +210,12 @@ struct FocusTrial {
             return facts
         }
 
-        var clicks = 1, acquireError: Int32 = 0
+        var clicks = 1, acquireError: Int32 = 0, posted = true
         switch variant.shape.acquire {
         case .none: break
         case .primer:
             clicks = 2
-            _ = await hands.click(variant.shape, at: spot)
+            posted = await hands.click(variant.shape, at: spot)
             await arrival(of: "leftMouseUp", from: start)
         case .axMain, .axFocusedWindow:
             acquireError = await hands.ax(variant.shape.acquire == .axMain ? .main("B") : .focusedWindow("B"))
@@ -224,7 +224,7 @@ struct FocusTrial {
         _ = look()
 
         let clicked = stage.mark
-        let posted = await hands.click(variant.shape, at: spot)
+        posted = await hands.click(variant.shape, at: spot) && posted
         await arrival(of: "leftMouseUp", from: clicked)
         _ = look()
 
@@ -269,6 +269,20 @@ struct FocusTrial {
             notMeasured["selectionChanged"] = "ProbeTarget did not report the selection"
         }
         for (name, good) in Self.wanted where metrics[name].map({ $0 != good }) == true { report(name, metrics[name]!) }
+        // A recipe has to work, so there a call that fails is a failure. A variant that was not tried did not lose.
+        if miss == nil {
+            func untried(_ names: [String], _ why: String) {
+                for name in names {
+                    metrics[name] = nil
+                    notMeasured[name] = why
+                }
+            }
+            if !posted { untried(["deliveries"], "the click could not be created") }
+            if acquireError != 0 { untried(["deliveries"], "the accessibility call on B failed (\(acquireError))") }
+            if restoreError != 0 {
+                untried(["restoredToA", "noKeyMs"], "the accessibility call on A failed (\(restoreError))")
+            }
+        }
         let pass = Self.wanted.allSatisfy { metrics[$0.key] == $0.value }
 
         if !isBack {
@@ -324,14 +338,22 @@ struct FocusTrial {
         let events = stage.events(since: start)
         let facts = FocusFacts(events, before: before, spot: spot, now: hands.now)
         let receivers = events.filter { $0.kind == "command" }.map { $0.string("win") ?? "none" }
+        if error != 0 {
+            if facts.keyChanges > 0 { miss?(["keyChanges": Double(facts.keyChanges)]) }
+            let why = "the accessibility call on the button failed (\(error))"
+            return FocusOutcome(
+                pass: false, metrics: ["pressed": 0, "keyChanges": Double(facts.keyChanges)],
+                notMeasured: ["commandsInPressedWindow": why, "commandsInKeyWindow": why], detail: ["receivers": receivers])
+        }
         return judge(
             [
+                "pressed": 1,
                 "commandsInPressedWindow": Double(receivers.filter { $0 == "B" }.count),
                 "commandsInKeyWindow": Double(receivers.filter { $0 == "A" }.count),
                 "keyChanges": Double(facts.keyChanges),
             ],
-            wanted: ["commandsInPressedWindow": 1, "commandsInKeyWindow": 0, "keyChanges": 0],
-            detail: ["pressError": Int(error), "receivers": receivers])
+            wanted: ["pressed": 1, "commandsInPressedWindow": 1, "commandsInKeyWindow": 0, "keyChanges": 0],
+            detail: ["receivers": receivers])
     }
 
     private func judge(_ metrics: [String: Double], wanted: [String: Double], detail: [String: Any]) -> FocusOutcome {

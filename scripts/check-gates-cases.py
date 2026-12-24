@@ -1156,6 +1156,14 @@ def all_cases(checker):
     go("same-app-focus without variants", "same-app-focus", focus(variants=False), "no-go")
     go("a recipe that never met a view that accepts the first click", "same-app-focus", focus(count=0, extra=[
         ("recipe", 1000, RECIPE, {"variant": "refusesFirstMouse"})]), "no-go", recipe="no-go")
+    failed_call = "the accessibility call failed"
+    go("a variant that could not be tried does not support the cause", "same-app-focus", focus(variants=False, extra=[
+        ("variants", 20, RECIPE, {"variant": "one"}),
+        ("variants", 20, {k: v for k, v in RECIPE.items() if k != "deliveries"},
+         {"variant": "two", "pass": False, "notMeasured": {"deliveries": failed_call}})]), "untested", variants="untested")
+    go("a button that could not be pressed", "same-app-focus", focus(extra=[
+        ("untargetedCommand", 20, {"pressed": 0, "keyChanges": 0}, {"pass": False, "notMeasured": {
+            "commandsInPressedWindow": failed_call, "commandsInKeyWindow": failed_call}})]), "go", untargetedCommand="untested")
     go("same-app-focus with only passing variants", "same-app-focus", focus(variants=False, extra=[
         ("variants", 20, RECIPE, {"variant": v}) for v in ("one", "two")]), "no-go")
     go("a trial that took too long does not make a passing variant", "same-app-focus", focus(variants=False, extra=[

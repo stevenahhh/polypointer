@@ -14,7 +14,7 @@ enum FocusGateChecks {
             }
         }
         func click(
-            _ shape: String = "keyPrimer", restore: FocusRestore = .axMain, _ change: (SimulatedTarget) -> Void = { _ in }
+            _ shape: String = "keyPrimer", restore: FocusRestore = .axMain, mustPass: Bool = true, _ change: (SimulatedTarget) -> Void = { _ in }
         ) async -> (FocusOutcome, missed: [String], SimulatedTarget) {
             let target = SimulatedTarget()
             change(target)
@@ -22,7 +22,8 @@ enum FocusGateChecks {
             target.acceptsFirstMouse = found.acceptsFirstMouse
             var missed: [String] = []
             let trial = FocusTrial(
-                stage: target, hands: target, before: target.state(), spot: target.spot) { missed += $0.keys }
+                stage: target, hands: target, before: target.state(), spot: target.spot,
+                miss: mustPass ? { missed += $0.keys } : nil)
             let outcome = await trial.click(FocusVariant(name: shape, shape: found, restore: restore))
             return (outcome, missed, target)
         }
@@ -77,6 +78,13 @@ enum FocusGateChecks {
         check("a target that stops answering is not a success",
               !silent.0.pass && silent.0.metrics["restoredToA"] == 0 && silent.0.notMeasured["selectionChanged"] != nil)
 
+        let untried = await click("keyAXMain", mustPass: false) { $0.accessibilityFails = true }
+        check("a variant whose accessibility calls failed was not measured",
+              !untried.0.pass && untried.0.metrics["deliveries"] == nil && untried.0.metrics["restoredToA"] == nil
+                  && untried.0.notMeasured["deliveries"] != nil && untried.0.notMeasured["restoredToA"] != nil)
+        let broken = await click("keyAXMain") { $0.accessibilityFails = true }
+        check("a recipe whose accessibility calls fail is a failure", !broken.0.pass && broken.missed.contains("restoredToA"))
+
         func trial(_ target: SimulatedTarget) -> FocusTrial {
             FocusTrial(stage: target, hands: target, before: target.state(), spot: target.spot, miss: nil)
         }
@@ -90,6 +98,10 @@ enum FocusGateChecks {
         check("a command that goes to the person's window fails", await !trial(sent).command().pass)
         sent.commandStaysInB = true
         check("a command that stays in its window passes", await trial(sent).command().pass)
+        sent.accessibilityFails = true
+        let unpressed = await trial(sent).command()
+        check("a button that was not pressed says nothing about its command",
+              unpressed.metrics["pressed"] == 0 && unpressed.notMeasured["commandsInPressedWindow"] != nil)
         for activates in [true, false] {
             let away = SimulatedTarget()
             away.active = false
@@ -172,6 +184,7 @@ private final class SimulatedTarget: FocusStage, FocusHands {
     var offset = 0.0
     var delaysClicks = false
     var answersState = true
+    var accessibilityFails = false
     var pointerTakesKey = false
     var commandStaysInB = false
     var clickActivates = false
@@ -221,6 +234,7 @@ private final class SimulatedTarget: FocusStage, FocusHands {
     func hover(at spot: FocusSpot) -> Bool { point("mouseMoved") }
 
     func ax(_ step: FocusAX) async -> Int32 {
+        if accessibilityFails { return -25204 }
         switch step {
         case .main("B"), .focusedWindow("B"): makeKey("B")
         case .pressCommandButton: emit("command", ["win": commandStaysInB ? "B" : key])

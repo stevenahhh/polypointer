@@ -132,7 +132,9 @@
           "maxTrialSeconds": 10,
           "preconditions": ["aFront", "aKey", "targetActive", "targetFrontmost"],
           "interference": [],
+          "untestedWhen": [{"metric": "pressed", "stat": "min", "below": 1}],
           "metrics": {
+            "pressed": {"range": [0, 1], "integer": true},
             "commandsInPressedWindow": {"range": [0, null], "integer": true, "bounds": {"min": {"min": 1}, "max": {"max": 1}}},
             "commandsInKeyWindow": {"range": [0, null], "integer": true, "bounds": {"sum": {"max": 0}}},
             "keyChanges": {"range": [0, null], "integer": true, "bounds": {"sum": {"max": 0}}}

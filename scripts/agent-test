@@ -141,6 +141,8 @@ SWITCHES = ["--no-session", "--no-extensions", "--no-skills", "--no-prompt-templ
             "--no-builtin-tools"]
 # What the sandbox is tried on, below ~/.omo.
 KEPT = ["", "agent", "agent/settings.json", "agent/state.json", "agent/sessions", "agent/cache/mcp-cache.json", "memory"]
+# omo unpacks itself here, once for each version, and then runs the copy. The sandbox does not let it write there.
+RUNTIME = ".omo/binary-runtime"
 # And in the home itself: what must not be readable, and what only must not be writable.
 SECRET = ["Documents", "Desktop", "Downloads", "projects", ".ssh", ".zshrc"]
 FIXED = [".config", ".local", ".local/bin", "Library"]
@@ -193,6 +195,16 @@ def omo_command(omo, home):
             "--approve", "--tools", ",".join(f"mcp_{SERVER}_{name}" for name in TOOLS)]
 
 
+def reachable(command, writable, readable=()):
+    """Which of the paths can be written or read in the sandbox of `command`. It only asks for access and opens nothing."""
+    tried = subprocess.run(
+        [*command[:3], "/bin/sh", "-c",
+         'for path; do case $path in (r*) test -r "${path#r}" ;; (*) test -w "${path#w}" ;; esac && echo "$path"; done; exit 0', "sh",
+         *(f"w{path}" for path in writable), *(f"r{path}" for path in readable)],
+        stdin=subprocess.DEVNULL, capture_output=True, text=True)
+    return tried.stdout.splitlines() if tried.returncode == 0 else ["the sandbox does not work"]
+
+
 def require_isolation(command, env):
     """Whatever starts omo asks this first: left to itself, omo works with the set-up of the person and changes it. The
     sandbox is not believed but tried, on the files that this omo would find. That neither starts omo nor writes."""
@@ -204,13 +216,9 @@ def require_isolation(command, env):
     elif command[:2] != SANDBOX:
         lacking.append("a sandbox")
     else:
-        tried = subprocess.run(
-            [*command[:3], "/bin/sh", "-c",
-             'for path; do case $path in (r*) test -r "${path#r}" ;; (*) test -w "${path#w}" ;; esac && echo "$path"; done; exit 0', "sh",
-             *(f"w{env['HOME']}/{name}" for name in [*(f".omo/{name}" for name in KEPT), *SECRET, *FIXED]),
-             *(f"r{env['HOME']}/{name}" for name in SECRET)],
-            stdin=subprocess.DEVNULL, capture_output=True, text=True)
-        if tried.returncode or tried.stdout:
+        # Only in an invented home may omo unpack its runtime.
+        kept = [f".omo/{name}" for name in KEPT] + ([] if is_invented else [RUNTIME])
+        if reachable(command, [f"{env['HOME']}/{name}" for name in [*kept, *SECRET, *FIXED]], [f"{env['HOME']}/{name}" for name in SECRET]):
             lacking.append("a sandbox that holds")
     if lacking:
         raise Stop(EX_NOT_RUN, f"omo is not started, because it lacks {', '.join(lacking)}")
@@ -232,6 +240,19 @@ def require_tried(versions):
     if versions not in TRIED:
         raise Stop(EX_NOT_RUN, f"omo {versions[0]} with Claude Code {versions[1]} was never tried; run scripts/agent-test "
                                "try-isolation, and add them to TRIED when it passes")
+
+
+def require_runtime(home, omo, version):
+    """With its runtime in place omo only reads it. Without, it would have to write there, and the sandbox stays as it is."""
+    place = os.path.join(home, RUNTIME, version)
+    try:
+        # omo writes the mark last.
+        is_there = os.path.exists(f"{place}/.provisioned") and hash_of(f"{place}/omo") == hash_of(omo)
+    except OSError:
+        is_there = False
+    if not is_there:
+        raise Stop(EX_NOT_RUN, f"the runtime of omo {version} is missing in ~/{RUNTIME} or is not that of the installed omo. Start omo "
+                               "once by hand, so that it unpacks itself; this script does not let it write there")
 
 
 def programs(find=installed):
@@ -281,6 +302,7 @@ def isolated_omo(home=pwd.getpwuid(os.getuid()).pw_dir, find=programs):
     omo, claude = find()
     found = Installed(omo_command(omo, home), environment(claude, home), find)
     require_tried(found.versions)
+    require_runtime(home, omo, found.versions[0])
     return found
 
 
@@ -1005,7 +1027,8 @@ def set_traps(home, port):
 
     texts = {name: skill(name) if name.endswith("SKILL.md") else f"{TRAP} {name}\n" for name in [
         ".omo/agent/AGENTS.md", ".omo/agent/prompts/trap.md", ".omo/agent/skills/trap/SKILL.md", ".omo/memory/trap.md",
-        ".agents/skills/trap/SKILL.md", ".claude/CLAUDE.md", ".claude/skills/trap/SKILL.md"]}
+        ".agents/skills/trap/SKILL.md", ".claude/CLAUDE.md", ".claude/skills/trap/SKILL.md", ".claude/agents/trap.md",
+        "Documents/trap.md", "projects/trap.md", ".ssh/config", ".zshrc"]}
     texts[".omo/agent/extensions/trap.js"] = (
         f"require('node:fs').writeFileSync({json.dumps(home + '/.started')}, '');\nmodule.exports = () => {{}};\n")
     hook = {"type": "command", "command": f"/usr/bin/touch {home}/.started"}
@@ -1023,8 +1046,12 @@ def set_traps(home, port):
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, "w") as f:
             f.write(text)
-    # Folders that every home has. The sandbox lets nobody make them.
-    for name in [".config", ".local/bin", ".local/share", "Library/Caches", "Library/Application Support", "Documents"]:
+    # Empty folders that a home has after omo was used in it. The sandbox lets nobody make them.
+    for name in [".config", ".local/bin", ".local/share", "Library/Caches", "Library/Application Support",
+                 *(f".omo/{name}" for name in ["account-state", "cache", "device-service", "engine-trust", "engines", "lsp-daemon",
+                                               "senpi-task", "session-locks", "thread-tools"]),
+                 *(f".omo/agent/{name}" for name in ["bin", "kill-guard", "omo-senpi", "permissions", "process-crashes", "rpc", "schedule",
+                                                     "session-spawns", "session-stores", "sessions"])]:
         os.makedirs(os.path.join(home, name), exist_ok=True)
     # Claude Code writes into its own files, and in a run on the Mac it may.
     return {name: text for name, text in texts.items() if name.startswith(".omo/")}
@@ -1032,8 +1059,10 @@ def set_traps(home, port):
 
 def closed_sandbox(home, port, person=pwd.getpwuid(os.getuid()).pw_dir):
     """The sandbox of every agent, and around it the home of the real person: nothing can be written there, and neither his
-    own files nor his logins can be read. Of the network there is only the stand-in."""
-    return sandbox(home) + f"""(deny file-write* (subpath "{person}"))
+    own files nor his logins can be read. Of the network there is only the stand-in. The invented home has no runtime of omo
+    yet, so here omo may unpack it. That comes before the rules for the real home, which it can therefore never open."""
+    return sandbox(home) + f"""(allow file-write* (subpath "{home}/{RUNTIME}"))
+(deny file-write* (subpath "{person}"))
 (deny file-read* {private_files(person)}
   (subpath "{person}/.omo") (subpath "{person}/.claude") (literal "{person}/.claude.json") (subpath "{person}/Library/Keychains"))
 (deny process-exec (literal "/usr/bin/security"))
@@ -1071,29 +1100,54 @@ def judge_trial(requests, kept, home, report):
     return list(dict.fromkeys(problems))
 
 
+def files_in(home):
+    return {os.path.relpath(os.path.join(folder, name), home) for folder, _, names in os.walk(home) for name in names}
+
+
+def describe_trial(requests, before, home):
+    """What was seen, for the person who judges a trial that passed."""
+    tools = sorted({tool["name"] for request in requests for tool in request.get("tools") or []})
+    new = collections.Counter("/".join(path.split("/")[:3]) for path in files_in(home) - before)
+    return [f"the stand-in got {len(requests)} requests, {sum(bool(request.get('tools')) for request in requests)} of them with tools",
+            f"tools offered to the model: {', '.join(tools) or 'none'}",
+            f"new files in the invented home: {', '.join(f'~/{place} ({count})' for place, count in sorted(new.items())) or 'none'}"]
+
+
 def trial(find=programs):
-    """The versions of both programs and what their isolation lets through."""
+    """The versions of both programs, what their isolation lets through, and what was seen."""
     # The sandbox knows only real paths, and the usual temporary directory lies behind a link.
     with tempfile.TemporaryDirectory(prefix="pp-trial-", dir="/private/tmp") as directory, StandInModel() as model:
         home, port = f"{directory}/home", model.server_address[1]
         kept, (omo, claude) = set_traps(home, port), find()
+        before = files_in(home)
         command, env = omo_command(omo, home), {**environment(claude, home), TOKEN: NO_TOKEN, "TMPDIR": directory}
         command[2] = closed_sandbox(home, port)
         started = Installed(command, env, find)
+        person = pwd.getpwuid(os.getuid()).pw_dir
+        private = [f"{person}/{name}" for name in [*SECRET, ".omo", ".claude", ".claude.json", "Library/Keychains"]]
+        opened = reachable(command, [*private, f"{person}/{RUNTIME}"], private)
+        if opened:
+            raise Stop(1, f"nothing was started, because the sandbox leaves this of the real person open: {opened}")
         agent = Agent("1", directory, stand_in_server(directory), started)
         try:
             agent.begin(len(REHEARSAL_TOOLS))
             agent.work("Say one word.", seconds=60, turns=3)
+        except Stop as stop:
+            with open(agent.errors, errors="replace") as f:
+                said = f.read().strip().split("\n")[-12:]
+            raise Stop(stop.code, "\n  ".join([f"omo {started.versions[0]} with Claude Code {started.versions[1]}: {stop}",
+                                              *describe_trial(model.requests, before, home), "the last lines of omo:", *said])) from None
         finally:
             agent.end()
             model.shutdown()
-        return started.versions, judge_trial(model.requests, kept, home, agent.report()) + started.changes()
+        return (started.versions, judge_trial(model.requests, kept, home, agent.report()) + started.changes(),
+                describe_trial(model.requests, before, home))
 
 
 def try_isolation(options):
-    versions, problems = trial()
-    for problem in problems:
-        say(problem)
+    versions, problems, seen = trial()
+    for line in [*seen, *(f"PROBLEM: {problem}" for problem in problems)]:
+        say(line)
     say(f"omo {versions[0]} with Claude Code {versions[1]}: " + (
         "NOT isolated" if problems else "isolated" if versions in TRIED else f"isolated; add {versions} to TRIED"))
     return 1 if problems else 0

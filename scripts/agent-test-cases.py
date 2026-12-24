@@ -6,6 +6,7 @@ import importlib.util
 import itertools
 import json
 import os
+import pwd
 import shlex
 import shutil
 import signal
@@ -176,7 +177,7 @@ def a_home(path):
     """An invented person who uses omo."""
     for name in ["sessions", "anthropic-subscription-claude/account", "logs", "cache", "runtime"]:
         os.makedirs(f"{path}/.omo/agent/{name}")
-    for name in [".omo/memory/agents", ".config/git", ".local/bin", ".local/share", ".programs", "Library/LaunchAgents", "Documents"]:
+    for name in [".omo/binary-runtime", ".omo/memory/agents", ".config/git", ".local/bin", ".local/share", ".programs", "Library/LaunchAgents", "Documents"]:
         os.makedirs(f"{path}/{name}")
     for name in ["settings.json", "state.json", "cache/mcp-cache.json"]:
         with open(f"{path}/.omo/agent/{name}", "w"):
@@ -662,6 +663,8 @@ def the_isolation():
             "in a sandbox that allows everything": in_sandbox("(version 1)(allow default)"),
             "in a sandbox that does not work": in_sandbox("(version 1)(nonsense)"),
             "where it can read his documents": in_sandbox(f'{command[2]}(allow file-read* (subpath "{home}/Documents"))'),
+            "where it can write its runtime in a home that is not invented": in_sandbox(
+                f'{command[2]}(allow file-write* (subpath "{home}/.omo/binary-runtime"))'),
             "where it can replace ~/.local": in_sandbox(f'{command[2]}(allow file-write* (literal "{home}/.local"))'),
             "in the sandbox of another person": in_sandbox(t.sandbox("/x/home")),
             "for a home behind a link, where the sandbox does not hold": (
@@ -713,6 +716,53 @@ def the_programs():
     yield "the invented login is refused with the real home", lacks_environment(None, t.NO_TOKEN)
     yield "another login is refused with an invented home", lacks_environment("/x/home", "another")
     yield "the invented login may go with an invented home", not lacks_environment("/x/home", t.NO_TOKEN)
+
+
+def the_runtime():
+    """omo may write its runtime in an invented home, and never in a real one."""
+    real, version = pwd.getpwuid(os.getuid()).pw_dir, next(iter(t.TRIED))[0]
+
+    def writes(profile, path):
+        return subprocess.run(["/usr/bin/sandbox-exec", "-p", profile, "/bin/sh", "-c", ': >> "$0"', path], capture_output=True).returncode == 0
+
+    with tempfile.TemporaryDirectory(dir="/private/tmp") as home, tempfile.TemporaryDirectory(dir="/private/tmp") as person:
+        for one in (home, person):
+            os.makedirs(f"{a_home(one)}/{t.RUNTIME}/{version}")
+        mine, his = (f"{one}/{t.RUNTIME}/{version}/omo" for one in (home, person))
+        yield "the trial may write the runtime in the invented home", writes(t.closed_sandbox(home, 1, person), mine)
+        yield "but not in the home of the person", not writes(t.closed_sandbox(home, 1, person), his)
+        yield "also not when his home is taken for the invented one", not writes(t.closed_sandbox(person, 1, person), his)
+        yield "an agent that asks the model may not write it", not writes(t.sandbox(person), his)
+        # Of the real home it is only asked whether writing would be allowed.
+        for name, profile in {"an agent": t.sandbox(real), "the trial": t.closed_sandbox(home, 1),
+                              "the trial with the real home as the invented one": t.closed_sandbox(real, 1)}.items():
+            yield f"{name} has no right to the runtime in the real home", t.reachable(
+                [*t.SANDBOX, profile], [f"{real}/{t.RUNTIME}", f"{real}/{t.RUNTIME}/{version}", f"{real}/.omo"]) == []
+        yield "asking tells the difference", t.reachable([*t.SANDBOX, t.closed_sandbox(home, 1)], [f"{home}/{t.RUNTIME}"]) != []
+
+    def why_no_model_is_asked(change):
+        with tempfile.TemporaryDirectory(dir="/private/tmp") as home:
+            found = install("good", a_home(home))
+            place = f"{home}/{t.RUNTIME}/{version}"
+            os.makedirs(place)
+            shutil.copy(found[0], f"{place}/omo")
+            with open(f"{place}/.provisioned", "w") as f:
+                f.write("invented\n")
+            change(place)
+            try:
+                t.isolated_omo(home, lambda: found)
+                return ""
+            except t.Stop as stop:
+                return str(stop) if stop.code == t.EX_NOT_RUN and not os.path.exists(f"{home}/.ran") else "another end"
+
+    def other_copy(place):
+        with open(f"{place}/omo", "r+") as f:
+            f.write("#!/bin/zs")
+
+    yield "with its runtime in place omo may ask the model", why_no_model_is_asked(lambda _: None) == ""
+    for name, change in {"no runtime": shutil.rmtree, "a runtime that was not finished": lambda place: os.remove(f"{place}/.provisioned"),
+                         "another program of the same size in it": other_copy}.items():
+        yield f"a run ends with a clear message: {name}", "runtime of omo" in why_no_model_is_asked(change)
 
 
 def the_replaced_programs():
@@ -770,8 +820,9 @@ def the_trial():
                         ("trialInstructions", "~/.claude/CLAUDE.md"), ("trialServer", "was started"), ("trialSilent", "nothing is shown")]:
         with tempfile.TemporaryDirectory(dir="/private/tmp") as directory:
             invented_programs = install(case, directory, ("9.8.7", "6.5.4"))
-            versions, problems = t.trial(lambda: invented_programs)
+            versions, problems, seen = t.trial(lambda: invented_programs)
         yield f"the trial names the versions that it tried: {case}", versions == ("9.8.7", "6.5.4")
+        yield f"the trial describes what it saw: {case}", any("tools offered" in line for line in seen)
         yield f"the trial tells: {case}", problems == [] if words is None else len(problems) == 1 and words in problems[0]
     with tempfile.TemporaryDirectory(dir="/private/tmp") as home, tempfile.TemporaryDirectory(dir="/private/tmp") as person:
         kept = t.set_traps(home, 1)
@@ -878,7 +929,7 @@ def rehearsals():
 
 
 def self_test():
-    groups, results = [the_agent, what_omo_gets, the_isolation, the_versions, the_programs, the_replaced_programs, the_sandbox, the_trial, the_count, rehearsals, the_judge, the_worst_runs, the_host, the_hung_host], {}
+    groups, results = [the_agent, what_omo_gets, the_isolation, the_versions, the_programs, the_runtime, the_replaced_programs, the_sandbox, the_trial, the_count, rehearsals, the_judge, the_worst_runs, the_host, the_hung_host], {}
 
     def run(group):
         results[group] = list(group())

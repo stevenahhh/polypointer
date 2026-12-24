@@ -16,6 +16,14 @@ private func hold(
 
 private func at(_ seconds: Int) -> Moment { Moment(sinceOrigin: .seconds(seconds)) }
 
+/// Nil when none arrives within ten seconds.
+private func nextMessage(_ descriptor: Int32) -> HoldMessage? {
+    var waiting = pollfd(fd: descriptor, events: Int16(POLLIN), revents: 0)
+    var bytes = [UInt8](repeating: 0, count: HoldMessage.size)
+    guard poll(&waiting, 1, 10_000) == 1, read(descriptor, &bytes, bytes.count) == bytes.count else { return nil }
+    return HoldMessage(bytes: bytes)
+}
+
 @Suite struct HoldMessageTests {
     @Test(arguments: [
         hold(1), hold(.max, .button(31), inProcess), hold(3, .key(code: 0xFFFF, flags: .max), inProcess, limit: .milliseconds(1)),
@@ -168,16 +176,12 @@ private func at(_ seconds: Int) -> Moment { Moment(sinceOrigin: .seconds(seconds
         try await link.becomesReady()
         async let answer = link.willHold(.left, in: .session, for: .seconds(5))
         await clock.slept.wait()
+        // The time goes on only once the message is there. If it were over before, none would be sent.
+        let reading = messages.fileHandleForReading.fileDescriptor
+        #expect(nextMessage(reading) == hold(1))
         clock.advance(by: WatchdogLink.answerTimeout)
         #expect(await answer == nil)
-        // Both were written before the answer was given, so nothing is waited for.
-        let reading = messages.fileHandleForReading.fileDescriptor
-        _ = fcntl(reading, F_SETFL, O_NONBLOCK)
-        var sent = [UInt8](repeating: 0, count: 3 * HoldMessage.size)
-        #expect(read(reading, &sent, sent.count) == 2 * HoldMessage.size)
-        sent.removeLast(HoldMessage.size)
-        #expect(HoldMessage(bytes: sent.prefix(HoldMessage.size)) == hold(1))
-        #expect(HoldMessage(bytes: sent.suffix(HoldMessage.size)) == .released(HoldID(number: 1)), "it may know by now")
+        #expect(nextMessage(reading) == .released(HoldID(number: 1)), "it may know by now")
     }
 
     @Test func aWatchdogThatEndedMakesHoldingUnavailable() async throws {

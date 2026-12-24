@@ -25,6 +25,8 @@ public final class HumanFocusMonitor: HumanFocusSource {
         var live = HumanFocus.unknown(frontApp: nil)
         var log = HumanFocusLog(.unknown(frontApp: nil))
         var borrowedFrom: WindowRef?
+        /// What is reported while an approved takeover of the pointer runs.
+        var beforeTakeover: HumanFocus?
         /// Advances with every new search for the window; the answer of an older one is dropped.
         var generation: UInt64 = 0
         /// Of the app in front.
@@ -37,6 +39,7 @@ public final class HumanFocusMonitor: HumanFocusSource {
         var changedDuringRead = false
 
         var reported: HumanFocus {
+            if let beforeTakeover { return beforeTakeover }
             guard let borrowedFrom, live.frontApp == borrowedFrom.pid else { return live }
             return .window(borrowedFrom)
         }
@@ -89,6 +92,31 @@ public final class HumanFocusMonitor: HumanFocusSource {
             state.borrowedFrom = nil
             return state.live.frontApp.flatMap { restart($0, &state) }
         }
+    }
+
+    /// Called by the guard when a takeover of the pointer starts that the human approved. Its clicks can
+    /// bring the target to the front, which is not the human going there. So until `endTakeover` the
+    /// focus is reported as it is now. The guard ends the takeover at the first input of the human, so
+    /// nothing that they do themselves is hidden. False during another takeover or a borrow.
+    public func beginTakeover() -> Bool {
+        state.withLock { state in
+            guard state.beforeTakeover == nil, state.borrowedFrom == nil else { return false }
+            state.beforeTakeover = state.live
+            return true
+        }
+    }
+
+    /// Returns whether the focus is still where it was, as far as notifications have arrived. It is
+    /// unknown until it has been read again, because the last one may be about the takeover.
+    @discardableResult public func endTakeover() -> Bool {
+        var stayed = true
+        update { state in
+            guard let before = state.beforeTakeover else { return nil }
+            stayed = state.live == before
+            state.beforeTakeover = nil
+            return state.live.frontApp.flatMap { restart($0, &state) }
+        }
+        return stayed
     }
 
     func appActivated(_ pid: Int32?) {

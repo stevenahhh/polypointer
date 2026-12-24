@@ -8,6 +8,7 @@ enum AppLaunch {
     /// Google Chrome, signed by Google.
     static let chrome = LaunchIdentity.team(identifier: "com.google.Chrome", team: "EQHXZ8M8AV")
     static var probeTarget: LaunchIdentity? { AppSignature.ownTeam(identifier: "local.polypointer.probe-target") }
+    static var probeDriver: LaunchIdentity? { AppSignature.ownTeam(identifier: "local.polypointer.probe-driver") }
     /// The copy that scripts/capture-without-grant signs.
     static var driverWithoutGrant: LaunchIdentity? {
         AppSignature.ownTeam(identifier: "local.polypointer.probe-driver.nogrant")

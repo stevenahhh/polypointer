@@ -109,6 +109,7 @@ struct RandomList: Sendable {
         if hasSidebar {
             let sidebar = add("AXGroup", to: FakeApp.root)
             _ = add("AXStaticText", "Folders", to: sidebar)
+            if Bool.random(using: &side) { _ = add("AXScrollArea", to: sidebar) }
             let pane = add("AXGroup", to: FakeApp.root)
             form = add("AXTextField", "Search", to: pane) { $0.settable = [.value] }
         }
@@ -398,6 +399,7 @@ struct RandomList: Sendable {
     @Test func howManyApprovalsBecomeVoidWhileTimePasses() async throws {
         var asked: [RandomList.Ticking: (void: Int, of: Int)] = [:]
         var refused: [String: Int] = [:]
+        var isInItem = ["yes": 0, "no": 0, "unknown": 0]
         for seed in 0..<Self.lists {
             var random = SeededGenerator(state: UInt64(seed))
             let app = FakeApp()
@@ -411,6 +413,7 @@ struct RandomList: Sendable {
                 refused[reason, default: 0] += 1
                 continue
             }
+            isInItem[before.isInListItem.map { $0 ? "yes" : "no" } ?? "unknown"]! += 1
             let ticks = list.ticks(using: &random)
             app.change { RandomList.apply(ticks, to: &$0) }
             let after = try? await harness.signals(ref)
@@ -424,6 +427,8 @@ struct RandomList: Sendable {
             // What a percentage or a counter says can also tell items apart, so it counts.
             #expect([.percentage, .counter].contains(ticking) || found.void * 20 < found.of)
         }
+        print("BUTTONS IN ITEMS: \(isInItem.sorted { $0.key < $1.key }.map { "\($0.key) \($0.value)" }.joined(separator: ", "))")
+        #expect(isInItem["no"] == 0)
         for (reason, count) in refused.sorted(by: { $0.key < $1.key }) { print("APPROVALS never asked for, \(reason): \(count)") }
     }
 }

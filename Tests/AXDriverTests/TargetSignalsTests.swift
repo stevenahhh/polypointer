@@ -301,6 +301,29 @@ import Testing
         #expect(try await harness.signals(harness.ref("Cancel")).isInListItem == false)
     }
 
+    /// A sidebar and the content beside it: in a split view, or one of the two scrolls or has a toolbar.
+    @Test(arguments: [("AXSplitGroup", 9, "AXGroup"), ("AXGroup", 20, "AXScrollArea"), ("AXGroup", 9, "AXToolbar")] as [(String, Int32, String)])
+    func aControlInAPaneIsInNoListItem(parent: String, holder: Int32, part: String) async throws {
+        app.add(8, parent)
+        app.add(9, "AXGroup", to: 8)
+        app.addButton(10, "Save", to: 9)
+        app.add(20, "AXGroup", to: 8)
+        app.add(21, "AXStaticText", value: .text("Folders"), to: 20)
+        app.add(22, part, to: holder)
+        #expect(try await harness.signals(harness.ref("Save")).isInListItem == false)
+    }
+
+    /// Only one of the cards can be cancelled, and nothing says that they are not items.
+    @Test func aCardThatAloneHasTheButtonIsNotTakenForAPane() async throws {
+        app.add(8, "AXScrollArea")
+        for id in [Int32(20), 30, 40] {
+            app.add(id, "AXGroup", to: 8)
+            app.add(id + 1, "AXStaticText", value: .text("Order \(id)"), to: id)
+        }
+        app.addButton(32, "Cancel", to: 30)
+        #expect(try await harness.signals(harness.ref("Cancel")).isInListItem == nil)
+    }
+
     /// A group beside a group of another shape can be a pane or an item.
     @Test func itIsUnknownBesideAnotherGroupAndWhenNotEverythingWasRead() async throws {
         app.add(9, "AXGroup")

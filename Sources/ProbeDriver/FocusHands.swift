@@ -47,7 +47,9 @@ final class LiveFocusHands: FocusHands {
     var now: Double { ProcessInfo.processInfo.systemUptime }
 
     func click(_ shape: FocusShape, at spot: FocusSpot) async -> Bool {
-        guard let down = event(.leftMouseDown, shape, spot), let up = event(.leftMouseUp, shape, spot) else { return false }
+        guard let down = event(shape.rightButton ? .rightMouseDown : .leftMouseDown, shape, spot),
+              let up = event(shape.rightButton ? .rightMouseUp : .leftMouseUp, shape, spot)
+        else { return false }
         if shape.movedFirst {
             guard let moved = event(.mouseMoved, shape, spot) else { return false }
             moved.postToPid(pid)
@@ -154,13 +156,15 @@ final class LiveFocusHands: FocusHands {
             let kind: NSEvent.EventType = switch type {
             case .leftMouseDown: .leftMouseDown
             case .leftMouseUp: .leftMouseUp
+            case .rightMouseDown: .rightMouseDown
+            case .rightMouseUp: .rightMouseUp
             default: .mouseMoved
             }
             // For a window of another app NSEvent only turns the point over, by the height of the main display.
             let turned = CGPoint(x: spot.fromTop.x, y: CGDisplayBounds(CGMainDisplayID()).height - spot.fromTop.y)
             event = NSEvent.mouseEvent(
                 with: kind, location: turned, modifierFlags: [], timestamp: 0, windowNumber: spot.window,
-                context: nil, eventNumber: 0, clickCount: clicks, pressure: type == .leftMouseDown ? 1 : 0)?.cgEvent
+                context: nil, eventNumber: 0, clickCount: clicks, pressure: [.leftMouseDown, .rightMouseDown].contains(type) ? 1 : 0)?.cgEvent
             // NSEvent chooses a source and a time of its own, which would be two more factors.
             event?.setSource(source)
             event?.timestamp = 0
@@ -170,7 +174,7 @@ final class LiveFocusHands: FocusHands {
         } else {
             event = CGEvent(
                 mouseEventSource: source, mouseType: type,
-                mouseCursorPosition: shape.address == .globalPoint ? spot.global : spot.fromTop, mouseButton: .left)
+                mouseCursorPosition: shape.address == .globalPoint ? spot.global : spot.fromTop, mouseButton: shape.rightButton ? .right : .left)
             event?.setIntegerValueField(.mouseEventClickState, value: Int64(clicks))
         }
         // The session source brings the modifier keys the person holds, which would be a second factor.

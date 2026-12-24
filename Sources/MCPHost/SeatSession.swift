@@ -102,6 +102,7 @@ actor SeatSession {
         fields["receipt"] = .int(number)
         // Observing again helps only an agent that named an element.
         if case .refused(.staleElement) = receipt.outcome, !intent.namesElements { fields["reason"] = "target_unknown" }
+        if case .refused(.tabNotSelected) = receipt.outcome { fields["advice"] = .string(ToolProblem.tabNotSelected.message) }
         if case .uncertain = receipt.outcome, intent.lacksExpectation {
             fields["advice"] = "Look at the window before anything else. Next time name in 'expect' what should change, so the receipt can say done."
         }
@@ -203,7 +204,10 @@ actor SeatSession {
     /// The agent names only a window identifier; the process and the app come from the catalog.
     private func lease(_ id: UInt32) async throws(ToolProblem) -> Outcome {
         guard let entry = try await catalog().first(where: { $0.window.windowID == id }) else { throw .windowGone }
-        let candidate = LeaseCandidate(window: entry.window, bundleIdentifier: entry.bundleIdentifier)
+        let candidate = LeaseCandidate(
+            window: entry.window, bundleIdentifier: entry.bundleIdentifier,
+            otherTabs: await engine.tabs?.otherTabs(of: entry.window) ?? []
+        )
         do throws(LeaseError) {
             try await engine.lease(candidate, for: seat)
         } catch {
@@ -249,6 +253,7 @@ actor SeatSession {
         let events = engine.cursorEvents()
         guard let window, await engine.leasedWindow(for: seat) == window else { throw .noLease }
         try await requireKnown(window)
+        guard await !isUnselectedTab(window) else { throw .tabNotSelected }
         let raced = await race(
             until: clock.now + duration, on: clock,
             { [seat] () -> Result<T, PerceptionError>? in
@@ -263,16 +268,22 @@ actor SeatSession {
             },
             { await read(window) }
         )
+        // Asked first, so that nothing slow comes after the last look at the lease and the app.
+        let isTabLeft = await isUnselectedTab(window)
         guard await engine.leasedWindow(for: seat) == window else { throw .noLease }
         if case .cancelled = raced { return .cancelled }
         try await requireKnown(window)
         switch raced {
+        // The read may have seen the other tab, or took the leased one for a window that is gone.
+        case .value(_?) where isTabLeft: throw .tabNotSelected
         case .value(let result?): return .value(result)
         case .value(nil): throw .noLease
         case .timedOut: return .timedOut
         case .cancelled: return .cancelled
         }
     }
+
+    private func isUnselectedTab(_ window: WindowRef) async -> Bool { await engine.tabs?.isUnselectedTab(window) == true }
 
     private static func value<T>(_ raced: Raced<Result<T, PerceptionError>>) throws(ToolProblem) -> T {
         switch raced {

@@ -98,6 +98,7 @@ final class FakeAccessibility: AccessibilitySystem {
     private struct State {
         var windows: [Int32: [AXWindow]] = [:]
         var closeHandlers: [AXWindow: @Sendable () -> Void] = [:]
+        var tabs: [AXElement: [AXTab]] = [:]
     }
 
     private let state = Mutex(State())
@@ -109,6 +110,8 @@ final class FakeAccessibility: AccessibilitySystem {
     func windows(pid: Int32) throws -> [AXWindow] { state.withLock { $0.windows[pid] ?? [] } }
     func focusedWindow(pid: Int32) throws -> AXWindow? { state.withLock { $0.windows[pid]?.first } }
     func isPutAway(_ window: AXWindow, pid: Int32) -> Bool { false }
+    func setTabs(_ tabs: [AXTab], of window: AXWindow) { state.withLock { $0.tabs[window.element] = tabs } }
+    func tabBars(of window: AXWindow) throws -> [[AXTab]] { state.withLock { $0.tabs[window.element] }.map { [$0] } ?? [] }
     func observeFocus(pid: Int32, _ onChange: @escaping @Sendable () -> Void) throws -> any AXObservation { Observation() }
     func observeLayout(pid: Int32, _ onChange: @escaping @Sendable () -> Void) throws -> any AXObservation { Observation() }
     func observeClose(of window: AXWindow, pid: Int32, _ onClose: @escaping @Sendable () -> Void) throws -> any AXObservation {

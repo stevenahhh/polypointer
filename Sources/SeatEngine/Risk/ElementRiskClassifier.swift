@@ -65,7 +65,9 @@ private extension RiskTarget {
     ]
 
     /// The only role that makes anything harmless, so it counts only when the driver vouches for it.
-    var isText: Bool { roleOrigin == .native && Self.textRoles.contains(role) }
+    var isText: Bool { roleOrigin == .native && hasTextRole }
+
+    var hasTextRole: Bool { Self.textRoles.contains(role) }
 
     /// An approval counts for the element in this role and this form, with these scripts, only.
     var approvedIdentity: String {
@@ -98,7 +100,7 @@ private extension RiskTarget {
 
     /// Outside of a text field single keys can be commands.
     func typingLevel(by backend: BackendKind?) -> RiskLevel {
-        guard isText || (takesInsertedText && backend == .accessibility) else { return .risky }
+        guard isText || (takesInsertedText && hasTextRole && backend == .accessibility) else { return .risky }
         return isSecure ? .unclassified : .safe
     }
 

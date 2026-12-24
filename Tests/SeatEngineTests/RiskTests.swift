@@ -49,9 +49,9 @@ private func element(_ label: String?, role: String = "button", identity: String
     )
 }
 
-private func vouched(isSecure: Bool = false) -> RiskTarget {
+private func vouched(role: String = "AXTextArea", isSecure: Bool = false) -> RiskTarget {
     RiskTarget(
-        identity: "e1", role: "AXTextArea", roleOrigin: .unknown, clickHandlers: .unknown, takesInsertedText: true, label: "zsh",
+        identity: "e1", role: role, roleOrigin: .unknown, clickHandlers: .unknown, takesInsertedText: true, label: "zsh",
         visibleText: nil, isSecure: isSecure, isDefaultButton: false, submitsForm: false, form: nil
     )
 }
@@ -279,6 +279,12 @@ private extension RiskControl {
     func vouchForInsertedTextFreesNothingElse(intent: Intent) async {
         let classifier = ElementRiskClassifier(resolver: FakeElements([place: vouched(), nil: vouched()]))
         #expect(await classifier.classify(intent, context: context, by: .accessibility).level > .safe)
+    }
+
+    @Test(arguments: ["AXButton", "AXSlider", "AXWebArea", "AXGroup", "AXComboBox", ""])
+    func vouchCountsOnlyWithATextRole(role: String) async {
+        let classifier = ElementRiskClassifier(resolver: FakeElements([place: vouched(role: role)]))
+        #expect(await classifier.classify(.typeText("y", into: place), context: context, by: .accessibility).level > .safe)
     }
 
     @Test func vouchDoesNotFreeAPassword() async {

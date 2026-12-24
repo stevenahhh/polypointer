@@ -125,7 +125,7 @@ struct MenuRenderTests {
             if item.isSeparatorItem { return [indent + "----"] }
             let image = item.image == nil ? "" : item.identifier == MenuPart.agent ? "(cursor) " : "(!) "
             let marks = (item.state == .on ? "[x] " : "") + image
-            let key = item.keyEquivalent.isEmpty ? "" : "  {key \(item.keyEquivalent), \(item.keyEquivalentModifierMask.rawValue)}"
+            let key = item.shortcut.map { "  {\($0)}" } ?? ""
             let tip = item.toolTip.map { "  {tooltip: \($0)}" } ?? ""
             let line = indent + marks + item.title + key + (item.isEnabled ? "" : "  [disabled]") + tip
             var lines = [line] + (item.subtitle.map { [indent + "    " + $0] } ?? [])
@@ -147,7 +147,7 @@ struct MenuRenderTests {
         [x]         a checkmark
         (!)         a warning triangle
         (cursor)    the mark of the agent's cursor in its color
-        {key ...}   a shortcut in the menu's own column. A shortcut inside a title is only text.
+        {...}       a shortcut in the menu's own column. A shortcut inside a title is only text.
         >           an item of the submenu above
         The indented line below an item is its subtitle.
 
@@ -170,17 +170,30 @@ struct MenuRenderTests {
                 cells.append(view)
             }
         }
-        let features = try ["en", "ko"].map { language in
-            let items = menu(try #require(Self.states.first { $0.caption.hasPrefix("Every reason") }), language).menu.items
-            let view = MenuStandIn(try #require(items.lazy.compactMap(\.submenu).first), caption: "The submenu of the features")
-            try check(view, "menu-stand-in-features-\(language)", .aqua)
-            return view
+        for (name, state, caption) in [
+            ("features", "Every reason", "The submenu of the features"), ("apps", "Two apps asked", "The submenu of the apps that asked to connect"),
+        ] {
+            for language in ["en", "ko"] {
+                let items = menu(try #require(Self.states.first { $0.caption.hasPrefix(state) }), language).menu.items
+                let view = MenuStandIn(try #require(items.lazy.compactMap(\.submenu).first), caption: caption)
+                try check(view, "menu-stand-in-\(name)-\(language)", .aqua)
+                cells.append(view)
+            }
         }
-        cells += features
         let rows = stride(from: 0, to: cells.count, by: 4).map { start in
-            (caption: "", views: Array(cells[start..<min(start + 4, cells.count)]))
+            (caption: "", views: (start..<start + 4).map { $0 < cells.count ? cells[$0] : NSView() })
         }
         try Picture.sheet("menu-stand-in", columns: ["English", "Korean", "English", "Korean"], rows: rows)
+    }
+}
+
+private extension NSMenuItem {
+    /// As the menu shows it at the end of the line.
+    var shortcut: String? {
+        guard !keyEquivalent.isEmpty else { return nil }
+        let flags = [(NSEvent.ModifierFlags.control, "\u{2303}"), (.option, "\u{2325}"), (.shift, "\u{21E7}"), (.command, "\u{2318}")]
+        let key = ["\u{1B}": "\u{238B}", "\u{8}": "\u{232B}"][keyEquivalent] ?? keyEquivalent.uppercased()
+        return flags.filter { keyEquivalentModifierMask.contains($0.0) }.map(\.1).joined() + key
     }
 }
 
@@ -217,8 +230,9 @@ private final class MenuStandIn: NSStackView {
             return label
         }
         let mark = text(item.state == .on ? "\u{2713}" : "", 13, .labelColor)
-        mark.widthAnchor.constraint(equalToConstant: 14).isActive = true
-        let texts = NSStackView(views: [text(item.title + (item.submenu == nil ? "" : "  \u{203A}"), 13, .labelColor)])
+        mark.widthAnchor.constraint(equalToConstant: 14 + 12 * CGFloat(item.indentationLevel)).isActive = true
+        let end = item.submenu == nil ? item.shortcut.map { "      " + $0 } ?? "" : "  \u{203A}"
+        let texts = NSStackView(views: [text(item.title + end, 13, .labelColor)])
         texts.orientation = .vertical
         texts.alignment = .leading
         texts.spacing = 0

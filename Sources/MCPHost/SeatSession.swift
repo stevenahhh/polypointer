@@ -102,6 +102,7 @@ actor SeatSession {
         fields["receipt"] = .int(number)
         // Observing again helps only an agent that named an element.
         if case .refused(.staleElement) = receipt.outcome, !intent.namesElements { fields["reason"] = "target_unknown" }
+        if case .refused(.tabNotSelected) = receipt.outcome { fields["advice"] = .string(ToolProblem.tabNotSelected.message) }
         if case .uncertain = receipt.outcome, intent.lacksExpectation {
             fields["advice"] = "Look at the window before anything else. Next time name in 'expect' what should change, so the receipt can say done."
         }
@@ -249,6 +250,7 @@ actor SeatSession {
         let events = engine.cursorEvents()
         guard let window, await engine.leasedWindow(for: seat) == window else { throw .noLease }
         try await requireKnown(window)
+        guard await !isUnselectedTab(window) else { throw .tabNotSelected }
         let raced = await race(
             until: clock.now + duration, on: clock,
             { [seat] () -> Result<T, PerceptionError>? in
@@ -267,12 +269,17 @@ actor SeatSession {
         if case .cancelled = raced { return .cancelled }
         try await requireKnown(window)
         switch raced {
-        case .value(let result?): return .value(result)
+        case .value(let result?):
+            // The person may have selected another tab during the read, which then says that the window is gone.
+            if case .failure = result, await isUnselectedTab(window) { throw .tabNotSelected }
+            return .value(result)
         case .value(nil): throw .noLease
         case .timedOut: return .timedOut
         case .cancelled: return .cancelled
         }
     }
+
+    private func isUnselectedTab(_ window: WindowRef) async -> Bool { await engine.tabs?.isUnselectedTab(window) == true }
 
     private static func value<T>(_ raced: Raced<Result<T, PerceptionError>>) throws(ToolProblem) -> T {
         switch raced {

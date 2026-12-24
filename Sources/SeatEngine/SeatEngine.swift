@@ -11,6 +11,8 @@ public actor SeatEngine: CursorStream {
     let gate: any ConfirmationGate
     let guardPolicy: any GuardPolicy
     let limits: EngineLimits
+    /// Nil when nobody knows about tabs.
+    public nonisolated let tabs: (any TabSource)?
     let stopEpoch = StopEpoch()
     let hub = CursorHub()
 
@@ -30,7 +32,7 @@ public actor SeatEngine: CursorStream {
     init(
         backends: [any InputBackend], humanFocus: any HumanFocusSource, denyList: LeaseDenyList,
         clock: any EngineClock, classifier: any RiskClassifier, gate: any ConfirmationGate,
-        guardPolicy: any GuardPolicy, limits: EngineLimits, session: @escaping @Sendable () -> StopCause?
+        guardPolicy: any GuardPolicy, limits: EngineLimits, tabs: (any TabSource)?, session: @escaping @Sendable () -> StopCause?
     ) {
         self.backends = Dictionary(uniqueKeysWithValues: backends.map { ($0.kind, $0) })
         self.humanFocus = humanFocus
@@ -40,6 +42,7 @@ public actor SeatEngine: CursorStream {
         self.gate = gate
         self.guardPolicy = guardPolicy
         self.limits = limits
+        self.tabs = tabs
         self.session = session
     }
 

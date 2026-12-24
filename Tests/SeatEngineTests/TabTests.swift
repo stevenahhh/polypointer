@@ -1,0 +1,39 @@
+import SeatCore
+import SeatEngine
+import Synchronization
+import Testing
+
+/// The two windows of the agent are tabs of one window.
+private final class FakeTabs: TabSource {
+    private let selected = Mutex(Fixture.agentWindow)
+
+    func select(_ window: WindowRef) { selected.withLock { $0 = window } }
+    func isUnselectedTab(_ window: WindowRef) async -> Bool { window != selected.withLock { $0 } }
+    func otherTabs(of window: WindowRef) async -> Set<WindowRef> {
+        Set([Fixture.agentWindow, Fixture.otherAgentWindow]).subtracting([window])
+    }
+}
+
+struct TabTests {
+    @Test func nothingIsPerformedInATabThatIsNotSelectedAndTheLeaseStays() async throws {
+        let tabs = FakeTabs(), backend = FakeBackend(.accessibility)
+        let h = try Harness([backend], tabs: tabs)
+        let seat = try await h.seat()
+        tabs.select(Fixture.otherAgentWindow)
+        #expect(try await h.perform(Fixture.click, seat).outcome == .refused(.tabNotSelected))
+        #expect(try await h.leased(seat) == Fixture.agentWindow)
+        tabs.select(Fixture.agentWindow)
+        #expect(try await h.perform(Fixture.click, seat).outcome == Fixture.verifiedClick)
+    }
+
+    /// Nothing was sent, so the refusal names the tab and not what the driver ran into.
+    @Test func aTabThatIsLeftBeforeTheInputIsRefusedAsATab() async throws {
+        let tabs = FakeTabs()
+        let backend = FakeBackend(.accessibility, script: { _, _ throws(ActionError) in
+            tabs.select(Fixture.otherAgentWindow)
+            throw .notDispatched(.staleElement)
+        })
+        let h = try Harness([backend], tabs: tabs)
+        #expect(try await h.perform(Fixture.click, try await h.seat()).outcome == .refused(.tabNotSelected))
+    }
+}

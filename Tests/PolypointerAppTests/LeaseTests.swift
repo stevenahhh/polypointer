@@ -51,6 +51,36 @@ import Testing
         await app.stop()
     }
 
+    /// The person selects another tab, and the app gives up the element of the leased one.
+    @Test func aLeasedTabKeepsItsLeaseWhileAnotherOneIsSelected() async throws {
+        let backend = FakeBackend()
+        let app = try TestApp(drivers: Drivers(backends: [backend], readers: [HarmlessReader()]))
+        func select(_ selected: WindowRef) {
+            let isFirst = selected == Desk.first, front = isFirst ? Desk.shownFirst : Desk.shownSecondAsTab
+            app.server.set(Desk.tabs(selected: selected))
+            app.accessibility.show([front], pid: Desk.first.pid)
+            app.accessibility.setTabs([AXTab(title: "A", isSelected: isFirst), AXTab(title: "B", isSelected: !isFirst)], of: front)
+        }
+        select(Desk.first)
+        try await app.start()
+        let agent = try await app.agent(leasing: Desk.first)
+        try await eventually("the window is watched") { app.accessibility.isWatching(Desk.shownFirst) }
+        try await eventually("the focus is known") { await app.isFocusKnown() }
+        select(Desk.second)
+        app.accessibility.destroy(Desk.shownFirst)
+        try await eventually("the watch was given up") {
+            app.composition.keeper.unwatchedTabs.withLock { $0 } == [Desk.first]
+        }
+        let click: [String: Any] = ["target": ["element": "e1"]]
+        #expect(try await agent.call("click", click)["reason"] as? String == "tab_not_selected")
+        #expect(await app.leases() == [Desk.first])
+        select(Desk.first)
+        #expect(try await agent.call("click", click)["outcome"] as? String == "done")
+        try await eventually("the window is watched again") { app.accessibility.isWatching(Desk.shownFirst) }
+        #expect(backend.performed == [Desk.first])
+        await app.stop()
+    }
+
     @Test(arguments: ["com.apple.keychainaccess", nil] as [String?])
     func anAppThatTurnsIntoAProtectedOneLosesItsLease(_ identifier: String?) async throws {
         let app = try TestApp()

@@ -38,7 +38,9 @@ enum SeatTool: String, CaseIterable {
         was done and the approval is used up. Observe again; if the action is still right, repeat it, and \
         the person is asked again. surroundings_unknown means that the action needs an approval, but the \
         texts that would tell the person which item it is about cannot be read, so nobody was asked. \
-        Observing or trying again does not help.
+        Observing or trying again does not help. tab_not_selected means that your window is a tab behind \
+        another one. You keep it, but only the person can select it or move it into a window of its own, \
+        and until then nothing can be read or done in it.
         All agents stop when the person stops them (stopped_by_person), when the Mac goes to sleep \
         (mac_went_to_sleep), when its screen is locked (screen_locked) and when another user takes over \
         (other_user_active). They stay stopped until the person resumes them; trying again or reconnecting \

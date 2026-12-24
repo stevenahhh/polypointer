@@ -43,6 +43,11 @@ extension SeatEngine {
                 surroundings: resolved.surroundings
             )
 
+            if let tabs, await tabs.isUnselectedTab(window) {
+                if let cause = action.interrupted { return stopped(cause) }
+                return finish(.refused(.tabNotSelected))
+            }
+
             // Admission: synchronous from here until the permit is minted or a prompt is shown.
             checkSession()
             if let cause = action.interrupted { return stopped(cause) }

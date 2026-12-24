@@ -82,6 +82,7 @@ private extension Refusal {
         case .staleElement: "stale_element"
         case .indistinctElement: "indistinct_element"
         case .leaseLost: "lease_lost"
+        case .tabNotSelected: ToolProblem.tabNotSelected.code
         case .approvalVoid: "approval_void"
         case .surroundingsUnknown: "surroundings_unknown"
         }
@@ -120,6 +121,11 @@ extension ToolProblem {
     static let timedOut = ToolProblem(code: "timed_out", message: "The app being read did not answer in time.")
     static let cancelled = ToolProblem(code: "cancelled", message: "The call was cancelled.")
     static let windowGone = ToolProblem(code: "window_gone", message: "windows_list has no such window. Call it again.")
+
+    static let tabNotSelected = ToolProblem(
+        code: "tab_not_selected",
+        message: "This window is a tab that is not selected, so the person does not see it and nothing can be read or done in it. You cannot select it. The person has to select the tab or move it into a window of its own. It stays yours until then."
+    )
 
     static let noElements = ToolProblem(
         code: "no_elements",

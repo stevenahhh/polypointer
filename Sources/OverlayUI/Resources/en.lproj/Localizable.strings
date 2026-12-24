@@ -72,6 +72,7 @@
 "nearby.none" = "The app gives no further text.";
 "nearby.unknown" = "The texts around the target could not be read.";
 "nearby.unreadable" = "Unreadable text";
+"nearby.spoken" = "From the app: %1$@";
 "action.click" = "Click";
 "action.hover" = "Point at the target";
 "action.typeText" = "Type text";

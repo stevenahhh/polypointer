@@ -72,6 +72,7 @@
 "nearby.none" = "앱이 추가로 제공한 텍스트가 없습니다.";
 "nearby.unknown" = "대상 주변의 텍스트를 읽지 못했습니다.";
 "nearby.unreadable" = "읽을 수 없는 텍스트";
+"nearby.spoken" = "앱 텍스트: %1$@";
 "action.click" = "클릭";
 "action.hover" = "포인터 이동";
 "action.typeText" = "텍스트 입력";

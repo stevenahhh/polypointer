@@ -52,6 +52,7 @@ struct AppTextsTests {
         let nearby = try #require(content.rows[2].nearby)
         #expect(nearby.label == "What the app shows around the target")
         #expect(nearby.lines.map(\.shown) == [quoted("Alice Kim"), quoted("Design team")])
+        #expect(nearby.lines.map(\.spoken) == ["From the app: Alice Kim", "From the app: Design team"])
     }
 
     @Test func noTextUnknownTextsAndAnUnreadableTextAreToldApart() throws {
@@ -85,6 +86,7 @@ struct AppTextsTests {
             #expect(line.isQuote && line.shown.hasPrefix("\u{201C}\u{2068}") && line.shown.hasSuffix("\u{2069}\u{201D}"))
             #expect(line.shown.allSatisfy { !$0.isNewline })
             #expect(line.shown.dropFirst().dropLast().unicodeScalars.allSatisfy { !$0.properties.isQuotationMark || $0 == "'" })
+            #expect(line.spoken.hasPrefix("From the app: "))
         }
     }
 
@@ -124,5 +126,29 @@ struct AppTextsTests {
             return Data(bytes: try #require(image.bitmapData), count: image.bytesPerPlane)
         }
         #expect(try surrounding([raw, raw, raw]) == surrounding(["Alice", "Alice", "Alice"]))
+    }
+
+    /// VoiceOver finds the cells of the fields, not the fields.
+    @Test func voiceOverReadsThePromptInTheOrderInWhichItIsSeen() throws {
+        let view = view(Surroundings(["Alice Kim", Self.unreadable, "Design team"]))
+        // Never shown. Without a window the fields have no place on the screen, by which AppKit orders them.
+        let panel = OverlayPanel(level: .statusBar, clickThrough: false)
+        panel.contentView = view
+        panel.move(to: CGRect(origin: .zero, size: view.fittingSize), primaryHeight: Fixture.display.frame.height)
+        view.layoutSubtreeIfNeeded()
+        let cells = try #require(view.accessibilityChildrenInNavigationOrder()).compactMap { $0 as? NSCell }
+        let read = cells.compactMap { $0.accessibilityValue() as? String }
+        #expect(Array(read.prefix(15)) == [
+            "Allow this action?", "Agent", "Agent 1", "Action", "Click", "Target", "Delete",
+            "What the app shows around the target", "From the app: Alice Kim", "Unreadable text", "From the app: Design team",
+            "App", "Editor", "Window", "Notes",
+        ])
+        let places = try cells.map { cell in
+            let field = try #require(cell.controlView)
+            return field.convert(field.bounds, to: view)
+        }
+        for (one, next) in zip(places, places.dropFirst()) {
+            #expect(next.minX >= one.maxX || next.maxY < one.maxY, "\(one) before \(next)")
+        }
     }
 }

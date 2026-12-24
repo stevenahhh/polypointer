@@ -7,6 +7,7 @@ struct AppTexts: Equatable {
     struct Line: Equatable {
         /// In quotation marks, unless the prompt says that the text cannot be read.
         let shown: String
+        let spoken: String
         let isQuote: Bool
 
         @MainActor
@@ -14,6 +15,7 @@ struct AppTexts: Equatable {
             let clean = UntrustedText.clean(raw)
             isQuote = clean != nil
             shown = clean.map { UntrustedText.quoted($0, width: AppTexts.quoteWidth, font: AppTexts.font) } ?? text(.nearbyUnreadable)
+            spoken = clean.map { text(.nearbySpoken, $0) } ?? text(.nearbyUnreadable)
         }
     }
 
@@ -59,10 +61,14 @@ final class QuoteGround: NSView {
         super.init(frame: .zero)
         clipsToBounds = true
         let stack = NSStackView(views: lines.map { line in
-            NSTextField.bounded(
+            let label = NSTextField.bounded(
                 line.shown, font: AppTexts.font, color: line.isQuote ? .labelColor : .secondaryLabelColor,
                 width: width - 2 * Self.padding.width, maxLines: 1
             )
+            // The accessibility tree has the cell and not the field. Read out alone, a text could sound like
+            // the prompt.
+            label.cell?.setAccessibilityValue(line.spoken)
+            return label
         })
         stack.orientation = .vertical
         stack.alignment = .leading

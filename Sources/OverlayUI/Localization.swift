@@ -76,6 +76,7 @@ enum Message: String, CaseIterable, Sendable {
     case nearbyNone = "nearby.none"
     case nearbyUnknown = "nearby.unknown"
     case nearbyUnreadable = "nearby.unreadable"
+    case nearbySpoken = "nearby.spoken"
     case actionClick = "action.click"
     case actionHover = "action.hover"
     case actionTypeText = "action.typeText"

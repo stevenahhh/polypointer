@@ -52,6 +52,11 @@ public final class SeatHost: Sendable {
 
     public func resume() async { await engine.resume() }
 
+    /// Only for a process that ends while the engine does not answer, for example because a backend blocks
+    /// it: every backend is asked directly to release what it holds. The engine must not be used
+    /// afterwards. This has no limit of its own.
+    public func releaseAtOnce() async { await engine.releaseAtOnce() }
+
     /// The engine's state, taken in one step, so its parts agree with each other.
     public func snapshot() async -> EngineSnapshot { await engine.snapshot() }
 

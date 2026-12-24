@@ -1,4 +1,5 @@
 @_spi(PermitMint) import SeatCore
+import Synchronization
 
 /// Owns the seats, the leases, the stop latch and the release of input. That state is private to
 /// this file: the loop that runs an action asks for it and cannot change it.
@@ -28,6 +29,8 @@ public actor SeatEngine: CursorStream {
     /// Why nobody may act right now, whatever was reported before.
     private let session: @Sendable () -> StopCause?
     private var nextSerial: UInt64 = 0
+    /// Until their input was released. Readable while the engine does not answer.
+    private let openSeats = Mutex<Set<SeatID>>([])
 
     init(
         backends: [any InputBackend], humanFocus: any HumanFocusSource, denyList: LeaseDenyList,
@@ -69,6 +72,7 @@ public actor SeatEngine: CursorStream {
         nextSerial += 1
         let id = SeatID(slot: slot, serial: nextSerial)
         seats[id] = Seat()
+        openSeats.withLock { _ = $0.insert(id) }
         hub.emit(.opened(id))
         return id
     }
@@ -87,6 +91,7 @@ public actor SeatEngine: CursorStream {
         for kind in backends.keys {
             for wait in releasing.removeValue(forKey: ReleaseKey(seat: id, kind: kind)) ?? [] { wait.arbiter.settle(()) }
         }
+        openSeats.withLock { _ = $0.remove(id) }
         return .closed(unreleased: unreleased.union(stuck))
     }
 
@@ -159,6 +164,18 @@ public actor SeatEngine: CursorStream {
             seats[id]?.lease = nil
             seats[id]?.approvalWithOldTexts = nil
             hub.emit(.leased(id, nil))
+        }
+    }
+
+    /// Does not wait for the engine. No permit authorizes an event any more, so nothing is posted after the
+    /// releases.
+    nonisolated func releaseAtOnce() async {
+        stopEpoch.advance()
+        let seats = openSeats.withLock { $0 }
+        await withTaskGroup(of: Void.self) { group in
+            for seat in seats {
+                for backend in backends.values { group.addTask { await backend.releaseAll(seat: seat) } }
+            }
         }
     }
 

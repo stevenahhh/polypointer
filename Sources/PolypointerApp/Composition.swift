@@ -21,7 +21,7 @@ struct AppEdges {
     var capabilities = CapabilityReport.bundled()
     var environment = ProcessInfo.processInfo.environment
     var permissions = Permissions()
-    var drivers = Drivers.included
+    var drivers = Drivers()
     var text = AppText()
     var makeOverlay: MakeOverlay = { SeatOverlay(control: $0, directory: $1, limits: $2, promptTimeout: $3, appItems: $4) }
     var startServices: @MainActor (SystemServices) -> Void = { $0.start() }
@@ -32,6 +32,8 @@ struct AppEdges {
     var session = SessionEdge.live
     /// For limits on how long a client may take.
     var awakeClock: any EngineClock = AwakeClock()
+    /// Counts awake time.
+    var waitForEnd: EngineControl.Wait = { $0.wait(timeout: .now() + $1 / .seconds(1)) == .success }
     /// At once, since whatever would still run at an orderly exit may be what hangs.
     var endProcess: @Sendable () -> Void = { _exit(1) }
 
@@ -40,7 +42,8 @@ struct AppEdges {
         let services = SystemServices(clock: clock)
         return AppEdges(
             clock: clock, services: services, capture: WindowCapture(catalog: services.catalog, clock: clock),
-            peers: Result { () throws(HostRefusal) in try SignedRelayVerifier() }
+            peers: Result { () throws(HostRefusal) in try SignedRelayVerifier() },
+            drivers: .included(services: services, clock: clock)
         )
     }
 }
@@ -74,7 +77,7 @@ final class Composition {
             classifier: TargetClassifier(drivers: drivers), gate: prompts, guardPolicy: drivers.guardPolicy, limits: engineLimits,
             tabs: edges.services.catalog, session: { session.stopCause() }
         )
-        let control = EngineControl(host: host, session: session, awakeClock: edges.awakeClock, endProcess: edges.endProcess)
+        let control = EngineControl(host: host, session: session, wait: edges.waitForEnd, endProcess: edges.endProcess)
 
         let menu = AppMenu(
             features: features, permissions: edges.permissions, canAct: !drivers.backends.isEmpty, text: edges.text, quit: quit

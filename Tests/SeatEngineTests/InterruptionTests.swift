@@ -37,7 +37,7 @@ private let verifiedClick = Fixture.verifiedClick
         #expect(try await h.perform(click, seat).outcome == verifiedClick)
     }
 
-    @Test(arguments: [StopCause.macSlept, .screenLocked, .otherUser])
+    @Test(arguments: [StopCause.macSlept, .screenLocked, .otherUser, .screenLockUnknown])
     func aStopForAnotherCauseIsToldAsThatUntilTheHumanResumes(_ cause: StopCause) async throws {
         let backend = GestureBackend()
         let h = try Harness([backend])

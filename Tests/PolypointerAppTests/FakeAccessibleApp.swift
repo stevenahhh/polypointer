@@ -35,7 +35,6 @@ final class FakeAccessibleApp: AccessibilityCalls {
         var saysWhoIsInFront = true
         var pressed: [Int32] = []
         var sets = 0
-        var afterRead: (id: Int32, run: @Sendable () -> Void)?
     }
 
     private let state = Mutex(State())
@@ -55,8 +54,6 @@ final class FakeAccessibleApp: AccessibilityCalls {
     }
 
     func change(_ id: Int32, _ change: (inout Element) -> Void) { state.withLock { change(&$0.elements[id]!) } }
-    /// Runs once, right after somebody has read the value of the element.
-    func afterNextRead(of id: Int32, _ run: @escaping @Sendable () -> Void) { state.withLock { $0.afterRead = (id, run) } }
     func setDefaultButton(_ id: Int32) { state.withLock { $0.defaultButton = id } }
     func stopAnsweringWhoIsInFront() { state.withLock { $0.saysWhoIsInFront = false } }
     func answerAgain() { state.withLock { $0.saysWhoIsInFront = true } }
@@ -92,16 +89,7 @@ final class FakeAccessibleApp: AccessibilityCalls {
         )
     }
 
-    func value(of element: AXElement) throws(AXCallFailure) -> AXContent? {
-        let value = try find(element).value
-        let run = state.withLock { state -> (@Sendable () -> Void)? in
-            guard state.afterRead?.id == Self.id(element) else { return nil }
-            defer { state.afterRead = nil }
-            return state.afterRead?.run
-        }
-        run?()
-        return value
-    }
+    func value(of element: AXElement) throws(AXCallFailure) -> AXContent? { try find(element).value }
 
     func selection(of element: AXElement) throws(AXCallFailure) -> NSRange? {
         try find(element).isField ? NSRange(location: 0, length: 0) : nil

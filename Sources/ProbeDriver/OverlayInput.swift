@@ -392,6 +392,8 @@ struct PromptClicker {
     func click(_ button: NSView, _ place: ClickFact.Place, _ style: ClickStyle, _ way: PostWay, shown: Int? = nil) async -> Result {
         var result = Result()
         let start = shown ?? inbox.mark
+        // Not a late half of a tagged control click.
+        func mayBeOwn(_ fact: ClickFact) -> Bool { style == .tagged || fact.userData != .harness }
         guard let point = OverlayStage.center(of: button), let window = button.window?.windowNumber else { return result }
         for isDown in [true, false] {
             let mark = inbox.mark
@@ -400,10 +402,12 @@ struct PromptClicker {
                 break
             }
             // Without its first half the second one is still posted, so that no button stays down.
-            let found = await inbox.next(from: mark, timeout: 1) { $0.click?.isDown == isDown && $0.click?.place == place }
+            let found = await inbox.next(from: mark, timeout: 1) {
+                $0.click.map { $0.isDown == isDown && $0.place == place && mayBeOwn($0) } == true
+            }
             if let fact = found.flatMap({ inbox.items[$0].click }) { result.facts.append(fact) }
             await OverlayStage.delivered()
-            var end = ClickEnd(inbox.items.dropFirst(mark).compactMap(\.click).filter { $0.isDown == isDown }, button: place)
+            var end = ClickEnd(inbox.items.dropFirst(mark).compactMap(\.click).filter { $0.isDown == isDown && mayBeOwn($0) }, button: place)
             // The highlight shows that the button itself got the press, and not only the app.
             if isDown, end == .overButton, (button as? NSButton)?.isHighlighted == true { end = .inButton }
             result.ends.append(end)

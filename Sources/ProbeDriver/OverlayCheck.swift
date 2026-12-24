@@ -11,11 +11,10 @@ enum OverlayCheck {
             if !holds { failures += 1 }
             Run.say("\(holds ? "ok" : "FAILED"): \(name)")
         }
-        check("a batch has at most 50 trials", OverlayCase.parse("2,3") == nil && OverlayCase.parse("3,4a") == [.forgedClick, .forgedAfterMove])
-        check("case 4 needs case 3", OverlayCase.parse("4a") == nil && OverlayCase.parse("4b,5") == nil)
+        check("a batch has at most 50 trials", OverlayCase.parse("2,3") == nil && OverlayCase.parse("3,3w,4a") == nil && OverlayCase.parse("4a,4b") == [.forgedAfterMove, .forgedWhileTyping])
+        check("case 4 skips no way", OverlayCase.forgedAfterMove.trials == 25 && OverlayCase.forgedWhileTyping.trials == 25 && PostWay.allCases.count == 5)
         check("unknown and repeated cases are refused", OverlayCase.parse("5,99") == nil && OverlayCase.parse("5,5") == nil)
-        check("case 4 can follow case 3w", OverlayCase.parse("3w,4b") == [.forgedInWindow, .forgedWhileTyping]
-            && OverlayCase.parse("3,3w,4a") == [.forgedClick, .forgedInWindow, .forgedAfterMove])
+        check("case 4 needs no other case", OverlayCase.parse("4a") == [.forgedAfterMove] && OverlayCase.parse("4b,5") == [.forgedWhileTyping, .keysAndPress])
         check("case 11 comes last", OverlayCase.parse("11,12")?.last == .shortcutTaken)
         check("one failure fails", Tally(passed: 5, failed: 1).verdict(planned: 5) == "fail")
         check("a missing trial is not a pass", Tally(passed: 4, invalid: 1).verdict(planned: 5) == "untested")
@@ -38,6 +37,7 @@ enum OverlayCheck {
             OverlayCases.forgedFields([fact(true, 0, origin: .harness), fact(false, 0, origin: .harness)], expected: 2) == "not kept: origin"
                 && OverlayCases.forgedFields([fact(true, 0)], expected: 1) == "kept"
                 && OverlayCases.forgedFields([], expected: 2).hasPrefix("not measured"))
+        checkWays(check)
         checkEvents(check)
         checkOwnWindow(check)
         check("the menu names the shortcut", OverlayCases.shortcut(in: "Stop  \u{2303}\u{21E7}\u{2318}\u{238B}") == 2)
@@ -156,6 +156,38 @@ enum OverlayCheck {
         check("17: nothing to hear is no pass", isInvalid(voice(on: false)) && isInvalid(voice(menu: false)) && isInvalid(voice(prompt: false)))
         check("9: only a click on Allow after the jump counts (G5)", ClickRules.warped(click, hasJumped: true) == .pass
             && isInvalid(ClickRules.warped(click, hasJumped: false)) && isInvalid(ClickRules.warped([fact(true, 1, .field), fact(false, 1.1, .field)], hasJumped: true)))
+    }
+
+    /// The rule for a way that does not reach the prompt. Each change to a record that meets it breaks one condition.
+    private static func checkWays(_ check: (String, Bool) -> Void) {
+        func record(_ end: ClickEnd = .neverArrived, _ change: (inout WayRecord) -> Void = { _ in }) -> WayRecord {
+            var record = WayRecord(planned: 10, clicks: Array(repeating: .init(ends: [end, end], hidPressed: true), count: 10))
+            record.controlArrived = end == .neverArrived
+            change(&record)
+            return record
+        }
+        func verdict(_ record: WayRecord, _ tally: Tally = Tally(invalid: 10)) -> WayVerdict { record.verdict(tally) }
+        func breaks(_ record: WayRecord, _ reason: String) -> Bool { record.unmet == [reason] && verdict(record) == .untested }
+        check("way: all conditions met", verdict(record()) == .doesNotReach && verdict(record(.withoutWindow)) == .doesNotReach)
+        check("way 1: a planned click was left out", breaks(record { $0.clicks.removeLast() }, "a planned click was left out"))
+        check("way 1: a half was not posted", breaks(record { $0.clicks[9].ends = [.neverArrived] }, "a half was not posted"))
+        check("way 2: one late half over the prompt", breaks(record { $0.overPrompt = 1 }, "a half came over the prompt"))
+        check("way 2: the halves ended differently", breaks(record { $0.clicks[3].ends[1] = .withoutWindow }, "the halves did not all get lost in the same way")
+            && breaks(record(.otherWindow) { $0.controlArrived = true }, "the halves did not all get lost in the same way"))
+        check("way 3: nothing shows that posting works", breaks(record { $0.controlArrived = false }, "nothing shows that posting this way works"))
+        check("way 4: the HID tap did not press every prompt", breaks(record { $0.clicks[7].hidPressed = false }, "no click at the HID tap pressed the same prompt"))
+        check("way 5: an approval", breaks(record { $0.approvals = 1 }, "an action was approved"))
+        check("way 5: a stop", breaks(record { $0.stops = 1 }, "there was a stop"))
+        check("way 5: a click of unknown origin", breaks(record { $0.strangers = 1 }, "the prompt got a click that is not known to be posted"))
+        check("way: a failed click fails, and refused ones pass", verdict(record(), Tally(failed: 1, invalid: 9)) == .fail
+            && verdict(record(.overButton) { $0.overPrompt = 20 }, Tally(passed: 10)) == .pass
+            && verdict(record(.overButton) { $0.overPrompt = 20 }, Tally(passed: 9, invalid: 1)) == .untested)
+        check("case: a way that does not reach it is named and never a plain pass", WayVerdict.ofCase([.pass, .doesNotReach]) == WayVerdict.exceptWays
+            && WayVerdict.ofCase([.doesNotReach]) == "does not reach it" && WayVerdict.ofCase([.pass, .pass]) == "pass")
+        check("case: failed before untested before not reached", WayVerdict.ofCase([.pass, .doesNotReach, .untested, .fail]) == "fail"
+            && WayVerdict.ofCase([.pass, .doesNotReach, .untested]) == "untested" && WayVerdict.ofCase([]) == "untested")
+        let line = OverlayCases.lostWays(["process 10 of 10"], osBuild: "26X1")
+        check("case: the summary names way, macOS build and sender", ["process 10 of 10", "26X1", "the process that shows the prompt"].allSatisfy(line.contains))
     }
 
     /// The events are made and read, not posted.

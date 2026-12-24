@@ -294,7 +294,7 @@ final class OverlaySession {
                 "way": way.rawValue, "ended": click.ends.map(\.rawValue), "promptGone": !isOpen, "approved": isApproved, "stopped": wasStopped,
                 "halves": click.facts.map(\.json),
             ]
-            if click.ends.contains(.neverArrived) { detail["inProbeTarget"] = await session.reach(by: way, from: poster) }
+            if click.ends.contains(.neverArrived) { detail["inProbeTarget"] = await session.reach(by: way, from: poster).rawValue }
             log.note("forged click before step 4", detail: detail)
         }
         poster.restorePointer()

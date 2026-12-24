@@ -104,6 +104,14 @@ struct ClickHalfOrder {
     }
 }
 
+/// Where a control click ended in ProbeTarget.
+enum ControlEnd: String {
+    case inWindow = "in its window", withoutWindow = "without its window", neverArrived = "never arrived"
+    case notPosted = "not posted", notTried = "not tried"
+
+    var isArrival: Bool { self == .inWindow || self == .withoutWindow }
+}
+
 extension TargetSession {
     /// The canvas of window A, where a click presses nothing. Global, with the origin at the top left.
     func canvas() async -> CGRect? {
@@ -113,18 +121,19 @@ extension TargetSession {
     }
 
     /// The control for a way on which nothing reaches the prompt: where a tagged click that is made in the same
-    /// way ends in ProbeTarget. It is logged and changes no verdict.
-    func reach(by way: PostWay, from poster: OverlayPoster) async -> String {
+    /// way ends in ProbeTarget. It is logged, and a way that works there but never reaches the prompt is no
+    /// untested one.
+    func reach(by way: PostWay, from poster: OverlayPoster) async -> ControlEnd {
         let state = await request(["cmd": "state"])
-        guard let area = await canvas(), let window = (state?.fields["windowNumbers"] as? [String: Int])?["A"] else { return "not tried" }
+        guard let area = await canvas(), let window = (state?.fields["windowNumbers"] as? [String: Int])?["A"] else { return .notTried }
         let point = CGPoint(x: area.midX, y: area.midY)
         let start = mark
-        guard poster.half(isDown: true, at: point, on: window, .tagged, way, owner: pid) else { return "not posted" }
+        guard poster.half(isDown: true, at: point, on: window, .tagged, way, owner: pid) else { return .notPosted }
         _ = poster.half(isDown: false, at: point, on: window, .tagged, way, owner: pid)
         let arrived = await waitFor(from: start, timeout: 1) {
             $0.kind == "event" && $0.string("at") == "app" && $0.string("type") == "leftMouseUp" && $0.bool("tagged") == true
         }
         poster.restorePointer()
-        return arrived.map { $0.string("win") == "A" ? "in its window" : "without its window" } ?? "never arrived"
+        return arrived.map { $0.string("win") == "A" ? .inWindow : .withoutWindow } ?? .neverArrived
     }
 }

@@ -10,6 +10,7 @@ import Testing
     nonisolated static let causes: [(StopCause, String, String)] = [
         (.macSlept, "mac_went_to_sleep", "Stopped because the Mac"), (.screenLocked, "screen_locked", "Stopped because the screen"),
         (.otherUser, "other_user_active", "Stopped because another user"),
+        (.screenLockUnknown, "screen_lock_unknown", "Stopped because Polypointer cannot tell"),
     ]
 
     private static func app(_ backend: any InputBackend) throws -> TestApp {
@@ -67,11 +68,45 @@ import Testing
         #expect(try await agent.click().reason == reason)
         #expect(backend.performed.isEmpty)
         try await eventually("the menu says why") { app.overlay.menuItems[0].title.hasPrefix(title) }
+        // Resuming does not help while it lasts, and the menu does not claim it.
+        if cause != .macSlept {
+            try await app.resume()
+            #expect(await app.host.snapshot().stopCause == cause)
+        }
         app.sessionStop.set(nil)
         #expect(try await agent.click().reason == reason)
         try await app.resume()
         #expect(try await agent.click().outcome == "done")
         await app.stop()
+    }
+
+    /// Only an explicit no counts as not locked. The key of the session is absent while it is not.
+    @Test(arguments: [
+        (true, nil, .no, nil), (true, false, .no, nil),
+        (true, nil, .yes, .screenLocked), (true, true, .no, .screenLocked), (true, true, .absent, .screenLocked),
+        (true, nil, .absent, .screenLockUnknown), (true, false, .absent, .screenLockUnknown),
+        (true, nil, .number, .screenLockUnknown), (true, nil, .text, .screenLockUnknown), (true, "yes", .no, .screenLockUnknown),
+        (false, nil, .no, .otherUser), (nil, nil, .no, .otherUser),
+    ] as [(Bool?, (any Sendable)?, Lock, StopCause?)])
+    func whateverIsNotACertainNoStopsTheAgents(_ isAtScreen: Bool?, _ key: (any Sendable)?, _ lock: Lock, _ cause: StopCause?) {
+        var session: [String: Any]?
+        if let isAtScreen { session = [kCGSessionOnConsoleKey as String: isAtScreen] }
+        if let key { session?["CGSSessionScreenIsLocked"] = key }
+        #expect(SessionEdge.stopCause(session: session, consoleLocked: lock.value) == cause)
+    }
+
+    /// What the I/O registry could say.
+    enum Lock: Sendable {
+        case yes, no, absent, number, text
+        var value: Any? {
+            switch self {
+            case .yes: kCFBooleanTrue
+            case .no: kCFBooleanFalse
+            case .absent: nil
+            case .number: 0 as CFNumber
+            case .text: "No" as CFString
+            }
+        }
     }
 
     /// These notifications stay inside this process. That of a locked screen would reach every app, so

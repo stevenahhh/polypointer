@@ -4,6 +4,7 @@
 "status.stopped.sleep" = "Mac이 잠자기 상태가 되어 정지했습니다. 재개할 때까지 에이전트는 작업하지 않습니다.";
 "status.stopped.locked" = "화면이 잠겨 정지했습니다. 재개할 때까지 에이전트는 작업하지 않습니다.";
 "status.stopped.otherUser" = "다른 사용자로 전환해 정지했습니다. 재개할 때까지 에이전트는 작업하지 않습니다.";
+"status.stopped.lockUnknown" = "화면이 잠겼는지 확인할 수 없어 정지했습니다. 다시 확인할 수 있을 때 재개하세요. 그때까지 에이전트는 작업하지 않습니다.";
 "menu.stopAll" = "모든 에이전트 정지";
 "menu.resume" = "에이전트 작업 재개…";
 "menu.permissions" = "권한…";

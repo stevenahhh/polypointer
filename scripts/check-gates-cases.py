@@ -24,6 +24,13 @@ SETTINGS = {"same-app-focus": {"recipe": "r", "stallMs": 0},
                                    "page": "drop-target"}}
 OUTSIDER = {"kind": "otherProcessActivation", "pid": 77, "startedAt": 5.0, "ancestors": [1]}
 
+
+
+def displays(hz, text="displays"):
+    return {"type": "note", "text": text, "detail": {"displays": [
+        {"width": 1800, "height": 1169, "scale": 2, "hz": hz, "main": True}]}}
+
+
 CONTROL = {"latencyMs": 3.5, "delivered": 1, "keyChanges": 0, "untaggedKeyEvents": 0, "tapSawGeneratedEvent": 1}
 RECIPE = {"deliveries": 1, "restoredToA": 1, "orderChanged": 0, "noKeyMs": 40.0, "wrongWindowClicks": 0,
           "selectionChanged": 0, "firstResponderChanged": 0}
@@ -355,6 +362,30 @@ def all_cases(checker):
     for name, change in (("an exceeded maximum", {"keyChanges": 1}), ("a missed minimum", {"tapSawGeneratedEvent": 0})):
         go(f"interference cannot excuse {name}", "selftest", control(("control", 1, {**CONTROL, **change}, {
             "interference": [OUTSIDER], "pass": False})), "no-go")
+
+    changed, moment = displays(60, "displays changed"), {"interference": [{"kind": "displaysChanged"}], "pass": False}
+
+    def during(lines, *notes):
+        return [*lines[:-2], *notes, *lines[-2:]]
+    one("a trial during which the displays changed is not counted", "selftest", during(
+        control(("control", 1, CONTROL, moment)), changed), 0, None, both(verdict("selftest", "go"),
+            lambda r: r.gate("selftest")["trials"] == 20, tally("selftest", "control", {"interfered:displaysChanged": 1})))
+    go("the same in a sub-verdict that declares no interference", "browser-background", during(browser(rest=[
+        ("coveredDrag", 1, DRAG, moment)]), changed), "go")
+    go("changed displays do not excuse an exceeded maximum", "selftest", during(control(
+        ("control", 1, {**CONTROL, "keyChanges": 1}, moment)), changed), "no-go")
+    go("changed displays explain a lost state", "selftest", during(control(("control", 1, CONTROL, {
+        "without": ["aKey"], "interference": moment["interference"]})), changed), "go")
+    one("changed displays without a note", "selftest", control(("control", 1, CONTROL, moment)), 1, "no note says")
+    one("displays that changed before the trial", "selftest", (lambda lines: [*lines[:-3], changed, *lines[-3:]])(
+        control(("control", 1, CONTROL, moment))), 1, "no note says")
+    go("a run that ended because the displays changed", "selftest",
+       before_last(changed)(control(end="displaysChanged")), "go")
+    one("such an end without a note", "selftest", control(end="displaysChanged"), 1, "no note says")
+    one("such an end during a trial", "selftest", before_last(changed)(
+        control(end="displaysChanged", cut=("control", 0.01))), 1, "between two trials")
+    one("the displays before and after a change are printed", "selftest", during((lambda lines: [
+        lines[0], displays(120), *lines[1:]])(control(("control", 1, CONTROL, moment))), changed), 0, "120 Hz, main -> 1800 x 1169 points, scale 2, 60 Hz")
 
     def interference(name, want_text, item):
         refused(f"interference {name}", want_text, ("control", 1, CONTROL, {"interference": item, "pass": False}))
@@ -750,6 +781,13 @@ def all_cases(checker):
         refused(f"a {kind} line that lacks a field", f"a {kind} line has", change=lambda lines, position=position: lines[
             position].pop({0: "planned", 2: "role", -3: "index", -2: "pass", -1: "passes"}[position]) and None)
     refused("an abort line with an extra field", "a abort line has", change=line(-1, extra=1), end="signal")
+    one("the displays of each log are printed", "selftest", before_last(displays(120))(control()), 0,
+        "displays: 1800 x 1169 points, scale 2, 120 Hz, main: 1 log (1), 1 counted")
+    one("a log without its displays", "selftest", control(), 0, "displays: not recorded: 1 log (1), 1 counted")
+    for detail in ({}, {"displays": 5}, {"displays": [{"width": "x"}]}):
+        one(f"unreadable displays change no verdict: {json.dumps(detail)}", "selftest", before_last(
+            {"type": "note", "text": "displays", "detail": detail})(control()), 0, "displays: unreadable",
+            verdict("selftest", "go"))
     one("notes are counted", "selftest", before_last({"type": "note", "text": "x", "detail": {}})(control()), 0, None,
         lambda r: r.gate("selftest")["logs"]["Gates/logs/selftest-1.jsonl"]["notes"] == 1)
     for change in ({"osBuild": " "}, {"build": 5}, {"settings": []}, {"startedAt": "x"}, {"planned": 0}, {"planned": "20"}):

@@ -48,6 +48,7 @@ extension ProbeApp {
             ("1280 x 800 with a Dock at the left", NSRect(x: 80, y: 0, width: 1200, height: 763)),
             ("1512 x 982", NSRect(x: 0, y: 0, width: 1512, height: 944)),
             ("1800 x 1169", NSRect(x: 0, y: 0, width: 1800, height: 1130)),
+            ("1800 x 1169 with edges between two points", NSRect(x: 0.5, y: 0.25, width: 1799.25, height: 1129.5)),
             ("2560 x 1440", NSRect(x: 0, y: 70, width: 2560, height: 1345)),
             ("a second one to the left", NSRect(x: -1920, y: 200, width: 1920, height: 1055)),
             ("a second one above", NSRect(x: 300, y: 1169, width: 1280, height: 763)),

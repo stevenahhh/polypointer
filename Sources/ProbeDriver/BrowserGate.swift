@@ -1,4 +1,5 @@
 import AppKit
+import MCPHost
 
 /// Whether Chrome starts without taking the front, and whether HTML5 drags work in its covered window.
 ///   browser-gate [--launches N] [--drags N] [--case NAME] [options]   N up to 50 in one run
@@ -8,7 +9,8 @@ import AppKit
 ///     --page no-drop-target   failure drill, only with gui-run --log-dir: every drag must fail
 ///   browser-gate --self-check PATH [--drags N] [--page no-drop-target]
 ///     the rules of the launch trials with a simulated app in front, then every drag case, in a
-///     chrome-headless-shell: without a window, a log file or gui-run
+///     chrome-headless-shell: without a window, a log file or gui-run. PATH would get the grants of this
+///     process, so it refuses to run in the installed app, and wherever a grant is held
 /// A browser is started only inside of a launch trial, which goes from its start to its end. A browser
 /// that is needed longer, by the drags or by the method reuse, closes only its window in that trial.
 enum BrowserGate {
@@ -89,6 +91,12 @@ enum BrowserGate {
         guard let options = Options(arguments) else {
             Run.say("usage: see Sources/ProbeDriver/BrowserGate.swift")
             return ExitCode.usage
+        }
+        if options.selfCheck != nil {
+            do { _ = try SelfCheck.now() } catch {
+                Run.say("the self-check starts another program, so it does not run here: \(error.rawValue)")
+                return ExitCode.notRun
+            }
         }
         do {
             let pages = try await BrowserPages.start()

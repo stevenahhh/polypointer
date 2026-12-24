@@ -24,9 +24,10 @@ enum CaptureRules {
         start <= from && from <= to && to <= end
     }
 
-    /// S7: a refusal by a lookup or anything else says nothing about screenRect.
-    static func isRefusedByScreenRect(isHit: Bool, _ refusal: CaptureMeasurement.Refusal?) -> Bool {
-        isHit && refusal == .screenRect
+    /// S5: the shadow must be what was refused. While normal pictures are refused too, or the refusal has
+    /// another reason, the control proves nothing.
+    static func isRefusedAsShadow(_ refusal: CaptureMeasurement.Refusal?, normal: (pictures: Int, trials: Int)) -> Bool {
+        refusal == .border && normal.trials > 0 && normal.pictures == normal.trials
     }
 
     /// S9: the lists were read right before and right after one capture.
@@ -105,9 +106,11 @@ enum CaptureRules {
             ("B and what surrounds it fit on every display", hasRoom),
             ("a display without room", placeOfB(in: CGRect(x: 0, y: 25, width: 1024, height: 550)) == nil),
             ("inside", isInside(5, 6, 5, 6)), ("starts before", !isInside(4, 6, 5, 9)), ("ends after", !isInside(6, 10, 5, 9)),
-            ("refused by screenRect", isRefusedByScreenRect(isHit: true, .screenRect)),
-            ("refused by a lookup", !isRefusedByScreenRect(isHit: true, .lookup)),
-            ("refused without a hit", !isRefusedByScreenRect(isHit: false, .screenRect)),
+            ("refused as a shadow", isRefusedAsShadow(.border, normal: (5, 5))),
+            ("refused for another reason", ![nil, .screenRect, .pictureSize].contains { isRefusedAsShadow($0, normal: (5, 5)) }),
+            ("every picture is refused", !isRefusedAsShadow(.border, normal: (0, 5))),
+            ("a normal picture is refused", !isRefusedAsShadow(.border, normal: (4, 5))),
+            ("no normal picture was tried", !isRefusedAsShadow(.border, normal: (0, 0))),
             ("removed during", wasRemoved(2, before: [1, 2], after: [1])),
             ("removed before", !wasRemoved(2, before: [1], after: [1])), ("still there", !wasRemoved(2, before: [1, 2], after: [1, 2])),
             ("error by the removal", [.geometryUncertain, .notOnScreen, .unavailable].allSatisfy(isExplainedByRemoval)),

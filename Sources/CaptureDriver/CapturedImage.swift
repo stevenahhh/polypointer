@@ -83,7 +83,7 @@ struct CaptureGeometry: Equatable {
 }
 
 /// The asked size says nothing about a shadow, because the system stretches whatever it draws to it.
-/// But a shadow fades out on all four sides, so nothing solid touches the border of such a picture.
+/// But a shadow fades out on all four sides, and content that was not stretched ends before one of them.
 enum WindowBorder {
     /// Of 255. A translucent window lies above it.
     private static let faint: UInt8 = 25
@@ -91,10 +91,11 @@ enum WindowBorder {
     /// Nothing at all was drawn, not even a shadow, as for a window that has not drawn itself yet.
     static func isBlank(_ image: CGImage) -> Bool { strongestAlpha(in: image) == 0 }
 
-    /// True when all four outermost lines are nearly transparent: a shadow, or a window that draws
-    /// nothing up to its frame, which looks the same. Also true when it cannot be told.
-    static func isEmpty(in image: CGImage) -> Bool {
-        strongestAlphas(in: image).allSatisfy { ($0 ?? 0) <= faint }
+    /// True when one of the four outermost lines is nearly transparent: a shadow, content that does not
+    /// fill the picture, or a window that draws nothing up to its frame, which looks the same. Also true
+    /// when it cannot be told.
+    static func hasGap(in image: CGImage) -> Bool {
+        strongestAlphas(in: image).contains { ($0 ?? 0) <= faint }
     }
 
     /// Of the top, bottom, left and right line. Nil where it cannot be told.

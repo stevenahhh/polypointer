@@ -57,6 +57,13 @@ enum OverlayCheck {
         let drag = OverlayPoster.dragEvent(to: CGPoint(x: 12, y: 34), tag: 5)
         check("10a: a drag carries the tag", drag?.type == .leftMouseDragged && drag?.location == CGPoint(x: 12, y: 34)
             && drag?.getIntegerValueField(.eventSourceUserData) == 5)
+        let stop = CGRect(x: 10, y: 30, width: 200, height: 22)
+        let items = [MenuItemPlace(title: "Running", frame: CGRect(x: 10, y: 8, width: 200, height: 22)), MenuItemPlace(title: "Stop", frame: stop)]
+        check("10c: the item is found where it is, and only if it is the only one", MenuItemPlace.only("Stop", in: items) == stop
+            && MenuItemPlace.only("Stop", in: items + items) == nil && MenuItemPlace.only("Stop", in: [MenuItemPlace(title: "Stop", frame: .zero)]) == nil
+            && MenuItemPlace.only("", in: [MenuItemPlace(title: "", frame: stop)]) == nil)
+        let taken = OverlayCases.menuClick(stopped: false, menuClosed: true), ignored = OverlayCases.menuClick(stopped: false, menuClosed: false)
+        check("10c: a click that the menu took must stop", taken.failed == ["stopped": 0] && ignored.failed.isEmpty && !ignored.notMeasured.isEmpty)
         check("no shortcut in the menu", OverlayCases.shortcut(in: "Stop All Agents") == nil)
 
         checkRules(check)

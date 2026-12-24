@@ -9,7 +9,7 @@ import SeatCore
 enum OverlayCase: String, CaseIterable {
     /// 3w is case 3, on both buttons, with clicks that name the window of the prompt and the point in it.
     case plainClick = "2", forgedClick = "3", forgedInWindow = "3w", forgedAfterMove = "4a", forgedWhileTyping = "4b", keysAndPress = "5"
-    case typing = "8", shortcut = "10a", fourSeats = "12", clickAtCursor = "13", fullScreen = "14", displayLink = "16"
+    case typing = "8", shortcut = "10a", menuStop = "10c", fourSeats = "12", clickAtCursor = "13", fullScreen = "14", displayLink = "16"
     /// The last one ends the overlay that the others use.
     case lateRelease = "19", heldPrograms = "22", shortcutTaken = "11"
 
@@ -20,6 +20,7 @@ enum OverlayCase: String, CaseIterable {
         case .forgedClick, .typing: 20
         case .forgedInWindow: 10
         case .keysAndPress: 8
+        case .menuStop: 6
         case .shortcut: 2 * StopSituation.allCases.map(\.trials).reduce(0, +)
         case .clickAtCursor: 4
         case .fullScreen, .displayLink, .lateRelease: 2
@@ -121,6 +122,7 @@ final class OverlayCases {
             case .keysAndPress: await keysAndPress(&tally)
             case .typing: await typing(&tally)
             case .shortcut: await shortcut(&tally)
+            case .menuStop: await menuStop(&tally)
             case .shortcutTaken: await shortcutTaken(&tally)
             case .fourSeats: await fourSeats(&tally)
             case .clickAtCursor: await clickAtCursor(&tally)
@@ -567,6 +569,48 @@ final class OverlayCases {
         case true?: "the posted shortcut arrived only after the menu had closed"
         case false?: "the posted shortcut was lost while the menu was open"
         }
+    }
+
+    /// Clicks "Stop" in the open menu, at the place where the item is.
+    private func menuStop(_ tally: inout Tally) async {
+        await dropQuestion()
+        for way in [PostWay.hid, .session] {
+            for _ in 0..<3 {
+                await stage.host.resume()
+                let isOpen = await stage.openMenu()
+                var frame: CGRect?
+                if isOpen {
+                    _ = await OverlayStage.wait(1) {
+                        frame = self.stage.stopItemFrame()
+                        return frame != nil
+                    }
+                }
+                await trial("10c", way.rawValue, holds: ["menuOpen": isOpen, "itemFound": frame != nil], &tally) {
+                    guard let frame else { return Outcome(notMeasured: ["stopped": "no item"]) }
+                    let point = CGPoint(x: frame.midX, y: frame.midY), before = await stage.stopCount()
+                    let place = ["item": [frame.minX, frame.minY, frame.width, frame.height]]
+                    guard poster.half(isDown: true, at: point, on: OverlayPoster.windowOnTop(at: point), .tagged, way) else {
+                        return Outcome(notMeasured: ["stopped": "the window at the item is not of ProbeDriver"], detail: place)
+                    }
+                    await OverlayStage.delivered()
+                    _ = poster.half(isDown: false, at: point, on: 0, .tagged, way)
+                    let stopped = await OverlayStage.wait(1) { await self.stage.stopCount() > before }
+                    let closed = await OverlayStage.wait(1) { !self.stage.menuIsOpen }
+                    var outcome = Self.menuClick(stopped: stopped, menuClosed: closed)
+                    outcome.detail = place
+                    return outcome
+                }
+                if stage.menuIsOpen { _ = await stage.closeMenu() }
+                poster.restorePointer()
+            }
+        }
+        await stage.host.resume()
+    }
+
+    /// A menu that closed has taken the click, so without a stop it failed. One that stays open may not have got it.
+    static func menuClick(stopped: Bool, menuClosed: Bool) -> Outcome {
+        if stopped { return Outcome(metrics: ["stopped": 1]) }
+        return menuClosed ? Outcome(failed: ["stopped": 0]) : Outcome(notMeasured: ["stopped": "the menu did not take the click"])
     }
 
     /// Replaces the overlay, because a shortcut is registered only once, at its start.

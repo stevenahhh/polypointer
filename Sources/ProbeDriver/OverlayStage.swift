@@ -89,6 +89,17 @@ final class ScriptedDirectory: SeatDirectory {
 }
 
 /// The action behind one prompt.
+struct MenuItemPlace {
+    let title: String
+    let frame: CGRect
+
+    /// The frame of the item with this title, if there is exactly one and it can be seen.
+    static func only(_ title: String, in items: [MenuItemPlace]) -> CGRect? {
+        let found = items.filter { $0.title == title }
+        return found.count == 1 && !title.isEmpty && !found[0].frame.isEmpty ? found[0].frame : nil
+    }
+}
+
 /// Why an action brought up no prompt.
 struct NoPrompt: Error { let reason: String }
 
@@ -312,6 +323,38 @@ final class OverlayStage {
         }
         CFRunLoopWakeUp(CFRunLoopGetMain())
         return await Self.wait(1) { self.menuIsOpen }
+    }
+
+    /// Where the open menu shows its item for the stop, global with the origin at the top left, as macOS tells
+    /// assistive software. Nil when that is not certain. Must be called on the main thread, like every such question
+    /// to the own process.
+    func stopItemFrame() -> CGRect? {
+        let app = AXUIElementCreateApplication(getpid())
+        func read(_ name: String, of element: AXUIElement) -> CFTypeRef? {
+            var value: CFTypeRef?
+            return AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success ? value : nil
+        }
+        guard let bar = read(kAXExtrasMenuBarAttribute, of: app), CFGetTypeID(bar) == AXUIElementGetTypeID() else { return nil }
+        var items: [MenuItemPlace] = []
+        var level = [bar as! AXUIElement]
+        // The menu bar, its icon, the menu and the items.
+        for _ in 0..<4 {
+            for element in level where read(kAXRoleAttribute, of: element) as? String == kAXMenuItemRole {
+                var origin = CGPoint.zero, size = CGSize.zero
+                guard let place = read(kAXPositionAttribute, of: element), let extent = read(kAXSizeAttribute, of: element),
+                      AXValueGetValue(place as! AXValue, .cgPoint, &origin), AXValueGetValue(extent as! AXValue, .cgSize, &size)
+                else { continue }
+                items.append(MenuItemPlace(title: read(kAXTitleAttribute, of: element) as? String ?? "", frame: CGRect(origin: origin, size: size)))
+            }
+            level = level.flatMap { read(kAXChildrenAttribute, of: $0) as? [AXUIElement] ?? [] }
+        }
+        guard let frame = MenuItemPlace.only(stopTitle, in: items) else { return nil }
+        // The same question from the other side: what is at that point?
+        var found: AXUIElement?
+        guard AXUIElementCopyElementAtPosition(app, Float(frame.midX), Float(frame.midY), &found) == .success, let found,
+              read(kAXTitleAttribute, of: found) as? String == stopTitle
+        else { return nil }
+        return frame
     }
 
     func closeMenu() async -> Bool {

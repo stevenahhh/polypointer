@@ -57,6 +57,7 @@ DISPLAYS_CHANGED = "displaysChanged"
 ABORT_CAUSES = (*OUTSIDE_CAUSES, "secureInput", DISPLAYS_CHANGED, *SUSPECT_CAUSES)
 INTERFERENCE_KEYS = {"otherProcessActivation": {"kind", "pid", "startedAt", "ancestors"}}
 COUNTED_STATES = ("clean", "lost", "overlong", "unfinished", "failed")
+SET_ASIDE = "setAside"  # passed, but by a measurement too coarse to count
 FAILED_STATES = ("lost", "overlong", "unfinished", "failed")
 LOG_NAME = re.compile(r"(.+)-([1-9][0-9]*)\.jsonl")
 IGNORED_FILES = {".gitkeep", ".DS_Store"}
@@ -65,7 +66,7 @@ GATE_SPEC_KEYS = {"subs", "settings", "optionalFailuresDecide", "requiresGates",
                   "replaysKeys"}
 SUB_KEYS = {"required", "minValidTrials", "belowMinTrials", "minPassRate", "maxInvalidShare", "maxTrialSeconds",
             "measuresCursor", "preconditions", "interference", "metrics", "passRequires", "trialsPerVariant", "requires",
-            "untestedWhen"}
+            "untestedWhen", "setAside"}
 DEPENDENCY_PREFIX = "gate:"
 
 
@@ -227,6 +228,12 @@ def check_sub_rule(where, rule, subs):
         if condition.get("metric") not in metrics or condition.get("stat") not in STATS \
                 or set(condition) != {"metric", "stat", "below"} or not is_number(condition["below"]):
             raise GateError(f"{where}: bad untestedWhen")
+    aside = rule.get("setAside")
+    if aside is not None and (not isinstance(aside, dict) or set(aside) != {"metric", "above", "maxTrials"}
+                              or aside["metric"] not in metrics or metrics[aside["metric"]].get("bounds")
+                              or not is_number(aside["above"]) or not is_int(aside["maxTrials"])
+                              or aside["maxTrials"] < rule["minValidTrials"]):
+        raise GateError(f"{where}: bad setAside, it needs a metric without bounds, 'above' and 'maxTrials'")
     for needed in rule.get("requires", []):
         if needed not in subs:
             raise GateError(f"{where}: requires unknown sub-verdict {needed}")
@@ -234,8 +241,9 @@ def check_sub_rule(where, rule, subs):
 
 def required_metrics(rule):
     """Metrics every trial that acted must measure, or list as not measured: the bounded ones, those
-    a pass requires, and those that decide untested."""
+    a pass requires, and those that decide untested or whether a pass counts."""
     names = {name for name, declared in rule["metrics"].items() if declared.get("bounds")}
+    names |= {rule["setAside"]["metric"]} if "setAside" in rule else set()
     return names | set(rule.get("passRequires", {})) | {c["metric"] for c in rule.get("untestedWhen", [])}
 
 
@@ -291,8 +299,8 @@ class Log:
         self.stop, self.unfinished, self.began = end["t"], unfinished, meta is not NEVER_BEGAN
         self.settings = json.dumps(meta["settings"], sort_keys=True)
         self.key = (meta["osBuild"], meta["build"], self.settings)
-        self.valid = sum(state in COUNTED_STATES for _, state in trials)
-        self.passes = sum(trial["pass"] for trial, state in trials if state == "clean")
+        self.valid = sum(state in (*COUNTED_STATES, SET_ASIDE) for _, state in trials)
+        self.passes = sum(trial["pass"] for trial, state in trials if state in ("clean", SET_ASIDE))
         cause = end.get("cause")
         short = cause is None and self.valid < meta["planned"]
         self.ending = f"aborted: {cause}" if cause else \
@@ -447,6 +455,7 @@ def trial_state(trial, rule, acted_before):
       lost        a precondition failed after an earlier trial acted, without an accepted cause: a late
                   effect of that trial looks exactly like this
     Not counted:
+      setAside    it passed, but a metric is above the limit of the rule `setAside`
       cut         a cause from outside cut it off, or the Mac slept or was locked before it ended
       unclear     the same, where the thing under test can cause such input itself, or where the trial
                   ended without a pass and may have failed before: blocks a go
@@ -460,6 +469,9 @@ def trial_state(trial, rule, acted_before):
         return "overlong"
     cause, cursor = trial.get("cause"), rule.get("measuresCursor")
     if cause is None and not trial["outside"]:
+        aside = rule.get("setAside")
+        if not trial["interference"] and aside and trial["pass"] and trial["metrics"][aside["metric"]] > aside["above"]:
+            return SET_ASIDE
         return "interfered" if trial["interference"] else "clean"
     # A sleep or lock excuses no crash: what cut the trial off comes first.
     if cause and cause not in OUTSIDE_CAUSES or (cursor and cause == "pointerMoved"):
@@ -702,8 +714,10 @@ def statistics(values):
             "p50": rank(0.50), "p95": rank(0.95), "p99": rank(0.99)}
 
 
-def reasons_of(trial, state):
+def reasons_of(rule, trial, state):
     """What the gate file tallies for a trial that is not clean."""
+    if state == SET_ASIDE:
+        return [f"{state}:{rule['setAside']['metric']}"]
     if state in ("interfered", "explained"):
         kinds = {item["kind"] for item in trial["interference"]} | ({trial["outside"]} - {None})
         return sorted(f"{state}:{kind}" for kind in kinds)
@@ -718,11 +732,12 @@ def judge(rule, records):
     proof. Only what is left is a go."""
     acted = [t for t, state in records if state in ("clean", "interfered", "overlong", "failed")]
     counted = [(t, state) for t, state in records if state in COUNTED_STATES]
-    trials, invalid = len(counted), len(records) - len(counted)
+    aside = sum(state == SET_ASIDE for _, state in records)
+    trials, invalid = len(counted), len(records) - len(counted) - aside
     passes = sum(t["pass"] and state == "clean" for t, state in counted)
     by_reason, unmeasured, variants = {}, {}, {}
     for trial, state in records:
-        for name in reasons_of(trial, state):
+        for name in reasons_of(rule, trial, state):
             by_reason[name] = by_reason.get(name, 0) + 1
     for trial in acted:
         for name, why in trial["notMeasured"].items():
@@ -761,6 +776,8 @@ def judge(rule, records):
         missing.append("a trial was cut off, and it may have failed before or caused that itself")
     if trials < rule["minValidTrials"]:
         missing.append(f"{trials} valid trials, needs {rule['minValidTrials']}")
+    if aside and trials + aside > rule["setAside"]["maxTrials"]:
+        missing.append(f"{trials + aside} trials with those set aside, at most {rule['setAside']['maxTrials']} may be made")
     missing += [f"{name} was not measured in every trial" for name in sorted(required_metrics(rule) & set(unmeasured))]
     for variant, least in rule.get("trialsPerVariant", {}).items():
         have = variants.get(variant, {"trials": 0})["trials"]

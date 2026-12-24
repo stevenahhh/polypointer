@@ -337,8 +337,8 @@ final class CaptureCases {
                 continue
             }
             await settle()
-            for _ in 0..<(limit ?? 3) {
-                await run(variant: state, holds: ["reached": true]) { trial in
+            await untilValid(limit ?? 3, state) {
+                await self.run(variant: state, holds: ["reached": true]) { trial in
                     await self.expectError([.notOnScreen], scene, trial)
                 }
             }
@@ -485,7 +485,6 @@ final class CaptureCases {
     }
 
     private func attached() async throws {
-        var cursorOver = 0
         for (what, size) in [("sheet", CGSize(width: 640, height: 520)), ("popover", CGSize(width: 300, height: 200)),
                              ("menu", CGSize(width: 200, height: 120))] {
             let scene = try await place(Self.base)
@@ -507,26 +506,26 @@ final class CaptureCases {
                     before: before)
             }
             let wanted = limit ?? 5
-            var shown = 0
-            for _ in 0..<wanted {
-                await run(variant: what, holds: ["attachedOnScreen": isShown()]) { trial in
+            await untilValid(wanted, what) {
+                await self.run(variant: what, holds: ["attachedOnScreen": isShown()]) { trial in
                     var outcome = await self.expectImage(scene, trial)
                     let isStillShown = isShown()
-                    if isStillShown { shown += 1 }
+                    if isStillShown { outcome.tally[what] = 1 }
                     outcome.metrics["attachedOnScreen"] = isStillShown ? 1 : 0
                     let frame = await self.session.request(["cmd": "state"])
                         .flatMap { ($0.fields["frames"] as? [String: Any])?["B"] as? [String: Any] }.flatMap(Self.rect)
                     let isOver = CGEvent(source: nil).flatMap { event in frame.map { $0.contains(event.location) } } ?? false
-                    if isOver { cursorOver += 1 }
+                    if isOver { outcome.tally["cursorOverB"] = 1 }
                     outcome.metrics["cursorOverB"] = isOver ? 1 : 0
                     return outcome
                 }
             }
+            let shown = tally[what, default: 0]
             if shown < wanted { untested.append("\(what) on the screen in \(shown) of \(wanted) captures") }
             try await ask("detach", [:])
             await settle()
         }
-        if cursorOver == 0 { untested.append("the cursor over B") }
+        if tally["cursorOverB"] == nil { untested.append("the cursor over B") }
     }
 
     private func whileTyping() async throws {
@@ -641,19 +640,27 @@ final class CaptureCases {
         _ count: Int, variant: String? = nil, holds: [String: Bool] = [:], key: String,
         _ act: @escaping (GateLog.Trial) async -> Outcome
     ) async throws {
-        var done = 0
-        for _ in 0..<(count + 3) where done < count {
+        try await untilValid(count, variant ?? name) {
             guard let state = await session.request(["cmd": "state"]) else { throw Failure(description: "the target is gone") }
             let known = holds.merging([
                 "targetActive": state.bool("active") == true, "\(key.lowercased())Key": state.string("key") == key,
                 "bVisible": (state.fields["visible"] as? [String])?.contains("B") == true,
                 "bInPlace": placed.map(isInPlace) ?? false,
             ]) { $1 }
-            if await run(variant: variant, holds: known, act) { done += 1 } else if known.values.contains(false) {
-                try await focus(key)
-            }
+            let isValid = await self.run(variant: variant, holds: known, act)
+            if !isValid, known.values.contains(false) { try await self.focus(key) }
+            return isValid
         }
-        if done < count { untested.append("\(variant ?? name): \(done) of \(count) valid trials") }
+    }
+
+    /// Makes up to three more trials for those that another app interfered with. What is still missing
+    /// then is untested.
+    private func untilValid(_ count: Int, _ what: String, _ trial: () async throws -> Bool) async rethrows {
+        var done = 0
+        for _ in 0..<(count + 3) where done < count {
+            if try await trial() { done += 1 }
+        }
+        if done < count { untested.append("\(what): \(done) of \(count) valid trials") }
     }
 
     @discardableResult

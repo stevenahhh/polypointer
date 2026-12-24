@@ -135,6 +135,10 @@ actor SeatSession {
 
     private func perform(_ intent: Intent, _ arguments: ToolArguments) async throws(ToolProblem) -> Outcome {
         let risk = try arguments.declaredRisk()
+        if let window = await engine.leasedWindow(for: seat) { try await requireKnown(window) }
+        // From here to the engine nothing else runs in this session. An action that got there after
+        // `finish` would have a receipt that nobody is told of.
+        guard !closed else { throw ToolProblem(.unknownSeat) }
         guard undelivered.count < Self.keptReceipts else {
             throw ToolProblem(
                 code: "receipts_pending", message: "Read the earlier receipts in this result first. Nothing was done."
@@ -160,6 +164,14 @@ actor SeatSession {
             await Result { () async throws(PerceptionError) in try await windows.windows() }
         })
         return try Self.value(raced).filter { !denyList.denies($0.bundleIdentifier) }
+    }
+
+    /// The engine checks the app of a window only when it is leased. If it counts as denied or
+    /// unidentified later, or the window is gone, the lease is worth nothing here, and the answer is
+    /// the one for a window that does not exist. The lease itself ends only when the engine is told
+    /// that the window closed or the seat takes another one.
+    private func requireKnown(_ window: WindowRef) async throws(ToolProblem) {
+        guard try await catalog().contains(where: { $0.window == window }) else { throw .windowGone }
     }
 
     private func listWindows() async throws(ToolProblem) -> Outcome {
@@ -213,12 +225,14 @@ actor SeatSession {
     }
 
     /// Reads the leased window for at most `duration`, and only while the seat keeps it: a lease
-    /// that ends or moves ends the read, and nothing read from the window is returned.
+    /// that ends or moves ends the read, and nothing read from the window is returned. The same
+    /// holds when the agent may no longer know of the window after the read.
     private func whileLeased<T: Sendable>(
         for duration: Duration, _ read: @escaping @Sendable (WindowRef) async -> Result<T, PerceptionError>
     ) async throws(ToolProblem) -> Raced<Result<T, PerceptionError>> {
         let events = engine.cursorEvents()
         guard let window = await engine.leasedWindow(for: seat) else { throw .noLease }
+        try await requireKnown(window)
         let raced = await race(
             until: clock.now + duration, on: clock,
             { [seat] () -> Result<T, PerceptionError>? in
@@ -234,6 +248,8 @@ actor SeatSession {
             { await read(window) }
         )
         guard await engine.leasedWindow(for: seat) == window else { throw .noLease }
+        if case .cancelled = raced { return .cancelled }
+        try await requireKnown(window)
         switch raced {
         case .value(let result?): return .value(result)
         case .value(nil): throw .noLease

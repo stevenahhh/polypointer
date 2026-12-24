@@ -22,19 +22,20 @@ public struct SeatServerLimits: Sendable {
     public var backlogBytes = 64 << 20
     public var concurrentCalls = 8
     /// Requests of one client that may wait for their answer, which includes answers still being
-    /// written. At this number the server stops reading from the connection and goes on as answers
-    /// are written. Nothing is dropped: what the client sent stays in the socket, and its own writes
-    /// block once that is full. So a client has to read while it writes; one that never reads is
-    /// cut off after `sendTimeout`.
-    ///
-    /// A `notifications/cancelled` waits in the same line. The limit is far above the calls that can
-    /// run for long, so a pause means that answers wait for the client: as soon as it reads, the
-    /// cancellation arrives. Keep it above `concurrentCalls` plus `subscriptionStreams`.
+    /// written. While this many wait, no further message of that client starts. The server goes on
+    /// reading, so a cancellation of an open or a waiting request and the end of the input act at
+    /// once. Keep it above `concurrentCalls` plus `subscriptionStreams`.
     ///
     /// It also limits the messages in one batch. Only protocol 2025-03-26 has batches; it says that
     /// a server must support receiving them and names no size. So every request of a larger batch
     /// is answered, with an error, and nothing in it is performed.
     public var unansweredRequests = 64
+    /// Bytes of one client's messages that may wait to start, counted with 256 more for each. At
+    /// this size the server stops reading until some of them started, so the client's writes block.
+    /// Nothing is dropped, and the end of the input still acts at once: what has not started then
+    /// never does. A cancellation, however, is not seen before the messages in front of it are read.
+    /// The instructions tell clients so. One that never reads is cut off after `sendTimeout`.
+    public var heldBytes = 1 << 20
     /// Connections in any state, including those that wait for the human.
     public var connections = 16
 
@@ -149,7 +150,8 @@ public actor SeatServer {
         switch await approvals.answer(for: app) {
         case .approved: break
         case .denied: return .deniedByPerson
-        case nil: return .noAnswer
+        case .unanswered: return .noAnswer
+        case .onHold: return .onHold
         }
         // The question can stay open for a minute; the peer and its parent must still be the same.
         guard PeerToken(socket: descriptor) == peer else { return .peer(.notTheRelay) }
@@ -230,7 +232,7 @@ public actor SeatServer {
 /// Why a connection ended before it got a seat. The messages are fixed text without quotes.
 private enum ConnectionRefusal: Error {
     case peer(PeerRefusal)
-    case deniedByPerson, noAnswer, noFreeSeat, tooManyConnections, hostStopping
+    case deniedByPerson, noAnswer, onHold, noFreeSeat, tooManyConnections, hostStopping
 
     var message: String {
         switch self {
@@ -239,7 +241,9 @@ private enum ConnectionRefusal: Error {
         case .peer(.launcherChanged): "The program that started the relay has become another program."
         case .peer(.launcherUnidentified): "The program that started the relay could not be identified."
         case .deniedByPerson: "The person did not allow this program to connect."
-        case .noAnswer: "The person did not answer the connection request."
+        case .noAnswer: "The person did not answer the connection request in time."
+        case .onHold:
+            "The person was not asked, because this program asked recently. Wait before you connect again. The person can let the next request through from the Polypointer menu."
         case .noFreeSeat: "All \(EngineLimits.maxSeats) seats are in use."
         case .tooManyConnections: "Too many connections are open."
         case .hostStopping: "Polypointer is closing."

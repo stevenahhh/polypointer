@@ -144,10 +144,19 @@ public struct LaunchRequest: Hashable, Sendable {
     public init(app: LaunchingApp) { self.app = app }
 }
 
+public enum LaunchAnswer: Hashable, Sendable {
+    case approved, denied
+    /// Nobody answered, for example because too many questions were open.
+    case unanswered
+    /// The human was not asked, because this program asked a short while ago. How long it has to wait
+    /// can depend on other programs, so no time is given.
+    case onHold
+}
+
 /// Asks the human whether a launching app may connect agents. An implementation accepts only
 /// hardware input and closes the prompt when its task is cancelled.
 public protocol LaunchPrompt: Sendable {
-    /// Nil when nobody answered, for example because too many questions were open. That refuses this
-    /// connection, but unlike a denial it is not remembered.
-    func ask(_ request: LaunchRequest) async -> ConfirmationAnswer?
+    /// Only `approved` and `denied` are remembered. The other answers refuse this connection, and a
+    /// later one asks again.
+    func ask(_ request: LaunchRequest) async -> LaunchAnswer
 }

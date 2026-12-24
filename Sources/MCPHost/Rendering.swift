@@ -112,7 +112,7 @@ extension ToolProblem {
     static let noLease = ToolProblem(code: "lease_lost", message: "You hold no window, or lost it during the call. Use window_lease first.")
     static let timedOut = ToolProblem(code: "timed_out", message: "The app being read did not answer in time.")
     static let cancelled = ToolProblem(code: "cancelled", message: "The call was cancelled.")
-    static let windowGone = ToolProblem(code: "window_gone", message: "There is no such window. Call windows_list again.")
+    static let windowGone = ToolProblem(code: "window_gone", message: "windows_list has no such window. Call it again.")
 
     /// The engine refuses windows of denied apps too. `SeatSession` hides them before it asks, and
     /// this keeps the answer the same should one ever get that far.

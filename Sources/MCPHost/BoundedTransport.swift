@@ -4,28 +4,59 @@ import MCP
 import SeatCore
 
 /// One client's connection, bounded in both directions. It cuts off a client that stops reading, so
-/// its answers cannot pile up or hold its seat forever, says which messages were written, and reads
-/// the next message only while fewer than `unansweredLimit` requests wait for their answer.
+/// its answers cannot pile up or hold its seat forever, and says which messages were written.
+///
+/// It always reads, whatever is open, so that it hears a cancellation and the end of the input at
+/// once. What it holds back is the start of new messages: they wait in `held` while
+/// `unansweredLimit` requests are open. Only when `heldLimit` bytes wait does it stop reading, and
+/// then it still notices the end of the input; a cancellation behind those bytes has to wait.
 ///
 /// It reads the socket itself, because the SDK's transport reads ahead without a limit. `wrapped`
 /// only writes.
 actor BoundedTransport: TransportWrapper {
+    /// A message that has not started.
+    private struct Held {
+        var message: Data
+        var requests: Set<ID> = []
+        /// `message` is not from the client but the answer that refuses what it sent.
+        var isRefusal = false
+
+        /// The bookkeeping counts too, or many tiny messages would cost far more than the limit.
+        var cost: Int { message.count + 256 }
+    }
+
+    /// Longer ids are refused: the SDK drops error answers that are too large, and this connection
+    /// would then wait for them forever.
+    static let longestID = 1024
+
     nonisolated let wrapped: any Transport
     private let socket: SocketLines
     private let clock: any EngineClock
     private let timeout: Duration
     private let backlog: Int
     private let unansweredLimit: Int
+    private let heldLimit: Int
     private let written: @Sendable (Data) async -> Void
 
     private var unsent = 0
     private var sending = 0
+    private var refusing = 0
     private var waitingForSends: [CheckedContinuation<Void, Never>] = []
     /// The ids of the requests in every message whose answer has not begun to be written. A batch is
     /// one message with one answer.
     private var unanswered: [Set<ID>] = []
-    private var ended = false
-    private var pause: CheckedContinuation<Void, Never>?
+    private var held: [Held] = []
+    private var heldCost = 0
+    /// Cancellations of open requests. They overtake everything that is held.
+    private var urgent: [Data] = []
+
+    private var reader: Task<Void, Never>?
+    private var inputEnded = false
+    private var failure: (any Error)?
+    /// The server waits for a message that may start.
+    private var serverWaits: CheckedContinuation<Void, Never>?
+    /// The reader waits for `held` to shrink.
+    private var readerWaits: CheckedContinuation<Void, Never>?
 
     init(
         _ wrapped: any Transport, reading descriptor: Int32, clock: any EngineClock, limits: SeatServerLimits,
@@ -37,72 +68,161 @@ actor BoundedTransport: TransportWrapper {
         timeout = limits.sendTimeout
         backlog = limits.backlogBytes
         unansweredLimit = limits.unansweredRequests
+        heldLimit = limits.heldBytes
         self.written = written
     }
 
     // MARK: Reading
 
-    /// The server iterates this once. Each step reads one message, and none is read ahead.
+    /// The server iterates this once.
     func receive() async -> AsyncThrowingStream<Data, any Error> {
-        AsyncThrowingStream { try await self.next() }
+        if reader == nil { reader = Task { await self.readAll() } }
+        return AsyncThrowingStream { try await self.next() }
     }
 
-    var isPaused: Bool { pause != nil }
+    /// Whether messages wait for others to be answered.
+    var isHolding: Bool { serverWaits != nil && !held.isEmpty }
 
-    private func next() async throws -> Data? {
-        while true {
-            while isFull, !ended { await waitForRoom() }
-            guard !ended, let message = try await socket.next() else { return nil }
-            let parts = Envelope.parts(of: message)
-            guard parts.count > unansweredLimit else {
-                note(parts)
-                return message
+    var isReading: Bool { !inputEnded && readerWaits == nil }
+
+    private func readAll() async {
+        do {
+            // Checked again after the read: nothing may start once the connection was cut.
+            while !inputEnded, let message = try await socket.next(), !inputEnded {
+                take(message)
+                if heldCost >= heldLimit { await waitForSpace() }
             }
-            await refuseBatch(parts)
+        } catch {
+            failure = error
         }
+        inputDidEnd()
     }
 
-    private func refuseBatch(_ parts: [Envelope]) async {
-        let error: Value = [
-            "code": -32600,
-            "message": .string("A batch may hold at most \(unansweredLimit) messages. Nothing in this one was performed."),
-        ]
-        let answers = parts.compactMap { part in
-            part.method == nil ? nil : part.id.map { Value.object(["jsonrpc": "2.0", "id": $0.value, "error": error]) }
-        }
-        let answer = answers.isEmpty ? Value.object(["jsonrpc": "2.0", "id": .null, "error": error]) : .array(answers)
-        // A failed send ends the connection, which the next round of the caller sees.
-        guard let data = try? JSONEncoder().encode(answer) else { return }
-        try? await send(data, options: TransportSendOptions())
-    }
-
-    private var isFull: Bool { unanswered.reduce(sending) { $0 + $1.count } >= unansweredLimit }
-
-    /// Nobody reads during a pause, so the end of the connection is watched for separately.
-    private func waitForRoom() async {
-        let watch = HangUpWatch(socket.descriptor) { [weak self] in Task { await self?.end() } }
-        await withCheckedContinuation { pause = $0 }
+    /// Nobody reads meanwhile, so the end of the input is watched for separately.
+    private func waitForSpace() async {
+        let watch = EndOfInputWatch(socket.descriptor) { [weak self] in Task { await self?.inputDidEnd() } }
+        while heldCost >= heldLimit, !inputEnded { await withCheckedContinuation { readerWaits = $0 } }
         watch?.cancel()
     }
 
-    private func end() {
-        ended = true
-        resumeReading()
+    private func inputDidEnd() {
+        inputEnded = true
+        Self.resume(&readerWaits)
+        Self.resume(&serverWaits)
     }
 
-    private func resumeReading() {
-        pause?.resume()
-        pause = nil
+    private static func resume(_ waiter: inout CheckedContinuation<Void, Never>?) {
+        waiter?.resume()
+        waiter = nil
     }
 
-    private func note(_ parts: [Envelope]) {
-        let requests = Set(parts.compactMap { $0.method == nil ? nil : $0.id })
-        if !requests.isEmpty { unanswered.append(requests) }
-        // The SDK sends no answer to a cancelled request, unless it is already being written.
-        for part in parts where part.method == CancelledNotification.name {
-            guard let id = part.cancelled, let index = unanswered.firstIndex(where: { $0.contains(id) }) else { continue }
+    /// The next message for the server. After the end of the input it still gets what may start
+    /// without waiting; the rest never starts.
+    private func next() async throws -> Data? {
+        while true {
+            if !urgent.isEmpty { return urgent.removeFirst() }
+            if let message = startHeld() { return message }
+            if inputEnded {
+                if let failure { throw failure }
+                return nil
+            }
+            await withCheckedContinuation { serverWaits = $0 }
+        }
+    }
+
+    private var isFull: Bool { unanswered.reduce(sending + refusing) { $0 + $1.count } >= unansweredLimit }
+
+    private func startHeld() -> Data? {
+        while !isFull, !held.isEmpty {
+            let first = removeHeld(at: 0)
+            if first.isRefusal {
+                refuse(with: first.message)
+            } else {
+                if !first.requests.isEmpty { unanswered.append(first.requests) }
+                return first.message
+            }
+        }
+        return nil
+    }
+
+    private func hold(_ message: Held) {
+        held.append(message)
+        heldCost += message.cost
+        Self.resume(&serverWaits)
+    }
+
+    private func removeHeld(at index: Int) -> Held {
+        let message = held.remove(at: index)
+        heldCost -= message.cost
+        if heldCost < heldLimit { Self.resume(&readerWaits) }
+        return message
+    }
+
+    private func take(_ message: Data) {
+        let parts = Envelope.parts(of: message)
+        guard parts.count <= unansweredLimit else {
+            refuse(parts, "A batch may hold at most \(unansweredLimit) messages. Nothing in this one was performed.")
+            return
+        }
+        guard !parts.contains(where: { $0.hasLongID }) else {
+            refuse(parts, "An id may have at most \(Self.longestID) bytes. Nothing was performed.")
+            return
+        }
+        let own = Set(parts.compactMap(\.request))
+        var rest: Data? = message
+        for part in parts {
+            guard let id = part.cancelled else { continue }
+            rest = rest.flatMap { Envelope.removing(from: $0) { $0.cancelled == id || $0.request == id } }
+            if !own.contains(id) { cancel(id) }
+        }
+        guard let rest else { return }
+        hold(Held(message: rest, requests: own.subtracting(parts.compactMap(\.cancelled))))
+    }
+
+    /// An open request is cancelled by the server. One that has not started never starts. The SDK
+    /// ignores a cancellation of any other request, so it goes no further.
+    private func cancel(_ id: ID) {
+        if let index = unanswered.firstIndex(where: { $0.contains(id) }) {
+            // The SDK sends no answer to a cancelled request, unless it is already being written.
             unanswered[index].remove(id)
             if unanswered[index].isEmpty { unanswered.remove(at: index) }
+            let message: Value = [
+                "jsonrpc": "2.0", "method": .string(CancelledNotification.name), "params": ["requestId": id.value],
+            ]
+            if let data = try? JSONEncoder().encode(message) { urgent.append(data) }
+            Self.resume(&serverWaits)
+        } else if let index = held.firstIndex(where: { $0.requests.contains(id) }) {
+            var message = removeHeld(at: index)
+            guard let rest = Envelope.removing(from: message.message, where: { $0.request == id }) else { return }
+            message.message = rest
+            message.requests.remove(id)
+            held.insert(message, at: index)
+            heldCost += message.cost
+        }
+    }
+
+    /// Queued like any message, so that refusals cannot pile up for a client that does not read.
+    private func refuse(_ parts: [Envelope], _ reason: String) {
+        let error: Value = ["code": -32600, "message": .string(reason)]
+        let answers = parts.compactMap { part in
+            part.request.map { Value.object(["jsonrpc": "2.0", "id": $0.value, "error": error]) }
+        }
+        let answer: Value = switch answers.count {
+        case 0: ["jsonrpc": "2.0", "id": .null, "error": error]
+        case 1 where parts.count == 1: answers[0]
+        default: .array(answers)
+        }
+        guard let data = try? JSONEncoder().encode(answer) else { return }
+        hold(Held(message: data, isRefusal: true))
+    }
+
+    private func refuse(with answer: Data) {
+        refusing += 1
+        Task {
+            // A failed send ends the connection.
+            try? await self.send(answer, options: TransportSendOptions())
+            self.refusing -= 1
+            Self.resume(&self.serverWaits)
         }
     }
 
@@ -118,7 +238,7 @@ actor BoundedTransport: TransportWrapper {
             await disconnect()
             throw MCPError.connectionClosed
         }
-        let answered = Set(Envelope.parts(of: data).compactMap { $0.method == nil ? $0.id : nil })
+        let answered = Set(Envelope.parts(of: data).compactMap(\.answer))
         if let index = unanswered.firstIndex(where: { !$0.isDisjoint(with: answered) }) { unanswered.remove(at: index) }
         unsent += data.count
         sending += 1
@@ -136,7 +256,7 @@ actor BoundedTransport: TransportWrapper {
     private func sendEnded(_ bytes: Int) {
         unsent -= bytes
         sending -= 1
-        if !isFull { resumeReading() }
+        Self.resume(&serverWaits)
         guard sending == 0 else { return }
         for waiter in waitingForSends { waiter.resume() }
         waitingForSends = []
@@ -151,8 +271,12 @@ actor BoundedTransport: TransportWrapper {
 
     /// Returns once nothing uses the descriptor any more.
     func disconnect() async {
-        end()
+        held = []
+        heldCost = 0
+        urgent = []
+        inputDidEnd()
         await socket.close()
+        await reader?.value
         await wrapped.disconnect()
     }
 }
@@ -168,22 +292,45 @@ private extension ID {
 
 /// The parts of a JSON-RPC message that tell which answer it asks for, is, or gives up.
 private struct Envelope: Decodable {
-    private enum Key: String, CodingKey { case id, method, params, requestId }
+    private enum Key: String, CodingKey { case id, method, params, requestId, result, error }
 
-    let id: ID?
-    let method: String?
+    /// The id of a message that gets an answer. The SDK takes one with a result or an error for an
+    /// answer, even if it also has a method.
+    let request: ID?
+    /// The id of an answer.
+    let answer: ID?
+    /// The id of the request that a cancellation gives up.
     let cancelled: ID?
 
     init(from decoder: any Decoder) throws {
         let fields = try? decoder.container(keyedBy: Key.self)
-        id = try? fields?.decode(ID.self, forKey: .id)
-        method = try? fields?.decode(String.self, forKey: .method)
-        cancelled = try? fields?.nestedContainer(keyedBy: Key.self, forKey: .params).decode(ID.self, forKey: .requestId)
+        let id = try? fields?.decode(ID.self, forKey: .id)
+        let method = try? fields?.decode(String.self, forKey: .method)
+        let isAnswer = fields.map { $0.contains(.result) || $0.contains(.error) } ?? false
+        request = method != nil && !isAnswer ? id : nil
+        answer = isAnswer ? id : nil
+        let isCancellation = method == CancelledNotification.name && fields?.contains(.id) == false
+        let params = isCancellation ? try? fields?.nestedContainer(keyedBy: Key.self, forKey: .params) : nil
+        cancelled = try? params?.decode(ID.self, forKey: .requestId)
+    }
+
+    var hasLongID: Bool {
+        if case .string(let text)? = request { text.utf8.count > BoundedTransport.longestID } else { false }
     }
 
     static func parts(of message: Data) -> [Envelope] {
         let decoder = JSONDecoder()
         return (try? decoder.decode([Envelope].self, from: message)) ?? (try? decoder.decode(Envelope.self, from: message)).map { [$0] } ?? []
+    }
+
+    /// The message without the parts that match; nil when nothing is left.
+    static func removing(from message: Data, where matches: (Envelope) -> Bool) -> Data? {
+        let parts = parts(of: message)
+        guard parts.contains(where: matches) else { return message }
+        // Not a batch, so the match is all there is. A batch that cannot be taken apart stays whole.
+        guard let values = try? JSONDecoder().decode([Value].self, from: message) else { return parts.count > 1 ? message : nil }
+        let kept = zip(values, parts).filter { !matches($1) }.map(\.0)
+        return kept.isEmpty ? nil : try? JSONEncoder().encode(kept)
     }
 }
 
@@ -262,17 +409,17 @@ private actor SocketLines {
     }
 }
 
-/// Tells when the other end of a socket was closed, without reading from it. A client that only
-/// ended its input can still read its answers and does not count.
-private final class HangUpWatch: Sendable {
+/// Tells when the other end of a socket ended its input or was closed, without reading from it and
+/// even when unread data is left.
+private final class EndOfInputWatch: Sendable {
     private let source: any DispatchSourceRead
 
-    init?(_ descriptor: Int32, _ hungUp: @escaping @Sendable () -> Void) {
+    init?(_ descriptor: Int32, _ ended: @escaping @Sendable () -> Void) {
         let queue = kqueue()
         guard queue >= 0 else { return nil }
-        // EV_CLEAR reports each change once, so room for writing does not keep waking this up.
+        // EV_CLEAR reports each change once, so unread data does not keep waking this up.
         var change = kevent(
-            ident: UInt(descriptor), filter: Int16(EVFILT_WRITE), flags: UInt16(EV_ADD | EV_CLEAR), fflags: 0, data: 0, udata: nil
+            ident: UInt(descriptor), filter: Int16(EVFILT_READ), flags: UInt16(EV_ADD | EV_CLEAR), fflags: 0, data: 0, udata: nil
         )
         guard kevent(queue, &change, 1, nil, 0, nil) == 0 else {
             close(queue)
@@ -282,7 +429,7 @@ private final class HangUpWatch: Sendable {
         source.setEventHandler {
             var event = kevent()
             var now = timespec()
-            if kevent(queue, nil, 0, &event, 1, &now) > 0, event.flags & UInt16(EV_EOF) != 0 { hungUp() }
+            if kevent(queue, nil, 0, &event, 1, &now) > 0, event.flags & UInt16(EV_EOF) != 0 { ended() }
         }
         source.setCancelHandler { close(queue) }
         source.activate()

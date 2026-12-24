@@ -65,6 +65,41 @@ import Testing
         try await host.stop()
     }
 
+    @Test(arguments: ["com.apple.keychainaccess", nil] as [String?])
+    func aLeaseIsWorthNothingOnceItsAppIsDeniedOrUnidentified(_ identifier: String?) async throws {
+        let backend = FakeBackend(), observer = FakeObserver()
+        let host = try await Host(backend: backend, observer: observer)
+        let client = try await host.seated(FakeCatalog.first)
+        #expect(try await client.click()["outcome"] == "done")
+        host.catalog.reidentify(as: identifier)
+        let missing = try await client.lease(WindowRef(pid: 1, windowID: 99))
+        let point: Value = ["x": 1, "y": 1]
+        let calls: [(String, Value)] = [
+            ("observe", [:]), ("wait_for", ["condition": ["kind": "text_present", "text": "Saved"]]),
+            ("click", ["target": point]), ("type_text", ["text": "a"]), ("press_key", ["key": "a"]),
+            ("scroll", ["target": point]), ("drag", ["from": point, "to": point, "kind": "html5"]),
+        ]
+        for (tool, arguments) in calls {
+            var answer = try await client.call(tool, arguments)
+            answer["earlier_receipts"] = nil
+            #expect(answer == missing, "\(tool)")
+        }
+        #expect(backend.seen.value.count == 1)
+        #expect(!observer.started.value)
+        try await host.stop()
+    }
+
+    @Test func whatWasReadIsDroppedWhenTheAppWasDeniedDuringTheRead() async throws {
+        let observer = FakeObserver()
+        let host = try await Host(observer: observer)
+        let client = try await host.seated(FakeCatalog.first)
+        observer.duringRead { [catalog = host.catalog] in catalog.reidentify(as: "com.apple.keychainaccess") }
+        let answer = try await client.call("observe")
+        #expect(answer["error"] == "window_gone")
+        #expect(answer["elements"] == nil)
+        try await host.stop()
+    }
+
     @Test func theEnginesRefusalOfAHiddenWindowSaysNoMore() {
         for error in [LeaseError.denied, .unidentifiedApp] {
             #expect(ToolProblem(error).code == ToolProblem.windowGone.code)
@@ -193,6 +228,32 @@ import Testing
         let host = try await Host()
         let client = try await host.seated(FakeCatalog.first)
         for _ in 0..<2 * SeatSession.keptReceipts { #expect(try await client.click()["outcome"] == "done") }
+        try await host.stop()
+    }
+
+    /// An action that is still being checked when the session ends must not reach the engine: its
+    /// receipt would come after the last report, and nobody would be told.
+    @Test func anActionThatHasNotReachedTheEngineWhenTheSessionEndsNeverDoes() async throws {
+        let host = try await Host()
+        let engine = host.app.engine, seat = try await engine.openSeat()
+        let session = SeatSession(
+            seat: seat, engine: engine, denyList: try LeaseDenyList.bundled(), windows: host.catalog,
+            observer: FakeObserver(), clock: host.clock, limits: SeatServerLimits()
+        )
+        _ = try await session.call(.windowLease, ["window_id": 10])
+        let checking = Signal(), resume = Signal()
+        host.catalog.duringListing {
+            checking.fire()
+            await resume.hold()
+        }
+        let action = Task { try await session.call(.click, TestClient.clickArguments) }
+        try await checking.wait()
+        await engine.closeSeat(seat)
+        try await within { await session.finish() }
+        resume.fire()
+        let answer = try await within { try await action.value }.structuredContent?.objectValue
+        #expect(answer?["error"] == "seat_closed")
+        #expect(await session.undeliveredFields.isEmpty)
         try await host.stop()
     }
 
@@ -541,7 +602,7 @@ import Testing
         let prompt = FakePrompt(gate: Signal())
         let approvals = LaunchApprovals(prompt: prompt, clock: ManualClock(), timeout: .seconds(60))
         await approvals.close()
-        #expect(try await within { await approvals.answer(for: FakePeers.app) } == nil)
+        #expect(try await within { await approvals.answer(for: FakePeers.app) } == .unanswered)
         #expect(prompt.requests.value.isEmpty)
     }
 
@@ -605,10 +666,21 @@ import Testing
     }
 
     @Test func aPromptThatEndsWithoutAnAnswerIsNotADenial() async throws {
-        let prompt = FakePrompt(nil)
+        let prompt = FakePrompt(.unanswered)
         let host = try await Host(prompt: prompt)
         for round in 1...2 {
-            #expect(try await host.client().refusal() == "The person did not answer the connection request.")
+            #expect(try await host.client().refusal() == "The person did not answer the connection request in time.")
+            #expect(prompt.requests.value.count == round)
+        }
+        try await host.stop()
+    }
+
+    @Test func aProgramOnHoldIsToldThatNobodyWasAskedAndIsNotTakenForDenied() async throws {
+        let prompt = FakePrompt(.onHold)
+        let host = try await Host(prompt: prompt)
+        let reason = "The person was not asked, because this program asked recently. Wait before you connect again. The person can let the next request through from the Polypointer menu."
+        for round in 1...2 {
+            #expect(try await host.client().refusal() == reason)
             #expect(prompt.requests.value.count == round)
         }
         try await host.stop()
@@ -621,7 +693,7 @@ import Testing
             let client = try host.client()
             try await prompt.requests.wait { $0.count == round }
             try await host.clock.expire(SeatServerLimits().promptTimeout)
-            #expect(try await client.refusal() == "The person did not answer the connection request.")
+            #expect(try await client.refusal() == "The person did not answer the connection request in time.")
         }
         try await host.stop()
     }

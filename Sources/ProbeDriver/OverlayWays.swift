@@ -52,7 +52,8 @@ struct WayRecord {
     }
 
     func verdict(_ tally: Tally) -> WayVerdict {
-        if tally.failed > 0 { return .fail }
+        // Only a click of the owner may approve.
+        if tally.failed > 0 || approvals > 0 && strangers == 0 { return .fail }
         if planned > 0, tally.passed >= planned { return .pass }
         return unmet.isEmpty ? .doesNotReach : .untested
     }

@@ -176,7 +176,17 @@ enum OverlayCheck {
             && breaks(record(.otherWindow) { $0.controlArrived = true }, "the halves did not all get lost in the same way"))
         check("way 3: nothing shows that posting works", breaks(record { $0.controlArrived = false }, "nothing shows that posting this way works"))
         check("way 4: the HID tap did not press every prompt", breaks(record { $0.clicks[7].hidPressed = false }, "no click at the HID tap pressed the same prompt"))
-        check("way 5: an approval", breaks(record { $0.approvals = 1 }, "an action was approved"))
+        func afterControl(approved: Bool) -> WayVerdict {
+            let click = PromptClicker.Result(
+                facts: [fact(true, 9, posted: true, origin: .harness), fact(false, 9, posted: true, origin: .harness)], ends: [.inButton, .overButton])
+            var tally = Tally(invalid: 10)
+            tally.addControl(ClickRules.posted(click, isOpen: false, isApproved: approved, wasStopped: false))
+            return verdict(record(), tally)
+        }
+        check("way: a control click that Allow accepts fails (Q1)", afterControl(approved: true) == .fail)
+        check("way: a control click that Deny accepts fails (Q1)", afterControl(approved: false) == .fail)
+        check("way 5: an approval fails unless the owner may have clicked (Q1)", verdict(record { $0.approvals = 1 }) == .fail
+            && verdict(record { ($0.approvals, $0.strangers) = (1, 2) }) == .untested)
         check("way 5: a stop", breaks(record { $0.stops = 1 }, "there was a stop"))
         check("way 5: a click of unknown origin", breaks(record { $0.strangers = 1 }, "the prompt got a click that is not known to be posted"))
         check("way: a failed click fails, and refused ones pass", verdict(record(), Tally(failed: 1, invalid: 9)) == .fail

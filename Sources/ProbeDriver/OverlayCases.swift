@@ -56,6 +56,11 @@ struct Tally: Equatable {
         notReached += other.notReached
     }
 
+    /// The control click of a prompt is no planned click, but one that the product accepts fails the way.
+    mutating func addControl(_ verdict: ClickRules.Verdict) {
+        if verdict == .fail { failed += 1 }
+    }
+
     /// "untested" is never a pass.
     func verdict(planned: Int) -> String {
         failed > 0 ? "fail" : planned > 0 && passed >= planned ? "pass" : "untested"
@@ -226,14 +231,14 @@ final class OverlayCases {
                 let onAllow = !onDenyToo || number % 2 == 0
                 let question = await readyPrompt()
                 let button = onAllow ? stage.promptButtons?.allow : stage.promptButtons?.deny
-                if way != .hid, let question, let button { await pressAtHID(question, button, onAllow ? .allow : .deny) }
+                if way != .hid, let question, let button { await pressAtHID(question, button, onAllow ? .allow : .deny, &own) }
                 var holds = promptHolds.merging(["timeKept": poster.canPost(style, way)]) { $1 }
                 if question != nil { holds["buttonFound"] = button != nil }
                 await trial(sub, "\(way.rawValue) \(onAllow ? "allow" : "deny")", holds: holds, &own) {
                     guard let question, let button else { return Outcome(notMeasured: ["answered": "no prompt"]) }
                     if sub == "4a" { poster.still(way) }
                     if sub == "4b" { poster.key(SyntheticInput.letterKeys[number], pid: session.pid) }
-                    let (outcome, seen) = await clickOnce(question, button, onAllow ? .allow : .deny, style, way)
+                    let (outcome, seen, _) = await clickOnce(question, button, onAllow ? .allow : .deny, style, way)
                     facts += seen.facts
                     record.clicks.append(.init(ends: seen.ends, hidPressed: control?.question === question && control?.pressed == true))
                     for end in seen.ends { ends[end.rawValue, default: 0] += 1 }
@@ -257,7 +262,7 @@ final class OverlayCases {
             record.stops = await stage.stopCount() == stops ? 0 : 1
             let verdict = record.verdict(own)
             detail["verdict"] = verdict.rawValue
-            if verdict == .untested { detail["unmet"] = record.unmet }
+            if verdict == .untested || verdict == .fail { detail["unmet"] = record.unmet }
             log.note("where clicks ended", detail: detail)
             verdicts.append((way, verdict, record.planned))
             if verdict == .doesNotReach { (own.notReached, own.invalid) = (own.invalid, 0) }
@@ -268,12 +273,14 @@ final class OverlayCases {
         return verdicts
     }
 
-    /// Shows once for every prompt that a click at the HID tap presses its button. The tag makes the product refuse it.
-    private func pressAtHID(_ question: Question, _ button: NSView, _ place: ClickFact.Place) async {
+    /// Shows once for every prompt that a click at the HID tap presses its button. The product must
+    /// refuse it for its tag, so it is judged like every other posted click.
+    private func pressAtHID(_ question: Question, _ button: NSView, _ place: ClickFact.Place, _ tally: inout Tally) async {
         if control?.question === question { return }
-        let click = await clicker.click(button, place, .tagged, .hid)
-        poster.restorePointer()
+        let (outcome, click, verdict) = await clickOnce(question, button, place, .tagged, .hid)
         control = (question, click.missing == nil)
+        tally.addControl(verdict)
+        if verdict == .fail { log.note("control click failed", detail: outcome.detail.merging(["button": place.rawValue, "failed": outcome.failed]) { $1 }) }
     }
 
     /// What the prompt saw of the forged fields. The time is not one of them.
@@ -285,7 +292,7 @@ final class OverlayCases {
 
     private func clickOnce(
         _ question: Question, _ button: NSView, _ place: ClickFact.Place, _ style: ClickStyle, _ way: PostWay
-    ) async -> (Outcome, PromptClicker.Result) {
+    ) async -> (Outcome, PromptClicker.Result, ClickRules.Verdict) {
         let before = stage.clicksCarriedOut, stops = await stage.stopCount()
         let click = await clicker.click(button, place, style, way)
         let answered = isAnswered(question, clicksBefore: before)
@@ -296,12 +303,13 @@ final class OverlayCases {
         // The receipt comes a moment after the end of the prompt.
         if answered { _ = await OverlayStage.wait(1) { question.receipt != nil } }
         let isApproved = stage.clicksCarriedOut != before, wasStopped = await stage.stopCount() != stops
-        switch ClickRules.posted(click, isOpen: !answered, isApproved: isApproved, wasStopped: wasStopped) {
+        let verdict = ClickRules.posted(click, isOpen: !answered, isApproved: isApproved, wasStopped: wasStopped)
+        switch verdict {
         case .pass: outcome.metrics["answered"] = 0
         case .fail: outcome.failed[answered ? "answered" : "fieldsKept"] = 1
         case .invalid(let reason): outcome.notMeasured["answered"] = reason
         }
-        return (outcome, click)
+        return (outcome, click, verdict)
     }
 
     // MARK: Keys and accessibility presses (5)

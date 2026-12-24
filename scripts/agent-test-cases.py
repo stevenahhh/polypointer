@@ -641,6 +641,8 @@ def the_trial():
 def the_sandbox():
     with tempfile.TemporaryDirectory(dir="/private/tmp") as directory:
         home = a_home(f"{directory}/home")
+        for name in ["Documents", "projects", ".ssh", ".config/git", ".local/bin", ".claude/projects", "Library/LaunchAgents", "Library/Keychains"]:
+            os.makedirs(f"{home}/{name}")
 
         def writes(path):
             return subprocess.run(["/usr/bin/sandbox-exec", "-p", t.sandbox(home), "/usr/bin/touch", f"{home}/{path}"],
@@ -648,10 +650,13 @@ def the_sandbox():
 
         for path in [".omo/agent/settings.json", ".omo/agent/state.json", ".omo/agent/mcp.json", ".omo/agent/trust.json",
                      ".omo/agent/sessions/one.jsonl", ".omo/memory/agents/note.md", ".omo/omo.json",
-                     ".omo/agent/cache/mcp-cache.json", ".omo/agent/authority.json"]:
+                     ".omo/agent/cache/mcp-cache.json", ".omo/agent/authority.json", "note.txt", "Documents/note.txt", "projects/code.swift",
+                     ".ssh/config", ".zshrc", ".bash_profile", ".gitconfig", ".config/git/config", ".local/bin/omo",
+                     "Library/LaunchAgents/one.plist"]:
             yield f"omo cannot write {path}", not writes(path)
         for path in [".omo/agent/auth.json", ".omo/agent/auth.json.lock", ".omo/agent/logs/session.log",
-                     ".omo/agent/anthropic-subscription-claude/account/login", ".omo/agent/cache/help-flags.json"]:
+                     ".omo/agent/anthropic-subscription-claude/account/login", ".omo/agent/cache/help-flags.json",
+                     ".claude.json", ".claude/projects/one.jsonl", "Library/Keychains/login.keychain-db"]:
             yield f"omo can write {path}", writes(path)
 
 

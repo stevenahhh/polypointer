@@ -29,7 +29,9 @@ the model.
 
 This script never reads the login and never passes it on; omo finds it by itself. The settings, sessions and memory
 that the person has in ~/.omo stay as they are: a sandbox lets omo write there only what its login needs, its logs,
-its caches and the claims on its runtime. It gets no thinking level, because omo would remember it as the choice of
+its caches and the claims on its runtime. The sandbox also closes his documents and projects, the files that his shell
+and his next login start, and ~/.local/bin. It cannot forbid to start programs or to write anywhere else in ~/Library and
+in hidden files, because the login is renewed that way: against a shell stands only the list of tools. It gets no thinking level, because omo would remember it as the choice of
 the person. Nothing here starts omo, not even for its version, before that sandbox was tried on what the person has
 there and every switch was found that keeps his set-up out.
 
@@ -148,10 +150,15 @@ def environment(claude, home=None):
 
 def sandbox(home):
     """The last rule that matches decides. The login must stay writable: it renews itself, and a renewal that is
-    lost would sign the person out."""
-    omo = f"{home}/.omo"
+    lost would sign the person out. Claude Code keeps it by starting a shell and /usr/bin/security, so starting programs
+    is not forbidden, and hidden files and the Library stay writable where none is named. His documents, what his
+    shell and his next login start, and the installed programs are closed."""
+    omo, folder = f"{home}/.omo", re.escape(home)
     return f"""(version 1)
 (allow default)
+(deny file-write* (require-all (subpath "{home}") (require-not (regex #"^{folder}/[.]")) (require-not (subpath "{home}/Library"))))
+(deny file-write* (regex #"^{folder}/[.](ssh|zsh|zprofile|zlogin|zlogout|bash|profile|gitconfig|config/|local/bin)"))
+(deny file-write* (subpath "{home}/Library/LaunchAgents"))
 (deny file-write* (subpath "{omo}"))
 (allow file-write* (subpath "{omo}/agent/anthropic-subscription-claude") (regex #"^{re.escape(omo)}/agent/auth[.]json"))
 (allow file-write* (subpath "{omo}/agent/logs") (subpath "{omo}/agent/cache") (subpath "{omo}/agent/runtime"))

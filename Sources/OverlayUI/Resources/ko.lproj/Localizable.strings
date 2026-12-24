@@ -85,8 +85,8 @@
 "prompt.title.typeText" = "%1$@ 텍스트를 입력하려고 합니다";
 "prompt.title.pressKey" = "%1$@ 키를 누르려고 합니다";
 "prompt.title.scroll" = "%1$@ 스크롤하려고 합니다";
-"prompt.title.pointerDrag" = "%1$@ 사용자의 포인터로 드래그하려고 합니다";
-"prompt.title.html5Drag" = "%1$@ 항목을 드래그해서 놓으려고 합니다";
+"prompt.title.pointerClick" = "%1$@ 사용자의 포인터로 클릭하려고 합니다";
+"prompt.title.drag" = "%1$@ 항목을 드래그해서 놓으려고 합니다";
 "target.unnamed" = "대상에 이름이 없습니다.";
 "target.oneUnnamed" = "이름을 읽을 수 없는 항목이 있습니다.";
 "prompt.boxNote" = "테두리 안의 텍스트는 앱이 제공한 값이며 실제와 다를 수 있습니다.";
@@ -110,7 +110,7 @@
 "prompt.risky" = "삭제, 결제, 전송으로 이어질 수 있는 작업입니다.";
 "prompt.unclassified" = "이 작업의 결과를 예측할 수 없습니다.";
 "prompt.notProven" = "이 작업의 결과를 예측할 수 없습니다.\n표시된 이름과 다른 작업일 수 있습니다.";
-"prompt.takeover.note" = "사용자의 포인터를 사용합니다. 마우스를 움직이면 중단합니다.";
+"prompt.takeover.note" = "끝날 때까지 마우스와 키보드에서 손을 떼세요.\n입력하면 중단합니다.";
 "prompt.textsChanged" = "앞서 이 창에서 비슷한 작업을 승인하셨습니다. 주변 텍스트가 바뀌어 실행하지 않았습니다. 이번에는 어떤 항목인지 확인하세요.";
 "prompt.newApp.setUp" = "직접 설정한 경우에만 허용하세요.";
 "prompt.newApp.note" = "사용자가 실행한 앱은 모두 연결 도우미를 시작할 수 있습니다. 지금은 도우미가 이 앱에 속해 있지만 다른 앱이 이 앱을 이용하고 있을 수 있습니다.";

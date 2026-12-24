@@ -21,7 +21,7 @@ struct AppBoxTests {
         + AppTextsTests.posing(in: "en") + LongClusterTests.hostile
 
     /// Every way in which an app gets a text into a prompt.
-    enum Kind: CaseIterable { case click, several, drag, dragAndDrop, again, teamApp, appleApp, unsignedApp }
+    enum Kind: CaseIterable { case click, several, drag, again, teamApp, appleApp, unsignedApp }
 
     private static func view(_ kind: Kind, saying raw: String, _ language: String = "en") -> PromptView {
         let directory = FakeDirectory()
@@ -36,8 +36,7 @@ struct AppBoxTests {
         let subject: PromptSubject = switch kind {
         case .click: action(.click)
         case .several: action(.click, names: [raw, raw, raw])
-        case .drag: action(.pointerDrag)
-        case .dragAndDrop: action(.html5Drag)
+        case .drag: action(.html5Drag)
         case .again: action(.click, names: [raw, raw, raw], again: true)
         case .teamApp: .newApp(Fixture.app(.team(identifier: raw, team: "ABCDE12345"), name: raw, path: raw))
         case .appleApp: .newApp(Fixture.app(.apple(identifier: raw), name: raw, path: raw))
@@ -105,7 +104,7 @@ struct AppBoxTests {
             let pairs = zip(harmless, hostile).map { ($0, $1) }
             let texts = pairs.filter { $0.stringValue != $1.stringValue }, labels = pairs.filter { $0.stringValue == $1.stringValue }
             let count = switch kind {
-            case .click, .drag, .dragAndDrop: 6
+            case .click, .drag: 6
             case .several, .again: 8
             case .teamApp, .appleApp: 3
             case .unsignedApp: 2

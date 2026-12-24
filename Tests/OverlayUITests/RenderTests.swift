@@ -57,8 +57,9 @@ struct RenderTests {
                 prompt(action($0, names: $0 == "ko" ? ["저장", "계정 삭제", "모두에게 전송"] : ["Save", "Delete account", "Send to everyone"]), $0)
             },
             Picture.row("Asked again after changed texts", "prompt-again") { prompt(action($0, textsChanged: true), $0) },
-            Picture.row("Drag with the person's pointer", "prompt-drag") {
-                prompt(action($0, intent: .pointerDrag, reason: .pointerTakeover), $0)
+            Picture.row("Click with the person's pointer", "prompt-pointer") { prompt(action($0, reason: .pointerTakeover), $0) },
+            Picture.row("Drag in the agent browser", "prompt-drag") {
+                prompt(action($0, intent: .html5Drag, reason: .risk(.unclassified)), $0)
             },
             Picture.row("A character in a password field", "prompt-secret") {
                 let label = $0 == "ko" ? "\u{2022} · 암호" : "\u{2022} · Password"
@@ -71,14 +72,12 @@ struct RenderTests {
 
     @Test func promptsWithUnusualTextsFitThem() throws {
         let takeover = ConfirmationRequest(
-            seat: Fixture.seat(0), window: Fixture.window, intent: .pointerDrag, reason: .pointerTakeover, label: Self.longKorean
+            seat: Fixture.seat(0), window: Fixture.window, intent: .click, reason: .pointerTakeover, label: Self.longKorean
         )
         let long = Surroundings([Self.longKorean, String(repeating: "W", count: 500), LongClusterTests.hostile[3]])
         try Picture.sheet("prompts-unusual", rows: [
             Picture.row("No texts around the target", "prompt-empty") { prompt(action($0, Surroundings.none), $0) },
-            Picture.row("The texts are unknown", "prompt-unknown") {
-                prompt(action($0, .unknown, intent: .pointerDrag, reason: .pointerTakeover), $0)
-            },
+            Picture.row("The texts are unknown", "prompt-unknown") { prompt(action($0, .unknown, reason: .pointerTakeover), $0) },
             Picture.row("Texts that pose as the prompt", "prompt-hostile") {
                 prompt(action($0, Surroundings(AppTextsTests.posing(in: $0))), $0)
             },
@@ -172,16 +171,18 @@ struct RenderTests {
         /// Asked again it has every reason that can stand above the box.
         func takeover(again: Bool, names: [String] = []) -> PromptSubject {
             .action(Fixture.request(
-                label: raw, names: names, intent: names.isEmpty ? .pointerDrag : .click, reason: .pointerTakeover,
-                surroundings: Surroundings([raw, raw, raw]), textsChanged: again, isNotProven: again
+                label: raw, names: names, reason: .pointerTakeover, surroundings: Surroundings([raw, raw, raw]), textsChanged: again,
+                isNotProven: again
             ))
         }
         let app = PromptSubject.newApp(Fixture.app(.team(identifier: raw, team: raw), name: raw, path: raw))
         let several = takeover(again: true, names: [raw, raw, raw])
         for (kind, subject) in [("action", takeover(again: false)), ("again", takeover(again: true)), ("several", several), ("app", app)] {
             let view = try onSmallestDisplay(subject, names, hasStopShortcut: false)
-            // Only three long names with every reason need smaller text there, and hardly.
-            #expect(view.content.styles.scale >= (kind == "several" ? 0.95 : 1), "\(kind): \(view.content.styles.scale)")
+            // Only three long names with every reason need smaller text there. 10 points are the least that Apple
+            // recommends on a Mac.
+            let styles = view.content.styles
+            #expect(kind == "several" ? styles.font(.subheadline).pointSize >= 10 : styles.scale == 1, "\(kind): \(styles.scale)")
             func fits() {
                 let frame = PromptContent.frame(size: view.fittingSize, on: Fixture.smallestDisplay)
                 #expect(Fixture.smallestDisplay.promptArea.contains(frame), "\(frame)")

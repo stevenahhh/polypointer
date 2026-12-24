@@ -39,13 +39,14 @@ struct TextStyles: Equatable {
     static func largest<View: NSView>(within room: CGFloat?, _ make: (TextStyles) -> View) -> View {
         var styles = TextStyles(), view = make(styles)
         guard let room else { return view }
-        if view.frame.height > room {
-            styles.spacing = 0.6
+        for spacing in [0.8, 0.65, 0.5] where view.frame.height > room {
+            styles.spacing = spacing
             view = make(styles)
         }
-        // Margins and buttons do not shrink with the text, so one step is not enough.
+        // Margins and buttons do not shrink with the text, so one step is not enough. Small steps leave the text as
+        // large as it can be.
         while view.frame.height > room, styles.scale > 0.5 {
-            styles.scale *= min(room / view.frame.height, 0.95)
+            styles.scale *= min(room / view.frame.height, 0.99)
             view = make(styles)
         }
         return view

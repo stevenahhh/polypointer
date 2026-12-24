@@ -61,7 +61,7 @@ struct PromptContent: Equatable {
         more = text(.promptNewAppMore)
         switch subject {
         case .action(let request):
-            title = text(request.intent.title, names.subject(request.seat))
+            title = text(request.title, names.subject(request.seat))
             slot = request.seat.slot
             let window = names.directory.describe(request.window)
             let box = AppBox(Self.fields(request, window), width: width, styles: styles, text: text)
@@ -163,16 +163,16 @@ extension Display {
     var promptArea: CGRect { visibleFrame.insetBy(dx: 16, dy: 16) }
 }
 
-extension IntentKind {
+private extension ConfirmationRequest {
     var title: Message {
-        switch self {
-        case .click: .promptClickTitle
+        switch intent {
+        case .click: reason == .pointerTakeover ? .promptPointerClickTitle : .promptClickTitle
         case .hover: .promptHoverTitle
         case .typeText: .promptTypeTextTitle
         case .pressKey: .promptPressKeyTitle
         case .scroll: .promptScrollTitle
-        case .pointerDrag: .promptPointerDragTitle
-        case .html5Drag: .promptHTML5DragTitle
+        // Only the one in the agent browser. With the person's pointer nothing is dragged, so nobody is asked.
+        case .pointerDrag, .html5Drag: .promptDragTitle
         }
     }
 }

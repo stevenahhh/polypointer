@@ -194,7 +194,15 @@ struct PromptContentTests {
         let titles = (0..<4).map { slot in content(.action(Fixture.request(label: "OK", slot: slot)), "ko").title }
         #expect(titles == ["1이", "2가", "3이", "4가"].map { "에이전트 \($0) 클릭하려고 합니다" })
         let kinds = IntentKind.allCases.map { content(.action(Fixture.request(label: "OK", intent: $0))).title }
-        #expect(Set(kinds).count == IntentKind.allCases.count && kinds.allSatisfy { $0.hasPrefix("Agent 1 wants to ") })
+        // Both drags have the same title.
+        #expect(Set(kinds).count == IntentKind.allCases.count - 1 && kinds.allSatisfy { $0.hasPrefix("Agent 1 wants to ") })
+    }
+
+    /// Right after "Allow Once" the hand is still on the mouse, and any input ends the click.
+    @Test func aClickWithThePointerOfThePersonAsksThemToKeepStill() {
+        let click = content(.action(Fixture.request(label: "OK", reason: .pointerTakeover)))
+        #expect(click.title == "Agent 1 wants to click with your pointer")
+        #expect(click.reasons.map(\.text) == ["Keep your hands off the mouse and keyboard until it is done. Any input ends it."])
     }
 
     @Test func onlyAPromptAfterAnUnusedApprovalSaysWhyItAppearsAgain() {

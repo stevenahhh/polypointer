@@ -85,8 +85,8 @@
 "prompt.title.typeText" = "%1$@ wants to type";
 "prompt.title.pressKey" = "%1$@ wants to press a key";
 "prompt.title.scroll" = "%1$@ wants to scroll";
-"prompt.title.pointerDrag" = "%1$@ wants to drag with your pointer";
-"prompt.title.html5Drag" = "%1$@ wants to drag and drop";
+"prompt.title.pointerClick" = "%1$@ wants to click with your pointer";
+"prompt.title.drag" = "%1$@ wants to drag and drop";
 "target.unnamed" = "The target has no name.";
 "target.oneUnnamed" = "One of the controls has no readable name.";
 "prompt.boxNote" = "Text in the box comes from the app and can be misleading.";
@@ -110,7 +110,7 @@
 "prompt.risky" = "This may delete, pay for or send something.";
 "prompt.unclassified" = "Polypointer cannot tell what this does.";
 "prompt.notProven" = "Polypointer cannot tell what this does.\nIt may be something other than its name says.";
-"prompt.takeover.note" = "It uses your pointer. Move the mouse to interrupt it.";
+"prompt.takeover.note" = "Keep your hands off the mouse and keyboard until it is done. Any input ends it.";
 "prompt.textsChanged" = "You approved one like this, but the texts around it changed, so it was not done. Check which item this is.";
 "prompt.newApp.setUp" = "Allow only if you set this up yourself.";
 "prompt.newApp.note" = "Any app you run can start the connection helper. The helper belongs to this app now, but another app can be behind it.";

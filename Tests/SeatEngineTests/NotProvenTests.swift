@@ -163,6 +163,14 @@ private func control(
         #expect(try await Self.run(control("Copy", alsoActs: [control(word, identity: "b")])) == [true])
     }
 
+    /// Another layout has another letter on the key, and an agent can write that one or a capital. Those ask.
+    @Test(arguments: ["s", "S", "ㄴ", "ᄂ", "ы", "σ", "س"])
+    func commandThatSavesNeedsTheSameTexts(key: String) async throws {
+        let field = control("Name", role: "textfield")
+        #expect(try await Self.run(field, .pressKey(KeyPress(key: key, modifiers: [.command]))) == [true])
+        #expect(try await Self.run(field, .pressKey(KeyPress(key: "c", modifiers: [.command]))) == [false])
+    }
+
     @Test(arguments: ["Copy", "Cancel", "Search", "Preview"])
     func wordThatSavesNothingNeedsThemOnlyAfterAnApproval(word: String) async throws {
         #expect(try await Self.run(control(word)) == [false])

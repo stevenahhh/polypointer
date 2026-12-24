@@ -59,7 +59,7 @@ public struct ElementRiskClassifier: RiskClassifier {
                 label: Self.join([press.shownName(in: found), found?.shownName, isReturn ? found?.form?.defaultButtonLabel : nil], " · "),
                 identity: found?.approvedIdentity, surroundings: found?.surroundings ?? .unknown,
                 isNotProven: found.map { press.presses($0) && $0.unproven != nil } ?? false,
-                saves: found.map { press.presses($0) && $0.saves } ?? false
+                saves: press.isSaveCommand || (found.map { press.presses($0) && $0.saves } ?? false)
             )
         case .drag(let from, let to, let kind, _):
             guard let source = await resolve(from), let end = await resolve(to) else { return RiskAssessment(level: .risky) }
@@ -217,6 +217,9 @@ private extension KeyPress {
     var name: String { key == " " ? "space" : key.lowercased() }
 
     var isReturn: Bool { ["return", "enter"].contains(name) }
+
+    /// Does what the word Save does, but without a control. The letters of other layouts ask in any case.
+    var isSaveCommand: Bool { modifiers == [.command] && name == "s" }
 
     /// Whether the key presses a control instead of entering a character or moving.
     func presses(_ target: RiskTarget) -> Bool { isReturn || (name == "space" && !target.isText) }

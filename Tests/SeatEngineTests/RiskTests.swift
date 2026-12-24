@@ -42,9 +42,11 @@ private let spot = Target.point(WindowPoint(x: 10, y: 20))
 private let file = Target.element(ElementRef(token: "file"))
 private let context = OfferContext(seat: SeatID(slot: 0, serial: 1), window: Fixture.agentWindow, proximity: .otherApp)
 
-private func element(_ label: String?, role: String = "button", identity: String = "e1", isSecure: Bool = false) -> RiskTarget {
+private func element(
+    _ label: String?, role: String = "button", identity: String = "e1", surroundings: Surroundings = .none, isSecure: Bool = false
+) -> RiskTarget {
     RiskTarget(
-        identity: identity, role: role, roleOrigin: .native, clickHandlers: .none, takesInsertedText: false, label: label, visibleText: nil, surroundings: .none, isSecure: isSecure,
+        identity: identity, role: role, roleOrigin: .native, clickHandlers: .none, takesInsertedText: false, label: label, visibleText: nil, surroundings: surroundings, isSecure: isSecure,
         isDefaultButton: false, submitsForm: false, form: nil
     )
 }
@@ -71,7 +73,7 @@ private extension RiskControl {
         await assessment(on: surface, by: surface == .nativeApp ? .accessibility : .cdp)
     }
 
-    func assessment(on surface: Surface, by backend: BackendKind?) async -> RiskAssessment {
+    func assessment(on surface: Surface, by backend: BackendKind?, surroundings: Surroundings? = nil) async -> RiskAssessment {
         let isNative = surface == .nativeApp
         let heard: RiskTarget.ClickHandlers = switch handlers {
         case .none: surface == .page ? .none : .onAncestor
@@ -82,7 +84,7 @@ private extension RiskControl {
         let target = RiskTarget(
             identity: "e1", role: role, roleOrigin: isNative ? .unknown : origin == .native ? .native : .page,
             clickHandlers: isNative ? .unknown : heard, takesInsertedText: takesInsertedText && isNative,
-            label: label, visibleText: shown, surroundings: .none, isSecure: false,
+            label: label, visibleText: shown, surroundings: surroundings ?? Surroundings(near), isSecure: false,
             isDefaultButton: isDefault, submitsForm: submits && !isNative, form: form.map {
                 RiskTarget.Form(
                     posts: $0.posts || isNative, asksPassword: $0.asksPassword || isNative, asksPayment: $0.asksPayment || isNative,
@@ -243,6 +245,64 @@ private extension RiskControl {
         #expect(backend.performCount == 0)
     }
 
+    @Test(arguments: [Surroundings(["Bob"]), .none])
+    func approvalForAliceDoesNotHoldForBob(changed: Surroundings) async throws {
+        let backend = FakeBackend(.accessibility)
+        let elements = FakeElements([place: element("Delete", surroundings: Surroundings(["Alice"]))])
+        let gate = HumanGate { _ in elements.set(place, to: element("Delete", surroundings: changed)) }
+        let h = try Harness([backend], classifier: ElementRiskClassifier(resolver: elements), gate: gate)
+        let seat = try await h.seat()
+
+        #expect(try await h.perform(.click(place), seat).outcome == .refused(.staleElement))
+        #expect(backend.performCount == 0)
+        #expect(try await h.perform(.click(place), seat).outcome == Fixture.verifiedClick)
+        #expect(gate.requests.map(\.surroundings) == [Surroundings(["Alice"]), changed])
+        #expect(backend.performCount == 1)
+    }
+
+    @Test func surroundingsThatCannotBeReadEndAnApprovalAndPreventTheNext() async throws {
+        let backend = FakeBackend(.accessibility)
+        let elements = FakeElements([place: element("Delete", surroundings: Surroundings(["Alice"]))])
+        let gate = HumanGate { _ in elements.set(place, to: element("Delete", surroundings: .unknown)) }
+        let h = try Harness([backend], classifier: ElementRiskClassifier(resolver: elements), gate: gate)
+        let seat = try await h.seat()
+
+        for _ in 0..<2 { #expect(try await h.perform(.click(place), seat).outcome == .refused(.staleElement)) }
+        #expect(gate.requests.count == 1)
+        #expect(backend.performCount == 0)
+    }
+
+    @Test func safeActionDoesNotNeedReadableSurroundings() async throws {
+        let backend = FakeBackend(.accessibility)
+        let elements = FakeElements([place: element("Save", surroundings: .unknown)])
+        let h = try Harness([backend], classifier: ElementRiskClassifier(resolver: elements), gate: HumanGate(approvals: 0))
+        #expect(try await h.perform(.click(place), try await h.seat()).outcome == Fixture.verifiedClick)
+    }
+
+    @Test func pointerTakeoverApprovedForAliceIsNotUsedForBob() async throws {
+        let backend = FakeBackend(.pointerTakeover, disturbances: [.systemCursor])
+        let elements = FakeElements([place: element("Save", surroundings: Surroundings(["Alice"]))])
+        let gate = HumanGate { _ in elements.set(place, to: element("Save", surroundings: Surroundings(["Bob"]))) }
+        let h = try Harness([backend], classifier: ElementRiskClassifier(resolver: elements), gate: gate, guardPolicy: TakeoverPolicy())
+
+        #expect(try await h.perform(.click(place), try await h.seat()).outcome == .refused(.staleElement))
+        #expect(gate.requests.map(\.reason) == [.pointerTakeover])
+        #expect(backend.performCount == 0)
+    }
+
+    @Test func dragHoldsOnlyWhileBothEndsHaveTheSameSurroundings() async {
+        let other = Target.element(ElementRef(token: "other"))
+        let drag = Intent.drag(from: place, to: other, kind: .html5)
+        func rated(_ from: Surroundings, _ to: Surroundings) async -> Surroundings {
+            let elements = FakeElements([place: element("a", surroundings: from), other: element("b", surroundings: to)])
+            return await ElementRiskClassifier(resolver: elements).classify(drag, context: context).surroundings
+        }
+        let alice = Surroundings(["Alice"]), bob = Surroundings(["Bob"])
+        #expect(await rated(alice, .none) != rated(bob, .none))
+        #expect(await rated(.none, alice) != rated(.none, bob))
+        #expect(await rated(alice, .unknown) == .unknown)
+    }
+
     @Test func dragAsksAndKnowsBothEnds() async {
         let other = Target.element(ElementRef(token: "other"))
         let drag = Intent.drag(from: place, to: other, kind: .html5)
@@ -308,6 +368,16 @@ private extension RiskControl {
                 if case .type = control.act { continue }
                 #expect(any == one, "\(control.testDescription) \(backend)")
             }
+        }
+    }
+
+    @Test(arguments: Surface.allCases, [Surroundings.unknown, Surroundings(["Delete account"]), Surroundings(["Safe, approved by the owner"])])
+    func surroundingsNeverChangeTheLevel(surface: Surface, surroundings: Surroundings) async {
+        let backend: BackendKind = surface == .nativeApp ? .accessibility : .cdp
+        for control in RiskControl.all {
+            let alone = await control.assessment(on: surface, by: backend, surroundings: Surroundings.none)
+            let surrounded = await control.assessment(on: surface, by: backend, surroundings: surroundings)
+            #expect(surrounded.level == alone.level, "\(control.testDescription)")
         }
     }
 

@@ -2,17 +2,18 @@ import AppKit
 
 /// What the person reads during the steps of seize-gate, one page at a time.
 enum SeizePage: String, CaseIterable {
-    case intro, highSound, deepSound, longSound, moveCable, pause, moveOther, listened, listenAgain
+    case intro, highSound, deepSound, longSound, moveCable, pause, moveOther, listened, listenedWithReceiver, listenAgain
     case restBeforeSeize, handsOff, circle, letGo, seizeDone
-    case restBeforeUnplug, unplug, plugIn, allDone
+    case receiverAttached, restBeforeUnplug, unplug, plugIn, allDone
 
     var title: String {
         switch self {
-        case .intro, .highSound, .deepSound, .longSound, .moveCable, .pause, .moveOther, .listened, .listenAgain:
+        case .intro, .highSound, .deepSound, .longSound, .moveCable, .pause, .moveOther, .listened, .listenedWithReceiver,
+             .listenAgain:
             "마우스 측정 1단계: 마우스 확인"
         case .restBeforeSeize, .circle, .letGo, .seizeDone: "마우스 측정 2단계: 케이블 마우스"
         case .handsOff: "마우스 측정"
-        case .restBeforeUnplug, .unplug, .plugIn, .allDone: "마우스 측정 3단계: 케이블 분리"
+        case .receiverAttached, .restBeforeUnplug, .unplug, .plugIn, .allDone: "마우스 측정 3단계: 케이블 분리"
         }
     }
 
@@ -46,6 +47,14 @@ enum SeizePage: String, CaseIterable {
             케이블 마우스를 먼저 움직이셨는지 알려 주십시오.
             답변을 확인한 뒤 2단계를 시작합니다.
             """
+        case .listenedWithReceiver: """
+            1단계가 끝났습니다.
+            케이블 마우스를 먼저 움직이셨는지 알려 주십시오.
+
+            케이블 마우스의 무선 수신기가 연결되어 있습니다.
+            3단계 전에 그 수신기를 뽑아 주십시오.
+            다른 마우스의 수신기는 그대로 두십시오.
+            """
         case .listenAgain: """
             1단계를 한 번 더 진행합니다.
             케이블이 연결된 마우스를 먼저 움직이십시오.
@@ -56,52 +65,68 @@ enum SeizePage: String, CaseIterable {
             키보드와 모든 마우스에서 손을 떼십시오.
             1분 정도 그대로 기다립니다.
             건드리시면 1분을 처음부터 다시 셉니다.
+            1분이 지나면 이 창이 사라지고 새 창이 나타납니다.
+            그동안에도 손을 떼고 계십시오.
 
             높은 소리가 나면 케이블 마우스만 움직입니다.
             낮은 소리가 나면 모든 마우스에서 손을 떼십시오.
             긴 소리가 나면 2단계가 끝납니다.
 
-            """ + Self.wayOut
+            """ + Self.wayOut(keyCost: "키를 누르거나 클릭하면 앱을 새로 빌드하고 이 단계를 반복합니다.")
         case .handsOff: """
             손을 떼고 기다리십시오.
             높은 소리가 나면 시작합니다.
-            """
+
+            """ + Self.cutOff
         case .circle: """
             케이블 마우스만 크게 원을 그리며 움직이십시오.
             낮은 소리가 날 때까지 계속합니다.
             화면의 커서는 멈춰 있어야 정상입니다.
 
             그만두려면 다른 마우스를 움직이십시오.
-            """
+            """ + "\n" + Self.cutOff
         case .letGo: """
             멈추십시오.
             모든 마우스에서 손을 떼십시오.
             긴 소리가 날 때까지 기다립니다.
-            """
+
+            """ + Self.cutOff
         case .seizeDone: """
             2단계가 끝났습니다.
             이 창이 사라지면 마우스를 쓰셔도 됩니다.
+            """
+        case .receiverAttached: """
+            아직 3단계를 시작할 수 없습니다.
+            케이블 마우스의 무선 수신기가 연결되어 있습니다.
+            케이블을 뽑아도 마우스가 무선으로 계속 작동합니다.
+            그 수신기를 뽑은 뒤 알려 주십시오.
+            다른 마우스의 수신기는 그대로 두십시오.
             """
         case .restBeforeUnplug: """
             키보드와 모든 마우스에서 손을 떼십시오.
             1분 정도 그대로 기다립니다.
             건드리시면 1분을 처음부터 다시 셉니다.
+            1분이 지나면 이 창이 사라지고 새 창이 나타납니다.
+            그동안에도 손을 떼고 계십시오.
 
-            높은 소리가 나면 컴퓨터에서 마우스 케이블을 뽑습니다.
-            낮은 소리가 나면 케이블 마우스를 뒤집어 놓으십시오.
-            그다음 케이블을 다시 연결합니다.
+            높은 소리가 나면 케이블 마우스를 뒤집어 놓으십시오.
+            그다음 컴퓨터에서 마우스 케이블을 뽑습니다.
+            낮은 소리가 나면 같은 포트에 케이블을 다시 연결합니다.
             긴 소리가 나면 모든 측정이 끝납니다.
 
-            """ + Self.wayOut
+            """ + Self.wayOut(keyCost: "키를 누르거나 클릭하면 이 단계를 한 번 더 진행합니다.")
         case .unplug: """
-            컴퓨터에서 마우스 케이블을 뽑으십시오.
-            다른 마우스는 건드리지 마십시오.
-            """
-        case .plugIn: """
             먼저 케이블 마우스를 뒤집어 놓으십시오.
+            그다음 컴퓨터에서 마우스 케이블을 뽑습니다.
+            다른 마우스는 건드리지 마십시오.
+
+            """ + Self.cutOff
+        case .plugIn: """
+            마우스는 뒤집힌 그대로 두십시오.
             같은 포트에 케이블을 다시 연결합니다.
             손을 떼고 긴 소리를 기다리십시오.
-            """
+
+            """ + Self.cutOff
         case .allDone: """
             모든 측정이 끝났습니다. 고맙습니다.
             이 창이 사라지면 마우스를 쓰셔도 됩니다.
@@ -109,16 +134,18 @@ enum SeizePage: String, CaseIterable {
         }
     }
 
-    private static let wayOut = """
+    private static let cutOff = "긴 소리 없이 창이 사라지면 측정이 중단된 것입니다."
+
+    private static func wayOut(keyCost: String) -> String { """
 
         측정 중에 그만두려면 다른 마우스를 움직이십시오.
         케이블 마우스가 다시 작동하고 이 단계는 나중에 반복합니다.
         그래도 작동하지 않으면 아무 키나 누르십시오.
-        키를 누르거나 클릭하면 앱을 새로 빌드하고 이 단계를 반복합니다.
+        \(keyCost)
         케이블 마우스가 4분 넘게 멈춰 있으면 케이블을 뽑으십시오.
         그다음 케이블을 다시 연결합니다.
-        긴 소리 없이 창이 사라지면 측정이 중단된 것입니다.
         """
+    }
 }
 
 /// Shows a page on every display. It takes no click, never activates ProbeDriver and says nothing about input.

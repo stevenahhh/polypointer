@@ -16,6 +16,10 @@ public struct ElementRiskClassifier: RiskClassifier {
     /// so that rating is never lower than the one for any single backend. Label and identity do not
     /// depend on the backend: an approval also covers a fallback, for example from inserted text to key
     /// events, when the prompt would have been the same. A higher level asks again.
+    ///
+    /// The surroundings never change the level, in either direction. A risky word in them tells what a
+    /// dialog or a row is about, not what the control does: Cancel stands beside "Delete account?" too.
+    /// Continue and OK beside it ask anyway, because their names are not known as safe.
     public func classify(_ intent: Intent, context: OfferContext, by backend: BackendKind?) async -> RiskAssessment {
         func resolve(_ target: Target?) async -> RiskTarget? { await resolver.resolve(target, in: context.window) }
 

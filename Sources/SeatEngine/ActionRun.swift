@@ -53,12 +53,15 @@ extension SeatEngine {
                 return finish(.refused(.wouldDivertHumanInput))
             }
             if let basis = approvedRisk ?? approvedTakeover {
-                guard let identity = assessed.identity, identity == basis.identity else {
+                guard let identity = assessed.identity, identity == basis.identity,
+                      assessed.surroundings == basis.surroundings
+                else {
                     return finish(.refused(.staleElement))
                 }
             }
 
             // An approval of an unknown target could never be honored, so neither prompt asks for one.
+            // The same holds for a risky action whose surroundings cannot be read.
             let mayPrompt = assessed.identity != nil && prompts < EngineLimits.maxPromptsPerAction
             if assessed.level > .safe, !(approvedRisk.map { $0.covers(assessed) } ?? false) {
                 var ignored: Refusal?
@@ -67,7 +70,7 @@ extension SeatEngine {
                     (rated, mayRateForOne) = (choice.kind, false)
                     continue
                 }
-                guard mayPrompt else { return finish(.refused(.staleElement)) }
+                guard mayPrompt, assessed.surroundings.texts != nil else { return finish(.refused(.staleElement)) }
                 prompts += 1
                 switch await confirm(.risk(assessed.level), target: assessed, context: context, intent: intent, action: action) {
                 case .approved: approvedRisk = assessed

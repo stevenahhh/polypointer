@@ -28,7 +28,23 @@ struct Around: Hashable, Sendable {
             surroundings = .unknown
             return
         }
+        surroundings = Self.standing(steady, for: answer)
+    }
+
+    /// The same with the values of the fields there, for the prompt alone. Nil without such a field. The value of one
+    /// that may be secret by its words is left out.
+    static func withValues(_ answer: JSONValue) -> Surroundings? {
+        guard let entries = answer["valued"]?.array else { return nil }
+        let texts = entries.flatMap { entry -> [String] in
+            guard let words = entry["words"]?.string else { return [entry.string ?? ""] }
+            return [entry["label"]?.string ?? ""] + (SecretWords.areIn(words) ? [] : [entry["value"]?.string ?? ""])
+        }
+        return standing(Surroundings(texts.filter { !Surroundings.changesByItself($0) }), for: answer)
+    }
+
+    /// The names of the other controls and the changes of what can be set are not shown, but stand behind the texts.
+    private static func standing(_ texts: Surroundings, for answer: JSONValue?) -> Surroundings {
         let others = (answer?["rest"]?.array ?? []).compactMap(\.string).filter { !Surroundings.changesByItself($0) }
-        surroundings = steady.including(others).including([answer?["states"]?.string ?? ""])
+        return texts.including(others).including([answer?["states"]?.string ?? ""])
     }
 }

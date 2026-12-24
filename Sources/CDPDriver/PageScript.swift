@@ -606,7 +606,14 @@ enum PageScript {
           const style = styleOf(node), tag = tagOf(node), role = roleOf(node);
           if (style.display === 'none') return;
           if (isField(node)) states.push(versionOf(node));
-          if (hides(node) || isTextField(node)) return;
+          if (hides(node)) return;
+          if (isTextField(node)) {
+            flush();
+            const name = nameOf(node, role), isNamedBeside = list(get(node, 'labels')).length > 0;
+            const field = name && { label: isNamedBeside ? '' : name, words: wordsOf(node), value: get(node, 'value') };
+            if (field) found.push({ text: field.label, field, inControl, rank });
+            return;
+          }
           const isShown = style.visibility === 'visible', before = [rank, inControl], isJoined = JOINED.has(tag);
           if (!isJoined) { flush(); rank = levels.get(node) ?? rank; }
           inControl ||= role === 'button';
@@ -629,8 +636,11 @@ enum PageScript {
         visit(scope, true);
         flush();
         if (!isWhole || budget.nodes < 0 || length > 20000) return null;
-        const told = (isRest) => found.filter((item) => item.inControl === isRest).sort((a, b) => a.rank - b.rank).map(({ text }) => text);
-        return { texts: told(false), rest: told(true), states: states.join(' ') };
+        const told = (isRest) => found.filter((item) => item.inControl === isRest).sort((a, b) => a.rank - b.rank);
+        const plain = (items) => items.map(({ text }) => text).filter(Boolean), texts = told(false);
+        // With the values of fields, for the person alone. Outside, those that may be secret are left out.
+        const valued = texts.some(({ field }) => field) ? texts.map(({ text, field }) => field ?? text) : null;
+        return { texts: plain(texts), valued, rest: plain(told(true)), states: states.join(' ') };
       };
       // Whether the element belongs to an item of a list, and what tells what it is about: the texts of the item, or of
       // the dialog or form around it, or of the smallest part of the page around it that shows any other text.

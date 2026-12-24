@@ -85,6 +85,14 @@ struct SurroundingsTests {
         #expect(now.texts == ["Delete?"] && now != Around(.object(before)).surroundings)
     }
 
+    @Test func aValueThatMayBeSecretIsNotShown() {
+        let fields: JSONValue = ["valued": [
+            "Pay", ["label": "Code", "words": "one-time-code | Code", "value": "1234"], ["label": "", "words": "Amount", "value": "500"],
+        ]]
+        #expect(Around.withValues(fields)?.texts == ["Pay", "Code", "500"])
+        #expect(Around.withValues(["valued": .null]) == nil)
+    }
+
     private static let intents: [Intent] = [
         .click(Fixture.point), .hover(Fixture.point), .typeText("x", into: Fixture.point), .scroll(Fixture.point, dx: 0, dy: 9),
     ]

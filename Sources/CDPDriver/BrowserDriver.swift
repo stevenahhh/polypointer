@@ -93,6 +93,9 @@ public struct ElementSignals: Hashable, Sendable {
     /// completed when they changed, except for typing outside of an item. Outside of any item, dialog and form
     /// there are none, and then nothing tells that the page is about something else by now.
     public let surroundings: Surroundings
+    /// The same with the values of the fields there, which only the person sees. Nil when there is none or when the
+    /// texts are not known.
+    public let surroundingsWithValues: Surroundings?
     public let inItem: InItem
     public let inDialogOrBar: InDialogOrBar
     public let isSecure: Bool
@@ -321,7 +324,7 @@ public final class BrowserDriver: Sendable {
             unproven: seen["unproven"] == .null
                 ? found.doubt : seen["unproven"]?.string.flatMap(ElementSignals.Unproven.init) ?? .otherParts,
             label: seen["label"]?.string, visibleText: seen["text"]?.string,
-            surroundings: surroundings, inItem: around.inItem,
+            surroundings: surroundings, surroundingsWithValues: surroundings.texts == nil ? nil : Around.withValues(seen), inItem: around.inItem,
             inDialogOrBar: seen["inDialogOrBar"]?.string.flatMap(ElementSignals.InDialogOrBar.init) ?? .unknown,
             isSecure: seen["secure"]?.bool ?? true, mayBeSecret: Self.mayBeSecret(seen), isDefaultButton: seen["isDefault"]?.bool ?? false,
             submitsForm: seen["submits"]?.bool ?? false,

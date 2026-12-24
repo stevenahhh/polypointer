@@ -43,6 +43,7 @@ extension TargetFacts {
             // A click into a field only gives it the focus, so no script hears one. Nothing else says it.
             clickHandlers: isText ? RiskTarget.ClickHandlers.none : .unknown, takesInsertedText: isText && !signals.isSecure,
             label: signals.label, visibleText: signals.visibleText, surroundings: signals.surroundings,
+            surroundingsWithValues: signals.surroundingsWithValues,
             inItem: signals.inItem == .unknown ? nil : signals.inItem == .yes,
             inDialogOrBar: signals.inDialogOrBar == .unknown ? nil : signals.inDialogOrBar == .yes,
             isSecure: signals.isSecure, mayBeSecret: signals.mayBeSecret, isDefaultButton: signals.isDefaultButton,

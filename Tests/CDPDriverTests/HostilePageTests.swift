@@ -347,6 +347,23 @@ struct HostilePageTests {
         }
     }
 
+    /// The person sees what is in the fields that the button sends. An agent never does.
+    @Test func thePromptAloneGetsTheValuesOfFields() async throws {
+        try await Self.on("""
+            <form class=at onsubmit="return false"><label>Amount <input id=a value=500></label><input aria-label=Name value=Anna>
+            <input aria-label=PIN value=1234><input type=password aria-label=Key value=hunter2><button>Send</button></form>
+            """) { live in
+            let send = Target.element(try await live.element("Send").ref)
+            let signals = try #require(await live.driver.signals(for: send, in: live.window))
+            #expect(signals.surroundings.texts == ["Amount", "Name", "PIN"])
+            #expect(signals.surroundingsWithValues?.texts == ["Amount", "500", "Name"])
+            let seen = try await live.driver.observe(live.window)
+            #expect(seen.elements.allSatisfy { $0.value == nil })
+            _ = try await live.page("(a.value='900',1)")
+            #expect(try await live.perform(.click(send)).error == .notDispatched(.surroundingsChanged))
+        }
+    }
+
     // MARK: Passwords
 
     @Test func aFormerPasswordInAShadowRootStaysSecret() async throws {

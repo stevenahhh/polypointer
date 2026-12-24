@@ -64,10 +64,17 @@ DOTTED_NAME = re.compile(rb"[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)+"
 VARIABLE_REFERENCE = re.compile(rb"\$[A-Za-z_][A-Za-z0-9_]*")
 
 
+def is_dotted_name(value):
+    """A name such as SecureEnclave.P256.Signing: every part is short and has at most one run of
+    digits. A token such as hvs.<45 characters> has a long part and is not a name."""
+    return DOTTED_NAME.fullmatch(value) is not None and all(
+        len(part) <= 20 and len(re.findall(rb"[0-9]+", part)) <= 1 for part in value.split(b"."))
+
+
 def looks_like_secret(value):
     """A value that is not a name or a reference and mixes letters and digits, has a symbol, or is digits only.
     Letters only is not searched: an identifier looks the same."""
-    if DOTTED_NAME.fullmatch(value) or VARIABLE_REFERENCE.fullmatch(value):
+    if is_dotted_name(value) or VARIABLE_REFERENCE.fullmatch(value):
         return False
     return ((re.search(rb"[A-Za-z]", value) is not None and re.search(rb"[0-9]", value) is not None)
             or value.isdigit() or re.search(rb"[!#$%&*^~]", value) is not None)
@@ -89,7 +96,7 @@ SECRET_PATTERNS = [
     ("secret:google-api-key", re.compile(rb"\bAIza[0-9A-Za-z_-]{35}\b"), 0, None),
     ("secret:api-secret-key", re.compile(rb"\bsk-(?:ant-|proj-)?[A-Za-z0-9_-]{32,}"), 0, None),
     ("secret:jwt", re.compile(rb"\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}"), 0, None),
-    ("secret:url-credentials", re.compile(rb"[A-Za-z][A-Za-z0-9+.-]{0,31}://[^/\s:@\"']{1,200}:[^/\s:@\"']{1,200}@"), 0, None),
+    ("secret:url-credentials", re.compile(rb"[A-Za-z][A-Za-z0-9+.-]{0,31}://[^/\s:@\"']{1,4096}:[^/\s:@\"']{1,4096}@"), 0, None),
     ("secret:assigned-credential",
      re.compile(CREDENTIAL_NAME + rb"[\"']?\s*(?:[:=]|=>)\s*[\"'](" + VALUE_BYTES + rb"{16,})[\"']"), 1, looks_like_secret),
     ("secret:assigned-credential",
@@ -436,6 +443,65 @@ def scan(repo, flags, refs, out, identity_required, explicit):
         return EXIT_UNCHECKED
 
 
+def fixture_run(length):
+    """A fake value of letters and digits, with several runs of digits, assembled at run time."""
+    return ("Zq3Ab1Xy9Kd4Mp7" * (length // 15 + 1))[:length]
+
+
+def must_find():
+    """(kind, fake text) for every kind of secret that the audit must always find. No exemption or
+    bound may lose one of these unnoticed, and no single rule may be switched off unnoticed."""
+    run20, run24, run36 = fixture_run(20), fixture_run(24), fixture_run(36)
+    return [
+        ("secret:github-token", "ghp_" + run36),
+        ("secret:aws-access-key", "AKIA" + "ABCD1234EFGH5678"),
+        ("secret:private-key", "-----BEGIN RSA " + "PRIVATE KEY-----"),
+        ("secret:private-key", "-----BEGIN PGP " + "PRIVATE KEY BLOCK-----"),
+        ("secret:gitlab-token", "glpat-" + run20),
+        ("secret:stripe-key", "sk_" + "live_" + run24),
+        ("secret:npm-token", "npm_" + run36),
+        ("secret:slack-token", "xox" + "b-1234567890-" + run20),
+        ("secret:google-api-key", "AIza" + fixture_run(35)),
+        ("secret:api-secret-key", "sk-" + fixture_run(40)),
+        ("secret:jwt", "eyJ" + fixture_run(12) + ".eyJ" + fixture_run(12) + "." + fixture_run(12)),
+        ("secret:url-credentials", "https://user:" + run24 + "@host.example.test/"),
+        ("secret:url-credentials", "https://__token__:" + fixture_run(1100) + "@pypi.example.test/simple/"),
+        ("secret:url-credentials", "postgres://appuser:" + fixture_run(201) + "@db.example.test/app"),
+        ("secret:assigned-credential", "password = '" + run24 + "'"),
+        ("secret:assigned-credential", "API_KEY=" + run24),
+        ("secret:assigned-credential", "VAULT_TOKEN=hvs." + fixture_run(45)),
+        ("secret:assigned-credential", "access_token: ya29." + fixture_run(62)),
+        ("secret:assigned-credential", "BOT_TOKEN=" + fixture_run(24) + "." + fixture_run(6) + "." + fixture_run(27)),
+        # One dotted value with a long part and one digit run, one with short parts and many digit runs:
+        # each must stay found, so that neither condition of the dotted-name exemption can be loosened.
+        ("secret:assigned-credential", "API_TOKEN=hvs." + "Abcdefghijklmnopqrstuvwxyz" + "7" + "Hijklmnopqrstuvwxy"),
+        ("secret:assigned-credential", "API_TOKEN=" + "a1b2c3d4.e5f6g7h8.i9j1k2l3"),
+        ("secret:bearer-token", "Authorization: Bearer " + run24),
+        ("home-path", "/Users/" + "selftestperson/x"),
+        ("email", "mail-a" + "@" + "selftest-mail.org"),
+    ]
+
+
+def guard_problems():
+    """What is wrong with the must-find list: an item the scan does not find, or a secret rule that
+    can be removed while every item is still found. Items are named by kind, never by value."""
+    items = must_find()
+
+    def lost():
+        return [kind for kind, text in items if kind not in {found for found, _ in findings(text.encode(), [])}]
+
+    problems = ["not found: " + kind for kind in lost()]
+    for index, rule in enumerate(list(SECRET_PATTERNS)):
+        del SECRET_PATTERNS[index]
+        try:
+            noticed = bool(lost())
+        finally:
+            SECRET_PATTERNS.insert(index, rule)
+        if not noticed:
+            problems.append("rule %d (%s) can be switched off unnoticed" % (index, rule[0]))
+    return problems
+
+
 def self_test():
     """Builds throwaway repositories, with fake values assembled at run time, and checks the scan."""
     token = "ghp_" + "Zq3" * 12
@@ -592,7 +658,8 @@ def self_test():
         # generous ceiling for a failure to be noticed, not a measurement.
         lines = repo_with("long-lines")
         commit(lines, "x", {"letters.txt": "a" * 100000 + "\n", "token.txt": "token" * 20000 + "\n",
-                            "dots.txt": "a." * 50000 + "\n", "dashes.txt": "a-" * 50000 + "\n"})
+                            "dots.txt": "a." * 50000 + "\n", "dashes.txt": "a-" * 50000 + "\n",
+                            "schemes.txt": "a://" * 25000 + "\n"})
         code, output = audit_run("--repo", lines, timeout=20)
         check("long lines without spaces are scanned in bounded time", code == EXIT_CLEAN)
 
@@ -685,6 +752,23 @@ def self_test():
         check("dotted names, paths and variable references are not credentials", "names.txt" not in output)
         check("no value of these credentials is printed", "Ab1!Cd2" not in output and "Ab12Cd34" not in output
               and "1234567890" not in output)
+
+        for problem in guard_problems():
+            failures.append("the must-find list: " + problem)
+
+        pieces = {
+            "vault.txt": "VAULT_TOKEN=hvs." + fixture_run(45) + "\n",
+            "google.txt": "access_token: ya29." + fixture_run(62) + "\n",
+            "bot.txt": "BOT_TOKEN=" + fixture_run(24) + "." + fixture_run(6) + "." + fixture_run(27) + "\n",
+            "pip.txt": "index-url = https://__token__:" + fixture_run(1100) + "@pypi.example.test/simple/\n",
+            "postgres.txt": "DB=postgres://appuser:" + fixture_run(201) + "@db.example.test/app\n",
+        }
+        regression = repo_with("regression")
+        commit(regression, "x", pieces)
+        code, output = audit_run("--repo", regression)
+        for name in pieces:
+            check("the credential in %s is found" % name, re.search(r"secret:[a-z-]+ .* %s:1" % re.escape(name), output))
+        check("none of these values is printed", "Zq3Ab1Xy9" not in output)
 
         homes = repo_with("homes")
         commit(homes, "x", {

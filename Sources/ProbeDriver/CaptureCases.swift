@@ -66,6 +66,8 @@ final class CaptureCases {
     private var tally: [String: Int] = [:]
     private var untested: [String] = []
     private var summary: [String: Any] = [:]
+    /// The case reports a number instead of passing.
+    private var isMeasurement = false
     private var previousEnd = 0
     private var placed: Scene?
     /// Where B goes on the main display.
@@ -119,11 +121,12 @@ final class CaptureCases {
         summary["errors"] = errors
         if !tally.isEmpty { summary["tally"] = tally }
         if !untested.isEmpty { summary["untested"] = untested }
-        let result = failed > 0 ? "failed" : untested.isEmpty && valid > 0 ? "passed" : "untested"
+        let good = isMeasurement ? "measured" : "passed"
+        let result = failed > 0 ? "failed" : untested.isEmpty && valid > 0 ? good : "untested"
         summary["result"] = result
         log.finish(detail: summary)
         Run.say("capture \(name): \(result), \(passed) of \(valid) trials passed\(untested.isEmpty ? "" : "; untested: \(untested.joined(separator: ", "))")")
-        return failed > 0 ? ExitCode.failure : result == "passed" ? ExitCode.ok : Capture.untested
+        return failed > 0 ? ExitCode.failure : result == good ? ExitCode.ok : Capture.untested
     }
 
     // MARK: Cases
@@ -250,6 +253,7 @@ final class CaptureCases {
 
     /// A change counts as a hit only when it lies inside the picture call on one clock. The offset of
     /// that call is taken from the last capture, and the changes are spread over its length.
+    /// resizeBack has no pass or fail for wrong points: it reports in what share of the hits they are wrong.
     private func changing(_ change: String) async throws {
         let allowed: [String: Set<CaptureError>] = [
             "close": [.leaseLost], "resize": [.geometryUncertain], "resizeBack": [.geometryUncertain], "move": [], "moveDisplay": [],
@@ -283,10 +287,12 @@ final class CaptureCases {
                     return self.harnessFailure(trial, "the change did not come")
                 }
                 let changes = self.session.events(since: mark).filter { $0.kind == "changed" }
-                var isHit = false
+                var isHit = false, isExplained = false
                 if let start = shot.seen.pictureStart, let end = shot.seen.pictureEnd,
                    let from = changes.first?.int("beforeNs"), let to = last.int("afterNs") {
                     isHit = CaptureRules.isInside(UInt64(from), UInt64(to), start, end)
+                    isExplained = CaptureRules.explainsWrongPoints(
+                        change, UInt64(from), UInt64(to), captureStart: shot.startedNs, captureEnd: shot.endedNs)
                 }
                 if let next = Self.call(in: shot) { call = next }
 
@@ -295,7 +301,10 @@ final class CaptureCases {
                     // The change came before the capture looked, so this is a picture of another layout.
                     outcome = Outcome(metrics: ["changedBefore": 1], detail: self.numbers(shot.seen))
                 } else if shot.image != nil {
-                    outcome = await self.judge(shot, scene, trial)
+                    outcome = await self.judge(shot, scene, trial, acceptsWrongPoints: isExplained)
+                    if isExplained, outcome.metrics["wrongPoints"] == 1 {
+                        outcome.tally[isHit ? "hitsWithWrongPoints" : "wrongPointsBesideHits"] = 1
+                    }
                     if isHit, change == "close" {
                         trial.fail(["imageAfterClose": 1])
                         outcome.pass = false
@@ -314,6 +323,12 @@ final class CaptureCases {
             }
         }
         let hits = tally["hits", default: 0]
+        if change == "resizeBack" {
+            isMeasurement = true
+            let wrong = tally["hitsWithWrongPoints", default: 0]
+            summary["shareOfHitsWithWrongPoints"] = hits > 0 ? Double(wrong) / Double(hits) : NSNull()
+            Run.say("capture S7 resizeBack: wrong points in \(wrong) of \(hits) hits")
+        }
         // Over all batches of one kind there must be 50, so a batch with fewer is no result of its own.
         if hits < 50 { untested.append("50 hits; this batch has \(hits), add up the batches") }
     }
@@ -616,7 +631,10 @@ final class CaptureCases {
         return Outcome(pass: isExpected, metrics: metrics, detail: numbers(shot.seen))
     }
 
-    private func judge(_ shot: Shot, _ scene: Scene, _ trial: GateLog.Trial) async -> Outcome {
+    /// A marker away from its place counts among the foreign pixels too, so both are accepted together.
+    private func judge(
+        _ shot: Shot, _ scene: Scene, _ trial: GateLog.Trial, acceptsWrongPoints: Bool = false
+    ) async -> Outcome {
         guard let image = shot.image else {
             trial.fail(["image": 0])
             return Outcome(pass: false, metrics: ["image": 0, "milliseconds": shot.milliseconds], detail: numbers(shot.seen))
@@ -637,9 +655,15 @@ final class CaptureCases {
         var missed: [String: Double] = [:]
         if found.count != 5 { missed["markersFound"] = Double(found.count) }
         if let worst = found.max(), worst > Self.markerLimit { missed["worstMarkerPoints"] = worst }
-        for key in ["forbiddenPixels", "foreignPixels"] where metrics[key] != 0 { missed[key] = metrics[key] }
+        let hasWrongPoints = !missed.isEmpty
+        metrics["wrongPoints"] = hasWrongPoints ? 1 : 0
+        let isAccepted = hasWrongPoints && acceptsWrongPoints
+        if isAccepted { missed = [:] }
+        for key in isAccepted ? ["forbiddenPixels"] : ["forbiddenPixels", "foreignPixels"] where metrics[key] != 0 {
+            missed[key] = metrics[key]
+        }
         if !missed.isEmpty { trial.fail(missed) }
-        if missed.isEmpty, let path = picture {
+        if missed.isEmpty, !hasWrongPoints, let path = picture {
             picture = nil
             if !Run.create(image.data, at: path) { Run.say("cannot write the picture, or it exists already") }
         }

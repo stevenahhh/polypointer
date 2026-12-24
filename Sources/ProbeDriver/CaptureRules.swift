@@ -24,6 +24,14 @@ enum CaptureRules {
         start <= from && from <= to && to <= end
     }
 
+    /// S7: the accepted limit. A resize that is taken back while the picture is made can give wrong points.
+    /// Any other change, or one outside of the capture, explains none.
+    static func explainsWrongPoints(
+        _ change: String, _ from: UInt64, _ to: UInt64, captureStart: UInt64, captureEnd: UInt64
+    ) -> Bool {
+        change == "resizeBack" && from <= captureEnd && to >= captureStart
+    }
+
     /// S5: the shadow must be what was refused. While normal pictures are refused too, or the refusal has
     /// another reason, the control proves nothing.
     static func isRefusedAsShadow(_ refusal: CaptureMeasurement.Refusal?, normal: (pictures: Int, trials: Int)) -> Bool {
@@ -106,6 +114,14 @@ enum CaptureRules {
             ("B and what surrounds it fit on every display", hasRoom),
             ("a display without room", placeOfB(in: CGRect(x: 0, y: 25, width: 1024, height: 550)) == nil),
             ("inside", isInside(5, 6, 5, 6)), ("starts before", !isInside(4, 6, 5, 9)), ("ends after", !isInside(6, 10, 5, 9)),
+            ("resized and back during", explainsWrongPoints("resizeBack", 6, 8, captureStart: 5, captureEnd: 9)),
+            ("resized and back partly during", explainsWrongPoints("resizeBack", 4, 6, captureStart: 5, captureEnd: 9)),
+            ("resized and back before or after", ![(1, 4), (10, 12)].contains {
+                explainsWrongPoints("resizeBack", $0.0, $0.1, captureStart: 5, captureEnd: 9)
+            }),
+            ("another change during", !["resize", "move", "moveDisplay", "close"].contains {
+                explainsWrongPoints($0, 6, 8, captureStart: 5, captureEnd: 9)
+            }),
             ("refused as a shadow", isRefusedAsShadow(.border, normal: (5, 5))),
             ("refused for another reason", ![nil, .screenRect, .pictureSize].contains { isRefusedAsShadow($0, normal: (5, 5)) }),
             ("every picture is refused", !isRefusedAsShadow(.border, normal: (0, 5))),

@@ -38,6 +38,8 @@ struct Node: Sendable {
     let depth: Int
     let content: NodeContent
     let frame: CGRect?
+    /// False when it has children that are not in the tree.
+    var isWhole = true
 }
 
 /// The elements below one element, level by level, so that a limit cuts off the depths and not
@@ -73,6 +75,7 @@ struct WindowTree: Sendable {
         while next < pending.count {
             guard clock.now < deadline else {
                 end = .time
+                for entry in pending[next...] { if let parent = entry.parent { nodes[parent].isWhole = false } }
                 return
             }
             let (element, parent, depth) = pending[next]
@@ -83,23 +86,25 @@ struct WindowTree: Sendable {
                 // The parts of a secure text field would tell the length of its value.
                 if content.isSecure { continue }
                 let (children, isAll) = try calls.children(of: element, limit: limits.childrenPerElement)
-                if !isAll { cut() }
+                if !isAll { cut(at: nodes.count - 1) }
                 for child in children where !seen.contains(child) {
                     guard pending.count < limits.elements, depth < limits.depth else {
-                        cut()
+                        cut(at: nodes.count - 1)
                         break
                     }
                     seen.insert(child)
                     pending.append((child, nodes.count - 1, depth + 1))
                 }
             } catch {
-                guard parent != nil, error != .cannotComplete, error != .permissionMissing else { throw error }
+                guard let parent, error != .cannotComplete, error != .permissionMissing else { throw error }
                 end = .unreadable
+                if nodes[nodes.count - 1].element == element { nodes[nodes.count - 1].isWhole = false } else { nodes[parent].isWhole = false }
             }
         }
     }
 
-    private mutating func cut() {
+    private mutating func cut(at index: Int) {
+        nodes[index].isWhole = false
         if end == .complete { end = .size }
     }
 
@@ -108,10 +113,15 @@ struct WindowTree: Sendable {
 
     var contents: [NodeContent] { nodes.map(\.content) }
 
-    /// Indices in reading order: every element before its children, and siblings in their order.
-    var readingOrder: [Int] {
+    var childIndices: [[Int]] {
         var children = [[Int]](repeating: [], count: nodes.count)
         for (index, node) in nodes.enumerated() { if let parent = node.parent { children[parent].append(index) } }
+        return children
+    }
+
+    /// Indices in reading order: every element before its children, and siblings in their order.
+    var readingOrder: [Int] {
+        let children = childIndices
         var order: [Int] = []
         var stack = nodes.isEmpty ? [] : [0]
         while let index = stack.popLast() {

@@ -17,7 +17,9 @@ extension AccessibilityDriver {
             let root = try locate(window)
             // First, because it takes the longest.
             let tree = if case .click = operation { try readTree(root) } else { WindowTree?.none }
-            let content = try check(target, root: root)
+            // Scrolling moves the rows of a list and does no harm to them.
+            let isScroll = if case .scroll = operation { true } else { false }
+            let content = try check(target, root: root, inSurroundings: !isScroll)
             guard content.isEnabled, !content.isSecure else { throw Problem.unsupported }
             let isMenuItem = ["AXMenuItem", "AXMenuBarItem"].contains(content.role)
             guard let (act, element, seen) = try facts(operation, target, content, tree, expect, in: window, root: root) else {

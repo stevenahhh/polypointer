@@ -56,8 +56,9 @@ extension WindowCatalog: WindowLocating {}
 /// Reads and operates leased windows through accessibility, without changing the human's focus.
 ///
 /// A reference names one element. It expires when an observation or an action finds that the element
-/// was replaced, moved to another place in the tree, or has another role, label or identifier. A new
-/// value, frame or state does not end it. The driver acts only on elements named by a reference: a
+/// was replaced, moved to another place in the tree, or has another role, label or identifier. In a
+/// list it also expires with any other text or place of its row, because a list may reuse a row for
+/// other content. A new value, frame or state of the element itself does not end it. The driver acts only on elements named by a reference: a
 /// point does not say which of two overlapping elements is on top, and what is focused in a window
 /// that is not key cannot be relied on.
 ///
@@ -159,22 +160,39 @@ public final class AccessibilityDriver: Sendable {
         try WindowTree(below: root, calls: calls, limits: limits ?? self.limits, until: clock.now + Self.treeTimeout, clock: clock)
     }
 
-    /// Finds the element again, starting at the window, and returns what it is now.
-    func check(_ target: Referenced, root: AXElement) throws -> NodeContent {
-        try checkPath(target, root: root)
+    /// Finds the element again, starting at the window, and returns what it is now. Without
+    /// `inSurroundings` a row that was reused counts as the same one.
+    func check(_ target: Referenced, root: AXElement, inSurroundings: Bool = true) throws -> NodeContent {
+        let places = try checkPath(target, root: root)
+        if inSurroundings { try checkSurroundings(target, places) }
         let content = try unlessGone { () throws(AXCallFailure) in try calls.describe(target.element).content }
         guard content.isSameThing(as: target.content) else { throw Problem.stale }
         return content
     }
 
-    private func checkPath(_ target: Referenced, root: AXElement) throws {
+    private func checkSurroundings(_ target: Referenced, _ places: [Int]) throws {
+        let before = target.surroundings
+        guard before.isKnown, before.places.isEmpty || before.places == Array(places[before.container...]) else {
+            throw Problem.stale
+        }
+        guard let texts = before.texts else { return }
+        let tree = try unlessGone { () throws(AXCallFailure) in try readTree(target.path[before.container]) }
+        guard tree.end == .complete, TreeOutline(tree).texts(in: 0, without: target.element) == texts else { throw Problem.stale }
+    }
+
+    /// Returns the place of each element of the path among its siblings.
+    @discardableResult
+    private func checkPath(_ target: Referenced, root: AXElement) throws -> [Int] {
         guard root == target.window else { throw Problem.stale }
+        var places = [0]
         for (parent, child) in zip(target.path, target.path.dropFirst()) {
             let children = try unlessGone { () throws(AXCallFailure) in
                 try calls.children(of: parent, limit: limits.childrenPerElement).elements
             }
-            guard children.contains(child) else { throw Problem.stale }
+            guard let place = children.firstIndex(of: child) else { throw Problem.stale }
+            places.append(place)
         }
+        return places
     }
 
     private func unlessGone<T>(_ read: () throws(AXCallFailure) -> T) throws -> T {

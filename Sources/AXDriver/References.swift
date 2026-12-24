@@ -8,13 +8,14 @@ struct Referenced: Sendable {
     /// element that looks the same is a different one.
     let path: [AXElement]
     let content: NodeContent
+    let surroundings: Surroundings
 
     var window: AXElement { path[0] }
     var element: AXElement { path[path.count - 1] }
 }
 
 /// The references of the latest observation of each window. An observation keeps the reference of an
-/// element that is unchanged and in the same place, and ends every other one.
+/// element that is unchanged and in the same place and surroundings, and ends every other one.
 final class References: Sendable {
     /// More than there can be leases. The window observed longest ago is forgotten first.
     private static let keptWindows = 8
@@ -37,16 +38,22 @@ final class References: Sendable {
         state.withLock { state in
             let earlier = state.windows.first { $0.window == window }?.observed
             let known = Dictionary(uniqueKeysWithValues: (earlier?.tree.nodes ?? []).enumerated().map { ($1.element, $0) })
+            let outlines = earlier.map { (before: TreeOutline($0.tree), now: TreeOutline(tree)) }
+            func hasSameSurroundings(_ before: Int, _ index: Int) -> Bool {
+                guard let now = outlines?.now.surroundings(of: index), now.isKnown else { return false }
+                return now == outlines?.before.surroundings(of: before)
+            }
             var samePlace: [Int?] = []
             var tokens: [String] = []
-            for node in tree.nodes {
+            for (index, node) in tree.nodes.enumerated() {
                 var before = known[node.element]
-                if let index = before, let earlier {
-                    let parent = earlier.tree.nodes[index].parent
+                if let found = before, let earlier {
+                    let parent = earlier.tree.nodes[found].parent
                     if parent != node.parent.flatMap({ samePlace[$0] }) || (parent == nil) != (node.parent == nil) { before = nil }
                 }
                 samePlace.append(before)
-                if let before, let earlier, earlier.tree.nodes[before].content.isSameThing(as: node.content) {
+                if let before, let earlier, earlier.tree.nodes[before].content.isSameThing(as: node.content),
+                   hasSameSurroundings(before, index) {
                     tokens.append(earlier.tokens[before])
                 } else {
                     state.issued += 1
@@ -62,12 +69,11 @@ final class References: Sendable {
     }
 
     func find(_ reference: ElementRef, in window: WindowRef) -> Referenced? {
-        state.withLock { state in
-            guard let observed = state.windows.first(where: { $0.window == window })?.observed,
-                  let index = observed.indices[reference.token]
-            else { return nil }
-            return Referenced(path: observed.tree.path(to: index), content: observed.tree.nodes[index].content)
-        }
+        let observed = state.withLock { $0.windows.first { $0.window == window }?.observed }
+        guard let observed, let index = observed.indices[reference.token] else { return nil }
+        return Referenced(
+            path: observed.tree.path(to: index), content: observed.tree.nodes[index].content,
+            surroundings: TreeOutline(observed.tree).surroundings(of: index))
     }
 
     /// Nil when the latest observation did not show the element.

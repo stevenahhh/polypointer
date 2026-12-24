@@ -24,7 +24,7 @@ public struct TargetSignals: Hashable, Sendable {
     /// its window. Nil when not everything could be read.
     public let asksPassword: Bool?
     /// The same for as long as the element is the same one, in the same place, with the same role
-    /// and label. It contains no content of the window.
+    /// and label and, in a list, the same texts in its row. It contains no content of the window.
     public let identity: String
 }
 

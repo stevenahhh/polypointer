@@ -78,7 +78,7 @@ final class FakeBrowser: CDPSocketOpening {
 
     /// The names of everything that reaches the page as input, or changes how input works.
     var input: [String] {
-        commands.filter { $0.method.hasPrefix("Input.") && !$0.isProbe || $0.method.hasPrefix("DOM.") }.map(\.name)
+        commands.filter { $0.method.hasPrefix("Input.") && !$0.isProbe || ["DOM.focus", "DOM.scrollIntoViewIfNeeded"].contains($0.method) }.map(\.name)
     }
 
     func dropConnection(_ number: Int) {
@@ -197,6 +197,8 @@ final class FakeBrowser: CDPSocketOpening {
                 emit(["method": "Input.dragIntercepted", "params": ["data": data], "sessionId": .string(session)], session)
             }
             return .result([:])
+        case "DOM.describeNode": return .result(["node": ["backendNodeId": 7]])
+        case "DOM.resolveNode": return .result(["object": ["objectId": "secret-7"]])
         case "DOMDebugger.getEventListeners":
             return .result(["listeners": [["type": "drop"]]])
         default:
@@ -237,7 +239,7 @@ final class FakeBrowser: CDPSocketOpening {
             guard case .result(let value) = scripted else { return scripted }
             return .result(["result": ["value": value]])
         }
-        if name == "element" { return .result(["result": ["type": "object", "objectId": "element-1"]]) }
+        if ["element", "untoldNode"].contains(name) { return .result(["result": ["type": "object", "objectId": "element-1"]]) }
         if name == "pathNode" { return .result(["result": ["type": "object", "objectId": .string("node-\(given.array?[1].int ?? 9)")]]) }
         return .result(["result": ["value": Self.readerAnswer(name, given, nonce)]])
     }
@@ -264,6 +266,7 @@ final class FakeBrowser: CDPSocketOpening {
         case "textArrived", "untilText", "scrolled", "untilScrolled": return true
         case "untilHolds": return "holds"
         case "pathLength": return 2
+        case "untold": return 0
         default: return [:]
         }
     }

@@ -43,4 +43,39 @@ struct HostilePageTests {
             #expect(signals.clickHandlers == .onAncestor && signals.form != nil)
         }
     }
+
+    // MARK: Passwords
+
+    @Test func aFormerPasswordInAShadowRootStaysSecret() async throws {
+        try await Self.on("""
+            <div id=early></div><div id=late>later</div><script>early.attachShadow({mode:'open'}).innerHTML='<p>login</p>';
+            window.add=(root,label)=>{const i=document.createElement('input');i.type='password';i.setAttribute('aria-label',label);root.append(i);
+            i.value='hunter-'+label;i.type='text';return 1}</script>
+            """) { live in
+            _ = try await live.element("login")
+            _ = try await live.page("add(early.shadowRoot,'one')")
+            _ = try await live.page("(late.attachShadow({mode:'open'}),document.body.append(document.createElement('i')),1)")
+            _ = try await live.element("ready")
+            _ = try await live.page("add(late.shadowRoot,'two')")
+            for label in ["one", "two"] {
+                let field = try await live.element(label)
+                #expect(field.isSecure && field.value == nil, "\(label)")
+                let wait = Task { try await live.driver.waitFor(Condition(.textPresent, text: "hunter-\(label)")!, in: live.window) }
+                let other = try await live.driver.waitFor(Condition(.textPresent, text: label)!, in: live.window)
+                #expect(!other.summary.contains("hunter"))
+                wait.cancel()
+                #expect((try? await wait.value) == nil)
+            }
+        }
+    }
+
+    @Test func aFormerPasswordStaysSecretForTheNextConnection() async throws {
+        try await Self.on("<input id=p class=at type=password aria-label=Key value=hunter2>") { live in
+            #expect(try await live.element("Key").isSecure)
+            _ = try await live.page("(p.type='text',1)")
+            live.driver.forget(live.window)
+            let field = try await live.element("Key")
+            #expect(field.isSecure && field.value == nil)
+        }
+    }
 }

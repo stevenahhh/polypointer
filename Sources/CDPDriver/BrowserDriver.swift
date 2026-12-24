@@ -191,6 +191,7 @@ public final class BrowserDriver: Sendable {
         do {
             let document = try await page.document(until: deadline)
             let seen = try await page.read("observe", in: document, until: deadline)
+            try await page.noteSecrets(in: document, until: deadline)
             let layout = try? await PageLayout.read(page, document, frame: frame(of: window), until: deadline)
             guard try await page.isShowing(document, until: deadline), let elements = seen["elements"]?.array else {
                 throw CDPFailure.documentGone

@@ -94,4 +94,21 @@ struct ReadingTests {
         harness.browser.onRead { name, _ in name == "signals" ? .result(["token": "t", "role": "textfield"]) : nil }
         #expect(try await signals().roleOrigin == .unknown)
     }
+
+    @Test func aNewReaderLearnsWhichFieldsWerePasswords() async throws {
+        let harness = try await Harness()
+        harness.browser.onRead { name, _ in name == "untold" ? .result(1) : nil }
+        _ = try await harness.observe()
+        harness.driver.forget(Fixture.window)
+        harness.browser.onRead { _, _ in nil }
+        _ = try await harness.observe()
+        let remembered = harness.browser.commands.filter { $0.params["arguments"]?.array?.first?["value"] == "remember" }
+        #expect(remembered.map { $0.params["arguments"]?.array?.last?["objectId"] } == ["secret-7"])
+        #expect(harness.browser.commands.last { $0.method == "DOM.resolveNode" }?.params["backendNodeId"] == 7)
+        // Another document has other fields.
+        harness.driver.forget(Fixture.window)
+        harness.browser.changePage { $0.loader = "LOADER-2" }
+        _ = try await harness.observe()
+        #expect(harness.browser.commands.filter { $0.method == "DOM.resolveNode" }.count == 1)
+    }
 }

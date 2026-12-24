@@ -84,7 +84,7 @@ extension PageAction {
         of token: String, _ document: PageDocument, _ permit: borrowing ActionPermit
     ) async throws(ActionError) -> String? {
         do {
-            return try await page.handle(of: token, in: document, until: limit(permit))
+            return try await page.handle("element", [.string(token)], in: document, until: limit(permit))
         } catch {
             throw failure(error)
         }

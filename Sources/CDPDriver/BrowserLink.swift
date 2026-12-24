@@ -28,6 +28,9 @@ final class BrowserLink: Sendable {
     let clock: any EngineClock
     private let opener: any CDPSocketOpening
     private let state = Mutex(State())
+    /// The fields of each page that were passwords once, by the browser's own numbers. These outlive a
+    /// connection, and with it the reader that saw the password.
+    private let secrets = Mutex<[String: (loader: String, nodes: Set<Int>)]>([:])
     private let exited = Atomic<Bool>(false)
 
     init(pid: Int32, endpoint: BrowserEndpoint, isPersons: Bool, opener: any CDPSocketOpening, clock: any EngineClock) {
@@ -73,6 +76,7 @@ final class BrowserLink: Sendable {
         let pages = listed.filter { $0["type"]?.string == "page" && $0["subtype"] == nil }
         let present = Set(pages.compactMap { $0["targetId"]?.string })
         state.withLock { state in state.sessions = state.sessions.filter { present.contains($0.key) } }
+        secrets.withLock { secrets in secrets = secrets.filter { present.contains($0.key) } }
         var found: [PageCandidate] = []
         for page in pages {
             guard let target = page["targetId"]?.string else { continue }
@@ -112,6 +116,17 @@ final class BrowserLink: Sendable {
               let width = bounds["width"]?.number, let height = bounds["height"]?.number
         else { throw .failed }
         return (window, CGRect(x: left, y: top, width: width, height: height))
+    }
+
+    func secrets(of target: String, loader: String) -> Set<Int> {
+        secrets.withLock { secrets in secrets[target].flatMap { $0.loader == loader ? $0.nodes : nil } ?? [] }
+    }
+
+    func keepSecrets(_ nodes: Set<Int>, of target: String, loader: String) {
+        secrets.withLock { secrets in
+            let known = secrets[target].flatMap { $0.loader == loader ? $0.nodes : nil } ?? []
+            secrets[target] = (loader, known.union(nodes))
+        }
     }
 
     /// Whether the browser process is known to have ended.

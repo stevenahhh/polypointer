@@ -133,6 +133,29 @@ struct PageScriptTests {
         #expect(try await page.judge("hunter2") == "fails")
     }
 
+    @Test func aFormerPasswordIsNoticedWhereverItAppears() async throws {
+        let add = "const add = (root, label) => { const i = document.createElement('input'); i.type = 'password'; i.setAttribute('aria-label', label); root.append(i); i.value = 'hunter2'; i.type = 'text' }; "
+        let page = try await ScriptPage("""
+            <div id=early></div><div id=late></div><iframe id=inner srcdoc="<p>in</p>"></iframe>
+            <script>early.attachShadow({mode:'open'}).innerHTML='<div id=deep></div>'</script>
+            """)
+        try await page.read("return r.size()")
+        try await page.page(add + "add(early.shadowRoot, 'one'); add(document.body, 'light'); add(inner.contentDocument.body, 'frame')")
+        // A root inside a root, and one that comes with the element that has it.
+        try await page.page(add + "const host = document.createElement('div'); host.attachShadow({mode: 'open'}); early.shadowRoot.append(host); window.late2 = host")
+        try await page.page(add + "add(late2.shadowRoot, 'two')")
+        // One that nothing tells of is found with the first event from inside it.
+        try await page.page(add + "late.attachShadow({mode: 'open'}).innerHTML = '<button>b</button>'; late.shadowRoot.firstChild.dispatchEvent(new Event('pointerdown', {bubbles: true, composed: true})); add(late.shadowRoot, 'three')")
+        let fields = try await page.observe().filter { $0["role"] == "textfield" }
+        #expect(fields.count == 4 && fields.allSatisfy { $0["secure"] == true && $0["value"] == .null })
+        #expect(try await page.judge("hunter2") == "fails")
+    }
+
+    @Test func aFieldNamedAfterAPasswordIsSecureFromTheStart() async throws {
+        let page = try await ScriptPage("<input name=user_password value=hunter2><input aria-label=비밀번호 value=hunter2><input name=pass_count value=3>")
+        #expect(try await page.observe().map { $0["secure"] } == [true, true, false])
+    }
+
     @Test func conditionsFollowTheirRules() async throws {
         let page = try await ScriptPage("""
             <div id=box role=group aria-label=Box><p id=out>처리 완료</p><input aria-label=Note value="Done now"></div><p>Outside</p>

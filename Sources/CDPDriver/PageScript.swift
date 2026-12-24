@@ -67,24 +67,64 @@ enum PageScript {
 
       // MARK: Secure fields
 
-      // A field that was a password once stays secure, also when the page shows it as plain text.
-      const everSecure = new WeakSet();
+      // What was a password field once stays secure, also when the page shows it as plain text.
+      // `untold` holds the fields that the driver has not noted yet: it keeps them for a later reader.
+      const everSecure = new WeakSet(), untold = [];
+      const keepSecret = (el) => {
+        if (everSecure.has(el)) return;
+        everSecure.add(el);
+        untold.push(el);
+      };
+      const isPassword = (el) => tagOf(el) === 'input' && get(el, 'type') === 'password';
+      // A plain field with such a name was probably a password before this reader came.
+      const SECRET_NAMES = /passw|passcode|passphrase|\bpwd\b|kennwort|contraseñ|mot de passe|비밀번호|암호|パスワード|密码|密碼/i;
+      const namesSecret = (el) => tagOf(el) === 'input' && get(el, 'type') === 'text'
+        && ['id', 'name', 'aria-label', 'placeholder'].some((name) => SECRET_NAMES.test(attribute(el, name) || ''));
       const masks = (style) => (style.webkitTextSecurity || 'none') !== 'none';
       const isSecure = (el) => {
         if (everSecure.has(el)) return true;
         const hint = (attribute(el, 'autocomplete') || '').toLowerCase();
-        const secure = (tagOf(el) === 'input' && get(el, 'type') === 'password')
-          || /\b(current|new)-password\b/.test(hint) || masks(styleOf(el));
-        if (secure) everSecure.add(el);
+        const secure = isPassword(el) || /\b(current|new)-password\b/.test(hint) || namesSecret(el) || masks(styleOf(el));
+        if (secure) keepSecret(el);
         return secure;
       };
-      const noticeSecure = (records) => {
-        for (const record of records) {
-          if (record.type === 'attributes' && record.oldValue?.toLowerCase() === 'password') everSecure.add(record.target);
+
+      // Every document and open shadow root that was found. A change inside one of them reaches only an
+      // observer of its own.
+      const followed = new Set();
+      const notice = (node) => {
+        if (![1, 9, 11].includes(get(node, 'nodeType'))) return;
+        for (const el of [...(isElement(node) ? [node] : []), ...list(call(node, 'querySelectorAll', '*'))]) {
+          if (isPassword(el)) keepSecret(el);
+          followInside(el);
         }
       };
-      new MutationObserver(noticeSecure)
-        .observe(document, { subtree: true, attributeFilter: ['type'], attributeOldValue: true });
+      const passwords = new MutationObserver((records) => {
+        for (const { type, target, oldValue, addedNodes } of records) {
+          if (type === 'childList') addedNodes.forEach(notice);
+          else if (tagOf(target) === 'input' && (oldValue?.toLowerCase() === 'password' || isPassword(target))) keepSecret(target);
+        }
+      });
+      const follow = (root) => {
+        if (followed.has(root)) return;
+        followed.add(root);
+        passwords.observe(root, { subtree: true, childList: true, attributeFilter: ['type'], attributeOldValue: true });
+        notice(root);
+      };
+      const followInside = (el) => {
+        const inner = [get(el, 'shadowRoot'), isFrame(el) ? frameDocument(el) : null];
+        for (const root of inner) if (root) follow(root);
+      };
+      follow(document);
+      // Nothing tells of a shadow root that is attached later, but the first event from inside it does.
+      for (const name of ['pointerdown', 'mousedown', 'keydown', 'focusin', 'input', 'load']) {
+        addEventListener(name, (event) => {
+          for (const node of event.composedPath()) {
+            if (node === window) continue;
+            if (isElement(node)) followInside(node); else follow(node);
+          }
+        }, { capture: true, passive: true });
+      }
 
       // MARK: Description of one element
 
@@ -191,9 +231,6 @@ enum PageScript {
 
       // MARK: Description of a part of the page
 
-      // Changes inside a shadow root do not reach an observer of the document.
-      const watched = new Set();
-
       // Lists elements and runs of text in document order. `secure` counts secure fields, `opaque`
       // says that a visible frame could not be read, `truncated` that the page is too large.
       const scan = (root, withFrames = false) => {
@@ -211,13 +248,13 @@ enum PageScript {
             return;
           }
           if (!isElement(node) || SKIPPED.has(tagOf(node))) return;
-          const style = styleOf(node), shadow = get(node, 'shadowRoot');
+          const style = styleOf(node);
+          followInside(node);
           if (style.display === 'none') return;
           const inline = style.display.startsWith('inline') || style.display === 'contents';
           if (!inline) flush();
           const item = describe(node);
           if (item) { flush(); found.items.push(item); }
-          if (shadow && watched.size < 500) watched.add(shadow);
           if (isSecure(node)) { found.secure += 1; flush(); return; }
           if (isFrame(node)) {
             const inner = frameDocument(node), start = inner && get(inner, 'documentElement');
@@ -391,7 +428,7 @@ enum PageScript {
           last = performance.now();
           const result = check();
           if (result) return finish(result);
-          for (const root of watched) observer.observe(root, options);
+          for (const root of followed) observer.observe(root, options);
         };
         const soon = () => {
           if (timer !== null) return;
@@ -580,6 +617,10 @@ enum PageScript {
           };
         },
         size: () => ({ width: innerWidth, height: innerHeight }),
+        untold: () => untold.length,
+        untoldNode: (index) => untold[index],
+        told: (count) => { untold.splice(0, count); },
+        remember: (el) => { everSecure.add(el); },
         element: (token) => elementOf(token),
         pathLength: (token) => pathOf(token).length,
         pathNode: (token, index) => pathOf(token)[index],

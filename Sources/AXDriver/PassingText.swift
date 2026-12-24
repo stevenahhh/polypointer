@@ -1,4 +1,5 @@
 import Foundation
+import SeatCore
 
 /// Texts that change by themselves, by `Surroundings.changesByItself` or as the value of a progress
 /// indicator. They would end references and approvals while nothing happened, so they neither count nor
@@ -29,5 +30,21 @@ enum PassingText {
     static func isDateOrNumber(_ text: String) -> Bool {
         let length = text.utf16.count
         return length <= longest && dateOrNumber.firstMatch(in: text, range: NSRange(location: 0, length: length)) != nil
+    }
+}
+
+extension NodeContent {
+    /// With what changes by itself as not known, so that it is no effect of an action.
+    var withoutPassingTexts: NodeContent {
+        var content = self
+        if let label, Surroundings.changesByItself(label) {
+            content.label = nil
+            content.unread.insert(.label)
+        }
+        if let value, PassingText.roles.contains(role) || Surroundings.changesByItself(value.string) {
+            content.value = nil
+            content.unread.insert(.value)
+        }
+        return content
     }
 }

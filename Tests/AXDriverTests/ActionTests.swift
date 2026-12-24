@@ -148,6 +148,22 @@ private func type(_ text: String, _ ref: ElementRef) -> Intent { .typeText(text,
         #expect(app.pressed == [10])
     }
 
+    /// A text beside the button goes on by itself after a press that did nothing.
+    @Test(arguments: [
+        ("AXStaticText", .text("5 s ago"), .text("6 s ago")), ("AXStaticText", .text("23 hours ago"), .text("1 day ago")),
+        ("AXStaticText", .text("10:30:05"), .text("10:30:06")), ("AXProgressIndicator", .number(0.4), .number(0.5)),
+    ] as [(String, AXContent, AXContent)])
+    func whatChangesByItselfProvesNothing(role: String, before: AXContent, after: AXContent) async throws {
+        app.add(8, "AXTable")
+        app.add(9, "AXRow", to: 8)
+        app.add(20, "AXStaticText", value: .text("a.zip"), to: 9)
+        app.add(21, role, value: before, to: 9)
+        app.addButton(10, "Light", to: 9)
+        app.change { $0.onPress = { _, state in state.change(21) { $0.value = after } } }
+        #expect(try await harness.perform(click(harness.ref("Light"))).isUnverified)
+        #expect(app.pressed == [10])
+    }
+
     /// A clock ticks once after a press that did nothing.
     @Test func aChangeElsewhereInTheWindowProvesNothing() async throws {
         app.add(8, "AXGroup")

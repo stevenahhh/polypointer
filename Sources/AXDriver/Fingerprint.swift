@@ -243,7 +243,7 @@ final class TreeOutline {
     func contents(of member: AXElement, in parent: AXElement) -> [NodeContent]? {
         guard tree.end != .time, let parent = index(of: parent), nodes[parent].isWhole else { return nil }
         guard let member = children[parent].first(where: { nodes[$0].element == member }) else { return [] }
-        return isWhole[member] ? subtree(of: member).map { nodes[$0].content } : nil
+        return isWhole[member] ? subtree(of: member).map { nodes[$0].content.withoutPassingTexts } : nil
     }
 
     /// Nil when an element could not be read, because it may be one of them.

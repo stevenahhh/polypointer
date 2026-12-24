@@ -6,14 +6,14 @@ import SystemKit
 struct NodeContent: Hashable, Sendable {
     /// `AXSecureTextField` for a secure text field.
     let role: String
-    let label: String?
+    var label: String?
     let identifier: String?
-    let value: AXContent?
+    var value: AXContent?
     let isEnabled: Bool
     let isSelected: Bool?
     let isExpanded: Bool?
     /// What is not known. It is neither the same as anything nor different from it.
-    let unread: Set<AXPart>
+    var unread: Set<AXPart>
 
     init(_ attributes: AXAttributes, value: AXContent?) {
         role = attributes.isSecure ? kAXSecureTextFieldSubrole : attributes.role

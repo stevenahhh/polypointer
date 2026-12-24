@@ -1,4 +1,5 @@
 import CoreGraphics
+import Foundation
 import SeatCore
 import Testing
 @testable import AXDriver
@@ -156,5 +157,56 @@ import Testing
         var dumped = ""
         dump(found, to: &dumped)
         for text in ["\(found)", String(reflecting: found), dumped] { #expect(!text.contains("private")) }
+    }
+
+    // MARK: - Inserted text
+
+    @Test func aFieldWhoseTextCanBeSetTakesInsertedText() async throws {
+        app.addField(10, "abc", caret: nil)
+        app.addButton(11, "Go")
+        #expect(try await harness.signals(harness.ref("AXTextArea")).takesInsertedText)
+        #expect(try await !harness.signals(harness.ref("Go")).takesInsertedText)
+    }
+
+    @Test func aFieldThatCannotBeSetOrCanBePressedOrIsDisabledOrSecureTakesNone() async throws {
+        app.add(10, "AXTextField", label: "fixed")
+        app.add(11, "AXTextField", label: "pressable") { field in
+            field.settable = [.value]
+            field.canPress = true
+        }
+        app.add(12, "AXTextField", label: "disabled") { field in
+            field.settable = [.value]
+            field.attributes.isEnabled = false
+        }
+        app.addSecureField(13, "secret")
+        for name in ["fixed", "pressable", "disabled", "Password"] {
+            #expect(try await !harness.signals(harness.ref(name)).takesInsertedText)
+        }
+    }
+
+    @Test func aFieldInWebContentTakesNone() async throws {
+        app.add(8, "AXWebArea")
+        app.add(9, "AXGroup", to: 8)
+        app.add(10, "AXTextField", label: "Name", to: 9) { $0.settable = [.value] }
+        #expect(try await !harness.signals(harness.ref("Name")).takesInsertedText)
+    }
+
+    @Test(arguments: [FakeApp.Call.canSet, .canPress])
+    func whatIsNotKnownOfAFieldMeansThatItTakesNone(call: FakeApp.Call) async throws {
+        app.addField(10, "abc", caret: nil)
+        let ref = try await harness.ref("AXTextArea")
+        app.change { $0.failures[call] = AXCallFailure(.failure) }
+        #expect(try await !harness.signals(ref).takesInsertedText)
+    }
+
+    /// The driver has only two ways to act on an app, a press and a set. Neither is a key event.
+    @Test(arguments: [nil, NSRange(location: 1, length: 0)])
+    func typingSetsTheTextAndNothingElse(caret: NSRange?) async throws {
+        app.addField(10, "abc", caret: caret)
+        let ref = try await harness.ref("AXTextArea")
+        #expect(try await harness.signals(ref).takesInsertedText)
+        #expect(try await harness.perform(.typeText("X", into: .element(ref))).isVerified)
+        #expect(app.change { $0.setAttributes } == [caret == nil ? .value : .selectedText])
+        #expect(app.pressed.isEmpty)
     }
 }

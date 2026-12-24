@@ -14,6 +14,9 @@ public struct TargetSignals: Hashable, Sendable {
     /// nothing is shown: many controls draw their label without saying so.
     public let visibleText: String?
     public let isSecure: Bool
+    /// Text can be inserted here without a key press: the text can be set, the element offers no press
+    /// action, and no web content is around it. False also when any of this is not known.
+    public let takesInsertedText: Bool
     /// Return would press it.
     public let isDefaultButton: Bool
     /// Of the sheet or window the element is in. Nil when there is no such button or it has no name.
@@ -54,7 +57,7 @@ extension AccessibilityDriver {
             let defaultButton = try defaultButton(around: found)
             return TargetSignals(
                 role: content.role, label: content.label, visibleText: try visibleText(of: found, content),
-                isSecure: content.isSecure, isDefaultButton: defaultButton == found.element,
+                isSecure: content.isSecure, takesInsertedText: takesInsertedText(found, content), isDefaultButton: defaultButton == found.element,
                 defaultButtonLabel: try defaultButton.flatMap(label),
                 isInForm: try form != nil || isBesideField(found), asksPassword: try asksPassword(form ?? root),
                 identity: ref.token
@@ -82,6 +85,16 @@ extension AccessibilityDriver {
         else { return ref }
         guard let ref = references.reference(to: pressed, in: window) else { throw Problem.stale }
         return ref
+    }
+
+    private func takesInsertedText(_ target: Referenced, _ content: NodeContent) -> Bool {
+        guard Self.textRoles.contains(content.role), content.isEnabled, !content.unread.contains(.isEnabled) else { return false }
+        do {
+            return try calls.canSet(.value, of: target.element) && !calls.canPress(target.element)
+                && !target.path.contains { try calls.attributes(of: $0).role == "AXWebArea" }
+        } catch {
+            return false
+        }
     }
 
     private func label(of button: AXElement) throws -> String? {

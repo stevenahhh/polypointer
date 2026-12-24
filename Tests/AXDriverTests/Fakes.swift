@@ -190,7 +190,7 @@ struct FakeElement: Sendable {
 /// One app with one leased window. Element `n` is an accessibility reference that is equal only to
 /// itself; no process is ever contacted.
 final class FakeApp: AccessibilityCalls, WindowLocating {
-    enum Call: Hashable, Sendable { case attributes, value, children, press, set, focusedWindow, windows, match, observe }
+    enum Call: Hashable, Sendable { case attributes, value, children, press, set, focusedWindow, windows, match, observe, canPress, canSet }
 
     struct State: Sendable {
         var elements: [Int32: FakeElement] = [:]
@@ -221,6 +221,7 @@ final class FakeApp: AccessibilityCalls, WindowLocating {
         var counts: [Call: Int] = [:]
         var pressed: [Int32] = []
         var sets: [Int32] = []
+        var setAttributes: [AXSettable] = []
         /// Reads that would reveal something about a secure text field.
         var secretReads = 0
         private var ticks = 0
@@ -368,9 +369,13 @@ final class FakeApp: AccessibilityCalls, WindowLocating {
         return found
     }
 
-    func canPress(_ element: AXElement) throws(AXCallFailure) -> Bool { try find(element).canPress }
+    func canPress(_ element: AXElement) throws(AXCallFailure) -> Bool {
+        try enter(.canPress)
+        return try find(element).canPress
+    }
     func canSet(_ attribute: AXSettable, of element: AXElement) throws(AXCallFailure) -> Bool {
-        try find(element).settable.contains(attribute)
+        try enter(.canSet)
+        return try find(element).settable.contains(attribute)
     }
     func element(_ link: AXLink, of element: AXElement) throws(AXCallFailure) -> AXElement? {
         let found = try find(element)
@@ -416,6 +421,7 @@ final class FakeApp: AccessibilityCalls, WindowLocating {
         let id = Self.id(element)
         let error = change { state in
             state.sets.append(id)
+            state.setAttributes.append(attribute)
             if let onSet = state.onSet {
                 onSet(id, attribute, content, &state)
             } else {

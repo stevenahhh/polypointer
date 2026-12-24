@@ -70,7 +70,7 @@ enum SeatTool: String, CaseIterable {
         case .click:
             "Clicks an element or a point of your leased window. Give 'expect' whenever you know what the click should change, so the receipt can say done instead of uncertain."
         case .typeText:
-            "Inserts text into an element of your leased window, or where its text cursor is when no target is given. Name the text field as the target and do not click it first: a click may need the approval of the person where plain text does not."
+            "Inserts text into an element of your leased window, or where its text cursor is when no target is given. Name the text field as the target and type directly, without a click before it, because a click may need the approval of the person. A click is needed only to place the caret inside a text, to open a list, or before a key in a native field."
         case .pressKey:
             "Presses one key, with modifiers if needed, in your leased window. Give 'expect' whenever you know what the key should change, so the receipt can say done instead of uncertain."
         case .scroll:

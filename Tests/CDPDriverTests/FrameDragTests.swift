@@ -39,7 +39,7 @@ struct FrameDragTests {
         <div id=card draggable=true>card</div><div id=zone>zone</div><script>const note=\(note);
         card.ondragstart=e=>e.dataTransfer.setData('text/plain','x');card.ondragend=()=>note('end');
         zone.ondragover=e=>e.preventDefault();zone.ondrop=e=>{e.preventDefault();note('drop')};
-        if(parent!==window)onmessage=()=>note('pong')</script>
+        if(parent!==window){onmessage=()=>note('pong');onmousedown=()=>note('press')}</script>
         """
     }
 
@@ -51,7 +51,7 @@ struct FrameDragTests {
         let source = isOtherSite ? "src='http://127.0.0.1:\(port)/'" : "srcdoc=\"\(inner)\""
         let html = """
             <!doctype html><meta charset=utf-8><title>Frames</title><p id=out style="position:absolute;top:400px"></p><script>
-            const seen={drop:0,end:0,pong:0};
+            const seen={drop:0,end:0,pong:0,press:0};
             const count=what=>{seen[what]++;out.textContent='drops '+seen.drop+' ends '+seen.end+' pongs '+seen.pong+'.'};
             onmessage=e=>count(e.data)</script>\(Self.parts(note: "count"))
             <iframe id=fr \(source) onload="document.body.append('ready')"
@@ -61,6 +61,13 @@ struct FrameDragTests {
         do {
             func point(_ x: Double, _ y: Double, inFrame: Bool) -> Target { .point(WindowPoint(x: inFrame ? x + 300 : x, y: y)) }
             let from = point(70, 50, inFrame: !isIntoFrame), to = point(120, 170, inFrame: isIntoFrame)
+            // A new frame gets the pointer only once the browser has drawn it.
+            var tries = 0
+            while try await live.page("seen.press") == "0" {
+                tries += 1
+                try #require(tries < 100, "the frame never gets the pointer")
+                _ = try await live.perform(.click(point(250, 250, inFrame: true), expect: Condition(.textPresent, text: "drops 0 ")))
+            }
             // Event 7 is the drop.
             let stopped = try await live.perform(
                 .drag(from: from, to: to, kind: .html5), validity: FakeValidity { $0 >= 7 ? .stopped : nil }

@@ -198,8 +198,13 @@ final class FakeBrowser: CDPSocketOpening {
             }
             return .result([:])
         case "DOM.getNodeForLocation": return .result(["backendNodeId": 7])
-        case "DOM.describeNode": return .result(["node": ["backendNodeId": 7]])
-        case "DOM.resolveNode": return .result(["object": ["objectId": "secret-7"]])
+        // The nodes on the path of a press, "node-0" and so on, have the numbers from 100.
+        case "DOM.describeNode":
+            let onPath = command.params["objectId"]?.string.flatMap { $0.hasPrefix("node-") ? Int($0.dropFirst(5)) : nil }
+            return .result(["node": ["backendNodeId": .number(Double(onPath.map { $0 + 100 } ?? 7))]])
+        case "DOM.resolveNode":
+            let number = command.params["backendNodeId"]?.int ?? 7
+            return .result(["object": ["objectId": .string(number < 100 ? "secret-\(number)" : "node-\(number - 100)")]])
         case "DOMDebugger.getEventListeners":
             return .result(["listeners": [["type": "drop"]]])
         default:
@@ -269,13 +274,12 @@ final class FakeBrowser: CDPSocketOpening {
             return ["token": token, "judged": token, "x": spec?["x"] ?? 60, "y": spec?["y"] ?? 35, "column": 60, "row": 35, "frame": "none",
                     "draggable": true, "secure": false, "inner": 0]
         case "confirm": return ["frame": "none", "moved": false]
-        case "focused": return ["token": token]
+        case "focused": return ["token": token, "isClear": true]
         case "proof", "untilProof":
             return ["by": "element", "arrived": true, "elsewhere": false, "condition": .null, "before": .null]
         case "textArrived", "untilText", "scrolled", "untilScrolled": return true
         case "untilHolds": return "holds"
-        case "pathLength": return 2
-        case "events": return ["click", "focus"]
+        case "path": return ["count": 2, "own": 1, "deep": 1, "events": ["click", "focus"]]
         case "untold": return 0
         default: return [:]
         }

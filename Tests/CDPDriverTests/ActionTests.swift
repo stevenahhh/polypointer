@@ -124,7 +124,7 @@ struct ActionTests {
     @Test func aRefusalBeforeTheFirstEventSendsNothing() async throws {
         let harness = try await Harness()
         for problem in ["stale", "other"] {
-            harness.browser.onRead { name, _ in name == "aim" ? .result(["problem": .string(problem), "other": ["token": "t"]]) : nil }
+            harness.browser.onRead { name, _ in name == "aim" ? .result(["problem": .string(problem), "others": [["token": "t"]]]) : nil }
             let expected = ActionError.notDispatched(.staleElement)
             for intent in [Intent.click(Fixture.point), .typeText("x", into: Fixture.point), .scroll(Fixture.point, dx: 0, dy: 9), drag] {
                 #expect(try await harness.perform(intent).error == expected)
@@ -154,7 +154,7 @@ struct ActionTests {
     }
 
     @Test func whatThePointerRevealsIsNotPressed() async throws {
-        for (name, arguments) in [("other", ["problem": "other", "other": ["token": "t-9"]]), ("frame", ["frame": "crossOrigin", "moved": true])]
+        for (name, arguments) in [("other", ["problem": "other", "others": [["token": "t-9"]]]), ("frame", ["frame": "crossOrigin", "moved": true])]
             as [(String, JSONValue)] {
             let harness = try await Harness()
             harness.browser.onRead { read, _ in read == "confirm" ? .result(arguments) : nil }
@@ -188,7 +188,7 @@ struct ActionTests {
         #expect(try await harness.perform(.click(Fixture.point)).isVerified)
         harness.browser.on { $0.method == "DOMDebugger.getEventListeners" ? .result(["listeners": [["type": "click"]]]) : nil }
         #expect(try await harness.perform(.click(Fixture.point)).error == .notDispatched(.staleElement))
-        #expect(await harness.driver.obstacle(to: Fixture.point, in: Fixture.window)?.ref == ElementRef(token: "inner"))
+        #expect(await harness.driver.obstacles(to: Fixture.point, in: Fixture.window).map(\.ref) == [ElementRef(token: "inner")])
     }
 
     @Test func anOffscreenElementIsScrolledIntoViewWithAuthority() async throws {

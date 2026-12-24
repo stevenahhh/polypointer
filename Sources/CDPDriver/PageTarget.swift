@@ -44,10 +44,11 @@ extension PageAction {
         case .met(let aim): return aim
         case .frame, .offscreen: throw refused(.unsupported)
         case .unknown: throw refused(.staleElement)
-        case .other(let other):
-            guard gesture.hasPosted, let token = other["token"]?.string else { throw refused(.staleElement) }
+        case .other(let others):
+            guard gesture.hasPosted else { throw refused(.staleElement) }
+            let tokens = others.compactMap { $0["token"]?.string }.joined(separator: " and ")
             throw .dispatchedUnverified(Observation(
-                "the pointer moved there, but a press would now reach another element, \(token), so nothing was pressed"
+                "the pointer moved there, but a press would now reach something else, \(tokens), so nothing was pressed"
             ))
         }
     }

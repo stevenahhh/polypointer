@@ -23,8 +23,8 @@ struct Aim: Hashable, Sendable {
 enum Pointing: Sendable {
     case met(Aim)
     case offscreen
-    /// The point belongs to this other element.
-    case other(JSONValue)
+    /// A press there would set off another element, or more than one: these.
+    case other([JSONValue])
     /// The target changed, or something is there that the reader cannot see, as in a closed shadow root.
     case unknown
     /// The point belongs to a frame, and frames of its kind were not measured.
@@ -113,7 +113,9 @@ extension PageSession {
     private static func pointing(_ problem: JSONValue, _ answer: JSONValue) -> Pointing {
         switch problem.string {
         case "offscreen": return .offscreen
-        case "other": return answer["other"].flatMap { $0 == .null ? nil : .other($0) } ?? .unknown
+        case "other":
+            let others = answer["others"]?.array ?? []
+            return others.isEmpty ? .unknown : .other(others)
         default: return .unknown
         }
     }
@@ -134,19 +136,22 @@ extension PageSession {
     ) async throws(CDPFailure) -> Pointing? {
         guard count <= Self.maxInnerNodes else { return .unknown }
         let hears = try await listeners(
-            "innerNode", token, count: count, to: Self.clickEvents, withWindow: false, in: document, until: deadline
+            "innerNode", token, count: count, to: Self.clickEvents, deep: 0, withWindow: false, in: document, until: deadline
         )
         guard let hears else { return .unknown }
         guard let index = hears.firstIndex(of: true) else { return nil }
         let other = try await read("innerRecord", [.string(token), .number(Double(index))], in: document, until: deadline)
-        return .other(other)
+        return .other([other])
     }
 
     // MARK: Focus
 
-    /// The focused element. `isKnown` is false when it hides what is focused inside it.
+    /// The focused element. `isKnown` is false when it hides what is focused inside it, or when a key could
+    /// set off another control around it.
     func focus(in document: PageDocument, until deadline: Moment) async throws(CDPFailure) -> (token: String?, isKnown: Bool) {
-        guard let token = try await read("focused", in: document, until: deadline)["token"]?.string else { return (nil, true) }
+        let focused = try await read("focused", in: document, until: deadline)
+        guard let token = focused["token"]?.string else { return (nil, true) }
+        guard focused["isClear"]?.bool == true else { return (token, false) }
         guard let handle = try await handle("activeNode", in: document, until: deadline) else { return (token, false) }
         let roots = try await describe(handle, until: deadline)["shadowRoots"]?.array ?? []
         return (token, !roots.contains { $0["shadowRootType"] == "closed" })

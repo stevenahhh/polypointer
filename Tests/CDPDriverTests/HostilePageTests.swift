@@ -56,7 +56,7 @@ struct HostilePageTests {
             """) { live in
             let box = try await live.element("Box")
             #expect(await live.driver.signals(for: .element(box.ref), in: live.window) == nil)
-            #expect(await live.driver.obstacle(to: .element(box.ref), in: live.window)?.label == "plain words")
+            #expect(await live.driver.obstacles(to: .element(box.ref), in: live.window).map(\.label) == ["plain words"])
             #expect(try await live.perform(.click(.element(box.ref))).error == .notDispatched(.staleElement))
             #expect(try await Self.isUnpaid(live))
             _ = try await live.page("(p.removeEventListener('click',pay),1)")
@@ -69,7 +69,7 @@ struct HostilePageTests {
             let label = try await live.element("Show details")
             #expect(await live.driver.signals(for: .element(label.ref), in: live.window) == nil)
             #expect(try await live.perform(.click(.element(label.ref))).error == .notDispatched(.staleElement))
-            #expect(await live.driver.obstacle(to: .element(label.ref), in: live.window)?.role == "button")
+            #expect(await live.driver.obstacles(to: .element(label.ref), in: live.window).map(\.role) == ["button"])
             #expect(try await Self.isUnpaid(live))
             let point = Target.point(WindowPoint(x: 30, y: 108))
             let signals = try #require(await live.driver.signals(for: point, in: live.window))

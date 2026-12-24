@@ -150,7 +150,7 @@ enum PageScript {
         if (isFrame(el)) return native('iframe');
         if (explicit && explicit !== 'presentation' && explicit !== 'none') return [explicit.slice(0, 40), 'page'];
         if (tag === 'button' || tag === 'summary') return native('button');
-        if (tag === 'a' && has(el, 'href')) return native('link');
+        if (isLink(el)) return native('link');
         if (tag === 'img') return native('image');
         if (attribute(el, 'draggable') === 'true' || has(el, 'onclick') || get(el, 'tabIndex') >= 0) return ['group', 'unknown'];
         return NONE;
@@ -298,21 +298,24 @@ enum PageScript {
         const el = tokens.get(token)?.ref.deref();
         return el && get(el, 'isConnected') && get(el, 'ownerDocument') === document ? el : null;
       };
-      // Every node at which a click on the element can set off a script: the element first, everything
-      // around it, and the same for its labels and its form. After them comes the window.
+      // The element and every open shadow root inside of it.
+      const withRoots = (node) => [node, ...[...(isElement(node) ? [node] : []), ...list(call(node, 'querySelectorAll', '*'))]
+        .map((el) => get(el, 'shadowRoot')).filter(Boolean).flatMap(withRoots)];
+      // Every node at which a click on the element can set off a script, for the element, its labels and
+      // its form. The element and its labels come first, because a click can also land inside of them.
       const pathOf = (token) => {
-        const el = elementOf(token), path = new Set();
-        if (!el) return [];
-        for (const start of [el, ...list(get(el, 'labels')), formOf(el)]) {
-          for (let node = start; node; node = parentOf(node)) path.add(node);
-        }
-        return [...path];
-      };
-      // A click also focuses, and it changes or sends what is made for that.
-      const eventsOf = (token) => {
-        const el = elementOf(token), changes = el && ['input', 'select'].includes(tagOf(el)) && !TEXT_INPUTS.has(get(el, 'type'));
-        return ['click', 'mousedown', 'mouseup', 'pointerdown', 'pointerup', 'touchstart', 'touchend', 'focus', 'focusin',
-          ...(changes ? ['input', 'change'] : []), ...(el && formOf(el) ? ['submit', 'reset'] : [])];
+        const el = elementOf(token);
+        if (!el) return { nodes: [], own: 0, deep: 0, events: [] };
+        const own = withRoots(el), deep = [...own, ...list(get(el, 'labels')).flatMap(withRoots)], form = formOf(el);
+        // What the pointer is over can be drawn inside of the element without being a part of it, as in a slot.
+        const over = aimed && reachOf(aimed).includes(el) ? aimed : null;
+        // A click also focuses, and it changes or sends what is made for that.
+        const changes = ['input', 'select'].includes(tagOf(el)) && !TEXT_INPUTS.has(get(el, 'type'));
+        return {
+          nodes: [...new Set([...deep, ...reachOf(...deep, form, over)])], own: own.length, deep: deep.length,
+          events: ['click', 'mousedown', 'mouseup', 'pointerdown', 'pointerup', 'touchstart', 'touchend', 'focus', 'focusin',
+            ...(changes ? ['input', 'change'] : []), ...(form ? ['submit', 'reset'] : [])],
+        };
       };
       const itemOf = (el) => describe(el) || { el, role: 'text', label: visibleText(el) || null, value: null, secure: isSecure(el) };
       const resolve = (token) => {
@@ -339,38 +342,46 @@ enum PageScript {
         }
         return el;
       };
-      // Whether a click on anything inside the element does what the element does.
-      const actsItself = (el) => {
-        const tag = tagOf(el);
-        if (tag === 'input') return get(el, 'type') !== 'hidden' && !TEXT_INPUTS.has(get(el, 'type'));
-        return tag === 'button' || tag === 'summary' || (['a', 'area'].includes(tag) && has(el, 'href'));
+      const isLink = (el) => ['a', 'area'].includes(tagOf(el)) && (has(el, 'href') || has(el, 'xlink:href'));
+      // Whether the element does something by itself when it is clicked.
+      const actsItself = (el) => (tagOf(el) === 'input' ? get(el, 'type') !== 'hidden'
+        : ['button', 'summary', 'textarea', 'select'].includes(tagOf(el)) || isLink(el) || isEditingHost(el));
+      // Everything that a click on these nodes reaches: the nodes, all that is around them, and the same for
+      // the control of every label on the way.
+      const reachOf = (...starts) => {
+        const reached = new Set();
+        const walk = (start) => {
+          for (let node = start; node && !reached.has(node); node = parentOf(node)) {
+            reached.add(node);
+            if (isElement(node) && tagOf(node) === 'label') walk(get(node, 'control'));
+          }
+        };
+        starts.forEach(walk);
+        return [...reached];
       };
-      // What a press on `node` sets off: the closest element that acts by itself, where a label stands
-      // for its control, or else the closest one with a role. Null when nothing there means anything.
-      const controlAt = (node) => {
-        let closest = null;
-        for (let at = node; at; at = parentOf(at)) {
-          if (!isElement(at)) continue;
-          if (actsItself(at)) return at;
-          const labelled = tagOf(at) === 'label' ? get(at, 'control') : null;
-          const isField = closest !== null && ['input', 'textarea', 'select'].includes(tagOf(closest));
-          if (labelled && !isField) return labelled;
-          if (!closest && !labelled && roleOf(at)) closest = at;
-        }
-        return closest;
+      const actingAt = (node) => reachOf(node).filter((at) => isElement(at) && actsItself(at));
+      // The one place that decides what a press on a node sets off. `acting` are all controls on its way that do
+      // something by themselves. Which of several the browser picks is not predicted: then nothing is pressed.
+      const hitOf = (node) => {
+        const frame = !isFrame(node) ? 'none' : frameDocument(node) ? 'sameSite' : 'crossOrigin';
+        if (frame !== 'none') return { node, acting: [], control: node, frame };
+        const acting = actingAt(node);
+        let named = node;
+        while (named && !(isElement(named) && roleOf(named))) named = parentOf(named);
+        return { node, acting, control: acting[0] ?? named ?? null, frame };
       };
-      // The one place that decides what a point hits. Every check before a press asks it.
       const strike = (x, y) => {
         const node = nodeAt(x, y);
-        if (!node) return null;
-        const frame = !isFrame(node) ? 'none' : frameDocument(node) ? 'sameSite' : 'crossOrigin';
-        return { node, control: frame === 'none' ? controlAt(node) : node, frame };
+        return node ? hitOf(node) : null;
       };
-      // Whether what is hit there is `el` and nothing else. Turning the wheel sets nothing off, and a
-      // drop also counts for the very element under the pointer.
+      // Turning the wheel and dropping set no control off.
+      const isClear = (hit, use) => use !== 'press' || hit.acting.length < 2;
+      // Whether what is hit there is `el` and nothing else. A drop also counts for the very element under the
+      // pointer.
       const belongsTo = (el, hit, use) => {
         if (use === 'wheel') return contains(el, hit.node);
-        return hit.control === el || (hit.control === null && contains(el, hit.node)) || (use === 'drop' && hit.node === el);
+        return isClear(hit, use)
+          && (hit.control === el || (hit.control === null && contains(el, hit.node)) || (use === 'drop' && hit.node === el));
       };
       const isEditable = (el) => !get(el, 'disabled') && !get(el, 'readOnly') && (get(el, 'isContentEditable')
         || tagOf(el) === 'textarea' || (tagOf(el) === 'input' && TEXT_INPUTS.has(get(el, 'type'))));
@@ -404,7 +415,10 @@ enum PageScript {
           secure: item.secure, x, y, width, height,
         };
       };
-      const other = (hit) => ({ problem: 'other', other: hit && recordOf(itemOf(hit.control ?? hit.node)) });
+      const other = (hit) => {
+        const others = !hit ? [] : hit.acting.length > 1 ? hit.acting : [hit.control ?? hit.node];
+        return { problem: 'other', others: others.map((el) => recordOf(itemOf(el))) };
+      };
 
       let aimed = null;
       // The elements between what the pointer is over and the target.
@@ -423,7 +437,7 @@ enum PageScript {
         spots = spots.map(([left, top]) => settle(left, top));
         const spot = spots.find((at) => {
           const hit = strike(...at);
-          return hit && (!named || belongsTo(named.el, hit, use));
+          return hit && isClear(hit, use) && (!named || belongsTo(named.el, hit, use));
         });
         if (!spot) return other(strike(...spots[0]));
         const hit = strike(...spot), judged = named || itemOf(hit.control ?? hit.node);
@@ -579,7 +593,7 @@ enum PageScript {
       };
       const received = (el, node, kind) => {
         if (kind === 'keydown') return true;
-        return belongsTo(el, { node, control: controlAt(node) }, kind === 'drop' ? 'drop' : 'press');
+        return belongsTo(el, hitOf(node), kind === 'drop' ? 'drop' : 'press');
       };
       // With a condition only the condition proves. Without one it takes a change of the target, of what
       // belongs to it, or a dialog or menu that opened or closed; a change elsewhere may be anyone's.
@@ -715,15 +729,19 @@ enum PageScript {
         activeNode: () => deepActive(),
         focused() {
           const active = deepActive();
-          return { token: active && !isBody(active) ? tokenFor(itemOf(hostOf(active))) : null };
+          const isSomething = active && !isBody(active);
+          return { token: isSomething ? tokenFor(itemOf(hostOf(active))) : null, isClear: !isSomething || actingAt(active).length < 2 };
         },
-        pathLength: (token) => pathOf(token).length,
-        pathNode: (token, index) => pathOf(token)[index],
-        events: (token) => eventsOf(token),
+        path(token) {
+          const { nodes, own, deep, events } = pathOf(token);
+          return { count: nodes.length, own, deep, events };
+        },
+        pathNode: (token, index) => pathOf(token).nodes[index],
         focusProblem: (token, allowsNamedKeysOnly) => {
           const active = deepActive();
           if (token !== null && resolve(token)?.el !== (active && hostOf(active))) return { problem: 'moved' };
           if (token === null && active && !isBody(active)) return { problem: 'moved' };
+          if (token !== null && actingAt(active).length > 1) return { problem: 'moved' };
           if (active && isFrame(active)) return { problem: 'frame' };
           return active && !allowsNamedKeysOnly && isSecure(active) ? { problem: 'secure' } : {};
         },

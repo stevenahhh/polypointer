@@ -257,7 +257,8 @@ public final class BrowserDriver: Sendable {
     }
 
     /// Describes what an action on the target sets off, or the focused element when `target` is nil. Nil
-    /// when that is not the target itself, which `obstacle` tells, or cannot be known. The next action on this target is refused unless it still is the same.
+    /// when a press would set off another control or more than one, which `obstacles` tells, or when that
+    /// cannot be known. The next action on this target is refused unless it still is the same.
     public func signals(for target: Target?, in window: WindowRef) async -> ElementSignals? {
         let deadline = host.clock.now + Self.readTimeout
         state.withLock { _ = $0.judged[window]?.removeValue(forKey: target) }
@@ -286,16 +287,17 @@ public final class BrowserDriver: Sendable {
         )
     }
 
-    /// The element that a press on the target would reach instead of it, so that an agent can ask for that
-    /// one. Nil when the press reaches the target, or when it is not known what it would reach.
-    public func obstacle(to target: Target, in window: WindowRef) async -> PageElement? {
+    /// The controls that a press on the target would set off when it is not the target alone, such as a link
+    /// around a button. Empty when it is the target alone, or when it is not known.
+    public func obstacles(to target: Target, in window: WindowRef) async -> [PageElement] {
         let deadline = host.clock.now + Self.readTimeout
         guard let page = try? await page(of: window, rebinding: false, until: deadline),
               let document = try? await page.document(until: deadline),
               let spec = try? await spec(of: target, on: page, document, in: window, until: deadline), !spec.isEmpty,
-              case .other(let other)? = try? await page.point(at: spec, for: .press, host.verdicts, in: document, until: deadline)
-        else { return nil }
-        return Self.element(other, try? await PageLayout.read(page, document, frame: frame(of: window), until: deadline))
+              case .other(let others)? = try? await page.point(at: spec, for: .press, host.verdicts, in: document, until: deadline)
+        else { return [] }
+        let layout = try? await PageLayout.read(page, document, frame: frame(of: window), until: deadline)
+        return others.compactMap { Self.element($0, layout) }
     }
 
     /// Where to look for a target: empty for a reference of another document, nil for a point outside of

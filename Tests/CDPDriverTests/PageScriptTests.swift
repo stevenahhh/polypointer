@@ -98,7 +98,7 @@ struct PageScriptTests {
             var seen: [JSONValue] = []
             for page in [hostile, plain] {
                 let token = try await page.token(label)
-                seen.append(try await page.read("const s = r.signals('\(token)'); delete s.token; return [s, r.pathLength('\(token)'), r.aim({token: '\(token)'}, 'press').x]"))
+                seen.append(try await page.read("const s = r.signals('\(token)'); delete s.token; return [s, r.path('\(token)').count, r.aim({token: '\(token)'}, 'press').x]"))
             }
             #expect(seen[0] == seen[1], "\(label)")
         }
@@ -265,7 +265,7 @@ struct PageScriptTests {
             """)
         let under = try await page.token("Under"), below = try await page.token("Below")
         let covered = try await page.read("return r.aim({token: '\(under)'}, 'press')")
-        #expect(covered["problem"] == "other" && covered["other"]?["label"] == "Cover")
+        #expect(covered["problem"] == "other" && covered["others"]?.array?.first?["label"] == "Cover")
         #expect(try await page.read("return r.aim({token: '\(below)'}, 'press')")["problem"] == "offscreen")
         try await page.page("cover.remove()")
         let aim = try await page.read("return r.aim({token: '\(under)'}, 'press')")
@@ -284,7 +284,8 @@ struct PageScriptTests {
         ("<div role=dialog aria-label=T>x<a href=# aria-label=B class=in>y</a></div>", "B"),
         ("<div role=button aria-label=T>x<input type=image aria-label=B class=in></div>", "B"),
         ("<a href=# aria-label=B><div role=button aria-label=T class=in>x</div></a>", "B"),
-        ("<a href=# aria-label=B><input aria-label=T class=in></a>", "B"),
+        ("<a href=# aria-label=B><input aria-label=T class=in></a>", "T and B"),
+        ("<a href=# aria-label=B><button aria-label=T class=in>x</button></a>", "T and B"),
         ("<label aria-label=T>x<input type=checkbox aria-label=B style='position:absolute;left:300px'></label>", "B"),
         ("<label>x<input aria-label=T class=in></label>", "T"),
         ("<div role=group aria-label=T><p class=in>plain</p></div>", "T"),
@@ -294,12 +295,14 @@ struct PageScriptTests {
         let page = try await ScriptPage("""
             <style>body>*{position:absolute;left:0;top:0;width:200px;height:100px;display:block}.in,summary{position:absolute;left:0;top:0;width:200px;height:100px;margin:0}</style>\(html)
             """)
-        let hit = try await page.read("const a = r.aim({x: 100, y: 50}, 'press'); return r.signals(a.judged)")
-        #expect(hit["label"]?.string == winner)
+        let hit = try await page.read("""
+            const a = r.aim({x: 100, y: 50}, 'press'); return a.others ? a.others.map(o => o.label).join(' and ') : r.signals(a.judged).label
+            """)
+        #expect(hit.string == winner)
         if html.contains("aria-label=T"), !html.hasPrefix("<label aria") {
             let named = try await page.read("return r.aim({token: '\(try await page.token("T"))'}, 'press')")
             #expect((named["problem"] == nil) == (winner == "T"))
-            if winner != "T" { #expect(named["other"]?["label"]?.string == winner) }
+            if winner != "T" { #expect(named["others"]?.array?.compactMap { $0["label"]?.string }.joined(separator: " and ") == winner) }
         }
     }
 

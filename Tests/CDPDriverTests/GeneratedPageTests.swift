@@ -1,0 +1,116 @@
+import CoreGraphics
+import Foundation
+@_spi(PermitMint) import SeatCore
+import Testing
+@testable import CDPDriver
+
+/// The same numbers for the same seed, so that a failure can be repeated.
+private struct SeededNumbers: RandomNumberGenerator {
+    var state: UInt64
+
+    mutating func next() -> UInt64 {
+        state &+= 0x9E37_79B9_7F4A_7C15
+        var z = state
+        z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+        z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+        return z ^ (z >> 31)
+    }
+}
+
+/// Random pages in a real browser. See `HeadlessTests` for how to run them.
+@Suite(.enabled(if: headlessShell != nil))
+struct GeneratedPageTests {
+    private static let casesPerSeed = 45
+
+    // MARK: Presses
+
+    /// What the page can nest. A script puts each into the one before, in ways that no parser would.
+    private static let kinds = [
+        "submit", "button", "reset", "inputSubmit", "inputButton", "checkbox", "radio", "range", "text", "link", "labelPay",
+        "labelBox", "summary", "roleButton", "roleLink", "listener", "plain", "plain", "shadow", "form", "editable",
+    ]
+
+    /// `make(kinds)` nests the elements at one place. `acted()` says what a press set off since then: what the
+    /// browser itself did is seen in its effect, so that the page needs no script for clicks but the listeners
+    /// under test.
+    private static let pressPage = """
+        <!doctype html><meta charset=utf-8><title>Nested</title><body style="margin:0"><p style="position:absolute;left:600px;top:0">ready</p>
+        <style>#stage *{position:absolute;left:0;top:0;width:200px;height:60px;margin:0;box-sizing:border-box}
+        #stage{position:absolute;left:10px;top:100px;width:200px;height:60px;outline-offset:0;transition:outline-offset 1ms}#stage:active{outline-offset:1px}</style>
+        <form id=pay onsubmit="event.preventDefault();log.push('submit '+event.submitter.ariaLabel)"><input name=dirty value=0></form>
+        <button id=go form=pay aria-label=GO style="position:absolute;top:400px">Pay</button>
+        <input id=box type=checkbox aria-label=BOX style="position:absolute;top:440px"><div id=stage></div><div id=over role=dialog hidden>seen</div>
+        <script>
+        let log=[],made=[];
+        const build=(kind,i)=>{
+          const el=(tag,set={})=>Object.assign(document.createElement(tag),set);
+          const made={submit:()=>el('button'),button:()=>el('button',{type:'button'}),reset:()=>el('button',{type:'reset'}),
+            inputSubmit:()=>el('input',{type:'submit',value:'v'}),inputButton:()=>el('input',{type:'button',value:'v'}),checkbox:()=>el('input',{type:'checkbox'}),
+            radio:()=>el('input',{type:'radio'}),range:()=>el('input',{type:'range',value:7}),text:()=>el('input'),link:()=>el('a',{href:'#E'+i}),
+            labelPay:()=>el('label',{htmlFor:'go'}),labelBox:()=>el('label',{htmlFor:'box'}),summary:()=>el('summary'),roleButton:()=>el('div',{role:'button'}),
+            roleLink:()=>el('div',{role:'link'}),listener:()=>el('div'),plain:()=>el('div'),shadow:()=>el('div'),form:()=>el('form'),editable:()=>el('div',{contentEditable:'true'})}[kind]();
+          made.ariaLabel='E'+i;
+          if(['submit','reset','inputSubmit'].includes(kind))made.setAttribute('form','pay');
+          if(['roleButton','roleLink','listener'].includes(kind))made.addEventListener('click',()=>log.push('heard E'+i));
+          if(kind==='form')made.addEventListener('submit',e=>{e.preventDefault();log.push('submit '+e.submitter.ariaLabel)});
+          return made};
+        const states=()=>made.map(m=>[m.checked,m.type==='range'?m.value:null,m.parentNode?.open]);
+        let before=[],boxBefore=false;
+        const make=kinds=>{
+          stage.replaceChildren();over.hidden=true;let at=stage;made=[];
+          kinds.forEach((kind,i)=>{const el=build(kind,i);made.push(el);
+            if(kind==='summary'){const d=document.createElement('details');at.append(d);d.append(el)}else at.append(el);
+            at=kind==='shadow'?el.attachShadow({mode:'open'}):el;
+            if(kind==='shadow'){const s=document.createElement('style');s.textContent='*{position:absolute;left:0;top:0;width:200px;height:60px;margin:0}';at.append(s)}});
+          history.replaceState(0,'','#');document.activeElement?.blur();
+          log=[];pay.elements.dirty.value=1;before=states();boxBefore=box.checked;return 1};
+        const acted=()=>{const all=[...log];
+          states().forEach((now,i)=>{if(String(now)!==String(before[i]))all.push('changed E'+i)});
+          if(location.hash)all.push('followed '+location.hash.slice(1));
+          if(box.checked!==boxBefore)all.push('changed BOX');
+          if(pay.elements.dirty.value!=='1')all.push('reset');return all.join(', ')};
+        // Something to see after every press, so that no test waits for a proof that cannot come.
+        stage.ontransitionrun=()=>{over.hidden=false};
+        </script>
+        """
+
+    private static func isNamed(_ act: Substring, by signals: ElementSignals) -> Bool {
+        let words = act.split(separator: " ")
+        let isItself = words.count > 1 && signals.label.map { $0 == words[1] } == true
+        return switch words[0] {
+        case "submit": isItself && signals.submitsForm
+        case "followed": isItself && signals.role == "link"
+        case "changed": isItself
+        case "reset": signals.role == "button" && signals.form != nil
+        default: signals.clickHandlers != .none
+        }
+    }
+
+    @Test(arguments: [1, 2, 3] as [UInt64])
+    func nothingActsThatTheSignalsDidNotName(seed: UInt64) async throws {
+        var numbers = SeededNumbers(state: seed)
+        let live = try await HeadlessTests.Live(html: Self.pressPage)
+        var answered = 0, last: [String] = []
+        do {
+            let point = Target.point(WindowPoint(x: 110, y: 130))
+            for number in 0..<Self.casesPerSeed {
+                let nested = (0..<Int.random(in: 1...4, using: &numbers)).map { _ in Self.kinds.randomElement(using: &numbers)! }
+                last = ["\(number)"] + nested
+                let made = try await live.page("make('\(nested.joined(separator: " "))'.split(' '))")
+                try #require(made == "1", "the page could not nest \(nested)")
+                let signals = await live.driver.signals(for: point, in: live.window)
+                let result = try await live.perform(.click(point))
+                let acted = try await live.page("acted()")
+                if signals != nil { answered += 1 }
+                let unnamed = acted.split(separator: ", ").filter { act in signals.map { !Self.isNamed(act, by: $0) } ?? true }
+                #expect(unnamed.isEmpty, "seed \(seed), \(nested): \(unnamed), signals \(signals.map { "\($0)" } ?? "none"), \(result.text)")
+            }
+        } catch {
+            Issue.record("seed \(seed), stopped at \(last)")
+            try await live.finish()
+            throw error
+        }
+        try await live.finish()
+        #expect(answered > Self.casesPerSeed / 4, "a reader that refuses everything proves nothing")
+    }
+}

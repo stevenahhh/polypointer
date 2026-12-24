@@ -343,7 +343,7 @@ public actor SeatEngine: CursorStream {
 
             if case .value(let result) = raced {
                 let believed = Self.believed(result, refusal: validity.refusal)
-                if let cause = action.interrupted ?? validity.focusLoss, Self.wasCut(believed) {
+                if let cause = Self.cutCause(believed, interrupted: action.interrupted, focusLoss: validity.focusLoss) {
                     return stopped(cause, kind, unreleased: await endAndRelease(kind, seat: seat, window: window, action: action))
                 }
                 raced = .value(believed)
@@ -392,12 +392,15 @@ public actor SeatEngine: CursorStream {
         }
     }
 
-    /// Whether the permit ended the action. An interruption seals the permit, and a backend that is
-    /// refused by the seal cannot tell a close from a passed deadline.
-    static func wasCut(_ result: Result<Delivery, ActionError>) -> Bool {
+    /// Why the permit ended the action, or nil when it did not or when only the deadline passed. An
+    /// interruption seals the permit, and a backend that is refused by the seal cannot tell a close
+    /// from a passed deadline.
+    static func cutCause(
+        _ result: Result<Delivery, ActionError>, interrupted: StopCause?, focusLoss: StopCause?
+    ) -> StopCause? {
         switch result {
-        case .failure(.stopped), .failure(.deadline): true
-        case .success, .failure(.notDispatched), .failure(.dispatchedUnverified): false
+        case .failure(.stopped), .failure(.deadline): interrupted ?? focusLoss
+        case .success, .failure(.notDispatched), .failure(.dispatchedUnverified): nil
         }
     }
 

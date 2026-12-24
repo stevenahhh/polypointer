@@ -309,6 +309,35 @@ struct HumanFocusTests {
         ])
     }
 
+    /// The answer read during a change can be the wrong one, so only a known window survives it.
+    @Test func differentAnswerReadDuringAChangeIsNotAccepted() async throws {
+        try await harness.activate(Fixture.editor)
+        let mark = focus.trail(since: nil).mark
+        harness.accessibility.setFocused(Fixture.shownB, pid: Fixture.editor)
+        harness.server.afterListing(2) { [accessibility = harness.accessibility] in
+            accessibility.notifyLayout(Fixture.editor)
+        }
+        harness.server.afterListing(3) { [accessibility = harness.accessibility] in
+            accessibility.setFocused(Fixture.shownA, pid: Fixture.editor)
+            accessibility.notifyLayout(Fixture.editor)
+        }
+        harness.accessibility.notifyLayout(Fixture.editor)
+        try await harness.settle()
+        #expect(focus.trail(since: mark).focuses == [
+            .window(Fixture.a), .unknown(frontApp: Fixture.editor), .window(Fixture.a),
+        ])
+    }
+
+    /// The key window is on another Space until every retry has failed. No app reports its return.
+    @Test func unknownWindowIsFoundWhenItsSpaceComesUp() async throws {
+        harness.server.set([Fixture.info(Fixture.a, Fixture.frameA, "A", onScreen: false)])
+        try await giveUp()
+        harness.server.set([Fixture.infoA])
+        focus.spaceChanged()
+        try await harness.settle()
+        #expect(current == .window(Fixture.a))
+    }
+
     @Test func unknownWindowIsFoundWhenALaterChangeSettlesIt() async throws {
         harness.stack(title: nil)
         try await giveUp()

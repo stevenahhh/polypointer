@@ -13,11 +13,13 @@ import Synchronization
 /// its size or title, the answer is checked again, and a known window becomes unknown unless that
 /// one check confirms it. The key window is on screen, so no other window is ever the answer.
 ///
-/// What stays open: an app reports a move only after the window server made it. If it still reports
-/// the old frame before and after the listing, and another of its windows is on screen at that frame
-/// but missing from what the app shows, that window is reported although it is the wrong one. This
-/// lasts until the check after the notification of the move has finished, and the check waits for
-/// the lane of the app. If the app sends no such notification, it lasts until the next change.
+/// What stays open: app and window server can disagree about frames for a whole check, because one
+/// of them reports a move late. If titles do not tell the windows apart, another window is then
+/// reported although it is the wrong one: one that has the old frame of the key window but is
+/// missing from what the app shows, or one that traded places with it, even if the app shows both.
+/// This lasts until the check after the notification of the move has finished, and the check waits
+/// for the lane of the app. If the app sends no such notification, or the window server was the
+/// late side, it lasts until the next change.
 public final class HumanFocusMonitor: HumanFocusSource {
     private struct State {
         var live = HumanFocus.unknown(frontApp: nil)
@@ -104,6 +106,11 @@ public final class HumanFocusMonitor: HumanFocusSource {
             state.observations = []
             return forget(&state)
         }
+    }
+
+    /// Another Space came up. Windows appear on screen and leave it then, which no app reports.
+    func spaceChanged() {
+        if let pid = state.withLock({ $0.live.frontApp }) { layoutChanged(in: pid) }
     }
 
     /// Returns when the latest notification has been answered or given up on. For tests.

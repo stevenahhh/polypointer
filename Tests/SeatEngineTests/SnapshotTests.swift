@@ -227,9 +227,14 @@ private let click = Fixture.click
     /// deadline, and the engine must see that an interruption may be behind it.
     @Test func onlyAnAnswerThatThePermitCausedGivesWayToTheInterruption() {
         let success = Result<Delivery, ActionError>.success(Delivery(proof: .verified(Observation("seen")), guardReport: .clean))
-        #expect(SeatEngine.wasCut(.failure(.deadline)) && SeatEngine.wasCut(.failure(.stopped)))
-        #expect(!SeatEngine.wasCut(success) && !SeatEngine.wasCut(.failure(.notDispatched(.unsupported))))
-        #expect(!SeatEngine.wasCut(.failure(.dispatchedUnverified(Observation("seen")))))
+        for cut in [ActionError.deadline, .stopped] {
+            #expect(SeatEngine.cutCause(.failure(cut), interrupted: .seatClosed, focusLoss: .humanTookFocus) == .seatClosed)
+            #expect(SeatEngine.cutCause(.failure(cut), interrupted: nil, focusLoss: .humanTookFocus) == .humanTookFocus)
+            #expect(SeatEngine.cutCause(.failure(cut), interrupted: nil, focusLoss: nil) == nil)
+        }
+        for own in [success, .failure(.notDispatched(.unsupported)), .failure(.dispatchedUnverified(Observation("seen")))] {
+            #expect(SeatEngine.cutCause(own, interrupted: .seatClosed, focusLoss: .humanTookFocus) == nil)
+        }
         #expect(SeatEngine.believed(success, refusal: nil) == success)
         #expect(SeatEngine.believed(success, refusal: .deadline) == .failure(.deadline))
         #expect(SeatEngine.believed(.failure(.stopped), refusal: .deadline) == .failure(.deadline))

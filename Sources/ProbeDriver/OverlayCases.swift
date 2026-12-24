@@ -581,7 +581,7 @@ final class OverlayCases {
         for way in [PostWay.hid, .session] {
             guard let index = Self.shortcut(in: stage.stopTitle), let tap = way.tap else { return }
             let apart = await isToldApart(index, tap)
-            log.note("posted shortcut on the HID clock", detail: ["way": way.rawValue, "toldApart": apart.holds, "moved": apart.moved, "presses": 3])
+            log.note("posted shortcut on the HID clock", detail: ["way": way.rawValue, "toldApart": apart.holds, "moved": apart.moved, "stopped": apart.stopped, "presses": 3])
             guard apart.holds else {
                 Run.say("case 10s: no trials by \(way.rawValue): its presses cannot be told from input of the person")
                 continue
@@ -589,7 +589,7 @@ final class OverlayCases {
             for _ in 0..<(SecureInput.trialsPerRun / 2) {
                 await stage.host.resume()
                 await trial("10s", way.rawValue, holds: await targetHolds().merging(["secureInputOff": !SecureInput.isOn]) { $1 }, &tally) {
-                    await pressInFrontOfSecureField(index, tap)
+                    await pressInFrontOfSecureField(index, tap, arrivedBefore: apart.stopped)
                 }
                 await requireSecureInputOff()
             }
@@ -597,7 +597,7 @@ final class OverlayCases {
         await stage.host.resume()
     }
 
-    private func pressInFrontOfSecureField(_ index: Int, _ tap: CGEventTapLocation) async -> Outcome {
+    private func pressInFrontOfSecureField(_ index: Int, _ tap: CGEventTapLocation, arrivedBefore: Bool) async -> Outcome {
         let sentinel = poster.sentinel
         guard sentinel.allowSecureInput(heldBy: session.pid) else { return Outcome(notMeasured: ["stopped": "secure input was not allowed"]) }
         let mark = session.mark, before = await stage.stopCount()
@@ -614,30 +614,38 @@ final class OverlayCases {
         _ = await OverlayStage.wait(0.2) { !SecureInput.isOn }
         sentinel.endSecureInput()
         guard isOn, isPressed, stayedOn || isStopped else { return Outcome(notMeasured: ["stopped": "secure input was not on, or ProbeTarget was not in front"]) }
-        return isStopped ? Outcome(metrics: ["stopped": 1]) : Outcome(notMeasured: ["stopped": Self.lostShortcut(cameLate: nil)])
+        return isStopped ? Outcome(metrics: ["stopped": 1]) : Self.secureMiss(arrivedBefore: arrivedBefore)
+    }
+
+    /// A posted shortcut that does not stop in front of a password field is a failure when the same way stopped the engine
+    /// in this run without secure input. Otherwise the way may be at fault.
+    static func secureMiss(arrivedBefore: Bool) -> Outcome {
+        arrivedBefore ? Outcome(failed: ["stopped": 0]) : Outcome(notMeasured: ["stopped": lostShortcut(cameLate: nil)])
     }
 
     /// Three presses without secure input. Every new moment on the HID clock must be one of a press; that it does not
-    /// move at all is just as good.
-    private func isToldApart(_ index: Int, _ tap: CGEventTapLocation) async -> (holds: Bool, moved: Int) {
-        var moved = 0
+    /// move at all is just as good. `stopped` says whether one of them stopped the engine.
+    private func isToldApart(_ index: Int, _ tap: CGEventTapLocation) async -> (holds: Bool, moved: Int, stopped: Bool) {
+        var moved = 0, stopped = false
         for _ in 0..<3 {
             await stage.host.resume()
-            guard let last = HIDClock.lastInput() else { return (false, moved) }
+            let before = await stage.stopCount()
+            guard let last = HIDClock.lastInput() else { return (false, moved, stopped) }
             var watch = InputWatch(last: last)
             watch.willPost(at: HIDClock.now())
             let isPressed = pressShortcut(index, tap)
             watch.posted(at: HIDClock.now())
-            guard isPressed else { return (false, moved) }
+            guard isPressed else { return (false, moved, stopped) }
             var isForeign = false
             _ = await OverlayStage.wait(0.7) {
                 isForeign = watch.isForeign(HIDClock.lastInput())
                 return isForeign
             }
             if watch.last != last { moved += 1 }
-            if isForeign { return (false, moved) }
+            if await stage.stopCount() > before { stopped = true }
+            if isForeign { return (false, moved, stopped) }
         }
-        return (true, moved)
+        return (true, moved, stopped)
     }
 
     /// Secure input that stays on would block the programs of the person.

@@ -146,7 +146,7 @@ public final class SeatOverlay {
     @discardableResult
     public func stopAll() -> Task<Void, Never> {
         let stop = control.stop()
-        prompts.cancelAll()
+        prompts.cancelAll(for: stop)
         return refreshed(after: stop)
     }
 

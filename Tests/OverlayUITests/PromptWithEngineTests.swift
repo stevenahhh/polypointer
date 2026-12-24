@@ -55,6 +55,19 @@ struct PromptWithEngineTests {
         #expect(backend.performed.count == 1)
     }
 
+    @Test func aStopThatIsSlowerThanTheEndOfItsPromptIsNotToldAsADenial() async throws {
+        let (host, action) = try await start()
+        let way = Gate()
+        way.close()
+        prompt.center.cancelAll(for: Task {
+            await way.pass()
+            await host.stopAll()
+        })
+        for _ in 0..<100 { await Task.yield() }
+        way.open()
+        #expect(try await within { await action.value }.outcome == .stopped(.humanStop, eventsPosted: 0))
+    }
+
     @Test func stopDuringAPromptEndsTheActionAndThePrompt() async throws {
         let (host, action) = try await start()
         try await within { await host.stopAll() }

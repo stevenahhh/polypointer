@@ -37,10 +37,14 @@ struct RandomList: Sendable {
         var name: Int32 = 0
         var extras: [Int32] = []
         var delete: Int32?
+        var ticking: Int32?
         /// Everything the slot consists of, and the elements of it that are directly in the parent.
         var all: [Int32] = []
         var top: [Int32] = []
     }
+
+    /// A text in every item that changes by itself. Nobody can tell an unread counter from a name.
+    enum Ticking: String, CaseIterable { case clock, relative, percentage, progress, counter }
 
     struct Write: Sendable { let id: Int32, isLabel: Bool, text: String }
 
@@ -54,6 +58,9 @@ struct RandomList: Sendable {
     /// The items are not built alike.
     let isUnlike: Bool
     let isDeleteOnOne: Bool
+    let ticking: Ticking?
+    /// Nothing but a time names the items.
+    let isNamedByTime: Bool
     let summary: String
     private(set) var slots: [Slot] = []
     private(set) var titles: [Int32?] = []
@@ -62,6 +69,7 @@ struct RandomList: Sendable {
     var form: Int32?
 
     static let names = ["Alice", "Bob", "Carol", "Dave", "Erin", "Frank", "Grace"]
+    private static let times = ["12:01", "12:02", "12:03", "12:04", "12:05", "12:06", "12:07"]
     private static let dates = ["today", "yesterday", "Monday"]
 
     init(in app: FakeApp, using random: inout SeededGenerator) {
@@ -83,9 +91,14 @@ struct RandomList: Sendable {
         let outer = Bool.random(using: &random) ? "AXGroup" : "AXRow"
         isUnlike = shape != .beside && Int.random(in: 0..<5, using: &random) == 0
         let isFieldPressable = Bool.random(using: &random)
+        // Of its own, so that the rest of the lists stays as it was.
+        var side = SeededGenerator(state: random.state ^ 0x5EED)
+        ticking = Bool.random(using: &side) ? Ticking.allCases.randomElement(using: &side)! : nil
+        isNamedByTime = name == .text && Int.random(in: 0..<6, using: &side) == 0
         summary = "\(shape) in '\(container)', name in \(name), depth \(depth), extras \(extraCount), edit \(hasEdit), "
             + "one delete \(isDeleteOnOne), sidebar \(hasSidebar), items \(count), nested \(isNested) in \(outer), title in field \(isTitleField), "
-            + "inside '\(inner)', name outside of it \(isNameOutside), unlike \(isUnlike)"
+            + "inside '\(inner)', name outside of it \(isNameOutside), unlike \(isUnlike), "
+            + "ticking \(ticking.map(\.rawValue) ?? "nothing"), named by a time \(isNamedByTime)"
 
         var next: Int32 = 100
         func add(_ role: String, _ label: String? = nil, to parent: Int32, _ configure: (inout FakeElement) -> Void = { _ in }) -> Int32 {
@@ -144,6 +157,7 @@ struct RandomList: Sendable {
                 for _ in 0..<extraCount { slot.extras.append(add("AXStaticText", to: Bool.random(using: &random) ? last : base)) }
                 if hasEdit { _ = add("AXButton", "Edit", to: last) { $0.canPress = true } }
                 if !isDeleteOnOne || index == lucky { slot.delete = add("AXButton", "Delete", to: last) { $0.canPress = true } }
+                if let ticking { slot.ticking = add(ticking == .progress ? "AXProgressIndicator" : "AXStaticText", to: Bool.random(using: &side) ? last : base) }
                 slot.all = Array(first...next)
                 slot.top = app.change { state in slot.all.filter { state.elements[parent]!.children.contains($0) } }
                 slots.append(slot)
@@ -151,12 +165,12 @@ struct RandomList: Sendable {
             }
         }
         let sections = titles.indices.map { titles[$0] == nil ? "" : "Order \($0)" }
-        shown = sectionOf.map { Self.item(section: sections[$0], extras: extraCount, using: &random) }
-        let writes = writes(from: nil, to: shown)
+        shown = sectionOf.map { Self.item(section: sections[$0], names: isNamedByTime ? Self.times : Self.names, extras: extraCount, using: &random) }
+        let writes = writes(from: nil, to: shown) + ticks(using: &side)
         app.change { Self.apply(writes, to: &$0) }
     }
 
-    private static func item(section: String, extras: Int, using random: inout SeededGenerator) -> Item {
+    private static func item(section: String, names: [String], extras: Int, using random: inout SeededGenerator) -> Item {
         Item(section: section, name: names.randomElement(using: &random)!, extras: (0..<extras).map { index in
             index == 0 ? dates.randomElement(using: &random)! : String(Int.random(in: 1...3, using: &random))
         })
@@ -169,7 +183,7 @@ struct RandomList: Sendable {
         let section = Int.random(in: 0..<titles.count, using: &random)
         let range = sectionOf.firstIndex(of: section)!...sectionOf.lastIndex(of: section)!
         var part = Array(items[range])
-        let new = Self.item(section: part[0].section, extras: part[0].extras.count, using: &random)
+        let new = Self.item(section: part[0].section, names: isNamedByTime ? Self.times : Self.names, extras: part[0].extras.count, using: &random)
         let place = part.indices.randomElement(using: &random)!
         switch Int.random(in: 0..<(titles[section] == nil ? 5 : 6), using: &random) {
         case 0: part[place] = new
@@ -181,6 +195,22 @@ struct RandomList: Sendable {
         }
         items.replaceSubrange(range, with: part)
         return items
+    }
+
+    /// Time passes, and the items stay the same.
+    func ticks(using random: inout SeededGenerator) -> [Write] {
+        slots.compactMap { slot in
+            guard let id = slot.ticking, let ticking else { return nil }
+            let number = Int.random(in: 10...59, using: &random)
+            let text = switch ticking {
+            case .clock: "12:\(number)"
+            case .relative: "\(number) min ago"
+            case .percentage: "\(number) %"
+            case .progress: "Step \(number) of 60"
+            case .counter: "\(number) unread"
+            }
+            return Write(id: id, isLabel: false, text: text)
+        }
     }
 
     func writes(from old: [Item]?, to new: [Item]) -> [Write] {
@@ -255,13 +285,14 @@ struct RandomList: Sendable {
                 let intent: Intent = aim == .type ? .typeText("x", into: .element(ref)) : .click(.element(ref), expect: condition)
 
                 let after = list.reused(using: &choice)
+                let ticks = Bool.random(using: &choice) ? list.ticks(using: &choice) : []
                 let writes = list.writes(from: list.shown, to: after)
                 // The number of calls of the last look is not known before, so some come too late.
                 let index = Int.random(in: 0..<Int.random(in: 1...400, using: &choice), using: &choice)
                 if isLate {
-                    harness.validity.during(1) { calls.arm(before: index) { app.change { RandomList.apply(writes, to: &$0) } } }
+                    harness.validity.during(1) { calls.arm(before: index) { app.change { RandomList.apply(writes + ticks, to: &$0) } } }
                 } else {
-                    app.change { RandomList.apply(writes, to: &$0) }
+                    app.change { RandomList.apply(writes + ticks, to: &$0) }
                 }
                 _ = try await harness.perform(intent)
                 tally.tried += 1
@@ -278,12 +309,13 @@ struct RandomList: Sendable {
                     let changed = writes.filter { own.contains($0.id) }.map { $0.isLabel ? $0.id : -$0.id }
                     let late = calls.read[index...]
                     let section = list.slots.indices.filter { list.sectionOf[$0] == list.sectionOf[reached] }
-                    let size = list.isNested ? section.reduce(4) { $0 + list.slots[$1].all.count } : own.count
+                    // Side by side, everything beside the button counts as its item.
+                    let size = list.isNested || list.shape == .beside ? section.reduce(4) { $0 + list.slots[$1].all.count } : own.count
                     if late.allSatisfy({ !changed.contains($0) }), late.count <= 4 * size + 12 { continue }
                 }
                 let kind = "\(isLate ? "late" : "early") \(aim) of \(list.shape), name in \(list.name)"
                     + (list.inner.isEmpty ? "" : ", with a list inside") + (list.isTitleField ? ", title in a field" : "")
-                    + (list.isUnlike ? ", unlike items" : "")
+                    + (list.isUnlike ? ", unlike items" : "") + (list.isNamedByTime ? ", named by a time" : "")
                 let example = "seed \(seed): \(list.summary); \(list.shown[slot]) became \(after[reached])"
                     + (isLate ? ", \(calls.names.count - index) calls before the end" : "")
                 tally.violations[kind, default: (0, example)].count += 1
@@ -340,7 +372,7 @@ struct RandomList: Sendable {
                 app.change { state in state.change(form) { $0.value = .text("typed") } }
             }
             let after = try await references(harness)
-            let layout = list.shape == .beside ? "texts and buttons side by side"
+            let layout = list.isNamedByTime ? "named only by a time" : list.shape == .beside ? "texts and buttons side by side"
                 : list.isNested ? "lists in items" : list.name == .button ? "named only by buttons"
                 : Set(list.shown).count < list.shown.count ? "some items equal" : list.isDeleteOnOne ? "a button in one item only"
                 : !list.inner.isEmpty ? "items with a list inside" : list.isUnlike ? "unlike items" : "plain items"
@@ -359,5 +391,38 @@ struct RandomList: Sendable {
         for (kind, found) in tally.kept.sorted(by: { $0.key < $1.key }) {
             print("REFERENCES LOST, \(kind): \(found.of - found.kept) of \(found.of), \(100 * (found.of - found.kept) / found.of) %")
         }
+    }
+
+    /// Only the texts that change by themselves change while the person decides. The approval is void when
+    /// the item is not the one the person was told about any more, or the action ends for it.
+    @Test func howManyApprovalsBecomeVoidWhileTimePasses() async throws {
+        var asked: [RandomList.Ticking: (void: Int, of: Int)] = [:]
+        var refused: [String: Int] = [:]
+        for seed in 0..<Self.lists {
+            var random = SeededGenerator(state: UInt64(seed))
+            let app = FakeApp()
+            let harness = Harness(app: app, calls: app, windows: app)
+            let list = RandomList(in: app, using: &random)
+            guard let ticking = list.ticking, let button = list.slots.compactMap(\.delete).randomElement(using: &random),
+                  let ref = try await references(harness)[button] else { continue }
+            guard let before = try? await harness.signals(ref) else {
+                let reason = list.isNamedByTime ? "named only by a time" : list.name == .button ? "named only by buttons"
+                    : list.shape == .beside ? "texts and buttons side by side" : "named by a text, link or field"
+                refused[reason, default: 0] += 1
+                continue
+            }
+            let ticks = list.ticks(using: &random)
+            app.change { RandomList.apply(ticks, to: &$0) }
+            let after = try? await harness.signals(ref)
+            _ = try await harness.perform(.click(.element(ref)))
+            asked[ticking, default: (0, 0)].of += 1
+            if after != before || app.pressed != [button] { asked[ticking]!.void += 1 }
+        }
+        for ticking in RandomList.Ticking.allCases {
+            let found = try #require(asked[ticking])
+            print("APPROVALS VOID, \(ticking): \(found.void) of \(found.of), \(100 * found.void / found.of) %")
+            #expect(ticking == .counter || found.void * 20 < found.of)
+        }
+        for (reason, count) in refused.sorted(by: { $0.key < $1.key }) { print("APPROVALS never asked for, \(reason): \(count)") }
     }
 }

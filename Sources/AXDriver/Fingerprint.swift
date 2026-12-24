@@ -28,7 +28,8 @@ struct Fingerprint: Hashable, Sendable {
 
     struct Text: Hashable, Sendable {
         /// What a control says never names an item. When it changes, the item may still be another one.
-        enum Kind: Hashable, Sendable { case text, field, control }
+        /// A passing text changes by itself; see `PassingText`.
+        enum Kind: Hashable, Sendable { case text, field, control, passing }
 
         let kind: Kind
         let text: String
@@ -105,6 +106,8 @@ final class TreeOutline {
     private let children: [[Int]]
     /// Of each element with everything inside it.
     private var texts: [[Fingerprint.Text]]
+    /// The texts that were left out.
+    private var passing: [[Fingerprint.Text]]
     private var controls: [Set<Look>]
     private var isWhole: [Bool]
     private var parts: [Int: [Part]] = [:]
@@ -114,20 +117,30 @@ final class TreeOutline {
         self.tree = tree
         nodes = tree.nodes
         children = tree.childIndices
-        texts = nodes.map { Self.texts(of: $0.content) }
+        let all = nodes.map { Self.allTexts(of: $0.content) }
+        texts = all.map { $0.filter { $0.kind != .passing } }
+        passing = all.map { $0.filter { $0.kind == .passing } }
         controls = Array(repeating: [], count: nodes.count)
         isWhole = nodes.map(\.isWhole)
         // Children always come after their parent.
         for index in nodes.indices.reversed() {
             let content = nodes[index].content
-            if !AccessibilityDriver.textRoles.contains(content.role) { texts[index] += children[index].flatMap { texts[$0] } }
+            if !AccessibilityDriver.textRoles.contains(content.role) {
+                texts[index] += children[index].flatMap { texts[$0] }
+                passing[index] += children[index].flatMap { passing[$0] }
+            }
             controls[index] = children[index].reduce(into: []) { $0.formUnion(controls[$1]) }
             isWhole[index] = isWhole[index] && children[index].allSatisfy { isWhole[$0] }
             if isControl(index) { controls[index].insert(look(index)) }
         }
     }
 
+    /// Without what changes by itself.
     static func texts(of content: NodeContent, isInPane: Bool = false) -> [Fingerprint.Text] {
+        allTexts(of: content, isInPane: isInPane).filter { $0.kind != .passing }
+    }
+
+    private static func allTexts(of content: NodeContent, isInPane: Bool = false) -> [Fingerprint.Text] {
         let isField = AccessibilityDriver.textRoles.contains(content.role)
         let value: String? = switch content.value {
         case .text(let text) where !(isField && isInPane): text
@@ -135,8 +148,10 @@ final class TreeOutline {
         default: nil
         }
         let kind: Fingerprint.Text.Kind = controlRoles.contains(content.role) ? .control : .text
-        return [(kind, content.label), (isField ? .field : kind, value)].compactMap { kind, text in
-            text.flatMap { $0.isEmpty ? nil : Fingerprint.Text(kind: kind, text: $0) }
+        let valueKind = isField ? .field : PassingText.roles.contains(content.role) ? .passing : kind
+        return [(kind, content.label), (valueKind, value)].compactMap { kind, text in
+            guard let text, !text.isEmpty else { return nil }
+            return Fingerprint.Text(kind: kind == .text && PassingText.hasForm(text) ? .passing : kind, text: text)
         }
     }
 
@@ -349,6 +364,7 @@ final class TreeOutline {
         guard tree.end != .time, !isUnread else { return .unread }
         // Observing again would not read a secure field either.
         if parts.contains(where: { !$0.isInPane && $0.index != target && nodes[$0.index].content.isSecure }) { return .indistinct }
+        if isToldOnlyByPassingTexts(scope) { return .indistinct }
         func hasNamesake(in places: some Sequence<Int>) -> Bool { places.contains { $0 != target && isAlike($0, target) } }
         if isControl(target), name(target).isEmpty,
            scope.whole == nil ? hasNamesake(in: nodes.indices) : hasNamesake(in: parts.lazy.map(\.index)) { return .indistinct }
@@ -356,6 +372,28 @@ final class TreeOutline {
         // Rarely gets here, which matters because this looks at the whole window.
         let own = isControl(target) ? texts[target].filter { $0.kind == .control }.count : 0
         return found.count <= own && !hasNamesake(in: nodes.indices) ? .known : .indistinct
+    }
+
+    /// An item that shows nothing else that could name it, or that differs from its twins in nothing else.
+    private func isToldOnlyByPassingTexts(_ scope: Scope) -> Bool {
+        guard let whole = scope.whole else { return false }
+        let isUnnamed = (whole..<scope.path.count).contains { level in
+            let index = scope.path[level]
+            guard !passing[index].isEmpty, texts[index].allSatisfy({ $0.kind == .control || PassingText.isDateOrNumber($0.text) }) else { return false }
+            return level == whole || isEntry(scope.path[level...])
+        }
+        return isUnnamed || twins(of: scope).contains { twins in
+            let siblings = children[scope.path[twins.level - 1]]
+            return twins.places.contains { passing[siblings[$0]] != passing[siblings[twins.place]] }
+        }
+    }
+
+    /// Whether what `path` starts with, on the way to the target at its end, is an item of its own and not
+    /// a part of one, such as a cell, which the other parts may name.
+    private func isEntry(_ path: ArraySlice<Int>) -> Bool {
+        let index = path.first!, role = nodes[index].content.role
+        return role == "AXRow" || nodes[index].parent.map { Self.listRoles.contains(nodes[$0].content.role) } ?? false
+            || role != "AXCell" && isItem(index) && siblings(of: index).contains { nodes[$0].content.role == role && holdsLike(path.last!, $0, path) }
     }
 
     // MARK: - The tree

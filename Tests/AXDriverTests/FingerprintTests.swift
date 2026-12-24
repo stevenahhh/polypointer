@@ -260,4 +260,86 @@ import Testing
         #expect(try await press(ref("Send")) == nil)
         #expect(app.pressed == [12])
     }
+
+    // MARK: - Texts that change by themselves
+
+    @Test(arguments: [
+        "12:30", "9:05:33", "-2:31", "3:45 PM", "3:45\u{202F}PM", "오후 3:45", "45%", "45 %", "12.5 %", "just now", "3 min ago", "an hour ago",
+        "in 5 minutes", "2h ago", "방금 전", "3분 전", "2시간 후",
+    ])
+    func aTimeOrAPercentageIsRecognised(text: String) { #expect(PassingText.hasForm(text)) }
+
+    @Test(arguments: [
+        "", "12", "3 unread", "today", "yesterday", "Monday", "Alice 12:30", "12:30 Dentist", "Flight 12:30", "45% off", "2:1", "2026-12-25",
+        "a week in Rome", "3 min", "분 전", "50", "$45",
+    ])
+    func everythingElseCounts(text: String) { #expect(!PassingText.hasForm(text)) }
+
+    @Test(arguments: ["12", "$45", "2026-12-25", "today", "Monday", "Dec 25, 2026", "25 December", "어제", "12월 25일", "3 unread", "1,024 new messages", "3개"])
+    func aDateOrANumberIsRecognised(text: String) { #expect(PassingText.isDateOrNumber(text)) }
+
+    @Test(arguments: ["", "Jane", "Mary", "Mai", "June Smith", "Sunny", "Order 1042", "일요", "A1"])
+    func everythingElseIsAName(text: String) { #expect(!PassingText.isDateOrNumber(text)) }
+
+    private func addRow(_ id: Int32, _ texts: [String], in list: Int32, role: String = "AXStaticText") {
+        app.add(id, "AXRow", to: list)
+        for (place, text) in texts.enumerated() { app.add(id + Int32(place) + 1, role, value: .text(text), to: id) }
+        app.addButton(id + 9, "Delete", to: id)
+    }
+
+    @Test(arguments: [("AXStaticText", "3 min ago", "4 min ago"), ("AXProgressIndicator", "Step 1 of 9", "Step 2 of 9")])
+    func aTextThatChangesByItselfNeitherEndsAnApprovalNorIsShown(role: String, before: String, after: String) async throws {
+        app.add(9, "AXTable")
+        addRow(10, ["Alice"], in: 9)
+        app.add(15, role, value: .text(before), to: 10)
+        let ref = try await deleteButtons()[0]
+        let told = try await harness.signals(ref)
+        #expect(told.surroundings.texts == ["Alice"])
+        harness.validity.during(1) { [app] in app.change { state in state.change(15) { $0.value = .text(after) } } }
+        #expect(try await press(ref) == nil)
+        #expect(app.pressed == [19])
+        #expect(try await harness.signals(ref) == told)
+        app.change { state in state.change(11) { $0.value = .text("Bob") } }
+        #expect(try await signalsAreStale(ref))
+    }
+
+    /// Alone or in an outer item that has a name, which does not name the entry in it.
+    @Test(arguments: [true, false]) func anItemThatOnlyATimeNamesIsIndistinct(isInNamedItem: Bool) async throws {
+        app.add(8, "AXRow")
+        if isInNamedItem { app.add(7, "AXStaticText", value: .text("Monday"), to: 8) }
+        app.add(9, "AXList", to: 8)
+        addRow(10, ["14:00"], in: 9)
+        #expect(try await isIndistinct(deleteButtons()[0]))
+        #expect(try await press(deleteButtons()[0]) != nil)
+        #expect(app.pressed.isEmpty)
+    }
+
+    /// The next appointment of the day would look the same without its time.
+    @Test func aDateBesideATimeDoesNotNameAnItem() async throws {
+        app.add(9, "AXTable")
+        addRow(10, ["14:00", "today", "3 unread"], in: 9)
+        addRow(30, ["Alice", "today", "3 unread"], in: 9)
+        let buttons = try await harness.observe().elements.filter { $0.label == "Delete" }
+        #expect(buttons.map(\.isDistinct) == [false, true])
+    }
+
+    @Test func itemsThatOnlyATimeTellsApartAreIndistinct() async throws {
+        app.add(9, "AXTable")
+        addRow(10, ["Dentist", "14:00"], in: 9)
+        addRow(30, ["Dentist", "15:00"], in: 9)
+        addRow(50, ["Meeting", "16:00"], in: 9)
+        let buttons = try await harness.observe().elements.filter { $0.label == "Delete" }
+        #expect(buttons.map(\.isDistinct) == [false, false, true])
+    }
+
+    @Test func aCellWithATimeIsNamedByTheOtherCellsOfItsRow() async throws {
+        app.add(9, "AXTable")
+        app.add(10, "AXRow", to: 9)
+        app.add(11, "AXCell", to: 10)
+        app.add(12, "AXStaticText", value: .text("Alice"), to: 11)
+        app.add(13, "AXCell", to: 10)
+        app.add(14, "AXStaticText", value: .text("12:30"), to: 13)
+        app.addButton(15, "Delete", to: 13)
+        #expect(try await harness.signals(deleteButtons()[0]).surroundings.texts == ["Alice"])
+    }
 }

@@ -116,11 +116,18 @@ enum UntrustedText {
         quote(cleanPath(raw) { isDrawn(quote($0), width: width, lines: lines, font: font) } ?? "")
     }
 
+    /// Unicode calls none of these a quotation mark, but each can pass for one. No such list is ever complete, so
+    /// nothing may rest on it.
+    private static let lookAlikes = Set<UInt32>([
+        0x60, 0xB4, 0x2C8, 0x2CA, 0x2CB, 0x2DD, 0x2EE, 0x374, 0x5F3, 0x5F4, 0x7F4, 0x7F5, 0x1FBD, 0x1FBF, 0x1FEF, 0x1FFD, 0x1FFE, 0x2057,
+        0x3003, 0xA78B, 0xA78C,
+    ]).union(0x2B9...0x2BD).union(0x2F4...0x2F6).union(0x2032...0x2037).union(0x275B...0x2760).union(0x276E...0x276F).union(0x1F676...0x1F678)
+
     /// Marks of the text itself become apostrophes, so it does not seem to end its quote.
     static func quote(_ text: String) -> String {
         var inner = String.UnicodeScalarView()
         for scalar in text.unicodeScalars {
-            let isMark = scalar.properties.isQuotationMark
+            let isMark = scalar.properties.isQuotationMark || lookAlikes.contains(scalar.value)
             if !isMark || inner.last != "'" { inner.append(isMark ? "'" : scalar) }
         }
         return "\u{201C}\(isolated(String(inner)))\u{201D}"

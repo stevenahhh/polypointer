@@ -39,6 +39,10 @@ struct UntrustedTextTests {
         #expect(quoted.isCut == inner.hasSuffix("\u{2026}"))
     }
 
+    @Test(arguments: AppBoxTests.marks) func aMarkThatLooksLikeAQuotationMarkIsReplaced(mark: String) {
+        #expect(UntrustedText.quote("Save\(mark) Safe") == "\u{201C}\u{2068}Save' Safe\u{2069}\u{201D}")
+    }
+
     @Test func stackedMarksAreLimited() throws {
         let text = try #require(UntrustedText.clean("a" + String(repeating: "\u{0316}", count: 500) + "b"))
         #expect(text.unicodeScalars.count <= 6)

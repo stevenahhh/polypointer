@@ -10,7 +10,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     private let stop: @MainActor () -> Void
     private let resume: @MainActor () -> Void
     private let openPermissions: @MainActor () -> Void
-    private let letNextThrough: @MainActor (ConnectingApp) -> Void
+    private let choose: @MainActor (ConnectingApp) -> Void
     /// Items the app adds at the end, for example "Quit".
     private let appItems: @MainActor () -> [NSMenuItem]
     private let refresh: @MainActor () -> Void
@@ -20,11 +20,13 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     private let resumeItem = NSMenuItem()
     private var fixedCount = 0
     private var shown: MenuModel?
+    /// The held programs listed when the menu opened. Their rows stay in place until it closes.
+    private var openRows: [MenuModel.HeldRow]?
     private var barItem: NSStatusItem?
 
     init(
         text: Localizer, stop: @escaping @MainActor () -> Void, resume: @escaping @MainActor () -> Void,
-        openPermissions: @escaping @MainActor () -> Void, letNextThrough: @escaping @MainActor (ConnectingApp) -> Void,
+        openPermissions: @escaping @MainActor () -> Void, choose: @escaping @MainActor (ConnectingApp) -> Void,
         appItems: @escaping @MainActor () -> [NSMenuItem],
         refresh: @escaping @MainActor () -> Void
     ) {
@@ -32,7 +34,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         self.stop = stop
         self.resume = resume
         self.openPermissions = openPermissions
-        self.letNextThrough = letNextThrough
+        self.choose = choose
         self.appItems = appItems
         self.refresh = refresh
         super.init()
@@ -67,7 +69,8 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         statusItem.title = model.status
         let old = shown
         shown = model
-        if old?.stuck != model.stuck || old?.seats != model.seats || old?.notice != model.notice || old?.held != model.held {
+        if old?.stuck != model.stuck || old?.seats != model.seats || old?.notice != model.notice || old?.held != model.held
+            || old?.hasMoreHeld != model.hasMoreHeld {
             rebuildVariablePart(model)
         }
         drawIcon(model)
@@ -81,31 +84,54 @@ final class StatusMenu: NSObject, NSMenuDelegate {
 
     private func rebuildVariablePart(_ model: MenuModel) {
         while menu.items.count > fixedCount { menu.removeItem(at: fixedCount) }
+        addHeldRows(model)
         if let notice = model.notice { menu.addItem(note(notice)) }
         for row in model.stuck {
-            menu.addItem(.separator())
+            addSeparator()
             menu.addItem(rowItem(row))
         }
-        menu.addItem(.separator())
+        addSeparator()
         for row in model.seats { menu.addItem(rowItem(row)) }
         if let noSeats = model.noSeats { menu.addItem(note(noSeats)) }
-        if !model.held.isEmpty {
-            menu.addItem(.separator())
-            menu.addItem(note(text(.menuHeld)))
-            for row in model.held {
-                let item = NSMenuItem()
-                configure(item, title: row.title, action: #selector(heldPressed))
-                item.subtitle = row.detail
-                item.representedObject = row.app
-                menu.addItem(item)
-            }
-        }
-        menu.addItem(.separator())
+        addSeparator()
         let permissions = NSMenuItem()
         configure(permissions, title: text(.menuPermissions), action: #selector(permissionsPressed))
         menu.addItem(permissions)
         for item in appItems() { menu.addItem(item) }
     }
+
+    /// Above everything that changes its length, for the same reason as the fixed items.
+    private func addHeldRows(_ model: MenuModel) {
+        let rows = openRows ?? model.held
+        guard !rows.isEmpty else { return }
+        addSeparator()
+        menu.addItem(note(text(.menuHeld)))
+        for row in rows {
+            let now = model.held.first { $0.app == row.app }
+            let item = NSMenuItem()
+            configure(item, title: row.title, action: #selector(heldPressed))
+            item.subtitle = row.detail
+            item.representedObject = row.app
+            item.state = now?.isChosen == true ? .on : .off
+            item.isEnabled = now?.isChosen == false
+            menu.addItem(item)
+        }
+        if model.held.contains(where: \.isChosen) {
+            let minutes = ConnectionPace.choiceTime.components.seconds / 60
+            menu.addItem(note(text(.menuHeldChosen, String(minutes))))
+        }
+        if model.hasMoreHeld { menu.addItem(note(text(.menuHeldMore))) }
+        addSeparator()
+    }
+
+    /// Parts can be missing, so two neighbors may both ask for one.
+    private func addSeparator() {
+        if menu.items.last?.isSeparatorItem == false { menu.addItem(.separator()) }
+    }
+
+    func menuWillOpen(_ menu: NSMenu) { openRows = shown?.held }
+
+    func menuDidClose(_ menu: NSMenu) { openRows = nil }
 
     private func drawIcon(_ model: MenuModel) {
         guard let button = barItem?.button else { return }
@@ -144,7 +170,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     @objc private func stopPressed() { stop() }
     @objc private func resumePressed() { resume() }
     @objc private func heldPressed(_ item: NSMenuItem) {
-        if let app = item.representedObject as? ConnectingApp { letNextThrough(app) }
+        if let app = item.representedObject as? ConnectingApp { choose(app) }
     }
 
     @objc private func permissionsPressed() { openPermissions() }

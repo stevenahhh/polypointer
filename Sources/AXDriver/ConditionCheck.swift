@@ -34,4 +34,10 @@ extension String {
     fileprivate func containsScalars(of text: String) -> Bool {
         (precomposedStringWithCanonicalMapping as NSString).range(of: text, options: .literal).location != NSNotFound
     }
+
+    /// Equal scalar by scalar in normalization form C, because an app may store text normalized.
+    func isSameText(as other: String) -> Bool {
+        precomposedStringWithCanonicalMapping.unicodeScalars
+            .elementsEqual(other.precomposedStringWithCanonicalMapping.unicodeScalars)
+    }
 }

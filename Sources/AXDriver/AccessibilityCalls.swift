@@ -40,7 +40,9 @@ struct AXAttributes: Hashable, Sendable {
     var frame: CGRect?
 }
 
-enum AXLink: Hashable, Sendable { case defaultButton }
+enum AXSettable: Hashable, Sendable { case value, selectedText, selected }
+
+enum AXLink: Hashable, Sendable { case defaultButton, verticalScrollBar, horizontalScrollBar }
 
 /// The accessibility functions this driver uses. All but `isTrusted` block on another process and
 /// run only on its lane.
@@ -49,9 +51,17 @@ protocol AccessibilityCalls: Sendable {
     func attributes(of element: AXElement) throws(AXCallFailure) -> AXAttributes
     /// Never call it for a secure text field.
     func value(of element: AXElement) throws(AXCallFailure) -> AXContent?
+    /// The caret or selection, in UTF-16 units.
+    func selection(of element: AXElement) throws(AXCallFailure) -> NSRange?
     /// At most `limit` children; `isAll` is false when there are more.
     func children(of element: AXElement, limit: Int) throws(AXCallFailure) -> (elements: [AXElement], isAll: Bool)
+    func canPress(_ element: AXElement) throws(AXCallFailure) -> Bool
+    func canSet(_ attribute: AXSettable, of element: AXElement) throws(AXCallFailure) -> Bool
     func element(_ link: AXLink, of element: AXElement) throws(AXCallFailure) -> AXElement?
+    func focusedWindow(pid: Int32) throws(AXCallFailure) -> AXElement?
+    func isFrontmost(pid: Int32) throws(AXCallFailure) -> Bool
+    func press(_ element: AXElement) throws(AXCallFailure)
+    func set(_ attribute: AXSettable, to content: AXContent, of element: AXElement) throws(AXCallFailure)
     /// Reports changes of content anywhere in the app until the result is released.
     func observeChanges(pid: Int32, _ onChange: @escaping @Sendable () -> Void) throws(AXCallFailure) -> any Sendable
 }
@@ -114,6 +124,14 @@ struct LiveAccessibilityCalls: AccessibilityCalls {
         return (value as? NSNumber).map { .number($0.doubleValue) }
     }
 
+    func selection(of element: AXElement) throws(AXCallFailure) -> NSRange? {
+        var range = CFRange()
+        guard let value = Self.axValue(try copy(kAXSelectedTextRangeAttribute, of: element)),
+              AXValueGetValue(value, .cfRange, &range), range.location >= 0, range.length >= 0
+        else { return nil }
+        return NSRange(location: range.location, length: range.length)
+    }
+
     /// Of a long list the visible part is worth more than the beginning.
     func children(of element: AXElement, limit: Int) throws(AXCallFailure) -> (elements: [AXElement], isAll: Bool) {
         let first = try list(kAXChildrenAttribute, of: element, limit: limit + 1)
@@ -125,11 +143,47 @@ struct LiveAccessibilityCalls: AccessibilityCalls {
         return (Array(first.prefix(limit)), false)
     }
 
+    func canPress(_ element: AXElement) throws(AXCallFailure) -> Bool {
+        var names: CFArray?
+        guard try answers(AXUIElementCopyActionNames(ready(element), &names)) else { return false }
+        return (names as? [String])?.contains(kAXPressAction) ?? false
+    }
+
+    func canSet(_ attribute: AXSettable, of element: AXElement) throws(AXCallFailure) -> Bool {
+        var settable = DarwinBoolean(false)
+        guard try answers(AXUIElementIsAttributeSettable(ready(element), attribute.name as CFString, &settable)) else {
+            return false
+        }
+        return settable.boolValue
+    }
+
     func element(_ link: AXLink, of element: AXElement) throws(AXCallFailure) -> AXElement? {
         let name = switch link {
         case .defaultButton: kAXDefaultButtonAttribute
+        case .verticalScrollBar: kAXVerticalScrollBarAttribute
+        case .horizontalScrollBar: kAXHorizontalScrollBarAttribute
         }
         return Self.element(try copy(name, of: element))
+    }
+
+    func focusedWindow(pid: Int32) throws(AXCallFailure) -> AXElement? {
+        Self.element(try copy(kAXFocusedWindowAttribute, of: application(pid)))
+    }
+
+    func isFrontmost(pid: Int32) throws(AXCallFailure) -> Bool {
+        try copy(kAXFrontmostAttribute, of: application(pid)) as? Bool ?? false
+    }
+
+    func press(_ element: AXElement) throws(AXCallFailure) {
+        try check(AXUIElementPerformAction(ready(element), kAXPressAction as CFString))
+    }
+
+    func set(_ attribute: AXSettable, to content: AXContent, of element: AXElement) throws(AXCallFailure) {
+        let value: CFTypeRef = switch content {
+        case .text(let text): text as CFString
+        case .number(let number): attribute == .selected ? (number != 0) as CFBoolean : number as CFNumber
+        }
+        try check(AXUIElementSetAttributeValue(ready(element), attribute.name as CFString, value))
     }
 
     func observeChanges(pid: Int32, _ onChange: @escaping @Sendable () -> Void) throws(AXCallFailure) -> any Sendable {
@@ -196,6 +250,16 @@ struct LiveAccessibilityCalls: AccessibilityCalls {
         var error = AXError.success
         guard let value = axValue(value), AXValueGetValue(value, .axError, &error) else { return nil }
         return AXCallFailure(error)
+    }
+}
+
+private extension AXSettable {
+    var name: String {
+        switch self {
+        case .value: kAXValueAttribute
+        case .selectedText: kAXSelectedTextAttribute
+        case .selected: kAXSelectedAttribute
+        }
     }
 }
 

@@ -68,11 +68,17 @@ protocol WindowLocating: Sendable {
 
 extension WindowCatalog: WindowLocating {}
 
-/// Reads leased windows through accessibility, without changing the human's focus.
+/// Reads and operates leased windows through accessibility, without changing the human's focus.
 ///
-/// A reference names one element. It expires when the driver finds that the element
+/// A reference names one element. It expires when an observation or an action finds that the element
 /// was replaced, moved to another place in the tree, or has another role, label or identifier. A new
-/// value, frame or state does not end it.
+/// value, frame or state does not end it. The driver acts only on elements named by a reference: a
+/// point does not say which of two overlapping elements is on top, and what is focused in a window
+/// that is not key cannot be relied on.
+///
+/// Nothing here uses the menu bar. An item of a menu inside the window is pressed only while the
+/// window is the focused one of its app, because an item without a target of its own sends its
+/// command there.
 public final class AccessibilityDriver: Sendable {
     /// Waits between questions while the catalog answers that the window is changing. The lane is
     /// free meanwhile, because the catalog and the focus monitor need it to settle the matter.
@@ -86,23 +92,26 @@ public final class AccessibilityDriver: Sendable {
 
     let calls: any AccessibilityCalls
     let windows: any WindowLocating
+    let focus: any HumanFocusSource
     let lanes: ProcessLanes
     let clock: any EngineClock
     let limits: WindowTree.Limits
     let references = References()
+    let steps = StepsInFlight()
 
-    /// The services must be the ones the engine uses.
+    /// `focus` and the services must be the ones the engine uses.
     public convenience init(services: SystemServices, clock: any EngineClock) {
         self.init(
-            calls: LiveAccessibilityCalls(), windows: services.catalog, lanes: services.lanes, clock: clock)
+            calls: LiveAccessibilityCalls(), windows: services.catalog, focus: services.focus, lanes: services.lanes, clock: clock)
     }
 
     init(
-        calls: any AccessibilityCalls, windows: any WindowLocating, lanes: ProcessLanes,
+        calls: any AccessibilityCalls, windows: any WindowLocating, focus: any HumanFocusSource, lanes: ProcessLanes,
         clock: any EngineClock, limits: WindowTree.Limits = WindowTree.Limits()
     ) {
         self.calls = calls
         self.windows = windows
+        self.focus = focus
         self.lanes = lanes
         self.clock = clock
         self.limits = limits
@@ -265,9 +274,9 @@ public final class AccessibilityDriver: Sendable {
     }
 }
 
-/// Why something could not be read.
+/// Why something could not be read, or why an action did not begin.
 enum Problem: Error, Hashable {
-    case permissionMissing, gone, ambiguous, changing, stale, noAnswer, cancelled
+    case permissionMissing, gone, ambiguous, changing, stale, humanPresent, unsupported, noAnswer, cancelled
 
     init(_ error: any Error, isTrusted: Bool) {
         switch error {
@@ -285,7 +294,7 @@ enum Problem: Error, Hashable {
         case .gone: .windowGone
         case .ambiguous: .ambiguousWindow
         case .stale: .staleElement
-        case .changing, .noAnswer, .cancelled: .notReadable
+        case .changing, .humanPresent, .unsupported, .noAnswer, .cancelled: .notReadable
         }
     }
 }
@@ -305,9 +314,11 @@ final class Changes: Sendable {
         subscription.withLock { $0 = observation }
     }
 
-    /// False when the task is cancelled.
+    /// False when `finish` was called or the task is cancelled.
     func next() async -> Bool {
         var iterator = stream.makeAsyncIterator()
         return await iterator.next() != nil
     }
+
+    func finish() { changed.finish() }
 }

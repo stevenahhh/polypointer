@@ -1,6 +1,6 @@
 import ApplicationServices
 import Dispatch
-import SeatCore
+@_spi(PermitMint) import SeatCore
 import struct SeatCore.WindowRef // QuickDraw declares a type of the same name.
 import Synchronization
 @testable import AXDriver
@@ -142,25 +142,70 @@ final class Blocker: Sendable {
     func entered() async throws { try await within { await self.started.wait() } }
 }
 
+final class FakeFocus: HumanFocusSource {
+    private let log: Mutex<HumanFocusLog>
+
+    init(_ focus: HumanFocus) { log = Mutex(HumanFocusLog(focus)) }
+
+    func move(to focus: HumanFocus) { log.withLock { $0.record(focus) } }
+    func trail(since mark: HumanFocusMark?) -> HumanFocusTrail { log.withLock { $0.trail(since: mark) } }
+}
+
+/// Stands in for the engine: counts authorized events and refuses from a chosen one on.
+final class FakeValidity: PermitValidity {
+    private struct State {
+        var events = 0
+        var refusal: (from: Int, error: ActionError)?
+        var onAuthorize: [Int: @Sendable () -> Void] = [:]
+    }
+
+    private let state = Mutex(State())
+    let currentEpoch: UInt64 = 1
+
+    var events: Int { state.withLock { $0.events } }
+
+    func refuse(from event: Int, with error: ActionError) { state.withLock { $0.refusal = (event, error) } }
+    /// Runs `hook` while event number `event` is being authorized.
+    func during(_ event: Int, _ hook: @escaping @Sendable () -> Void) { state.withLock { $0.onAuthorize[event] = hook } }
+
+    func authorizeEvent(deadline: Moment) throws(ActionError) {
+        state.withLock { $0.onAuthorize[$0.events + 1] }?()
+        try state.withLock { state throws(ActionError) in
+            if let refusal = state.refusal, state.events + 1 >= refusal.from { throw refusal.error }
+            state.events += 1
+        }
+    }
+}
+
 struct FakeElement: Sendable {
     var attributes: AXAttributes
     var value: AXContent?
+    var selection: NSRange?
     var children: [Int32] = []
+    var canPress = false
+    var settable: Set<AXSettable> = []
     var links: [AXLink: Int32] = [:]
 }
 
 /// One app with one leased window. Element `n` is an accessibility reference that is equal only to
 /// itself; no process is ever contacted.
 final class FakeApp: AccessibilityCalls, WindowLocating {
-    enum Call: Hashable, Sendable { case attributes, value, children, match, observe }
+    enum Call: Hashable, Sendable { case attributes, value, children, press, set, focusedWindow, match, observe }
 
     struct State: Sendable {
         var elements: [Int32: FakeElement] = [:]
+        var focused: Int32?
+        var isFrontmost = true
         var isTrusted = true
         var hasQuit = false
         /// Answers of `match` before the usual one.
         var matches: [WindowMatch<AXWindow>] = []
         var match: WindowMatch<AXWindow> = .one(FakeApp.window(FakeApp.root))
+        var onPress: @Sendable (Int32, inout State) -> Void = { _, _ in }
+        /// Replaces what a set does.
+        var onSet: (@Sendable (Int32, AXSettable, AXContent, inout State) -> Void)?
+        /// What the app answers to an action, whether or not it did anything.
+        var actionError: AXCallFailure?
         var before: [Call: @Sendable (inout State) -> Void] = [:]
         var beforeEach: [Call: @Sendable (inout State) -> Void] = [:]
         var blockers: [Call: Blocker] = [:]
@@ -169,9 +214,19 @@ final class FakeApp: AccessibilityCalls, WindowLocating {
         var refusesObservers = false
         var handlers: [ObjectIdentifier: @Sendable () -> Void] = [:]
         var counts: [Call: Int] = [:]
+        var pressed: [Int32] = []
+        var sets: [Int32] = []
         /// Reads that would reveal something about a secure text field.
         var secretReads = 0
+        private var ticks = 0
+
         mutating func change(_ id: Int32, _ body: (inout FakeElement) -> Void) { body(&elements[id]!) }
+
+        /// Gives the element a value it never had before.
+        mutating func tick(_ id: Int32) {
+            ticks += 1
+            elements[id]!.value = .number(Double(ticks))
+        }
 
         mutating func replace(_ old: Int32, with new: Int32) {
             elements[new] = elements.removeValue(forKey: old)
@@ -180,6 +235,7 @@ final class FakeApp: AccessibilityCalls, WindowLocating {
     }
 
     static let root: Int32 = 1
+    static let humanWindow: Int32 = 2
     static let pid: Int32 = 100
     static let leased = WindowRef(pid: pid, windowID: 7)
     static let origin = CGPoint(x: 500, y: 30)
@@ -191,6 +247,8 @@ final class FakeApp: AccessibilityCalls, WindowLocating {
         change { state in
             state.elements[Self.root] = FakeElement(
                 attributes: AXAttributes(role: "AXWindow", label: "B", frame: CGRect(origin: Self.origin, size: CGSize(width: 400, height: 300))))
+            state.elements[Self.humanWindow] = FakeElement(attributes: AXAttributes(role: "AXWindow", label: "A"))
+            state.focused = Self.humanWindow
         }
     }
 
@@ -206,7 +264,10 @@ final class FakeApp: AccessibilityCalls, WindowLocating {
     @discardableResult
     func change<T: Sendable>(_ body: (inout State) -> T) -> T { state.withLock { body(&$0) } }
 
+    var pressed: [Int32] { change { $0.pressed } }
+    var sets: [Int32] { change { $0.sets } }
     func count(_ call: Call) -> Int { change { $0.counts[call] ?? 0 } }
+    func text(_ id: Int32) -> String? { change { $0.elements[id]?.value?.string } }
 
     func add(
         _ id: Int32, _ role: String, label: String? = nil, value: AXContent? = nil, to parent: Int32 = FakeApp.root,
@@ -222,13 +283,22 @@ final class FakeApp: AccessibilityCalls, WindowLocating {
     }
 
     func addButton(_ id: Int32, _ label: String?, to parent: Int32 = FakeApp.root) {
-        add(id, "AXButton", label: label, to: parent)
+        add(id, "AXButton", label: label, to: parent) { $0.canPress = true }
+    }
+
+    func addField(_ id: Int32, _ text: String, caret: NSRange?) {
+        add(id, "AXTextArea", value: .text(text)) { field in
+            field.selection = caret
+            field.settable = [.value, .selectedText]
+        }
     }
 
     func addSecureField(_ id: Int32, _ secret: String, to parent: Int32 = FakeApp.root) {
         add(id, "AXTextField", label: "Password", value: .text(secret), to: parent) { field in
             field.attributes.subrole = "AXSecureTextField"
             field.attributes.isSecure = true
+            field.settable = [.value, .selectedText]
+            field.selection = NSRange(location: 0, length: 0)
         }
     }
 
@@ -279,6 +349,8 @@ final class FakeApp: AccessibilityCalls, WindowLocating {
         return try guarded(element).value
     }
 
+    func selection(of element: AXElement) throws(AXCallFailure) -> NSRange? { try guarded(element).selection }
+
     func children(of element: AXElement, limit: Int) throws(AXCallFailure) -> (elements: [AXElement], isAll: Bool) {
         try enter(.children)
         let children = try guarded(element).children
@@ -291,9 +363,50 @@ final class FakeApp: AccessibilityCalls, WindowLocating {
         return found
     }
 
+    func canPress(_ element: AXElement) throws(AXCallFailure) -> Bool { try find(element).canPress }
+    func canSet(_ attribute: AXSettable, of element: AXElement) throws(AXCallFailure) -> Bool {
+        try find(element).settable.contains(attribute)
+    }
     func element(_ link: AXLink, of element: AXElement) throws(AXCallFailure) -> AXElement? {
         try find(element).links[link].map(Self.element)
     }
+    func focusedWindow(pid: Int32) throws(AXCallFailure) -> AXElement? {
+        try enter(.focusedWindow)
+        return change { $0.focused }.map(Self.element)
+    }
+    func isFrontmost(pid: Int32) throws(AXCallFailure) -> Bool {
+        guard !change({ $0.hasQuit }) else { throw .invalidElement }
+        return change { $0.isFrontmost }
+    }
+
+    func press(_ element: AXElement) throws(AXCallFailure) {
+        try enter(.press)
+        _ = try find(element)
+        let id = Self.id(element)
+        let error = change { state in
+            state.pressed.append(id)
+            state.onPress(id, &state)
+            return state.actionError
+        }
+        if let error { throw error }
+    }
+
+    func set(_ attribute: AXSettable, to content: AXContent, of element: AXElement) throws(AXCallFailure) {
+        try enter(.set)
+        _ = try find(element)
+        let id = Self.id(element)
+        let error = change { state in
+            state.sets.append(id)
+            if let onSet = state.onSet {
+                onSet(id, attribute, content, &state)
+            } else {
+                state.change(id) { $0.apply(attribute, content) }
+            }
+            return state.actionError
+        }
+        if let error { throw error }
+    }
+
     func observeChanges(pid: Int32, _ onChange: @escaping @Sendable () -> Void) throws(AXCallFailure) -> any Sendable {
         try enter(.observe)
         if change({ $0.refusesObservers }) { throw AXCallFailure(.notificationUnsupported) }
@@ -320,16 +433,36 @@ private final class FakeObservation: Sendable {
     }
 }
 
-/// The driver over a fake app.
+extension FakeElement {
+    mutating func apply(_ attribute: AXSettable, _ content: AXContent) {
+        switch attribute {
+        case .value: value = content
+        case .selected: attributes.isSelected = true
+        case .selectedText:
+            let text = (value?.string ?? "") as NSString
+            let range = selection ?? NSRange(location: text.length, length: 0)
+            value = .text(text.replacingCharacters(in: range, with: content.string))
+            selection = NSRange(location: range.location + (content.string as NSString).length, length: 0)
+        }
+    }
+}
+
+/// The driver over a fake app. The human types in another window of the same app.
 struct Harness: Sendable {
+    static let seat = SeatID(slot: 0, serial: 1)
+    static let otherSeat = SeatID(slot: 1, serial: 2)
+    static let timeout = Duration.seconds(10)
+
     let app = FakeApp()
     let clock = FakeClock()
+    let focus = FakeFocus(.window(WindowRef(pid: FakeApp.pid, windowID: 1)))
+    let validity = FakeValidity()
     let lanes: ProcessLanes
     let driver: AccessibilityDriver
 
     init(limits: WindowTree.Limits = WindowTree.Limits()) {
         lanes = ProcessLanes(clock: clock)
-        driver = AccessibilityDriver(calls: app, windows: app, lanes: lanes, clock: clock, limits: limits)
+        driver = AccessibilityDriver(calls: app, windows: app, focus: focus, lanes: lanes, clock: clock, limits: limits)
     }
 
     func observe() async throws -> WindowContent {
@@ -345,7 +478,71 @@ struct Harness: Sendable {
 
     struct Missing: Error { let name: String, count: Int }
 
+    func start(_ intent: Intent, plan: HumanGuard.Plan = .verifyOnly) -> Task<Result<Delivery, ActionError>, Never> {
+        Task.detached { [self] in
+            let permit = ActionPermit(
+                seat: Self.seat, window: FakeApp.leased, guardPlan: plan, epoch: 1, deadline: clock.now + Self.timeout,
+                validity: validity)
+            do throws(ActionError) {
+                return .success(try await driver.perform(intent, permit: permit))
+            } catch {
+                return .failure(error)
+            }
+        }
+    }
+
+    func perform(_ intent: Intent, plan: HumanGuard.Plan = .verifyOnly) async throws -> Result<Delivery, ActionError> {
+        try await end(start(intent, plan: plan))
+    }
+
+    func end(_ task: Task<Result<Delivery, ActionError>, Never>) async throws -> Result<Delivery, ActionError> {
+        try await within { await task.value }
+    }
+
     func signals(_ ref: ElementRef) async throws -> TargetSignals {
         try await within { [driver] in try await driver.signals(for: ref, in: FakeApp.leased) }
+    }
+
+    /// Returns once a release waits for a step. One that does not wait never gets here.
+    func releaseIsWaiting() async throws {
+        try await within { [driver] in
+            while !driver.steps.isReleasing(Self.seat) {
+                try Task.checkCancellation()
+                await Task.yield()
+            }
+        }
+    }
+
+    func release() async throws { try await within { [driver] in await driver.releaseAll(seat: Self.seat) } }
+}
+
+extension Result where Success == Delivery, Failure == ActionError {
+    var isVerified: Bool {
+        guard case .success(let delivery) = self, case .verified = delivery.proof else { return false }
+        return true
+    }
+
+    var isUnverified: Bool {
+        guard case .success(let delivery) = self, case .unverified = delivery.proof else { return false }
+        return true
+    }
+
+    /// What the receipt would say was seen.
+    var summary: String? {
+        switch self {
+        case .success(let delivery):
+            switch delivery.proof {
+            case .verified(let seen), .unverified(let seen): seen.summary
+            }
+        case .failure(.dispatchedUnverified(let seen)): seen.summary
+        case .failure: nil
+        }
+    }
+
+    var report: HumanGuard.Report? { try? get().guardReport }
+
+    var error: ActionError? {
+        guard case .failure(let error) = self else { return nil }
+        return error
     }
 }

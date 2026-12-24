@@ -1,0 +1,135 @@
+import SeatCore
+import struct SeatCore.WindowRef // QuickDraw declares a type of the same name.
+import SystemKit
+
+/// This backend holds nothing between two calls: no button, no key, no gesture and no open menu. A
+/// release therefore only drops the step that has not acted yet and waits for the one that has.
+extension AccessibilityDriver: InputBackend {
+    public var kind: BackendKind { .accessibility }
+
+    /// Judges by the arguments alone: no lock and no call. What the app has to say is asked in
+    /// `perform`, before anything is authorized.
+    public func offer(_ intent: Intent, context: OfferContext) -> Offer? {
+        guard context.proximity != .sameWindow, let request = Request(intent) else { return nil }
+        let opensMenu = request.isClick && MenuReference.opensMenu(request.reference)
+        return Offer(disturbances: opensMenu ? [.keyWindow] : [])
+    }
+
+    public func releaseAll(seat: SeatID) async { await steps.dropAndWait(for: seat) }
+
+    public func perform(_ intent: Intent, permit: borrowing ActionPermit) async throws(ActionError) -> Delivery {
+        // Another plan expects a guard around the action, and this backend runs none.
+        guard permit.guardPlan == .verifyOnly, let request = Request(intent) else { throw .notDispatched(.unsupported) }
+        guard let target = references.find(request.reference, in: permit.window) else { throw .notDispatched(.staleElement) }
+        var disturbances: Set<Disturbance> = []
+        var proven: String?
+        for operation in request.operations {
+            let acted: Acted?
+            do {
+                acted = try await act(operation, on: target, expect: request.expect, permit: permit)
+            } catch {
+                throw actionError(error, afterEarlierStep: proven != nil)
+            }
+            guard let acted else { continue }
+            let proof = await verify(acted, expect: request.expect, window: permit.window, until: permit.deadline)
+            guard let changed = acted.disturbances else { throw .dispatchedUnverified(proof.observation) }
+            disturbances.formUnion(changed)
+            guard case .verified(let seen) = proof else { return Delivery(proof: proof, guardReport: Self.report(disturbances)) }
+            proven = seen.summary
+        }
+        // Without a step, everything is scrolled as far as it goes already.
+        let proof = proven.map { Proof.verified(Observation($0)) } ?? .unverified(Observation("nothing to do: already at the end"))
+        return Delivery(proof: proof, guardReport: Self.report(disturbances))
+    }
+
+    private static func report(_ disturbances: Set<Disturbance>) -> HumanGuard.Report {
+        disturbances.isEmpty ? .clean : .violated(disturbances)
+    }
+
+    private func actionError(_ error: any Error, afterEarlierStep: Bool) -> ActionError {
+        let found: ActionError
+        if let error = error as? ActionError {
+            found = error
+        } else {
+            found = switch Problem(error, isTrusted: calls.isTrusted) {
+            case .permissionMissing: .notDispatched(.permissionMissing)
+            case .gone, .ambiguous, .changing, .stale: .notDispatched(.staleElement)
+            case .humanPresent: .notDispatched(.humanPresent)
+            case .unsupported, .noAnswer: .notDispatched(.unsupported)
+            case .cancelled: .stopped
+            }
+        }
+        guard afterEarlierStep, case .notDispatched = found else { return found }
+        return .dispatchedUnverified(Observation("only the first part was done"))
+    }
+
+    /// Finds the target, checks it and the human, asks the permit and acts, all in one turn. Nil when
+    /// there is nothing to do.
+    private func act(
+        _ operation: Operation, on target: Referenced, expect: Condition?, permit: borrowing ActionPermit
+    ) async throws -> Acted? {
+        let window = permit.window
+        let seat = permit.seat
+        return try await whileChanging(until: permit.deadline) { deadline in
+            try await lanes.withTurn(for: window.pid, until: deadline) { turn in
+                let ready = try await turn.call(until: deadline) { [self] in
+                    try prepare(operation, on: target, in: window, expect: expect)
+                }
+                guard let ready else { return nil }
+                // Registered before the authorization, so a release that starts right after it waits.
+                let step = steps.start(for: seat)
+                do {
+                    try permit.authorize()
+                    return try await turn.call(until: deadline) { [self] in
+                        defer { steps.finish(step, for: seat) }
+                        return try carryOut(ready, as: step)
+                    }
+                } catch LaneError.abandoned(let reason) {
+                    // The call finishes the step when it returns.
+                    if step.drop() { throw LaneError.notStarted(reason) }
+                    throw ActionError.dispatchedUnverified(Observation("the app did not return from the action"))
+                } catch {
+                    steps.finish(step, for: seat)
+                    throw error
+                }
+            }
+        }
+    }
+}
+
+/// An intent this backend can carry out, taken apart.
+private struct Request {
+    let reference: ElementRef
+    let operations: [Operation]
+    var expect: Condition?
+    var isClick = false
+
+    init?(_ intent: Intent) {
+        switch intent {
+        case .click(.element(let reference), let expect):
+            (self.reference, operations, self.expect, isClick) = (reference, [.click], expect, true)
+        case .typeText(let text, into: .element(let reference)):
+            (self.reference, operations) = (reference, [.insert(text)])
+        case .scroll(.element(let reference), let dx, let dy) where dx != 0 || dy != 0:
+            self.reference = reference
+            operations = [(AXLink.verticalScrollBar, dy), (.horizontalScrollBar, dx)].filter { $0.1 != 0 }.map(Operation.scroll)
+        default:
+            return nil
+        }
+    }
+}
+
+/// Each operation is authorized on its own.
+enum Operation: Sendable {
+    case click
+    case insert(String)
+    case scroll(AXLink, points: Double)
+}
+
+private extension Proof {
+    var observation: Observation {
+        switch self {
+        case .verified(let seen), .unverified(let seen): seen
+        }
+    }
+}

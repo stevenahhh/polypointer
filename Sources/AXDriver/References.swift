@@ -50,7 +50,7 @@ final class References: Sendable {
                     tokens.append(earlier.tokens[before])
                 } else {
                     state.issued += 1
-                    tokens.append("e\(state.issued)")
+                    tokens.append(MenuReference.prefix(for: node.content) + String(state.issued))
                 }
             }
             let indices = Dictionary(uniqueKeysWithValues: tokens.enumerated().map { ($1, $0) })
@@ -69,4 +69,17 @@ final class References: Sendable {
             return Referenced(path: observed.tree.path(to: index), content: observed.tree.nodes[index].content)
         }
     }
+}
+
+/// Pressing such an element opens a menu that takes the keyboard while it is open. The reference
+/// itself says so, because `offer` must know it without a lock and without asking the app. A made-up
+/// reference gains nothing: it names no element.
+enum MenuReference {
+    private static let menu = "menu"
+
+    static func prefix(for content: NodeContent) -> String { opensMenu(content) ? menu : "e" }
+
+    static func opensMenu(_ content: NodeContent) -> Bool { ["AXPopUpButton", "AXMenuButton"].contains(content.role) }
+
+    static func opensMenu(_ reference: ElementRef) -> Bool { reference.token.hasPrefix(menu) }
 }

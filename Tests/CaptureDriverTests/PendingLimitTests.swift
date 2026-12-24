@@ -287,6 +287,45 @@ struct PendingLimitTests {
         try await within { while await rig.start().value.error == .overloaded { await Task.yield() } }
     }
 
+    /// The call itself does not return, so its thread is not free, although the window is gone.
+    @Test func aCallThatBlocksItsThreadKeepsItsPlace() async throws {
+        let count = WindowCapture.maxPending - 1
+        let (rig, windows) = rig(with: count + 3)
+        let gate = DispatchSemaphore(value: 0), release = Signal()
+        defer {
+            release.fire()
+            for _ in 0..<count { gate.signal() }
+        }
+        let entered = Signal(), arrivals = Arrivals(count, entered)
+        rig.desk.during(.imaging) {
+            arrivals.arrive()
+            gate.wait()
+        }
+        let blocked = windows[..<count].map { rig.start($0) }
+        try await within { await entered.wait() }
+        rig.desk.set { state in
+            state.syncHooks = [:]
+            for window in windows[..<count] { state.facts[window] = nil }
+        }
+        for capture in blocked { capture.cancel() }
+        for capture in blocked { #expect(try await within { await capture.value }.error == .cancelled) }
+
+        // Each of these gives its place back, which takes a look at all windows. The second look begins after
+        // the first one is over.
+        for window in windows[count..<count + 2] {
+            let hung = try await hang(rig, [window], in: .imaging, until: release)
+            rig.desk.set { state in
+                state.facts[window] = nil
+                state.hooks = [:]
+            }
+            try await cancel(hung)
+            #expect(try await within { await startWhenFree(rig, Desk.window).value.error } == nil)
+        }
+        let last = try await hang(rig, [windows[count + 2]], in: .imaging, until: release)
+        #expect(try await rig.error() == .overloaded)
+        try await cancel(last)
+    }
+
     /// One round more than there are places in total.
     @Test func aCaptureThatEndedNoLongerCounts() async throws {
         let rig = Rig(Desk(size: CGSize(width: 40, height: 30)))

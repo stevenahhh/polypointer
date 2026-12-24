@@ -77,30 +77,32 @@ extension AccessibilityDriver {
             func change() throws -> String? {
                 try self.change(after: acted, elementBefore, vicinityBefore, openingsBefore, in: window)
             }
+            let seen = Result { try look(for: change, expect: expect, expectFailed, root: acted.root, in: window) }
+            // Asked last, because the person can switch the tab while the rest is read.
             guard let shown = try? calls.windows(pid: window.pid) else { return .nothing("the app did not name its windows after the action") }
-            guard shown.contains(acted.root) else {
-                if windows.isListed(window) { return .nothing("the window is not shown any more, maybe because another tab was selected") }
-                let closed = "the window closed"
-                return expect == nil ? .proven(closed) : .otherChange(closed + ", but the expected condition was not met by the action")
-            }
-            guard let expect else {
-                guard let change = try change() else { return .nothing("no change that proves the action was seen; name the text it should lead to in expect") }
-                return .proven(change)
-            }
-            do {
-                if try judge(expect, in: window, root: acted.root) == .holds, expectFailed {
-                    return .proven("the expected condition holds")
-                }
-            } catch Problem.stale {
-                return .hopeless("the element that limits the expected condition is gone")
-            } catch let failure as AXCallFailure where failure == .invalidElement {
-                // The window is gone, which `change` reports.
-            }
-            guard let change = try change() else {
-                return .nothing("the expected condition was not met by the action, and no change was seen at the element or around it")
-            }
-            return .otherChange(change + ", but the expected condition was not met by the action")
+            guard !shown.contains(acted.root) else { return try seen.get() }
+            if windows.isListed(window) { return .nothing("the window is not shown any more, maybe because another tab was selected") }
+            let closed = "the window closed"
+            return expect == nil ? .proven(closed) : .otherChange(closed + ", but the expected condition was not met by the action")
         }
+    }
+
+    private func look(
+        for change: () throws -> String?, expect: Condition?, _ expectFailed: Bool, root: AXElement, in window: WindowRef
+    ) throws -> Look {
+        guard let expect else {
+            guard let change = try change() else { return .nothing("no change that proves the action was seen; name the text it should lead to in expect") }
+            return .proven(change)
+        }
+        do {
+            if try judge(expect, in: window, root: root) == .holds, expectFailed { return .proven("the expected condition holds") }
+        } catch Problem.stale {
+            return .hopeless("the element that limits the expected condition is gone")
+        }
+        guard let change = try change() else {
+            return .nothing("the expected condition was not met by the action, and no change was seen at the element or around it")
+        }
+        return .otherChange(change + ", but the expected condition was not met by the action")
     }
 
     /// The changes that prove an action without a condition: of the element, of the row or group it is

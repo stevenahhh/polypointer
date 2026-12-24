@@ -45,6 +45,22 @@ import Testing
         #expect(app.pressed == [10])
     }
 
+    /// The switch comes with any question of the look after a press that does nothing.
+    @Test(arguments: [FakeApp.Call.windows, .attributes, .value, .children], [false, true])
+    func aSwitchWhileTheEffectIsReadProvesNothing(call: FakeApp.Call, hasCondition: Bool) async throws {
+        let ref = try await addLamp()
+        app.change { $0.onPress = { _, state in
+            state.before[call] = { state in
+                state.switchTab()
+                state.change(10) { $0.value = .number(1) }
+                state.change(20) { $0.value = .text("on") }
+            }
+        } }
+        let expect = hasCondition ? Condition(.textPresent, text: "on") : nil
+        #expect(try await harness.perform(.click(.element(ref), expect: expect)).isUnverified)
+        #expect(app.pressed == [10])
+    }
+
     /// The person switches a tab of another window, so the app names other windows, but not more.
     @Test func aSwitchInAnotherWindowOfTheAppProvesNothing() async throws {
         let ref = try await addLamp()

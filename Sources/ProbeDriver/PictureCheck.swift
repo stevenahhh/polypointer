@@ -1,0 +1,172 @@
+import CoreGraphics
+import Foundation
+import ImageIO
+
+struct Color: Equatable, Sendable {
+    let red, green, blue: Int
+
+    init(_ red: Int, _ green: Int, _ blue: Int) { (self.red, self.green, self.blue) = (red, green, blue) }
+
+    init?(hex: String) {
+        guard hex.count == 6, let value = Int(hex, radix: 16) else { return nil }
+        self.init(value >> 16, value >> 8 & 0xFF, value & 0xFF)
+    }
+
+    func isNear(_ other: Color, _ tolerance: Int) -> Bool {
+        abs(red - other.red) <= tolerance && abs(green - other.green) <= tolerance && abs(blue - other.blue) <= tolerance
+    }
+}
+
+/// A marker of ProbeTarget; its center is a point of the window.
+struct Marker: Sendable {
+    let center: CGPoint
+    let side: Double
+    let color: Color
+}
+
+/// Finds the markers in a picture of a window of ProbeTarget, and anything that does not belong there.
+/// The picture stays in memory.
+enum PictureCheck {
+    struct Reading: Sendable {
+        /// For every marker how far it is from its place, in window points; nil when it was not found.
+        let distances: [Double?]
+        /// Pixels in a color that belongs to something else, such as the covering window.
+        let forbidden: Int
+        /// Pixels inside the content that are neither background nor marker: a sheet, a menu, a cursor.
+        let foreign: Int
+    }
+
+    /// A parent of a sheet can be dimmed, so the tolerance is wide. Colors of markers and of other
+    /// windows differ from each other by 128 or more in some part.
+    private static let tolerance = 100
+    private static let reach = 36.0
+
+    static func read(_ png: Data, scale: Double, markers: [Marker], forbidden: [Color]) -> Reading? {
+        guard let source = CGImageSourceCreateWithData(png as CFData, nil),
+              let image = CGImageSourceCreateImageAtIndex(source, 0, nil),
+              let space = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
+        let (width, height) = (image.width, image.height)
+        var bytes = [UInt8](repeating: 0, count: width * height * 4)
+        let isDrawn = bytes.withUnsafeMutableBytes { buffer in
+            guard let context = CGContext(
+                data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+                space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            ) else { return false }
+            context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+            return true
+        }
+        guard isDrawn else { return nil }
+        return bytes.withUnsafeBufferPointer { pixels in
+            func color(_ x: Int, _ y: Int) -> Color {
+                let i = (y * width + x) * 4
+                return Color(Int(pixels[i]), Int(pixels[i + 1]), Int(pixels[i + 2]))
+            }
+            func columns(_ from: Double, _ to: Double) -> Range<Int> { span(from, to, scale, width) }
+            func rows(_ from: Double, _ to: Double) -> Range<Int> { span(from, to, scale, height) }
+
+            let distances = markers.map { marker -> Double? in
+                var (sumX, sumY, count) = (0.0, 0.0, 0.0)
+                for y in rows(marker.center.y - reach, marker.center.y + reach) {
+                    for x in columns(marker.center.x - reach, marker.center.x + reach)
+                    where color(x, y).isNear(marker.color, tolerance) {
+                        sumX += Double(x) + 0.5
+                        sumY += Double(y) + 0.5
+                        count += 1
+                    }
+                }
+                let whole = marker.side * scale * marker.side * scale
+                guard count > whole * 0.8, count < whole * 1.25 else { return nil }
+                return hypot(sumX / count / scale - marker.center.x, sumY / count / scale - marker.center.y)
+            }
+
+            var strangers = 0
+            for y in 0..<height {
+                for x in 0..<width where forbidden.contains(where: { color(x, y).isNear($0, 60) }) { strangers += 1 }
+            }
+
+            // The markers sit 36 points inside the content. A margin of 24 leaves out the title bar and
+            // the rounded corners.
+            let xs = markers.map(\.center.x), ys = markers.map(\.center.y)
+            guard let left = xs.min(), let right = xs.max(), let top = ys.min(), let bottom = ys.max() else {
+                return Reading(distances: distances, forbidden: strangers, foreign: 0)
+            }
+            let area = (x: columns(left - 12, right + 12), y: rows(top - 12, bottom + 12))
+            var counts: [Int: Int] = [:]
+            for y in area.y {
+                for x in area.x {
+                    let c = color(x, y)
+                    counts[(c.red >> 3) << 10 | (c.green >> 3) << 5 | c.blue >> 3, default: 0] += 1
+                }
+            }
+            let common = counts.max { $0.value < $1.value }?.key ?? 0
+            let background = Color((common >> 10) << 3 + 4, (common >> 5 & 31) << 3 + 4, (common & 31) << 3 + 4)
+            var foreign = 0
+            for y in area.y {
+                for x in area.x where !color(x, y).isNear(background, 24) {
+                    let (px, py) = ((Double(x) + 0.5) / scale, (Double(y) + 0.5) / scale)
+                    let isMarker = markers.contains {
+                        abs(px - $0.center.x) <= $0.side / 2 + 3 && abs(py - $0.center.y) <= $0.side / 2 + 3
+                    }
+                    if !isMarker { foreign += 1 }
+                }
+            }
+            return Reading(distances: distances, forbidden: strangers, foreign: foreign)
+        }
+    }
+
+    private static func span(_ from: Double, _ to: Double, _ scale: Double, _ limit: Int) -> Range<Int> {
+        let low = min(max(Int(from * scale), 0), limit)
+        return low..<max(low, min(Int(to * scale), limit))
+    }
+
+    /// `ProbeDriver capture --self-check`: draws pictures in memory and reads them. It shows nothing and
+    /// needs no grant.
+    static func selfCheck() -> Bool {
+        let size = CGSize(width: 480, height: 400)
+        let colors = [Color(255, 0, 0), Color(0, 255, 0), Color(0, 0, 255), Color(255, 255, 0), Color(255, 0, 255)]
+        let centers = [(36, 64), (444, 64), (36, 364), (444, 364), (240, 214)]
+        let markers = zip(centers, colors).map { Marker(center: CGPoint(x: $0.0, y: $0.1), side: 24, color: $1) }
+        let orange = Color(255, 128, 0)
+
+        func picture(_ scale: Double, shift: Double = 0, dim: Double = 1, extra: (CGRect, Color)? = nil) -> Reading? {
+            let (w, h) = (Int(size.width * scale), Int(size.height * scale))
+            guard let space = CGColorSpace(name: CGColorSpace.sRGB), let context = CGContext(
+                data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: space,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+            context.translateBy(x: 0, y: CGFloat(h))
+            context.scaleBy(x: scale, y: -scale)
+            func fill(_ rect: CGRect, _ color: Color) {
+                context.setFillColor(red: Double(color.red) / 255 * dim, green: Double(color.green) / 255 * dim,
+                                     blue: Double(color.blue) / 255 * dim, alpha: 1)
+                context.fill(rect)
+            }
+            fill(CGRect(origin: .zero, size: size), Color(191, 191, 191))
+            for marker in markers {
+                fill(CGRect(x: marker.center.x - 12 + shift, y: marker.center.y - 12, width: 24, height: 24), marker.color)
+            }
+            if let extra { fill(extra.0, extra.1) }
+            let data = NSMutableData()
+            guard let image = context.makeImage(),
+                  let output = CGImageDestinationCreateWithData(data, "public.png" as CFString, 1, nil) else { return nil }
+            CGImageDestinationAddImage(output, image, nil)
+            guard CGImageDestinationFinalize(output) else { return nil }
+            return read(data as Data, scale: scale, markers: markers, forbidden: [orange])
+        }
+        func worst(_ reading: Reading?) -> Double {
+            reading.map { $0.distances.map { $0 ?? .infinity }.max() ?? .infinity } ?? .infinity
+        }
+
+        let checks: [(String, Bool)] = [
+            ("scale 1", worst(picture(1)) < 0.1), ("scale 2", worst(picture(2)) < 0.1), ("scale 0.5", worst(picture(0.5)) < 0.6),
+            ("clean", picture(2).map { $0.foreign == 0 && $0.forbidden == 0 } ?? false),
+            ("a shift of 2 points", (1.8...2.2).contains(worst(picture(2, shift: 2)))),
+            ("a dimmed parent", worst(picture(2, dim: 0.7)) < 0.1),
+            ("a missing marker", worst(picture(2, extra: (CGRect(x: 20, y: 40, width: 40, height: 50), orange))) == .infinity),
+            ("the covering window", (picture(2, extra: (CGRect(x: 0, y: 0, width: 10, height: 10), orange))?.forbidden ?? 0) == 400),
+            ("a cursor", (picture(2, extra: (CGRect(x: 150, y: 150, width: 8, height: 12), Color(0, 0, 0)))?.foreign ?? 0) > 300),
+        ]
+        for (name, passed) in checks where !passed { Run.say("picture check failed: \(name)") }
+        Run.say("picture check: \(checks.count { $0.1 }) of \(checks.count) passed")
+        return checks.allSatisfy(\.1)
+    }
+}

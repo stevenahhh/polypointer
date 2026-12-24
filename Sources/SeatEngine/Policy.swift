@@ -8,6 +8,16 @@ public protocol RiskClassifier: Sendable {
     /// higher level or a new label needs a new approval. An action that needs an approval is
     /// refused with `staleElement`, without a prompt, while the identity is unknown.
     func classify(_ intent: Intent, context: OfferContext) async -> RiskAssessment
+    /// The same for the case that `backend` performs the action, or any backend when it is nil. A
+    /// rating without a backend is never lower than the one for any single backend: the engine does
+    /// not look again when it is safe. A rating for one backend never lets another one act.
+    func classify(_ intent: Intent, context: OfferContext, by backend: BackendKind?) async -> RiskAssessment
+}
+
+public extension RiskClassifier {
+    func classify(_ intent: Intent, context: OfferContext, by backend: BackendKind?) async -> RiskAssessment {
+        await classify(intent, context: context)
+    }
 }
 
 public struct RiskAssessment: Hashable, Sendable {

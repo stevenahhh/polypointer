@@ -52,7 +52,9 @@ OUTSIDE_CAUSES = ("pointerMoved", "otherPointer", "humanInput", "screenLocked", 
                   "runnerGone")
 # Causes that may hide a failure even between two trials.
 SUSPECT_CAUSES = ("timeout", "driverDied", "driverStopped")
-ABORT_CAUSES = (*OUTSIDE_CAUSES, "secureInput", *SUSPECT_CAUSES)
+# ProbeDriver ends a run between two trials when the displays changed. It hides nothing.
+DISPLAYS_CHANGED = "displaysChanged"
+ABORT_CAUSES = (*OUTSIDE_CAUSES, "secureInput", DISPLAYS_CHANGED, *SUSPECT_CAUSES)
 INTERFERENCE_KEYS = {"otherProcessActivation": {"kind", "pid", "startedAt", "ancestors"}}
 COUNTED_STATES = ("clean", "lost", "overlong", "unfinished", "failed")
 FAILED_STATES = ("lost", "overlong", "unfinished", "failed")
@@ -339,10 +341,14 @@ def check_meta(record, where, gate, number, spec):
         raise GateError(f"{where}: settings must be exactly {sorted(spec['settings'])} with plain values")
 
 
-def check_interference(trial, where, rule, meta, harness):
+def check_interference(trial, where, rule, meta, harness, displays_changed):
     if not isinstance(trial["interference"], list):
         raise GateError(f"{where}: interference must be a list")
     for item in trial["interference"]:
+        if item == {"kind": DISPLAYS_CHANGED}:  # accepted everywhere, but only with the note that shows it
+            if not displays_changed:
+                raise GateError(f"{where}: no note says that the displays changed during this trial")
+            continue
         kind = item.get("kind") if isinstance(item, dict) else None
         if kind not in rule.get("interference", []):
             raise GateError(f"{where}: interference is not declared for {trial['sub']}; what happened is an outcome")
@@ -503,6 +509,7 @@ def read_log(root, gate, number, spec):
     trials, harness, roles, last_index, notes, displays = [], set(), set(), {}, 0, []
     last_t, running, rule, end, unfinished, clock = meta["startedAt"], None, None, None, None, None
     own = ("humanInput",) if spec.get("replaysKeys") else ()
+    changed = ever_changed = False  # the displays, since the last trial started and since the log began
     for where, record in records[1:]:
         kind = record["type"]
         if kind == "announced":
@@ -536,10 +543,11 @@ def read_log(root, gate, number, spec):
             trial = {"interference": [], "pass": False, "metrics": {}, "notMeasured": {}, "outside": None,
                      "reported": False, "failed": False, "unclear": False, "late": None, **record}
             if kind == "start":
-                running = trial
+                running, changed = trial, False
             else:
                 trial["outside"] = outside_state(record, before[1] if before else record["asleep"])
-                check_interference(trial, where, rule, meta, harness)
+                check_interference(trial, where, rule, meta, harness, changed)
+                changed = False
                 trials.append((trial, trial_state(trial, rule, acted_before)))
         elif kind in ("fail", "end"):
             check_keys(record, FAIL_KEYS if kind == "fail" else END_KEYS,
@@ -567,7 +575,7 @@ def read_log(root, gate, number, spec):
                 continue
             known = running["metrics"]
             trial, running = {**running, **record, "seconds": record["awake"] - running["awake"], "outside": outside}, None
-            check_interference(trial, where, rule, meta, harness)
+            check_interference(trial, where, rule, meta, harness, changed)
             check_end(trial, where, rule)
             if outside and not trial["pass"]:  # unless a fail line shows that the sleep or lock came first
                 shown = judge_end(rule, trial["metrics"], trial["notMeasured"], trial["late"])
@@ -579,8 +587,10 @@ def read_log(root, gate, number, spec):
             if set(record) - NOTE_KEYS or not is_text(record.get("text")):
                 raise GateError(f"{where}: a note has only text and detail")
             notes += 1
-            if record["text"] == "displays":
+            if record["text"] in ("displays", "displays changed"):
                 displays.append(describe_displays(record.get("detail")))
+            if record["text"] == "displays changed":
+                changed = ever_changed = True
         elif kind == "summary":
             check_keys(record, SUMMARY_KEYS, {"detail"}, where)
             passes = sum(trial["pass"] for trial, _ in trials)
@@ -592,6 +602,9 @@ def read_log(root, gate, number, spec):
             check_keys(record, ABORT_KEYS, {"detail"}, where)
             if record["cause"] not in ABORT_CAUSES:
                 raise GateError(f"{where}: an abort needs a cause from {ABORT_CAUSES}")
+            if record["cause"] == DISPLAYS_CHANGED and (running or not ever_changed):
+                raise GateError(f"{where}: " + ("changed displays end a run only between two trials" if running else
+                                                "no note says that the displays changed"))
             end = record
         else:
             raise GateError(f"{where}: unknown line type {kind!r}")
@@ -865,7 +878,7 @@ def evaluate(root, gate, gates, logs, settings, whys):
 def to_do(spec, gate):
     """What a person still has to write into a computed gate file. A run that a cause from outside ended
     before any trial acted needs no explanation; an empty log does, because it cannot show that."""
-    harmless = [f"aborted: {cause}" for cause in OUTSIDE_CAUSES]
+    harmless = [f"aborted: {cause}" for cause in (*OUTSIDE_CAUSES, DISPLAYS_CHANGED)]
     found = [f"why: {path} is " + ("empty" if entry["acted"] is None else "not counted") + "; say why with --why"
              for path, entry in gate["logs"].items()
              if not entry["counted"] and not (entry["acted"] is False and entry["ending"] in harmless)

@@ -243,6 +243,18 @@ enum FocusGateChecks {
 
         let screen = Display(id: 7, bounds: CGRect(x: 0, y: 0, width: 1800, height: 1169), scale: 2, hz: 120, isMain: true)
         let logged = Display.detail([screen])["displays"] as? [[String: Any]]
+        var shown = [screen]
+        if let log = GateLog(gate: "self-test", settings: [:], planned: 3, displays: { shown }) {
+            func runTrial(_ during: () -> Void = {}) -> Bool {
+                let trial = log.start(sub: "displays", preconditions: [:])
+                during()
+                return trial.end(pass: true, metrics: [:])
+            }
+            check("a trial with the same displays counts", runTrial() && !log.displaysChanged)
+            check("a trial during which the displays changed does not", !runTrial { shown = [] })
+            check("the next one counts, and the run knows of the change", runTrial() && log.displaysChanged)
+            log.finish()
+        }
         check("a log shows size, scale, rate and which display is main, and nothing else",
               logged.map { $0.map { Set($0.keys) } } == [["width", "height", "scale", "hz", "main"]])
 

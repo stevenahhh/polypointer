@@ -363,6 +363,30 @@ def all_cases(checker):
         go(f"interference cannot excuse {name}", "selftest", control(("control", 1, {**CONTROL, **change}, {
             "interference": [OUTSIDER], "pass": False})), "no-go")
 
+    changed, moment = displays(60, "displays changed"), {"interference": [{"kind": "displaysChanged"}], "pass": False}
+
+    def during(lines, *notes):
+        return [*lines[:-2], *notes, *lines[-2:]]
+    one("a trial during which the displays changed is not counted", "selftest", during(
+        control(("control", 1, CONTROL, moment)), changed), 0, None, both(verdict("selftest", "go"),
+            lambda r: r.gate("selftest")["trials"] == 20, tally("selftest", "control", {"interfered:displaysChanged": 1})))
+    go("the same in a sub-verdict that declares no interference", "browser-background", during(browser(rest=[
+        ("coveredDrag", 1, DRAG, moment)]), changed), "go")
+    go("changed displays do not excuse an exceeded maximum", "selftest", during(control(
+        ("control", 1, {**CONTROL, "keyChanges": 1}, moment)), changed), "no-go")
+    go("changed displays explain a lost state", "selftest", during(control(("control", 1, CONTROL, {
+        "without": ["aKey"], "interference": moment["interference"]})), changed), "go")
+    one("changed displays without a note", "selftest", control(("control", 1, CONTROL, moment)), 1, "no note says")
+    one("displays that changed before the trial", "selftest", (lambda lines: [*lines[:-3], changed, *lines[-3:]])(
+        control(("control", 1, CONTROL, moment))), 1, "no note says")
+    go("a run that ended because the displays changed", "selftest",
+       before_last(changed)(control(end="displaysChanged")), "go")
+    one("such an end without a note", "selftest", control(end="displaysChanged"), 1, "no note says")
+    one("such an end during a trial", "selftest", before_last(changed)(
+        control(end="displaysChanged", cut=("control", 0.01))), 1, "between two trials")
+    one("the displays before and after a change are printed", "selftest", during((lambda lines: [
+        lines[0], displays(120), *lines[1:]])(control(("control", 1, CONTROL, moment))), changed), 0, "120 Hz, main -> 1800 x 1169 points, scale 2, 60 Hz")
+
     def interference(name, want_text, item):
         refused(f"interference {name}", want_text, ("control", 1, CONTROL, {"interference": item, "pass": False}))
         refused(f"skipped, interference {name}", want_text, ("control", 1, CONTROL, {"interference": item, "without": ["aKey"]}))

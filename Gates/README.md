@@ -190,7 +190,12 @@ Every state except clean is tallied with its reason in `byReason`, such as `cut:
 are not counted are limited by `maxInvalidShare`. A sleep never excuses a hang or a crash: a trial
 that was awake for longer than `maxTrialSeconds` is overlong, and what cut a trial off comes first.
 
-Interference is accepted only where the sub-verdict declares it. The only cause is
+When the displays change, `GateLog` writes the note `displays changed` with the new set-up and marks the
+running trial, or the next one that is skipped, with the interference `{"kind": "displaysChanged"}` (auto).
+It is accepted in every sub-verdict, but only behind such a note. A gate that measured points on the screen
+before asks `log.displaysChanged` before each trial and ends the run with that abort cause.
+
+Any other interference is accepted only where the sub-verdict declares it. The only cause is
 `{"kind": "otherProcessActivation", "pid", "startedAt", "ancestors"}`. It is refused when the process
 or an ancestor is a declared harness process, or when it started after the run did.
 `TargetSession.interference(since:)` returns only activations that meet this; do not pass its result
@@ -202,6 +207,7 @@ to a sub-verdict that declares none.
 | --- | --- | --- |
 | `otherPointer`: the cursor moved, and something other than the device under test is shown to have moved it | cut, also with `measuresCursor` | harmless |
 | `humanInput`, `pointerMoved`, `screenLocked`, `tapLost`, `heartbeatLost`, `signal`, `runnerGone` | cut, or failed if it had already failed (unclear with `measuresCursor`, where `pointerMoved` is a failure) | harmless, except `humanInput` with `replaysKeys`: no `go` for this build and settings |
+| `displaysChanged`, written by ProbeDriver | never cuts one off | harmless |
 | `secureInput` (an app under test can turn it on) | a failure | harmless |
 | `timeout`, `driverDied`, `driverStopped` | a failure | the log may hide a failure: no `go` for this build and settings |
 

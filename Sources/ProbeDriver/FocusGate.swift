@@ -8,7 +8,7 @@ import Foundation
 ///                 recipe    the recipe itself (default), every fifth trial on a view that accepts the first click
 ///                 inactive, scroll, hover, command
 ///     --recipe    a shape of FocusShape.causes and a restore, such as keyAXMain+axMain (the default).
-///                 It must click once on every view, so keyPrimer and clickState2 are refused
+///                 It must click once on every view, so keyPrimer, clickState2 and clicks without a window are refused
 ///     --trials    1...1000; one run does at most 50, so repeat it until the series is complete
 ///     --variants  only these cases of the part, in turn
 ///     --passing   variants of the parts cause and restore that must pass; a miss counts as a failure

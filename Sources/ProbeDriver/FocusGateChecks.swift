@@ -163,8 +163,7 @@ enum FocusGateChecks {
         check("one run is one batch", series?.planned == 50 && series?.cases.allSatisfy { $0.sub == "recipe" } == true)
         check("one recipe trial in five meets a view that accepts the first click, the first one too",
               series?.cases.map(\.shape.acceptsFirstMouse) == [true, false, false, false, false])
-        for (name, shape) in FocusShape.causes
-        where shape.address == .window && FocusGate.Options.parse(["--recipe", "\(name)+axMain"]) != nil {
+        for (name, shape) in FocusShape.causes where FocusGate.Options.parse(["--recipe", "\(name)+axMain"]) != nil {
             let eager = SimulatedTarget()
             eager.acceptsFirstMouse = true
             let outcome = await trial(eager).click(FocusVariant(name: name, shape: shape, restore: .axMain))
@@ -172,6 +171,7 @@ enum FocusGateChecks {
         }
         check("the default recipe is allowed", FocusGate.Options.parse([])?.cases.isEmpty == false)
         for bad in [["--recipe", "firstMouse+axMain"], ["--recipe", "keyPrimer+axMain"], ["--recipe", "clickState2+axMain"],
+                    ["--recipe", "noWindow+axMain"], ["--recipe", "globalPoint+axMain"], ["--recipe", "globalPointKeyAXMain+axMain"],
                     ["--recipe", "keyAXMain"], ["--trials", "0"], ["--stall-ms", "200"],
                     ["--part", "cause", "--variants", "nothing"], ["--part", "cause", "--passing", "nothing"], ["--part"]]
         {

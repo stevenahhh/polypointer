@@ -24,8 +24,11 @@ struct FocusShape: Equatable {
     var exposed = false
 
     /// One single click that works on any view. A primer clicks twice where the first click is accepted, and
-    /// a click state of 2 is a double click for the app. The other two are properties of the target.
-    var canBeRecipe: Bool { acquire != .primer && clickState == 1 && !acceptsFirstMouse && !exposed }
+    /// a click state of 2 is a double click for the app. A click without its window is there for the diagnosis.
+    /// The other two are properties of the target.
+    var canBeRecipe: Bool {
+        acquire != .primer && clickState == 1 && address == .window && !acceptsFirstMouse && !exposed
+    }
 
     /// In the order in which a survey runs them.
     static let causes: [(name: String, shape: FocusShape)] = [

@@ -183,7 +183,7 @@ enum FocusGate {
 
         var valid = 0, passes = 0, attempts = 0, reportedLate = 0, lostState = false
         var previousEnd = session.mark
-        var fates: [String: [String: Int]] = [:]
+        var fates: [String: [String: Int]] = [:], lastCase: Case?
         while valid < options.planned && attempts < options.planned + max(2, options.planned / 10) {
             attempts += 1
             let next = options.cases[valid % options.cases.count]
@@ -209,6 +209,7 @@ enum FocusGate {
                 continue
             }
 
+            lastCase = next
             let mark = session.mark
             let trial = log.start(sub: next.sub, preconditions: preconditions, variant: next.loggedVariant)
             let mustPass = next.sub != "variants" || options.passing.contains(next.variant ?? "")
@@ -230,6 +231,26 @@ enum FocusGate {
             previousEnd = mark
         }
 
+        if valid > 0, let last = lastCase {
+            let end = session.mark, endTime = ProcessInfo.processInfo.systemUptime
+            _ = await session.waitFor(from: end, timeout: Self.lateChange) { Self.takesFocusFromA($0) }
+            guard let state = await session.request(["cmd": "state"]) else {
+                return FocusRig.stop(FocusMissing("ProbeTarget did not answer after the last trial"), log)
+            }
+            let holds = Self.lastLook(
+                state, session.events(since: end), pid: session.pid,
+                serverHasAInFront: ServerOrder.isInFront(rig.numberOfA, of: spots.covered.window, in: LiveServerWatch.windows()))
+            if holds.values.contains(false) {
+                let change = session.events(since: end).first(where: Self.takesFocusFromA)?.fields["t"] as? Double
+                log.note("the focus was lost after the last trial", detail: [
+                    "msAfterLastTrial": ((change ?? ProcessInfo.processInfo.systemUptime) - endTime) * 1000,
+                ])
+                let interference = last.sub == "recipe" ? session.interference(since: end) : []
+                log.skip(sub: last.sub, preconditions: holds, interference: interference, variant: last.loggedVariant)
+                if interference.isEmpty { lostState = true }
+            }
+        }
+
         log.finish(detail: ["fates": fates])
         Run.say("focus-gate: \(valid)/\(options.planned) valid, \(passes) passed, \(reportedLate) restored late")
         guard valid == options.planned, !lostState else { return ExitCode.failure }
@@ -246,6 +267,23 @@ enum FocusGate {
         ], session)
         _ = try await FocusRig.answer(["cmd": "prepare", "win": "A", "text": "probe text", "selection": [2, 3]], session)
         return try await FocusRig.answer(["cmd": "state"], session)
+    }
+
+    /// How long the last trial is watched for an effect that comes late. An earlier one shows in the next trial.
+    private static let lateChange = 0.5
+
+    static func takesFocusFromA(_ event: ProbeEvent) -> Bool {
+        event.kind == "key" && event.string("win") == "A" && event.bool("isKey") == false
+            || event.kind == "active" && event.bool("isActive") == false
+    }
+
+    /// The preconditions once more, after the last trial. A focus that was lost meanwhile and came back is lost too.
+    static func lastLook(
+        _ state: ProbeEvent, _ since: ArraySlice<ProbeEvent>, pid: pid_t, serverHasAInFront: Bool
+    ) -> [String: Bool] {
+        var holds = preconditions(state, pid: pid, serverHasAInFront: serverHasAInFront)
+        if since.contains(where: takesFocusFromA) { holds["aKey"] = false }
+        return holds
     }
 
     static func preconditions(_ state: ProbeEvent, pid: pid_t, serverHasAInFront: Bool) -> [String: Bool] {

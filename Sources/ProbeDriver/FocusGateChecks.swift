@@ -283,6 +283,16 @@ enum FocusGateChecks {
         check("a log shows size, scale, rate and which display is main, and nothing else",
               logged.map { $0.map { Set($0.keys) } } == [["width", "height", "scale", "hz", "main"]])
 
+        let calm = ProbeEvent(index: 0, fields: ["active": true, "frontmostPid": 1, "key": "A", "order": ["A", "B", "C"]])
+        func lastLook(_ state: ProbeEvent, _ events: [[String: Any]] = [], inFront: Bool = true) -> Bool {
+            let seen = events.enumerated().map { ProbeEvent(index: $0.offset, fields: $0.element) }
+            return !FocusGate.lastLook(state, seen[...], pid: 1, serverHasAInFront: inFront).values.contains(false)
+        }
+        let lost: [String: Any] = ["ev": "key", "win": "A", "isKey": false], back: [String: Any] = ["ev": "key", "win": "A", "isKey": true]
+        check("a quiet end after the last trial", lastLook(calm))
+        check("a focus lost after the last trial fails, also when it came back", !lastLook(calm, [lost, back]))
+        check("an app that lost the front after the last trial fails", !lastLook(calm, [["ev": "active", "isActive": false]]))
+        check("an order that changed after the last trial fails", !lastLook(calm, inFront: false))
         Run.say("focus-gate self-test: \(count - failed) of \(count) checks passed")
         return failed == 0 ? ExitCode.ok : ExitCode.failure
     }

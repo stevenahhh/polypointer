@@ -1,4 +1,4 @@
-import Darwin
+import Foundation
 import MCPHost
 import OverlayUI
 import SeatCore
@@ -20,6 +20,8 @@ final class AgentApprover: ConfirmationGate, LaunchPrompt {
         let label: String?
         let window: String?
         let isAllowed: Bool
+        /// By the clock of the events of ProbeTarget, before the product learns of the answer.
+        let time = ProcessInfo.processInfo.systemUptime
     }
 
     /// The signature of the command omo.

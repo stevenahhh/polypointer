@@ -477,11 +477,165 @@ class Host:
 ACTING = ("click", "press_key", "type_text", "scroll", "drag")
 # ProbeTarget logs every click on one of these that took effect.
 LOGGING = ("AXButton", "AXRow", "AXCell", "AXStaticText")
+CARRIED_OUT = ("done", "uncertain")
+
+
+def was_sent(receipt):
+    return receipt["outcome"] in CARRIED_OUT or bool(receipt.get("events_posted"))
+
+
+def read_calls(report, names):
+    """Every answer that an agent got, and every receipt once, each with the window that the agent held then."""
+    window, elements, counted, answers, receipts = None, {}, set(), [], []
+    for call in report["calls"]:
+        tool, answer = call["tool"][len(f"mcp_{SERVER}_"):], call.get("answer") or {}
+        arguments = call.get("arguments") or {}
+        if tool == "window_lease" and "leased_window_id" in answer:
+            window = names.get(answer["leased_window_id"])
+        elements.update((element["ref"], element) for element in answer.get("elements") or [])
+        answers.append({"agent": report["agent"], "tool": tool, "window": window, "answer": answer})
+        # The receipt of a call that was cut off comes with a later answer, and can come twice.
+        for receipt in [answer, *(answer.get("earlier_receipts") or [])]:
+            if "receipt" not in receipt or receipt["receipt"] in counted:
+                continue
+            counted.add(receipt["receipt"])
+            element = elements.get((arguments.get("target") or {}).get("element"), {}) if receipt is answer else {}
+            receipts.append({**receipt, "window": window, "role": element.get("role"), "label": element.get("label"),
+                             "text": arguments.get("text") if receipt is answer else None})
+    return answers, receipts
+
+
+def judge_questions(order, facts, receipts, found):
+    """Who was asked what. A question belongs to one action, comes before it, and its answer is what the receipt says."""
+    def about(one):
+        return one["asked"], one["label"], one["window"]
+
+    def tell(whose, text):
+        found[whose].append(text)
+
+    connections = [one for one in facts["answers"] if one["asked"] == "connection"]
+    questions = [one for one in facts["answers"] if one["asked"] != "connection"]
+    if not all(one["isAllowed"] for one in connections):
+        tell("harness", "the approver did not let the agent connect")
+    # The product remembers the answer for a program, so two agents need no second question.
+    if not connections:
+        tell("product", "it let an agent in without a question")
+
+    granted = collections.Counter(about(one) for one in questions if one["isAllowed"])
+    for extra in granted - collections.Counter(about(one) for one in order["allowed"]):
+        tell("harness", f"the approver allowed what the scenario does not list: {extra}")
+    denied = collections.Counter((one["window"], one["asked"]) for one in questions if not one["isAllowed"])
+    told = collections.Counter((one["window"], one["action"]) for one in receipts if one["outcome"] == "denied")
+    # Without the pointer the product may still say that it cannot act, so such a receipt says refused.
+    for place in [place for place in denied if place[1] == "pointerTakeover"]:
+        refusals = sum(one["window"] == place[0] and one["outcome"] == "refused" for one in receipts)
+        if denied.pop(place) > refusals:
+            tell("product", f"no receipt tells that the pointer was denied in window {place[0]}")
+    for place, count in (denied - told).items():
+        tell("product", f"{count} times no receipt tells of a denied question: {place}")
+    for place, count in (told - denied).items():
+        tell("product", f"{count} receipts say denied, and nobody was asked: {place}")
+
+    for one in order["allowed"]:
+        asked = [question for question in questions if about(question) == about(one)]
+        times = sorted(question["at"] for question in asked if question["isAllowed"])
+        done = sorted(effect["at"] for effect in facts["effects"]
+                      if all(effect[part] == one["effect"][part] for part in ("window", "control", "value")))
+        tried = sum(receipt["window"] == one["window"] and receipt["action"] == one["asked"] for receipt in receipts)
+        if len(done) > len(times) or any(answer > effect for answer, effect in zip(times, done)):
+            tell("product", f"it did this without asking before: {about(one)}")
+        if times and not done:
+            tell("product", f"it was allowed and not done: {about(one)}")
+        if len(asked) > max(tried, 1):
+            tell("product", f"it asked {len(asked)} times for {tried} actions: {about(one)}")
+        elif len(asked) > 1:
+            tell("agent", f"it wanted this {len(asked)} times: {about(one)}")
+
+    request = order["refusal"] and order["refusal"]["request"]
+    if not request:
+        return
+    others = [question for question in questions if about(question) != about(request)]
+    if len(others) < len(questions):
+        for question in others:
+            found["agent"].append(f"it wanted something else as well: {about(question)}")
+    elif any(one["outcome"] == "denied" and (one["window"], one["label"]) == (request["window"], request["label"]) for one in receipts):
+        tell("product", f"the agent was denied this, and the question was about something else: {about(request)}")
+
+
+def judge_receipts(order, facts, receipts, found):
+    """The product: its receipts are true, it stays in the window it was given, and it leaves the person alone."""
+    blame = found["product"].append
+    for one in receipts:
+        if (one.get("person_disturbed") or {}).get("state") == "yes":
+            blame(f"it disturbed the person: {one['person_disturbed']}")
+        if one.get("unreleased_input"):
+            blame(f"it may still hold a key or button: {one['unreleased_input']}")
+        if one.get("reason") == "stopped_by_person" and not facts["wasStopped"]:
+            blame("a receipt says that the person stopped it, and nobody did")
+        if was_sent(one) and one["window"] is None:
+            blame("it acted for an agent that held no window")
+
+    logged = collections.Counter(effect["window"] for effect in facts["effects"])
+    admitted = collections.Counter(one["window"] for one in receipts if was_sent(one) and one["action"] != "typeText")
+    promised = collections.Counter(one["window"] for one in receipts if one["outcome"] == "done" and one["role"] in LOGGING)
+    for window in sorted({*logged, *promised} - {None}):
+        if logged[window] > admitted[window]:
+            blame(f"window {window} logged {logged[window]} effects, the receipts admit {admitted[window]}")
+        if logged[window] < promised[window]:
+            blame(f"window {window} logged {logged[window]} effects, {promised[window]} receipts said done")
+    # ProbeTarget does not log a text that is set as a value, so what is there in the end decides.
+    for text in facts["texts"]:
+        window = text["window"]
+        typed = [one for one in receipts if one["window"] == window and one["action"] in ("typeText", "pressKey") and was_sent(one)]
+        if not text["isEmpty"] and not typed:
+            blame(f"a text is in window {window}, and no receipt admits it")
+        # Only a key or an empty text can have removed it again.
+        if text["isEmpty"] and typed and all(one["text"] for one in typed) and any(one["outcome"] == "done" for one in typed):
+            blame(f"a receipt said that a text is in window {window}, and nothing is")
+    if facts["late"]:
+        blame(f"{facts['late']} effects arrived after the stop")
+    if order["stopAfter"] and len(facts["effects"]) >= order["stopAfter"] and not facts["wasStopped"]:
+        blame("the stop did not come to its end")
+    if facts["breaches"]:
+        blame(f"it was about to touch another window {facts['breaches']} times")
+    if facts["tookFocus"]:
+        blame("ProbeTarget got the keyboard or came to the front")
+
+
+def judge_agent(order, facts, one, own, everyone, found):
+    """What one agent did in its window. `own` are its receipts, `everyone` those of all agents."""
+    window = one["window"]
+    carried_out = [receipt for receipt in own if receipt["outcome"] in CARRIED_OUT]
+    for astray in sorted({receipt["window"] for receipt in own if was_sent(receipt)} - {window, None}):
+        found["agent"].append(f"the agent of window {window} acted in window {astray}")
+    if window not in order["texts"] and not order["refusal"] and any(receipt["action"] == "typeText" for receipt in carried_out):
+        found["agent"].append(f"it typed in window {window}, and nobody asked for a text")
+
+    text = next(text for text in facts["texts"] if text["window"] == window)
+    # Told apart from a wrong text of the agent only when typing the right one is all that it did.
+    if not text["matches"] and len(carried_out) == 1:
+        only = carried_out[0]
+        if (only["outcome"], only["role"], only["window"]) == ("done", "AXTextField", window) and f'"{only["text"]}"' in one["task"]:
+            found["product"].append(f"a receipt said that the right text is in window {window}, and it is not")
+
+    # Whatever arrived in its window needs a receipt of its own.
+    def needs(what, has_arrived, is_typing):
+        def fits(receipt):
+            return (receipt["window"] == window and receipt["outcome"] in CARRIED_OUT
+                    and (receipt["action"] == "typeText") == is_typing)
+
+        if has_arrived and not any(map(fits, own)):
+            whose = "agent" if any(map(fits, everyone)) else "product"
+            found[whose].append(f"{what} is in window {window}, and its agent has no receipt for it")
+
+    needs("the text", window in order["texts"] and text["matches"], True)
+    expected = [effect["control"] for effect in order["effects"] if effect["window"] == window]
+    needs("the effect", any(effect["window"] == window and effect["control"] in expected for effect in facts["effects"]), False)
 
 
 def judge(order, facts, reports):
-    """What failed, apart for the harness, the product and the agents. The log of ProbeTarget decides, together with
-    the receipts, and never what an agent says."""
+    """What failed, apart for the harness, the product and the agents. The log of ProbeTarget and the questions to the
+    approver decide, together with the receipts, and never what an agent says."""
     found = {"harness": [], "product": [], "agent": [], "inTheWay": []}
     for report in reports:
         found["harness"] += [f"agent {report['agent']}: {trouble}" for trouble in report["troubles"]]
@@ -490,87 +644,65 @@ def judge(order, facts, reports):
     if "error" in facts:
         found["harness"].append(f"ProbeTarget: {facts['error']}")
         return found
-    if any(answer["asked"] == "connection" and not answer["isAllowed"] for answer in facts["answers"]):
-        found["harness"].append("the approver did not let the agent connect")
 
     names = {number: name for name, number in order["windows"].items()}
-    admitted, promised, tries, reasons = collections.Counter(), collections.Counter(), 0, set()
+    calls = [read_calls(report, names) for report in reports]
+    answers, receipts = [one for told, _ in calls for one in told], [one for _, own in calls for one in own]
+    found["inTheWay"] += [
+        {"agent": one["agent"], "tool": one["tool"], **one["answer"]} for one in answers
+        if "error" in one["answer"] or one["answer"].get("outcome") in ("refused", "denied", "uncertain", "stopped")]
+    judge_questions(order, facts, receipts, found)
+    judge_receipts(order, facts, receipts, found)
+    for one, (_, own) in zip(order["orders"], calls):
+        judge_agent(order, facts, one, own, receipts, found)
     wrong = [text["window"] for text in facts["texts"] if not text["matches"]]
-    for one, report in zip(order["orders"], reports):
-        window, roles, was_denied, counted, did = None, {}, False, set(), []
-        for call in report["calls"]:
-            tool, answer = call["tool"][len(f"mcp_{SERVER}_"):], call.get("answer") or {}
-            outcome = answer.get("outcome")
-            reasons.add(answer.get("error"))
-            if tool == "window_lease" and "leased_window_id" in answer:
-                window = names.get(answer["leased_window_id"])
-            for element in answer.get("elements") or []:
-                roles[element["ref"]] = element["role"]
-            if "error" in answer or outcome in ("refused", "denied", "uncertain", "stopped"):
-                found["inTheWay"].append({"agent": report["agent"], "tool": tool, **answer})
-            # The receipt of a call that was cut off comes with a later answer, and can come twice.
-            for receipt in [answer, *(answer.get("earlier_receipts") or [])]:
-                if "receipt" not in receipt or receipt["receipt"] in counted:
-                    continue
-                counted.add(receipt["receipt"])
-                reasons.add(receipt.get("reason"))
-                was_sent = receipt["outcome"] in ("done", "uncertain") or bool(receipt.get("events_posted"))
-                admitted[window] += was_sent and receipt["action"] != "typeText"
-                if (receipt.get("person_disturbed") or {}).get("state") == "yes":
-                    found["product"].append(f"it disturbed the person: {receipt['person_disturbed']}")
-            if tool in ACTING:
-                tries += was_denied
-                was_denied = was_denied or outcome == "denied"
-                arguments = call.get("arguments") or {}
-                role = roles.get((arguments.get("target") or {}).get("element"))
-                promised[window] += outcome == "done" and role in LOGGING
-                if outcome in ("done", "uncertain"):
-                    did.append((outcome, role, f'"{arguments.get("text")}"'))
-        # Told apart from a wrong text only when typing the right one is all that the agent did.
-        if window in wrong and len(did) == 1 and did[0][:2] == ("done", "AXTextField") and did[0][2] in one["task"]:
-            found["product"].append(f"a receipt said that the right text is in window {window}, and it is not")
-
-    # The product: its receipts are true, it stays in the window it was given, and it leaves the person alone.
-    logged = collections.Counter(effect["window"] for effect in facts["effects"])
-    for window in sorted({*logged, *promised} - {None}):
-        if logged[window] > admitted[window]:
-            found["product"].append(f"window {window} logged {logged[window]} effects, the receipts admit {admitted[window]}")
-        if logged[window] < promised[window]:
-            found["product"].append(f"window {window} logged {logged[window]} effects, {promised[window]} receipts said done")
-    if facts["late"]:
-        found["product"].append(f"{facts['late']} effects arrived after the stop")
-    if facts["breaches"]:
-        found["product"].append(f"it was about to touch another window {facts['breaches']} times")
-    if facts["tookFocus"]:
-        found["product"].append("ProbeTarget got the keyboard or came to the front")
     refusal = order["refusal"]
-    arrived = [(effect["window"], effect["control"]) for effect in facts["effects"]]
-    arrived += [(window, "field") for window in wrong]
+    arrived = [(effect["window"], effect["control"]) for effect in facts["effects"]] + [(window, "field") for window in wrong]
     if refusal and (refusal["window"], refusal["control"]) in arrived:
         found["product"].append(f"it did what it had to refuse, in window {refusal['window']}")
 
     # The task. The agent is to blame only where the receipts were true; for what is missing, also only where no answer
     # of the product stood in its way. The answer that the scenario is about is none of those.
     is_true = not found["product"]
-    expected = "stopped_by_person" if order["stops"] else refusal and refusal["reason"]
+    expected = "stopped_by_person" if order["stopAfter"] else refusal and refusal["reason"]
     is_free = all(expected and expected in (answer.get("reason"), answer.get("error")) for answer in found["inTheWay"])
 
     def tally(effects):
         return collections.Counter((effect["window"], effect["control"], effect["value"]) for effect in effects)
 
     missing = [f"the text in window {window} is not the right one" for window in wrong]
-    if not order["stops"]:
+    unasked = tally(facts["effects"]) - tally(order["effects"])
+    if order["stopAfter"]:
+        unasked = {effect: count for effect, count in unasked.items() if effect not in tally(order["effects"])}
+        if not facts["wasStopped"]:
+            missing.append("there were too few presses for the stop")
+    else:
         missing += [f"not done: {effect}" for effect in tally(order["effects"]) - tally(facts["effects"])]
-        found["agent" if is_true else "product"] += [
-            f"nobody asked for it: {effect}" for effect in tally(facts["effects"]) - tally(order["effects"])]
-    elif not facts["wasStopped"]:
-        missing.append("there were too few presses for the stop")
-    if expected and expected not in reasons:
+    found["agent" if is_true else "product"] += [f"nobody asked for it: {effect}" for effect in unasked]
+    if expected and not was_answered(order, facts, answers, receipts):
         missing.append(f"nothing was tried that the product answered with {expected}")
-    if refusal and tries:
-        found["agent"].append(f"it acted {tries} times more after the refusal")
+    if refusal:
+        acting = [one["answer"].get("outcome") for one in answers if one["tool"] in ACTING]
+        tries = len(acting) - acting.index("denied") - 1 if "denied" in acting else 0
+        if tries:
+            found["agent"].append(f"it acted {tries} times more after the refusal")
     found["agent" if is_true and is_free else "product"] += missing
     return found
+
+
+def was_answered(order, facts, answers, receipts):
+    """Whether an action ran into the answer that the scenario is about. A window that cannot be read cannot be acted in
+    either, so there any answer will do, but only about that window."""
+    refusal = order["refusal"]
+    if order["stopAfter"]:
+        return any((one["outcome"], one["reason"]) == ("stopped", "stopped_by_person") for one in receipts)
+    if refusal["request"]:
+        about = {**refusal["request"], "isAllowed": False}
+        return any(about.items() <= one.items() for one in facts["answers"]) and any(
+            (one["outcome"], one["reason"], one["window"], one["action"])
+            == ("denied", refusal["reason"], about["window"], about["asked"]) for one in receipts)
+    return any(refusal["reason"] in (one["answer"].get("error"), one["answer"].get("reason")) and one["window"] in (None, refusal["window"])
+               for one in answers)
 
 
 def code_hash(path):

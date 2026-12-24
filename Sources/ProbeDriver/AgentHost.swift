@@ -62,7 +62,7 @@ enum AgentHost {
         guard let process = RunProcess.running(target.pid) else { throw Failure(description: "ProbeTarget ended") }
         let names = Dictionary(uniqueKeysWithValues: numbers.map { (UInt32($0.value), $0.key) })
         let fence = TestWindows(of: process, names: names)
-        let approver = AgentApprover(allowed: scenario.allowed, windows: fence) { log.note("answer", detail: $0.json) }
+        let approver = AgentApprover(allowed: scenario.allowed.map(\.request), windows: fence) { log.note("answer", detail: $0.json) }
         let socket = (Run.runDirectory ?? "") + "/mcp/relay.sock"
         var edges = AppEdges.live()
         let relays = RunRelays(signed: try edges.peers.get(), runner: link.runner)
@@ -139,12 +139,15 @@ enum AgentFacts {
             guard let field = found?.string("field"), let view = found?.string("textView") else {
                 return ["error": found?.string("error") ?? "ProbeTarget does not answer"]
             }
-            texts.append(["window": window, "matches": field == scenario.texts[window] ?? "" && view.isEmpty])
+            texts.append([
+                "window": window, "matches": field == scenario.texts[window] ?? "" && view.isEmpty,
+                "isEmpty": field.isEmpty && view.isEmpty,
+            ])
         }
         // The answers above came after everything that had happened before.
         let events = target.events(since: start)
         return [
-            "texts": texts, "effects": effects(in: events).map(\.json), "answers": approver.answers.map(\.json),
+            "texts": texts, "effects": events.compactMap(logged), "answers": approver.answers.map(\.json),
             "late": stop.map { late(in: events, after: $0) } ?? 0, "wasStopped": stop != nil,
             "tookFocus": events.contains { $0.bool("isKey") == true || $0.bool("isActive") == true },
             "breaches": fence.breaches,
@@ -153,16 +156,21 @@ enum AgentFacts {
 
     /// Every control that was set off, and every key, click or scroll that arrived as an event. A moved pointer is none of
     /// them: only the person moves it here, and that ends the run.
-    static func effects(in events: some Sequence<ProbeEvent>) -> [AgentScenario.Effect] {
-        events.compactMap { event in
-            let control: String? = switch event.kind {
-            case "action": event.string("control")
-            case "command": "command"
-            case "event" where event.string("type") != "mouseMoved": event.string("type")
-            default: nil
-            }
-            return control.map { AgentScenario.Effect(window: event.string("win") ?? "none", control: $0, value: event.int("value")) }
+    static func effects(in events: some Sequence<ProbeEvent>) -> [AgentScenario.Effect] { events.compactMap(effect) }
+
+    private static func effect(of event: ProbeEvent) -> AgentScenario.Effect? {
+        let control: String? = switch event.kind {
+        case "action": event.string("control")
+        case "command": "command"
+        case "event" where event.string("type") != "mouseMoved": event.string("type")
+        default: nil
         }
+        return control.map { AgentScenario.Effect(window: event.string("win") ?? "none", control: $0, value: event.int("value")) }
+    }
+
+    /// An effect with its time, which tells whether the question came first. Without a time it counts as the first of all.
+    static func logged(_ event: ProbeEvent) -> [String: Any]? {
+        effect(of: event)?.json.merging(["at": event.fields["t"] as? Double ?? 0]) { $1 }
     }
 
     /// How much arrived after `time`, changed texts as well. ProbeTarget writes the time of each event by the same clock.
@@ -176,8 +184,11 @@ extension AgentScenario {
     var json: [String: Any] {
         [
             "orders": orders.map { ["window": $0.window, "task": $0.task, "seconds": $0.seconds, "turns": $0.turns] as [String: Any] },
-            "effects": effects.map(\.json), "stops": stopAfter != nil,
-            "refusal": refusal.map { ["window": $0.effect.window, "control": $0.effect.control, "reason": $0.reason] } ?? NSNull(),
+            "effects": effects.map(\.json), "texts": texts.keys.sorted(), "stopAfter": stopAfter ?? NSNull(),
+            "allowed": allowed.map { $0.request.json.merging(["effect": $0.effect.json]) { $1 } },
+            "refusal": refusal.map {
+                $0.effect.json.merging(["reason": $0.reason, "request": $0.request?.json ?? NSNull()]) { $1 }
+            } ?? NSNull(),
         ]
     }
 }
@@ -186,8 +197,12 @@ extension AgentScenario.Effect {
     var json: [String: Any] { ["window": window, "control": control, "value": value ?? NSNull()] }
 }
 
+extension AgentApprover.Request {
+    var json: [String: Any] { ["asked": intent.rawValue, "label": label, "window": window] }
+}
+
 extension AgentApprover.Answer {
     var json: [String: Any] {
-        ["asked": asked, "label": label ?? NSNull(), "window": window ?? NSNull(), "isAllowed": isAllowed]
+        ["asked": asked, "label": label ?? NSNull(), "window": window ?? NSNull(), "isAllowed": isAllowed, "at": time]
     }
 }

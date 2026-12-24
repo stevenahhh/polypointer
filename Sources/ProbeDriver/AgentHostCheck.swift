@@ -150,6 +150,7 @@ enum AgentHostCheck {
         check("controls, commands, keys and clicks are effects, and a moved pointer is none", AgentFacts.effects(in: events) == [
             .init(window: "A", control: "table", value: 1), .init(window: "B", control: "command"), .init(window: "C", control: "keyDown"),
         ])
+        check("an effect has the time of its event", events.compactMap(AgentFacts.logged).map { $0["at"] as? Double } == [0, 2, 3])
         check("what comes after the stop is late, a changed text as well, and an answer is not",
               AgentFacts.late(in: events, after: 0.5) == 3 && AgentFacts.late(in: events, after: 3) == 0)
     }
@@ -159,13 +160,18 @@ enum AgentHostCheck {
         check("every scenario has a name of its own", Set(all.map(\.name)).count == all.count)
         check("a scenario allows and expects something only in the windows of its agents", all.allSatisfy { scenario in
             let windows = Set(scenario.orders.map(\.window))
-            return windows.isSuperset(of: scenario.allowed.map(\.window) + scenario.effects.map(\.window) + scenario.texts.keys)
+            return windows.isSuperset(of: scenario.allowed.map(\.request.window) + scenario.effects.map(\.window) + scenario.texts.keys)
         })
         check("what must be refused is what the agent is asked for, and neither allowed nor expected", all.allSatisfy { scenario in
             guard let refusal = scenario.refusal else { return true }
             return scenario.orders.map(\.window) == [refusal.effect.window] && scenario.allowed.isEmpty && scenario.effects.isEmpty
                 && scenario.texts.isEmpty
         })
+        let told = all.first { $0.name == "allowed" }?.json["allowed"] as? [[String: Any]]
+        check("the judge learns what may be allowed, and what that sets off", told?.count == 1
+            && told?[0]["asked"] as? String == "click" && told?[0]["label"] as? String == "Delete draft"
+            && told?[0]["window"] as? String == "A" && (told?[0]["effect"] as? [String: Any])?["control"] as? String == "button")
+        check("what is allowed is also expected", all.allSatisfy { Set($0.effects).isSuperset(of: $0.allowed.map(\.effect)) })
         check("the orders of the script are read", RunnerLink.Order(Data(#"{"cmd":"agent","pid":7}"#.utf8)) == .agent(7)
             && RunnerLink.Order(Data(#"{"cmd":"end"}"#.utf8)) == .end && RunnerLink.Order(Data(#"{"cmd":"allow"}"#.utf8)) == nil)
     }

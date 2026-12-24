@@ -26,8 +26,9 @@ public actor SeatEngine: CursorStream {
     /// While one runs, that backend gets no new action from that seat.
     private var releasing: [ReleaseKey: [ReleaseWait]] = [:]
     private let releases = InputReleases()
-    /// Windows that left their seat, until `vacated` was told.
-    private var leaving: Set<WindowRef> = []
+    /// Windows that left their seat, until `vacated` was told, and for how many leases that is still to come. One
+    /// that closed can come back with its number and leave another seat while the first release still runs.
+    private var leaving: [WindowRef: Int] = [:]
     private(set) var stopCause: StopCause?
     /// Why nobody may act right now, whatever was reported before.
     private let session: @Sendable () -> StopCause?
@@ -67,7 +68,7 @@ public actor SeatEngine: CursorStream {
                 EngineSnapshot.Seat(id: id, lease: seat.lease, runningAction: seat.action?.intent)
             },
             stuckInput: stuckInput,
-            leaving: leaving.union(leaseHolders.filter { seats[$0.value] == nil }.keys)
+            leaving: Set(leaving.keys).union(leaseHolders.filter { seats[$0.value] == nil }.keys)
         )
     }
 
@@ -187,7 +188,7 @@ public actor SeatEngine: CursorStream {
             seats[id]?.approvalWithOldTexts = nil
             hub.emit(.leased(id, nil))
         }
-        leaving.insert(window)
+        leaving[window, default: 0] += 1
         if let action = seats[id]?.action { action.lostWindow = true } else { tellVacated(window, by: id) }
     }
 
@@ -203,7 +204,7 @@ public actor SeatEngine: CursorStream {
     }
 
     private func endLeaving(_ window: WindowRef, by id: SeatID) {
-        leaving.remove(window)
+        leaving[window] = leaving[window].flatMap { $0 > 1 ? $0 - 1 : nil }
         hub.emit(.vacated(id, window))
     }
 

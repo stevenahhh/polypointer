@@ -1,4 +1,5 @@
 import SeatCore
+import Synchronization
 import Testing
 @testable import SeatEngine
 
@@ -73,5 +74,57 @@ import Testing
         _ = try await h.open()
         #expect(try await Self.vacated(events, h) == [.vacated(seat, Fixture.agentWindow)])
         backend.resume.fire()
+    }
+
+    /// An app can keep a window that was closed, and then another agent can lease it again.
+    @Test func aWindowThatLeavesTwiceIsLeavingUntilBothReleasesReturn() async throws {
+        let backend = SeatwiseBackend(), h = try Harness([backend]), window = Fixture.agentWindow
+        let first = try await h.seat(), second = try await h.open()
+        defer { for seat in [first, second] { backend[seat].goOn.fire() } }
+        for seat in [first, second] {
+            if seat == second { try await h.lease(window, for: seat) }
+            let closing = Task { try await h.close(seat) }
+            try await wait(backend[seat].entered)
+            h.clock.advance(by: Fixture.limits.releaseTimeout)
+            #expect(try await within { try await closing.value } == .closed(unreleased: [backend.kind]))
+            if seat == first { try await h.windowClosed(window) }
+        }
+
+        let events = h.engine.cursorEvents()
+        for seat in [first, second] {
+            backend[seat].goOn.fire()
+            let told = try await within { await events.first { if case .vacated = $0.event { true } else { false } }?.event }
+            #expect(told == .vacated(seat, window))
+            #expect(try await within { await h.host.snapshot().leaving } == (seat == first ? [window] : []))
+        }
+    }
+}
+
+/// Holds the release of each seat by itself.
+private final class SeatwiseBackend: InputBackend {
+    struct Release {
+        let entered = Signal(), goOn = Signal()
+    }
+
+    let kind = BackendKind.accessibility
+    private let releases = Mutex<[SeatID: Release]>([:])
+
+    subscript(seat: SeatID) -> Release {
+        releases.withLock { releases in
+            let release = releases[seat] ?? Release()
+            releases[seat] = release
+            return release
+        }
+    }
+
+    func offer(_ intent: Intent, context: OfferContext) -> Offer? { nil }
+
+    func perform(_ intent: Intent, permit: borrowing ActionPermit) async throws(ActionError) -> Delivery {
+        throw .notDispatched(.unsupported)
+    }
+
+    func releaseAll(seat: SeatID) async {
+        self[seat].entered.fire()
+        await self[seat].goOn.wait()
     }
 }

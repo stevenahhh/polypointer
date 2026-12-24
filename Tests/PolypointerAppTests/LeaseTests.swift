@@ -75,6 +75,52 @@ import Testing
         await app.stop()
     }
 
+    /// The person's answer to the first agent holds for the others.
+    private func another(leasing window: WindowRef, in app: TestApp) async throws -> Agent {
+        let agent = try Agent(path: app.socket)
+        try #require(try await agent.initialize() == nil)
+        let answer = try await agent.call("window_lease", ["window_id": Int(window.windowID)])
+        try #require(answer["leased_window_id"] as? Int == Int(window.windowID))
+        return agent
+    }
+
+    /// The app keeps the window that was closed, so the second agent gets it while the release of the first runs.
+    @Test func theDriversHearOfAWindowThatWasLeasedAgainAfterItsLastRelease() async throws {
+        let vacated = Shared<[WindowRef]>([]), begun = Shared(0), returns = Shared(0)
+        let backend = FakeBackend(onRelease: {
+            let number = begun.value + 1
+            begun.set(number)
+            while number <= 2, returns.value < number { await Task.yield() }
+        })
+        defer { returns.set(2) }
+        var drivers = Drivers(backends: [backend], readers: [HarmlessReader()])
+        drivers.windowVacated = { vacated.set(vacated.value + [$0]) }
+        let app = try TestApp(drivers: drivers)
+        try await app.start()
+        let first = try await app.agent(leasing: Desk.first)
+        first.leave()
+        try await eventually("the first release runs") { begun.value == 1 }
+        await app.host.engine.windowClosed(Desk.first)
+        let second = try await another(leasing: Desk.first, in: app)
+        second.leave()
+        try await eventually("the second release runs") { begun.value == 2 }
+
+        let events = app.host.engine.cursorEvents(), isTold = Shared(false)
+        let listener = Task {
+            for await update in events { if case .vacated = update.event { isTold.set(true) } }
+        }
+        defer { listener.cancel() }
+        returns.set(1)
+        try await eventually("the first release was told") { isTold.value }
+        let third = try await another(leasing: Desk.second, in: app)
+        third.leave()
+        try await eventually("later events were read") { vacated.value.contains(Desk.second) }
+        #expect(vacated.value == [Desk.second])
+        returns.set(2)
+        try await eventually("the driver was told") { vacated.value == [Desk.second, Desk.first] }
+        await app.stop()
+    }
+
     /// The stream drops its oldest events when nobody reads for a while. A window whose release still runs is
     /// not reported early because of that.
     @Test func lostEventsDoNotReportAWindowEarly() async throws {
@@ -92,15 +138,7 @@ import Testing
         }
         let app = try TestApp(drivers: drivers)
         try await app.start()
-        /// The person's answer to the first agent holds for the others.
-        func another(leasing window: WindowRef) async throws -> Agent {
-            let agent = try Agent(path: app.socket)
-            try #require(try await agent.initialize() == nil)
-            let answer = try await agent.call("window_lease", ["window_id": Int(window.windowID)])
-            try #require(answer["leased_window_id"] as? Int == Int(window.windowID))
-            return agent
-        }
-        let first = try await app.agent(leasing: Desk.first), second = try await another(leasing: Desk.second)
+        let first = try await app.agent(leasing: Desk.first), second = try await another(leasing: Desk.second, in: app)
         first.leave()
         try await eventually("the reader of the events is held up") { vacated.value == [Desk.first] }
         holds.set(true)
@@ -112,7 +150,7 @@ import Testing
             await app.host.resume()
         }
         for _ in 0..<2 { goOn.signal() }
-        let third = try await another(leasing: Desk.first)
+        let third = try await another(leasing: Desk.first, in: app)
         third.leave()
         try await eventually("later events were read") { vacated.value.filter { $0 == Desk.first }.count == 2 }
         #expect(!vacated.value.contains(Desk.second))

@@ -71,7 +71,6 @@ struct AppTextsTests {
         #expect(label == (isDrag ? "What the app shows around start and end, in turn" : "What the app shows around the target"))
     }
 
-    /// The announcement is made of the fields compared here, whatever they are called.
     @Test(arguments: hostile)
     func noTextChangesWhatThePromptItselfSays(raw: String) throws {
         func own(_ content: PromptContent) -> [String] {
@@ -79,6 +78,7 @@ struct AppTextsTests {
         }
         let (plain, other) = (content(.none), content(Surroundings([raw, raw, raw])))
         #expect(own(other) == own(plain) && own(plain).contains("title: Allow this action?"))
+        #expect(other.announcement == plain.announcement)
         #expect(other.rows.map { [$0.label, $0.value] } == plain.rows.map { [$0.label, $0.value] })
         let lines = try #require(other.rows[2].nearby).lines
         #expect(lines.count == 3)

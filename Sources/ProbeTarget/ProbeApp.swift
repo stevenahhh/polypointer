@@ -9,15 +9,19 @@ import AppKit
 ///   stall      {ms}               block the main thread for ms (injected stall)
 ///   set        {stallOnKeyChangeMs}  stall that long whenever a window becomes key
 ///   shutdown   {restorePid?}      if still active, activate restorePid, then quit
+/// Every other command is in ProbeCommands.swift.
 @MainActor
 final class ProbeApp: NSObject, NSApplicationDelegate {
-    private let recorder: Recorder
-    private var windows: [ProbeWindow] = []
+    let recorder: Recorder
+    let attachment: Attachment
+    private(set) var windows: [ProbeWindow] = []
+    var armed: [any DispatchSourceTimer] = []
     private var stallOnKeyChangeMs = 0
     private var eventMonitor: Any?
 
     init(recorder: Recorder) {
         self.recorder = recorder
+        attachment = Attachment(recorder: recorder)
         super.init()
     }
 
@@ -66,6 +70,9 @@ final class ProbeApp: NSObject, NSApplicationDelegate {
         recorder.emit("active", ["isActive": false, "order": order()])
     }
 
+    func applicationDidHide(_ notification: Notification) { recorder.emit("app", ["change": "hidden"]) }
+    func applicationDidUnhide(_ notification: Notification) { recorder.emit("app", ["change": "shown"]) }
+
     @objc private func otherAppActivated(_ notification: Notification) {
         let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
         guard let pid = app?.processIdentifier, pid != getpid() else { return }
@@ -93,6 +100,9 @@ final class ProbeApp: NSObject, NSApplicationDelegate {
             "pid": Int(getpid()),
             "frontmostPid": Int(NSWorkspace.shared.frontmostApplication?.processIdentifier ?? -1),
             "untaggedKeyEvents": recorder.untaggedKeyEvents,
+            "frames": Dictionary(uniqueKeysWithValues: windows.map { ($0.name, Self.json(Self.flip($0.window.frame))) }),
+            "visible": windows.filter { $0.window.isVisible && !NSApp.isHidden }.map(\.name),
+            "presses": Dictionary(uniqueKeysWithValues: windows.map { ($0.name, $0.presses) }),
         ]
     }
 
@@ -131,7 +141,7 @@ final class ProbeApp: NSObject, NSApplicationDelegate {
             reply(id, ["ok": true, "restoreRequested": restored])
             NSApp.terminate(nil)
         default:
-            reply(id, ["error": "unknown command"])
+            reply(id, perform(name, command))
         }
     }
 

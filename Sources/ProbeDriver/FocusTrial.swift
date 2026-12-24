@@ -24,12 +24,13 @@ struct FocusShape: Equatable {
     var exposed = false
     /// The Command key held in the event. The application sees it, so this is there for the diagnosis.
     var command = false
+    var rightButton = false
 
     /// One single click that works on any view. A primer clicks twice where the first click is accepted, and
     /// a click state of 2 is a double click for the app. A click without its window is there for the diagnosis.
     /// The other two are properties of the target.
     var canBeRecipe: Bool {
-        acquire != .primer && clickState == 1 && address == .window && !acceptsFirstMouse && !exposed && !command
+        acquire != .primer && clickState == 1 && address == .window && !acceptsFirstMouse && !exposed && !command && !rightButton
     }
 
     /// In the order in which a survey runs them.
@@ -289,7 +290,7 @@ struct FocusFacts {
 
     static func ofA(_ key: String, _ state: ProbeEvent) -> Any? { (state.fields[key] as? [String: Any])?["A"] }
 
-    private static func isAt(_ spot: FocusSpot, _ event: ProbeEvent) -> Bool {
+    static func isAt(_ spot: FocusSpot, _ event: ProbeEvent) -> Bool {
         guard let x = event.fields["x"] as? Double, let y = event.fields["y"] as? Double else { return false }
         return abs(x - spot.local.x) <= 2 && abs(y - spot.local.y) <= 2
     }

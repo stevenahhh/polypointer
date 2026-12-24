@@ -91,6 +91,18 @@ enum OtherAppChecks {
         }
         let lost = await attempt(named("variants", "plain")) { $0.dropsClicks = true }
         check("a case that informs and never arrived did not lose", lost.outcome.metrics["deliveries"] == nil)
+        for (name, counts) in [("doubleClick", [1, 2]), ("rightClick", [1])] {
+            let gesture = await attempt(named("variants", name))
+            check("\(name): the canvas gets it whole", gesture.outcome.pass && gesture.outcome.detail["downCounts"] as? [Int] == counts)
+            for (what, change) in [
+                ("swallowed", { $0.acceptsFirstMouse = false }), ("delivered twice", { $0.doubles = true }),
+                ("without its release", { $0.losesRelease = true }),
+            ] as [(String, (SimulatedTarget) -> Void)] {
+                check("\(name) \(what) is no delivery", await attempt(named("variants", name), change).outcome.metrics["deliveries"] == 0)
+            }
+            check("\(name) that never arrived did not lose",
+                  await attempt(named("variants", name)) { $0.dropsClicks = true }.outcome.metrics["deliveries"] == nil)
+        }
         check("a scroll without a window is no delivery", await attempt(named("variants", "scrollPlain")).outcome.metrics["deliveries"] == 0)
         check("a scroll that names its window arrives", await attempt(OtherAppGate.Options.scroll).outcome.pass)
         for name in ["button", "toolbar", "checkBox"] {

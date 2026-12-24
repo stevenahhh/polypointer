@@ -22,6 +22,7 @@ enum OtherAppGate {
     struct Case: Equatable {
         enum Action: Equatable {
             case click(FocusShape)
+            case doubleClick, rightClick
             case scroll(namesWindow: Bool)
             case press(FocusControl, afterMain: Bool)
         }
@@ -33,7 +34,13 @@ enum OtherAppGate {
         var place: FocusSpot.Place?
 
         var loggedVariant: String? { ["variants", "command", "commandMainB", "repeatClick", "clickPlaces"].contains(sub) ? name : nil }
-        var acceptsFirstMouse: Bool { if case .click(let shape) = action { shape.acceptsFirstMouse } else { false } }
+        var acceptsFirstMouse: Bool {
+            switch action {
+            case .click(let shape): shape.acceptsFirstMouse
+            case .doubleClick, .rightClick: true
+            case .scroll, .press: false
+            }
+        }
         var control: FocusControl? { if case .press(let control, _) = action { control } else { nil } }
         /// Clicks into what the click before it left. Nothing is repaired or set back in between.
         var followsClick: Bool { sub == "repeatClick" }
@@ -44,6 +51,8 @@ enum OtherAppGate {
         func perform(_ trial: FocusTrial) async -> FocusOutcome {
             var outcome = switch action {
             case .click(let shape): await trial.clickBehind(shape, onButton: place == .button)
+            case .doubleClick: await trial.gestureBehind([1, 2].map { FocusShape(acceptsFirstMouse: true, clickState: $0) })
+            case .rightClick: await trial.gestureBehind([FocusShape(acceptsFirstMouse: true, rightButton: true)])
             case .scroll(let namesWindow): await trial.scrollBehind(namesWindow: namesWindow)
             case .press(let control, let afterMain): await trial.pressBehind(control, afterMain: afterMain)
             }
@@ -65,6 +74,8 @@ enum OtherAppGate {
             Case(sub: "variants", name: "firstMouse", action: .click(FocusShape(acceptsFirstMouse: true))),
             Case(sub: "variants", name: "command", action: .click(FocusShape(command: true))),
             Case(sub: "variants", name: "commandFirstMouse", action: .click(FocusShape(acceptsFirstMouse: true, command: true))),
+            Case(sub: "variants", name: "doubleClick", action: .doubleClick),
+            Case(sub: "variants", name: "rightClick", action: .rightClick),
             Case(sub: "variants", name: "scrollPlain", action: .scroll(namesWindow: false)),
             Case(sub: "variants", name: "scrollNamed", action: .scroll(namesWindow: true)),
             Case(sub: "command", name: "button", action: .press(.button, afterMain: false)),
@@ -321,6 +332,32 @@ extension FocusTrial {
                 metrics: ["deliveries": Double(deliveries)],
                 untried: isTried ? [:] : ["deliveries": "no press with the tag reached ProbeTarget (posted \(posted))"],
                 detail: ["posted": posted, "fate": fate.rawValue, "presses": facts.pressDetail])
+        }
+    }
+
+    /// Clicks in one go, a double click or a right click, on B while another application is in front. Delivered
+    /// means that the canvas got exactly these presses and releases, each with its click count.
+    func gestureBehind(_ shapes: [FocusShape]) async -> FocusOutcome {
+        let start = stage.mark, began = hands.now, expected = shapes.map(\.clickState)
+        let button = shapes.contains(where: \.rightButton) ? "rightMouse" : "leftMouse"
+        server?.start()
+        var posted = true
+        for shape in shapes where posted { posted = await hands.click(shape, at: spot) }
+        _ = await stage.waitFor(from: start, timeout: Self.signal) {
+            Self.isAtCanvas(button + "Up", $0) && $0.int("clickCount") == expected.last
+        }
+        return await watched(from: start, began, wanted: ["deliveries": 1]) { _, events in
+            func counts(_ type: String) -> [Int] {
+                events.filter { Self.isAtCanvas(type, $0) && FocusFacts.isAt(spot, $0) }.map { $0.int("clickCount") ?? 0 }
+            }
+            let downs = counts(button + "Down"), ups = counts(button + "Up")
+            let arrived = events.contains {
+                $0.string("at") == "app" && $0.string("type") == button + "Down" && $0.bool("tagged") == true
+            }
+            return Shown(
+                metrics: ["deliveries": downs == expected && ups == expected ? 1 : 0],
+                untried: posted && arrived ? [:] : ["deliveries": "no press with the tag reached ProbeTarget (posted \(posted))"],
+                detail: ["posted": posted, "downCounts": downs, "upCounts": ups])
         }
     }
 

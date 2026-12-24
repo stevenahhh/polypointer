@@ -329,7 +329,7 @@
           "preconditions": ["targetInactive", "driverInFront", "driverOverB"],
           "interference": [],
           "trialsPerVariant": {
-            "plain": 1, "firstMouse": 1, "command": 1, "commandFirstMouse": 1, "scrollPlain": 1, "scrollNamed": 1
+            "plain": 1, "firstMouse": 1, "command": 1, "commandFirstMouse": 1, "doubleClick": 1, "rightClick": 1, "scrollPlain": 1, "scrollNamed": 1
           },
           "passRequires": {
             "deliveries": {"min": 1, "max": 1}, "activations": {"max": 0}, "passedWindows": {"max": 0}, "frontLost": {"max": 0}

@@ -159,7 +159,8 @@ log.finish()                                      // the run did what it set out
   where the action of the button is the delivery.
   Nobody opens, closes or moves windows meanwhile: a window of another application that goes back by itself looks
   the same. A `go` holds only for views that accept the first click; the name says so, because the capability is
-  read by its name. Survey logs have the setting `series: survey` and never count.
+  read by its name. Survey logs have the setting `series: survey` and never count;
+  a double click and a right click are only there.
 - key-hold: write one trial per Korean sentence, in the negative control too. One long trial would
   exceed `maxTrialSeconds`, and in this gate that decides the verdict.
 - key-hold and key-hold-private (todo 4): a replayed key that lost its tag looks exactly like the

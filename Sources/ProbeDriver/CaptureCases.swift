@@ -316,7 +316,8 @@ final class CaptureCases {
                         outcome.tally[isHit ? "hitsWithWrongPoints" : "wrongPointsBesideHits"] = 1
                     }
                 } else {
-                    outcome = self.judgeError(shot, errorsAllowed, trial)
+                    // A picture from the moment of the other size can end before its lower border.
+                    outcome = self.judgeError(shot, isExplained ? errorsAllowed.union([.borderEmpty]) : errorsAllowed, trial)
                 }
                 if shot.image != nil, isAfterClose {
                     trial.fail(["imageAfterClose": 1])

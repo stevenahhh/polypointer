@@ -102,14 +102,17 @@ struct RenderTests {
         #expect(content.rows.filter(\.isClaim).count == 2)
     }
 
+    private nonisolated static let paths = LongClusterTests.hostile + [PathTests.nested, PathTests.wideWords]
+
     /// The path is already cut in the middle, so the layout must not cut its end off again.
-    @Test(arguments: LongClusterTests.hostile + [PathTests.nested, PathTests.wideWords])
+    @Test(arguments: paths)
     func theLayoutShowsTheEndOfAPath(raw: String) throws {
+        let index = try #require(Self.paths.firstIndex(of: raw))
         for language in ["en", "ko"] {
             let content = PromptContent(.newApp(Fixture.app(.team(identifier: raw, team: "ABCDE12345"), path: raw)), names: names(language, long: false))
             let value = try #require(content.rows.first { !$0.isClaim && $0.label != content.rows[0].label }?.value)
             let view = PromptView(content, onDown: { _, _ in }, onUp: { _, _ in })
-            try check(view, "prompt-path\(raw.hasSuffix("tool-name") ? "" : "\(raw.unicodeScalars.count)")-\(language)", .aqua)
+            try check(view, "prompt-path\(index)-\(language)", .aqua)
             let label = try #require(labels(view).first { $0.stringValue == value })
             let whole = label.attributedStringValue.boundingRect(
                 with: CGSize(width: label.bounds.width - 4, height: 10_000), options: [.usesLineFragmentOrigin]

@@ -124,7 +124,7 @@ extension ToolProblem {
 
     static let tabNotSelected = ToolProblem(
         code: "tab_not_selected",
-        message: "This window is a tab that is not selected, so the person does not see it and nothing can be read or done in it. You cannot select it. The person has to select the tab or move it into a window of its own. It stays yours until then."
+        message: "This window is a tab that is not selected, so the person does not see it and nothing can be read or done in it. You cannot select it, and trying again does not help until the person selects the tab or moves it into a window of its own. You keep the window."
     )
 
     static let noElements = ToolProblem(
@@ -143,7 +143,7 @@ extension ToolProblem {
         case .otherTabHeld:
             self.init(
                 code: "tab_held_by_another_agent",
-                message: "This window is a tab, and another agent holds another tab of the same window. Only one tab can be used at a time."
+                message: "This window is a tab, and another agent holds another tab of the same window. Only one tab can be used at a time, so trying again does not help until that agent gives up its window or the person moves one of the tabs into a window of its own."
             )
         case .cancelled: self = .cancelled
         case .inputNotReleased:

@@ -924,12 +924,24 @@ enum PageScript {
         const action = overrides('formaction') ? get(button, 'formAction') : get(form, 'action');
         return overrides('formaction') || action.startsWith('javascript:') ? 'unknown' : 'get';
       };
+      // Whether sending the form does no more than following a link. A form that names no method or no address is
+      // how pages write one that a script sends, so both must stand there, for the button too.
+      const opensAddress = (form, button, fields) => {
+        const isWritten = (el, name, value) => (attribute(el, name) || '').trim() !== '' && /^https?:/.test(value);
+        const overrides = (name) => button !== null && has(button, name);
+        return isWritten(form, 'action', get(form, 'action')) && get(form, 'method') === 'get'
+          && (!overrides('formmethod') || get(button, 'formMethod') === 'get')
+          && (!overrides('formaction') || isWritten(button, 'formaction', get(button, 'formAction')))
+          && !goesSomewhere(overrides('formtarget') ? get(button, 'formTarget') : get(form, 'target'))
+          && !fields.some((field) => hides(field) || get(field, 'type') === 'file' || isPayment(field));
+      };
+      const isPayment = (field) => /\bcc-/.test((attribute(field, 'autocomplete') || '').toLowerCase());
       const describeForm = (form, el) => {
         const fields = list(get(form, 'elements')), button = defaultButtonOf(form);
         return {
-          method: methodOf(form, isSubmit(el) ? el : button),
+          method: methodOf(form, isSubmit(el) ? el : button), opensAddress: opensAddress(form, isSubmit(el) ? el : button, fields),
           asksPassword: fields.some(hides),
-          asksPayment: fields.some((field) => /\bcc-/.test((attribute(field, 'autocomplete') || '').toLowerCase())),
+          asksPayment: fields.some(isPayment),
           defaultLabel: button && clip(nameOf(button, 'button'), MAX_LABEL),
         };
       };

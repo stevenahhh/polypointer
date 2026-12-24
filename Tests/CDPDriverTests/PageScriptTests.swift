@@ -342,7 +342,7 @@ struct PageScriptTests {
         }
         let pay = try await signals("결제")
         #expect(pay["isDefault"] == true && pay["submits"] == true)
-        #expect(pay["form"] == ["method": "post", "asksPassword": true, "asksPayment": true, "defaultLabel": "결제"])
+        #expect(pay["form"] == ["method": "post", "opensAddress": false, "asksPassword": true, "asksPayment": true, "defaultLabel": "결제"])
         #expect(try await signals("Later")["isDefault"] == false)
         #expect(try await signals("Help")["submits"] == false)
         #expect(try await signals("Card")["form"]?["defaultLabel"] == "결제")
@@ -361,6 +361,27 @@ struct PageScriptTests {
         let page = try await ScriptPage(html)
         let form = try await page.read("return r.signals('\(try await page.token("Go"))').form")
         #expect(form["method"]?.string == method)
+    }
+
+    @Test(arguments: [
+        ("<form action=https://a.test/s><input name=q><button>Go</button></form>", true),
+        ("<form action=https://a.test/s target=_blank><button formaction=https://b.test/ formmethod=get>Go</button></form>", true),
+        // Without a method or an address the page itself is named, and a script sends the form.
+        ("<form><input name=q><button>Go</button></form>", false), ("<form action=''><button>Go</button></form>", false),
+        ("<form action=https://a.test/s method=post><button>Go</button></form>", false),
+        ("<form action=https://a.test/s><button formmethod=post>Go</button></form>", false),
+        ("<form action=https://a.test/s><button formaction='javascript:0'>Go</button></form>", false),
+        ("<form action=javascript:0><button>Go</button></form>", false), ("<form action=https://a.test/s target=menu><button>Go</button></form>", false),
+        ("<form action=https://a.test/s><button formtarget=menu>Go</button></form>", false),
+        ("<form action=https://a.test/s><input type=password><button>Go</button></form>", false),
+        ("<form action=https://a.test/s><input type=file><button>Go</button></form>", false),
+        ("<form action=https://a.test/s><input autocomplete=cc-number><button>Go</button></form>", false),
+        ("<form action=https://a.test/s method=post><input name=method value=get><button>Go</button></form>", false),
+    ])
+    func onlyAWrittenGETAddressCountsAsALink(html: String, opens: Bool) async throws {
+        let page = try await ScriptPage(html)
+        let form = try await page.read("return r.signals('\(try await page.token("Go"))').form")
+        #expect(form["opensAddress"] == .bool(opens))
     }
 
     @Test func thePointerAimsOnlyAtWhatItReaches() async throws {

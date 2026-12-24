@@ -33,6 +33,8 @@ public struct ElementSignals: Hashable, Sendable {
     public struct Form: Hashable, Sendable {
         /// Sends its fields to be stored. Also true when a script or an address of its own decides.
         public let posts: Bool
+        /// Sending it does no more than opening a written http or https address with GET, and it asks for no secret.
+        public let opensAddress: Bool
         public let asksPassword: Bool
         public let asksPayment: Bool
         /// The label of the button that Return presses in this form.
@@ -320,7 +322,8 @@ public final class BrowserDriver: Sendable {
             form: seen["form"].flatMap { form in
                 form["method"]?.string.map { method in
                     ElementSignals.Form(
-                        posts: method != "get", asksPassword: form["asksPassword"]?.bool ?? true,
+                        posts: method != "get", opensAddress: form["opensAddress"]?.bool ?? false,
+                        asksPassword: form["asksPassword"]?.bool ?? true,
                         asksPayment: form["asksPayment"]?.bool ?? true, defaultButtonLabel: form["defaultLabel"]?.string
                     )
                 }

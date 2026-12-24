@@ -142,7 +142,7 @@ enum SeizeGate {
             return await again()
         }
         guard let proof = try? JSONEncoder().encode(MovementProof(interfaces: moved)),
-              FileManager.default.createFile(atPath: proofPath, contents: proof, attributes: [.posixPermissions: 0o600])
+              Run.create(proof, at: proofPath)
         else {
             Run.say("cannot store which mice moved")
             return ExitCode.failure

@@ -21,7 +21,8 @@ enum ExitCode {
 ///   attended          written by gui-run --attended: the owner takes part
 @MainActor
 enum Run {
-    nonisolated static let runDirectory = ProcessInfo.processInfo.environment["POLY_RUN_DIR"]
+    private nonisolated static let requestedDirectory = ProcessInfo.processInfo.environment["POLY_RUN_DIR"]
+    nonisolated static let runDirectory = requestedDirectory.flatMap { isRunDirectory($0) ? $0 : nil }
     /// Input of the owner belongs to this run and does not end it. Every log says so, and no gate accepts it.
     nonisolated static let attended = runFileExists("attended")
     static let restorePid = ProcessInfo.processInfo.environment["POLY_RESTORE_PID"].flatMap { pid_t($0) }
@@ -32,8 +33,8 @@ enum Run {
 
     static func start() {
         signal(SIGPIPE, SIG_IGN)  // a runner that died must not cost us the cleanup
-        // gui-run removes the directory when it ends, so this launch came too late.
-        if let runDirectory, access(runDirectory, F_OK) != 0 { finish(ExitCode.notRun) }
+        // gui-run removes the directory when it ends, so this launch came too late, or gui-run did not make it.
+        if requestedDirectory != nil && runDirectory == nil { finish(ExitCode.notRun) }
         writeRunFile("pid", "\(getpid())")
         for sig in [SIGINT, SIGTERM, SIGHUP] {
             signal(sig, SIG_IGN)
@@ -77,6 +78,23 @@ enum Run {
         exit(code)
     }
 
+    /// Every program of the user can name a directory, and run files replace files of the same name. So only
+    /// one like those that gui-run makes is accepted: its name, private to this user, and no link.
+    nonisolated static func isRunDirectory(_ path: String) -> Bool {
+        var info = stat()
+        return URL(fileURLWithPath: path).lastPathComponent.hasPrefix("pp-run-") && lstat(path, &info) == 0
+            && info.st_mode & S_IFMT == S_IFDIR && info.st_uid == getuid() && info.st_mode & 0o077 == 0
+    }
+
+    /// Writes a file that is not there yet. For every path that comes from outside: it opens no existing file
+    /// and follows no link, so no other program can use it to overwrite a file of the person.
+    nonisolated static func create(_ data: Data, at path: String) -> Bool {
+        let fd = open(path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0o600)
+        guard fd >= 0 else { return false }
+        defer { close(fd) }
+        return write(data, to: fd)
+    }
+
     private nonisolated static func runFileExists(_ name: String) -> Bool {
         runDirectory.map { access("\($0)/\(name)", F_OK) == 0 } ?? false
     }
@@ -86,12 +104,8 @@ enum Run {
         guard let runDirectory else { return }
         let final = "\(runDirectory)/\(name)"
         let staging = "\(runDirectory)/.\(name).\(pthread_mach_thread_np(pthread_self())).tmp"
-        let fd = open(staging, O_WRONLY | O_CREAT | O_TRUNC, 0o600)
-        guard fd >= 0 else { return say("cannot write run file \(name)") }
-        let bytes = Array("\(contents)\n".utf8)
-        let written = bytes.withUnsafeBytes { Darwin.write(fd, $0.baseAddress, $0.count) }
-        close(fd)
-        if written != bytes.count || rename(staging, final) != 0 {
+        unlink(staging)
+        if !create(Data("\(contents)\n".utf8), at: staging) || rename(staging, final) != 0 {
             unlink(staging)
             say("cannot write run file \(name)")
         }

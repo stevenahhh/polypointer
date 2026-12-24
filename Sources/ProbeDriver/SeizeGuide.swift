@@ -187,7 +187,7 @@ final class SeizeGuide {
             view.cacheDisplay(in: view.bounds, to: bitmap)
             let name = String(format: "%02d-%@.png", index + 1, page.rawValue)
             let url = URL(fileURLWithPath: directory).appendingPathComponent(name)
-            return (try? bitmap.representation(using: .png, properties: [:])?.write(to: url)) != nil
+            return bitmap.representation(using: .png, properties: [:]).map { Run.create($0, at: url.path) } ?? false
         }
     }
 

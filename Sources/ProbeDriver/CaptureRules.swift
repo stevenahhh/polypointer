@@ -67,6 +67,10 @@ enum CaptureRules {
         }
     }
 
+    /// Fill window A and what is attached to B, so they must not come near anything that B draws itself. An
+    /// orange cover did: half of the yellow button of an active window counted as the cover.
+    static let coverColor = "8000FF", attachedColor = "00FFFF"
+
     static let sizeOfB = CGSize(width: 480, height: 400)
     /// Around B: the cover and the sheet reach beyond it, and S7 moves it to the right and makes it larger.
     private static let around = (left: 80.0, top: 40.0, right: 160.0, bottom: 160.0)
@@ -117,6 +121,14 @@ enum CaptureRules {
         func isExplained(_ began: UInt64, _ wayBack: ClosedRange<UInt64>, _ change: String = "resizeBack") -> Bool {
             explainsWrongPoints(change, began: began, wayBack: wayBack, picture: 5...9, lookups: 4...10)
         }
+        /// Measured on macOS 27.3 in an active window: the yellow button from its darkest to its lightest part,
+        /// red, green, and the grey of an inactive one.
+        let buttons = [
+            Color(255, 147, 0), Color(250, 190, 9), Color(255, 227, 60), Color(242, 93, 84), Color(42, 193, 18), Color(75, 75, 75),
+        ]
+        let areFar = [coverColor, attachedColor].compactMap(Color.init(hex:)).allSatisfy { forbidden in
+            !buttons.contains { $0.isNear(forbidden, PictureCheck.forbiddenTolerance) }
+        }
         let checks: [(String, Bool)] = [
             ("B and what surrounds it fit on every display", hasRoom),
             ("a display without room", placeOfB(in: CGRect(x: 0, y: 25, width: 1024, height: 550)) == nil),
@@ -143,6 +155,7 @@ enum CaptureRules {
             ("window of another app", !isSheetShown(listed(9, 11, sheet))), ("too small", !isSheetShown(listed(9, 10, b))),
             ("transparent", !isSheetShown(listed(9, 10, sheet, alpha: 0))),
             ("elsewhere", !isSheetShown(listed(9, 10, sheet.offsetBy(dx: 2000, dy: 0)))),
+            ("title bar buttons are not forbidden", areFar),
             ("same place", isSame(b, b)), ("moved", !isSame(b, b.offsetBy(dx: 1, dy: 0))),
         ]
         for (name, passed) in checks where !passed { Run.say("capture rule failed: \(name)") }

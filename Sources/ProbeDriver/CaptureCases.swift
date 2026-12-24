@@ -9,7 +9,7 @@ import SystemKit
 @MainActor
 final class CaptureCases {
     static let names = (1...12).map { "S\($0)" }
-    private static let coverColor = "FF8000", attachedColor = "00FFFF"
+    private static let coverColor = CaptureRules.coverColor, attachedColor = CaptureRules.attachedColor
     /// The plan: a marker is found within one point.
     private static let markerLimit = 1.0
 
@@ -532,7 +532,8 @@ final class CaptureCases {
             let wanted = limit ?? 5
             await untilValid(wanted, what) {
                 await self.run(variant: what, holds: ["attachedOnScreen": isShown()]) { trial in
-                    var outcome = await self.expectImage(scene, trial)
+                    // macOS dims the parent of a sheet. The sheet itself must not be in the picture.
+                    var outcome = await self.expectImage(scene, trial, isDimmed: what == "sheet")
                     let isStillShown = isShown()
                     if isStillShown { outcome.tally[what] = 1 }
                     outcome.metrics["attachedOnScreen"] = isStillShown ? 1 : 0
@@ -609,8 +610,8 @@ final class CaptureCases {
 
     // MARK: Trials
 
-    private func expectImage(_ scene: Scene, _ trial: GateLog.Trial) async -> Outcome {
-        await judge(await shoot(scene), scene, trial)
+    private func expectImage(_ scene: Scene, _ trial: GateLog.Trial, isDimmed: Bool = false) async -> Outcome {
+        await judge(await shoot(scene), scene, trial, isDimmed: isDimmed)
     }
 
     /// A case that expects a refusal is untested when a normal picture of the same window is refused too.
@@ -637,7 +638,8 @@ final class CaptureCases {
 
     /// A marker away from its place counts among the foreign pixels too, so both are accepted together.
     private func judge(
-        _ shot: Shot, _ scene: Scene, _ trial: GateLog.Trial, acceptsWrongPoints: Bool = false
+        _ shot: Shot, _ scene: Scene, _ trial: GateLog.Trial, acceptsWrongPoints: Bool = false,
+        isDimmed: Bool = false
     ) async -> Outcome {
         guard let image = shot.image else {
             trial.fail(["image": 0])
@@ -645,7 +647,7 @@ final class CaptureCases {
         }
         let colors = [Self.coverColor, Self.attachedColor].compactMap(Color.init(hex:))
         let reading = await Task.detached {
-            PictureCheck.read(image.data, scale: image.scale, markers: scene.markers, forbidden: colors)
+            PictureCheck.read(image.data, scale: image.scale, markers: scene.markers, forbidden: colors, isDimmed: isDimmed)
         }.value
         let distances = reading?.distances ?? []
         let found = distances.compactMap { $0 }
@@ -671,7 +673,10 @@ final class CaptureCases {
             picture = nil
             if !Run.create(image.data, at: path) { Run.say("cannot write the picture, or it exists already") }
         }
-        return Outcome(pass: missed.isEmpty, metrics: metrics, detail: numbers(shot.seen))
+        var detail = numbers(shot.seen)
+        if let strangers = reading?.strangers, !strangers.isEmpty { detail["forbidden"] = strangers.map(\.json) }
+        if found.count != 5, let centers = reading?.centers { detail["markerCenters"] = centers.map(\.hex) }
+        return Outcome(pass: missed.isEmpty, metrics: metrics, detail: detail)
     }
 
     private func harnessFailure(_ trial: GateLog.Trial, _ reason: String) -> Outcome {

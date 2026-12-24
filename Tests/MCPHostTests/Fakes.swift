@@ -16,7 +16,7 @@ struct TimedOut: Error {
 func within<T: Sendable>(
     _ seconds: Int = 20, at location: SourceLocation = #_sourceLocation, _ operation: @escaping @Sendable () async throws -> T
 ) async throws -> T {
-    let raced = await race(until: SystemEngineClock.shared.now + .seconds(seconds), on: SystemEngineClock.shared, {
+    let raced = await race(until: AwakeClock.shared.now + .seconds(seconds), on: AwakeClock.shared, {
         () -> Result<T, any Error> in
         do { return .success(try await operation()) } catch { return .failure(error) }
     })
@@ -24,8 +24,8 @@ func within<T: Sendable>(
     return try result.get()
 }
 
-extension SystemEngineClock {
-    static let shared = SystemEngineClock()
+extension AwakeClock {
+    static let shared = AwakeClock()
 }
 
 /// A condition over some state that tests can await.
@@ -107,6 +107,13 @@ final class ManualClock: EngineClock {
         throw CancellationError()
     }
 
+    func pass(_ duration: Duration) {
+        state.update { state in
+            state.now = state.now + duration
+            for sleeper in state.sleepers.values where sleeper.deadline <= state.now { sleeper.wake.yield() }
+        }
+    }
+
     /// Waits until something sleeps for exactly `duration` from now, then moves time to its end.
     func expire(_ duration: Duration) async throws {
         let deadline = now + duration
@@ -147,12 +154,16 @@ struct FixedRisk: RiskClassifier {
 final class FakeBackend: InputBackend {
     typealias Script = @Sendable (borrowing ActionPermit) async throws(ActionError) -> Delivery
 
-    let kind = BackendKind.accessibility
+    let kind: BackendKind
     let seen = Watched<[(seat: SeatID, window: WindowRef, intent: Intent)]>([])
     private let script: Script
     private let release: @Sendable () async -> Void
 
-    init(release: @escaping @Sendable () async -> Void = {}, script: @escaping Script = FakeBackend.verified) {
+    init(
+        kind: BackendKind = .accessibility, release: @escaping @Sendable () async -> Void = {},
+        script: @escaping Script = FakeBackend.verified
+    ) {
+        self.kind = kind
         self.script = script
         self.release = release
     }
@@ -225,7 +236,12 @@ final class FakeObserver: WindowObserving {
     private let image: ObservedImage?
     private let duringRead = Mutex(Hook())
 
-    init(gate: Signal? = nil, image: ObservedImage? = nil) {
+    private let readsElements: Bool
+    private let failure: PerceptionError?
+
+    init(gate: Signal? = nil, image: ObservedImage? = nil, readsElements: Bool = true, failure: PerceptionError? = nil) {
+        self.readsElements = readsElements
+        self.failure = failure
         self.gate = gate
         self.image = image
     }
@@ -237,7 +253,8 @@ final class FakeObserver: WindowObserving {
         await gate?.hold()
         await duringRead.withLock { $0 }.action?()
         let element = ObservedElement(ref: ElementRef(token: "e1"), role: "button", label: "Save", value: nil, frame: nil)
-        return WindowObservation(elements: [element], image: includeImage ? image : nil)
+        if let failure { throw failure }
+        return WindowObservation(elements: readsElements ? [element] : nil, image: includeImage ? image : nil)
     }
 
     func waitFor(_ condition: Condition, in window: WindowRef) async throws(PerceptionError) -> Observation {
@@ -304,6 +321,8 @@ struct Host: Sendable {
     let focus = FakeFocus()
     let catalog = FakeCatalog()
     let clock = ManualClock()
+    /// Stands still while the Mac sleeps.
+    let awake = ManualClock()
     let events = Watched<[CursorEvent]>([])
 
     init(
@@ -318,7 +337,7 @@ struct Host: Sendable {
         )
         server = SeatServer(
             engine: app.engine, denyList: try LeaseDenyList.bundled(), windows: catalog, observer: observer, peers: peers,
-            prompt: prompt, clock: clock,
+            prompt: prompt, clock: clock, awakeClock: awake,
             limits: limits
         )
         let stream = app.engine.cursorEvents()
@@ -423,6 +442,7 @@ final class TestClient: Sendable {
             while let newline = pending.firstIndex(of: 0x0A) {
                 let line = Data(pending[pending.startIndex..<newline])
                 pending = Data(pending[(newline + 1)...])
+                if line == Data([RelaySocket.everythingTold]) { continue }
                 received.update { state in
                     state.text += String(decoding: line, as: UTF8.self)
                     let value = try? JSONDecoder().decode(Value.self, from: line)

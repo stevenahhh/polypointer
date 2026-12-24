@@ -39,6 +39,25 @@ private let pointerDrag = Fixture.pointerDrag
         #expect(backend.performCount == 0)
     }
 
+    @Test func anActionThatItsRatingRulesOutIsRefusedWithoutAPrompt() async throws {
+        let gate = RecordingGate(), backend = FakeBackend(.accessibility)
+        let classifier = ScriptedClassifier([RiskAssessment(level: .risky, identity: "x", refusal: .indistinctElement)])
+        let h = try Harness([backend], classifier: classifier, gate: gate)
+        #expect(try await h.perform(click, try await h.seat()).outcome == .refused(.indistinctElement))
+        #expect(gate.reasons.isEmpty)
+        #expect(backend.performCount == 0)
+    }
+
+    /// Accessibility cannot do a pointer drag. A known and an unknown target get the same answer.
+    @Test(arguments: ["fixed-target", nil] as [String?])
+    func nobodyIsAskedAboutWhatNoBackendCanDo(_ identity: String?) async throws {
+        let gate = RecordingGate()
+        let classifier = ScriptedClassifier([RiskAssessment(level: .risky, identity: identity)])
+        let h = try Harness([FakeBackend(.accessibility)], classifier: classifier, gate: gate)
+        #expect(try await h.perform(pointerDrag, try await h.seat()).outcome == .refused(.noBackend))
+        #expect(gate.reasons.isEmpty)
+    }
+
     @Test func approvedRiskyActionRuns() async throws {
         let h = try Harness([FakeBackend(.accessibility)], classifier: ScriptedClassifier(level: .risky, labels: ["Delete"]), gate: RecordingGate())
         #expect(try await h.perform(click, try await h.seat()).backend == .accessibility)
@@ -48,7 +67,7 @@ private let pointerDrag = Fixture.pointerDrag
         let backend = FakeBackend(.accessibility)
         let h = try Harness([backend], classifier: ScriptedClassifier(level: .risky, labels: ["Save", "Delete"]), gate: RecordingGate())
 
-        #expect(try await h.perform(click, try await h.seat()).outcome == .refused(.staleElement))
+        #expect(try await h.perform(click, try await h.seat()).outcome == .refused(.approvalVoid))
         #expect(backend.performCount == 0)
     }
 
@@ -79,7 +98,7 @@ private let pointerDrag = Fixture.pointerDrag
         let h = try Harness([backend], classifier: classifier, gate: gate, guardPolicy: TakeoverPolicy())
 
         let receipt = try await h.perform(pointerDrag, try await h.seat())
-        #expect(receipt.outcome == .refused(.staleElement))
+        #expect(receipt.outcome == .refused(.approvalVoid))
         #expect(gate.reasons == [.pointerTakeover])
         #expect(classifier.calls == 2)
         #expect(backend.performCount == 0)
@@ -134,7 +153,7 @@ private let pointerDrag = Fixture.pointerDrag
         ])
         let h = try Harness([backend], classifier: classifier, gate: RecordingGate())
 
-        #expect(try await h.perform(click, try await h.seat()).outcome == .refused(.staleElement))
+        #expect(try await h.perform(click, try await h.seat()).outcome == .refused(.approvalVoid))
         #expect(backend.performCount == 0)
     }
 
@@ -167,7 +186,7 @@ private let pointerDrag = Fixture.pointerDrag
         ])
         let h = try Harness([backend], classifier: classifier, gate: gate)
 
-        #expect(try await h.perform(click, try await h.seat()).outcome == .refused(.staleElement))
+        #expect(try await h.perform(click, try await h.seat()).outcome == .refused(.approvalVoid))
         #expect(gate.reasons == [.risk(.risky)])
         #expect(backend.performCount == 0)
     }

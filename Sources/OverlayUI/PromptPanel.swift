@@ -48,7 +48,6 @@ final class PromptView: NSView {
     static let valueFont = NSFont.systemFont(ofSize: 13, weight: .medium)
     private static let margin: CGFloat = 20
     private static let columnSpacing: CGFloat = 12
-    private static let lineHeight: CGFloat = 18
     private static var innerWidth: CGFloat { width - 2 * margin }
 
     init(
@@ -63,6 +62,12 @@ final class PromptView: NSView {
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 12
+        if let reason = content.repeatReason {
+            stack.addArrangedSubview(NSTextField.wrapping(
+                reason, font: .systemFont(ofSize: 12), color: .labelColor, width: Self.innerWidth
+            ))
+            stack.setCustomSpacing(4, after: title)
+        }
         if !content.rows.isEmpty { stack.addArrangedSubview(Self.grid(content.rows)) }
         let notes = NSStackView(views: content.notes.map {
             NSTextField.wrapping($0, font: .systemFont(ofSize: 12), color: .secondaryLabelColor, width: Self.innerWidth)
@@ -77,7 +82,7 @@ final class PromptView: NSView {
 
         func button(_ choice: PromptChoice, _ title: String) -> ClickOnlyButton {
             ClickOnlyButton(
-                title: title, help: content.hardwareOnly, onDown: { onDown(choice, $0) },
+                title: title, help: content.voiceOverHelp, onDown: { onDown(choice, $0) },
                 onUp: { inside, input in onUp(inside ? choice : nil, input) }
             )
         }
@@ -124,37 +129,30 @@ final class PromptView: NSView {
         let nameWidth = ceil(names.map(\.intrinsicContentSize.width).max() ?? 0)
         let valueWidth = innerWidth - columnSpacing - nameWidth
         let values = rows.map { row in
-            let value = untrustedLabel(row, width: valueWidth)
+            let value = NSTextField.bounded(
+                row.value, font: row.isClaim ? .systemFont(ofSize: valueFont.pointSize) : valueFont,
+                color: row.isClaim ? .secondaryLabelColor : .labelColor, width: valueWidth, maxLines: row.maxLines
+            )
             value.setAccessibilityLabel("\(row.label): \(row.value)")
             return value
         }
-        let grid = NSGridView(views: zip(names, values).map { [$0, $1] })
+        // Added in the order in which they are seen, so that the accessibility tree has it too.
+        var cells: [[NSView]] = []
+        var wide: [Int] = []
+        for (index, row) in rows.enumerated() {
+            cells.append([names[index], values[index]])
+            guard let nearby = row.nearby else { continue }
+            wide.append(cells.count)
+            cells.append([nearby.view(width: innerWidth), NSGridCell.emptyContentView])
+        }
+        let grid = NSGridView(views: cells)
+        for index in wide { grid.row(at: index).mergeCells(in: NSRange(location: 0, length: 2)) }
         grid.rowSpacing = 6
         grid.columnSpacing = columnSpacing
         grid.rowAlignment = .firstBaseline
         grid.column(at: 0).width = nameWidth
         grid.column(at: 1).width = valueWidth
         return grid
-    }
-
-    /// Bounded by its layout: a fixed line height, whatever fonts the text needs, and a maximum
-    /// number of lines, so the buttons below stay on the display. What does not fit ends in an ellipsis.
-    private static func untrustedLabel(_ row: PromptContent.Row, width: CGFloat) -> NSTextField {
-        let label = NSTextField.wrapping("", font: valueFont, color: .labelColor, width: width)
-        let paragraph = NSMutableParagraphStyle()
-        paragraph.minimumLineHeight = lineHeight
-        paragraph.maximumLineHeight = lineHeight
-        paragraph.lineBreakStrategy = .hangulWordPriority
-        label.attributedStringValue = NSAttributedString(
-            string: row.value, attributes: [
-                .font: row.isClaim ? .systemFont(ofSize: valueFont.pointSize) : valueFont,
-                .foregroundColor: row.isClaim ? NSColor.secondaryLabelColor : .labelColor, .paragraphStyle: paragraph,
-            ]
-        )
-        label.maximumNumberOfLines = row.maxLines
-        label.cell?.truncatesLastVisibleLine = true
-        label.heightAnchor.constraint(lessThanOrEqualToConstant: CGFloat(row.maxLines) * lineHeight + 2).isActive = true
-        return label
     }
 }
 
@@ -164,21 +162,33 @@ final class PromptPanel: NSObject, PromptSurface, NSWindowDelegate {
     private let names: SeatNames
     private let displays: @MainActor () -> [Display]
     private let activeDisplay: @MainActor () -> CGDirectDisplayID?
-    private let present: @MainActor (NSPanel, _ announcement: String) -> Void
+    private let present: @MainActor (NSPanel) -> Void
+    private let announce: @MainActor (String) -> Void
+    private let voiceOver: VoiceOverWatch
+    /// Of the prompt on screen.
+    private var announcement: String?
     weak var center: PromptCenter?
 
     init(
         names: SeatNames, displays: @escaping @MainActor () -> [Display] = { Displays.current() },
         activeDisplay: @escaping @MainActor () -> CGDirectDisplayID? = { NSScreen.main?.displayID },
-        present: @escaping @MainActor (NSPanel, _ announcement: String) -> Void = PromptPanel.orderFront
+        present: @escaping @MainActor (NSPanel) -> Void = { $0.orderFrontRegardless() },
+        announce: @escaping @MainActor (String) -> Void = PromptPanel.postAnnouncement, voiceOver: VoiceOverWatch = .system()
     ) {
         self.names = names
         self.displays = displays
         self.activeDisplay = activeDisplay
         self.present = present
+        self.announce = announce
+        self.voiceOver = voiceOver
         super.init()
         panel.hasShadow = true
         panel.delegate = self
+        // What was announced before VoiceOver was on, nobody heard.
+        voiceOver.onTurnedOn = { [weak self] in
+            guard let self, let announcement = self.announcement else { return }
+            self.announce(announcement)
+        }
     }
 
     func show(_ subject: PromptSubject, id: UInt64) {
@@ -189,11 +199,12 @@ final class PromptPanel: NSObject, PromptSurface, NSWindowDelegate {
             onUp: { [weak self] in self?.center?.mouseUp($0, prompt: id, input: $1) }
         )
         reposition()
-        present(panel, "\(content.title) \(content.hardwareOnly)")
+        present(panel)
+        announcement = content.announcement
+        announce(content.announcement)
     }
 
-    private static func orderFront(_ panel: NSPanel, announcement: String) {
-        panel.orderFrontRegardless()
+    private static func postAnnouncement(_ announcement: String) {
         NSAccessibility.post(element: NSApplication.shared, notification: .announcementRequested, userInfo: [
             .announcement: announcement, .priority: NSAccessibilityPriorityLevel.high.rawValue,
         ])
@@ -203,6 +214,7 @@ final class PromptPanel: NSObject, PromptSurface, NSWindowDelegate {
     func windowDidResize(_ notification: Notification) { center?.promptMoved() }
 
     func hide() {
+        announcement = nil
         panel.orderOut(nil)
         panel.contentView = nil
     }

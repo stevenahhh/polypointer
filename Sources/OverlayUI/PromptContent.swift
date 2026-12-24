@@ -10,6 +10,8 @@ struct PromptContent: Equatable {
         var maxLines = 1
         /// Something the program says about itself, drawn weaker than what was verified.
         var isClaim = false
+        /// Drawn below the value.
+        var nearby: AppTexts?
     }
 
     /// Less than two lines of the value column. Wrapped at words, two neighboring lines are always
@@ -17,26 +19,42 @@ struct PromptContent: Equatable {
     static let pathWidth: CGFloat = 460
 
     let title: String
+    /// Why the prompt appears again; nil when it does not.
+    let repeatReason: String?
     let rows: [Row]
     let notes: [String]
     let approve: String
     let deny: String
     let hardwareOnly: String
+    /// Only for VoiceOver, whose own press the prompt refuses: any program could send one.
+    let voiceOverHelp: String
+
+    /// Read aloud, so it holds no text from apps, pages or agents. That is in the fields.
+    var announcement: String { "\(title) \(voiceOverHelp)" }
 
     @MainActor
     init(_ subject: PromptSubject, names: SeatNames) {
         let text = names.text
         deny = text(.promptDeny)
         hardwareOnly = text(.promptHardwareOnly)
+        voiceOverHelp = text(.promptVoiceOver)
+        // The agent may have gone to the same button of another item, so this speaks only of the earlier approval.
+        repeatReason = if case .action(let request) = subject, request.textsChangedAfterApproval { text(.promptTextsChanged) } else { nil }
         switch subject {
         case .action(let request):
             let window = names.directory.describe(request.window)
             title = text(request.reason == .pointerTakeover ? .promptTakeoverTitle : .promptActionTitle)
+            // The reason takes three lines below the title. What the approved prompt showed as well takes one
+            // line each instead; the title of the window may be new.
+            let isRepeated = request.textsChangedAfterApproval
             rows = [
                 Row(label: text(.fieldAgent), value: names.seat(request.seat)),
                 Row(label: text(.fieldAction), value: text(request.intent.message)),
-                Row(label: text(.fieldTarget), value: UntrustedText.clean(request.label) ?? text(.labelUnknown), maxLines: 3),
-                Row(label: text(.fieldApp), value: names.app(window), maxLines: 2),
+                Row(
+                    label: text(.fieldTarget), value: UntrustedText.clean(request.label) ?? text(.labelUnknown),
+                    maxLines: isRepeated ? 1 : 3, nearby: AppTexts(request, text: text)
+                ),
+                Row(label: text(.fieldApp), value: names.app(window), maxLines: isRepeated ? 1 : 2),
                 Row(label: text(.fieldWindow), value: names.title(window), maxLines: 2),
             ]
             let reason: Message = switch request.reason {

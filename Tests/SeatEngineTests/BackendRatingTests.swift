@@ -172,7 +172,7 @@ private final class SwitchedBackend: InputBackend {
         let classifier = PerBackendClassifier { _, number in number < 3 ? field(.risky) : field(.safe, identity: identity) }
         let h = try Harness([ax], classifier: classifier, gate: gate)
 
-        #expect(try await h.perform(typing, try await h.seat()).outcome == .refused(.staleElement))
+        #expect(try await h.perform(typing, try await h.seat()).outcome == .refused(.approvalVoid))
         #expect(gate.reasons == [.risk(.risky)])
         #expect(ax.performCount == 0)
     }

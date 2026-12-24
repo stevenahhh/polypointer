@@ -23,11 +23,7 @@ final class RecordingWindow: NSWindow {
     }
 
     /// AppKit otherwise keeps the title bar on the screen.
-    var mayLeaveScreen = false
-
-    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
-        mayLeaveScreen ? frameRect : super.constrainFrameRect(frameRect, to: screen)
-    }
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
 
     override func makeFirstResponder(_ responder: NSResponder?) -> Bool {
         let changed = super.makeFirstResponder(responder)
@@ -93,11 +89,11 @@ final class ProbeWindow: NSObject, NSWindowDelegate, NSTextViewDelegate, NSTextF
     private let recorder: Recorder
     var onKeyChange: (() -> Void)?
 
-    init(name: String, origin: NSPoint, recorder: Recorder) {
+    init(name: String, topLeft: NSPoint, recorder: Recorder) {
         self.name = name
         self.recorder = recorder
         window = RecordingWindow(
-            contentRect: NSRect(origin: origin, size: NSSize(width: 420, height: 320)),
+            contentRect: NSRect(x: 0, y: 0, width: 420, height: 320),
             styleMask: [.titled, .closable, .miniaturizable, .resizable],
             backing: .buffered, defer: false)
         let scroll = NSTextView.scrollableTextView()
@@ -139,6 +135,9 @@ final class ProbeWindow: NSObject, NSWindowDelegate, NSTextViewDelegate, NSTextF
         scroll.heightAnchor.constraint(equalToConstant: 90).isActive = true
         canvas.heightAnchor.constraint(equalToConstant: 90).isActive = true
         window.contentView = stack
+        // The content makes the window higher, so its place is set after the layout.
+        window.layoutIfNeeded()
+        window.setFrameTopLeftPoint(topLeft)
     }
 
     func role(of responder: NSResponder?) -> String {

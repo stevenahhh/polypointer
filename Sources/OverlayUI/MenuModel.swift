@@ -58,7 +58,7 @@ struct MenuModel: Equatable {
         hasMoreHeld = heldBack.count > Self.maxHeldRows
         let state: (Message, Symbol) = switch board.snapshot?.isStopped {
         case nil: (.statusUnknown, .unknown)
-        case true?: (.statusStopped, .stopped)
+        case true?: (Self.reason(board.snapshot?.stopCause), .stopped)
         case false?: (.statusRunning, .running)
         }
         status = text(state.0)
@@ -72,6 +72,17 @@ struct MenuModel: Equatable {
             notice = combination == wanted ? nil : text(.hotKeyAlternate, wanted.symbols, combination.symbols)
         case .unavailable:
             (stopShortcut, notice) = (nil, text(.hotKeyUnavailable))
+        }
+    }
+}
+
+private extension MenuModel {
+    static func reason(_ cause: StopCause?) -> Message {
+        switch cause {
+        case .macSlept: .statusStoppedSleep
+        case .screenLocked: .statusStoppedLocked
+        case .otherUser: .statusStoppedOtherUser
+        default: .statusStopped
         }
     }
 }

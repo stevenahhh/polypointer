@@ -49,12 +49,15 @@ enum OverlayCheck {
         func isInvalid(_ verdict: ClickRules.Verdict) -> Bool { if case .invalid = verdict { true } else { false } }
 
         let click = [fact(true, 1), fact(false, 1.1)]
-        func answered(_ clicks: [ClickFact], _ choice: ClickFact.Place = .allow, settled: Bool = true, open: Bool = false, approved: Bool = true)
+        func answered(_ clicks: [ClickFact], _ choice: ClickFact.Place = .allow, settled: Bool = true, open: Bool = false, approved: Bool? = true)
             -> ClickRules.Verdict
         {
             ClickRules.answer(clicks, choice, isSettled: settled, isOpen: open, isApproved: approved)
         }
         check("1: a click on Allow approves", answered(click) == .pass && answered(click, approved: false) == .fail)
+        check("1: an unknown answer is no pass, also for Deny", isInvalid(answered(click, approved: nil))
+            && isInvalid(answered([fact(true, 1, .deny), fact(false, 1.1, .deny)], .deny, approved: nil))
+            && answered([fact(true, 1, .deny), fact(false, 1.1, .deny)], .deny, approved: false) == .pass)
         check("1: a real click that is refused fails", answered(click, open: true, approved: false) == .fail)
         check("1: the wrong button or too early is repeated", isInvalid(answered(click, .deny)) && isInvalid(answered(click, settled: false, open: true)))
 
@@ -76,7 +79,7 @@ enum OverlayCheck {
             ]
             return ClickRules.elsewhere(missing == nil ? forged : [], missing: missing, isAlone: alone, isOpen: open)
         }
-        check("4c: near the real press and release", elsewhere(0.08) == .pass && elsewhere(0.2) == .pass)
+        check("4c: an open prompt without a known reason is no pass (H1)", isInvalid(elsewhere(0.08)) && isInvalid(elsewhere(0.2)))
         check("4c: too far from the real press is no pass (G1)", isInvalid(elsewhere(0.26)) && isInvalid(elsewhere(0.5)))
         check("4c: refused for its origin is no pass", isInvalid(elsewhere(0.08, origin: .harness)))
         check("4c: a half that did not arrive is no pass (G4)", isInvalid(elsewhere(0.08, missing: "a half did not arrive")))
@@ -89,6 +92,12 @@ enum OverlayCheck {
         check("7: the second click does not answer", double(0.3) == .pass && double(0.3, open: false) == .fail)
         check("7: a late second click is repeated (G2)", isInvalid(double(0.7)) && isInvalid(double(0.7, open: false)))
         check("7: both halves must hit Allow", isInvalid(double(0.3, .field, .field)) && isInvalid(double(0.3, .allow, .prompt)))
+        func voice(_ heard: Bool = true, on: Bool = true, menu: Bool = true, prompt: Bool = true, _ before: String? = "A textView", _ after: String? = "A textView") -> ClickRules.Verdict {
+            ClickRules.voice(heard: heard, voiceOverWasOn: on, menuOpened: menu, promptStayed: prompt, focus: (before, after))
+        }
+        check("17: all heard and the focus is where it was", voice() == .pass && voice(false) == .fail && voice(true, "A textView", "B textView") == .fail)
+        check("17: a missing answer of ProbeTarget is no pass (H2)", isInvalid(voice(true, nil, nil)) && isInvalid(voice(true, "A textView", nil)) && isInvalid(voice(true, nil, "A textView")))
+        check("17: nothing to hear is no pass", isInvalid(voice(on: false)) && isInvalid(voice(menu: false)) && isInvalid(voice(prompt: false)))
         check("9: only a click on Allow after the jump counts (G5)", ClickRules.warped(click, hasJumped: true) == .pass
             && isInvalid(ClickRules.warped(click, hasJumped: false)) && isInvalid(ClickRules.warped([fact(true, 1, .field), fact(false, 1.1, .field)], hasJumped: true)))
     }

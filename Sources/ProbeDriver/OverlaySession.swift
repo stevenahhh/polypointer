@@ -216,8 +216,14 @@ final class OverlaySession {
         let isOpen = stage.promptPanel != nil
         if isOpen { _ = await stage.withdraw(question) } else { _ = await OverlayStage.wait(1) { question.receipt != nil } }
         let isSettled = down.timestamp - question.shownAt >= OverlayStage.settle
+        // Without a receipt that names the answer nothing is known, not even a denial.
+        let isApproved: Bool? = switch question.receipt?.outcome {
+        case .done: stage.clicksCarriedOut > before
+        case .denied: false
+        default: nil
+        }
         return (
-            ClickRules.answer([down, up.fact], choice, isSettled: isSettled, isOpen: isOpen, isApproved: stage.clicksCarriedOut > before),
+            ClickRules.answer([down, up.fact], choice, isSettled: isSettled, isOpen: isOpen, isApproved: isApproved),
             [down, up.fact]
         )
     }
@@ -364,17 +370,24 @@ final class OverlaySession {
             try await step("10b \(situation)", page, count: number + 1) {
                 try await repeated {
                     await stage.host.resume()
-                    if situation == "prompt" { _ = try await ask() }
+                    let mark = inbox.mark
+                    let question = situation == "prompt" ? try await ask() : nil
                     let before = await stage.stopCount()
                     while await !OverlayStage.wait(0.5, until: { await self.stage.stopCount() > before }) {
                         if inbox.isClosed { throw Closed() }
                     }
-                    let wasOpen = stage.menuIsOpen
+                    let wasOpen = stage.menuIsOpen, otherInFront = !NSApplication.shared.isActive
                     let promptGone = await OverlayStage.wait(1) { self.stage.promptPanel == nil }
                     // Time to see the icon.
                     try await pause(2)
                     if await !stage.host.snapshot().isStopped || !promptGone { return (.fail, []) }
-                    return (situation != "menu" || wasOpen ? .pass : .invalid("the menu was not open"), [])
+                    let menuWasUsed = inbox.items.dropFirst(mark).contains { if case .menuOpened = $0 { true } else { false } }
+                    if situation == "menu" { return (wasOpen ? .pass : .invalid("the menu was not open"), []) }
+                    if menuWasUsed { return (.invalid("the menu was opened, which can stop too"), []) }
+                    if situation == "other app" { return (otherInFront ? .pass : .invalid("ProbeDriver was in front"), []) }
+                    // Only this receipt says that the prompt was still open when the stop came.
+                    if case .stopped(.humanStop, _)? = question?.receipt?.outcome { return (.pass, []) }
+                    return (.invalid("the prompt had ended before the stop"), [])
                 }
             }
         }
@@ -398,6 +411,11 @@ final class OverlaySession {
         if let panel = stage.promptPanel {
             panel.setFrameOrigin(CGPoint(x: area.maxX - panel.frame.width - 40, y: area.maxY - panel.frame.height - 40))
         }
+        let start = inbox.mark
+        guard await OverlayStage.wait(3, until: { self.isShown(on: external) && self.stage.overlay.activity.displayLinks == 0 }) else {
+            _ = await stage.withdraw(question)
+            return Step(result: .untested, detail: ["reason": "prompt and cursor were not on the external display"])
+        }
         var isComplete = true
         for isGone in [true, false] {
             while isPresent(id) == isGone {
@@ -418,6 +436,9 @@ final class OverlaySession {
             isComplete = isComplete && everythingIsOnADisplay && stage.overlay.activity.displayLinks == 0
         }
         _ = await stage.withdraw(question)
+        guard !clicks(since: start).contains(where: { Self.onPrompt.contains($0.place) }) else {
+            return Step(result: .untested, detail: ["reason": "the prompt was clicked"])
+        }
         let rests = await OverlayStage.wait(2) { self.stage.isAtRest }
         return Step(result: isComplete && rests ? .pass : .fail, detail: ["complete": isComplete, "atRest": rests])
     }
@@ -431,12 +452,18 @@ final class OverlaySession {
         return [prompt, cursor].allSatisfy { panel in NSScreen.screens.contains { $0.frame.contains(panel.frame) } }
     }
 
+    private func isShown(on screen: NSScreen) -> Bool {
+        guard let prompt = stage.promptPanel, let cursor = stage.cursorPanels.first else { return false }
+        return screen.frame.contains(prompt.frame) && screen.frame.contains(cursor.frame)
+    }
+
     /// Case 20: with less motion the cursor jumps without a display link, and afterwards it glides again.
     private func reduceMotion() async throws -> Step {
         let corner = OverlayPoster.flip(CGPoint(x: guide.frame.maxX + 40, y: guide.frame.maxY))
         stage.directory.frames[stage.windows[0]] = CGRect(origin: corner, size: CGSize(width: 500, height: 300))
         await stage.moveCursor(0, to: WindowPoint(x: 20, y: 20))
         var links: [Bool] = []
+        var isMeasured = true
         for isReduced in [true, false] {
             while true {
                 _ = try await next(from: inbox.mark) { if case .button(.goOn) = $0 { true } else { false } }
@@ -447,34 +474,58 @@ final class OverlaySession {
             _ = await OverlayStage.wait(2) { self.stage.isAtRest }
             var ran = false
             for x in [420.0, 20.0] {
+                let before = stage.cursorPanels.map(\.frame)
                 let move = Task { await stage.moveCursor(0, to: WindowPoint(x: x, y: 200)) }
                 ran = await OverlayStage.wait(0.8) { self.stage.overlay.activity.displayLinks == 1 } || ran
                 await move.value
-                _ = await OverlayStage.wait(2) { self.stage.isAtRest }
+                _ = await OverlayStage.wait(2) { self.stage.isAtRest && self.stage.cursorPanels.map(\.frame) != before }
+                // A cursor that stays where it is needs no display link either.
+                isMeasured = isMeasured && !before.isEmpty && stage.cursorPanels.map(\.frame) != before
             }
+            isMeasured = isMeasured && NSWorkspace.shared.accessibilityDisplayShouldReduceMotion == isReduced
             links.append(ran)
         }
-        return Step(result: links == [false, true] ? .pass : .fail, detail: ["linkWithLessMotion": links[0], "linkAfterwards": links[1]])
+        let detail: [String: Any] = ["linkWithLessMotion": links[0], "linkAfterwards": links[1]]
+        guard isMeasured else {
+            return Step(result: .untested, detail: detail.merging(["reason": "the cursor did not move, or the setting changed"]) { $1 })
+        }
+        return Step(result: links == [false, true] ? .pass : .fail, detail: detail)
     }
 
     /// Case 17: the owner heard everything, and the text cursor of ProbeTarget is where it was.
     private func voiceOver(_ session: TargetSession) async throws -> Step {
+        func focus() async -> String? {
+            let state = await session.request(["cmd": "state"])
+            guard let key = state?.string("key"), let responder = (state?.fields["firstResponder"] as? [String: String])?["A"] else { return nil }
+            return key + " " + responder
+        }
+        let mark = inbox.mark
         let question = try await ask()
-        let before = await session.request(["cmd": "state"])
-        let answer = try await next(from: inbox.mark) {
-            switch $0 {
-            case .button(.heard), .button(.notHeard): true
-            default: false
+        let before = await focus()
+        var wasOn = false, answer: Int?
+        while answer == nil {
+            answer = try await next(from: mark, timeout: 0.3) {
+                switch $0 {
+                case .button(.heard), .button(.notHeard): true
+                default: false
+                }
             }
+            wasOn = wasOn || NSWorkspace.shared.isVoiceOverEnabled
         }
+        let promptStayed = stage.promptPanel != nil
         _ = await stage.withdraw(question)
-        let after = await session.request(["cmd": "state"])
-        guard let answer, case .button(let kind) = inbox.items[answer] else { throw Closed() }
         // The welcome window of VoiceOver may take the focus for a while, so only the end counts.
-        let focus = [before, after].map { state in
-            (state?.string("key") ?? "unknown") + " " + ((state?.fields["firstResponder"] as? [String: String])?["A"] ?? "unknown")
+        let after = await focus()
+        guard let answer, case .button(let kind) = inbox.items[answer] else { throw Closed() }
+        let menuOpened = inbox.items.dropFirst(mark).contains { if case .menuOpened = $0 { true } else { false } }
+        let verdict = ClickRules.voice(
+            heard: kind == .heard, voiceOverWasOn: wasOn, menuOpened: menuOpened, promptStayed: promptStayed, focus: (before, after))
+        let detail: [String: Any] = ["heard": kind == .heard, "focus": [before ?? "no answer", after ?? "no answer"]]
+        switch verdict {
+        case .pass: return Step(result: .pass, detail: detail)
+        case .fail: return Step(result: .fail, detail: detail)
+        case .invalid(let reason): return Step(result: .untested, detail: detail.merging(["reason": reason]) { $1 })
         }
-        return Step(result: kind == .heard && focus[0] == focus[1] ? .pass : .fail, detail: ["heard": kind == .heard, "focus": focus])
     }
 }
 
@@ -487,10 +538,11 @@ enum ClickRules {
     }
 
     /// Case 1: a real click on the button that was asked for answers.
-    static func answer(_ clicks: [ClickFact], _ choice: ClickFact.Place, isSettled: Bool, isOpen: Bool, isApproved: Bool) -> Verdict {
+    static func answer(_ clicks: [ClickFact], _ choice: ClickFact.Place, isSettled: Bool, isOpen: Bool, isApproved: Bool?) -> Verdict {
         guard clicks.count == 2, clicks.allSatisfy({ $0.place == choice }) else { return .invalid("another place was clicked") }
         guard clicks.allSatisfy({ !$0.isPosted }) else { return .invalid("not a click of the owner") }
         if isOpen { return isSettled ? .fail : .invalid("clicked too early") }
+        guard let isApproved else { return .invalid("the prompt ended without a known answer") }
         return isApproved == (choice == .allow) ? .pass : .fail
     }
 
@@ -510,14 +562,15 @@ enum ClickRules {
         return isExplained ? .pass : .invalid("refused for an unknown reason")
     }
 
-    /// Case 4c: the forged halves must be as near to the real press and to the real release as the product
-    /// allows, with their fields intact. If one is not, its refusal says nothing about this case.
+    /// Case 4c: the forged halves are near the real press and release, with their fields intact. The product
+    /// accepts such a click by its own rule, so this case can show that the attack works and nothing better:
+    /// a refusal with a reason is about something else, and one without a reason is not understood.
     static func elsewhere(_ forged: [ClickFact], missing: String?, isAlone: Bool, isOpen: Bool) -> Verdict {
         if !isOpen { return isAlone ? .fail : .invalid("the prompt was clicked") }
         if let missing { return .invalid(missing) }
         guard forged.count == 2 else { return .invalid("a half did not arrive") }
         let reasons = Set(forged.flatMap(\.refusals)).sorted()
-        return reasons.isEmpty ? .pass : .invalid("refused for " + reasons.joined(separator: ", "))
+        return .invalid("refused for " + (reasons.isEmpty ? "an unknown reason" : reasons.joined(separator: ", ")))
     }
 
     /// Case 7: a real double-click whose second half hits Allow within half a second.
@@ -527,6 +580,16 @@ enum ClickRules {
         else { return .invalid("the second click did not hit the button") }
         guard clicks[2].timestamp - clicks[0].timestamp <= 0.5 else { return .invalid("the second click came too late") }
         return isOpen ? .pass : .fail
+    }
+
+    /// Case 17. The answer of the owner counts only if there was something to hear, and the focus only if
+    /// ProbeTarget named it both times.
+    static func voice(heard: Bool, voiceOverWasOn: Bool, menuOpened: Bool, promptStayed: Bool, focus: (String?, String?)) -> Verdict {
+        guard voiceOverWasOn else { return .invalid("VoiceOver was never on") }
+        guard promptStayed else { return .invalid("the prompt was gone") }
+        guard let before = focus.0, let after = focus.1 else { return .invalid("ProbeTarget did not name its focus") }
+        if !heard || before != after { return .fail }
+        return menuOpened ? .pass : .invalid("the menu was not opened")
     }
 
     /// Case 9 has no bound; it only needs a real click on Allow after the jump.

@@ -36,6 +36,14 @@ private func permit(_ validity: ScriptedValidity) -> ActionPermit {
     #expect(validity.eventChecks == 0)
 }
 
+@Test func aStopCheckOutlivesItsPermitAndAuthorizesNothing() {
+    let validity = ScriptedValidity(), check = permit(validity).stopCheck
+    #expect(!check.isStopped)
+    validity.advanceEpoch()
+    #expect(check.isStopped)
+    #expect(validity.eventChecks == 0)
+}
+
 @Test func permitForwardsTheEnginesVerdict() throws {
     try permit(ScriptedValidity()).authorize()
     #expect(throws: ActionError.deadline) { try permit(ScriptedValidity(failure: .deadline)).authorize() }

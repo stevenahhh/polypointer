@@ -419,7 +419,7 @@ struct RandomList: Sendable {
         return tally
     }
 
-    /// The button does nothing, and meanwhile a text goes on that changes by itself.
+    /// The button does nothing, and meanwhile a text goes on that changes by itself or counts.
     @Test func aPressThatDoesNothingIsNeverToldAsDone() async throws {
         let parts = try await inParts(deadPresses)
         let tried = parts.reduce(0) { $0 + $1.tried }
@@ -436,7 +436,7 @@ struct RandomList: Sendable {
             let app = FakeApp()
             let harness = Harness(app: app, calls: app, windows: app)
             let list = RandomList(in: app, using: &random)
-            guard let ticking = list.ticking, [.clock, .relative, .progress].contains(ticking),
+            guard let ticking = list.ticking,
                   let button = list.slots.compactMap(\.delete).randomElement(using: &random), let ref = try await references(harness)[button]
             else { continue }
             let ticks = list.ticks(using: &random)

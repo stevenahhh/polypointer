@@ -113,7 +113,7 @@ import Testing
 
     @Test(arguments: [
         (.windowNotVisible, "window_not_visible"), (.notReadable, "not_readable"), (.notCapturable, "not_capturable"),
-        (.noElements, "no_elements"), (.indistinctElement, "indistinct_element"),
+        (.noElements, "no_elements"), (.indistinctElement, "indistinct_element"), (.windowTooLarge, "window_too_large"),
     ] as [(PerceptionError, String)])
     func aWindowThatCannotBeReadSaysWhyAndHasNoImage(_ failure: PerceptionError, _ code: String) async throws {
         let image = ObservedImage(data: Data([1]), mimeType: "image/png", scale: 2)

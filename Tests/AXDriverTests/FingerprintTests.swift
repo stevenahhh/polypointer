@@ -356,4 +356,66 @@ import Testing
         app.addButton(15, "Delete", to: 13)
         #expect(try await harness.signals(deleteButtons()[0]).surroundings.texts == ["Alice"])
     }
+
+    // MARK: - Single rules
+
+    /// An app can give a value to any element, also to one that usually has none.
+    @Test(arguments: ["AXButton", "AXRow", "AXToolbar", "AXList"]) func aValueInTheItemCountsWhateverHasIt(role: String) async throws {
+        app.add(9, "AXTable")
+        for id in [Int32(10), 30] {
+            app.add(id, "AXRow", to: 9)
+            app.add(id + 1, "AXStaticText", value: .text("Row \(id)"), to: id)
+            app.addButton(id + 2, "Delete", to: id)
+            app.add(id + 3, role == "AXRow" ? "AXGroup" : role, label: "Part", to: id)
+        }
+        let changed: Int32 = role == "AXRow" ? 10 : 13
+        app.change { state in state.change(changed) { $0.value = .text("open") } }
+        let ref = try await deleteButtons()[0]
+        app.change { state in state.change(changed) { $0.value = .text("closed") } }
+        #expect(try await press(ref) == .notDispatched(.staleElement))
+        #expect(app.pressed.isEmpty)
+    }
+
+    /// Only one contact can be deleted, and its name is in a field. The same field in the other one shows a list.
+    @Test func anItemBesideOneWithTheSameFieldCountsWithTheValuesOfItsFields() async throws {
+        for (id, name) in [(Int32(10), "Alice"), (20, "Carol")] {
+            app.add(id, "AXGroup")
+            app.add(id + 1, "AXTextField", label: "Name", value: .text(name), to: id)
+        }
+        app.addButton(12, "Delete", to: 10)
+        let ref = try await deleteButtons()[0]
+        app.change { state in state.change(11) { $0.value = .text("Bob") } }
+        #expect(try await press(ref) == .notDispatched(.staleElement))
+        #expect(app.pressed.isEmpty)
+    }
+
+    /// Two icons without a name, in one group that has a text, or in two places that are no items.
+    @Test(arguments: [("AXGroup", 9), ("AXToolbar", 20)] as [(String, Int32)])
+    func aControlWithoutANameIsIndistinctBesideAnother(role: String, parent: Int32) async throws {
+        app.add(9, "AXGroup")
+        app.add(10, "AXStaticText", value: .text("Alice"), to: 9)
+        app.addButton(11, nil, to: 9)
+        if parent != 9 { app.add(parent, role) }
+        app.addButton(21, nil, to: parent)
+        let button = try #require(try await harness.observe().elements.first { $0.role == "AXButton" })
+        #expect(!button.isDistinct)
+        #expect(try await press(button.ref) != nil)
+        #expect(app.pressed.isEmpty)
+    }
+
+    /// The content beside a sidebar has a button, and a part with the same button, which is another item.
+    @Test func aPartOfAPaneWithTheSameButtonDoesNotCount() async throws {
+        app.add(5, "AXGroup")
+        app.add(6, "AXStaticText", value: .text("Folders"), to: 5)
+        app.add(10, "AXGroup")
+        app.add(11, "AXStaticText", value: .text("Alice"), to: 10)
+        app.addButton(12, "Delete", to: 10)
+        app.add(20, "AXScrollArea", to: 10)
+        app.add(21, "AXStaticText", value: .text("Carol"), to: 20)
+        app.addButton(22, "Delete", to: 20)
+        let ref = try await deleteButtons()[0]
+        app.change { state in state.change(21) { $0.value = .text("Dave") } }
+        #expect(try await press(ref) == nil)
+        #expect(app.pressed == [12])
+    }
 }

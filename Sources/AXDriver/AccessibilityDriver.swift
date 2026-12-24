@@ -42,21 +42,34 @@ public enum AXPerceptionError: Error, Hashable, Sendable {
     case permissionMissing
     /// The app quit, or it shows no such window.
     case windowGone
+    /// It is a tab that is not selected. Only the person can select it.
+    case tabNotSelected
+    /// The element is in the tab bar of the window. Only the person changes tabs.
+    case tabBar
+    /// Another window of the app has the same frame and title, as tabs with equal titles do.
     case ambiguousWindow
     /// The element was replaced or changed what it is, or it is not known which one is meant.
     case staleElement
     /// Nothing tells the element from another one. Observing again does not help.
     case indistinctElement
-    /// The app did not answer, or its windows kept changing.
+    /// The app did not answer or does not show the window, or its windows kept changing.
     case notReadable
+    /// The app needs too long to tell all elements of the window. Observing again does not help.
+    case windowTooLarge
 }
 
 /// Finds the accessibility window that shows a window; see `WindowCatalog.match`.
 protocol WindowLocating: Sendable {
     func match(_ window: WindowRef) throws -> WindowMatch<AXWindow>
+    /// Whether the window exists, shown or not. True also when that is not known.
+    func isListed(_ window: WindowRef) -> Bool
+    /// It takes a turn on the lane of the process, so never ask while holding one.
+    func isUnselectedTab(_ window: WindowRef) async -> Bool
 }
 
-extension WindowCatalog: WindowLocating {}
+extension WindowCatalog: WindowLocating {
+    func isListed(_ window: WindowRef) -> Bool { (try? windows())?.contains { $0.window == window } ?? true }
+}
 
 /// Reads and operates leased windows through accessibility, without changing the human's focus.
 ///
@@ -65,27 +78,38 @@ extension WindowCatalog: WindowLocating {}
 /// reference stands for the element together with the texts and field values of every item it belongs
 /// to, because a list may show another item in the same elements; see `Fingerprint`. The place counts
 /// only among items with the same texts. When nothing tells an element from another one, no action
-/// on it begins. A new frame or state of the element itself does not end its reference, and neither
+/// on it begins.
+///
+/// Two items with the same texts are the same to this driver. When a list shows a new one of them on top,
+/// in the elements it already has, between the start of the first look and the action, the new one can be
+/// pressed instead. Times do not count, so "Build failed, 5 min ago" and "Build failed, just now" are such
+/// items. The same holds for a single table that is no item until a second one comes on top of it.
+///
+/// A new frame or state of the element itself does not end its reference, and neither
 /// does a new value of a field.
 ///
 /// The driver acts only on elements named by a reference: a point does not say which of two
 /// overlapping elements is on top, and what is focused in a window
 /// that is not key cannot be relied on.
 ///
+/// Nothing in the tab bar of the window is operated, because only the person changes tabs; see
+/// `requireOutsideOfTabBar`. A tab that is not selected is neither read nor operated, and nothing proves an action once its window is
+/// no longer shown, because the person may have selected another tab.
+///
 /// A click is done when its expected condition came true, or when the element, the row or group it is in,
 /// or the set of windows of the app and of the sheets, popovers and menus directly in the leased one
-/// changed. Any other change in the window can happen by itself, so without a condition the result is
-/// then uncertain.
+/// changed. Any other change in the window can happen by itself, and so can one that is only in the
+/// numbers of a text, except in the value of the element. Without a condition the result is then uncertain.
 ///
-/// Nothing here uses the menu bar. An item of a menu inside the window is pressed only while the
-/// window is the focused one of its app, because an item without a target of its own sends its
-/// command there.
+/// Nothing here uses the menu bar. A native button, an item of a menu inside the window or of a toolbar
+/// is pressed only while the window is the main one of its app, because without a target of its own it
+/// sends its command there. In the app that the person uses that is never this window.
 public final class AccessibilityDriver: Sendable {
     /// Waits between questions while the catalog answers that the window is changing. The lane is
     /// free meanwhile, because the catalog and the focus monitor need it to settle the matter.
     static let changedDelays: [Duration] = [.milliseconds(100), .milliseconds(200), .milliseconds(400), .milliseconds(800), .milliseconds(1600)]
     static let readTimeout = Duration.seconds(5)
-    static let treeTimeout = Duration.seconds(1)
+    static let treeTimeout = Duration.seconds(2)
     /// A window that changes all the time is read at most this often by `waitFor`.
     static let waitPace = Duration.milliseconds(100)
     static let unansweredDelays: [Duration] = [.milliseconds(500), .seconds(1), .seconds(3)]
@@ -97,6 +121,9 @@ public final class AccessibilityDriver: Sendable {
     let lanes: ProcessLanes
     let clock: any EngineClock
     let limits: WindowTree.Limits
+    /// Off until a measurement shows that it neither activates the app nor moves a window over one of
+    /// another app; see `makeMain`.
+    let makesWindowMain: Bool
     let references = References()
     let steps = StepsInFlight()
 
@@ -108,8 +135,9 @@ public final class AccessibilityDriver: Sendable {
 
     init(
         calls: any AccessibilityCalls, windows: any WindowLocating, focus: any HumanFocusSource, lanes: ProcessLanes,
-        clock: any EngineClock, limits: WindowTree.Limits = WindowTree.Limits()
+        clock: any EngineClock, limits: WindowTree.Limits = WindowTree.Limits(), makesWindowMain: Bool = false
     ) {
+        self.makesWindowMain = makesWindowMain
         self.calls = calls
         self.windows = windows
         self.focus = focus
@@ -151,7 +179,9 @@ public final class AccessibilityDriver: Sendable {
             do throws(AXPerceptionError) {
                 let judgement = try await perceive(window) { [self] root in
                     let subscribed = Result { try changes.subscribe { try calls.observeChanges(pid: window.pid, $0) } }
-                    let judgement = try judge(condition, in: window, root: root)
+                    let tree = try readTree(for: condition, in: window, root: root)
+                    let judgement = condition.judge(tree)
+                    if judgement == .unknown, tree.end == .time { throw Problem.tooLarge }
                     if judgement != .holds { try subscribed.get() }
                     return judgement
                 }
@@ -187,7 +217,8 @@ public final class AccessibilityDriver: Sendable {
                 let (content, _, children) = try calls.describe(before.element, limit: limits.childrenPerElement)
                 return (content, try children?.get().elements ?? [])
             }
-            guard clock.now < end, children == before.children else { throw Problem.stale }
+            guard clock.now < end else { throw Problem.tooLarge }
+            guard children == before.children else { throw Problem.stale }
             guard TreeOutline.texts(of: now, isInPane: before.isInPane) == before.texts,
                   !now.unread.contains(.label), before.isInPane || !now.unread.contains(.value)
             else { throw target.told == nil ? Problem.stale : .textsChanged }
@@ -200,6 +231,7 @@ public final class AccessibilityDriver: Sendable {
     /// Throws unless the element is in the same item in `tree`, a look at the whole window.
     /// Returns the outline of `tree` and where the element is in it.
     func checkFingerprint(_ target: Referenced, in tree: WindowTree) throws -> (outline: TreeOutline, index: Int) {
+        guard tree.end != .time else { throw Problem.tooLarge }
         let outline = TreeOutline(tree)
         guard let index = outline.index(of: target.element) else { throw Problem.stale }
         try checkFingerprint(target, at: index, in: outline)
@@ -215,6 +247,7 @@ public final class AccessibilityDriver: Sendable {
     /// The same before an action, which is also not performed when it would not be about what the
     /// person was told.
     func checkItem(_ target: Referenced, in tree: WindowTree) throws -> (outline: TreeOutline, index: Int) {
+        guard tree.end != .time else { throw Problem.tooLarge }
         let outline = TreeOutline(tree)
         guard let index = outline.index(of: target.element) else { throw Problem.stale }
         guard target.told == nil || target.told?.surroundings == outline.surroundings(of: index) else { throw Problem.textsChanged }
@@ -241,15 +274,19 @@ public final class AccessibilityDriver: Sendable {
         }
     }
 
+    func judge(_ condition: Condition, in window: WindowRef, root: AXElement) throws -> Judgement {
+        condition.judge(try readTree(for: condition, in: window, root: root))
+    }
+
     /// Throws `Problem.stale` when the element named by `within` cannot be found. Its label may have
     /// changed, because the condition can be about that label.
-    func judge(_ condition: Condition, in window: WindowRef, root: AXElement) throws -> Judgement {
-        guard let within = condition.within else { return condition.judge(try readTree(root)) }
+    private func readTree(for condition: Condition, in window: WindowRef, root: AXElement) throws -> WindowTree {
+        guard let within = condition.within else { return try readTree(root) }
         guard let target = references.find(within, in: window) else { throw Problem.stale }
         try checkPath(target, root: root)
         let tree = try unlessGone { () throws(AXCallFailure) in try readTree(target.element) }
         guard tree.nodes[0].content.role == target.content.role else { throw Problem.stale }
-        return condition.judge(tree)
+        return tree
     }
 
     // MARK: - Turns
@@ -265,8 +302,15 @@ public final class AccessibilityDriver: Sendable {
                 }
             }
         } catch {
-            throw Problem(error, isTrusted: calls.isTrusted).perceptionError
+            throw await explain(Problem(error, isTrusted: calls.isTrusted), window).perceptionError
         }
+    }
+
+    /// The app does not show every window that exists: not an unselected tab, and not one on another Space.
+    func explain(_ problem: Problem, _ window: WindowRef) async -> Problem {
+        guard problem == .gone || problem == .ambiguous else { return problem }
+        if await windows.isUnselectedTab(window) { return .tabNotSelected }
+        return problem == .gone && windows.isListed(window) ? .notShown : problem
     }
 
     /// The element of the window. Run it on the lane.
@@ -295,7 +339,7 @@ public final class AccessibilityDriver: Sendable {
 
 /// Why something could not be read, or why an action did not begin.
 enum Problem: Error, Hashable {
-    case permissionMissing, gone, ambiguous, changing, stale, textsChanged, indistinct, humanPresent, unsupported, noAnswer, cancelled
+    case permissionMissing, gone, notShown, tabNotSelected, tabBar, ambiguous, changing, stale, textsChanged, indistinct, tooLarge, humanPresent, commandGoesElsewhere, unsupported, noAnswer, cancelled
 
     init(_ error: any Error, isTrusted: Bool) {
         switch error {
@@ -311,10 +355,13 @@ enum Problem: Error, Hashable {
         switch self {
         case .permissionMissing: .permissionMissing
         case .gone: .windowGone
+        case .tabNotSelected: .tabNotSelected
+        case .tabBar: .tabBar
         case .ambiguous: .ambiguousWindow
         case .stale, .textsChanged: .staleElement
         case .indistinct: .indistinctElement
-        case .changing, .humanPresent, .unsupported, .noAnswer, .cancelled: .notReadable
+        case .tooLarge: .windowTooLarge
+        case .notShown, .changing, .humanPresent, .commandGoesElsewhere, .unsupported, .noAnswer, .cancelled: .notReadable
         }
     }
 }

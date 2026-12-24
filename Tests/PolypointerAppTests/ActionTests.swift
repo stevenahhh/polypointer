@@ -136,7 +136,8 @@ import Testing
         await app.stop()
     }
 
-    @Test(arguments: [(.indistinct, "indistinct_element"), (.obstructed, "other_control"), (.unknown, "stale_element")] as [(TargetAnswer, String)])
+    @Test(arguments: [(.indistinct, "indistinct_element"), (.obstructed, "other_control"), (.tooLarge, "window_too_large"),
+                      (.ambiguousWindow, "ambiguous_window"), (.tabNotSelected, "tab_not_selected"), (.tabBar, "tab_bar"), (.unknown, "stale_element")] as [(TargetAnswer, String)])
     func anElementThatCannotBePressedIsRefusedWithItsOwnAnswer(_ answer: TargetAnswer, _ reason: String) async throws {
         let backend = FakeBackend()
         let app = try TestApp(drivers: Drivers(backends: [backend], readers: [HarmlessReader(answer: answer)]))
@@ -167,7 +168,7 @@ import Testing
 
     private static func saveButton(defaultButton: String? = nil) -> TargetFacts {
         var facts = TargetFacts(
-            identity: "x", role: "AXButton", label: "Save", inItem: false, inDialogOrBar: true, isDefaultButton: false
+            identity: "x", role: "AXButton", label: "Save", visibleText: "", inItem: false, inDialogOrBar: true, isDefaultButton: false
         )
         facts.setForm(isInWebContent: false, asksPassword: false, defaultButtonLabel: defaultButton)
         return facts

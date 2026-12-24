@@ -93,7 +93,10 @@ struct ReadingTests {
             #expect(try await signals().clickHandlers == expected, "\(node)")
         }
         harness.browser.onRead { name, _ in name == "signals" ? .result(["token": "t", "role": "textfield"]) : nil }
-        #expect(try await signals().roleOrigin == .unknown)
+        let unread = try await signals()
+        #expect(unread.roleOrigin == .unknown && unread.visibleText == nil)
+        harness.browser.onRead { name, _ in name == "signals" ? .result(["token": "t", "role": "button", "text": ""]) : nil }
+        #expect(try await signals().visibleText == "")
     }
 
     @Test func aNewReaderLearnsWhichFieldsWerePasswords() async throws {

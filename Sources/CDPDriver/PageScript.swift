@@ -206,14 +206,17 @@ enum PageScript {
       };
 
       // The text a person sees in the element, without anything from a secure field.
-      const visibleText = (root) => {
-        let text = '', nodes = 0;
+      const visibleText = (root) => shownIn(root).text;
+      // The same, and whether all of it could be read: not a part that is secret, in a frame or too long.
+      const shownIn = (root) => {
+        let text = '', nodes = 0, isWhole = true;
         const visit = (node, shown) => {
-          if (++nodes > MAX_NODES || text.length > 20000) return;
+          if (++nodes > MAX_NODES || text.length > 20000) { isWhole = false; return; }
           if (isText(node)) { if (shown) text += textFrom(node, 'data'); return; }
-          if (!isElement(node) || SKIPPED.has(tagOf(node)) || isFrame(node)) return;
+          if (!isElement(node) || SKIPPED.has(tagOf(node))) return;
           const style = styleOf(node), button = buttonText(node);
-          if (style.display === 'none' || hides(node)) return;
+          if (style.display === 'none') return;
+          if (isFrame(node) || hides(node)) { isWhole = false; return; }
           if (button !== null) { text += ' ' + button + ' '; return; }
           if (['input', 'textarea', 'select'].includes(tagOf(node))) return;
           if (tagOf(node) === 'img') { text += ' ' + textFrom(node, 'alt') + ' '; return; }
@@ -223,7 +226,7 @@ enum PageScript {
           if (block) text += ' ';
         };
         visit(root, true);
-        return squash(text);
+        return { text: squash(text), isWhole };
       };
 
       const nameOf = (el, role) => {
@@ -895,10 +898,12 @@ enum PageScript {
         signals(token) {
           const item = resolve(token);
           if (!item) return { problem: 'stale' };
-          const el = item.el, form = formOf(el);
+          const el = item.el, form = formOf(el), shown = shownIn(el);
+          // What a field or a list of choices shows is its value, which is not told here.
+          const isTold = shown.isWhole && !item.secure && !['textfield', 'combobox'].includes(item.role);
           return {
             token: tokenFor(item), role: item.role, origin: roleAndOrigin(el)[1], label: clip(item.label, MAX_LABEL),
-            text: clip(item.role === 'textfield' || item.secure ? null : visibleText(el) || null, MAX_LABEL),
+            text: isTold ? clip(shown.text, MAX_LABEL) : null,
             secure: item.secure, isDefault: form !== null && defaultButtonOf(form) === el, submits: isSubmit(el) && form !== null,
             form: form && describeForm(form, el), around: aroundOf(el),
           };

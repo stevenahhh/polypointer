@@ -316,6 +316,22 @@ struct PageScriptTests {
         #expect(try await page.read("return r.signals('\(try await page.token("T"))').around")["inDialogOrBar"]?.string == answer)
     }
 
+    /// An empty text says that the button shows none. Null says that something in it could not be read.
+    @Test(arguments: [
+        ("<button aria-label=Close><svg width=20 height=20></svg></button>", "Close", ""), ("<button><svg width=20 height=20></svg></button>", nil, ""),
+        ("<button aria-label=Close><img src=x width=20 height=20></button>", "Close", ""), ("<button aria-label=X>Close</button>", "X", "Close"),
+        ("<button>Pay <iframe srcdoc=all width=20 height=20></iframe></button>", "Pay", nil),
+        ("<div role=button aria-label=Pay>Pay <input type=password value=hunter2></div>", "Pay", nil),
+        ("<button aria-label=Pay><iframe srcdoc=x style='display:none'></iframe></button>", "Pay", ""),
+    ] as [(String, String?, String?)])
+    func aButtonWithoutTextIsNotAnUnreadOne(html: String, label: String?, text: String?) async throws {
+        let page = try await ScriptPage(html)
+        let token = try #require(try await page.observe().first { $0["role"] == "button" }?["token"]?.string)
+        let signals = try await page.read("return r.signals('\(token)')")
+        #expect(signals["label"] == label.map { .string($0) } ?? .null)
+        #expect(signals["text"] == text.map { .string($0) } ?? .null)
+    }
+
     @Test func signalsNameTheFormAndItsDefaultButton() async throws {
         let page = try await ScriptPage("""
             <form method=post><input aria-label=Card autocomplete="billing cc-number"><input type=password aria-label=Pin>

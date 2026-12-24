@@ -77,7 +77,8 @@ public struct ElementSignals: Hashable, Sendable {
     public let clickHandlers: ClickHandlers
     /// The name for assistive software. It can differ from what is shown.
     public let label: String?
-    /// The text a person sees in the element.
+    /// The text a person sees in the element: empty when it shows none, such as a button with only an icon, and
+    /// nil when it is not known, because a part of it could not be read or it is the value of a field.
     public let visibleText: String?
     /// The texts of its item, or else of the dialog or form around it. The next action on the target is not
     /// completed when they changed, except for typing outside of an item. Outside of any item, dialog and form

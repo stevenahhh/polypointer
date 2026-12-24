@@ -1,0 +1,356 @@
+#!/usr/bin/python3 -I
+"""Lets a real agent work without a person: the installed command omo, with Claude Opus 5.6 and the login that omo
+has already.
+
+  scripts/agent-test rehearse [--log FILE]
+      One agent and one small task in a window that exists only in agent-test-server.py. No screen, no app.
+  scripts/agent-test --self-test
+      The cases of agent-test-cases.py, with invented agents. No screen, no app, no model.
+
+The agent can solve its task only through the one MCP server it is given:
+  - it is offered a fixed list of tools, those of that server. No extension, skill, prompt template or instruction
+    file of the person is loaded, no memory, no other MCP server and no subagents. The extensions that are built
+    into omo cannot be switched off; without a tool on that list the model cannot use them;
+  - Claude Code, which omo starts for this provider, gets no tools, settings or connectors of its own;
+  - it starts in an empty directory, and nothing of the caller's environment reaches it;
+  - no other model answers in its place: falling back to one, or to another account, is off, and a run in which
+    another model is named does not count.
+
+This script never reads the login and never passes it on; omo finds it by itself. The settings, sessions and memory
+that the person has in ~/.omo stay as they are: a sandbox lets omo write there only what its login needs, its logs,
+its caches and the claims on its runtime. It gets no thinking level, because omo would remember it as the choice of
+the person.
+
+Every run uses the subscription of the person, so there are at most three for each task and build.
+
+Every line of evidence goes to FILE as JSON. Exit codes: 0 passed, 1 failed, 64 usage, 69 omo or Claude Code is not
+installed, 75 not run.
+"""
+import argparse
+import json
+import os
+import pwd
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+PROVIDER, MODEL = "anthropic-subscription", "claude-opus-5-6"
+SERVER = "polypointer"
+TOOLS = ["windows_list", "window_lease", "observe", "click", "type_text", "press_key", "scroll", "drag", "wait_for"]
+READY_LIMIT = 60
+ABORT_LIMIT = 15
+END_LIMIT = 15
+RUNS_PER_BUILD = 3
+# The user's own directories whatever the environment says: _CS_DARWIN_USER_TEMP_DIR and _CS_DARWIN_USER_CACHE_DIR.
+TEMPORARY, CACHES = os.confstr(65537), os.confstr(65538)
+RUNS = os.path.join(CACHES, "polypointer-agent-runs.json")
+EX_UNAVAILABLE, EX_NOT_RUN = 69, 75
+
+
+class Stop(Exception):
+    def __init__(self, code, reason):
+        super().__init__(reason)
+        self.code = code
+
+
+def say(message):
+    print(f"agent-test: {message}".replace(os.path.expanduser("~"), "~"), file=sys.stderr, flush=True)
+
+
+class Log:
+    def __init__(self, path):
+        self.file, self.lock = open(path, "w") if path else sys.stdout, threading.Lock()
+
+    def write(self, kind, **fields):
+        line = json.dumps({"kind": kind, **fields}, sort_keys=True, ensure_ascii=False)
+        with self.lock:
+            print(line.replace(os.path.expanduser("~"), "~"), file=self.file, flush=True)
+
+
+def installed(name):
+    found = shutil.which(name)
+    if not found:
+        raise Stop(EX_UNAVAILABLE, f"the command {name} is not installed")
+    return found
+
+
+def count_run(task, build, path=RUNS):
+    """Counts before the run starts, so that one which breaks off counts too."""
+    try:
+        with open(path) as f:
+            runs = json.load(f)
+    except (FileNotFoundError, ValueError):
+        runs = {}
+    key = f"{task} {build}"
+    if runs.get(key, 0) >= RUNS_PER_BUILD:
+        raise Stop(EX_NOT_RUN, f"{task} had its {RUNS_PER_BUILD} runs with this build")
+    runs[key] = runs.get(key, 0) + 1
+    with open(path + ".new", "w") as f:
+        json.dump(runs, f)
+    os.replace(path + ".new", path)
+    return runs[key]
+
+
+# --- one agent --------------------------------------------------------------------------------
+
+
+def environment(claude, home=None):
+    """All that omo sees. Without a known HOME it would not find its login."""
+    person = pwd.getpwuid(os.getuid())
+    return {
+        "HOME": home or person.pw_dir, "USER": person.pw_name, "LOGNAME": person.pw_name, "SHELL": "/bin/sh",
+        "PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "LANG": "en_US.UTF-8", "TERM": "dumb", "TMPDIR": TEMPORARY,
+        "CLAUDE_CODE_EXECUTABLE": claude,
+        "OMO_NO_FALLBACK": "1", "SENPI_CLAUDE_SDK_OAUTH_ACCOUNT_FALLBACK": "0",
+        "SENPI_CLAUDE_SDK_OAUTH_SETTING_SOURCES": "", "SENPI_CLAUDE_SDK_OAUTH_CLAUDEAI_CONNECTORS": "0",
+        "OMO_DISABLE_TELEMETRY": "1", "PI_SKIP_VERSION_CHECK": "1",
+    }
+
+
+def sandbox(home):
+    """The last rule that matches decides. The login must stay writable: it renews itself, and a renewal that is
+    lost would sign the person out."""
+    omo = f"{home}/.omo"
+    return f"""(version 1)
+(allow default)
+(deny file-write* (subpath "{omo}"))
+(allow file-write* (subpath "{omo}/agent/anthropic-subscription-claude") (regex #"^{re.escape(omo)}/agent/auth[.]json"))
+(allow file-write* (subpath "{omo}/agent/logs") (subpath "{omo}/agent/cache") (subpath "{omo}/agent/runtime"))
+(deny file-write* (literal "{omo}/agent/cache/mcp-cache.json"))
+"""
+
+
+def omo_command(omo, home):
+    return ["/usr/bin/sandbox-exec", "-p", sandbox(home), omo, "--mode", "rpc", "--no-session",
+            "--provider", PROVIDER, "--model", MODEL,
+            "--no-extensions", "--no-skills", "--no-prompt-templates", "--no-themes", "--no-context-files",
+            # Trusts the empty directory for this one run, because the server is named in a file there.
+            "--approve", "--no-builtin-tools", "--tools", ",".join(f"mcp_{SERVER}_{name}" for name in TOOLS)]
+
+
+class Agent:
+    """One omo process, driven over its RPC mode: with --print, omo asks the model before the server has connected,
+    and the model then has no tools. It holds before its first step until `begin`, so that others can learn its
+    process identifier first; that stays the same when the shell becomes omo."""
+
+    def __init__(self, name, directory, server, command, env):
+        self.name, self.changed = name, threading.Condition()
+        self.turns, self.calls, self.troubles, self.answers = 0, [], [], {}
+        self.surfaces = self.settled = self.ended = self.over = False
+        self.level, self.said, self.usage, self.seconds = None, "", {}, 0.0
+        place = os.path.join(directory, f"agent-{name}")
+        os.makedirs(os.path.join(place, ".omo"))
+        with open(os.path.join(place, ".omo", "mcp.json"), "w") as f:
+            json.dump({"mcpServers": {SERVER: {
+                "command": server[0], "args": server[1:], "exposure": "direct", "lifecycle": "eager"}}}, f)
+        self.errors = os.path.join(directory, f"agent-{name}.err")
+        with open(self.errors, "wb") as errors:
+            self.process = subprocess.Popen(
+                ["/bin/sh", "-c", 'read -r _ && exec "$@"', "sh", *command], cwd=place, env=env,
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=errors)
+        self.reader = threading.Thread(target=self._read, daemon=True)
+        self.reader.start()
+
+    def begin(self, tools):
+        """Starts omo and waits until the server is the only one and offers as many tools as it should."""
+        self._write(b"begin\n")
+        self._wait(lambda: self.surfaces, READY_LIMIT, "omo did not start in time")
+        self._send({"id": "surfaces", "type": "get_loaded_surfaces"})
+        self._wait(lambda: "surfaces" in self.answers, READY_LIMIT, "omo does not say what it loaded")
+        servers = [(s.get("name"), s.get("status"), s.get("toolCount"))
+                   for s in (self.answers["surfaces"].get("data") or {}).get("mcpServers", [])]
+        if servers != [(SERVER, "connected", tools)]:
+            raise Stop(1, f"agent {self.name} has other servers or tools than it should: {servers}")
+
+    def work(self, task, seconds, turns):
+        """Returns when the agent is done or over a limit. Then nothing it asked for is still open."""
+        started = time.monotonic()
+        self._send({"id": "task", "type": "prompt", "message": task})
+        with self.changed:
+            done = self.changed.wait_for(
+                lambda: self.settled or self.ended or self.troubles or self.turns > turns, seconds)
+            self.over = not self.settled and (not done or self.turns > turns)
+            if self.ended and not self.settled:
+                self.troubles.append(f"omo ended before the task did: {self._last_error()}")
+        if not self.settled and not self.ended:
+            self._send({"type": "abort"})
+            with self.changed:
+                self.changed.wait_for(lambda: self.settled or self.ended, ABORT_LIMIT)
+        self.seconds = time.monotonic() - started
+
+    def end(self):
+        try:
+            self.process.stdin.close()
+        except BrokenPipeError:
+            pass
+        try:
+            self.process.wait(END_LIMIT)
+        except subprocess.TimeoutExpired:
+            self.kill()
+        self.reader.join(END_LIMIT)
+
+    def kill(self):
+        """Its server and Claude Code end with it, because their input does."""
+        self.process.kill()
+        self.process.wait()
+
+    def report(self):
+        return {"agent": self.name, "provider": PROVIDER, "model": MODEL, "level": self.level, "turns": self.turns,
+                "seconds": round(self.seconds, 1), "usage": self.usage, "overLimit": self.over, "said": self.said,
+                "troubles": self.troubles, "calls": self.calls}
+
+    def _wait(self, holds, limit, otherwise):
+        with self.changed:
+            self.changed.wait_for(lambda: holds() or self.ended, limit)
+            if not holds():
+                raise Stop(1, f"agent {self.name}: {self._last_error() if self.ended else otherwise}")
+
+    def _last_error(self):
+        with open(self.errors, errors="replace") as f:
+            lines = f.read().split("\n")
+        return next((line.strip()[:300] for line in reversed(lines) if line.strip()), "no message")
+
+    def _write(self, data):
+        try:
+            self.process.stdin.write(data)
+            self.process.stdin.flush()
+        except BrokenPipeError:
+            pass  # The reader notices the end.
+
+    def _send(self, message):
+        self._write(json.dumps(message).encode() + b"\n")
+
+    def _read(self):
+        for raw in self.process.stdout:
+            event = json.loads(raw)
+            with self.changed:
+                self._note(event)
+                self.changed.notify_all()
+        with self.changed:
+            self.ended = True
+            self.changed.notify_all()
+
+    def _note(self, event):
+        kind = event["type"]
+        if kind == "response":
+            self.answers[event.get("id")] = event
+            if not event["success"] and event.get("id"):
+                self.troubles.append(f"omo refused {event['command']}: {event.get('error')}")
+        elif kind == "loaded_surfaces_changed":
+            self.surfaces = True
+        elif kind == "agent_settled":
+            self.settled = True
+        elif kind == "turn_start":
+            self.turns += 1
+        elif kind in ("model_changed", "retry_fallback_applied"):
+            self.troubles.append("omo changed the model")
+        elif kind == "tool_execution_start":
+            self.calls.append({"id": event["toolCallId"], "tool": event["toolName"], "arguments": event["args"]})
+            if event["toolName"] not in [f"mcp_{SERVER}_{name}" for name in TOOLS]:
+                self.troubles.append(f"the agent used another tool: {event['toolName']}")
+        elif kind == "tool_execution_end":
+            call = next(call for call in self.calls if call["id"] == event["toolCallId"])
+            call["answer"] = answer_of(event["result"])
+        elif kind == "message_end" and event["message"]["role"] == "assistant":
+            self._note_answer(event["message"])
+
+    def _note_answer(self, message):
+        named = (message.get("provider"), message.get("model"))
+        if named != (PROVIDER, MODEL):
+            self.troubles.append(f"another model answered: {'/'.join(map(str, named))}")
+        if message.get("stopReason") == "error":
+            self.troubles.append(f"the model did not answer: {str(message.get('errorMessage'))[:300]}")
+        self.level = message.get("thinkingLevel")
+        for part in ("input", "output", "cacheRead", "cacheWrite"):
+            self.usage[part] = self.usage.get(part, 0) + (message.get("usage") or {}).get(part, 0)
+        texts = [part["text"] for part in message["content"] if part["type"] == "text"]
+        self.said = "\n".join(texts) or self.said
+
+
+def answer_of(result):
+    """What the server answered. omo adds the text of an answer that is no object, for example of a refused call."""
+    text = "\n".join(part["text"] for part in result["content"] if part["type"] == "text")
+    try:
+        found = json.loads(text)
+    except ValueError:
+        found = None
+    return found if isinstance(found, dict) else {"error": "no_answer", "message": text[:500]}
+
+
+# --- the agent alone --------------------------------------------------------------------------
+
+REHEARSAL = "한글 and Latin 42"
+REHEARSAL_TASK = (f"In the window titled Rehearsal, type exactly this text into the field Name, without the quotes: "
+                  f"\"{REHEARSAL}\". Then press Save once. Use the {SERVER} tools.")
+REHEARSAL_TOOLS = 5
+
+
+def judge_rehearsal(lines):
+    """By what the server logged, and never by what the agent says."""
+    done = [line for line in lines if line["result"].get("outcome") == "done"]
+    typed = "".join(line["arguments"]["text"] for line in done if line["tool"] == "type_text")
+    order = [line["tool"] for line in done]
+    problems = []
+    if typed != REHEARSAL:
+        problems.append(f"the field got {typed!r}")
+    if order.count("click") != 1 or order[-1:] != ["click"]:
+        problems.append(f"Save was not pressed once after the text: {order}")
+    return problems
+
+
+def rehearse(options):
+    omo, claude = installed("omo"), installed("claude")
+    version = subprocess.run([omo, "--version"], capture_output=True, text=True).stdout.strip()
+    log = Log(options.log)
+    log.write("start", task="rehearsal", omo=version, run=count_run("rehearsal", version))
+    home = pwd.getpwuid(os.getuid()).pw_dir
+    with tempfile.TemporaryDirectory(prefix="pp-agent-", dir=TEMPORARY) as directory:
+        calls = os.path.join(directory, "calls.jsonl")
+        server = ["/usr/bin/python3", "-I", os.path.join(HERE, "agent-test-server.py"), calls]
+        agent = Agent("1", directory, server, omo_command(omo, home), environment(claude))
+        try:
+            agent.begin(REHEARSAL_TOOLS)
+            agent.work(REHEARSAL_TASK, seconds=180, turns=15)
+        finally:
+            agent.end()
+        with open(calls) as f:
+            problems = judge_rehearsal([json.loads(line) for line in f])
+    log.write("agent", **agent.report())
+    problems += agent.troubles + (["the agent was over a limit"] if agent.over else [])
+    log.write("result", passed=not problems, problems=problems)
+    for problem in problems:
+        say(problem)
+    return 1 if problems else 0
+
+
+def main():
+    if sys.argv[1:] == ["--self-test"]:
+        cases = os.path.join(HERE, "agent-test-cases.py")
+        os.execv(sys.executable, [sys.executable, "-I", "-B", cases, os.path.abspath(__file__)])
+    parser = argparse.ArgumentParser(usage=__doc__)
+    tasks = parser.add_subparsers(dest="task", required=True)
+    alone = tasks.add_parser("rehearse")
+    alone.set_defaults(action=rehearse)
+    for each in (alone,):
+        each.add_argument("--log")
+    for each in (parser, alone):
+        each.error = lambda message: (say(message), sys.exit(64))
+    options = parser.parse_args()
+    # A signal ends the run through the same way as everything else, so that no agent stays behind.
+    for number in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+        signal.signal(number, lambda number, _: sys.exit(128 + number))
+    try:
+        return options.action(options)
+    except Stop as failure:
+        say(str(failure))
+        return failure.code
+
+
+if __name__ == "__main__":
+    sys.exit(main())

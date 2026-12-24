@@ -21,7 +21,7 @@ struct AppEdges {
     var capabilities = CapabilityReport.bundled()
     var environment = ProcessInfo.processInfo.environment
     var permissions = Permissions()
-    var drivers = Drivers.included
+    var drivers = Drivers()
     var text = AppText()
     var makeOverlay: MakeOverlay = { SeatOverlay(control: $0, directory: $1, limits: $2, promptTimeout: $3, appItems: $4) }
     var startServices: @MainActor (SystemServices) -> Void = { $0.start() }
@@ -42,7 +42,8 @@ struct AppEdges {
         let services = SystemServices(clock: clock)
         return AppEdges(
             clock: clock, services: services, capture: WindowCapture(catalog: services.catalog, clock: clock),
-            peers: Result { () throws(HostRefusal) in try SignedRelayVerifier() }
+            peers: Result { () throws(HostRefusal) in try SignedRelayVerifier() },
+            drivers: .included(services: services, clock: clock)
         )
     }
 }

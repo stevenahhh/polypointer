@@ -54,7 +54,7 @@ import Testing
         let condition = ["kind": "text_present", "text": "x"]
         #expect(try await agent.call("wait_for", ["condition": condition])["error"] as? String == "no_elements")
         #expect(app.menuTitles.contains("Agents can only look"))
-        #expect(Drivers.included.backends.isEmpty)
+        #expect(Drivers().backends.isEmpty)
         await app.stop()
     }
 

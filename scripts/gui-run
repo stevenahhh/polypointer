@@ -1,7 +1,7 @@
 #!/usr/bin/python3 -I
 """Screen safety runner: every command that shows a window or posts an event runs through it.
 
-usage: scripts/gui-run [--timeout SECONDS] COMMAND [ARGS...]
+usage: scripts/gui-run [--timeout SECONDS] [--log-dir DIR] COMMAND [ARGS...]
 
 COMMAND "ProbeDriver" launches the installed ~/Applications/PolypointerProbes/ProbeDriver.app
 through LaunchServices, so macOS judges the app's own permission grants rather than the
@@ -9,6 +9,11 @@ terminal's. Its stdout and stderr come back through FIFOs, its exit code through
 and SIGINT, SIGTERM and SIGHUP are forwarded to it. Any other COMMAND (scripts/e2e, CompatSuite)
 runs as a child process group, watched by a ProbeDriver `sentinel` instance; the child must tag
 the events it posts with POLY_EVENT_TAG (or post them to a process, which the tap never sees).
+
+Gate logs: ProbeDriver writes the log of a gate run into a new file in Gates/logs, and gui-run enters
+it into the gate file right after the run, whatever its result. --log-dir sends the log of a failure
+drill elsewhere. `selftest` keeps a log only with --log-dir. If ProbeDriver was killed, gui-run closes
+its log with the cause; if gui-run was killed too, the guardian or the next gui-run does.
 
 Rules ("Verification strategy" in the plan):
   - one run at a time: an exclusive flock, released by the kernel when a run dies, so a stale
@@ -65,10 +70,13 @@ import tempfile
 import threading
 import time
 
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+GATE_LOGS = os.path.join(REPO, "Gates", "logs")
 IDLE_REQUIRED = 60.0
 WATCH_INTERVAL = 0.1
 INPUT_TOLERANCE = 0.5
 KILL_GRACE = 5.0
+GUARDIAN_GRACE = 2.0
 PID_WAIT = 15.0
 SENTINEL_WAIT = 15.0
 HEARTBEAT_STALE = 1.0
@@ -84,55 +92,6 @@ FORWARDED_HOOKS = ("POLY_FAKE_HUMAN_AFTER", "POLY_STALL_MAIN_MS", "POLY_HANG_BEF
                    "POLY_DISABLE_TAP_AFTER")
 LOCK_PATH = os.path.join(tempfile.gettempdir(), "polypointer-gui-run.lock")
 RUN_DIR_PREFIX = "pp-run-"  # run directories left by a run that died are removed under the lock
-
-# Waits for gui-run to end. Then it stops a child command's process group, or, without one, the
-# harness processes named in the run directory that did not end by themselves within 2 s.
-GUARDIAN = r"""
-import os, select, signal, subprocess, sys
-runner, group, probe_dir, run_dir = int(sys.argv[1]), int(sys.argv[2]), sys.argv[3], sys.argv[4]
-signal.signal(signal.SIGTERM, lambda *_: os._exit(0))
-def wait_exit(pid, timeout):
-    kq = select.kqueue()
-    try:
-        kq.control([select.kevent(pid, select.KQ_FILTER_PROC, select.KQ_EV_ADD | select.KQ_EV_ONESHOT,
-                                  select.KQ_NOTE_EXIT)], 1, timeout)
-    except OSError:
-        pass
-def harness():
-    found = []
-    for name in ("pid", "target.pid"):
-        try:
-            with open(os.path.join(run_dir, name)) as f:
-                found.append(int(f.read()))
-        except (OSError, ValueError):
-            pass
-    return found
-wait_exit(runner, None)
-if group:
-    for sig in (signal.SIGTERM, signal.SIGKILL):
-        try:
-            os.killpg(group, sig)
-        except ProcessLookupError:
-            break
-        wait_exit(group, 5.0)
-else:
-    pids = harness()
-    if pids:
-        wait_exit(pids[0], 2.0)
-    for pid in dict.fromkeys(pids + harness()):
-        comm = subprocess.run(["ps", "-p", str(pid), "-o", "comm="], capture_output=True, text=True).stdout
-        if comm.strip().startswith(probe_dir + "/"):
-            try:
-                os.kill(pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
-"""
-
-
-def start_guardian(run, group=0):
-    return subprocess.Popen(
-        ["/usr/bin/python3", "-I", "-c", GUARDIAN, str(os.getpid()), str(group), PROBE_DIR, run.run_dir],
-        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, start_new_session=True)
 
 
 def say(message):
@@ -302,6 +261,44 @@ def stop_harness_process(pid, sig=signal.SIGTERM):
         wait_exit(pid, 2)
 
 
+def signal_group(group, sig):
+    """False when nothing is left to signal (EPERM: only zombies are)."""
+    try:
+        os.killpg(group, sig)
+        return True
+    except (ProcessLookupError, PermissionError):
+        return False
+
+
+def start_guardian(run, group=0):
+    return subprocess.Popen(
+        ["/usr/bin/python3", "-I", os.path.abspath(__file__), "--guardian", str(os.getpid()), str(group), PROBE_DIR,
+         run.run_dir],
+        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, start_new_session=True)
+
+
+def guard(runner, group, probe_dir, run_dir):
+    """The guardian process. It waits for gui-run to end, which normally terminates it first. Then it stops
+    a child command's process group, or, without one, the harness processes named in the run directory
+    that did not end by themselves in time, and closes their log."""
+    signal.signal(signal.SIGTERM, lambda *_: os._exit(0))
+    wait_exit(runner, None)
+    if group:
+        if signal_group(group, signal.SIGTERM):
+            wait_exit(group, KILL_GRACE)
+            signal_group(group, signal.SIGKILL)
+        return 0
+    driver = read_int(os.path.join(run_dir, "pid"))
+    if driver:
+        wait_exit(driver, GUARDIAN_GRACE)
+    for pid in (driver, read_int(os.path.join(run_dir, "target.pid"))):
+        if pid and executable_of(pid).startswith(probe_dir + os.sep):
+            os.kill(pid, signal.SIGKILL)
+            wait_exit(pid, GUARDIAN_GRACE)
+    close_log(read_text(os.path.join(run_dir, "log")), "runnerGone")
+    return 0
+
+
 def harness_processes():
     out = subprocess.run(["ps", "-axo", "pid=,comm="], capture_output=True, text=True).stdout
     found = []
@@ -312,11 +309,18 @@ def harness_processes():
     return found
 
 
-def read_int(path):
+def read_text(path):
     try:
         with open(path) as f:
-            return int(f.read().strip())
-    except (FileNotFoundError, ValueError):
+            return f.read().strip()
+    except FileNotFoundError:
+        return None
+
+
+def read_int(path):
+    try:
+        return int(read_text(path) or "")
+    except ValueError:
         return None
 
 
@@ -324,6 +328,53 @@ def signing_identifier(path):
     out = subprocess.run(["codesign", "-dv", path], capture_output=True, text=True)
     match = re.search(r"^Identifier=(.+)$", out.stderr, re.MULTILINE)
     return match.group(1) if match else None
+
+
+# --- gate logs ------------------------------------------------------------------------------
+
+def close_log(path, cause, at=None):
+    """Adds the abort line to a log whose ProbeDriver is gone, unless it is closed. A last line that was
+    cut off while it was written is dropped, and the abort line says so."""
+    if not path or not os.path.isfile(path) or os.path.islink(path):
+        return
+    name = os.path.basename(path)
+    with open(path, "r+b") as f:
+        data = f.read()
+        whole = data[:data.rfind(b"\n") + 1]
+        try:
+            lines = [json.loads(line) for line in whole.splitlines()]
+            if lines and lines[-1]["type"] in ("summary", "abort"):
+                return
+            last = max((line.get("t", line.get("startedAt", 0)) for line in lines), default=0)
+        except (ValueError, LookupError, TypeError, AttributeError):
+            return say(f"{name} is not a readable log; left as it is")
+        if not lines:
+            return say(f"{name} is empty: its run ended before it began")
+        line = {"cause": cause, "t": max(at or time.time(), last + 1e-5), "type": "abort"}
+        if len(whole) < len(data):
+            line["detail"] = {"droppedBytes": len(data) - len(whole)}
+        f.truncate(len(whole))
+        f.seek(len(whole))
+        f.write(json.dumps(line, sort_keys=True).encode() + b"\n")
+    say(f"closed {name}: {cause}")
+
+
+def close_stale_logs(directory):
+    """Logs that a killed gui-run left open. Safe under the screen lock: no run is writing."""
+    for path in sorted(glob.glob(os.path.join(directory, "*.jsonl"))):
+        close_log(path, "runnerGone")
+
+
+def record_log(path):
+    """Enters a new log in Gates/logs into its gate file; False when that failed."""
+    if not path or os.path.dirname(path) != GATE_LOGS:
+        return True
+    gate = os.path.basename(path).rpartition("-")[0]
+    done = subprocess.run([os.path.join(REPO, "scripts", "check-gates"), "--update",
+                           os.path.join(REPO, "Gates", gate + ".json")], capture_output=True, text=True)
+    for line in (done.stdout + done.stderr).splitlines():
+        say(line)
+    return done.returncode == 0
 
 
 # --- the run --------------------------------------------------------------------------------
@@ -342,11 +393,13 @@ def acquire_lock():
 
 
 class Run:
-    def __init__(self, run_dir):
+    def __init__(self, run_dir, log_dir=None):
         self.run_dir = run_dir
+        self.log_dir = log_dir
         self.signal = None
         self.human = None
         self.human_at = None
+        self.cause = None  # for a log that ProbeDriver could not close itself
         self.failure = None
         self.timed_out = False
         self.deadline = None
@@ -379,12 +432,14 @@ class Run:
     def on_signal(self, sig, _frame):
         if self.signal is None:
             self.signal = sig
+            self.cause = self.cause or "signal"
             say(f"received signal {sig}; stopping the command")
         self.stop(signal.SIGTERM if sig == signal.SIGHUP else sig)
 
-    def on_input(self, why, at=None):
+    def on_input(self, why, at=None, cause="humanInput"):
         if self.human is None:
             self.human, self.human_at = why, at
+            self.cause = self.cause or cause
             say(f"aborting: {why}")
         self.stop(signal.SIGTERM)
 
@@ -392,6 +447,7 @@ class Run:
         """Nobody watches for the owner's input any more, and a frozen driver cannot clean up."""
         if self.human is None:
             self.human = why
+            self.cause = self.cause or "heartbeatLost"
             say(f"aborting: {why}")
         self.aborted.set()
         with self.lock:
@@ -410,17 +466,18 @@ class Run:
 
     def on_timeout(self):
         self.timed_out = True
+        self.cause = self.cause or "timeout"
         with open(self.file("timeout"), "w") as f:  # tells the driver that this is not an outside abort
             f.write("1\n")
         say("timed out; stopping the command")
         self.stop(signal.SIGTERM)
 
     def read_human(self):
+        """(when, cause, reason) of an abort by ProbeDriver's sentinel, or None."""
         try:
-            with open(self.file("human")) as f:
-                stamp, _, reason = f.read().strip().partition(" ")
-            return float(stamp), reason
-        except (FileNotFoundError, ValueError):
+            stamp, cause, reason = (read_text(self.file("human")) or "").split(" ", 2)
+            return float(stamp), cause, reason
+        except ValueError:
             return None
 
 
@@ -457,7 +514,7 @@ class Monitor(threading.Thread):
                 return run.on_input("simulated hardware input (POLY_FAKE_INPUT_AFTER)")
             human = run.read_human()
             if human:
-                return run.on_input(f"ProbeDriver's event tap: {human[1]}", human[0])
+                return run.on_input(f"ProbeDriver's event tap: {human[2]}", human[0], human[1])
             if not run.handed_off.is_set():
                 # Look for the tap first, then sample: input between the two is seen by both.
                 tap_running = os.path.exists(run.file("sentinel"))
@@ -520,6 +577,8 @@ class DriverApp:
         self.out = FifoPump(run.file("out"), stdout)
         self.err = FifoPump(run.file("err"), sys.stderr.buffer)
         command = ["/usr/bin/open", "-n", "-W", "-g", "-o", self.out.path, "--stderr", self.err.path]
+        if run.log_dir:
+            env = [*env, f"POLY_LOG_DIR={run.log_dir}"]
         for item in [f"POLY_RUN_DIR={run.run_dir}", f"POLY_RUNNER_PID={os.getpid()}", *env]:
             command += ["--env", item]
         for hook in FORWARDED_HOOKS:
@@ -601,9 +660,11 @@ def run_driver(arguments, run):
         run.target = None
     human = run.read_human()
     if human:
-        run.human = run.human or f"ProbeDriver's event tap: {human[1]}"
+        run.human = run.human or f"ProbeDriver's event tap: {human[2]}"
         run.human_at = human[0]
         run.ended_at = ended
+        run.cause = run.cause or human[1]
+    close_log(read_text(run.file("log")), run.cause or "driverDied", ended)
     target = read_int(run.file("target.pid"))
     if target and alive(target):
         say(f"ProbeTarget {target} outlived the driver; stopping it")
@@ -648,10 +709,7 @@ def run_child(command, run):
     guardian = start_guardian(run, group=child.pid)
 
     def deliver(sig):
-        try:
-            os.killpg(child.pid, sig)
-        except ProcessLookupError:
-            pass
+        signal_group(child.pid, sig)
 
     with run.lock:
         run.target = deliver
@@ -672,26 +730,32 @@ def run_child(command, run):
         run.target = None
     human = run.read_human()
     if human and not run.human:
-        run.human, run.human_at = f"ProbeDriver's event tap: {human[1]}", human[0]
+        run.human, run.human_at = f"ProbeDriver's event tap: {human[2]}", human[0]
     return code if code >= 0 else 128 - code
 
 
 def parse(argv):
-    timeout = DEFAULT_TIMEOUT
-    rest = list(argv)
-    if rest[:1] == ["--timeout"]:
+    timeout, log_dir, rest = DEFAULT_TIMEOUT, None, list(argv)
+    while rest[:1] in (["--timeout"], ["--log-dir"]):
         if len(rest) < 2:
-            raise SystemExit("gui-run: --timeout needs seconds")
-        timeout = float(rest[1])
+            raise SystemExit(f"gui-run: {rest[0]} needs a value")
+        if rest[0] == "--timeout":
+            timeout = float(rest[1])
+        else:
+            log_dir = os.path.abspath(rest[1])
         rest = rest[2:]
     if not rest or rest[0] in ("-h", "--help"):
         print(__doc__, file=sys.stderr)
         raise SystemExit(64)
-    return timeout, rest
+    if log_dir is None and rest[0] == "ProbeDriver" and rest[1:2] not in (["selftest"], ["preflight"]):
+        log_dir = GATE_LOGS
+    return timeout, log_dir, rest
 
 
 def main(argv):
-    timeout, command = parse(argv)
+    if argv[:1] == ["--guardian"]:
+        return guard(int(argv[1]), int(argv[2]), argv[3], argv[4])
+    timeout, log_dir, command = parse(argv)
     is_driver = command[0] == "ProbeDriver"
     screen_free = tuple(command[:2]) in SCREEN_FREE
     if not os.path.isdir(DRIVER_APP) or signing_identifier(DRIVER_APP) != DRIVER_ID:
@@ -703,6 +767,8 @@ def main(argv):
         stop_harness_process(pid)
     for stale in glob.glob(os.path.join(tempfile.gettempdir(), RUN_DIR_PREFIX + "*")):
         shutil.rmtree(stale, ignore_errors=True)
+    for directory in {GATE_LOGS, log_dir} - {None}:
+        close_stale_logs(directory)
 
     baseline_idle, baseline_time = real_idle(), time.monotonic()
     if not screen_free:
@@ -712,7 +778,9 @@ def main(argv):
             os.close(lock_fd)
             return EX_NOT_RUN
 
-    run = Run(tempfile.mkdtemp(prefix=RUN_DIR_PREFIX))
+    if log_dir:
+        os.makedirs(log_dir, exist_ok=True)
+    run = Run(tempfile.mkdtemp(prefix=RUN_DIR_PREFIX), log_dir)
     run.ended_at = None
     run.deadline = time.monotonic() + timeout
     monitor = None if screen_free else Monitor(run, baseline_idle, baseline_time)
@@ -748,6 +816,8 @@ def main(argv):
         left = harness_processes()
         for pid in left:
             stop_harness_process(pid)
+        if not record_log(read_text(run.file("log"))) and code == 0:
+            code, reason = 1, "the log was not entered into the gate file"
         result = {"exit": code, "reason": reason, "front": front, "previousFrontPid": run.previous_pid,
                   "harnessLeft": len(left)}
         if run.unwatched is not None:

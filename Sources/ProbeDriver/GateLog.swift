@@ -4,16 +4,44 @@ import Foundation
 import os
 
 /// Writes the JSONL log that scripts/check-gates recomputes verdicts from (Gates/README.md).
-/// It records facts only; the checker alone decides which trials count. One log per run, on
-/// standard output: the meta line, the harness processes, the trials, and a closing summary or
-/// abort line. A log without a closing line, or with fewer trials than planned, cannot support go.
+/// It records facts only; the checker alone decides which trials count. One log per run: the meta
+/// line, the harness processes, a start and an end line per trial, and a closing summary or abort
+/// line. Each line goes to a new file `<gate>-<number>.jsonl` in POLY_LOG_DIR, which scripts/gui-run
+/// sets, in one unbuffered write, and to standard output for whoever watches the run. The file
+/// survives the death of this process and of the runner; gui-run then adds the closing line.
 final class GateLog: @unchecked Sendable {
     enum Role: String { case driver, target, app }
-    enum AbortCause: String { case humanInput, tapLost, signal, runnerGone, timeout }
+    enum AbortCause: String {
+        case pointerMoved, humanInput, secureInput, tapLost, signal, runnerGone, timeout, driverStopped
+    }
 
     /// An activation by a process shown to be outside the harness; see `outsideActivation`.
     struct Interference {
         fileprivate let json: [String: Any]
+    }
+
+    /// A trial that has started. Until `end` the log shows it as unfinished, whatever happens.
+    struct Trial {
+        fileprivate let log: GateLog
+        fileprivate let sub: String
+        fileprivate let index: Int
+
+        /// Records the outcome; true when nothing interfered. A required metric that could not be
+        /// measured goes into `notMeasured` with the reason, never into `metrics`.
+        @discardableResult
+        func end(
+            pass: Bool, metrics: [String: Double], notMeasured: [String: String] = [:],
+            interference: [Interference] = [], detail: [String: Any] = [:]
+        ) -> Bool {
+            var line: [String: Any] = [
+                "type": "end", "sub": sub, "index": index, "interference": interference.map(\.json), "pass": pass,
+                "metrics": metrics,
+            ]
+            if !notMeasured.isEmpty { line["notMeasured"] = notMeasured }
+            if !detail.isEmpty { line["detail"] = detail }
+            log.end(line, pass: pass)
+            return interference.isEmpty
+        }
     }
 
     private static let active = OSAllocatedUnfairLock<GateLog?>(initialState: nil)
@@ -24,13 +52,27 @@ final class GateLog: @unchecked Sendable {
     private var trials = 0
     private var passes = 0
     private var lastTime = 0.0
+    private var running = false
     private var closed = false
+    private let file: Int32?
 
-    /// `planned` is the number of trials this run sets out to record.
-    init(gate: String, settings: [String: Any], planned: Int, batch: Int = 1) {
+    /// `planned` is the number of valid trials this run sets out to record: trials that acted without
+    /// interference. Nil when the log file cannot be created; then nothing may be measured.
+    init?(gate: String, settings: [String: Any], planned: Int) {
+        var number = 1
+        if let directory = ProcessInfo.processInfo.environment["POLY_LOG_DIR"] {
+            guard let created = Self.createFile(gate: gate, in: directory) else {
+                Run.say("cannot create a new log for " + gate)
+                return nil
+            }
+            file = created.descriptor
+            number = created.number
+        } else {
+            file = nil
+        }
         write([
-            "type": "meta", "gate": gate, "osBuild": Self.osBuild, "build": Self.build, "settings": settings,
-            "batch": batch, "runId": UUID().uuidString, "startedAt": startedAt, "planned": planned,
+            "type": "meta", "gate": gate, "number": number, "osBuild": Self.osBuild, "build": Self.build,
+            "settings": settings, "startedAt": startedAt, "planned": planned,
         ])
         process(getpid(), role: .driver)
         Self.active.withLock { $0 = self }
@@ -42,34 +84,50 @@ final class GateLog: @unchecked Sendable {
         write(["type": "process", "pid": Int(pid), "role": role.rawValue])
     }
 
-    /// Records one trial; true when it acted without interference. A trial whose precondition failed
-    /// did not act, so it takes no metrics. A required metric that could not be measured goes into
-    /// `notMeasured` with the reason, never into `metrics`.
-    @discardableResult
-    func trial(
-        sub: String, preconditions: [String: Bool], interference: [Interference] = [], pass: Bool = false,
-        metrics: [String: Double] = [:], notMeasured: [String: String] = [:], variant: String? = nil,
-        detail: [String: Any] = [:]
-    ) -> Bool {
-        let acted = preconditions.values.allSatisfy { $0 }
-        precondition(acted || (metrics.isEmpty && notMeasured.isEmpty && !pass), "a trial that did not act has no outcome")
-        var line: [String: Any] = [
-            "type": "trial", "sub": sub, "preconditions": preconditions, "interference": interference.map(\.json),
-            "pass": pass, "metrics": metrics,
-        ]
-        if !notMeasured.isEmpty { line["notMeasured"] = notMeasured }
+    /// Starts a trial: call it after checking the preconditions and before the trial acts.
+    func start(sub: String, preconditions: [String: Bool], variant: String? = nil) -> Trial {
+        precondition(preconditions.values.allSatisfy { $0 }, "a trial whose precondition failed is skipped")
+        return Trial(log: self, sub: sub, index: begin(["type": "start"], sub, preconditions, variant))
+    }
+
+    /// Records a trial that did not act because a precondition failed.
+    func skip(
+        sub: String, preconditions: [String: Bool], interference: [Interference] = [], variant: String? = nil
+    ) {
+        precondition(preconditions.values.contains(false), "a trial whose preconditions hold is started")
+        _ = begin(["type": "skip", "interference": interference.map(\.json)], sub, preconditions, variant)
+    }
+
+    private func begin(
+        _ fields: [String: Any], _ sub: String, _ preconditions: [String: Bool], _ variant: String?
+    ) -> Int {
+        var line = fields
+        line["sub"] = sub
+        line["preconditions"] = preconditions
         if let variant { line["variant"] = variant }
-        if !detail.isEmpty { line["detail"] = detail }
-        lock.withLock {
-            guard !closed else { return }
-            lastIndex[sub, default: 0] += 1
+        return lock.withLock {
+            precondition(!running, "the previous trial has not ended")
+            guard !closed else { return 0 }
+            let index = lastIndex[sub, default: 0] + 1
+            lastIndex[sub] = index
             trials += 1
-            if pass { passes += 1 }
-            line["index"] = lastIndex[sub]
+            running = fields["type"] as? String == "start"
+            line["index"] = index
             line["t"] = nextTime()
-            Self.emit(line)
+            emit(line)
+            return index
         }
-        return acted && interference.isEmpty
+    }
+
+    private func end(_ line: [String: Any], pass: Bool) {
+        lock.withLock {
+            guard !closed else {
+                return Run.say("a trial ended (pass \(pass)) after its log was closed, which shows it as unfinished")
+            }
+            running = false
+            if pass { passes += 1 }
+            emit(line.merging(["t": nextTime()]) { $1 })
+        }
     }
 
     func note(_ text: String, detail: [String: Any] = [:]) {
@@ -78,14 +136,16 @@ final class GateLog: @unchecked Sendable {
         write(line)
     }
 
-    /// Closes the log of a run that did what it set out to do, whatever the trials showed.
+    /// Closes the log of a run that did what it set out to do, whatever the trials showed. A run that
+    /// gives up returns an exit code instead, and `Run.finish` closes the log as driverStopped.
     func finish(detail: [String: Any] = [:]) {
         lock.withLock {
             guard !closed else { return }
+            precondition(!running, "the last trial has not ended")
             closed = true
             var line: [String: Any] = ["type": "summary", "t": nextTime(), "trials": trials, "passes": passes]
             if !detail.isEmpty { line["detail"] = detail }
-            Self.emit(line)
+            emit(line)
         }
     }
 
@@ -96,7 +156,7 @@ final class GateLog: @unchecked Sendable {
         defer { log.lock.unlock() }
         guard !log.closed else { return }
         log.closed = true
-        emit(["type": "abort", "t": log.nextTime(), "cause": cause.rawValue])
+        log.emit(["type": "abort", "t": log.nextTime(), "cause": cause.rawValue])
     }
 
     /// The activation of `pid` as interference, or nil when the process is not shown to be outside the
@@ -131,11 +191,34 @@ final class GateLog: @unchecked Sendable {
     }
 
     private func write(_ line: [String: Any]) {
-        lock.withLock { if !closed { Self.emit(line) } }
+        lock.withLock { if !closed { emit(line) } }
     }
 
-    private static func emit(_ object: [String: Any]) {
+    /// Call it with the lock held. A run whose log cannot be written must not go on.
+    private func emit(_ object: [String: Any]) {
+        if let file, !Run.write(object, to: file) {
+            Run.say("cannot write the log; stopping")
+            _exit(ExitCode.failure)
+        }
         Run.write(object, to: STDOUT_FILENO)
+    }
+
+    /// Creates the next `<gate>-<number>.jsonl`. O_EXCL: an existing log is never opened for writing.
+    private static func createFile(gate: String, in directory: String) -> (descriptor: Int32, number: Int)? {
+        guard let names = try? FileManager.default.contentsOfDirectory(atPath: directory) else { return nil }
+        let numbers = names.filter { $0.hasPrefix("\(gate)-") && $0.hasSuffix(".jsonl") }
+            .compactMap { Int($0.dropFirst(gate.count + 1).dropLast(6)) }
+        var number = (numbers.max() ?? 0) + 1
+        while true {
+            let path = "\(directory)/\(gate)-\(number).jsonl"
+            let descriptor = open(path, O_WRONLY | O_CREAT | O_EXCL | O_APPEND, 0o644)
+            if descriptor >= 0 {
+                Run.writeRunFile("log", path)
+                return (descriptor, number)
+            }
+            guard errno == EEXIST else { return nil }
+            number += 1
+        }
     }
 
     static let osBuild: String = {

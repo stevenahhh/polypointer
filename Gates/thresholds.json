@@ -1,11 +1,9 @@
 {
-  "version": 3,
+  "version": 4,
   "gates": {
     "selftest": {
       "optionalFailuresDecide": false,
-      "settings": {
-
-      },
+      "settings": {},
       "subs": {
         "control": {
           "required": true,
@@ -13,6 +11,7 @@
           "belowMinTrials": "untested",
           "minPassRate": 1.0,
           "maxInvalidShare": 0.1,
+          "maxTrialSeconds": 10,
           "preconditions": ["aFront", "aKey", "targetActive", "targetFrontmost"],
           "interference": ["otherProcessActivation"],
           "metrics": {
@@ -45,6 +44,7 @@
           "belowMinTrials": "no-go",
           "minPassRate": 1.0,
           "maxInvalidShare": 0.05,
+          "maxTrialSeconds": 10,
           "preconditions": ["aFront", "aKey", "targetActive", "targetFrontmost"],
           "interference": ["otherProcessActivation"],
           "metrics": {
@@ -60,6 +60,7 @@
           "belowMinTrials": "untested",
           "minPassRate": 0.0,
           "maxInvalidShare": 0.05,
+          "maxTrialSeconds": 10,
           "preconditions": ["aFront", "aKey", "targetActive", "targetFrontmost"],
           "interference": [],
           "metrics": {
@@ -76,6 +77,7 @@
           "belowMinTrials": "untested",
           "minPassRate": 1.0,
           "maxInvalidShare": 0.05,
+          "maxTrialSeconds": 10,
           "preconditions": ["targetInactive"],
           "interference": [],
           "metrics": {
@@ -89,6 +91,7 @@
           "belowMinTrials": "untested",
           "minPassRate": 1.0,
           "maxInvalidShare": 0.05,
+          "maxTrialSeconds": 10,
           "preconditions": ["aFront", "aKey", "targetActive", "targetFrontmost"],
           "interference": [],
           "metrics": {
@@ -102,6 +105,7 @@
           "belowMinTrials": "untested",
           "minPassRate": 1.0,
           "maxInvalidShare": 0.05,
+          "maxTrialSeconds": 10,
           "preconditions": ["aFront", "aKey", "targetActive", "targetFrontmost"],
           "interference": [],
           "metrics": {
@@ -125,6 +129,7 @@
           "belowMinTrials": "no-go",
           "minPassRate": 1.0,
           "maxInvalidShare": 0.05,
+          "maxTrialSeconds": 10,
           "preconditions": ["aFront", "aKey", "targetActive", "targetFrontmost"],
           "interference": ["otherProcessActivation"],
           "metrics": {
@@ -151,6 +156,7 @@
           "belowMinTrials": "untested",
           "minPassRate": 1.0,
           "maxInvalidShare": 0.05,
+          "maxTrialSeconds": 10,
           "preconditions": ["aFront", "aKey", "targetActive", "targetFrontmost"],
           "interference": ["otherProcessActivation"],
           "metrics": {
@@ -167,6 +173,7 @@
           "belowMinTrials": "untested",
           "minPassRate": 1.0,
           "maxInvalidShare": 0.05,
+          "maxTrialSeconds": 60,
           "preconditions": ["aFront", "aKey", "targetActive", "targetFrontmost", "koreanInputSource"],
           "interference": [],
           "metrics": {
@@ -180,7 +187,8 @@
           "minValidTrials": 1,
           "belowMinTrials": "untested",
           "minPassRate": 0.0,
-          "maxInvalidShare": 0.05,
+          "maxInvalidShare": 0.5,
+          "maxTrialSeconds": 60,
           "preconditions": ["aFront", "aKey", "targetActive", "targetFrontmost", "koreanInputSource"],
           "interference": [],
           "metrics": {"corruptions": {"range": [0, null], "integer": true}},
@@ -192,6 +200,7 @@
           "belowMinTrials": "untested",
           "minPassRate": 1.0,
           "maxInvalidShare": 0.05,
+          "maxTrialSeconds": 10,
           "preconditions": ["aFront", "aKey", "targetActive", "targetFrontmost"],
           "interference": [],
           "metrics": {
@@ -207,6 +216,7 @@
           "belowMinTrials": "untested",
           "minPassRate": 1.0,
           "maxInvalidShare": 0.05,
+          "maxTrialSeconds": 10,
           "preconditions": ["aFront", "aKey", "targetActive", "targetFrontmost"],
           "interference": [],
           "metrics": {
@@ -222,6 +232,7 @@
           "belowMinTrials": "untested",
           "minPassRate": 1.0,
           "maxInvalidShare": 0.05,
+          "maxTrialSeconds": 10,
           "preconditions": ["aFront", "aKey", "targetActive", "targetFrontmost"],
           "interference": [],
           "metrics": {
@@ -237,6 +248,7 @@
           "belowMinTrials": "untested",
           "minPassRate": 1.0,
           "maxInvalidShare": 0.05,
+          "maxTrialSeconds": 10,
           "preconditions": ["aFront", "aKey", "targetActive", "targetFrontmost"],
           "interference": [],
           "metrics": {
@@ -251,6 +263,7 @@
           "belowMinTrials": "untested",
           "minPassRate": 1.0,
           "maxInvalidShare": 0.05,
+          "maxTrialSeconds": 10,
           "preconditions": ["aFront", "aKey", "targetActive", "targetFrontmost"],
           "interference": [],
           "metrics": {
@@ -266,10 +279,21 @@
           "belowMinTrials": "untested",
           "minPassRate": 1.0,
           "maxInvalidShare": 0.05,
+          "maxTrialSeconds": 10,
           "preconditions": ["aFront", "aKey", "targetActive", "targetFrontmost", "secureInputOn"],
           "interference": [],
           "metrics": {"roundTripsStarted": {"range": [0, null], "integer": true, "bounds": {"sum": {"max": 0}}}}
         }
+      }
+    },
+    "key-hold-private": {
+      "like": "key-hold",
+      "requiresGates": ["same-app-focus-private"],
+      "settings": {
+        "accelerators": null,
+        "inject": "none",
+        "keysPerSecond": 15,
+        "recipe": null
       }
     },
     "browser-background": {
@@ -287,6 +311,7 @@
           "belowMinTrials": "untested",
           "minPassRate": 1.0,
           "maxInvalidShare": 0.1,
+          "maxTrialSeconds": 60,
           "preconditions": ["otherAppFrontmost"],
           "interference": [],
           "metrics": {
@@ -300,6 +325,7 @@
           "belowMinTrials": "untested",
           "minPassRate": 1.0,
           "maxInvalidShare": 0.1,
+          "maxTrialSeconds": 30,
           "preconditions": ["otherAppFrontmost", "windowCovered"],
           "interference": [],
           "metrics": {
@@ -314,6 +340,7 @@
           "belowMinTrials": "untested",
           "minPassRate": 1.0,
           "maxInvalidShare": 0.1,
+          "maxTrialSeconds": 30,
           "preconditions": ["otherAppFrontmost", "windowCovered"],
           "interference": [],
           "metrics": {
@@ -329,6 +356,7 @@
           "belowMinTrials": "untested",
           "minPassRate": 1.0,
           "maxInvalidShare": 0.1,
+          "maxTrialSeconds": 30,
           "preconditions": ["otherAppFrontmost", "windowCovered"],
           "interference": [],
           "metrics": {
@@ -344,6 +372,7 @@
           "belowMinTrials": "untested",
           "minPassRate": 1.0,
           "maxInvalidShare": 0.1,
+          "maxTrialSeconds": 30,
           "preconditions": ["otherAppFrontmost", "windowMinimized"],
           "interference": [],
           "metrics": {
@@ -358,6 +387,7 @@
           "belowMinTrials": "untested",
           "minPassRate": 1.0,
           "maxInvalidShare": 0.1,
+          "maxTrialSeconds": 30,
           "preconditions": ["otherAppFrontmost", "windowOnOtherSpace"],
           "interference": [],
           "metrics": {
@@ -370,9 +400,7 @@
     },
     "mouse-seize": {
       "optionalFailuresDecide": false,
-      "settings": {
-
-      },
+      "settings": {},
       "subs": {
         "seize": {
           "required": true,
@@ -380,6 +408,8 @@
           "belowMinTrials": "untested",
           "minPassRate": 1.0,
           "maxInvalidShare": 0,
+          "maxTrialSeconds": 300,
+          "measuresCursor": true,
           "preconditions": [],
           "interference": [],
           "metrics": {

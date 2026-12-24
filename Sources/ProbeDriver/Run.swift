@@ -15,7 +15,8 @@ enum ExitCode {
 /// runner; its exit aborts this run). Run files in POLY_RUN_DIR, the protocol with gui-run:
 ///   pid, target.pid   written by this process          exit       exit status
 ///   sentinel          HumanSentinel is watching          heartbeat  sentinel heartbeat (mtime)
-///   human             "<epoch> <reason>", run aborted    handoff    written by gui-run: go ahead
+///   human             "<epoch> <cause> <reason>"         handoff    written by gui-run: go ahead
+///   log               path of the gate log (GateLog)
 ///   timeout           written by gui-run before it stops a run that took too long
 @MainActor
 enum Run {
@@ -64,6 +65,7 @@ enum Run {
     }
 
     static func finish(_ code: Int32) -> Never {
+        GateLog.abortActive(.driverStopped)  // no effect on a log that is closed
         if !finishing {
             finishing = true
             for action in exitActions.reversed() { action() }
@@ -125,20 +127,23 @@ enum Run {
         write(Data("ProbeDriver: \(message.replacingOccurrences(of: home, with: "~"))\n".utf8), to: STDERR_FILENO)
     }
 
-    nonisolated static func write(_ object: [String: Any], to fd: Int32) {
+    @discardableResult
+    nonisolated static func write(_ object: [String: Any], to fd: Int32) -> Bool {
         write(try! JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]) + Data([0x0A]), to: fd)
     }
 
     /// Plain writes: FileHandle raises an exception when the runner that reads the pipe is gone.
-    private nonisolated static func write(_ data: Data, to fd: Int32) {
+    @discardableResult
+    private nonisolated static func write(_ data: Data, to fd: Int32) -> Bool {
         data.withUnsafeBytes { raw in
             var offset = 0
             while offset < raw.count {
                 let n = Darwin.write(fd, raw.baseAddress! + offset, raw.count - offset)
                 if n < 0 && errno == EINTR { continue }
-                if n <= 0 { return }
+                if n <= 0 { return false }
                 offset += n
             }
+            return true
         }
     }
 

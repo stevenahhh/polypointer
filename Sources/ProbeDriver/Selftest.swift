@@ -25,7 +25,7 @@ enum Selftest {
         }
 
         let tag = UInt64.random(in: 1...UInt64.max)
-        let log = GateLog(gate: "selftest", settings: [:], planned: trials)
+        guard let log = GateLog(gate: "selftest", settings: [:], planned: trials) else { return ExitCode.failure }
         log.note("identity", detail: Identity.report)
         guard let sentinel = await HumanSentinel.guardRun(tag: tag) else { return ExitCode.notRun }
         let input = SyntheticInput(tag: tag)
@@ -60,7 +60,7 @@ enum Selftest {
             attempts += 1
             guard let before = await session.request(["cmd": "state"]) else {
                 Run.say("ProbeTarget stopped answering")
-                break
+                return ExitCode.failure
             }
             let preconditions: [String: Bool] = [
                 "targetActive": before.bool("active") == true,
@@ -72,7 +72,7 @@ enum Selftest {
                 invalid += 1
                 let interference = session.interference(since: previousEnd)
                 if valid > 0 && interference.isEmpty { lostState = true }
-                log.trial(sub: "control", preconditions: preconditions, interference: interference)
+                log.skip(sub: "control", preconditions: preconditions, interference: interference)
                 _ = await session.request(["cmd": "focus", "win": "A"])
                 _ = await session.waitFor(from: session.mark, timeout: 2) { $0.kind == "active" && $0.bool("isActive") == true }
                 previousEnd = session.mark
@@ -82,6 +82,7 @@ enum Selftest {
             let mark = session.mark
             let untaggedBefore = before.int("untaggedKeyEvents") ?? 0
             let code = SyntheticInput.letterKeys[(attempts - 1) % SyntheticInput.letterKeys.count]
+            let trial = log.start(sub: "control", preconditions: preconditions)
             let idleBefore = IdleReading.now()
             guard input.key(code, to: session.pid) else {
                 Run.say("cannot create a keyboard event")
@@ -107,9 +108,8 @@ enum Selftest {
             let delivered = received?.string("win") == "A"
             let pass = delivered && after?.string("key") == "A" && after?.bool("active") == true
                 && keyChanges == 0 && untagged == 0 && tapSaw
-            let counted = log.trial(
-                sub: "control", preconditions: preconditions,
-                interference: session.interference(since: mark), pass: pass,
+            let counted = trial.end(
+                pass: pass,
                 metrics: [
                     "latencyMs": latency * 1000,
                     "delivered": delivered ? 1 : 0,
@@ -119,6 +119,7 @@ enum Selftest {
                     "hidIdleReset": idleBefore.notReset(by: idleAfter, \.hid) ? 0 : 1,
                     "cgIdleReset": idleBefore.notReset(by: idleAfter, \.coreGraphics) ? 0 : 1,
                 ],
+                interference: session.interference(since: mark),
                 detail: ["receivedIn": received?.string("win") ?? "none", "keyAfter": after?.string("key") ?? "none"])
             if counted {
                 valid += 1

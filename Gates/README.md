@@ -3,7 +3,7 @@
 A gate is a measured experiment whose verdict decides whether a feature is enabled. Each gate has:
 
 - a file `Gates/<gate>.json`;
-- the JSONL logs it was computed from, in `Gates/logs/`;
+- the JSONL logs it was computed from, `Gates/logs/<gate>-1.jsonl`, `-2`, `-3` and so on;
 - its rules in `Gates/thresholds.json`.
 
 `scripts/check-gates` recomputes every gate file from its logs. It fails closed: a `go` needs
@@ -20,98 +20,137 @@ borrow. `untested` is treated as `no-go` everywhere.
 
 ## Workflow
 
-1. Run the gate through the screen runner, one file per batch of at most 50 trials:
-   `scripts/gui-run ProbeDriver focus-gate --trials 50 > Gates/logs/same-app-focus-1.jsonl`.
-   Batches with the same OS build, ProbeDriver build and settings are numbered from 1 without
-   gaps. A batch that was aborted keeps its number, and the rerun takes the next one.
-2. Run `scripts/check-gates --update Gates/<gate>.json --log LOG [--log ...]
-   [--superseded LOG build|settings|aborted "why"]`. It writes every computed field. It keeps
-   `notes`, and `cause` as long as the verdict stays the same.
-3. Write `cause` and `notes`, then run `scripts/check-gates`. `cause` is required unless the
-   verdict is `go`, and always for same-app-focus.
+1. Run the gate through the screen runner, at most 50 trials at a time:
+   `scripts/gui-run ProbeDriver focus-gate --trials 50`. Do not redirect the output into
+   `Gates/logs`: ProbeDriver creates the next log file itself and never opens an existing one.
+   `gui-run` then enters the log into the gate file, also after a failed or aborted run.
+2. Repeat until there are enough trials. After an abort, just run it again.
+3. Fill in what `check-gates` lists as "to do":
+   - `cause` and `notes`, in the gate file. `cause` is required unless the verdict is `go`, and
+     always for same-app-focus. It is cleared when the verdict changes.
+   - why a log is not counted: `scripts/check-gates --update Gates/<gate>.json --why LOG "text"`.
+     One text covers all logs with the same build and settings.
+4. Run `scripts/check-gates`, and commit the gate file together with its logs.
 
-Keep only logs of gate runs in `Gates/logs`. The logs of failure drills such as `--stall-ms 400` or
-`--page no-drop-target` go to the evidence directory.
+Never edit, rename, replace or delete a log. Send the output of failure drills such as
+`--stall-ms 400` or `--page no-drop-target` elsewhere: `scripts/gui-run --log-dir DIR ProbeDriver ...`.
+`selftest` keeps a log only with `--log-dir`.
 
-`scripts/check-gates --self-test` runs fixtures for the rules below.
+`scripts/check-gates --self-test` runs the cases in `scripts/check-gates-cases.py`.
+
+## Writing a gate in ProbeDriver
+
+```swift
+guard let log = GateLog(gate: "browser-background", settings: [...], planned: 20) else { return ExitCode.failure }
+// before every launch of a process that belongs to the test:
+log.process(pid, role: .app)
+
+let holds = ["otherAppFrontmost": ...]            // check first
+guard !holds.values.contains(false) else { log.skip(sub: "launch", preconditions: holds); continue }
+let trial = log.start(sub: "launch", preconditions: holds)
+// only now act
+trial.end(pass: ..., metrics: [...], notMeasured: [...])
+
+log.finish()                                      // the run did what it set out to do
+```
+
+- Create the log before anything under test starts, and start a trial before it acts. Everything
+  that belongs to the trial, also its clean-up, happens before `end`.
+- A trial that crashed, hung or went wrong ends with `pass: false`. Give every wait inside a trial a
+  timeout below `maxTrialSeconds`.
+- A run that has to give up returns its exit code without `finish()`.
+- `planned` counts valid trials. Trials that were skipped or interfered with do not fill it, so go on
+  until the planned number of valid trials is reached.
+- Tag every event you post, and set the tag once: CoreGraphics keeps the first value written to
+  `eventSourceUserData` and ignores later ones. An untagged event ends the run as human input.
+- mouse-seize: start the trial before the device is seized and end it after the release is confirmed.
+  If the seizure fails, the second mouse moves the system cursor. The sentinel then ends the run, and
+  the gate file shows a failed trial (`unfinished:pointerMoved`) and `no-go` without further code.
 
 ## Log format
 
-UTF-8, one JSON object per line, no repeated keys, no symlinks. Write it with `GateLog` in
-`Sources/ProbeDriver`, which fills in everything marked (auto).
+UTF-8, one JSON object per line, no repeated keys, no symlinks. `GateLog` fills in everything
+marked (auto).
 
 | Line | Fields |
 | --- | --- |
-| `meta`, first line | `gate`, `osBuild` (auto), `build` (auto, 16 hex digits of the executable's hash), `settings` (exactly the keys the thresholds list), `batch`, `runId` (auto), `startedAt` (auto), `planned` (number of trials this run sets out to record) |
-| `process` | `pid`, `role`: `driver` (auto), `target` or `app`. One line for every process the harness launches or activates on purpose, such as Chrome: `log.process(pid, role: .app)`. |
-| `trial` | `sub`, `index` (auto, 1, 2, 3... per sub), `t` (auto), `preconditions`, `interference`, `pass`, `metrics`; optional `notMeasured`, `variant`, `detail` |
-| `note` | `text`, optional `detail`. Ignored by the checker, so never the only place for a failure. |
-| `summary`, last line | `t`, `trials`, `passes` (auto); optional `detail`. Written by `log.finish()` when the run did what it set out to do, whatever the trials showed. |
-| `abort`, last line | `t`, `cause`: `humanInput`, `tapLost`, `signal`, `runnerGone` or `timeout`. Written automatically instead of a summary. |
+| `meta`, first line | `gate`, `number` (auto, as in the file name), `osBuild` (auto), `build` (auto, 16 hex digits of the executable's hash), `settings` (exactly the keys the thresholds list), `startedAt` (auto), `planned` |
+| `process` | `pid`, `role`: `driver` (auto), `target` (auto) or `app`. One line for every process the harness launches or activates on purpose. |
+| `start` | `sub`, `index` (auto, 1, 2, 3... per sub), `t` (auto), `preconditions`, optional `variant`. Written before the trial acts. |
+| `end` | `sub`, `index`, `t` (auto), `pass`, `metrics`, `interference`; optional `notMeasured`, `detail` |
+| `skip` | like `start`, with `interference`: a precondition failed, so the trial did not act |
+| `note` | `text`, optional `detail`. The checker only counts notes, so a failure never goes there alone. |
+| `summary`, last line | `t`, `trials`, `passes` (auto); optional `detail` |
+| `abort`, last line | `t`, `cause`. Written automatically instead of a summary, by ProbeDriver or, when it was killed, by `gui-run`. |
 
-### Trials
+`preconditions` holds exactly the names the sub-verdict declares. Every bounded metric, every metric
+in `passRequires` and every metric in `untestedWhen` is either in `metrics` or in `notMeasured` with
+the reason: `"notMeasured": {"observedMovement": "only one pointing device"}`. Never write a value
+that was not measured. `pass: true` is refused when it contradicts a metric or when a required
+metric was not measured.
 
-- `preconditions` holds exactly the names the sub-verdict declares, checked before the trial acts.
-- A trial whose precondition failed did not act. It has no metrics and no pass.
-- Every bounded metric, every metric in `passRequires` and every metric in `untestedWhen` is either
-  in `metrics` or in `notMeasured` with the reason: `"notMeasured": {"observedMovement": "only one
-  pointing device"}`. Never write a value that was not measured. A metric that was not measured
-  never supports `go`.
-- `pass: true` is refused when it contradicts a metric or when a required metric was not measured.
-- A trial that crashed, timed out or went wrong is a trial with `pass: false`, not a note.
-
-### Which trials count
+### What happens to each trial
 
 | State | When | Effect |
 | --- | --- | --- |
-| clean | it acted | a measurement |
-| interfered | it acted, with accepted interference | not counted as a trial, but its metrics still count against every bound |
-| setup | a precondition failed before any trial of this log acted | not counted |
+| clean | it ended in time | a measurement |
+| interfered | it ended in time, with accepted interference | not counted as a trial, but its metrics count against every bound |
+| overlong | it took longer than `maxTrialSeconds`, whatever ended it | a failure |
+| unfinished | it was cut off by a cause that is not shown to be outside the test | a failure |
+| lost | a precondition failed after an earlier trial acted, without accepted interference | a failure: a late effect of that trial looks the same |
+| cut | it was cut off by a cause from outside | not counted |
+| unclear | the same in a sub-verdict with `measuresCursor` | not counted, and blocks a `go` |
+| setup | a precondition failed before any trial of the log acted | not counted |
 | explained | a precondition failed later, with accepted interference | not counted |
-| lost | a precondition failed later without it | a failure: a late effect of an earlier trial looks the same |
 
-`setup`, `interfered` and `explained` trials are limited by `maxInvalidShare`.
+Every state except clean is tallied with its reason in `byReason`. Trials that are not counted are
+limited by `maxInvalidShare`.
 
-Interference is accepted only where the sub-verdict declares it. The browser cases, the key-hold
-cases other than `roundTrip`, and `variants` declare none, so every front change there is an
-outcome. The only cause is `{"kind": "otherProcessActivation", "pid", "startedAt", "ancestors"}`.
-The checker refuses it when the process or an ancestor is a declared harness process, or when it
-started after the run did. `TargetSession.interference(since:)` returns only activations that meet
-this; do not pass its result to a sub-verdict that declares none.
+Interference is accepted only where the sub-verdict declares it. The only cause is
+`{"kind": "otherProcessActivation", "pid", "startedAt", "ancestors"}`. It is refused when the process
+or an ancestor is a declared harness process, or when it started after the run did.
+`TargetSession.interference(since:)` returns only activations that meet this; do not pass its result
+to a sub-verdict that declares none.
 
-### How a run may end
+### What an abort means
 
-- `summary` with at least `planned` trials: complete.
-- `abort` by the owner, a lost tap, a signal or a dead runner: its trials count. If none of them is
-  a failure it may be set aside instead, as `aborted`.
-- Anything else (no closing line, fewer trials than planned, `timeout`) may hide a failure. The log
-  must be listed, and no sub-verdict of that build and settings can be `go`.
+| Cause | A trial it cuts off | Between two trials |
+| --- | --- | --- |
+| `humanInput`, `pointerMoved`, `tapLost`, `heartbeatLost`, `signal`, `runnerGone` | cut (unclear with `measuresCursor`, where `pointerMoved` is a failure) | harmless |
+| `secureInput` (an app under test can turn it on) | a failure | harmless |
+| `timeout`, `driverDied`, `driverStopped` | a failure | the log may hide a failure: no `go` for this build and settings |
 
-## Every log is accounted for
+A summary with fewer valid trials than planned may hide a failure too. Before the first trial has
+acted, every abort is harmless.
 
-The check fails when `Gates/logs` holds a log that its gate file does not list, a log of a gate
-without a gate file, or a file that is not a readable log. Logs may not overlap in time. A log is
-either in `logs` and counted, or in `superseded` with its own counts:
+## Which logs count
 
-- `build`: it is older than every counted log and comes from another ProbeDriver or OS build;
-- `settings`: it is older than every counted log and has other settings;
-- `aborted`: same build and settings, aborted from outside, and without a failure.
+All logs with the settings that the gate file chose, and of the newest build and OS build measured
+with them. A newer build therefore always replaces an older one, never the other way round. Logs
+with other settings, such as a rejected recipe, may be older or newer. `--update --chosen LOG`
+chooses the settings of that log.
 
-Results of the same build and settings are never set aside because they failed.
+Every other log stays in the gate file with its own result and a written reason. The check fails
+when a log is missing, changed, renamed or not listed, when the numbers have a gap, when two runs
+overlap in time, and when `Gates/logs` holds anything else.
+
+What remains: a log that was deleted before `gui-run` could enter it, or together with its entry in
+the gate file, leaves a trace only if it was not the newest one.
 
 ## Gate file
 
-Exactly these keys: `gate`, `osBuild`, `trials`, `passes`, `metrics`, `subVerdicts`, `logs`,
-`superseded`, `verdict`, `cause`, `notes`.
+Exactly these keys: `gate`, `osBuild`, `build`, `settings`, `trials`, `passes`, `metrics`,
+`subVerdicts`, `logs`, `verdict`, `cause`, `notes`. All but the choice of `settings`, `cause`,
+`notes` and the `why` of a log is computed.
 
 - `metrics`: `{sub: {metric: {count, sum, min, max, mean, p50, p95, p99}}}` over the trials that
-  acted. Percentiles use the nearest-rank method.
+  ended. Percentiles use the nearest-rank method.
 - `subVerdicts`: one entry for every sub-verdict of the thresholds, even without trials: `verdict`,
-  `required`, `trials`, `passes`, `invalid`, `lost`, `byReason`, `notMeasured`, `variants`, `reasons`.
-  A required gate appears as `"gate:<name>": {verdict}`.
-- `logs`: `[{path, sha256}]`.
-- `superseded`: `[{path, sha256, reason, explanation, osBuild, build, settings, batch, trials,
-  passes, failed, ending}]`.
+  `required`, `trials`, `passes`, `invalid`, `byReason`, `notMeasured`, `variants`, `reasons`. A
+  required gate appears as `"gate:<name>": {verdict}`.
+- `logs`: `{path: {sha256, counted, why, osBuild, build, settings, trials, passes, ending, unfinished,
+  failed, notes}}`. `unfinished` names the trial that an abort cut off, its duration and how it was
+  judged.
 
 ## Thresholds
 
@@ -119,27 +158,32 @@ Per gate:
 
 - `settings`: the exact setting names. A value is required as written, `null` allows any. Put
   everything that changes what is measured here (the chosen `recipe`, the launch method), because
-  only batches with equal settings are summed. A factor that varies inside one run is a `variant`.
+  only logs with equal settings are summed. A factor that varies inside one run is a `variant`.
 - `optionalFailuresDecide`: whether an optional `no-go` makes the gate `no-go` (key-hold only).
 - `requiresGates`: a required gate that is `no-go` makes this gate `no-go`. One that is `untested`,
-  missing or from another OS build caps it at `untested`. The own sub-verdicts are kept.
+  missing, wrong or from another OS build caps it at `untested`. The own sub-verdicts are kept. Run
+  `--update` again after the required gate changed.
 - `causeRequired`, and `causeSupport`: a `go` needs one passing and one failing variant with enough
   trials each.
+- `like`: the rules of another gate, except for the keys given here. `key-hold-private` is the
+  key-hold gate of todo 19: the same rules with accelerators on, on top of same-app-focus-private.
 
 Per sub-verdict: `required`, `minValidTrials`, `belowMinTrials` (the verdict when proof is missing),
-`minPassRate`, `maxInvalidShare`, `preconditions`, `interference`, `metrics` (`range`, `integer`,
-`bounds`), and optionally `passRequires` (limits for each passing trial), `trialsPerVariant`,
-`requires` (other sub-verdicts that must be `go`) and `untestedWhen`.
+`minPassRate`, `maxInvalidShare`, `maxTrialSeconds`, `preconditions`, `interference`, `metrics`
+(`range`, `integer`, `bounds`), and optionally `measuresCursor`, `passRequires` (limits for each
+passing trial), `trialsPerVariant`, `requires` (other sub-verdicts that must be `go`) and
+`untestedWhen`.
 
 The sub-verdict is the first that applies:
 
-1. no trial acted and none was lost: `untested`;
-2. `untestedWhen` matches, or its metric was not measured: `untested`. This is mouse-seize with one
+1. a trial failed as a whole (overlong, unfinished, lost), or a maximum was exceeded: `no-go`;
+2. no trial ended: `untested`;
+3. `untestedWhen` matches, or its metric was not measured: `untested`. This is mouse-seize with one
    device, no named device or no observed movement, and the Korean control without corruption;
-3. a failed pass rate or bound, or a lost state: `no-go`, however few trials there are;
-4. a missing proof (too few trials, a metric not measured, too few trials of a variant, too many
-   invalid trials): `belowMinTrials`;
-5. `go`, unless a log may hide a failure or a sub-verdict it requires is not `go`.
+4. a missed minimum or pass rate: `no-go`, however few trials there are;
+5. a missing proof (an unclear trial, too few trials, a metric not measured, too few trials of a
+   variant, too many trials that do not count): `belowMinTrials`;
+6. `go`, unless a log may hide a failure or a sub-verdict it requires is not `go`.
 
 The gate is `no-go` if a deciding sub-verdict is, otherwise `untested` if a required one is not
 `go`, otherwise `go`. `causeSupport` and `requiresGates` then apply.
@@ -149,5 +193,9 @@ The gate is `no-go` if a deciding sub-verdict is, otherwise `untested` if a requ
 During a run, `ProbeDriver`'s event tap sees keys, modifier keys, mouse buttons, movement, drags and
 scrolling. It does **not** see media keys (volume, brightness, playback) or trackpad gestures
 (pinch, rotate, swipe between Spaces), so those do not abort a run. Before the run the system idle
-clocks decide. Secure event input ends every run, so the `secureInput` case of key-hold cannot be
-measured through `gui-run` and stays `untested`.
+clocks decide.
+
+Any input from real hardware ends a run, and so does secure event input. The `autorepeat` and
+`secureInput` cases of key-hold can therefore not be measured through `gui-run` and stay `untested`.
+Of input without the harness tag, a log holds only whether the pointer moved (`pointerMoved`) or
+something else happened (`humanInput`), never which key or button.

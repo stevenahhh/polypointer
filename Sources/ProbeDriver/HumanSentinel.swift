@@ -141,7 +141,7 @@ final class HumanSentinel: @unchecked Sendable {
             return abort("the event tap is disabled", .tapLost)
         }
         if IsSecureEventInputEnabled() {
-            return abort("secure event input is on, so key events are hidden from the tap", .tapLost)
+            return abort("secure event input is on, so key events are hidden from the tap", .secureInput)
         }
         let count = lock.withLock { () -> Int in
             beats += 1
@@ -158,7 +158,7 @@ final class HumanSentinel: @unchecked Sendable {
             return !aborted
         }
         guard first else { return }
-        Run.writeRunFile("human", "\(Date().timeIntervalSince1970) \(reason)")
+        Run.writeRunFile("human", "\(Date().timeIntervalSince1970) \(cause.rawValue) \(reason)")
         Run.say("aborting: \(reason) (exit 75 means not run)")
         DispatchQueue.global().asyncAfter(deadline: .now() + Self.abortGrace) {
             Run.say("the main thread did not exit in time; exiting from the sentinel")
@@ -169,7 +169,9 @@ final class HumanSentinel: @unchecked Sendable {
         DispatchQueue.main.async { [onAbort] in onAbort() }
     }
 
-    fileprivate func handle(_ type: CGEventType, _ event: CGEvent) {
+    /// Called on the tap thread for every event. Of input without the tag it keeps only whether the
+    /// pointer moved: for a gate that measures the cursor (mouse-seize) that is an outcome.
+    func handle(_ type: CGEventType, _ event: CGEvent) {
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
             return abort("the event tap was disabled (\(type == .tapDisabledByTimeout ? "timeout" : "user input"))", .tapLost)
         }
@@ -183,7 +185,8 @@ final class HumanSentinel: @unchecked Sendable {
             satisfied?.resume(returning: true)
             return
         }
-        abort("human input", .humanInput)
+        let moves: [CGEventType] = [.mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged]
+        abort("human input", moves.contains(type) ? .pointerMoved : .humanInput)
     }
 }
 

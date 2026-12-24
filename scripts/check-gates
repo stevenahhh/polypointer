@@ -3,55 +3,60 @@
 
 usage:
   scripts/check-gates [GATE_FILE...]       check gate files (default: every Gates/*.json)
-  scripts/check-gates --update GATE_FILE --log LOG [--log LOG...]
-                      [--superseded LOG build|settings|aborted TEXT]...
-                                           write GATE_FILE's computed fields from LOGs. It keeps
-                                           its notes, and its cause while the verdict is unchanged
+  scripts/check-gates --update GATE_FILE [--chosen LOG] [--why LOG TEXT]...
+                                           write GATE_FILE from every log of its gate. scripts/gui-run
+                                           does this after each run. --chosen counts the logs with the
+                                           settings of LOG; --why explains why the logs with the build
+                                           and settings of LOG are not counted
   scripts/check-gates --self-test [--checker PATH]
-                                           run fixture cases against this checker (or PATH)
+                                           run the cases of check-gates-cases.py against this checker
+                                           (or PATH)
   --root DIR                               directory that holds Gates/ (default: this repository)
 
 A go needs positive proof: every setting, precondition, interference cause and metric is declared
-in this repository's Gates/thresholds.json, every log in Gates/logs is accounted for, and anything
-else is refused. Formats and rules: Gates/README.md. Exit 0 when every file matches, 1 when one
-does not, 2 when there was no gate file to check.
+in this repository's Gates/thresholds.json, every log and every started trial is accounted for, and
+anything else is refused. Formats and rules: Gates/README.md. Exit 0 when every file matches, 1 when
+one does not, 2 when there was no gate file to check.
 """
 import argparse
-import concurrent.futures
 import glob
 import hashlib
 import json
 import math
 import os
 import re
-import shutil
-import subprocess
 import sys
 import tempfile
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 THRESHOLDS = os.path.join(REPO, "Gates", "thresholds.json")
-GATE_KEYS = ["gate", "osBuild", "trials", "passes", "metrics", "subVerdicts", "logs", "superseded", "verdict",
-             "cause", "notes"]
-COMPUTED_KEYS = ("osBuild", "trials", "passes", "metrics", "subVerdicts", "verdict")
-META_KEYS = {"type", "gate", "osBuild", "build", "settings", "batch", "runId", "startedAt", "planned"}
+WRITTEN_KEYS = ("cause", "notes")  # by a person, who also chooses the settings; the rest is computed
+GATE_KEYS = ["gate", "osBuild", "build", "settings", "trials", "passes", "metrics", "subVerdicts", "logs", "verdict",
+             *WRITTEN_KEYS]
+META_KEYS = {"type", "gate", "number", "osBuild", "build", "settings", "startedAt", "planned"}
 PROCESS_KEYS = {"type", "pid", "role"}
 PROCESS_ROLES = ("driver", "target", "app")
-TRIAL_REQUIRED = {"type", "sub", "index", "t", "preconditions", "interference", "pass", "metrics"}
-TRIAL_OPTIONAL = {"variant", "notMeasured", "detail"}
+START_KEYS = {"type", "sub", "index", "t", "preconditions"}
+END_KEYS = {"type", "sub", "index", "t", "interference", "pass", "metrics"}
+SKIP_KEYS = START_KEYS | {"interference"}
 NOTE_KEYS = {"type", "text", "detail"}
-SUMMARY_KEYS = {"type", "t", "trials", "passes", "detail"}
+SUMMARY_KEYS = {"type", "t", "trials", "passes"}
 ABORT_KEYS = {"type", "t", "cause"}
-OUTSIDE_ABORTS = ("humanInput", "tapLost", "signal", "runnerGone")
-ABORT_CAUSES = OUTSIDE_ABORTS + ("timeout",)
+# Causes outside the thing under test: they excuse the trial they cut off.
+OUTSIDE_CAUSES = ("pointerMoved", "humanInput", "tapLost", "heartbeatLost", "signal", "runnerGone")
+# Causes that may hide a failure even between two trials.
+SUSPECT_CAUSES = ("timeout", "driverDied", "driverStopped")
+ABORT_CAUSES = (*OUTSIDE_CAUSES, "secureInput", *SUSPECT_CAUSES)
 INTERFERENCE_KEYS = {"otherProcessActivation": {"kind", "pid", "startedAt", "ancestors"}}
-SUPERSEDED_REASONS = ("build", "settings", "aborted")
+COUNTED_STATES = ("clean", "lost", "overlong", "unfinished")
+FAILED_STATES = ("lost", "overlong", "unfinished")
+LOG_NAME = re.compile(r"(.+)-([1-9][0-9]*)\.jsonl")
 IGNORED_FILES = {".gitkeep", ".DS_Store"}
-VERDICTS = ("go", "no-go", "untested")
 STATS = ("count", "sum", "min", "max", "mean", "p50", "p95", "p99")
 GATE_SPEC_KEYS = {"subs", "settings", "optionalFailuresDecide", "requiresGates", "causeRequired", "causeSupport"}
-SUB_KEYS = {"required", "minValidTrials", "belowMinTrials", "minPassRate", "maxInvalidShare", "preconditions",
-            "interference", "metrics", "passRequires", "trialsPerVariant", "requires", "untestedWhen"}
+SUB_KEYS = {"required", "minValidTrials", "belowMinTrials", "minPassRate", "maxInvalidShare", "maxTrialSeconds",
+            "measuresCursor", "preconditions", "interference", "metrics", "passRequires", "trialsPerVariant", "requires",
+            "untestedWhen"}
 DEPENDENCY_PREFIX = "gate:"
 
 
@@ -122,6 +127,12 @@ def load_thresholds():
     if not isinstance(gates, dict):
         raise GateError("thresholds.json: needs a 'gates' object")
     for gate, spec in gates.items():
+        if isinstance(spec, dict) and "like" in spec:  # the rules of another gate, with some replaced
+            base = gates.get(spec["like"]) if isinstance(spec["like"], str) else None
+            if not isinstance(base, dict) or "like" in base:
+                raise GateError(f"thresholds.json: {gate}: 'like' must name a gate with its own rules")
+            gates[gate] = {**base, **{key: value for key, value in spec.items() if key != "like"}}
+    for gate, spec in gates.items():
         where = f"thresholds.json: {gate}"
         if not isinstance(spec, dict) or set(spec) - GATE_SPEC_KEYS:
             raise GateError(f"{where}: unknown gate keys")
@@ -164,6 +175,10 @@ def check_sub_rule(where, rule, subs):
     for key in ("minPassRate", "maxInvalidShare"):
         if not is_number(rule.get(key)) or not 0 <= rule[key] <= 1:
             raise GateError(f"{where}: '{key}' must be within 0 and 1")
+    if not is_number(rule.get("maxTrialSeconds")) or rule["maxTrialSeconds"] <= 0:
+        raise GateError(f"{where}: 'maxTrialSeconds' must be a positive number")
+    if not isinstance(rule.get("measuresCursor", False), bool):
+        raise GateError(f"{where}: 'measuresCursor' must be true or false")
     metrics = rule.get("metrics")
     if not isinstance(metrics, dict) or not metrics:
         raise GateError(f"{where}: needs at least one metric; a bare pass flag proves nothing")
@@ -226,36 +241,35 @@ def missed_limits(rule, metrics):
 # --- logs ---------------------------------------------------------------------------------------
 
 class Log:
-    """One parsed log. trials: [(where, record, state)]. ending: 'complete', 'aborted' (by a cause
-    outside the test) or 'broken' (it ended in a way that may hide a failure)."""
+    """One parsed log. trials: [(trial, state)], see `trial_state`. suspect: why it may hide a failure
+    that no trial shows, or ''. unfinished: the trial that was cut off, or None."""
 
-    def __init__(self, relative, digest, meta, trials, ending, why, stop):
-        self.path, self.digest, self.meta, self.trials = relative, digest, meta, trials
-        self.ending, self.why, self.start, self.stop = ending, why, meta["startedAt"], stop
-
-    def same(self, other, *keys):
-        return all(self.meta[key] == other.meta[key] for key in keys)
-
-
-def log_path(root, relative):
-    if not isinstance(relative, str) or os.path.isabs(relative):
-        raise GateError("a log path must be relative to the root")
-    normal = os.path.normpath(relative)
-    if normal != relative or not normal.startswith("Gates/logs/"):
-        raise GateError(f"log path {relative!r} must be a plain path inside Gates/logs/")
-    full = os.path.join(root, normal)
-    if os.path.realpath(full) != os.path.join(os.path.realpath(root), normal):
-        raise GateError(f"log {relative} is a symlink or lies behind one")
-    return full
+    def __init__(self, path, digest, meta, trials, notes, end, unfinished):
+        self.path, self.digest, self.meta, self.trials, self.notes = path, digest, meta, trials, notes
+        self.stop, self.unfinished = end["t"], unfinished
+        self.settings = json.dumps(meta["settings"], sort_keys=True)
+        self.key = (meta["osBuild"], meta["build"], self.settings)
+        self.valid = sum(state in COUNTED_STATES for _, state in trials)
+        self.passes = sum(trial["pass"] for trial, state in trials if state == "clean")
+        cause = end.get("cause")
+        short = cause is None and self.valid < meta["planned"]
+        self.ending = f"aborted: {cause}" if cause else \
+            f"stopped after {self.valid} of {meta['planned']} planned valid trials" if short else "complete"
+        acted = any(state not in ("setup", "explained") for _, state in trials)
+        self.suspect = self.ending if acted and (short or cause in SUSPECT_CAUSES) else ""
 
 
-def check_meta(record, where, gate, spec):
-    if set(record) != META_KEYS:
-        raise GateError(f"{where}: meta keys must be {sorted(META_KEYS)}")
-    if record["gate"] != gate:
-        raise GateError(f"{where}: log is for gate {record['gate']!r}, not {gate!r}")
+def check_keys(record, needed, optional, where):
+    keys = set(record)
+    if needed - keys or keys - needed - optional:
+        raise GateError(f"{where}: a {record['type']} line has {sorted(needed)} and optionally {sorted(optional)}; "
+                        f"got {sorted(keys)}")
+
+
+def check_meta(record, where, gate, number, spec):
+    if record["gate"] != gate or record["number"] != number:
+        raise GateError(f"{where}: the file name does not match the gate and number in the log; was it renamed or copied?")
     if not (is_text(record["osBuild"]) and isinstance(record["build"], str) and isinstance(record["settings"], dict)
-            and is_int(record["batch"]) and record["batch"] >= 1 and is_text(record["runId"])
             and is_number(record["startedAt"]) and is_int(record["planned"]) and record["planned"] >= 1):
         raise GateError(f"{where}: meta field types are wrong")
     if not re.fullmatch(r"[0-9a-f]{16}", record["build"]):
@@ -265,7 +279,7 @@ def check_meta(record, where, gate, spec):
         raise GateError(f"{where}: settings must be exactly {sorted(spec['settings'])} with plain values")
 
 
-def check_interference(trial, where, rule):
+def check_interference(trial, where, rule, meta, harness):
     if not isinstance(trial["interference"], list):
         raise GateError(f"{where}: interference must be a list")
     for item in trial["interference"]:
@@ -274,48 +288,48 @@ def check_interference(trial, where, rule):
             raise GateError(f"{where}: interference is not declared for {trial['sub']}; what happened is an outcome")
         if set(item) != INTERFERENCE_KEYS[kind]:
             raise GateError(f"{where}: {kind} needs exactly {sorted(INTERFERENCE_KEYS[kind])}")
-        ancestors = item["ancestors"]
-        if not (is_pid(item["pid"]) and is_number(item["startedAt"]) and isinstance(ancestors, list) and ancestors
-                and all(is_pid(pid) for pid in ancestors[:-1]) and ancestors[-1] == 1):
+        pid, ancestors = item["pid"], item["ancestors"]
+        if not (is_pid(pid) and is_number(item["startedAt"]) and isinstance(ancestors, list) and ancestors
+                and all(is_pid(other) for other in ancestors[:-1]) and ancestors[-1] == 1):
             raise GateError(f"{where}: {kind} must attribute a process and its ancestors up to pid 1")
+        if {pid, *ancestors} & harness:
+            raise GateError(f"{where}: pid {pid} belongs to the harness, so its effect is an outcome")
+        if item["startedAt"] >= meta["startedAt"]:
+            raise GateError(f"{where}: pid {pid} started during the run, so it is not shown to be outside it")
 
 
-def check_trial(trial, where, gate, spec):
-    keys = set(trial)
-    if TRIAL_REQUIRED - keys or keys - TRIAL_REQUIRED - TRIAL_OPTIONAL:
-        raise GateError(f"{where}: trial keys must be {sorted(TRIAL_REQUIRED)} plus optional "
-                        f"{sorted(TRIAL_OPTIONAL)}; got {sorted(keys)}")
-    unmeasured = trial.get("notMeasured", {})
-    if not (is_text(trial["sub"]) and is_int(trial["index"]) and isinstance(trial["pass"], bool)
-            and isinstance(trial["metrics"], dict) and isinstance(unmeasured, dict) and isinstance(trial.get("detail", {}), dict)):
-        raise GateError(f"{where}: trial field types are wrong")
-    sub, metrics = trial["sub"], trial["metrics"]
-    rule = spec["subs"].get(sub)
+def check_start(record, where, spec, last_index):
+    """A start or skip line: the trial's name, number, variant and preconditions. Returns its rule."""
+    sub, preconditions = record["sub"], record["preconditions"]
+    rule = spec["subs"].get(sub) if isinstance(sub, str) else None
     if rule is None:
         raise GateError(f"{where}: sub-verdict {sub!r} is not in the thresholds")
-    preconditions = trial["preconditions"]
+    if not is_int(record["index"]) or record["index"] != last_index.get(sub, 0) + 1:
+        raise GateError(f"{where}: {sub} index is {record['index']}, expected {last_index.get(sub, 0) + 1}")
     if not isinstance(preconditions, dict) or set(preconditions) != set(rule.get("preconditions", [])) \
             or not all(isinstance(v, bool) for v in preconditions.values()):
         raise GateError(f"{where}: preconditions of {sub} must be exactly {sorted(rule.get('preconditions', []))}")
-    check_interference(trial, where, rule)
-
+    if all(preconditions.values()) != (record["type"] == "start"):
+        raise GateError(f"{where}: a trial starts when every precondition holds and is skipped when one does not")
     if "trialsPerVariant" in rule:
-        if trial.get("variant") not in rule["trialsPerVariant"]:
+        if record.get("variant") not in rule["trialsPerVariant"]:
             raise GateError(f"{where}: {sub} needs a variant from {sorted(rule['trialsPerVariant'])}")
     elif spec.get("causeSupport", {}).get("sub") == sub:
-        if not is_text(trial.get("variant")):
+        if not is_text(record.get("variant")):
             raise GateError(f"{where}: {sub} needs a variant")
-    elif "variant" in trial:
+    elif "variant" in record:
         raise GateError(f"{where}: {sub} declares no variants")
+    return rule
 
-    if not all(preconditions.values()):
-        if metrics or unmeasured or trial["pass"]:
-            raise GateError(f"{where}: a trial whose precondition failed did not act, so it has no metrics and no pass")
-        return
+
+def check_end(trial, where, rule):
+    metrics, unmeasured = trial["metrics"], trial["notMeasured"]
+    if not (isinstance(trial["pass"], bool) and isinstance(metrics, dict) and isinstance(unmeasured, dict)):
+        raise GateError(f"{where}: trial field types are wrong")
     for name, value in metrics.items():
         declared = rule["metrics"].get(name)
         if declared is None:
-            raise GateError(f"{where}: metric {name} is not declared for {gate}.{sub}")
+            raise GateError(f"{where}: metric {name} is not declared for {trial['sub']}")
         if not is_number(value):
             raise GateError(f"{where}: metric {name} must be a finite number")
         low, high = declared["range"]
@@ -330,136 +344,166 @@ def check_trial(trial, where, gate, spec):
     if lacking:
         raise GateError(f"{where}: trial lacks required metric {', '.join(lacking)}")
     if trial["pass"]:
-        missed = missed_limits(rule, metrics) + sorted(f"{n} not measured" for n in required_metrics(rule) & set(unmeasured))
+        missed = missed_limits(rule, metrics)
+        missed += sorted(f"{name} not measured" for name in required_metrics(rule) & set(unmeasured))
         if missed:
             raise GateError(f"{where}: pass contradicts the metrics: {', '.join(missed)}")
 
 
-def trial_state(trial, acted_before):
-    """The one validity rule for every gate.
-      clean       it acted: a measurement
-      interfered  it acted while an accepted, attributed cause from outside interfered: not counted as a
+def trial_state(trial, rule, acted_before):
+    """The one validity rule for every gate. trial["cause"] is what cut the trial off, if anything did.
+    A measurement:
+      clean       it ended in time
+      interfered  so did it, but an accepted, attributed cause from outside interfered: not counted as a
                   trial, but its metrics still count against every bound
-      setup       a precondition failed before any trial of the log acted: not counted
-      explained   a precondition failed later, with an accepted, attributed cause: not counted
-      lost        a precondition failed later without one: a failure, because a late effect of an
-                  earlier trial looks exactly like this"""
-    if all(trial["preconditions"].values()):
+    A failure:
+      overlong    it took longer than maxTrialSeconds, whatever ended it
+      unfinished  it was cut off by something that is not shown to be outside the thing under test
+      lost        a precondition failed after an earlier trial acted, without an accepted cause: a late
+                  effect of that trial looks exactly like this
+    Not counted:
+      cut         a cause from outside cut it off
+      unclear     the same, where the thing under test can cause such input itself: blocks a go
+      setup       a precondition failed before any trial of the log acted
+      explained   a precondition failed later, with an accepted, attributed cause"""
+    if not all(trial["preconditions"].values()):
+        return "explained" if trial["interference"] else "lost" if acted_before else "setup"
+    if trial["seconds"] > rule["maxTrialSeconds"]:
+        return "overlong"
+    cause, cursor = trial.get("cause"), rule.get("measuresCursor")
+    if cause is None:
         return "interfered" if trial["interference"] else "clean"
-    if trial["interference"]:
-        return "explained"
-    return "lost" if acted_before else "setup"
+    if cause not in OUTSIDE_CAUSES or (cursor and cause == "pointerMoved"):
+        return "unfinished"
+    return "unclear" if cursor else "cut"
 
 
-def read_log(root, relative, gate, spec):
-    path = log_path(root, relative)
+def read_lines(root, path):
+    """The records of a log with their places, and its SHA-256."""
     try:
-        with open(path, "rb") as f:
+        with open(os.path.join(root, path), "rb") as f:
             data = f.read()
     except OSError as error:
-        raise GateError(f"log {relative} is missing or unreadable ({error.strerror})")
+        raise GateError(f"log {path} is unreadable ({error.strerror})")
     try:
         lines = data.decode("utf-8").split("\n")
     except UnicodeDecodeError:
-        raise GateError(f"{relative}: not UTF-8")
+        raise GateError(f"{path}: not UTF-8")
     if lines.pop() != "" or not lines:
-        raise GateError(f"{relative}: empty, or its last line is cut off")
-    records = [(f"{relative}:{n}", parse_json(line, f"{relative}:{n}")) for n, line in enumerate(lines, 1)]
-    if not all(isinstance(record, dict) for _, record in records):
-        raise GateError(f"{relative}: every line must be a JSON object")
-    where, meta = records[0]
-    if meta.get("type") != "meta":
-        raise GateError(f"{where}: the first line must be the meta line")
-    check_meta(meta, where, gate, spec)
+        raise GateError(f"{path}: empty, or its last line is cut off")
+    records = [(f"{path}:{n}", parse_json(line, f"{path}:{n}")) for n, line in enumerate(lines, 1)]
+    for where, record in records:
+        if not isinstance(record, dict) or not isinstance(record.get("type"), str):
+            raise GateError(f"{where}: every line must be a JSON object with a type")
+    if records[0][1]["type"] != "meta":
+        raise GateError(f"{path}:1: the first line must be the meta line")
+    return records, hashlib.sha256(data).hexdigest()
 
-    trials, harness, roles, last_index, last_t, end = [], set(), set(), {}, meta["startedAt"], None
+
+def read_log(root, gate, number, spec):
+    path = f"Gates/logs/{gate}-{number}.jsonl"
+    records, digest = read_lines(root, path)
+    where, meta = records[0]
+    check_keys(meta, META_KEYS, set(), where)
+    check_meta(meta, where, gate, number, spec)
+
+    trials, harness, roles, last_index, notes = [], set(), set(), {}, 0
+    last_t, running, rule, end, unfinished = meta["startedAt"], None, None, None, None
     for where, record in records[1:]:
-        kind = record.get("type")
+        kind = record["type"]
         if end is not None:
             raise GateError(f"{where}: nothing may follow the summary or abort line")
-        if kind in ("trial", "summary", "abort"):
-            if not is_number(record.get("t")) or record["t"] <= last_t:
+        if "t" in record:
+            if not is_number(record["t"]) or record["t"] <= last_t:
                 raise GateError(f"{where}: times t must increase within a log")
             last_t = record["t"]
+        if running and kind in ("start", "skip", "summary"):
+            raise GateError(f"{where}: {running['sub']} {running['index']} has not ended")
+        acted_before = any(all(trial["preconditions"].values()) for trial, _ in trials)
         if kind == "process":
-            if set(record) != PROCESS_KEYS or not is_pid(record["pid"]) or record["role"] not in PROCESS_ROLES:
-                raise GateError(f"{where}: a process line needs pid and a role from {PROCESS_ROLES}")
+            check_keys(record, PROCESS_KEYS, set(), where)
+            if not is_pid(record["pid"]) or record["role"] not in PROCESS_ROLES:
+                raise GateError(f"{where}: a process line needs a pid and a role from {PROCESS_ROLES}")
             harness.add(record["pid"])
             roles.add(record["role"])
-        elif kind == "trial":
-            check_trial(record, where, gate, spec)
-            sub = record["sub"]
-            if record["index"] != last_index.get(sub, 0) + 1:
-                raise GateError(f"{where}: {sub} index is {record['index']}, expected {last_index.get(sub, 0) + 1}")
-            last_index[sub] = record["index"]
-            acted_before = any(all(t["preconditions"].values()) for _, t, _ in trials)
-            trials.append((where, record, trial_state(record, acted_before)))
+        elif kind in ("start", "skip"):
+            check_keys(record, START_KEYS if kind == "start" else SKIP_KEYS, {"variant"}, where)
+            rule = check_start(record, where, spec, last_index)
+            last_index[record["sub"]] = record["index"]
+            trial = {"interference": [], "pass": False, "metrics": {}, "notMeasured": {}, **record}
+            if kind == "start":
+                running = trial
+            else:
+                check_interference(trial, where, rule, meta, harness)
+                trials.append((trial, trial_state(trial, rule, acted_before)))
+        elif kind == "end":
+            check_keys(record, END_KEYS, {"notMeasured", "detail"}, where)
+            if not running or (record["sub"], record["index"]) != (running["sub"], running["index"]):
+                raise GateError(f"{where}: this trial has not started")
+            trial, running = {**running, **record, "seconds": record["t"] - running["t"]}, None
+            check_interference(trial, where, rule, meta, harness)
+            check_end(trial, where, rule)
+            trials.append((trial, trial_state(trial, rule, acted_before)))
         elif kind == "note":
             if set(record) - NOTE_KEYS or not is_text(record.get("text")):
                 raise GateError(f"{where}: a note has only text and detail")
+            notes += 1
         elif kind == "summary":
-            if set(record) - {"detail"} != SUMMARY_KEYS - {"detail"}:
-                raise GateError(f"{where}: summary keys must be {sorted(SUMMARY_KEYS)}")
-            passes = sum(t["pass"] for _, t, _ in trials)
+            check_keys(record, SUMMARY_KEYS, {"detail"}, where)
+            passes = sum(trial["pass"] for trial, _ in trials)
             if (record["trials"], record["passes"]) != (len(trials), passes):
                 raise GateError(f"{where}: summary says {record['passes']}/{record['trials']}, "
                                 f"the log has {passes}/{len(trials)}")
             end = record
         elif kind == "abort":
-            if set(record) != ABORT_KEYS or record["cause"] not in ABORT_CAUSES:
+            check_keys(record, ABORT_KEYS, {"detail"}, where)
+            if record["cause"] not in ABORT_CAUSES:
                 raise GateError(f"{where}: an abort needs a cause from {ABORT_CAUSES}")
             end = record
+            if running:
+                trial = {**running, "seconds": record["t"] - running["t"], "cause": record["cause"]}
+                trials.append((trial, trial_state(trial, rule, acted_before)))
+                unfinished = {"sub": trial["sub"], "index": trial["index"], "seconds": round(trial["seconds"], 3),
+                              "judged": trials[-1][1]}
         else:
             raise GateError(f"{where}: unknown line type {kind!r}")
     if "driver" not in roles:
-        raise GateError(f"{relative}: no process line names the driver")
-    for where, trial, _ in trials:
-        for item in trial["interference"]:
-            if {item["pid"], *item["ancestors"]} & harness:
-                raise GateError(f"{where}: pid {item['pid']} belongs to the harness, so its effect is an outcome")
-            if item["startedAt"] >= meta["startedAt"]:
-                raise GateError(f"{where}: pid {item['pid']} started during the run, so it is not shown to be outside it")
-
+        raise GateError(f"{path}: no process line names the driver")
     if end is None:
-        ending, why = "broken", "it ends without a summary or abort line"
-    elif end["type"] == "abort":
-        ending, why = ("aborted" if end["cause"] in OUTSIDE_ABORTS else "broken"), f"aborted: {end['cause']}"
-    elif len(trials) < meta["planned"]:
-        ending, why = "broken", f"it recorded {len(trials)} of {meta['planned']} planned trials"
-    else:
-        ending, why = "complete", ""
-    return Log(relative, hashlib.sha256(data).hexdigest(), meta, trials, ending, why, last_t)
+        raise GateError(f"{path}: it has no closing line. If no run is in progress, "
+                        "`scripts/gui-run ProbeDriver preflight` closes it")
+    return Log(path, digest, meta, trials, notes, end, unfinished)
 
 
 def inventory(root, gates):
-    """{relative path: gate} for every file in Gates/logs. Refuses anything that is not a readable
-    log of a known gate, so that nothing in there can be overlooked."""
+    """{gate: [number]} from the file names in Gates/logs. Refuses anything that is not named like a log
+    of a known gate, and gaps in the numbers, so that no log can be overlooked."""
     base, found = os.path.join(root, "Gates", "logs"), {}
     if os.path.islink(base):
         raise GateError("Gates/logs is a symlink")
-
-    def unreadable(error):
-        if not isinstance(error, FileNotFoundError):
-            raise GateError(f"a directory in Gates/logs cannot be read ({error.strerror})")
-
-    for directory, subdirectories, files in os.walk(base, onerror=unreadable):
-        for name in subdirectories + files:
-            full = os.path.join(directory, name)
-            relative = os.path.relpath(full, root)
-            if os.path.islink(full):
-                raise GateError(f"Gates/logs holds a symlink: {relative}")
-            if name in subdirectories or name in IGNORED_FILES:
-                continue
-            try:
-                with open(full, encoding="utf-8") as f:
-                    meta = parse_json(f.readline(), f"{relative}:1")
-            except (OSError, UnicodeDecodeError):
-                raise GateError(f"log {relative} is unreadable")
-            gate = meta.get("gate") if isinstance(meta, dict) and meta.get("type") == "meta" else None
-            if not isinstance(gate, str) or gate not in gates:
-                raise GateError(f"{relative} is not a log of a known gate")
-            found[relative] = gate
+    for name in sorted(os.listdir(base)) if os.path.isdir(base) else []:
+        if name in IGNORED_FILES:
+            continue
+        match, full = LOG_NAME.fullmatch(name), os.path.join(base, name)
+        if not match or match[1] not in gates or os.path.islink(full) or not os.path.isfile(full):
+            raise GateError(f"Gates/logs/{name} is not a log of a known gate")
+        found.setdefault(match[1], []).append(int(match[2]))
+    for gate, numbers in found.items():
+        numbers.sort()
+        missing = sorted(set(range(1, numbers[-1])) - set(numbers))
+        if missing:
+            raise GateError(f"logs of {gate} are missing: numbers {missing}. A measured batch is never deleted")
     return found
+
+
+def load_logs(root, gate, gates):
+    logs = [read_log(root, gate, number, gates[gate]) for number in inventory(root, gates).get(gate, [])]
+    if not logs:
+        raise GateError(f"there is no log of {gate} in Gates/logs")
+    for earlier, later in zip(logs, logs[1:]):
+        if later.meta["startedAt"] <= earlier.stop:
+            raise GateError(f"{later.path} does not start after {earlier.path} ended, but only one run exists at a time")
+    return logs
 
 
 # --- verdicts -----------------------------------------------------------------------------------
@@ -475,60 +519,62 @@ def statistics(values):
             "p50": rank(0.50), "p95": rank(0.95), "p99": rank(0.99)}
 
 
+def reasons_of(trial, state):
+    """What the gate file tallies for a trial that is not clean."""
+    if state in ("interfered", "explained"):
+        return sorted({f"{state}:{item['kind']}" for item in trial["interference"]})
+    if state in ("setup", "lost"):
+        return [f"{state}:{name}" for name, held in sorted(trial["preconditions"].items()) if not held]
+    return [] if state == "clean" else [f"{state}:{trial.get('cause', 'ended')}"]
+
+
 def judge(rule, records):
-    """(sub-verdict entry, metrics, failed) from [(trial, state)]. The order: nothing recorded,
-    untestedWhen, failures, then every missing proof. Only what is left is a go."""
-    acted = [t for t, state in records if state in ("clean", "interfered")]
-    counted = [t for t, state in records if state in ("clean", "lost")]
-    trials, passes, invalid = len(counted), sum(t["pass"] for t in counted), len(records) - len(counted)
-    lost = sum(state == "lost" for _, state in records)
+    """(sub-verdict entry, metrics, failed) from [(trial, state)]. The order: trials that failed as a
+    whole and exceeded maximums, nothing recorded, untestedWhen, other failures, then every missing
+    proof. Only what is left is a go."""
+    acted = [t for t, state in records if state in ("clean", "interfered", "overlong")]
+    counted = [(t, state) for t, state in records if state in COUNTED_STATES]
+    trials, invalid = len(counted), len(records) - len(counted)
+    passes = sum(t["pass"] and state == "clean" for t, state in counted)
     by_reason, unmeasured, variants = {}, {}, {}
     for trial, state in records:
-        if state in ("interfered", "explained"):
-            names = sorted({f"interference:{item['kind']}" for item in trial["interference"]})
-        elif state in ("setup", "lost"):
-            names = [f"{state}:{name}" for name, held in sorted(trial["preconditions"].items()) if not held]
-        else:
-            names = []
-        for name in names:
+        for name in reasons_of(trial, state):
             by_reason[name] = by_reason.get(name, 0) + 1
     for trial in acted:
-        for name, why in trial.get("notMeasured", {}).items():
+        for name, why in trial["notMeasured"].items():
             unmeasured.setdefault(name, set()).add(why)
-    for trial in counted:
+    for trial, state in counted:
         if "variant" in trial:
             group = variants.setdefault(trial["variant"], {"trials": 0, "passes": 0})
             group["trials"] += 1
-            group["passes"] += trial["pass"]
+            group["passes"] += trial["pass"] and state == "clean"
     names = sorted({name for t in acted for name in t["metrics"]})
     metrics = {name: statistics([t["metrics"][name] for t in acted if name in t["metrics"]]) for name in names}
 
-    untested = []
-    for condition in rule.get("untestedWhen", []):
-        name = condition["metric"]
-        if name not in metrics:
-            untested.append(f"{name} was not measured")
-            continue
-        value = metrics[name][condition["stat"]]
-        if value < condition["below"]:
-            untested.append(f"{name}.{condition['stat']} = {value} makes this untested")
-
-    failures = []
-    if passes < rule["minPassRate"] * trials:
-        failures.append(f"{passes}/{trials} passed, needs a pass rate of {rule['minPassRate']}")
-    if lost:
-        failures.append(f"{lost} times the state was lost between trials without an attributed outside cause")
+    harm, untested, failures, missing = [], [], [], []
+    for state in FAILED_STATES:
+        count = sum(other == state for _, other in records)
+        if count:
+            harm.append(f"{state} trials: {count}")
     for metric, declared in rule["metrics"].items():
         for stat, bound in declared.get("bounds", {}).items():
             if metric not in metrics:
                 continue
             value = metrics[metric][stat]
             if "max" in bound and value > bound["max"]:
-                failures.append(f"{metric}.{stat} = {value} exceeds {bound['max']}")
+                harm.append(f"{metric}.{stat} = {value} exceeds {bound['max']}")
             if "min" in bound and value < bound["min"]:
                 failures.append(f"{metric}.{stat} = {value} is below {bound['min']}")
-
-    missing = []
+    if passes < rule["minPassRate"] * trials:
+        failures.append(f"{passes}/{trials} passed, needs a pass rate of {rule['minPassRate']}")
+    for condition in rule.get("untestedWhen", []):
+        name, stat = condition["metric"], condition["stat"]
+        if name not in metrics:
+            untested.append(f"{name} was not measured")
+        elif metrics[name][stat] < condition["below"]:
+            untested.append(f"{name}.{stat} = {metrics[name][stat]} makes this untested")
+    if any(state == "unclear" for _, state in records):
+        missing.append("a trial was cut off by an abort that the thing under test may have caused")
     if trials < rule["minValidTrials"]:
         missing.append(f"{trials} valid trials, needs {rule['minValidTrials']}")
     missing += [f"{name} was not measured in every trial" for name in sorted(required_metrics(rule) & set(unmeasured))]
@@ -540,7 +586,9 @@ def judge(rule, records):
         missing.append(f"invalid share {invalid / len(records):.3f} exceeds {rule['maxInvalidShare']}")
 
     failed = False
-    if not acted and not lost:
+    if harm:
+        verdict, reasons, failed = "no-go", harm + failures, True
+    elif not acted:
         verdict, reasons = "untested", ["no valid trials"]
     elif untested:
         verdict, reasons = "untested", untested
@@ -551,50 +599,38 @@ def judge(rule, records):
     else:
         verdict, reasons = "go", []
     entry = {"verdict": verdict, "required": rule["required"], "trials": trials, "passes": passes, "invalid": invalid,
-             "lost": lost, "byReason": by_reason,
-             "notMeasured": {name: sorted(why) for name, why in unmeasured.items()}, "variants": variants,
-             "reasons": reasons}
+             "byReason": by_reason, "notMeasured": {name: sorted(why) for name, why in unmeasured.items()},
+             "variants": variants, "reasons": reasons}
     return entry, metrics, failed
 
 
 def judge_all(spec, logs):
-    return {sub: judge(rule, [(t, state) for log in logs for _, t, state in log.trials if t["sub"] == sub])
+    return {sub: judge(rule, [(t, state) for log in logs for t, state in log.trials if t["sub"] == sub])
             for sub, rule in spec["subs"].items()}
 
 
-def has_failure(spec, log):
-    return any(failed for _, _, failed in judge_all(spec, [log]).values())
+def unfit(spec, settings):
+    """The settings that differ from the values the thresholds require."""
+    return [f"settings.{key} is {settings[key]!r}, the thresholds require {value!r}"
+            for key, value in spec["settings"].items() if value is not None
+            and (settings[key] != value or isinstance(settings[key], bool) != isinstance(value, bool))]
 
 
-def compute(spec, logs, dependencies):
-    """Every computed field of the gate file. dependencies: {gate: verdict or why there is none}."""
-    first = logs[0]
-    for log in logs[1:]:
-        for key in ("osBuild", "build", "settings"):
-            if not log.same(first, key):
-                raise GateError(f"batches differ in {key}; only batches with the same build and settings are summed")
-    for key, value in spec["settings"].items():
-        have = first.meta["settings"][key]
-        if value is not None and (have != value or isinstance(have, bool) != isinstance(value, bool)):
-            raise GateError(f"settings.{key} is {have!r}, the thresholds require {value!r}")
+def decide(spec, logs, dependencies):
+    """Metrics, sub-verdicts and verdict of the counted logs. dependencies: {gate: verdict or why there is none}."""
     judged = judge_all(spec, logs)
     metrics = {sub: stats for sub, (_, stats, _) in judged.items()}
     verdicts = {sub: entry for sub, (entry, _, _) in judged.items()}
-
-    def demote(sub, reason, verdict="untested"):
-        if verdicts[sub]["verdict"] != "no-go":
-            verdicts[sub]["verdict"] = verdict
-            verdicts[sub]["reasons"].append(reason)
-
-    for log in logs:
-        if log.ending == "broken":
-            for sub, rule in spec["subs"].items():
-                if verdicts[sub]["verdict"] == "go":
-                    demote(sub, f"{log.path} may hide a failure: {log.why}", rule["belowMinTrials"])
+    for sub, rule in spec["subs"].items():
+        for log in logs:
+            if log.suspect and verdicts[sub]["verdict"] == "go":
+                verdicts[sub]["verdict"] = rule["belowMinTrials"]
+                verdicts[sub]["reasons"].append(f"{log.path} may hide a failure: {log.suspect}")
     for sub, rule in spec["subs"].items():
         blocked = [n for n in rule.get("requires", []) if verdicts[n]["verdict"] != "go"]
-        if blocked:
-            demote(sub, f"requires a go from {', '.join(blocked)}")
+        if blocked and verdicts[sub]["verdict"] != "no-go":
+            verdicts[sub]["verdict"] = "untested"
+            verdicts[sub]["reasons"].append(f"requires a go from {', '.join(blocked)}")
 
     subs = spec["subs"]
     deciding = [s for s in subs if subs[s]["required"] or spec["optionalFailuresDecide"]]
@@ -611,70 +647,49 @@ def compute(spec, logs, dependencies):
             verdict = "no-go"
             verdicts[support["sub"]]["reasons"].append(
                 "the cause needs a passing and a failing variant with enough trials each")
-    trials, passes = (sum(v[key] for v in verdicts.values()) for key in ("trials", "passes"))
     for other, other_verdict in dependencies.items():
         verdicts[DEPENDENCY_PREFIX + other] = {"verdict": other_verdict}
         if other_verdict == "no-go":
             verdict = "no-go"
         elif other_verdict != "go" and verdict == "go":
             verdict = "untested"
-    return {"osBuild": first.meta["osBuild"], "trials": trials, "passes": passes, "metrics": metrics,
-            "subVerdicts": verdicts, "verdict": verdict}
-
-
-# --- which logs count ---------------------------------------------------------------------------
-
-def superseded_entry(spec, log, reason, explanation):
-    trials = log.trials
-    return {"path": log.path, "sha256": log.digest, "reason": reason, "explanation": explanation,
-            "osBuild": log.meta["osBuild"], "build": log.meta["build"], "settings": log.meta["settings"],
-            "batch": log.meta["batch"], "trials": len(trials), "passes": sum(t["pass"] for _, t, _ in trials),
-            "failed": has_failure(spec, log), "ending": log.why or log.ending}
-
-
-def check_accounting(gate, spec, counted, set_aside, found):
-    """Every log of the gate is counted or visibly set aside for a reason the logs themselves prove.
-    set_aside: [(log, reason, explanation)]."""
-    listed = [log.path for log in counted] + [log.path for log, _, _ in set_aside]
-    if len(set(listed)) != len(listed):
-        raise GateError("a log is listed twice")
-    unlisted = sorted(path for path, owner in found.items() if owner == gate and path not in listed)
-    if unlisted:
-        raise GateError(f"logs of this gate that its gate file does not list: {', '.join(unlisted)}")
-    first = counted[0]
-    for log, reason, explanation in set_aside:
-        other_build = not log.same(first, "build", "osBuild")
-        other_settings = not log.same(first, "settings")
-        if reason not in SUPERSEDED_REASONS or not is_text(explanation):
-            raise GateError(f"{log.path}: superseded needs a reason from {SUPERSEDED_REASONS} and an explanation")
-        if reason == "aborted":
-            if other_build or other_settings or log.ending != "aborted":
-                raise GateError(f"{log.path}: it was not aborted from outside, so it must be counted")
-            if has_failure(spec, log):
-                raise GateError(f"{log.path}: it holds a failure of the same build and settings, so it must be counted")
-            continue
-        if not (other_build if reason == "build" else other_settings):
-            raise GateError(f"{log.path}: its {reason} does not differ from the counted logs, so it must be counted")
-        if log.stop >= min(c.start for c in counted):
-            raise GateError(f"{log.path}: only an older log can be superseded, and it is newer than a counted one")
-    everything = counted + [log for log, _, _ in set_aside]
-    run_ids = [log.meta["runId"] for log in everything]
-    if len(set(run_ids)) != len(run_ids):
-        raise GateError("runId repeats across logs")
-    in_time = sorted(everything, key=lambda log: log.start)
-    for earlier, later in zip(in_time, in_time[1:]):
-        if later.start <= earlier.stop:
-            raise GateError(f"{earlier.path} and {later.path} overlap in time, but only one run exists at a time")
-    groups = {}
-    for log in everything:
-        key = json.dumps([log.meta[k] for k in ("osBuild", "build", "settings")], sort_keys=True)
-        groups.setdefault(key, []).append(log.meta["batch"])
-    for batches in groups.values():
-        if sorted(batches) != list(range(1, len(batches) + 1)):
-            raise GateError(f"batch numbers {sorted(batches)} must run from 1 without gaps or repeats")
+    return {"metrics": metrics, "subVerdicts": verdicts, "verdict": verdict}
 
 
 # --- gate files ---------------------------------------------------------------------------------
+
+def evaluate(root, gate, gates, logs, settings, whys):
+    """The gate file without what a person writes. Counted are all logs with the chosen settings and the
+    newest build that was measured with them; every other log is listed with its own result.
+    whys: {log path: why it is not counted}."""
+    spec, wanted = gates[gate], json.dumps(settings, sort_keys=True)
+    chosen = [log for log in logs if log.settings == wanted]
+    if not chosen:
+        raise GateError("no log has the settings that this gate file chose")
+    if unfit(spec, settings):
+        raise GateError("; ".join(unfit(spec, settings)))
+    counted = [log for log in chosen if log.key == chosen[-1].key]
+    os_build, build, _ = chosen[-1].key
+    result = {"gate": gate, "osBuild": os_build, "build": build, "settings": settings,
+              "trials": sum(log.valid for log in counted), "passes": sum(log.passes for log in counted),
+              **decide(spec, counted, dependency_verdicts(root, spec, gates, os_build)), "logs": {}}
+    for log in logs:
+        result["logs"][log.path] = {
+            "sha256": log.digest, "counted": log in counted, "why": "" if log in counted else whys.get(log.path, ""),
+            "osBuild": log.meta["osBuild"], "build": log.meta["build"], "settings": log.meta["settings"],
+            "trials": log.valid, "passes": log.passes, "ending": log.ending, "unfinished": log.unfinished,
+            "failed": any(failed for _, _, failed in judge_all(spec, [log]).values()), "notes": log.notes}
+    return result
+
+
+def to_do(spec, gate):
+    """What a person still has to write into a computed gate file."""
+    found = [f"why: {path} is not counted; say why with --why" for path, entry in gate["logs"].items()
+             if not entry["counted"] and not is_text(entry["why"])]
+    if not is_text(gate["cause"]) and (gate["verdict"] != "go" or spec.get("causeRequired") == "always"):
+        found.append(f"cause: empty, but this {gate['verdict']} verdict needs one")
+    return found
+
 
 def differences(recorded, computed, path=""):
     if isinstance(computed, dict) and isinstance(recorded, dict):
@@ -700,9 +715,13 @@ def dependency_verdicts(root, spec, gates, os_build):
         if not os.path.lexists(path):
             verdicts[other] = "missing"
             continue
-        problems = check(root, path, gates)
+        try:
+            problems = check(root, path, gates)
+        except GateError as error:
+            problems = [str(error)]
         if problems:
-            raise GateError(f"required gate {other} fails its own check: {problems[0]}")
+            verdicts[other] = "fails its own check"
+            continue
         recorded = load_json(path, "gate file")
         verdicts[other] = recorded["verdict"]
         if recorded["verdict"] == "go" and recorded["osBuild"] != os_build:
@@ -719,965 +738,73 @@ def gate_name(root, path, gates):
     return name
 
 
-def cause_problems(spec, verdict, cause):
-    if cause.strip() or (verdict == "go" and spec.get("causeRequired") != "always"):
-        return []
-    return [f"cause: empty, but this {verdict} verdict needs one"]
-
-
-def check(root, path, gates):
+def load_gate(path, name):
     gate = load_json(path, "gate file")
     if not isinstance(gate, dict):
         raise GateError("a gate file must be a JSON object")
     if set(gate) != set(GATE_KEYS):
         raise GateError(f"keys must be exactly {GATE_KEYS}; extra {sorted(set(gate) - set(GATE_KEYS))}, "
                         f"missing {sorted(set(GATE_KEYS) - set(gate))}")
-    name = gate_name(root, path, gates)
     if gate["gate"] != name:
         raise GateError(f"gate {gate['gate']!r} does not match the file name")
-    if gate["verdict"] not in VERDICTS:
-        raise GateError(f"verdict must be one of {VERDICTS}")
-    if not isinstance(gate["cause"], str) or not isinstance(gate["notes"], str):
+    if not all(isinstance(gate[key], str) for key in WRITTEN_KEYS):
         raise GateError("cause and notes must be strings")
-    if not isinstance(gate["logs"], list) or not gate["logs"] or not isinstance(gate["superseded"], list):
-        raise GateError("'logs' must be a non-empty list and 'superseded' a list")
-    spec, problems, counted, set_aside = gates[name], [], [], []
-    for entry in gate["logs"]:
-        if not isinstance(entry, dict) or set(entry) != {"path", "sha256"}:
-            raise GateError("each logs entry must be {path, sha256}")
-        log = read_log(root, entry["path"], name, spec)
-        problems += differences(entry, {"path": log.path, "sha256": log.digest}, f"logs {log.path}")
-        counted.append(log)
-    for entry in gate["superseded"]:
-        if not isinstance(entry, dict) or not {"path", "reason", "explanation"} <= set(entry):
-            raise GateError("each superseded entry needs a path, a reason and an explanation")
-        log = read_log(root, entry["path"], name, spec)
-        problems += differences(entry, superseded_entry(spec, log, entry["reason"], entry["explanation"]),
-                                f"superseded {log.path}")
-        set_aside.append((log, entry["reason"], entry["explanation"]))
-    check_accounting(name, spec, counted, set_aside, inventory(root, gates))
-    os_build = counted[0].meta["osBuild"]
-    computed = compute(spec, counted, dependency_verdicts(root, spec, gates, os_build))
-    for key in COMPUTED_KEYS:
-        problems += differences(gate[key], computed[key], key)
-    return problems + cause_problems(spec, computed["verdict"], gate["cause"])
+    if not isinstance(gate["logs"], dict) or not all(
+            isinstance(entry, dict) and isinstance(entry.get("sha256"), str) and isinstance(entry.get("why"), str)
+            for entry in gate["logs"].values()):
+        raise GateError("'logs' must hold one object per log, with its sha256 and why")
+    return gate
 
 
-def update(root, path, log_files, superseded, gates):
+def whys_in(gate):
+    return {path: entry["why"] for path, entry in gate["logs"].items()}
+
+
+def check(root, path, gates):
     name = gate_name(root, path, gates)
-    spec = gates[name]
-    existing = load_json(path, "gate file") if os.path.lexists(path) else {}
+    gate = load_gate(path, name)
+    computed = evaluate(root, name, gates, load_logs(root, name, gates), gate["settings"], whys_in(gate))
+    problems = [problem for key in computed for problem in differences(gate[key], computed[key], key)]
+    return problems + to_do(gates[name], {**computed, "cause": gate["cause"]})
 
-    def read(log):
-        return read_log(root, os.path.relpath(os.path.abspath(log), os.path.abspath(root)), name, spec)
 
-    counted = [read(log) for log in log_files]
-    set_aside = [(read(log), reason, explanation) for log, reason, explanation in superseded]
-    check_accounting(name, spec, counted, set_aside, inventory(root, gates))
-    computed = compute(spec, counted, dependency_verdicts(root, spec, gates, counted[0].meta["osBuild"]))
-    same_verdict = existing.get("verdict") == computed["verdict"]
-    gate = {"gate": name, **computed, "logs": [{"path": log.path, "sha256": log.digest} for log in counted],
-            "superseded": [superseded_entry(spec, *item) for item in set_aside],
-            "cause": existing.get("cause", "") if same_verdict else "", "notes": existing.get("notes", "")}
-    with open(path, "w", encoding="utf-8") as f:
+def update(root, path, chosen, explanations, gates):
+    name = gate_name(root, path, gates)
+    spec, old = gates[name], load_gate(path, name) if os.path.lexists(path) else None
+    logs = load_logs(root, name, gates)
+    by_path = {log.path: log for log in logs}
+    for listed, entry in old["logs"].items() if old else ():
+        if listed not in by_path:
+            raise GateError(f"{listed} is listed in the gate file but is gone. A measured batch is never deleted")
+        if by_path[listed].digest != entry["sha256"]:
+            raise GateError(f"{listed} has changed since it was listed. A log is never replaced; restore it")
+
+    def named(log):
+        found = by_path.get("Gates/logs/" + os.path.basename(log))
+        if found is None:
+            raise GateError(f"{os.path.basename(log)} is not a log of {name}")
+        return found
+
+    if chosen:
+        settings = named(chosen).meta["settings"]
+    elif old:
+        settings = old["settings"]
+    else:
+        settings = [log for log in logs if not unfit(spec, log.meta["settings"])] or logs
+        settings = settings[-1].meta["settings"]
+    whys = whys_in(old) if old else {}
+    for log, text in explanations:
+        whys.update({other.path: text for other in logs if other.key == named(log).key})
+    gate = evaluate(root, name, gates, logs, settings, whys)
+    gate["cause"] = old["cause"] if old and old["verdict"] == gate["verdict"] else ""
+    gate["notes"] = old["notes"] if old else ""
+    with open(path + ".new", "w", encoding="utf-8") as f:
         json.dump({key: gate[key] for key in GATE_KEYS}, f, indent=2)
         f.write("\n")
-    print(f"check-gates: wrote {shown(path)}: {computed['verdict']} ({computed['passes']}/{computed['trials']})")
-    for problem in cause_problems(spec, computed["verdict"], gate["cause"]):
-        print(f"check-gates: {shown(path)}: to do: {problem}", file=sys.stderr)
-
-
-# --- self-test ----------------------------------------------------------------------------------
-
-def self_test(checker):
-    """Fixture cases, including every failing fixture of both reviews. Each case states the exit
-    status and the text or gate-file fact a correct checker produces."""
-
-    def run(*args):
-        return subprocess.run([checker, *args], capture_output=True, text=True)
-
-    class Root:
-        def __init__(self):
-            self.path = tempfile.mkdtemp(prefix="check-gates-")
-            os.makedirs(self.p("Gates", "logs"))
-
-        def p(self, *parts):
-            return os.path.join(self.path, *parts)
-
-        def log(self, name, lines):
-            path = self.p("Gates", "logs", name)
-            with open(path, "w") as f:
-                f.write("".join((line if isinstance(line, str) else json.dumps(line)) + "\n" for line in lines))
-            return path
-
-        def update(self, gate, *logs, superseded=(), cause="explained"):
-            args = ["--root", self.path, "--update", self.p("Gates", gate + ".json")]
-            for log in logs:
-                args += ["--log", log]
-            for item in superseded:
-                args += ["--superseded", *item]
-            result = run(*args)
-            if result.returncode == 0 and cause is not None:
-                self.edit(gate, lambda g: g.update(cause=cause))
-            return result
-
-        def edit(self, gate, change):
-            data = self.gate(gate)
-            change(data)
-            with open(self.p("Gates", gate + ".json"), "w") as f:
-                json.dump(data, f)
-
-        def gate(self, gate):
-            with open(self.p("Gates", gate + ".json")) as f:
-                return json.load(f)
-
-        def check(self, *gates):
-            return run("--root", self.path, *[self.p("Gates", g + ".json") for g in gates])
-
-        def record(self, gate, *logs, **options):
-            result = self.update(gate, *logs, **options)
-            return result if result.returncode else self.check(gate)
-
-    in_a = {"aFront": True, "aKey": True, "targetActive": True, "targetFrontmost": True}
-    korean_in_a = {**in_a, "koreanInputSource": True}
-    covered = {"otherAppFrontmost": True, "windowCovered": True}
-    holds = {"launch": {"otherAppFrontmost": True}, "coveredDrag": covered, "sameSiteIframe": covered,
-             "crossOriginIframe": covered, "minimized": {"otherAppFrontmost": True, "windowMinimized": True},
-             "seize": {}, "korean": korean_in_a, "koreanNegativeControl": korean_in_a}
-    gate_settings = {"same-app-focus": {"recipe": "r", "stallMs": 0},
-                     "key-hold": {"inject": "none", "keysPerSecond": 15, "recipe": "r"},
-                     "browser-background": {"antiThrottling": True, "focusEmulation": True, "launchMethod": "m",
-                                            "page": "drop-target"}}
-    outsider = {"kind": "otherProcessActivation", "pid": 77, "startedAt": 5.0, "ancestors": [1]}
-    START = 1000.0
-
-    def build(gate, groups, batch=1, run_id=None, settings=None, build_id="b" * 16, os_build="TEST", start=START,
-              end="summary", planned=None, processes=((50, "driver"), (51, "target"))):
-        """groups: (sub, count, metrics, extra); extra may set fail (indices), without (failed preconditions),
-        or any trial field."""
-        lines = [{"type": "meta", "gate": gate, "osBuild": os_build, "build": build_id,
-                  "settings": gate_settings.get(gate, {}) if settings is None else settings,
-                  "batch": batch, "runId": run_id or f"{gate}-{start}", "startedAt": start, "planned": planned or 1}]
-        lines += [{"type": "process", "pid": pid, "role": role} for pid, role in processes]
-        t, index, trials = start, {}, []
-        for sub, count, metrics, extra in groups:
-            extra = dict(extra)
-            fail, without = extra.pop("fail", ()), extra.pop("without", ())
-            for i in range(count):
-                index[sub] = index.get(sub, 0) + 1
-                t += 0.01
-                record = {"type": "trial", "sub": sub, "index": index[sub], "t": round(t, 2),
-                          "preconditions": {k: k not in without for k in holds.get(sub, in_a)}, "interference": [],
-                          "pass": not without and i not in fail, "metrics": {} if without else dict(metrics)}
-                record.update(extra)
-                trials.append(record)
-        lines += trials
-        if planned is None:
-            lines[0]["planned"] = max(1, len(trials))
-        t = round(t + 0.01, 2)
-        if end == "summary":
-            lines.append({"type": "summary", "t": t, "trials": len(trials), "passes": sum(r["pass"] for r in trials)})
-        elif end:
-            lines.append({"type": "abort", "t": t, "cause": end})
-        return lines
-
-    control = {"latencyMs": 3.5, "delivered": 1, "keyChanges": 0, "untaggedKeyEvents": 0, "tapSawGeneratedEvent": 1}
-    recipe = {"deliveries": 1, "restoredToA": 1, "orderChanged": 0, "noKeyMs": 40.0}
-    missed = dict(recipe, deliveries=0)
-    keys = {"keysInB": 0, "missing": 0, "duplicated": 0, "reordered": 0}
-    drag = {"frontmostChanges": 0, "trustedDrop": 1, "payloadIntact": 1}
-    launch = {"frontmostChanges": 0, "pageLoaded": 1}
-    seize = {"deviceCount": 2, "observedMovement": 5.0, "systemCursorMovement": 0.0, "releasedAfterSigkill": 1}
-    not_seized = ("observedMovement", "systemCursorMovement", "releasedAfterSigkill")
-
-    def control_lines(*extra_groups, first=20, **options):
-        return build("selftest", [("control", first, control, {}), *extra_groups], **options)
-
-    def selftest_log(r, *extra_groups, name="s1.jsonl", **options):
-        return r.log(name, control_lines(*extra_groups, **options))
-
-    def browser(r, launches=(("launch", 20, launch, {}),), drags=(("coveredDrag", 100, drag, {}),), rest=(), **options):
-        return r.record("browser-background", r.log("b1.jsonl", build(
-            "browser-background", [*launches, *drags, *rest], **options)))
-
-    def focus_lines(count=1000, variants=True, fail=(), passing=recipe, extra=(), **options):
-        groups = [("recipe", count, recipe, {"fail": fail})]
-        if variants:
-            groups += [("variants", 20, passing, {"variant": "first-click"}),
-                       ("variants", 20, missed, {"variant": "no-move", "fail": range(20)})]
-        return build("same-app-focus", [*groups, *extra], **options)
-
-    def focus(r, **options):
-        return r.record("same-app-focus", r.log("f1.jsonl", focus_lines(**options)))
-
-    def hold_lines(autorepeat_fail=(), corruptions=1, settings=None):
-        return build("key-hold", [
-            ("roundTrip", 1000, dict(keys, holdMs=30.0), {}),
-            ("korean", 200, {"identicalToControl": 1, "roundTripsDuringComposition": 0}, {}),
-            ("koreanNegativeControl", 1, {"corruptions": corruptions}, {"pass": False}),
-            ("modifier", 100, keys, {}), ("clickDuringHold", 100, keys, {}), ("commandTab", 100, keys, {}),
-            ("tapDisabled", 100, {"tapReenabled": 1, "aKeyAfter": 1, "unaccountedKeys": 0}, {}),
-            ("autorepeat", 100 if autorepeat_fail else 0, keys, {"fail": autorepeat_fail})],
-            settings=settings, start=START + 1000)
-
-    def hold(r, **options):
-        return r.record("key-hold", r.log("h1.jsonl", hold_lines(**options)))
-
-    def seized(r, metrics, **extra):
-        return r.record("mouse-seize", r.log("m1.jsonl", build("mouse-seize", [("seize", 1, metrics, extra)])))
-
-    def verdict(gate, want, **subs):
-        def fact(r):
-            found = r.gate(gate)
-            return found["verdict"] == want and all(found["subVerdicts"][s]["verdict"] == v for s, v in subs.items())
-        return fact
-
-    cases = []
-
-    def case(name, want_exit, want_text=None, fact=None):
-        def register(fn):
-            cases.append((name, fn, want_exit, want_text, fact))
-            return fn
-        return register
-
-    def selftest_case(name, want_exit, want_text, change=None, *groups, fact=None, **options):
-        """A case that records one selftest log, optionally edited line by line."""
-        def fixture(r):
-            lines = control_lines(*groups, **options)
-            if change:
-                lines = change(lines) or lines
-            return r.record("selftest", r.log("s1.jsonl", lines))
-        cases.append((name, fixture, want_exit, want_text, fact))
-
-    def line(position, **fields):
-        return lambda lines: lines[position].update(fields)
-
-    # The gate file against its logs.
-    selftest_case("consistent gate passes", 0, "ok", fact=verdict("selftest", "go", control="go"))
-
-    def edited_gate(name, want_text, change, *groups):
-        def fixture(r):
-            r.update("selftest", selftest_log(r, *groups))
-            r.edit("selftest", change)
-            return r.check("selftest")
-        cases.append((name, fixture, 1, want_text, None))
-
-    one_failure = ("control", 1, control, {"pass": False})
-    edited_gate("pass count differs", "passes: gate file says 19, logs give 20", lambda g: g.update(passes=19))
-    edited_gate("sub-verdict pass count differs", "subVerdicts.control.passes",
-                lambda g: g["subVerdicts"]["control"].update(passes=19))
-    edited_gate("wrong hash", "sha256", lambda g: g["logs"][0].update(sha256="0" * 64))
-    edited_gate("unknown gate key", "extra ['thresholds']", lambda g: g.update(thresholds={}))
-    edited_gate("log outside Gates/logs", "inside Gates/logs", lambda g: g["logs"][0].update(path="Gates/logs/../x.jsonl"))
-    edited_gate("verdict raised by hand", 'verdict: gate file says "go"', lambda g: g.update(verdict="go"), one_failure)
-    edited_gate("no-go without a cause", "cause: empty", lambda g: g.update(cause=" "), one_failure)
-
-    edited_gate("a computed object replaced by a number", "metrics: gate file says 5", lambda g: g.update(metrics=5))
-    edited_gate("a computed number replaced by an object", "trials: gate file says {}", lambda g: g.update(trials={}))
-    edited_gate("a computed 0 replaced by false", "lost: gate file says false",
-                lambda g: g["subVerdicts"]["control"].update(lost=False))
-    edited_gate("a computed field removed", "missing from the gate file", lambda g: g["subVerdicts"]["control"].pop("lost"))
-    edited_gate("a field added", "not computed from the logs", lambda g: g["subVerdicts"].update(extra={}))
-
-    @case("a go without a cause passes where none is required", 0, "ok")
-    def _(r):
-        return r.record("selftest", selftest_log(r), cause=None)
-
-    @case("--update says that a cause is needed", 0, "to do: cause: empty")
-    def _(r):
-        return r.update("selftest", selftest_log(r, one_failure), cause=None)
-
-    @case("--update keeps cause and notes while the verdict is unchanged", 0, None,
-          lambda r: (r.gate("selftest")["cause"], r.gate("selftest")["notes"]) == ("why", "seen twice"))
-    def _(r):
-        path = selftest_log(r)
-        r.update("selftest", path)
-        r.edit("selftest", lambda g: g.update(cause="why", notes="seen twice"))
-        return r.update("selftest", path, cause=None)
-
-    @case("--update without a log", 2, "needs at least one --log")
-    def _(r):
-        return r.update("selftest")
-
-    @case("missing log", 1, "is missing")
-    def _(r):
-        r.update("selftest", selftest_log(r))
-        os.remove(r.p("Gates", "logs", "s1.jsonl"))
-        return r.check("selftest")
-
-    @case("an old cause does not survive a changed verdict", 1, "cause: empty")
-    def _(r):
-        r.update("selftest", selftest_log(r))
-        r.update("selftest", selftest_log(r, one_failure), cause=None)
-        return r.check("selftest")
-
-    @case("duplicate key in a gate file", 1, "repeats a key")
-    def _(r):
-        r.update("selftest", selftest_log(r, one_failure))
-        with open(r.p("Gates", "selftest.json")) as f:
-            text = f.read()
-        with open(r.p("Gates", "selftest.json"), "w") as f:
-            f.write(text.replace('"verdict": "no-go", "cause"', '"verdict": "no-go", "verdict": "go", "cause"'))
-        return r.check("selftest")
-
-    @case("no gate file is not a pass", 2, "NOTHING CHECKED")
-    def _(r):
-        return r.check()
-
-    @case("a named gate file that does not exist fails", 1, "is missing")
-    def _(r):
-        return r.check("selftest")
-
-    # Validity: what may excuse a trial.
-    selftest_case("outcome logged as invalid is rejected", 1, "trial keys must be", line(-2, valid=False))
-    selftest_case("undeclared precondition is rejected", 1, "preconditions of control must be exactly",
-                  lambda lines: lines[-2]["preconditions"].update(aKeyAfterTrial=False))
-    selftest_case("missing precondition is rejected", 1, "preconditions of control must be exactly",
-                  lambda lines: lines[-2]["preconditions"].pop("aKey") and None)
-    selftest_case("failed precondition on a trial that acted is rejected", 1, "did not act",
-                  None, ("control", 1, control, {"without": ["aKey"], "metrics": control}))
-    selftest_case("failed precondition with a pass is rejected", 1, "did not act",
-                  None, ("control", 1, control, {"without": ["aKey"], "pass": True}))
-    selftest_case("state lost after a passing trial is a failure", 0, None, None, ("control", 1, control, {"without": ["aKey"]}),
-                  fact=lambda r: verdict("selftest", "no-go")(r)
-                  and r.gate("selftest")["subVerdicts"]["control"]["byReason"] == {"lost:aKey": 1})
-
-    def setup_failures(count):
-        return lambda r: r.record("selftest", r.log("s1.jsonl", build("selftest", [
-            ("control", count, control, {"without": ["aKey"]}), ("control", 20, control, {})])))
-    cases.append(("failed setup before the first trial is excused and tallied", setup_failures(2), 0, None,
-                  lambda r: verdict("selftest", "go")(r)
-                  and r.gate("selftest")["subVerdicts"]["control"]["byReason"] == {"setup:aKey": 2}))
-    cases.append(("invalid share above the limit cannot be go", setup_failures(3), 0, None, verdict("selftest", "untested")))
-    selftest_case("attributed outside interference is not counted", 0, None, None,
-                  ("control", 1, control, {"interference": [outsider], "pass": False}),
-                  fact=lambda r: verdict("selftest", "go")(r) and r.gate("selftest")["trials"] == 20
-                  and r.gate("selftest")["subVerdicts"]["control"]["byReason"] == {"interference:otherProcessActivation": 1})
-    selftest_case("attributed interference explains a lost state", 0, None, None,
-                  ("control", 1, control, {"without": ["aKey"], "interference": [outsider]}), fact=verdict("selftest", "go"))
-    selftest_case("interference cannot excuse a bounded metric", 0, None, None,
-                  ("control", 1, dict(control, keyChanges=1), {"interference": [outsider], "pass": False}),
-                  fact=verdict("selftest", "no-go"))
-
-    selftest_case("interference cannot excuse a missed minimum", 0, None, None,
-                  ("control", 1, dict(control, tapSawGeneratedEvent=0), {"interference": [outsider], "pass": False}),
-                  fact=verdict("selftest", "no-go"))
-
-    def interference_case(name, want_text, **fields):
-        selftest_case(name, 1, want_text, None,
-                      ("control", 1, control, {"interference": [dict(outsider, **fields)], "pass": False}))
-
-    interference_case("unattributed interference is rejected", "must attribute", pid=0)
-    interference_case("interference without an ancestry up to pid 1 is rejected", "must attribute", ancestors=[])
-    interference_case("interference by a harness process is rejected", "belongs to the harness", pid=51)
-    interference_case("interference by a child of the harness is rejected", "belongs to the harness", ancestors=[50, 1])
-    interference_case("interference by a process started during the run is rejected", "started during the run",
-                      startedAt=START + 0.05)
-    interference_case("an undeclared interference cause is rejected", "is not declared", kind="humanInput")
-    selftest_case("interference with a missing field is rejected", 1, "needs exactly", None,
-                  ("control", 1, control, {"interference": [{"kind": "otherProcessActivation", "pid": 77}], "pass": False}))
-    selftest_case("a log that does not name its driver is rejected", 1, "names the driver", processes=((51, "target"),))
-
-    @case("browser launch: a front change recorded as interference is rejected", 1, "is not declared for launch")
-    def _(r):
-        return browser(r, launches=[("launch", 20, launch, {}), (
-            "launch", 2, dict(launch, frontmostChanges=1), {"interference": [outsider], "pass": False})])
-
-    @case("covered drag: a front change recorded as interference is rejected", 1, "is not declared for coveredDrag")
-    def _(r):
-        return browser(r, drags=[("coveredDrag", 100, drag, {}), (
-            "coveredDrag", 11, dict(drag, frontmostChanges=1), {"interference": [outsider], "pass": False})])
-
-    @case("browser launch: a late front change is a failure", 0, None, verdict("browser-background", "no-go", launch="no-go"))
-    def _(r):
-        return browser(r, launches=[("launch", 20, launch, {}), ("launch", 1, launch, {"without": ["otherAppFrontmost"]})])
-
-    # The structure of a log.
-    selftest_case("malformed line", 1, "not valid JSON", lambda lines: lines + ["{oops"])
-    selftest_case("duplicate key in a log line", 1, "repeats a key",
-                  lambda lines: lines[:-2] + [json.dumps(lines[-2])[:-1] + ', "pass": true}', lines[-1]])
-    selftest_case("NaN metric", 1, "NaN is not allowed",
-                  lambda lines: lines[:-2] + [json.dumps(lines[-2]).replace("3.5", "NaN"), lines[-1]])
-    selftest_case("duplicated trial lines", 1, "must increase", lambda lines: lines[:-1] + lines[3:])
-    selftest_case("missing trial index", 1, "index is 6, expected 5", lambda lines: lines.pop(7) and None)
-    selftest_case("trial times that do not increase", 1, "must increase", line(7, t=START + 0.01))
-    selftest_case("summary that contradicts the trials", 1, "summary says 19/20", line(-1, passes=19))
-    selftest_case("trial after the summary", 1, "nothing may follow",
-                  lambda lines: lines + [dict(lines[-2], index=21, t=START + 9)])
-    selftest_case("unknown line type", 1, "unknown line type", lambda lines: lines[:-1] + [{"type": "retry"}, lines[-1]])
-    selftest_case("a note with extra fields", 1, "a note has only",
-                  lambda lines: lines[:-1] + [{"type": "note", "text": "x", "failed": 3}, lines[-1]])
-    selftest_case("build that is not a hash", 1, "16 hex digits", build_id="unknown")
-    selftest_case("undeclared setting", 1, "settings must be exactly", settings={"trials": 20})
-    selftest_case("trial lacking a required metric", 1, "lacks required metric keyChanges",
-                  lambda lines: lines[-2]["metrics"].pop("keyChanges") and None)
-    selftest_case("negative count", 1, "outside its declared range", None,
-                  ("control", 1, dict(control, keyChanges=-1), {"pass": False}))
-    selftest_case("fractional count", 1, "must be an integer", None,
-                  ("control", 1, dict(control, keyChanges=0.5), {"pass": False}))
-    selftest_case("undeclared metric", 1, "is not declared", None, ("control", 1, dict(control, made_up=1), {}))
-    selftest_case("pass that contradicts a maximum", 1, "pass contradicts the metrics: keyChanges = 1", None,
-                  ("control", 1, dict(control, keyChanges=1), {}))
-    selftest_case("pass that contradicts a minimum", 1, "pass contradicts the metrics: tapSawGeneratedEvent = 0", None,
-                  ("control", 1, dict(control, tapSawGeneratedEvent=0), {}))
-    selftest_case("pass with a required metric not measured", 1, "keyChanges not measured", None,
-                  ("control", 1, {k: v for k, v in control.items() if k != "keyChanges"}, {"notMeasured": {"keyChanges": "x"}}))
-    selftest_case("not measured without a reason", 1, "and a reason", None,
-                  ("control", 1, {k: v for k, v in control.items() if k != "keyChanges"},
-                   {"notMeasured": {"keyChanges": ""}, "pass": False}))
-    selftest_case("variant where none is declared", 1, "declares no variants", line(-2, variant="x"))
-    selftest_case("a log that ends without a summary cannot support go", 0, None, end=None, fact=verdict("selftest", "untested"))
-    selftest_case("a run that stopped short of its plan cannot support go", 0, None, planned=25,
-                  fact=verdict("selftest", "untested"))
-    selftest_case("a run that timed out cannot support go", 0, None, end="timeout", fact=verdict("selftest", "untested"))
-    selftest_case("trials before an outside abort count", 0, None, end="humanInput", fact=verdict("selftest", "go"))
-    selftest_case("unknown abort cause", 1, "an abort needs a cause", end="failed")
-
-    @case("symlinked log", 1, "lies behind one")
-    def _(r):
-        with open(r.p("outside.jsonl"), "w") as f:
-            f.write("".join(json.dumps(entry) + "\n" for entry in control_lines()))
-        os.symlink(r.p("outside.jsonl"), r.p("Gates", "logs", "s1.jsonl"))
-        return r.update("selftest", r.p("Gates", "logs", "s1.jsonl"))
-
-    @case("log cut off in its last line", 1, "cut off")
-    def _(r):
-        path = selftest_log(r)
-        with open(path, "a") as f:
-            f.write('{"type": "tri')
-        return r.update("selftest", path)
-
-    # No log or batch left out.
-    later = {"start": START + 100, "name": "s2.jsonl"}
-
-    @case("two batches are summed", 0, None, lambda r: r.gate("selftest")["trials"] == 40)
-    def _(r):
-        return r.record("selftest", selftest_log(r), selftest_log(r, batch=2, **later))
-
-    @case("unlisted failing batch", 1, "does not list: Gates/logs/s2.jsonl")
-    def _(r):
-        first = selftest_log(r)
-        r.update("selftest", first)
-        selftest_log(r, first=0, batch=2, **later)
-        return r.check("selftest")
-
-    @case("--update refuses an unlisted log", 1, "does not list")
-    def _(r):
-        selftest_log(r, batch=2, **later)
-        return r.update("selftest", selftest_log(r))
-
-    @case("gap in the batch numbers", 1, "without gaps")
-    def _(r):
-        return r.record("selftest", selftest_log(r), selftest_log(r, batch=3, **later))
-
-    @case("repeated batch number", 1, "without gaps or repeats")
-    def _(r):
-        return r.record("selftest", selftest_log(r), selftest_log(r, **later))
-
-    @case("batches with different builds", 1, "differ in build")
-    def _(r):
-        return r.record("selftest", selftest_log(r), selftest_log(r, build_id="c" * 16, **later))
-
-    @case("batches with different settings", 1, "differ in settings")
-    def _(r):
-        return r.record("same-app-focus", r.log("f1.jsonl", focus_lines(500)), r.log("f2.jsonl", focus_lines(
-            500, start=START + 100, settings={"recipe": "other", "stallMs": 0})))
-
-    @case("batches from different OS builds", 1, "differ in osBuild")
-    def _(r):
-        return r.record("selftest", selftest_log(r), selftest_log(r, os_build="NEXT", **later))
-
-    @case("the same trials as a second batch", 1, "overlap in time")
-    def _(r):
-        return r.record("selftest", selftest_log(r), selftest_log(r, name="s2.jsonl", batch=2, run_id="other"))
-
-    @case("runId repeats", 1, "runId repeats")
-    def _(r):
-        return r.record("selftest", selftest_log(r, run_id="x"), selftest_log(r, run_id="x", batch=2, **later))
-
-    @case("a log listed twice", 1, "listed twice")
-    def _(r):
-        path = selftest_log(r)
-        return r.record("selftest", path, path)
-
-    @case("unreadable file in Gates/logs", 1, "not valid JSON")
-    def _(r):
-        r.update("selftest", selftest_log(r))
-        r.log("junk.txt", ["not a log"])
-        return r.check("selftest")
-
-    @case("log of an unknown gate", 1, "not a log of a known gate")
-    def _(r):
-        r.update("selftest", selftest_log(r))
-        r.log("x.jsonl", [{"type": "meta", "gate": "nope"}])
-        return r.check("selftest")
-
-    @case("log of a gate without a gate file", 1, "has no gate file")
-    def _(r):
-        r.update("selftest", selftest_log(r))
-        r.log("m1.jsonl", build("mouse-seize", [("seize", 1, seize, {})]))
-        return r.check()
-
-    old = {"start": START - 500, "name": "s0.jsonl"}
-
-    @case("an older build is superseded, with its own counts visible", 0, None,
-          lambda r: verdict("selftest", "go")(r) and r.gate("selftest")["superseded"][0]["failed"] is True
-          and (r.gate("selftest")["superseded"][0]["trials"], r.gate("selftest")["superseded"][0]["passes"]) == (21, 20))
-    def _(r):
-        return r.record("selftest", selftest_log(r), superseded=[
-            (selftest_log(r, one_failure, build_id="a" * 16, **old), "build", "fixed the sender")])
-
-    @case("superseded counts are checked", 1, "superseded Gates/logs/s0.jsonl.passes")
-    def _(r):
-        r.update("selftest", selftest_log(r), superseded=[
-            (selftest_log(r, one_failure, build_id="a" * 16, **old), "build", "fixed the sender")])
-        r.edit("selftest", lambda g: g["superseded"][0].update(passes=21))
-        return r.check("selftest")
-
-    def superseded_case(name, want_text, reason, text="why", when=None, extra=(), **options):
-        def fixture(r):
-            return r.record("selftest", selftest_log(r, batch=options.pop("counted_batch", 1)), superseded=[
-                (selftest_log(r, *extra, **{**(when or old), **options}), reason, text)])
-        cases.append((name, fixture, 1, want_text, None))
-
-    superseded_case("superseded without an explanation", "and an explanation", "build", " ", build_id="a" * 16)
-    superseded_case("a newer build cannot be superseded", "only an older log", "build", when=later, build_id="c" * 16)
-    superseded_case("the same build is not another build", "does not differ", "build", batch=2)
-    superseded_case("the same settings are not other settings", "does not differ", "settings", batch=2)
-    superseded_case("an unknown reason", "needs a reason from", "failed", build_id="a" * 16)
-    superseded_case("an abort on another build is not this build's", "not aborted from outside", "aborted",
-                    build_id="a" * 16, end="humanInput")
-    superseded_case("a completed run was not aborted", "not aborted from outside", "aborted", batch=2)
-    superseded_case("a timed-out run was not aborted from outside", "not aborted from outside", "aborted", batch=2, end="timeout")
-    superseded_case("an aborted run that holds a failure must be counted", "holds a failure", "aborted",
-                    extra=[one_failure], batch=2, end="humanInput")
-
-    @case("an aborted run without failures may be set aside", 0, None, verdict("selftest", "go"))
-    def _(r):
-        return r.record("selftest", selftest_log(r, batch=2), superseded=[
-            (selftest_log(r, first=3, end="humanInput", **old), "aborted", "the owner came back")])
-
-    @case("a set-aside batch still takes a batch number", 1, "without gaps or repeats")
-    def _(r):
-        return r.record("selftest", selftest_log(r), superseded=[
-            (selftest_log(r, first=3, end="humanInput", **old), "aborted", "the owner came back")])
-
-    @case("an abort with other settings is not one of these settings", 1, "not aborted from outside")
-    def _(r):
-        return r.record("same-app-focus", r.log("f1.jsonl", focus_lines()), superseded=[
-            (r.log("f0.jsonl", focus_lines(5, start=START - 500, end="signal", settings={"recipe": "raise", "stallMs": 0})),
-             "aborted", "stopped")])
-
-    @case("older settings are superseded", 0, None, verdict("same-app-focus", "go"))
-    def _(r):
-        return r.record("same-app-focus", r.log("f1.jsonl", focus_lines()), superseded=[
-            (r.log("f0.jsonl", focus_lines(5, start=START - 500, settings={"recipe": "raise", "stallMs": 0})),
-             "settings", "slower restore")])
-
-    # Verdict rules that express the plan.
-    @case("a clean browser gate is go", 0, None, verdict("browser-background", "go", minimized="untested"))
-    def _(r):
-        return browser(r)
-
-    @case("an optional failure does not decide the browser gate", 0, None,
-          verdict("browser-background", "go", minimized="no-go"))
-    def _(r):
-        return browser(r, rest=[("minimized", 20, drag, {"fail": {1}})])
-
-    @case("browser cases are always listed as separate verdicts", 0, None, verdict(
-        "browser-background", "untested", launch="go", coveredDrag="untested", sameSiteIframe="untested",
-        crossOriginIframe="untested"))
-    def _(r):
-        return browser(r, drags=())
-
-    @case("an iframe drag that changed the front app is no-go", 0, None,
-          verdict("browser-background", "go", sameSiteIframe="go", crossOriginIframe="no-go"))
-    def _(r):
-        both = [(sub, 50, drag, {"variant": v}) for sub in ("sameSiteIframe", "crossOriginIframe")
-                for v in ("intoFrame", "outOfFrame")]
-        return browser(r, rest=[*both, ("crossOriginIframe", 1, dict(drag, frontmostChanges=1),
-                                        {"variant": "intoFrame", "pass": False})])
-
-    @case("an iframe drag that changed the front app cannot pass", 1, "frontmostChanges = 1")
-    def _(r):
-        return browser(r, rest=[("crossOriginIframe", 1, dict(drag, frontmostChanges=1), {"variant": "intoFrame"})])
-
-    @case("iframe drags in one direction only are not go", 0, None,
-          verdict("browser-background", "go", crossOriginIframe="untested"))
-    def _(r):
-        return browser(r, rest=[("crossOriginIframe", 100, drag, {"variant": "intoFrame"})])
-
-    @case("an iframe drag in an unknown direction is rejected", 1, "needs a variant from")
-    def _(r):
-        return browser(r, rest=[("crossOriginIframe", 1, drag, {"variant": "sideways"})])
-
-    @case("a drop that was not trusted cannot pass", 1, "trustedDrop = 0")
-    def _(r):
-        return browser(r, rest=[("minimized", 1, dict(drag, trustedDrop=0), {})])
-
-    @case("one pointing device: untested, count recorded, nothing invented", 0, None,
-          lambda r: verdict("mouse-seize", "untested")(r) and r.gate("mouse-seize")["metrics"]["seize"]["deviceCount"]["max"] == 1
-          and set(r.gate("mouse-seize")["metrics"]["seize"]) == {"deviceCount"}
-          and set(r.gate("mouse-seize")["subVerdicts"]["seize"]["notMeasured"]) == set(not_seized))
-    def _(r):
-        return seized(r, {"deviceCount": 1}, notMeasured=dict.fromkeys(not_seized, "only one device"), **{"pass": False})
-
-    @case("no named device: untested, count recorded", 0, None,
-          lambda r: verdict("mouse-seize", "untested")(r) and r.gate("mouse-seize")["metrics"]["seize"]["deviceCount"]["max"] == 3)
-    def _(r):
-        return seized(r, {"deviceCount": 3}, notMeasured=dict.fromkeys(not_seized, "no device named"), **{"pass": False})
-
-    @case("one pointing device is untested even with measured movement", 0, None, verdict("mouse-seize", "untested"))
-    def _(r):
-        return seized(r, dict(seize, deviceCount=1))
-
-    @case("mouse seize without observed movement is untested", 0, None, verdict("mouse-seize", "untested"))
-    def _(r):
-        return seized(r, dict(seize, observedMovement=0.0), **{"pass": False})
-
-    @case("release not measured never supports go", 0, None, verdict("mouse-seize", "no-go"))
-    def _(r):
-        return seized(r, {k: v for k, v in seize.items() if k != "releasedAfterSigkill"},
-                      notMeasured={"releasedAfterSigkill": "helper missing"}, **{"pass": False})
-
-    @case("a required metric not measured is a missing proof", 0, None, verdict("key-hold", "untested", korean="untested"))
-    def _(r):
-        focus(r)
-        lines = hold_lines()
-        control_trial = next(entry for entry in lines if entry.get("sub") == "koreanNegativeControl")
-        control_trial.update(metrics={}, notMeasured={"corruptions": "composition check stayed on"})
-        return r.record("key-hold", r.log("h1.jsonl", lines))
-
-    @case("mouse seize with movement and release is go", 0, None, verdict("mouse-seize", "go"))
-    def _(r):
-        return seized(r, seize)
-
-    @case("same-app-focus with too few trials is no-go", 0, None, verdict("same-app-focus", "no-go"))
-    def _(r):
-        return focus(r, count=500)
-
-    @case("same-app-focus without a trial that acted is untested", 0, None, verdict("same-app-focus", "untested"))
-    def _(r):
-        return r.record("same-app-focus", r.log("f1.jsonl", build("same-app-focus", [
-            ("recipe", 3, recipe, {"without": ["aKey"]})])))
-
-    @case("same-app-focus go still needs a cause", 1, "cause: empty, but this go verdict needs one")
-    def _(r):
-        r.update("same-app-focus", r.log("f1.jsonl", focus_lines()), cause=None)
-        return r.check("same-app-focus")
-
-    @case("same-app-focus go with a cause and both variants", 0, None, verdict("same-app-focus", "go"))
-    def _(r):
-        return focus(r)
-
-    @case("same-app-focus without a failing variant is not go", 0, None, verdict("same-app-focus", "no-go"))
-    def _(r):
-        return focus(r, variants=False)
-
-    @case("same-app-focus with only passing variants is not go", 0, None, verdict("same-app-focus", "no-go"))
-    def _(r):
-        return focus(r, variants=False, extra=[("variants", 20, recipe, {"variant": v}) for v in ("one", "two")])
-
-    @case("a sub-verdict that was only ever lost is a failure", 0, None, verdict("same-app-focus", "go", scroll="no-go"))
-    def _(r):
-        return focus(r, extra=[("scroll", 1, {}, {"without": ["aKey"]})])
-
-    @case("false is not the required 0", 1, "settings.stallMs")
-    def _(r):
-        return focus(r, settings={"recipe": "r", "stallMs": False})
-
-    @case("a passing variant without a delivery is rejected", 1, "deliveries = 0")
-    def _(r):
-        return focus(r, passing=missed)
-
-    @case("a lost state fails a sub-verdict without a pass rate too", 0, None, verdict("same-app-focus", "no-go", variants="no-go"))
-    def _(r):
-        return focus(r, extra=[("variants", 1, recipe, {"variant": "first-click", "without": ["aKey"]})])
-
-    @case("a variant without a name is rejected", 1, "variants needs a variant")
-    def _(r):
-        return focus(r, extra=[("variants", 1, recipe, {})])
-
-    @case("a stalled run cannot be counted for same-app-focus", 1, "settings.stallMs")
-    def _(r):
-        return focus(r, settings={"recipe": "r", "stallMs": 400})
-
-    @case("key-hold is no-go when same-app-focus is no-go, measurements kept", 0, None,
-          verdict("key-hold", "no-go", roundTrip="go", **{"gate:same-app-focus": "no-go"}))
-    def _(r):
-        focus(r, fail={7})
-        return hold(r)
-
-    @case("key-hold without a same-app-focus verdict is not go", 0, None, verdict("key-hold", "untested"))
-    def _(r):
-        return hold(r)
-
-    @case("key-hold with same-app-focus from another OS build is not go", 0, None, verdict("key-hold", "untested"))
-    def _(r):
-        focus(r, os_build="OLD")
-        return hold(r)
-
-    @case("same-app-focus no-go on another OS build still makes key-hold no-go", 0, None, verdict("key-hold", "no-go"))
-    def _(r):
-        focus(r, os_build="OLD", fail={7})
-        return hold(r)
-
-    @case("a key-hold failure stays no-go without a same-app-focus verdict", 0, None, verdict("key-hold", "no-go"))
-    def _(r):
-        return hold(r, autorepeat_fail={3})
-
-    @case("key-hold refuses a same-app-focus file that fails its own check", 1, "fails its own check")
-    def _(r):
-        focus(r)
-        r.edit("same-app-focus", lambda g: g.update(passes=1))
-        return hold(r)
-
-    @case("key-hold is go when everything required is go", 0, None, verdict("key-hold", "go"))
-    def _(r):
-        focus(r)
-        return hold(r)
-
-    @case("a failed optional key-hold case makes the gate no-go", 0, None, verdict("key-hold", "no-go"))
-    def _(r):
-        focus(r)
-        return hold(r, autorepeat_fail={3})
-
-    @case("Korean negative control without corruption: Korean untested, gate not no-go", 0, None,
-          verdict("key-hold", "untested", korean="untested", koreanNegativeControl="untested"))
-    def _(r):
-        focus(r)
-        return hold(r, corruptions=0)
-
-    @case("settings the thresholds require are checked", 1, "settings.keysPerSecond")
-    def _(r):
-        focus(r)
-        return hold(r, settings={"inject": "none", "keysPerSecond": 10, "recipe": "r"})
-
-    # Malformed values, one at a time, in an otherwise good log. Lines 1 and 2 are process lines, -2 is
-    # the last trial and -1 the summary.
-    def malformed(want_text, position, *changes):
-        for change in changes:
-            selftest_case(f"line {position} with {json.dumps(change)[:70]}", 1, want_text, line(position, **change))
-
-    malformed("the first line must be", 0, {"type": "note"})
-    malformed("meta keys must be", 0, {"extra": 1})
-    malformed("meta field types are wrong", 0, {"osBuild": " "}, {"build": 5}, {"settings": []}, {"batch": 0},
-              {"batch": "1"}, {"runId": ""}, {"startedAt": "x"}, {"planned": 0}, {"planned": "20"})
-    malformed("a process line needs", 2, {"pid": 0}, {"pid": "51"}, {"role": "other"}, {"extra": 1})
-    malformed("times t must increase", -2, {"t": "x"})
-    malformed("trial field types are wrong", -2, {"sub": ""}, {"index": "20"}, {"pass": 1}, {"metrics": []},
-              {"notMeasured": []}, {"detail": []})
-    malformed("is not in the thresholds", -2, {"sub": "nope"})
-    malformed("must be exactly", -2, {"preconditions": list(in_a)}, {"preconditions": {**in_a, "aKey": 1}})
-    malformed("interference must be a list", -2, {"interference": {}})
-    malformed("is not declared for control", -2, {"interference": [5]}, {"interference": [{"kind": ["x"]}]})
-    malformed("must be a finite number", -2, {"metrics": {**control, "keyChanges": "0"}})
-    malformed("outside its declared range", -2, {"metrics": {**control, "delivered": 2}})
-    malformed("needs a declared, unmeasured metric", -2, {"notMeasured": {"made_up": "x"}},
-              {"notMeasured": {"keyChanges": "x"}})
-    malformed("summary keys must be", -1, {"extra": 1})
-    malformed("summary says 20/19", -1, {"trials": 19})
-    for fields in ({"pid": 1.5}, {"startedAt": "x"}, {"ancestors": 5}, {"ancestors": [1.5, 1]}, {"ancestors": [5]}):
-        interference_case(f"interference with {json.dumps(fields)}", "must attribute", **fields)
-    selftest_case("an abort line with extra fields", 1, "an abort needs a cause", line(-1, extra=1), end="signal")
-    selftest_case("a trial without its pass flag", 1, "trial keys must be", lambda lines: lines[-2].pop("pass") and None)
-    selftest_case("an empty note", 1, "a note has only", lambda lines: [*lines[:-1], {"type": "note", "text": ""}, lines[-1]])
-    selftest_case("a line that is not an object", 1, "must be a JSON object", lambda lines: [*lines[:-1], [], lines[-1]])
-    selftest_case("failed precondition with a not-measured metric", 1, "did not act", None,
-                  ("control", 1, control, {"without": ["aKey"], "notMeasured": {"keyChanges": "x"}}))
-
-    @case("a setting that is not a plain value", 1, "with plain values")
-    def _(r):
-        return focus(r, settings={"recipe": ["r"], "stallMs": 0})
-
-    @case("a log listed for another gate", 1, "log is for gate 'mouse-seize'")
-    def _(r):
-        return r.record("selftest", r.log("m1.jsonl", build("mouse-seize", [("seize", 1, seize, {})])))
-
-    def raw_log(name, want_text, data):
-        def fixture(r):
-            path = selftest_log(r)
-            with open(path, "wb") as f:
-                f.write(data)
-            return r.record("selftest", path)
-        cases.append((name, fixture, 1, want_text, None))
-
-    raw_log("an empty log", "empty, or its last line", b"")
-    raw_log("a log that is not UTF-8", "not UTF-8", b"\xff\n")
-
-    for path, want_text in ((5, "must be relative"), ("/x.jsonl", "must be relative"),
-                            ("Gates/logs//s1.jsonl", "plain path"), ("Gates/selftest.json", "plain path")):
-        edited_gate(f"log path {path}", want_text, lambda g, path=path: g["logs"][0].update(path=path))
-    for want_text, *changes in (
-            ("cause and notes must be strings", {"cause": 5}, {"notes": None}),
-            ("verdict must be one of", {"verdict": "maybe"}),
-            ("does not match the file name", {"gate": "key-hold"}),
-            ("'logs' must be a non-empty list", {"logs": []}, {"logs": {"a": 1}}, {"superseded": {}}),
-            ("each logs entry must be", {"logs": [5]}, {"logs": [{"path": "Gates/logs/s1.jsonl"}]}),
-            ("each superseded entry needs", {"superseded": [5]}, {"superseded": [{"path": "x"}]})):
-        for change in changes:
-            edited_gate(f"gate file with {json.dumps(change)}", want_text, lambda g, change=change: g.update(change))
-
-    def gate_file(name, want_text, place):
-        """A case that records a good gate, then lets place() put its file somewhere else."""
-        def fixture(r):
-            r.update("selftest", selftest_log(r))
-            path = place(r, r.p("Gates", "selftest.json"))
-            return run("--root", r.path, path)
-        cases.append((name, fixture, 1, want_text, None))
-
-    def moved(*parts):
-        return lambda r, path: shutil.move(path, r.p(*parts))
-
-    def linked(r, path):
-        shutil.move(path, r.p("real.json"))
-        os.symlink(r.p("real.json"), path)
-        return path
-
-    def emptied(r, path):
-        with open(path, "w") as f:
-            f.write("[]")
-        return path
-
-    gate_file("a gate file outside Gates", "must lie in Gates/", moved("selftest.json"))
-    gate_file("a gate file of an unknown gate", "has no thresholds", moved("Gates", "nope.json"))
-    gate_file("a symlinked gate file", "is a symlink", linked)
-    gate_file("a gate file that is not an object", "must be a JSON object", emptied)
-
-    def beside_a_good_log(name, want_exit, want_text, put):
-        """A case with a good gate and something else in Gates/logs."""
-        def fixture(r):
-            r.update("selftest", selftest_log(r))
-            put(r)
-            return r.check("selftest")
-        cases.append((name, fixture, want_exit, want_text, None))
-
-    def in_directory(r):
-        os.makedirs(r.p("Gates", "logs", "deep"))
-        selftest_log(r, name="deep/s2.jsonl", batch=2, start=START + 100)
-
-    def logs_elsewhere(r):
-        shutil.move(r.p("Gates", "logs"), r.p("elsewhere"))
-        os.symlink(r.p("elsewhere"), r.p("Gates", "logs"))
-
-    beside_a_good_log("an unlisted log in a subdirectory", 1, "does not list: Gates/logs/deep/s2.jsonl", in_directory)
-    beside_a_good_log("an unlisted symlink", 1, "holds a symlink", lambda r: os.symlink("/dev/null", r.p("Gates", "logs", "x")))
-    beside_a_good_log("Gates/logs behind a symlink", 1, "lies behind one", logs_elsewhere)
-    @case("Gates/logs behind a symlink, without a gate file", 1, "Gates/logs is a symlink")
-    def _(r):
-        selftest_log(r)
-        logs_elsewhere(r)
-        return r.check()
-
-    @case("a directory in Gates/logs without permission to read", 1, "cannot be read")
-    def _(r):
-        r.update("selftest", selftest_log(r))
-        closed = r.p("Gates", "logs", "closed")
-        os.mkdir(closed, 0)
-        try:
-            return r.check("selftest")
-        finally:
-            os.chmod(closed, 0o700)
-
-    beside_a_good_log("a log without permission to read", 1, "is unreadable", lambda r: os.chmod(r.log("x.jsonl", ["x"]), 0))
-    beside_a_good_log("a log that starts with a note", 1, "not a log of a known gate",
-                      lambda r: r.log("x.jsonl", [{"type": "note", "gate": "selftest"}]))
-    beside_a_good_log("a log whose gate is not a name", 1, "not a log of a known gate",
-                      lambda r: r.log("x.jsonl", [{"type": "meta", "gate": ["selftest"]}]))
-    beside_a_good_log("a log whose first line is not an object", 1, "not a log of a known gate", lambda r: r.log("x.jsonl", [[]]))
-    beside_a_good_log("a Finder file in Gates/logs is no log", 0, "ok", lambda r: r.log(".DS_Store", ["x"]))
-
-    # The thresholds file itself: a copy of the checker beside a broken one.
-    def thresholds_case(want_text, change):
-        def fixture(r):
-            os.makedirs(r.p("repo", "scripts"))
-            os.makedirs(r.p("repo", "Gates"))
-            shutil.copy(checker, r.p("repo", "scripts", "check-gates"))
-            with open(os.path.join(os.path.dirname(os.path.dirname(checker)), "Gates", "thresholds.json")) as f:
-                data = json.load(f)
-            change(data)
-            with open(r.p("repo", "Gates", "thresholds.json"), "w") as f:
-                json.dump(data, f)
-            return subprocess.run([r.p("repo", "scripts", "check-gates")], capture_output=True, text=True)
-        cases.append((f"thresholds: {want_text}", fixture, 1, want_text, None))
-
-    def gate_rule(want_text, gate="selftest", **fields):
-        thresholds_case(want_text, lambda data: data["gates"][gate].update(fields))
-
-    def sub_rule(want_text, **fields):
-        thresholds_case(want_text, lambda data: data["gates"]["selftest"]["subs"]["control"].update(fields))
-
-    thresholds_case("needs a 'gates' object", lambda data: data.pop("gates"))
-    gate_rule("unknown gate keys", extra=1)
-    gate_rule("needs a non-empty 'subs' object", subs={})
-    gate_rule("'optionalFailuresDecide' must be", optionalFailuresDecide=None)
-    gate_rule("'settings' must be an object", settings=None)
-    gate_rule("requiresGates names unknown gate", requiresGates=["nope"])
-    gate_rule("causeRequired must be", causeRequired="never")
-    gate_rule("causeSupport needs a known 'sub'", causeSupport={"sub": "nope", "minTrialsPerVariant": 1})
-    sub_rule("unknown keys", extra=1)
-    sub_rule("'required' must be", required=None)
-    sub_rule("'minValidTrials' must be", minValidTrials=0)
-    sub_rule("'belowMinTrials' must be", belowMinTrials="go")
-    sub_rule("'minPassRate' must be", minPassRate=2)
-    sub_rule("a bare pass flag proves nothing", metrics={})
-    sub_rule("needs a 'range'", metrics={"latencyMs": {"range": [-1, None]}})
-    sub_rule("bad bound latencyMs.median", metrics={"latencyMs": {"range": [0, None], "bounds": {"median": {"max": 1}}}})
-    sub_rule("are lists of names", preconditions=[""])
-    sub_rule("unknown interference cause", interference=["humanInput"])
-    sub_rule("a failure could be excused", metrics={"latencyMs": {"range": [0, None], "bounds": {"p95": {"max": 1}}}})
-    sub_rule("no metric is bounded", interference=[], metrics={"latencyMs": {"range": [0, None]}})
-    sub_rule("bad passRequires", passRequires={"nope": {"min": 1}})
-    sub_rule("bad trialsPerVariant", trialsPerVariant={"a": 0})
-    sub_rule("bad untestedWhen", untestedWhen=[{"metric": "nope", "stat": "sum", "below": 1}])
-    sub_rule("requires unknown sub-verdict", requires=["nope"])
-    thresholds_case("selftest: unknown gate keys", lambda data: data["gates"].update(selftest=5))
-    gate_rule("non-empty 'subs' object", subs=[1])
-    gate_rule("names unknown gate selftest", requiresGates=["selftest"])
-    gate_rule("which itself requires a gate", gate="same-app-focus", requiresGates=["selftest"])
-    gate_rule("and 'minTrialsPerVariant'", causeSupport={"sub": "control"})
-    gate_rule("control: unknown keys", subs={"control": 5})
-    sub_rule("must be a positive integer", minValidTrials="5")
-    sub_rule("needs at least one metric", metrics=[1])
-    sub_rule("must be within 0 and 1", minPassRate="1")
-    for declared in ({"range": 5}, {"range": [0]}, {"range": [0, None], "x": 1}, {"range": ["0", None]}, {"range": [0, "1"]}, 5):
-        sub_rule("metric latencyMs needs a 'range'", metrics={"latencyMs": declared})
-    sub_rule("bad bound latencyMs.max", metrics={"latencyMs": {"range": [0, None], "bounds": {"max": {}}}})
-    sub_rule("bad passRequires delivered", passRequires={"delivered": {}})
-    for variants in ({"": 1}, {"a": "1"}):
-        sub_rule("control: bad trialsPerVariant", trialsPerVariant=variants)
-    for condition in ({"stat": "median", "below": 1}, {"stat": "sum", "below": 1, "x": 1}, {"stat": "sum"},
-                      {"stat": "sum", "below": "1"}):
-        sub_rule("control: bad untestedWhen", untestedWhen=[{"metric": "delivered", **condition}])
-
-    @case("messages hold no absolute path", 1, None, lambda r: True)
-    def _(r):
-        result = r.check("selftest")
-        leak = os.path.expanduser("~") in result.stderr or r.path in result.stderr
-        return subprocess.CompletedProcess([], 9 if leak else result.returncode, result.stdout, result.stderr)
-
-    def judge_case(entry):
-        name, fn, want_exit, want_text, fact = entry
-        r = Root()
-        try:
-            result = fn(r)
-            output = result.stdout + result.stderr
-            ok = result.returncode == want_exit and (want_text is None or want_text in output)
-            ok = ok and (fact is None or bool(fact(r)))
-            last = output.strip().splitlines()[-1].strip() if output.strip() else ""
-            return ok, f"exit {result.returncode}; {last[:150]}"
-        except (OSError, LookupError, TypeError, ValueError, StopIteration) as error:
-            return False, f"the fixture could not be judged ({type(error).__name__})"
-        finally:
-            shutil.rmtree(r.path, ignore_errors=True)
-
-    with concurrent.futures.ThreadPoolExecutor(8) as pool:
-        results = list(pool.map(judge_case, cases))
-    for (name, *_), (ok, detail) in zip(cases, results):
-        print(f"{'PASS' if ok else 'FAIL'}  {name}: {detail}")
-    passed = sum(ok for ok, _ in results)
-    print(f"check-gates self-test: {passed}/{len(cases)} passed")
-    return 0 if passed == len(cases) else 1
+    os.replace(path + ".new", path)
+    print(f"check-gates: wrote {shown(path)}: {gate['verdict']} ({gate['passes']}/{gate['trials']})")
+    for problem in to_do(spec, gate):
+        print(f"check-gates: {shown(path)}: to do: {problem}")
 
 
 def main(argv):
@@ -1685,15 +812,16 @@ def main(argv):
     parser.add_argument("gate_files", nargs="*")
     parser.add_argument("--root", default=REPO)
     parser.add_argument("--update")
-    parser.add_argument("--log", action="append", default=[])
-    parser.add_argument("--superseded", action="append", default=[], nargs=3, metavar=("LOG", "REASON", "TEXT"))
+    parser.add_argument("--chosen", metavar="LOG")
+    parser.add_argument("--why", action="append", default=[], nargs=2, metavar=("LOG", "TEXT"))
     parser.add_argument("--self-test", action="store_true")
     parser.add_argument("--checker", default=os.path.abspath(__file__))
     args = parser.parse_args(argv)
     if args.self_test:
-        return self_test(args.checker)
-    if args.update and not args.log:
-        parser.error("--update needs at least one --log")
+        cases = os.path.join(REPO, "scripts", "check-gates-cases.py")
+        os.execv(sys.executable, [sys.executable, "-I", "-B", cases, os.path.abspath(args.checker)])
+    if (args.chosen or args.why) and not args.update:
+        parser.error("--chosen and --why belong to --update")
 
     def attempt(action):
         """Problems found by action; anything unexpected is a refusal, not a crash with a path in it."""
@@ -1709,7 +837,7 @@ def main(argv):
     gates = {}
     problems = attempt(lambda: gates.update(load_thresholds()))
     if not problems and args.update:
-        problems = attempt(lambda: update(args.root, args.update, args.log, args.superseded, gates))
+        problems = attempt(lambda: update(args.root, args.update, args.chosen, args.why, gates))
     if problems or args.update:
         for problem in problems:
             print(f"check-gates: {problem}", file=sys.stderr)
@@ -1722,9 +850,8 @@ def main(argv):
         recorded = {os.path.splitext(os.path.basename(p))[0] for p in files}
 
         def orphans():
-            found = inventory(args.root, gates)
-            return [f"{path} is a log of {gate}, which has no gate file"
-                    for path, gate in sorted(found.items()) if gate not in recorded]
+            return [f"there are logs of {gate}, but no gate file" for gate in sorted(inventory(args.root, gates))
+                    if gate not in recorded]
 
         problems = attempt(orphans)
         failed += bool(problems)

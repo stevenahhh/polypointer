@@ -69,5 +69,9 @@ public struct LeaseDenyList: Sendable {
         return LeaseDenyList(bundleIdentifiers: Set(file.bundleIdentifiers))
     }
 
-    func denies(_ bundleIdentifier: String) -> Bool { bundleIdentifiers.contains(bundleIdentifier) }
+    /// Whether windows of this app can never be leased. An app without a bundle identifier cannot be
+    /// checked against the list, so it is denied too. The engine decides leases with this same check.
+    public func denies(_ bundleIdentifier: String?) -> Bool {
+        bundleIdentifier.map(bundleIdentifiers.contains) ?? true
+    }
 }

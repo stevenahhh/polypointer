@@ -55,13 +55,21 @@ final class StopEpoch: Sendable {
 }
 
 /// What one action's permit checks before each event: whether the action was sealed, the
-/// deadline and whether the chosen guard plan still fits the human's focus. It counts the events
-/// it authorized under the same lock as the seal, so a count read after `seal` is final.
+/// deadline and whether the chosen guard plan fitted the human's focus ever since the action was
+/// admitted. It counts the events it authorized under the same lock as the seal, so a count read
+/// after `seal` is final.
 final class ActionValidity: PermitValidity {
+    private struct Admission {
+        let mark: HumanFocusMark
+        let fits: @Sendable (Proximity) -> Bool
+    }
+
     private struct State {
         var sealed: ActionError?
-        var fits: (@Sendable (Proximity) -> Bool)?
-        var lostFocus = false
+        var admission: Admission?
+        var focusLoss: StopCause?
+        /// The first event refused since the admission.
+        var refusal: ActionError?
         var events = 0
     }
 
@@ -80,27 +88,42 @@ final class ActionValidity: PermitValidity {
         self.window = window
     }
 
-    var currentEpoch: UInt64 { stop.current }
+    /// Read by the permit before every event. When the epoch moved, the permit refuses the event
+    /// itself, so that refusal is noted here.
+    var currentEpoch: UInt64 {
+        let current = stop.current
+        if current != epoch { state.withLock { $0.refusal = $0.refusal ?? .stopped } }
+        return current
+    }
 
-    /// Sets the guard-fit test for the dispatch about to start.
-    func arm(fits: @escaping @Sendable (Proximity) -> Bool) {
-        state.withLock { $0.fits = fits }
+    /// Admits the dispatch about to start. `mark` is from the focus read that chose the guard plan,
+    /// so no change after that read goes unjudged. What an earlier backend was refused no longer counts.
+    func arm(since mark: HumanFocusMark, fits: @escaping @Sendable (Proximity) -> Bool) {
+        state.withLock { state in
+            state.admission = Admission(mark: mark, fits: fits)
+            state.focusLoss = nil
+            state.refusal = nil
+        }
     }
 
     func authorizeEvent(deadline: Moment) throws(ActionError) {
         let expired = clock.now >= deadline
-        let proximity = Proximity(target: window, humanKeyWindow: focus.humanKeyWindow)
-        let fits = state.withLock { $0.fits }
-        let planStillFits = fits?(proximity) ?? (proximity != .sameWindow)
+        guard let admission = state.withLock({ $0.admission }) else { throw .stopped }
+        let loss = focusLoss(since: admission)
         try state.withLock { state throws(ActionError) in
-            if let sealed = state.sealed { throw sealed }
-            if expired { throw .deadline }
-            if !planStillFits {
-                state.lostFocus = true
-                throw .stopped
+            if state.sealed == nil, !expired { state.focusLoss = loss }
+            if let refusal = state.sealed ?? (expired ? .deadline : loss.map { _ in .stopped }) {
+                state.refusal = state.refusal ?? refusal
+                throw refusal
             }
             state.events += 1
         }
+    }
+
+    private func focusLoss(since admission: Admission) -> StopCause? {
+        let seen = Set(focus.trail(since: admission.mark).focuses.map { Proximity(target: window, humanFocus: $0) })
+        guard seen.allSatisfy({ $0.map(admission.fits) ?? true }) else { return .humanTookFocus }
+        return seen.contains(nil) ? .humanFocusUnknown : nil
     }
 
     /// Refuses every later event with `error`; the first seal wins.
@@ -110,19 +133,28 @@ final class ActionValidity: PermitValidity {
         }
     }
 
-    var focusLost: Bool { state.withLock { $0.lostFocus } }
+    var focusLoss: StopCause? { state.withLock { $0.focusLoss } }
+
+    var refusal: ActionError? { state.withLock { $0.refusal } }
 
     var eventsPosted: Int { state.withLock { $0.events } }
 }
 
 final class CursorHub: Sendable {
-    private let state = Mutex<(next: UInt64, subscribers: [UInt64: AsyncStream<CursorEvent>.Continuation])>(
-        (0, [:])
-    )
+    private struct State {
+        var next: UInt64 = 0
+        var subscribers: [UInt64: AsyncStream<CursorUpdate>.Continuation] = [:]
+        var position: UInt64 = 0
+    }
 
-    func subscribe() -> AsyncStream<CursorEvent> {
+    private let state = Mutex(State())
+
+    /// The position of the last event.
+    var position: UInt64 { state.withLock { $0.position } }
+
+    func subscribe() -> AsyncStream<CursorUpdate> {
         let (stream, continuation) = AsyncStream.makeStream(
-            of: CursorEvent.self, bufferingPolicy: .bufferingNewest(256)
+            of: CursorUpdate.self, bufferingPolicy: .bufferingNewest(256)
         )
         let id = state.withLock { state in
             state.next += 1
@@ -135,9 +167,13 @@ final class CursorHub: Sendable {
         return stream
     }
 
+    /// Called only on the engine's executor, so updates reach every subscriber in order.
     func emit(_ event: CursorEvent) {
-        let subscribers = state.withLock { Array($0.subscribers.values) }
-        for subscriber in subscribers { subscriber.yield(event) }
+        let (update, subscribers) = state.withLock { state in
+            state.position += 1
+            return (CursorUpdate(position: state.position, event: event), Array(state.subscribers.values))
+        }
+        for subscriber in subscribers { subscriber.yield(update) }
     }
 }
 

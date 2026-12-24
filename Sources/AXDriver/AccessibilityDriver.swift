@@ -170,22 +170,33 @@ public final class AccessibilityDriver: Sendable {
         try WindowTree(below: root, calls: calls, limits: limits ?? self.limits, until: clock.now + Self.treeTimeout, clock: clock)
     }
 
-    /// Finds the element again, starting at the window, and returns what it is now. In `tree`, a look
-    /// at the whole window, it must also be in the same row; without one a reused row goes unseen.
-    func check(_ target: Referenced, root: AXElement, in tree: WindowTree?) throws -> NodeContent {
+    /// More texts than a person looks at to tell a row.
+    static let toldTexts = 50
+
+    /// Finds the element again, starting at the window, and returns what it is now. The element itself
+    /// is read last. `told` is what `checkSurroundings` found to tell its row.
+    func check(_ target: Referenced, root: AXElement, told: [Node]) throws -> NodeContent {
         try checkPath(target, root: root)
-        if let tree { try checkSurroundings(target, in: tree) }
+        for node in told.prefix(Self.toldTexts) {
+            let now = try unlessGone { () throws(AXCallFailure) in try calls.describe(node.element).content }
+            guard now.unread.isDisjoint(with: [.label, .value]), now.label == node.content.label, now.value == node.content.value else {
+                throw Problem.stale
+            }
+        }
         let content = try unlessGone { () throws(AXCallFailure) in try calls.describe(target.element).content }
         guard content.isSameThing(as: target.content) else { throw Problem.stale }
         return content
     }
 
-    private func checkSurroundings(_ target: Referenced, in tree: WindowTree) throws {
+    /// Throws unless the element is in the same row of `tree`, a look at the whole window. Returns what
+    /// tells the row.
+    func checkSurroundings(_ target: Referenced, in tree: WindowTree) throws -> [Node] {
         let outline = TreeOutline(tree)
         guard let index = outline.index(of: target.element) else { throw Problem.stale }
         let now = outline.surroundings(of: index)
         guard now == target.surroundings, now.certainty != .unread else { throw Problem.stale }
         guard now.certainty == .known else { throw Problem.indistinct }
+        return outline.nodes(telling: index)
     }
 
     private func checkPath(_ target: Referenced, root: AXElement) throws {

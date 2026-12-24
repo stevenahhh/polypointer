@@ -27,14 +27,18 @@ extension AccessibilityDriver {
     /// app and window server disagree about frames. A sheet counts as the window it belongs to. An
     /// action that is a command of the app also needs the window to be the one that receives them.
     ///
-    /// The last thing it reads is the focused window.
+    /// While the app is in front, the last thing it reads is the focused window. Otherwise it is whether
+    /// the app is in front by now. So a person who arrives before the last read is noticed.
     func requireHumanElsewhere(_ root: AXElement, pid: Int32, needsCommands: Bool) throws -> HumanState {
         var elsewhere: AXElement?
-        for _ in 0..<3 {
+        for _ in 0..<4 {
             let state = try humanState(pid: pid)
             if state.mayBeInFront, state.focused == root { throw Problem.humanPresent }
             if needsCommands, state.focused != root { throw Problem.unsupported }
-            guard state.mayBeInFront, let focused = state.focused, focused != elsewhere else { return state }
+            guard state.mayBeInFront, let focused = state.focused, focused != elsewhere else {
+                if try state.isFrontmost || !calls.isFrontmost(pid: pid) { return state }
+                continue
+            }
             if try isInside(focused, root) { throw Problem.humanPresent }
             elsewhere = focused
         }

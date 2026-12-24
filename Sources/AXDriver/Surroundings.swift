@@ -92,6 +92,12 @@ final class TreeOutline {
         return result(row, !isNamed && others.contains(where: parts.contains) ? .indistinct : .known)
     }
 
+    /// The other elements whose texts `surroundings` compares.
+    func nodes(telling target: Int) -> [Node] {
+        let inRow = row(around: target).row.map { textNodes(in: $0.members, withLinks: true) } ?? []
+        return (inRow + innerTextNodes(of: target)).filter { $0 != target }.map { nodes[$0] }
+    }
+
     // MARK: - Rows
 
     /// The row the target is in. Without one, what is between two elements that look like the target.
@@ -175,10 +181,12 @@ final class TreeOutline {
     }
 
     /// The names inside a control, such as the visible text of a button.
-    private func innerTexts(of target: Int) -> [String] {
+    private func innerTexts(of target: Int) -> [String] { innerTextNodes(of: target).flatMap(texts) }
+
+    private func innerTextNodes(of target: Int) -> [Int] {
         let role = nodes[target].content.role
         guard Self.controlRoles.contains(role), !AccessibilityDriver.textRoles.contains(role) else { return [] }
-        return subtree(of: target).dropFirst().flatMap(texts)
+        return subtree(of: target).dropFirst().filter { !texts(of: $0).isEmpty }
     }
 
     private func name(_ index: Int) -> String { nodes[index].content.label ?? innerTexts(of: index).joined(separator: " ") }

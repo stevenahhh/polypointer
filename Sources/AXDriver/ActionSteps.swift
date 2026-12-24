@@ -6,61 +6,82 @@ import SystemKit
 
 extension AccessibilityDriver {
     /// The look that every step takes twice: before its authorization, so that most changes end it
-    /// without an event, and again directly before its call. It finds the window and the element,
-    /// reads what the action needs and what its effect is compared with, and asks last where the
-    /// person is and which window has the commands of the app.
+    /// without an event, and again directly before its call. First it reads what the action needs and
+    /// what its effect is compared with, which can take seconds. Then it finds the window, the path to
+    /// the element, the texts of its row and the element itself again, and asks last where the person
+    /// is and which window has the commands of the app.
     ///
-    /// Accessibility offers no way to check and act at once. What changes between the last answer of
-    /// the app and the arrival of the call is not seen. Nil when there is nothing to do.
+    /// Accessibility offers no way to check and act at once. Not seen is what changes after its own
+    /// last read: the person only between the last answer of the app and the arrival of the call, the
+    /// element also during the few reads about the person, and the row also during the reads of the
+    /// texts that follow. Of a row, `toldTexts` texts at most are read again. Nil when there is
+    /// nothing to do.
     func look(_ operation: Operation, on target: Referenced, in window: WindowRef, expect: Condition?) throws -> LookBefore? {
         do {
+            let gathered = Result { try facts(operation, target, expect, in: window) }
+            if case .failure(let failure as AXCallFailure) = gathered, failure != .invalidElement { throw failure }
             let root = try locate(window)
-            // First, because it takes the longest. Scrolling moves the rows of a list and does no harm to them.
-            let tree = if case .scroll = operation { WindowTree?.none } else { try readTree(root) }
-            let content = try check(target, root: root, in: tree)
+            // An element that is another one by now is stale, whatever else was wrong with it.
+            let content = try check(target, root: root, told: (try? gathered.get())?.told ?? [])
+            guard let facts = try gathered.get() else { return nil }
             guard content.isEnabled, !content.isSecure else { throw Problem.unsupported }
+            let seen = try facts.seen(content)
             let isMenuItem = ["AXMenuItem", "AXMenuBarItem"].contains(content.role)
-            guard let (act, element, seen) = try facts(operation, target, content, tree, expect, in: window, root: root) else {
-                return nil
-            }
             let human = try requireHumanElsewhere(root, pid: window.pid, needsCommands: isMenuItem)
-            return LookBefore(act: act, element: element, seen: seen, human: human)
+            return LookBefore(act: facts.act, element: facts.element, seen: seen, human: human)
         } catch let failure as AXCallFailure where failure == .invalidElement {
             throw Problem.stale
         }
     }
 
-    private func facts(
-        _ operation: Operation, _ target: Referenced, _ content: NodeContent, _ tree: WindowTree?, _ expect: Condition?,
-        in window: WindowRef, root: AXElement
-    ) throws -> (Act, AXElement, LookBefore.Seen)? {
+    private struct Facts {
+        let act: Act
+        let element: AXElement
+        /// What tells the row of the target.
+        let told: [Node]
+        /// The state before the action, given what the target is at its last check.
+        let seen: (NodeContent) throws -> LookBefore.Seen
+    }
+
+    private func facts(_ operation: Operation, _ target: Referenced, _ expect: Condition?, in window: WindowRef) throws -> Facts? {
         switch operation {
         case .click:
-            guard let tree, !MenuReference.opensMenu(content) else { throw Problem.unsupported }
+            let tree = try readTree(target.window)
+            let told = try checkSurroundings(target, in: tree)
+            let content = try calls.describe(target.element).content
+            guard !MenuReference.opensMenu(content) else { throw Problem.unsupported }
             let (act, element) = try clickAct(target, content)
-            let state = element == target.element ? content : try calls.describe(element).content
-            var judged = try expect.map { try $0.within == nil ? $0.judge(tree) : judge($0, in: window, root: root) }
-            var contents = tree.comparableContents
-            if let shown = tree.nodes.first(where: { $0.element == element }), shown.content != state {
-                // The window changed during this look, so the tree is not its state before the action.
-                contents = nil
-                judged = judged.map { _ in .unknown }
+            let other = element == target.element ? nil : try calls.describe(element).content
+            let judged = try expect.map { try $0.within == nil ? $0.judge(tree) : judge($0, in: window, root: target.window) }
+            return Facts(act: act, element: element, told: told) { content in
+                let state = other ?? content
+                if let shown = tree.nodes.first(where: { $0.element == element }), shown.content != state {
+                    // The window changed during this look, so the tree is not its state before the action.
+                    return .click(window: nil, element: state, judged: judged.map { _ in .unknown })
+                }
+                return .click(window: tree.comparableContents, element: state, judged: judged)
             }
-            return (act, element, .click(window: contents, element: state, judged: judged))
 
         case .insert(let text):
+            let told = try checkSurroundings(target, in: readTree(target.window))
+            let content = try calls.describe(target.element).content
             let insertion = try insertion(of: text, into: target.element, content: content)
             let act = insertion.atCaret ? Act.set(.selectedText, .text(text)) : .set(.value, .text(insertion.expected))
-            return (act, target.element, .text(insertion))
+            return Facts(act: act, element: target.element, told: told) { now in
+                guard now.value == content.value else { throw Problem.stale }
+                return .text(insertion)
+            }
 
         case .scroll(let link, let points):
+            // Scrolling moves the rows of a list and does no harm to them.
             for element in target.path.reversed() {
                 guard let bar = try calls.element(link, of: element) else { continue }
                 guard let position = try calls.value(of: bar)?.number, try calls.canSet(.value, of: bar),
                       let hidden = try hiddenLength(of: element, link), hidden > 0
                 else { throw Problem.unsupported }
                 let goal = min(max(position + points / hidden, 0), 1)
-                return goal == position ? nil : (.set(.value, .number(goal)), bar, .position(position, forward: goal > position))
+                guard goal != position else { return nil }
+                return Facts(act: .set(.value, .number(goal)), element: bar, told: []) { _ in .position(position, forward: goal > position) }
             }
             throw Problem.unsupported
         }

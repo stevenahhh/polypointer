@@ -467,7 +467,7 @@ struct Harness: Sendable {
     static let otherSeat = SeatID(slot: 1, serial: 2)
     static let timeout = Duration.seconds(10)
 
-    let app = FakeApp()
+    let app: FakeApp
     let clock = FakeClock()
     let focus = FakeFocus(.window(WindowRef(pid: FakeApp.pid, windowID: 1)))
     let validity = FakeValidity()
@@ -475,8 +475,15 @@ struct Harness: Sendable {
     let driver: AccessibilityDriver
 
     init(limits: WindowTree.Limits = WindowTree.Limits()) {
+        let app = FakeApp()
+        self.init(app: app, calls: app, windows: app, limits: limits)
+    }
+
+    /// For calls that reach `app` through something in between.
+    init(app: FakeApp, calls: any AccessibilityCalls, windows: any WindowLocating, limits: WindowTree.Limits = WindowTree.Limits()) {
+        self.app = app
         lanes = ProcessLanes(clock: clock)
-        driver = AccessibilityDriver(calls: app, windows: app, focus: focus, lanes: lanes, clock: clock, limits: limits)
+        driver = AccessibilityDriver(calls: calls, windows: windows, focus: focus, lanes: lanes, clock: clock, limits: limits)
     }
 
     func observe() async throws -> WindowContent {

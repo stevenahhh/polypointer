@@ -258,7 +258,7 @@ final class FakeBrowser: CDPSocketOpening {
 
     /// A page with one element, "card", on which every action works.
     private static func readerAnswer(_ name: String, _ arguments: JSONValue, _ nonce: String) -> JSONValue {
-        let token = JSONValue.string(nonce + "-1")
+        let token = JSONValue.string(nonce + "-1"), around: JSONValue = ["inItem": "no", "texts": []]
         switch name {
         case "size": return ["width": 800, "height": 600]
         case "observe":
@@ -268,12 +268,13 @@ final class FakeBrowser: CDPSocketOpening {
             ]]]
         case "signals":
             return ["token": token, "role": "button", "origin": "native", "label": "card", "text": "card", "secure": false,
-                    "isDefault": false, "submits": false, "form": .null]
+                    "isDefault": false, "submits": false, "form": .null, "around": around]
         case "aim":
             let spec = arguments.array?.first
             return ["token": token, "judged": token, "x": spec?["x"] ?? 60, "y": spec?["y"] ?? 35, "column": 60, "row": 35, "frame": "none",
                     "draggable": true, "secure": false, "inner": 0]
-        case "confirm": return ["frame": "none", "moved": false]
+        case "confirm": return ["frame": "none", "moved": false, "around": around]
+        case "around": return around
         case "focused": return ["token": token, "isClear": true]
         case "proof", "untilProof":
             return ["by": "element", "arrived": true, "elsewhere": false, "condition": .null, "before": .null]

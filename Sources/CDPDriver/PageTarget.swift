@@ -35,7 +35,7 @@ extension PageAction {
         }
         if case .offscreen = pointing { return nil }
         let aim = try met(pointing)
-        if let known = judged[target], known != aim.judged { throw refused(.staleElement) }
+        if let known = judged[target], known.identity != aim.judged { throw refused(.staleElement) }
         return aim
     }
 
@@ -62,7 +62,7 @@ extension PageAction {
             throw failure(error)
         }
         guard focus.isKnown else { throw refused(.staleElement) }
-        if let known = judged[Target?.none], known != focus.token { throw refused(.staleElement) }
+        if let known = judged[Target?.none], known.identity != focus.token { throw refused(.staleElement) }
         return focus.token
     }
 
@@ -97,7 +97,22 @@ extension PageAction {
         } catch {
             throw failure(error)
         }
-        return try met(pointing)
+        let aim = try met(pointing)
+        try compare(aim.around, of: aim.judged)
+        return aim
+    }
+
+    /// For input that goes to the focus. The pointer compares them in its own last look.
+    func checkSurroundings(of token: String?, _ document: PageDocument, _ permit: borrowing ActionPermit) async throws(ActionError) {
+        guard let token, judged.values.contains(where: { $0.identity == token }) else { return }
+        try compare(Around(try await read("around", [.string(token)], document, permit)), of: token)
+    }
+
+    /// An approval was given for a target among these texts and for nothing else.
+    private func compare(_ around: Around?, of token: String) throws(ActionError) {
+        guard let known = judged.values.first(where: { $0.identity == token }), known.around != around else { return }
+        // Nothing in the core says this before the first event; a missing element looks the same there.
+        throw gesture.hasPosted ? .dispatchedUnverified(BrowserDriver.surroundingsChanged) : .notDispatched(.staleElement)
     }
 
     func checkBinding(_ document: PageDocument, _ permit: borrowing ActionPermit) async throws(ActionError) {

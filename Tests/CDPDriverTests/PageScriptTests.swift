@@ -254,6 +254,29 @@ struct PageScriptTests {
         }
     }
 
+    @Test(arguments: [
+        ("<ul><li>Apple <button>T</button></li><li>Pear <button>T</button></li></ul>", "yes", ["Apple"]),
+        ("<table><tr><td>12</td><td><b>An</b>na</td><td><button>Edit</button><button>T</button></td></tr></table>", "yes", ["12", "Anna"]),
+        ("<main><div><h3>One</h3><p><button>T</button></p></div><div><h3>Two</h3><p><button>T</button></p></div></main>", "yes", ["One"]),
+        ("<div class=card>One <button>T</button></div><div class=card>Two <button>T</button></div>", "yes", ["One"]),
+        // The nearest text comes first, and what moves by its role stays out.
+        ("<ul><li><h3>Far</h3><p>Near <span role=timer>9</span><progress></progress><button>T</button></p></li></ul>", "yes", ["Near", "Far"]),
+        ("<ul><li><input value=Mine><input type=password value=hunter2 aria-label=Key><button>T</button></li></ul>", "yes", ["Mine"]),
+        ("<ul><li><span role=status>Only this</span><button>T</button></li></ul>", "yes", []),
+        ("<main><h3>One</h3><button>T</button><h3>Two</h3><button>T</button></main>", "unknown", nil),
+        ("<p>Page</p><button>T</button><button>Other</button>", "no", []),
+        ("<div><button>Save</button></div><div><button>T</button></div>", "no", []),
+        ("<div id=root><button>Over</button><div><button>T</button></div></div><div id=portal><button>T</button></div>", "no", []),
+        ("<div role=dialog>Delete Anna? <button>T</button></div><button>T</button>", "no", ["Delete Anna?"]),
+        ("<form style='width:50px'>Name <button>T</button></form>", "no", ["Name"]),
+    ] as [(String, String, [String]?)])
+    func theTextsAroundTheTargetAreFound(html: String, inItem: String, texts: [String]?) async throws {
+        let page = try await ScriptPage(html)
+        let around = try await page.read("return r.signals('\(try await page.token("T"))').around")
+        #expect(around["inItem"]?.string == inItem)
+        #expect(around["texts"]?.array?.compactMap(\.string) == texts, "\(around)")
+    }
+
     @Test func signalsNameTheFormAndItsDefaultButton() async throws {
         let page = try await ScriptPage("""
             <form method=post><input aria-label=Card autocomplete="billing cc-number"><input type=password aria-label=Pin>

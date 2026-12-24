@@ -20,6 +20,11 @@ extension BrowserDriver: InputBackend {
         return Offer(disturbances: context.proximity == .otherApp ? [] : [.keyWindow])
     }
 
+    /// What a receipt says when nothing was pressed because the texts around the target changed.
+    public static let surroundingsChanged = Observation(
+        "the pointer moved there, but the texts around the target changed since it was judged, so nothing was pressed"
+    )
+
     public func perform(_ intent: Intent, permit: borrowing ActionPermit) async throws(ActionError) -> Delivery {
         let window = permit.window
         let judged = takeJudged(in: window)

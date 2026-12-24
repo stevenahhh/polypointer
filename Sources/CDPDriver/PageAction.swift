@@ -16,7 +16,7 @@ struct PageAction: Sendable {
     let gesture: HeldInput.Gesture
     let window: WindowRef
     /// What a classifier was told about the targets. An approval holds for that and nothing else.
-    let judged: [Target?: String]
+    let judged: [Target?: BrowserDriver.Judged]
 
     var clock: any EngineClock { driver.host.clock }
     var held: HeldInput { driver.host.held }
@@ -87,6 +87,7 @@ struct PageAction: Sendable {
             token = try await focused(document, permit)
         }
         try await checkBinding(document, permit)
+        try await checkSurroundings(of: token, document, permit)
         let prepared = try await read("prepareText", [token.map { .string($0) } ?? .null, .string(text)], document, permit)
         switch prepared["problem"]?.string {
         case nil: break
@@ -112,6 +113,7 @@ struct PageAction: Sendable {
         try await arm(nil, "keydown", expect, document, permit)
         try await checkBinding(document, permit)
         let last = try await read("confirm", [.null], document, permit)
+        try await checkSurroundings(of: token, document, permit)
         // Asked last: the page can move the focus to a button or into a password field at any time.
         let focus = try await read(
             "focusProblem", [token.map { .string($0) } ?? .null, .bool(!stroke.entersText)], document, permit

@@ -16,8 +16,9 @@ struct Aim: Hashable, Sendable {
     let frame: String?
     let isDraggable: Bool
     let isSecure: Bool
-    /// How the expected condition stood at the last look.
+    /// How the expected condition stood at the last look, and what was around the judged element.
     var condition: String?
+    var around: Around?
 }
 
 enum Pointing: Sendable {
@@ -89,7 +90,8 @@ extension PageSession {
                 send("DOM.getNodeForLocation", ["x": .number(Double(aim.column)), "y": .number(Double(aim.row))])
             }
             let now = try await read(
-                "confirm", [.string(aim.token), .number(aim.x), .number(aim.y), .string(use.rawValue)], in: document, until: deadline
+                "confirm", [.string(aim.token), .number(aim.x), .number(aim.y), .string(use.rawValue), .string(aim.judged)],
+                in: document, until: deadline
             )
             if let problem = now["problem"] { return Self.pointing(problem, now) }
             guard let frame = now["frame"]?.string else { return .unknown }
@@ -98,6 +100,7 @@ extension PageSession {
             if let seen { node = try await nodeNumber(seen, until: deadline) }
             if now["moved"]?.bool == false, node == aim.node {
                 aim.condition = now["condition"]?.string
+                aim.around = Around(now["around"])
                 return .met(aim)
             }
             let again = try await point(

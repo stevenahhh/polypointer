@@ -54,6 +54,13 @@ public struct ElementSignals: Hashable, Sendable {
         case none, onElement, onAncestor, unknown
     }
 
+    /// Whether the element belongs to an item of a list, such as a row or a card.
+    public enum InItem: String, Hashable, Sendable {
+        case yes, no
+        /// The page shows the same control again, but not where one item ends, or it is too large to tell.
+        case unknown
+    }
+
     /// The same for the same element with the same role, label and text, and for nothing else.
     public let identity: String
     public let role: String
@@ -63,6 +70,10 @@ public struct ElementSignals: Hashable, Sendable {
     public let label: String?
     /// The text a person sees in the element.
     public let visibleText: String?
+    /// The texts of its item, or else of the dialog or form around it. The next action on the target is not
+    /// completed when they changed.
+    public let surroundings: Surroundings
+    public let inItem: InItem
     public let isSecure: Bool
     public let isDefaultButton: Bool
     public let submitsForm: Bool
@@ -83,11 +94,16 @@ public enum PageReadError: Error, Hashable, Sendable {
 public final class BrowserDriver: Sendable {
     static let readTimeout = Duration.seconds(5)
 
+    struct Judged: Hashable, Sendable {
+        let identity: String
+        let around: Around
+    }
+
     private struct State {
         /// The page each window showed when an agent last looked at it.
         var pages: [WindowRef: PageSession] = [:]
-        /// The identity a classifier was last told for a target, until the next action.
-        var judged: [WindowRef: [Target?: String]] = [:]
+        /// What a classifier was last told about a target, until the next action.
+        var judged: [WindowRef: [Target?: Judged]] = [:]
     }
 
     let host: BrowserHost
@@ -272,11 +288,12 @@ public final class BrowserDriver: Sendable {
               let identity = seen["token"]?.string, let role = seen["role"]?.string
         else { return nil }
         let clickHandlers = await page.clickHandlers(of: identity, in: document, until: deadline)
-        state.withLock { $0.judged[window, default: [:]][target] = identity }
+        let around = Around(seen["around"])
+        state.withLock { $0.judged[window, default: [:]][target] = Judged(identity: identity, around: around) }
         return ElementSignals(
             identity: identity, role: role, roleOrigin: seen["origin"]?.string.flatMap(ElementSignals.RoleOrigin.init) ?? .unknown,
             clickHandlers: clickHandlers, label: seen["label"]?.string, visibleText: seen["text"]?.string,
-            isSecure: seen["secure"]?.bool ?? true, isDefaultButton: seen["isDefault"]?.bool ?? false,
+            surroundings: around.surroundings, inItem: around.inItem, isSecure: seen["secure"]?.bool ?? true, isDefaultButton: seen["isDefault"]?.bool ?? false,
             submitsForm: seen["submits"]?.bool ?? false,
             form: seen["form"].flatMap { form in
                 form["method"]?.string.map { method in
@@ -338,7 +355,7 @@ public final class BrowserDriver: Sendable {
     }
 
     /// What a classifier was told about the targets of the action that starts now. It counts once.
-    func takeJudged(in window: WindowRef) -> [Target?: String] {
+    func takeJudged(in window: WindowRef) -> [Target?: Judged] {
         state.withLock { $0.judged.removeValue(forKey: window) } ?? [:]
     }
 }

@@ -171,7 +171,8 @@ struct HostilePageTests {
 
     /// A clock ticks somewhere else, and the action itself does nothing.
     @Test(arguments: [
-        ("key", ""), ("blank", ""), ("Idle", "<div id=app>#<div><div>@</div></div></div>"),
+        ("key", ""), ("blank", ""), ("key", "#@<div id=menu role=menu hidden style='position:absolute;top:400px'>Menu</div>"),
+        ("Idle", "<div id=app>#<div><div>@</div></div></div>"),
         ("Idle", "<form><div>#</div><div style='position:absolute;top:0;width:700px;height:500px;pointer-events:none'>@</div></form>"),
         ("Idle", "<div role=group aria-label=All style='position:absolute;width:800px;height:600px'>#@</div>"),
     ])
@@ -180,7 +181,7 @@ struct HostilePageTests {
         let button = "<button type=button class=at>Idle</button>", clock = "<p id=clock style='position:absolute;left:300px;top:300px'>0</p>"
         // Every event of the action moves the clock, so that no test waits for one.
         try await Self.on(parts.replacingOccurrences(of: "#", with: button).replacingOccurrences(of: "@", with: clock) + """
-            <script>for(const e of ['mouseup','keyup'])addEventListener(e,()=>setTimeout(()=>{clock.textContent=+clock.textContent+1}))</script>
+            <script>for(const e of ['mouseup','keyup'])addEventListener(e,()=>setTimeout(()=>{clock.textContent=+clock.textContent+1;const m=document.getElementById('menu');if(m)m.hidden=false}))</script>
             """) { live in
             let intent: Intent = switch target {
             case "key": .pressKey(KeyPress(key: "Escape"))

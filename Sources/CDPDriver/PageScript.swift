@@ -497,6 +497,88 @@ enum PageScript {
         return isPresent ? 'fails' : isWhole ? 'holds' : 'unknown';
       };
 
+      // MARK: Around the target
+
+      const DIALOGS = 'dialog, [role=dialog], [role=alertdialog]';
+      const LISTED = 'li, tr, article, [role=row], [role=listitem], [role=option], [role=treeitem], [role=article]';
+      // These say themselves that what they show goes on without anyone acting.
+      const MOVING = 'progress, [role=progressbar], [role=timer], [role=marquee], [role=status], [role=log], '
+        + '[aria-live=polite], [aria-live=assertive]';
+      const JOINED = new Set(['b', 'i', 'em', 'strong', 'mark', 'u']);
+      const around = (el, selector) => {
+        for (let at = parentOf(el); at; at = parentOf(at)) if (isElement(at) && call(at, 'matches', selector)) return at;
+        return null;
+      };
+      // Many pages build a list without saying so. Then the same control with the same name is there again, in a
+      // part of the same kind beside the one that holds `el`. That part, `el` itself if it stands beside the other
+      // one without a part of its own, or null. Undefined when there is too much to compare.
+      const repeatedPart = (el) => {
+        const role = roleOf(el), name = role && nameOf(el, role), path = [];
+        if (!role) return null;
+        for (let at = el; at; at = parentOf(at)) {
+          path.push(at);
+          if (isElement(at) && call(at, 'matches', DIALOGS)) break;
+        }
+        let closest = path.length, asked = 0;
+        for (const other of [...followed].flatMap((root) => list(call(root, 'querySelectorAll', tagOf(el))))) {
+          if (contains(el, other) || contains(other, el)) continue;
+          if (++asked > MAX_ELEMENTS) return undefined;
+          if (roleOf(other) !== role || nameOf(other, role) !== name || !get(call(other, 'getClientRects'), 'length')) continue;
+          let part = null, shared = other;
+          for (; shared && !path.includes(shared); shared = parentOf(shared)) part = shared;
+          const level = path.indexOf(shared), own = path[level - 1];
+          if (level < 1 || level >= closest || !isElement(own) || !isElement(part) || tagOf(own) !== tagOf(part)) continue;
+          // The parts of a whole page, such as its root and what lies over it, are alike only by accident.
+          const kind = attribute(own, 'class');
+          if (own !== el && isPage(shared) && (!kind || kind !== attribute(part, 'class'))) continue;
+          closest = level;
+        }
+        return closest < path.length ? path[closest - 1] : null;
+      };
+      // Every text in `scope` outside of `el`, nearest to it first. Names of other controls say nothing about the
+      // item. Of a frame only its title counts. Null when there is too much to read.
+      const textsAround = (el, scope) => {
+        const found = [], path = [];
+        for (let at = el; at && at !== scope; at = parentOf(at)) path.push(at);
+        let nodes = 0, length = 0, run = '', owner = scope;
+        const add = (text, at) => {
+          const shown = squash(text);
+          if (shown) found.push({ text: shown, rank: [...path, scope].findIndex((outer) => contains(outer, at)) });
+          length += shown.length;
+        };
+        const flush = () => { add(run, owner); run = ''; };
+        const visit = (node, shown) => {
+          if (++nodes > MAX_NODES / 10) return;
+          if (isText(node)) { if (shown) run += textFrom(node, 'data'); return; }
+          if (!isElement(node) || node === el || SKIPPED.has(tagOf(node))) return;
+          const style = styleOf(node);
+          if (style.display === 'none' || hides(node) || call(node, 'matches', MOVING)) return;
+          const tag = tagOf(node), isShown = style.visibility === 'visible', before = owner;
+          if (!JOINED.has(tag)) { flush(); owner = node; }
+          if (isFrame(node)) add(textFrom(node, 'title'), node);
+          else if (tag === 'img') add(textFrom(node, 'alt'), node);
+          else if (['textfield', 'combobox'].includes(roleOf(node))) add(valueOf(node, roleOf(node)) || '', node);
+          else if (roleOf(node) !== 'button' && tag !== 'input') {
+            add(textFrom(node, 'aria-label'), node);
+            for (const child of childrenOf(node)) visit(child, isShown);
+          }
+          if (!JOINED.has(tag)) { flush(); owner = before; }
+        };
+        visit(scope, true);
+        flush();
+        return nodes > MAX_NODES / 10 || length > 20000 ? null : found.sort((a, b) => a.rank - b.rank).map(({ text }) => text);
+      };
+      // Whether the element belongs to an item of a list, and the texts that tell what it is about: those of the
+      // item, or else of the dialog or form around it.
+      const surroundingsOf = (el) => {
+        const item = around(el, LISTED) || repeatedPart(el);
+        if (item === undefined || item === el) return { inItem: 'unknown', texts: null };
+        if (item) return { inItem: 'yes', texts: textsAround(el, item) };
+        const scope = around(el, DIALOGS + ', form, fieldset, details');
+        const isOwn = scope && (call(scope, 'matches', DIALOGS) || !wrapsPage(scope));
+        return { inItem: 'no', texts: isOwn ? textsAround(el, scope) : [] };
+      };
+
       // MARK: Waiting for changes
 
       const waiting = new Map();
@@ -612,9 +694,11 @@ enum PageScript {
       };
       // Called right before the event that matters. What changed since `arm` changes by itself, or
       // by the pointer moving there, so it can prove nothing later.
-      // A `token` must still be what it was, and be what the pointer reaches at `x`, `y`.
-      const confirm = (token, x, y, use) => {
-        const answer = {};
+      // A `token` must still be what it was, and be what the pointer reaches at `x`, `y`. `judged` is the
+      // element that an approval may have been given for.
+      const confirm = (token, x, y, use, judged) => {
+        const answer = {}, about = judged ? elementOf(judged) : null;
+        if (about) answer.around = surroundingsOf(about);
         if (token !== null) {
           const item = resolve(token), hit = strike(x, y);
           if (!item) return { problem: 'stale' };
@@ -759,7 +843,7 @@ enum PageScript {
             token: tokenFor(item), role: item.role, origin: roleAndOrigin(el)[1], label: clip(item.label, MAX_LABEL),
             text: clip(item.role === 'textfield' || item.secure ? null : visibleText(el) || null, MAX_LABEL),
             secure: item.secure, isDefault: form !== null && defaultButtonOf(form) === el, submits: isSubmit(el) && form !== null,
-            form: form && describeForm(form, el),
+            form: form && describeForm(form, el), around: surroundingsOf(el),
           };
         },
         size: () => ({ width: innerWidth, height: innerHeight }),
@@ -776,6 +860,10 @@ enum PageScript {
           const active = deepActive();
           const isSomething = active && !isBody(active);
           return { token: isSomething ? tokenFor(itemOf(hostOf(active))) : null, isClear: !isSomething || actingAt(active).length < 2 };
+        },
+        around(token) {
+          const el = elementOf(token);
+          return el ? surroundingsOf(el) : {};
         },
         path(token) {
           const { nodes, own, deep, events } = pathOf(token);

@@ -5,9 +5,9 @@ import QuartzCore
 /// distinction between seats.
 final class CursorView: NSView {
     static let palette: [NSColor] = [
-        NSColor(srgbRed: 0.09, green: 0.35, blue: 0.72, alpha: 1),
-        NSColor(srgbRed: 0.68, green: 0.27, blue: 0.03, alpha: 1),
-        NSColor(srgbRed: 0.05, green: 0.42, blue: 0.27, alpha: 1),
+        NSColor(srgbRed: 0.08, green: 0.33, blue: 0.70, alpha: 1),
+        NSColor(srgbRed: 0.60, green: 0.23, blue: 0.02, alpha: 1),
+        NSColor(srgbRed: 0.04, green: 0.40, blue: 0.25, alpha: 1),
         NSColor(srgbRed: 0.52, green: 0.18, blue: 0.56, alpha: 1),
     ]
     static let stoppedColor = NSColor(srgbRed: 0.33, green: 0.33, blue: 0.35, alpha: 1)
@@ -26,10 +26,13 @@ final class CursorView: NSView {
 
     var style: CursorStyle { didSet { if style != oldValue { needsDisplay = true } } }
     var placement: CursorPlacement { didSet { if placement != oldValue { needsDisplay = true } } }
+    /// For Increase Contrast: a wider outline, and a dark line around it for light grounds.
+    var isStrong: Bool { didSet { if isStrong != oldValue { needsDisplay = true } } }
 
-    init(style: CursorStyle, placement: CursorPlacement, label: String) {
+    init(style: CursorStyle, placement: CursorPlacement, label: String, isStrong: Bool = false) {
         self.style = style
         self.placement = placement
+        self.isStrong = isStrong
         super.init(frame: CGRect(origin: .zero, size: placement.bounds.size))
         setAccessibilityElement(true)
         setAccessibilityRole(.image)
@@ -99,13 +102,15 @@ final class CursorView: NSView {
         let mark = Self.kite(point)
         let tagRect = placement.tag.offsetBy(dx: -bounds.minX, dy: -bounds.minY)
         let tag = NSBezierPath(roundedRect: tagRect, xRadius: 6, yRadius: 6)
-        for shape in [mark, tag] {
-            shape.lineWidth = 2
-            NSColor.white.setStroke()
-            shape.stroke()
-            color.setFill()
-            shape.fill()
+        for (line, width) in isStrong ? [(NSColor.black, 6), (.white, 4)] : [(NSColor.white, CGFloat(2))] {
+            line.setStroke()
+            for shape in [mark, tag] {
+                shape.lineWidth = width
+                shape.stroke()
+            }
         }
+        color.setFill()
+        for shape in [mark, tag] { shape.fill() }
         var left = tagRect.minX
         if let symbol = Self.symbol(style.state) {
             let place = CGPoint(x: left + Self.tagPadding, y: tagRect.midY - symbol.size.height / 2)
@@ -153,18 +158,24 @@ final class CursorPanel: CursorSurface {
     var style: CursorStyle { didSet { view?.style = style } }
     private let label: String
     private var view: CursorView?
+    private var contrast: (any NSObjectProtocol)?
 
     init(style: CursorStyle, label: String) {
         self.style = style
         self.label = label
         panel.hasShadow = false
+        contrast = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil, queue: .main
+        ) { [weak self] _ in MainActor.assumeIsolated { self?.view?.isStrong = Self.isStrong } }
     }
+
+    private static var isStrong: Bool { NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast }
 
     func show(at tip: CGPoint, placement: CursorPlacement) {
         if let view {
             view.placement = placement
         } else {
-            let view = CursorView(style: style, placement: placement, label: label)
+            let view = CursorView(style: style, placement: placement, label: label, isStrong: Self.isStrong)
             panel.contentView = view
             self.view = view
         }
@@ -175,7 +186,10 @@ final class CursorPanel: CursorSurface {
 
     func hide() { panel.orderOut(nil) }
 
-    func close() { panel.close() }
+    func close() {
+        if let contrast { NSWorkspace.shared.notificationCenter.removeObserver(contrast) }
+        panel.close()
+    }
 }
 
 final class DisplayLinkTicker: NSObject, FrameTicker {

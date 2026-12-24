@@ -55,6 +55,7 @@ struct SurfaceRenderTests {
                 for slot in 0..<4 { _ = try await harness.prompt.ask(.action(Fixture.request(label: "Delete", slot: slot))) }
             }),
             ("Stopped", "stopped", { $0.apply(.stopped(epoch: 1)) }),
+            ("At rest, Increase Contrast", "contrast", { _ in }),
         ]
         let grounds: [(name: String, make: @MainActor () -> NSView)] = [
             ("light", { CursorStage(.white) }), ("dark", { CursorStage(NSColor(white: 0.12, alpha: 1)) }), ("busy", { CursorStage(nil) }),
@@ -68,7 +69,7 @@ struct SurfaceRenderTests {
                     CursorStage.open(harness, language)
                     try await state.enter(harness)
                     let stage = ground.make()
-                    CursorStage.draw(harness, on: stage)
+                    CursorStage.draw(harness, on: stage, isStrong: state.name == "contrast")
                     try Picture.save(stage, "cursors-\(state.name)-on-\(ground.name)-\(language)")
                     views.append(stage)
                     harness.prompt.center.cancelAll()
@@ -203,10 +204,10 @@ private final class CursorStage: NSView {
         .acting(Fixture.seat(slot), window(slot), .click, .point(WindowPoint(x: 84, y: 60)), .cdp)
     }
 
-    static func draw(_ harness: OverlayHarness, on stage: NSView) {
+    static func draw(_ harness: OverlayHarness, on stage: NSView, isStrong: Bool = false) {
         for slot in tips.indices {
             guard let surface = harness.cursors.surface(slot: slot), let tip = surface.tip, let placement = surface.placement else { continue }
-            let cursor = CursorView(style: surface.style, placement: placement, label: "")
+            let cursor = CursorView(style: surface.style, placement: placement, label: "", isStrong: isStrong)
             cursor.frame = placement.bounds.offsetBy(dx: tip.x, dy: tip.y)
             stage.addSubview(cursor)
         }

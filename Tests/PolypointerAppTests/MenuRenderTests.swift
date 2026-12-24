@@ -21,6 +21,9 @@ struct MenuRenderTests {
     private struct State {
         let caption: String
         var snapshot: EngineSnapshot? = MenuRenderTests.engine()
+        /// What the last action of the first agents ended with.
+        var outcomes: [ActionReceipt.Outcome] = []
+        var unanswered: Set<SeatID> = []
         var waiting: Set<SeatID> = []
         var held: [ConnectionPace.Held] = []
         var hotKey = StopHotKey.Status.registered(KeyCombination.stopCandidates[0], wanted: KeyCombination.stopCandidates[0])
@@ -59,6 +62,10 @@ struct MenuRenderTests {
             State(caption: "No agent"),
             State(caption: "Several agents", snapshot: engine([idle, typing, windowless])),
             State(caption: "An open prompt: Agent 1 waits for an answer", snapshot: engine([clicking, typing]), waiting: [agents[0]]),
+            State(
+                caption: "Why nothing happened", snapshot: engine([idle, EngineSnapshot.Seat(id: agents[1], lease: editor, runningAction: nil), windowless]),
+                outcomes: [.refused(.humanPresent), .denied(.risk(.risky)), .stopped(.windowClosed, eventsPosted: 0)], unanswered: [agents[1]]
+            ),
             State(caption: "Stopped by the person", snapshot: engine([idle], stopped: .humanStop)),
             State(caption: "Stopped by sleep", snapshot: engine([idle], stopped: .macSlept)),
             State(caption: "Stopped by the locked screen", snapshot: engine([idle], stopped: .screenLocked)),
@@ -90,9 +97,16 @@ struct MenuRenderTests {
         let menu = StatusMenu(
             text: names.text, stop: {}, resume: {}, openPermissions: {}, choose: { _ in }, appItems: { app.items() }, refresh: {}
         )
+        var traces = SeatTraces()
+        for (place, outcome) in state.outcomes.enumerated() {
+            let seat = Self.agents[place], receipt = ActionReceipt(
+                seat: seat, intent: .click, outcome: outcome, backend: nil, proximity: nil, guardReport: nil, unreleased: []
+            )
+            traces.apply(CursorUpdate(position: UInt64(place), event: .finished(receipt)))
+        }
         let model = MenuModel(
-            board: SeatBoard(snapshot: state.snapshot), waiting: state.waiting, heldBack: state.held, names: names, hotKey: state.hotKey,
-            isAsking: !state.waiting.isEmpty, missing: state.missing, problem: app.problem
+            board: SeatBoard(snapshot: state.snapshot, traces: traces), waiting: state.waiting, heldBack: state.held, names: names, hotKey: state.hotKey,
+            isAsking: !state.waiting.isEmpty, unanswered: state.unanswered, missing: state.missing, problem: app.problem
         )
         menu.show(model)
         let button = NSButton()
@@ -104,7 +118,8 @@ struct MenuRenderTests {
     private func tree(_ menu: NSMenu, _ indent: String = "", known: inout [String]) -> [String] {
         menu.items.flatMap { item -> [String] in
             if item.isSeparatorItem { return [indent + "----"] }
-            let marks = (item.state == .on ? "[x] " : "") + (item.image == nil ? "" : "(!) ")
+            let image = item.image == nil ? "" : item.identifier == MenuPart.agent ? "(cursor) " : "(!) "
+            let marks = (item.state == .on ? "[x] " : "") + image
             let key = item.keyEquivalent.isEmpty ? "" : "  {key \(item.keyEquivalent), \(item.keyEquivalentModifierMask.rawValue)}"
             let tip = item.toolTip.map { "  {tooltip: \($0)}" } ?? ""
             let line = indent + marks + item.title + key + (item.isEnabled ? "" : "  [disabled]") + tip
@@ -126,6 +141,7 @@ struct MenuRenderTests {
         [disabled]  the system draws the item dimmed, and it cannot be chosen
         [x]         a checkmark
         (!)         a warning triangle
+        (cursor)    the mark of the agent's cursor in its color
         {key ...}   a shortcut in the menu's own column. A shortcut inside a title is only text.
         >           an item of the submenu above
         The indented line below an item is its subtitle.

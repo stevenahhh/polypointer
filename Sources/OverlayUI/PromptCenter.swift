@@ -130,6 +130,8 @@ public final class PromptCenter: ConfirmationPrompt {
     private var pace = ConnectionPace()
     /// The last stop that ended the open requests.
     private var stop: Task<Void, Never>?
+    /// The engine hears only that an action was not approved, so whether anybody answered is kept here, by slot.
+    private var unanswered: [Int: SeatID] = [:]
     /// A request was opened or ended. The engine has no event for an action that starts to wait.
     var onChange: (@MainActor () -> Void)?
     /// Runs before a click ends a prompt. Agents may have been stopped without news of it so far, and whoever
@@ -154,6 +156,7 @@ public final class PromptCenter: ConfirmationPrompt {
 
     public func ask(_ request: ConfirmationRequest) async -> ConfirmationAnswer {
         let answer = await answer(.action(request))
+        unanswered[request.seat.slot] = answer == .unanswered ? request.seat : nil
         // A stop ends the prompt before it arrives at the engine. An answer that overtook it would be
         // told to the agent as a denial.
         if answer == .unanswered { await stop?.value }
@@ -184,6 +187,9 @@ public final class PromptCenter: ConfirmationPrompt {
     var waitingSeats: Set<SeatID> {
         Set(pending.compactMap { if case .action(let request) = $0.subject { request.seat } else { nil } })
     }
+
+    /// Seats whose last question nobody answered.
+    var unansweredSeats: Set<SeatID> { Set(unanswered.values) }
 
     func answer(_ subject: PromptSubject, within limit: Duration? = nil) async -> PromptAnswer {
         guard !isClosed, !Task.isCancelled else { return .unanswered }

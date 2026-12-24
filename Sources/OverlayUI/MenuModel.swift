@@ -28,9 +28,13 @@ struct MenuModel: Equatable {
         }
     }
 
+    /// An agent, in the color of its cursor.
     struct Row: Equatable {
+        let slot: Int
         let title: String
         let detail: String
+        /// Its window, where the detail is about something else.
+        var place: String?
     }
 
     /// Something the person has to put right.
@@ -66,7 +70,7 @@ struct MenuModel: Equatable {
     @MainActor
     init(
         board: SeatBoard, waiting: Set<SeatID>, heldBack: [ConnectionPace.Held], names: SeatNames, hotKey: StopHotKey.Status,
-        isAsking: Bool = false, missing: [Permission] = [], problem: AppProblem? = nil
+        isAsking: Bool = false, unanswered: Set<SeatID> = [], missing: [Permission] = [], problem: AppProblem? = nil
     ) {
         let text = names.text
         let stuck: [Warning] = (board.snapshot?.stuckInput ?? [:]).keys.sorted { ($0.pid, $0.windowID) < ($1.pid, $1.windowID) }.compactMap { window in
@@ -77,11 +81,19 @@ struct MenuModel: Equatable {
             Warning(title: text(.warningMissing, text(permission.name)), detail: text(permission.warning), cure: .openPermissions)
         }
         seats = board.seats.map { seat in
-            guard let window = seat.lease else { return Row(title: names.menuSeat(seat.id), detail: text(.seatNoWindow)) }
+            let slot = seat.id.slot, title = names.menuSeat(seat.id)
+            guard let window = seat.lease else { return Row(slot: slot, title: title, detail: text(.seatNoWindow)) }
             let place = names.menuPlace(names.directory.describe(window))
             // The engine reports an action as running while it still waits for the human.
-            let activity = waiting.contains(seat.id) ? Message.activityApproval : seat.activity.message
-            return Row(title: names.menuSeat(seat.id), detail: text(.seatDetail, text(activity), place))
+            let activity: Message = switch seat.activity {
+            case _ where waiting.contains(seat.id): .activityApproval
+            case .denied where unanswered.contains(seat.id): .outcomeUnanswered
+            default: seat.activity.message
+            }
+            guard let reason = seat.activity.reason else {
+                return Row(slot: slot, title: title, detail: text(.seatDetail, text(activity), place))
+            }
+            return Row(slot: slot, title: title, detail: text(.seatDetail, text(activity), text(reason)), place: place)
         }
         held = heldBack.prefix(Self.maxHeldRows).map { item in
             let name = UntrustedText.fit(UntrustedText.clean(item.app.claimedName) ?? text(.appUnknown), width: 140)
@@ -148,25 +160,6 @@ extension MenuModel {
         case 0: text(.statusConnectedNone)
         case 1: text(.statusConnectedOne)
         default: text(.statusConnectedMore, String(count))
-        }
-    }
-}
-
-extension SeatBoard.Activity {
-    var message: Message {
-        switch self {
-        case .idle: .activityIdle
-        case .acting(.click): .activityClick
-        case .acting(.hover): .activityHover
-        case .acting(.typeText): .activityTypeText
-        case .acting(.pressKey): .activityPressKey
-        case .acting(.scroll): .activityScroll
-        case .acting(.pointerDrag), .acting(.html5Drag): .activityDrag
-        case .done: .outcomeDone
-        case .uncertain: .outcomeUncertain
-        case .refused: .outcomeRefused
-        case .denied: .outcomeDenied
-        case .stopped: .outcomeStopped
         }
     }
 }

@@ -41,15 +41,14 @@ struct SeatNames {
     let directory: any SeatDirectory
     let text: Localizer
 
-    func seat(_ id: SeatID) -> String { chosenName(of: id) ?? text(.seatDefaultName, String(id.slot + 1)) }
+    func cursor(_ id: SeatID) -> String { numbered(id) { $0 } }
 
-    /// At the cursor: the number that a prompt calls the agent, then the name it has. What is cut is the name.
-    func cursor(_ id: SeatID) -> String {
-        chosenName(of: id).map { "\(id.slot + 1) \(UntrustedText.isolated($0))" } ?? seat(id)
-    }
-
-    private func chosenName(of id: SeatID) -> String? {
-        UntrustedText.clean(directory.name(of: id), maxLength: Self.maxSeatNameLength)
+    /// The number that a prompt calls the agent, then the name it has. What is cut is the name.
+    private func numbered(_ id: SeatID, _ cut: (String) -> String) -> String {
+        guard let name = UntrustedText.clean(directory.name(of: id), maxLength: Self.maxSeatNameLength) else {
+            return text(.seatDefaultName, String(id.slot + 1))
+        }
+        return "\(id.slot + 1) \(UntrustedText.isolated(cut(name)))"
     }
 
     /// The seat's number as the subject of a sentence. A name that somebody else chose never stands in a title.
@@ -80,7 +79,7 @@ struct SeatNames {
     }
 
     /// A menu grows with its widest item, so names in it are cut.
-    func menuSeat(_ id: SeatID) -> String { UntrustedText.fit(seat(id), width: 200) }
+    func menuSeat(_ id: SeatID) -> String { numbered(id) { UntrustedText.fit($0, width: 180) } }
 
     /// App and window title on one line of a menu.
     func menuPlace(_ window: WindowDescription?) -> String {

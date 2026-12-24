@@ -3,6 +3,7 @@ import AppKit
 /// Names for rows of the menu, so that a test can find them whatever their texts are.
 package enum MenuPart {
     package static let stuckInput = NSUserInterfaceItemIdentifier("menu.stuckInput")
+    package static let agent = NSUserInterfaceItemIdentifier("menu.agent")
 }
 
 /// The menu bar menu. The status, stop and resume items never change place, so a click aimed at
@@ -170,9 +171,13 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         return item
     }
 
+    /// To be read, so not dimmed. Choosing it does nothing.
     private func rowItem(_ row: MenuModel.Row) -> NSMenuItem {
-        let item = note(row.title)
+        let item = NSMenuItem(title: row.title, action: nil, keyEquivalent: "")
         item.subtitle = row.detail
+        item.image = CursorView.mark(slot: row.slot, font: .menuFont(ofSize: 0))
+        item.toolTip = row.place
+        item.identifier = MenuPart.agent
         return item
     }
 

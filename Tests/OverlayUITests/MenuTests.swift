@@ -18,7 +18,7 @@ struct MenuTests {
     @Test func theMenuShowsWhatEachSeatDoesAndWhere() {
         #expect(harness.titles.contains("No agents connected"))
         harness.apply(.opened(seat))
-        #expect(harness.details == ["No window assigned"])
+        #expect(harness.details == ["No window yet"])
         harness.apply(.leased(seat, Fixture.window))
         harness.apply(Fixture.acting(seat, nil, .typeText))
         #expect(harness.titles.contains("Agent 1"))
@@ -26,6 +26,46 @@ struct MenuTests {
         harness.apply(.finished(Fixture.receipt(seat, .uncertain(Observation("sent")))))
         #expect(harness.details.first?.hasPrefix("Result not confirmed") == true)
         #expect(harness.titles.last == "Quit")
+    }
+
+    /// The number is the one at the cursor and in a prompt.
+    @Test func anAgentStandsInTheMenuAsAtItsCursor() throws {
+        harness.directory.names[Fixture.seat(1)] = "Research"
+        for slot in 0..<2 { harness.apply(.opened(Fixture.seat(slot))) }
+        let rows = overlay.menuItems.filter { $0.identifier == MenuPart.agent }
+        #expect(rows.map(\.title) == ["Agent 1", "2 \u{2068}Research\u{2069}"])
+        #expect(rows.allSatisfy { $0.isEnabled && $0.action == nil && $0.image != nil })
+    }
+
+    @Test(arguments: [
+        (.refused(.humanPresent), "Not carried out: you were using this window", true),
+        (.stopped(.humanTookFocus, eventsPosted: 1), "Stopped: you began to use this window", true),
+        (.stopped(.humanStop, eventsPosted: 1), "Stopped: \u{2068}Editor\u{2069}, \u{2068}Notes\u{2069}", false),
+        (.denied(.risk(.risky)), "You did not allow it: \u{2068}Editor\u{2069}, \u{2068}Notes\u{2069}", false),
+    ] as [(ActionReceipt.Outcome, String, Bool)])
+    func anAgentRowSaysWhyNothingHappened(_ outcome: ActionReceipt.Outcome, _ detail: String, _ hasPlaceApart: Bool) throws {
+        harness.apply(.opened(seat))
+        harness.apply(.leased(seat, Fixture.window))
+        harness.apply(.finished(Fixture.receipt(seat, outcome)))
+        let row = try #require(overlay.menuItems.first { $0.identifier == MenuPart.agent })
+        #expect(row.subtitle == detail)
+        #expect(row.toolTip == (hasPlaceApart ? "\u{2068}Editor\u{2069}, \u{2068}Notes\u{2069}" : nil))
+    }
+
+    @Test func aQuestionNobodyAnsweredIsNotCalledADenial() async throws {
+        harness.apply(.opened(seat))
+        harness.apply(.leased(seat, Fixture.window))
+        for (ends, start) in [(PromptChoice?.none, "Not answered in time"), (.deny, "You did not allow it")] {
+            let before = harness.prompt.surface.shown.count
+            let question = Task { await overlay.prompts.ask(Fixture.request) }
+            try await harness.prompt.surface.shown.wait(for: before + 1)
+            harness.prompt.settle()
+            if let choice = ends { harness.prompt.click(choice) } else { harness.prompt.clock.advance(by: .seconds(61)) }
+            #expect(try await within { await question.value } == .denied)
+            harness.apply(.finished(Fixture.receipt(seat, .denied(.risk(.risky)))))
+            #expect(harness.details.first?.hasPrefix(start) == true)
+            try await harness.prompt.pause()
+        }
     }
 
     @Test func anActionThatWaitsForApprovalSaysSo() async throws {

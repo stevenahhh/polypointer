@@ -48,15 +48,17 @@ struct SeatBoard: Equatable, Sendable {
     enum Activity: Equatable, Sendable {
         case idle
         case acting(IntentKind)
-        case done, uncertain, refused, denied, stopped
+        case done, uncertain, denied
+        case refused(Refusal)
+        case stopped(StopCause)
 
         init(_ outcome: ActionReceipt.Outcome) {
             self = switch outcome {
             case .done: .done
             case .uncertain: .uncertain
-            case .refused: .refused
+            case .refused(let refusal): .refused(refusal)
             case .denied: .denied
-            case .stopped: .stopped
+            case .stopped(let cause, _): .stopped(cause)
             }
         }
     }

@@ -251,7 +251,7 @@ public final class SeatOverlay {
     private func updateMenu() {
         menu.show(MenuModel(
             board: board, waiting: prompts.waitingSeats, heldBack: prompts.heldBack, names: names, hotKey: hotKey.status,
-            isAsking: prompts.openRequests > 0, missing: permissions.missing, problem: appProblem()
+            isAsking: prompts.openRequests > 0, unanswered: prompts.unansweredSeats, missing: permissions.missing, problem: appProblem()
         ))
     }
 

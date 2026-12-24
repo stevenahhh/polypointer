@@ -2,11 +2,11 @@ import Foundation
 
 /// Why a click on window B is lost while A of the same app is key, and which restore gives A the focus back.
 ///   focus-gate [--part PART] [--recipe SHAPE+RESTORE] [--trials N] [--variants A,B] [--passing A,B] [--stall-ms MS]
-///     --part      survey    every case twice, the inactive ones last, under the setting "survey": which ones are worth more trials
+///     --part      survey    what is still open, every case twice, under the setting "survey", which never counts
 ///                 cause     the variants of FocusShape.causes, which differ in one factor from the one they are compared with
 ///                 restore   the shape of the recipe with each way of restoring
 ///                 recipe    the recipe itself (default), every fifth trial on a view that accepts the first click
-///                 inactive, scroll, hover, command
+///                 scroll, hover, command; clicks into other applications are in other-app-gate
 ///     --recipe    a shape of FocusShape.causes and a restore, such as keyAXMain+axMain (the default).
 ///                 It must click once on every view, so keyPrimer, clickState2 and clicks without a window are refused
 ///     --trials    1...1000; one run does at most 50, so repeat it until the series is complete
@@ -17,14 +17,12 @@ import Foundation
 enum FocusGate {
     enum Case: Equatable {
         case click(sub: String, FocusVariant)
-        case inactive(String, FocusShape)
-        case pointer(sub: String, variant: String, type: String, exposed: Bool)
-        case command
+        case pointer(sub: String, variant: String, type: String, exposed: Bool, namesWindow: Bool)
+        case command(FocusControl)
 
         var sub: String {
             switch self {
-            case .click(let sub, _), .pointer(let sub, _, _, _): sub
-            case .inactive: "inactiveApp"
+            case .click(let sub, _), .pointer(let sub, _, _, _, _): sub
             case .command: "untargetedCommand"
             }
         }
@@ -32,21 +30,18 @@ enum FocusGate {
         var variant: String? {
             switch self {
             case .click(_, let variant): variant.name
-            case .inactive(let name, _), .pointer(_, let name, _, _): name
-            case .command: nil
+            case .pointer(_, let name, _, _, _): name
+            case .command(let control): control.rawValue
             }
         }
 
         var shape: FocusShape {
             switch self {
             case .click(_, let variant): variant.shape
-            case .inactive(_, let shape): shape
-            case .pointer(_, _, _, let exposed): FocusShape(exposed: exposed)
+            case .pointer(_, _, _, let exposed, _): FocusShape(exposed: exposed)
             case .command: FocusShape()
             }
         }
-
-        var needsInactiveTarget: Bool { sub == "inactiveApp" }
 
         /// The checker takes a variant only where it judges variants. Elsewhere the detail names it.
         var loggedVariant: String? { ["variants", "recipe"].contains(sub) ? variant : nil }
@@ -55,9 +50,8 @@ enum FocusGate {
         func perform(_ trial: FocusTrial) async -> FocusOutcome {
             var outcome = switch self {
             case .click(_, let variant): await trial.click(variant)
-            case .inactive(_, let shape): await trial.inactive(shape)
-            case .pointer(_, _, let type, _): await trial.pointer(type)
-            case .command: await trial.command()
+            case .pointer(_, _, let type, _, let namesWindow): await trial.pointer(type, namesWindow: namesWindow)
+            case .command(let control): await trial.command(control)
             }
             if let variant { outcome.detail["variant"] = variant }
             return outcome
@@ -112,9 +106,7 @@ enum FocusGate {
             options.cases = chosen
             options.planned = min(trials ?? batch, batch)
             if part == "survey" {
-                // ProbeTarget may not get the front back after an inactive trial, so nothing comes after those.
-                let others = chosen.filter { !$0.needsInactiveTarget }, last = chosen.filter(\.needsInactiveTarget)
-                options.cases = others + others + last + last
+                options.cases = chosen + chosen
                 guard options.cases.count <= batch else { return refuse("a survey of \(chosen.count) cases does not fit one run") }
                 options.planned = min(trials ?? batch, options.cases.count)
                 options.recipe = "survey"
@@ -134,16 +126,22 @@ enum FocusGate {
             let restores = FocusRestore.allCases.map {
                 Case.click(sub: "variants", FocusVariant(name: "restore-\($0.rawValue)", shape: shape, restore: $0))
             }
-            let inactive = [Case.inactive("plain", FocusShape()), .inactive("firstMouse", FocusShape(acceptsFirstMouse: true))]
-            func pointer(_ sub: String, _ type: String) -> [Case] {
-                [("covered", false), ("exposed", true)].map { .pointer(sub: sub, variant: $0.0, type: type, exposed: $0.1) }
+            func pointer(_ sub: String, _ type: String, _ prefix: String = "", namesWindow: Bool = true) -> [Case] {
+                [("covered", false), ("exposed", true)].map {
+                    .pointer(sub: sub, variant: prefix + $0.0, type: type, exposed: $0.1, namesWindow: namesWindow)
+                }
             }
-            let scroll = pointer("scroll", "scrollWheel"), hover = pointer("hover", "mouseMoved")
+            let commands = [Case.command(.button), .command(.checkBox)]
+            let named = pointer("scroll", "scrollWheel", "named-"), hover = pointer("hover", "mouseMoved")
+            let scroll = pointer("scroll", "scrollWheel", namesWindow: false) + named
             switch part {
             case "survey":
-                // The recipe's own restore already runs with the causes.
-                return causes + restores.filter { $0.variant != "restore-\(restore.rawValue)" } + scroll + hover + [.command]
-                    + inactive
+                // What the surveys of 2026-12-25 left open: the order by the window server, Command, a named scroll.
+                let open = [
+                    "baseline", "firstMouse", "keyPrimer", "keyAXMain", "command", "commandFirstMouse", "globalPoint", "globalPointKeyAXMain",
+                ]
+                return open.compactMap { name in causes.first { $0.variant == name } }
+                    + restores.filter { $0.variant == "restore-axRaise" } + named + commands
             case "cause": return causes
             case "restore": return restores
             case "recipe":
@@ -153,10 +151,9 @@ enum FocusGate {
                     sub: "recipe", FocusVariant(name: "refusesFirstMouse", shape: shape, restore: restore))
                 return [.click(sub: "recipe", FocusVariant(name: "acceptsFirstMouse", shape: eager, restore: restore))]
                     + Array(repeating: plain, count: 4)
-            case "inactive": return inactive
             case "scroll": return scroll
             case "hover": return hover
-            case "command": return [.command]
+            case "command": return commands
             default: return nil
             }
         }
@@ -171,64 +168,36 @@ enum FocusGate {
             Run.say("missing grants: \(missing.map(\.rawValue).joined(separator: ", ")); run preflight")
             return ExitCode.missingGrant
         }
-        if options.cases.contains(where: \.needsInactiveTarget), Run.restorePid == nil {
-            Run.say("no other app was in front, so ProbeTarget cannot be made inactive")
-            return ExitCode.failure
-        }
 
-        let tag = UInt64.random(in: 1...UInt64.max)
         guard let log = GateLog(
             gate: "same-app-focus", settings: ["recipe": options.recipe, "stallMs": options.stallMs],
             planned: options.planned)
         else { return ExitCode.failure }
         log.note("variants that must pass", detail: ["names": options.passing.sorted()])
-        guard let sentinel = await HumanSentinel.guardRun(tag: tag) else { return ExitCode.notRun }
-        guard SyntheticInput(tag: tag).sessionTapProbe(), await sentinel.waitForTaggedEvents(atLeast: 1, timeout: 2) else {
-            Run.say("the input sentinel did not observe its tagged probe event; human input detection is unproven")
-            return ExitCode.failure
+        let rig: FocusRig
+        switch await FocusRig.start(log, showing: options.cases.contains(.command(.checkBox)) ? ["checkBox"] : []) {
+        case .over(let code): return code
+        case .ready(let ready): rig = ready
         }
-        let session: TargetSession
-        do {
-            session = try await TargetSession.launch(tag: tag, log: log)
-        } catch {
-            Run.say("\(error)")
-            return ExitCode.failure
-        }
-        // The app is still coming to the front when it says that it is ready.
-        _ = await session.waitFor(from: 0, timeout: 2) { $0.kind == "active" && $0.bool("isActive") == true }
-        let spots: (covered: FocusSpot, exposed: FocusSpot)
-        let hands: LiveFocusHands
-        do {
-            let layout = try await answer(["cmd": "layout"], session)
-            log.note("layout", detail: ["windows": layout.fields["windows"] ?? "none"])
-            spots = try FocusSpot.find(in: layout)
-            let search = await LiveFocusHands.find(pid: session.pid, tag: tag)
-            log.note("accessibility", detail: search.detail)
-            hands = try search.hands.get()
-        } catch {
-            return stop(error, log)
-        }
+        let session = rig.session, spots = rig.spots
 
         var valid = 0, passes = 0, attempts = 0, reportedLate = 0, lostState = false
-        var previousEnd = session.mark, wasInactive = false
-        var fates: [String: [String: Int]] = [:]
+        var previousEnd = session.mark
+        var fates: [String: [String: Int]] = [:], lastCase: Case?
         while valid < options.planned && attempts < options.planned + max(2, options.planned / 10) {
             attempts += 1
             let next = options.cases[valid % options.cases.count]
             let before: ProbeEvent
             do {
-                before = try await prepare(next, options, session, log, comingBack: wasInactive)
+                before = try await prepare(next, options, session)
             } catch {
-                return stop(error, log)
+                return FocusRig.stop(error, log)
             }
-            if log.displaysChanged {
-                // macOS may have moved the windows. A new run places and measures them again.
-                Run.say("focus-gate stopped, the displays changed; run the same command again")
-                GateLog.abortActive(.displaysChanged)
-                return ExitCode.notRun
+            if log.displaysChanged { return FocusRig.stopForDisplays() }
+            let aIsInFront = await OverlayStage.wait(0.5) {
+                ServerOrder.isInFront(rig.numberOfA, of: spots.covered.window, in: LiveServerWatch.windows())
             }
-            wasInactive = next.needsInactiveTarget
-            let preconditions = Self.preconditions(next, before, pid: session.pid)
+            let preconditions = Self.preconditions(before, pid: session.pid, serverHasAInFront: aIsInFront)
             if preconditions.values.contains(false) {
                 let interference = session.interference(since: previousEnd)
                 if valid > 0 && interference.isEmpty { lostState = true }
@@ -240,13 +209,14 @@ enum FocusGate {
                 continue
             }
 
+            lastCase = next
             let mark = session.mark
             let trial = log.start(sub: next.sub, preconditions: preconditions, variant: next.loggedVariant)
             let mustPass = next.sub != "variants" || options.passing.contains(next.variant ?? "")
             var spot = next.shape.exposed ? spots.exposed : spots.covered
             if next.sub == "hover" { spot = spot.moved(by: attempts.isMultiple(of: 2) ? 3 : -3) }  // a move must move
             let focus = FocusTrial(
-                stage: session, hands: hands, before: before, spot: spot,
+                stage: session, hands: rig.hands, before: before, spot: spot, server: rig.server,
                 miss: mustPass ? { trial.fail($0) } : nil)
             let outcome = await next.perform(focus)
             if let fate = outcome.detail["fate"] as? String { fates["\(next.sub) \(next.variant ?? "")", default: [:]][fate, default: 0] += 1 }
@@ -261,6 +231,26 @@ enum FocusGate {
             previousEnd = mark
         }
 
+        if valid > 0, let last = lastCase {
+            let end = session.mark, endTime = ProcessInfo.processInfo.systemUptime
+            _ = await session.waitFor(from: end, timeout: Self.lateChange) { Self.takesFocusFromA($0) }
+            guard let state = await session.request(["cmd": "state"]) else {
+                return FocusRig.stop(FocusMissing("ProbeTarget did not answer after the last trial"), log)
+            }
+            let holds = Self.lastLook(
+                state, session.events(since: end), pid: session.pid,
+                serverHasAInFront: ServerOrder.isInFront(rig.numberOfA, of: spots.covered.window, in: LiveServerWatch.windows()))
+            if holds.values.contains(false) {
+                let change = session.events(since: end).first(where: Self.takesFocusFromA)?.fields["t"] as? Double
+                log.note("the focus was lost after the last trial", detail: [
+                    "msAfterLastTrial": ((change ?? ProcessInfo.processInfo.systemUptime) - endTime) * 1000,
+                ])
+                let interference = last.sub == "recipe" ? session.interference(since: end) : []
+                log.skip(sub: last.sub, preconditions: holds, interference: interference, variant: last.loggedVariant)
+                if interference.isEmpty { lostState = true }
+            }
+        }
+
         log.finish(detail: ["fates": fates])
         Run.say("focus-gate: \(valid)/\(options.planned) valid, \(passes) passed, \(reportedLate) restored late")
         guard valid == options.planned, !lostState else { return ExitCode.failure }
@@ -269,62 +259,39 @@ enum FocusGate {
     }
 
     /// Gives A a known text and selection and sets what the case needs, then reads the state. It never gives
-    /// A the focus, except after a case that needed another app in front: a focus that an earlier trial lost
-    /// must show up as a failed precondition.
+    /// A the focus: a focus that an earlier trial lost must show up as a failed precondition.
     @MainActor
-    private static func prepare(
-        _ next: Case, _ options: Options, _ session: TargetSession, _ log: GateLog, comingBack: Bool
-    ) async throws -> ProbeEvent {
-        _ = try await answer([
+    private static func prepare(_ next: Case, _ options: Options, _ session: TargetSession) async throws -> ProbeEvent {
+        _ = try await FocusRig.answer([
             "cmd": "set", "acceptsFirstMouse": next.shape.acceptsFirstMouse, "stallOnKeyChangeMs": options.stallMs,
         ], session)
-        _ = try await answer(["cmd": "prepare", "win": "A", "text": "probe text", "selection": [2, 3]], session)
-        let state = try await answer(["cmd": "state"], session)
-        let isActive = state.bool("active") == true
-        let mark = session.mark
-        if next.needsInactiveTarget, isActive, let pid = Run.restorePid {
-            // A refusal shows as a precondition that fails, and the other cases still run.
-            let reply = await session.request(["cmd": "yield", "pid": Int(pid)])
-            if reply?.bool("ok") != true { log.note("ProbeTarget did not give the front away") }
-            _ = await session.waitFor(from: mark, timeout: 2) { $0.kind == "active" && $0.bool("isActive") == false }
-        } else if comingBack && !next.needsInactiveTarget {
-            _ = try await answer(["cmd": "focus", "win": "A"], session)
-            if !isActive {
-                _ = await session.waitFor(from: mark, timeout: 2) { $0.kind == "active" && $0.bool("isActive") == true }
-            }
-        } else {
-            return state
-        }
-        return try await answer(["cmd": "state"], session)
+        _ = try await FocusRig.answer(["cmd": "prepare", "win": "A", "text": "probe text", "selection": [2, 3]], session)
+        return try await FocusRig.answer(["cmd": "state"], session)
     }
 
-    /// The reply of ProbeTarget, or an error that names the command it did not carry out.
-    @MainActor
-    private static func answer(_ command: [String: Any], _ session: TargetSession) async throws(FocusMissing) -> ProbeEvent {
-        let name = command["cmd"] as? String ?? ""
-        guard let reply = await session.request(command) else { throw FocusMissing("ProbeTarget did not answer \(name)") }
-        guard reply.string("error") == nil, reply.bool("ok") != false else {
-            throw FocusMissing("ProbeTarget refused \(name): \(reply.string("error") ?? "it answered ok false")")
-        }
-        return reply
+    /// How long the last trial is watched for an effect that comes late. An earlier one shows in the next trial.
+    private static let lateChange = 0.5
+
+    static func takesFocusFromA(_ event: ProbeEvent) -> Bool {
+        event.kind == "key" && event.string("win") == "A" && event.bool("isKey") == false
+            || event.kind == "active" && event.bool("isActive") == false
     }
 
-    @MainActor
-    private static func stop(_ missing: any Error, _ log: GateLog) -> Int32 {
-        log.note("stopped", detail: ["missing": "\(missing)"])
-        Run.say("focus-gate stopped, \(missing)")
-        return ExitCode.failure
+    /// The preconditions once more, after the last trial. A focus that was lost meanwhile and came back is lost too.
+    static func lastLook(
+        _ state: ProbeEvent, _ since: ArraySlice<ProbeEvent>, pid: pid_t, serverHasAInFront: Bool
+    ) -> [String: Bool] {
+        var holds = preconditions(state, pid: pid, serverHasAInFront: serverHasAInFront)
+        if since.contains(where: takesFocusFromA) { holds["aKey"] = false }
+        return holds
     }
 
-    static func preconditions(_ next: Case, _ state: ProbeEvent, pid: pid_t) -> [String: Bool] {
-        if next.needsInactiveTarget {
-            return ["targetInactive": state.bool("active") == false && state.int("frontmostPid") != Int(pid)]
-        }
-        return [
+    static func preconditions(_ state: ProbeEvent, pid: pid_t, serverHasAInFront: Bool) -> [String: Bool] {
+        [
             "targetActive": state.bool("active") == true,
             "targetFrontmost": state.int("frontmostPid") == Int(pid),
             "aKey": state.string("key") == "A",
-            "aFront": (state.fields["order"] as? [String])?.first == "A",
+            "aFront": (state.fields["order"] as? [String])?.first == "A" && serverHasAInFront,
         ]
     }
 }

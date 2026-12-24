@@ -1,0 +1,133 @@
+import AppKit
+
+/// The menu bar menu. The status, stop and resume items never change place, so a click aimed at
+/// one cannot land on another when an agent acts while the menu is open. Stop is always enabled:
+/// what the menu shows can be out of date, and a second stop does no harm.
+@MainActor
+final class StatusMenu: NSObject, NSMenuDelegate {
+    let menu = NSMenu()
+    private let text: Localizer
+    private let stop: @MainActor () -> Void
+    private let resume: @MainActor () -> Void
+    private let openPermissions: @MainActor () -> Void
+    /// Items the app adds at the end, for example "Quit".
+    private let appItems: @MainActor () -> [NSMenuItem]
+    private let refresh: @MainActor () -> Void
+
+    private let statusItem = NSMenuItem()
+    private let stopItem = NSMenuItem()
+    private let resumeItem = NSMenuItem()
+    private var fixedCount = 0
+    private var shown: MenuModel?
+    private var barItem: NSStatusItem?
+
+    init(
+        text: Localizer, stop: @escaping @MainActor () -> Void, resume: @escaping @MainActor () -> Void,
+        openPermissions: @escaping @MainActor () -> Void, appItems: @escaping @MainActor () -> [NSMenuItem],
+        refresh: @escaping @MainActor () -> Void
+    ) {
+        self.text = text
+        self.stop = stop
+        self.resume = resume
+        self.openPermissions = openPermissions
+        self.appItems = appItems
+        self.refresh = refresh
+        super.init()
+        menu.autoenablesItems = false
+        menu.delegate = self
+        statusItem.isEnabled = false
+        configure(stopItem, title: text(.menuStopAll), action: #selector(stopPressed))
+        configure(resumeItem, title: text(.menuResume), action: #selector(resumePressed))
+        for item in [statusItem, stopItem, resumeItem] { menu.addItem(item) }
+        fixedCount = menu.items.count
+    }
+
+    func install() {
+        guard barItem == nil else { return }
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        item.menu = menu
+        barItem = item
+        if let shown { drawIcon(shown) }
+    }
+
+    func remove() {
+        if let barItem { NSStatusBar.system.removeStatusItem(barItem) }
+        barItem = nil
+    }
+
+    func show(_ model: MenuModel) {
+        guard model != shown else { return }
+        // The shortcut is part of the title: a key equivalent would fire a second time while
+        // the menu is open.
+        stopItem.title = [text(.menuStopAll), model.stopShortcut].compactMap(\.self).joined(separator: "  ")
+        resumeItem.isEnabled = model.canResume
+        statusItem.title = model.status
+        let old = shown
+        shown = model
+        if old?.stuck != model.stuck || old?.seats != model.seats || old?.notice != model.notice {
+            rebuildVariablePart(model)
+        }
+        drawIcon(model)
+    }
+
+    /// Window titles and app items can change without an engine event.
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        refresh()
+        if let shown { rebuildVariablePart(shown) }
+    }
+
+    private func rebuildVariablePart(_ model: MenuModel) {
+        while menu.items.count > fixedCount { menu.removeItem(at: fixedCount) }
+        if let notice = model.notice { menu.addItem(note(notice)) }
+        for row in model.stuck {
+            menu.addItem(.separator())
+            menu.addItem(rowItem(row))
+        }
+        menu.addItem(.separator())
+        for row in model.seats { menu.addItem(rowItem(row)) }
+        if let noSeats = model.noSeats { menu.addItem(note(noSeats)) }
+        menu.addItem(.separator())
+        let permissions = NSMenuItem()
+        configure(permissions, title: text(.menuPermissions), action: #selector(permissionsPressed))
+        menu.addItem(permissions)
+        for item in appItems() { menu.addItem(item) }
+    }
+
+    private func drawIcon(_ model: MenuModel) {
+        guard let button = barItem?.button else { return }
+        let name = switch model.symbol {
+        case .unknown: "questionmark.circle"
+        case .running: "cursorarrow.motionlines"
+        case .stopped: "stop.circle.fill"
+        case .stuck: "exclamationmark.triangle.fill"
+        }
+        let label = ([model.status] + model.stuck.map(\.title)).joined(separator: " ")
+        button.image = NSImage(systemSymbolName: name, accessibilityDescription: label)
+        button.toolTip = label
+    }
+
+    private func configure(_ item: NSMenuItem, title: String, action: Selector) {
+        item.title = title
+        item.target = self
+        item.action = action
+    }
+
+    private func note(_ title: String) -> NSMenuItem {
+        let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+        item.isEnabled = false
+        return item
+    }
+
+    private func rowItem(_ row: MenuModel.Row) -> NSMenuItem {
+        let item = note(row.title)
+        item.subtitle = row.detail
+        if row.isWarning {
+            item.image = NSImage(systemSymbolName: "exclamationmark.triangle.fill", accessibilityDescription: nil)
+        }
+        return item
+    }
+
+    @objc private func stopPressed() { stop() }
+    @objc private func resumePressed() { resume() }
+    @objc private func permissionsPressed() { openPermissions() }
+}

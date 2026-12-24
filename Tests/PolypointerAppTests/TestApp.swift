@@ -57,6 +57,8 @@ final class TestApp {
     private let uptime = Shared<TimeInterval>(1000)
     let appKit = FakeAppKit()
     let processEnded = Shared(false)
+    /// Runs before the server opens.
+    var beforeServer: @Sendable () async -> Void = {}
     private(set) var delegate: AppDelegate?
     private(set) var composition: Composition!
     private(set) var quits = 0
@@ -106,6 +108,10 @@ final class TestApp {
         edges.startServices = { $0.focus.appActivated(Desk.person.pid) }
         // The rest of `start` shows the menu bar item.
         edges.startOverlay = { $0.follow() }
+        edges.startServer = { [unowned self] server, endpoint throws(EndpointError) in
+            await beforeServer()
+            try await server.start(at: endpoint)
+        }
         edges.beforeSleep = { [unowned self] in sleepHandler = $0 }
         edges.endProcess = { [processEnded] in
             processEnded.set(true)
@@ -165,6 +171,12 @@ final class TestApp {
     func isFocusKnown() async -> Bool {
         let trail = edges.services.focus.trail(since: nil)
         return trail.current == .window(Desk.person)
+    }
+
+    func pictureError(of window: WindowRef) async -> PerceptionError? {
+        let observer = Observer(drivers: edges.drivers, capture: edges.capture, host: host)
+        do throws(PerceptionError) { _ = try await observer.observe(window, includeImage: true) } catch { return error }
+        return nil
     }
 
     func leases() async -> [WindowRef] { await host.snapshot().seats.compactMap(\.lease) }

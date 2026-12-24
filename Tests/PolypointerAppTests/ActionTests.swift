@@ -105,6 +105,32 @@ import Testing
         await app.stop()
     }
 
+    /// The default policy allows no disturbance at all.
+    @Test(arguments: [true, false]) func theGuardPolicyOfTheDriversDecides(_ allows: Bool) async throws {
+        struct Allowing: GuardPolicy {
+            func plan(for offer: Offer, context: OfferContext) -> HumanGuard.Plan? { .verifyOnly }
+        }
+        let backend = FakeBackend(disturbances: [.activation])
+        var drivers = Drivers(backends: [backend], readers: [HarmlessReader()])
+        if allows { drivers.guardPolicy = Allowing() }
+        let app = try TestApp(drivers: drivers)
+        try await app.start()
+        let agent = try await app.agent(leasing: Desk.first)
+        try await eventually("the focus is known") { await app.isFocusKnown() }
+        #expect(try await agent.click().outcome == (allows ? "done" : "refused"))
+        await app.stop()
+    }
+
+    /// With the lease the same call gets as far as the missing permission.
+    @Test func aPictureIsTakenOnlyOfALeasedWindow() async throws {
+        let app = try TestApp(drivers: Drivers(readers: [FakeReader()]))
+        try await app.start()
+        let agent = try await app.agent(leasing: Desk.first)
+        #expect(await app.pictureError(of: Desk.first) == .permissionMissing)
+        #expect(await app.pictureError(of: Desk.second) == .windowGone)
+        withExtendedLifetime(agent) {}
+        await app.stop()
+    }
 
     /// While input is released the engine is already stopped and the overlay is still there.
     @Test func theEngineStopsBeforeTheOverlayGoes() async throws {

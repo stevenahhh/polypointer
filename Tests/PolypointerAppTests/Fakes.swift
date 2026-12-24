@@ -108,13 +108,17 @@ final class FakePeers: PeerVerifying {
 final class FakeBackend: InputBackend {
     let kind = BackendKind.accessibility
     private let state = Mutex<[WindowRef]>([])
+    private let disturbances: Set<Disturbance>
     private let onRelease: @Sendable () async -> Void
 
-    init(onRelease: @escaping @Sendable () async -> Void = {}) { self.onRelease = onRelease }
+    init(disturbances: Set<Disturbance> = [], onRelease: @escaping @Sendable () async -> Void = {}) {
+        self.disturbances = disturbances
+        self.onRelease = onRelease
+    }
 
     var performed: [WindowRef] { state.withLock { $0 } }
 
-    func offer(_ intent: Intent, context: OfferContext) -> Offer? { Offer() }
+    func offer(_ intent: Intent, context: OfferContext) -> Offer? { Offer(disturbances: disturbances) }
 
     func perform(_ intent: Intent, permit: borrowing ActionPermit) async throws(ActionError) -> Delivery {
         try permit.authorize()

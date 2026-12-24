@@ -26,6 +26,9 @@ struct AppEdges {
     var makeOverlay: MakeOverlay = { SeatOverlay(control: $0, directory: $1, limits: $2, promptTimeout: $3, appItems: $4) }
     var startServices: @MainActor (SystemServices) -> Void = { $0.start() }
     var startOverlay: @MainActor (SeatOverlay) -> Void = { $0.start() }
+    var startServer: @Sendable (SeatServer, SocketEndpoint) async throws(EndpointError) -> Void = { server, endpoint throws(EndpointError) in
+        try await server.start(at: endpoint)
+    }
     /// The Mac goes to sleep only after the handler returned.
     var beforeSleep: @MainActor (@escaping @MainActor () -> Void) -> Void = { handler in
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: nil) { _ in
@@ -110,7 +113,7 @@ final class Composition {
             return
         }
         do throws(EndpointError) {
-            try await server.start(at: edges.endpoint)
+            try await edges.startServer(server, edges.endpoint)
             menu.connections = .open
         } catch {
             menu.connections = .failed(error)

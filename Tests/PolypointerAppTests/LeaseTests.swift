@@ -75,6 +75,22 @@ import Testing
         await app.stop()
     }
 
+    /// The first agent can lease in the moment the server opens.
+    @Test func leasesAreLookedAfterBeforeTheServerOpens() async throws {
+        let app = try TestApp()
+        let ended = Shared<Bool?>(nil), limit = ContinuousClock.now + .seconds(10)
+        app.beforeServer = { [host = app.host, server = app.server] in
+            guard let seat = try? await host.engine.openSeat() else { return }
+            server.set(Desk.windows(firstApp: "com.apple.keychainaccess"))
+            try? await host.engine.lease(LeaseCandidate(window: Desk.first, bundleIdentifier: "com.example.editor"), for: seat)
+            while await host.engine.leasedWindow(for: seat) != nil, ContinuousClock.now < limit { await Task.yield() }
+            ended.set(await host.engine.leasedWindow(for: seat) == nil)
+        }
+        try await app.start()
+        #expect(ended.value == true)
+        await app.stop()
+    }
+
     @Test func aLeaseWithNothingWrongStays() async throws {
         let app = try TestApp()
         try await app.start()

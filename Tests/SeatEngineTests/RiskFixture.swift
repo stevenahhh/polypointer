@@ -56,6 +56,8 @@ struct RiskControl: Sendable, CustomTestStringConvertible {
     var near: [String] = []
     var inItem = InItem.no
     var stand = Stand.dialogOrBar
+    /// On a page: whether that dialog is a real dialog element or in the top layer, and not only styled as one.
+    var isRealDialog = false
     /// Only where the label is debatable.
     var why: String?
 
@@ -275,7 +277,11 @@ extension RiskControl {
     /// A risky word beside a control says what a list or a dialog is about, not what the control does.
     static let surrounded: [RiskControl] = {
         func row(_ label: String?, _ near: String, isRisky: Bool, inItem: InItem = .no, stand: Stand = .dialogOrBar, why: String? = nil) -> RiskControl {
-            RiskControl(label: label, isRisky: isRisky, traits: [.surrounded], near: [near], inItem: inItem, stand: stand, why: why.map { "\(near), \($0)" } ?? near)
+            // Assumed: a dialog with a message of its own is a real one, every other one is only styled.
+            RiskControl(
+                label: label, isRisky: isRisky, traits: [.surrounded], near: [near], inItem: inItem, stand: stand,
+                isRealDialog: stand == .dialogOrBar, why: why.map { "\(near), \($0)" } ?? near
+            )
         }
         return [
             row("Continue", "Delete account", isRisky: true), row("계속", "계정 삭제", isRisky: true),

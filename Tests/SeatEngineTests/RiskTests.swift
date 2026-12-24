@@ -58,6 +58,13 @@ private func vouched(role: String = "AXTextArea", isSecure: Bool = false) -> Ris
     )
 }
 
+/// What a driver says about the dialog or toolbar a control stands in.
+enum StandReport: CaseIterable {
+    case everything, nothing
+    /// On a page only a dialog element and the top layer are proof; a role is a claim of the page.
+    case proofOnly
+}
+
 /// Where a control is, which decides what a driver can say about it.
 enum Surface: CaseIterable {
     case page
@@ -75,7 +82,7 @@ private extension RiskControl {
 
     func assessment(
         on surface: Surface, by backend: BackendKind?, surroundings: Surroundings? = nil,
-        knowsStand: Bool = true
+        report: StandReport = .everything
     ) async -> RiskAssessment {
         let isNative = surface == .nativeApp
         let heard: RiskTarget.ClickHandlers = switch handlers {
@@ -90,7 +97,8 @@ private extension RiskControl {
         case .unknown: .unknown
         }
         let standFact: RiskTarget.InDialogOrBar = switch stand {
-        case _ where !knowsStand: .unknown
+        case _ where report == .nothing: .unknown
+        case .dialogOrBar where report == .proofOnly && !isNative && !isRealDialog: .unknown
         case .dialogOrBar: .yes
         case .barInNativeApps: isNative ? .yes : .no
         case .neither: .no
@@ -189,18 +197,17 @@ private extension RiskControl {
         #expect(await RiskControl(label: label, isRisky: false, stand: stand).assessment(on: .page).level == .safe)
     }
 
-    @Test(arguments: Surface.allCases, [true, false])
-    func reportsHowManySafeControlsWouldPrompt(surface: Surface, knowsStand: Bool) async {
+    @Test(arguments: Surface.allCases, StandReport.allCases)
+    func reportsHowManySafeControlsWouldPrompt(surface: Surface, report: StandReport) async {
         let safe = RiskControl.all.filter { !$0.isRisky && (surface == .nativeApp || !$0.traits.contains(.textView)) }
         var prompting: [RiskControl] = []
         for control in safe {
             let backend: BackendKind = surface == .nativeApp ? .accessibility : .cdp
-            if await control.assessment(on: surface, by: backend, knowsStand: knowsStand).level > .safe { prompting.append(control) }
+            if await control.assessment(on: surface, by: backend, report: report).level > .safe { prompting.append(control) }
         }
-        let driver = knowsStand ? "" : " with a driver that never knows where a control stands"
-        print("RISK SHARE \(surface)\(driver): \(prompting.count) of \(safe.count) safe controls would prompt, \(RiskControl.all.count) controls in all")
-        for control in prompting { print("RISK PROMPT \(surface)\(driver): \(control.testDescription)") }
-        if knowsStand { #expect(prompting.count * 2 < safe.count) }
+        print("RISK SHARE \(surface), places reported: \(report): \(prompting.count) of \(safe.count) safe controls would prompt, \(RiskControl.all.count) controls in all")
+        for control in prompting { print("RISK PROMPT \(surface), places reported: \(report): \(control.testDescription)") }
+        if report != .nothing { #expect(prompting.count * 2 < safe.count) }
     }
 
     @Test(arguments: ["Save", "저장", "Cancel"])

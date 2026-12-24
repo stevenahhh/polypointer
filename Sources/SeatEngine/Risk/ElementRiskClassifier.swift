@@ -175,9 +175,13 @@ private extension RiskTarget {
         if let form, form.asksPayment || form.asksPassword { return .risky }
         // A text that was not read can say what the name does not.
         guard Self.actionRoles.contains(role), visibleText != nil, !texts.isEmpty, texts.allSatisfy(isHarmlessHere) else { return .risky }
+        if submitsForm {
+            // Then it is no more than a link, and still only these words tell what the address does.
+            let onlyOpensAddress = form.map { $0.opensAddress && !$0.posts } ?? false
+            return onlyOpensAddress && texts.allSatisfy(RiskWords.maySendForm) ? .safe : .unclassified
+        }
         // What a default button agrees to stands in the dialog, not on the button.
-        let hasKnownEffect = submitsForm ? form?.posts == false : !isDefaultButton
-        return hasKnownEffect ? .safe : .unclassified
+        return isDefaultButton ? .unclassified : .safe
     }
 
     /// Outside of a text field single keys can be commands.

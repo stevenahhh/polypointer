@@ -185,3 +185,30 @@ private func control(
         #expect(await label(KeyPress(key: "Return"), Self.code) == "Return · Code")
     }
 }
+
+@Suite struct FormWordsTests {
+    private static func form(_ word: String, posts: Bool = false, opensAddress: Bool = true) -> RiskTarget.Form {
+        RiskTarget.Form(posts: posts, asksPassword: false, asksPayment: false, defaultButtonLabel: word, opensAddress: opensAddress)
+    }
+
+    /// Of the button that sends the form and of Return in one of its fields.
+    private static func levels(_ word: String, _ form: RiskTarget.Form, inItem: RiskTarget.InItem = .no) async -> [RiskLevel] {
+        [
+            await rate(click, control(word, inItem: inItem, submits: true, form: form)).level,
+            await rate(enter, control("Nickname", role: "textfield", inItem: inItem, form: form)).level,
+        ]
+    }
+
+    @Test(arguments: ["Search", "Find", "Filter", "Sort", "검색", "찾기", "필터", "정렬", "Search…"])
+    func formThatOpensAnAddressMayBeSentByTheseWords(word: String) async {
+        #expect(await Self.levels(word, Self.form(word)) == [.safe, .safe])
+        #expect(await Self.levels(word, Self.form(word, opensAddress: false)).allSatisfy { $0 > .safe })
+        #expect(await Self.levels(word, Self.form(word, posts: true)).allSatisfy { $0 > .safe })
+        #expect(await Self.levels(word, Self.form(word), inItem: .yes).allSatisfy { $0 > .safe })
+    }
+
+    @Test(arguments: ["Save", "저장", "Cancel", "Close", "Copy", "Edit", "Refresh", "Preview", "View details", "Search all", "OK", ""])
+    func everyOtherWordThatSendsAFormAsks(word: String) async {
+        #expect(await Self.levels(word, Self.form(word)).allSatisfy { $0 > .safe })
+    }
+}

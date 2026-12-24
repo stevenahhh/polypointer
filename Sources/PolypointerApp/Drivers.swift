@@ -57,7 +57,7 @@ enum TargetAnswer: Sendable {
 struct TargetFacts: Sendable {
     enum Form: Sendable {
         case none, unknown
-        case known(posts: Bool?, asksPassword: Bool?, asksPayment: Bool?, defaultButtonLabel: String?)
+        case known(posts: Bool?, asksPassword: Bool?, asksPayment: Bool?, defaultButtonLabel: String?, opensAddress: Bool? = nil)
     }
 
     var identity: String
@@ -108,8 +108,8 @@ extension RiskTarget {
         let form: Form? = switch facts.form {
         case .none: nil
         case .unknown: Form(posts: true, asksPassword: true, asksPayment: true, defaultButtonLabel: nil)
-        case .known(let posts, let password, let payment, let button):
-            Form(posts: posts ?? true, asksPassword: password ?? true, asksPayment: payment ?? true, defaultButtonLabel: button)
+        case .known(let posts, let password, let payment, let button, let opensAddress):
+            Form(posts: posts ?? true, asksPassword: password ?? true, asksPayment: payment ?? true, defaultButtonLabel: button, opensAddress: opensAddress ?? false)
         }
         self.init(
             identity: facts.identity, role: facts.role, roleOrigin: facts.roleOrigin ?? .page,

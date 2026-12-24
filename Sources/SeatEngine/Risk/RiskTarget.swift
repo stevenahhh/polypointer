@@ -10,12 +10,15 @@ public struct RiskTarget: Hashable, Sendable {
         public let asksPayment: Bool
         /// The label of the button that Return presses in this form.
         public let defaultButtonLabel: String?
+        /// It has a written http or https address, and both the form and the button that sends it use GET.
+        public let opensAddress: Bool
 
-        public init(posts: Bool, asksPassword: Bool, asksPayment: Bool, defaultButtonLabel: String?) {
+        public init(posts: Bool, asksPassword: Bool, asksPayment: Bool, defaultButtonLabel: String?, opensAddress: Bool = false) {
             self.posts = posts
             self.asksPassword = asksPassword
             self.asksPayment = asksPayment
             self.defaultButtonLabel = defaultButtonLabel
+            self.opensAddress = opensAddress
         }
     }
 

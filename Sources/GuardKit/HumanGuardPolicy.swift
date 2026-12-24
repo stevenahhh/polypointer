@@ -22,6 +22,7 @@ public struct EventTicket: ~Copyable, Sendable {
 
     fileprivate let window: WindowRef
     fileprivate let isHeld: Bool
+    fileprivate let stop: StopCheck
     fileprivate let end: Moment
 }
 
@@ -48,7 +49,7 @@ public struct VerifyOnlyGuard: Sendable {
         guard permit.guardPlan == .verifyOnly else { throw .notDispatched(.unsupported) }
         guard person.isPressing == false else { throw .notDispatched(.humanPresent) }
         try permit.authorize()
-        return EventTicket(window: permit.window, isHeld: hold != nil, end: clock.now + EventTicket.life)
+        return EventTicket(window: permit.window, isHeld: hold != nil, stop: permit.stopCheck, end: clock.now + EventTicket.life)
     }
 
     /// Posts the event to the process of the leased window. This event was not posted if it throws.
@@ -61,9 +62,13 @@ public struct VerifyOnlyGuard: Sendable {
         case .press, .other: break
         }
         guard clock.now < ticket.end, person.isPressing == false else { throw .notDispatched(.humanPresent) }
+        // Directly before the event, with nothing between them that can wait.
+        guard !ticket.stop.isStopped else { throw .stopped }
         hands.post(event, to: ticket.window.pid)
     }
 
-    /// Lets go of what a posted event pressed. Tell the watchdog afterwards.
-    public func letGo(_ input: HeldInput, in sink: InputSink) { hands.letGo(input, in: sink) }
+    /// Lets go of what a posted event pressed, unless the person holds it by now. Tell the watchdog afterwards.
+    public func letGo(_ input: HeldInput, in sink: InputSink) {
+        if !person.holds(input) { hands.letGo(input, in: sink) }
+    }
 }

@@ -66,6 +66,18 @@ import Testing
         #expect(hands.record.all == [])
     }
 
+    @Test(arguments: [true, false]) func aTicketIsVoidAfterAStop(isAnnounced: Bool) {
+        let error = post(.leftDown, hold: HoldID(number: 1)) { isAnnounced ? validity.stop() : validity.stopUnannounced() }
+        #expect(error == .stopped)
+        #expect(hands.record.all == [])
+    }
+
+    @Test func whatThePersonHoldsIsLeftToThem() {
+        person.now { $0.held = [.left] }
+        verify.letGo(.left, in: .session)
+        #expect(hands.record.all == [])
+    }
+
     @Test func aPressNeedsTheWatchdogAndIsNeverTakenForAMovement() {
         let refused: [CGEvent] = [
             .leftDown, .leftUp, .key(7, isDown: true), .key(7, isDown: false), .key(56, isDown: true),

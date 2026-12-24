@@ -332,11 +332,11 @@ public final class PointerGesture: Sendable {
         try permit.authorize()
         guard turn.wait(timeout: .now() + releaseLimit) == .success else { throw .stopped }
         defer { turn.signal() }
-        // A stop that came since the engine was asked.
-        guard !permit.stopCheck.isStopped else { throw .stopped }
+        let stop = permit.stopCheck
         // Whoever ends it from here on waits for this turn, and lets go of what this event presses.
         let isOpen = state.withLock { state in
-            guard state.cause == nil else { return false }
+            // A stop can have come since the engine was asked.
+            guard state.cause == nil, !stop.isStopped else { return false }
             state.posted += 1
             if let holding {
                 state.held.append(holding)

@@ -106,9 +106,9 @@ private extension RiskTarget {
     }
 
     var clickLevel: RiskLevel {
-        if saysRisky { return .risky }
-        // The click only places the caret.
+        // The click only places the caret. The name tells what to write there, not what the click does.
         if isText, clickHandlers == .none, !submitsForm, !isDefaultButton { return .safe }
+        if saysRisky { return .risky }
         if let form, form.asksPayment || form.asksPassword { return .risky }
         guard Self.actionRoles.contains(role), !texts.isEmpty, texts.allSatisfy(isHarmlessHere) else { return .risky }
         // What a default button agrees to stands in the dialog, not on the button.

@@ -151,6 +151,9 @@ extension RiskControl {
         .init(label: "댓글 등록", isRisky: true, traits: [.form], submits: true, form: Form()),
         .init(label: "검색", isRisky: false, traits: [.form, .defaultButton], submits: true, form: search),
         .init(label: "Card number", role: "textfield", isRisky: false, traits: [.form], form: payment, why: "a click only puts the caret into it"),
+        .init(label: "Reason for deletion", role: "textfield", isRisky: false, traits: [.form], why: "the name tells what to write, a click puts the caret"),
+        .init(label: "Reason for deletion", role: "textfield", isRisky: true, traits: [.form], handlers: .onElement, why: "a script hears the click"),
+        .init(label: "Reason for deletion", role: "textfield", isRisky: true, traits: [.form], origin: .page, why: "a page chose the role"),
     ]
 
     static let menus: [RiskControl] = [

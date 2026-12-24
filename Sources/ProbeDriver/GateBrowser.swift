@@ -54,6 +54,8 @@ final class GateBrowser {
         do {
             var arguments = [
                 "--user-data-dir=\(profile.path)", "--remote-debugging-port=0", "--no-first-run", "--no-default-browser-check",
+                // Otherwise it asks for the keychain entry of the Chrome of the person, which can bring up a dialog.
+                "--use-mock-keychain",
             ]
             if antiThrottling { arguments += antiThrottlingSwitches }
             // Chrome gives each site its own process on a Mac; the headless shell does so only when told.

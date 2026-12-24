@@ -67,10 +67,10 @@ struct AppTextsTests {
     }
 
     @Test(arguments: IntentKind.allCases)
-    func onlyADragSaysThatItsEndsTakeTurns(intent: IntentKind) throws {
+    func onlyADragSpeaksOfItsStartAndEnd(intent: IntentKind) throws {
         let isDrag = intent == .pointerDrag || intent == .html5Drag
         let label = try nearby(Surroundings(["Alice", "Trash"]), intent).label
-        #expect(label == (isDrag ? "What the app shows around start and end, in turn" : "What the app shows around the target"))
+        #expect(label == (isDrag ? "What the app shows around the start or the end" : "What the app shows around the target"))
     }
 
     @Test(arguments: hostile)

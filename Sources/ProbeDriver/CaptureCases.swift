@@ -384,28 +384,43 @@ final class CaptureCases {
             let isThere = Self.activeDisplays().contains(display.id)
             throw Untested(what: isThere ? "a removed display" : "a removal during a capture; it came between two")
         }
-        summary["removal"] = "the display list changed during a capture; the display itself may have gone a little earlier"
+        summary["removal"] = "the display list changed during a capture, or within 0.5 s after one without an image; "
+            + "the display itself may have gone a little earlier"
         await settle()
         for _ in 0..<afterwards {
             await run(variant: "afterwards", holds: ["displayRemoved": !Self.activeDisplays().contains(display.id)]) { trial in
-                await self.imageOrExplainedError(await self.shoot(scene), scene, trial)
+                let shot = await self.shoot(scene)
+                var outcome = await self.imageOrExplainedError(shot, scene, trial)
+                if shot.image != nil, outcome.pass { outcome.tally["goodPicturesAfterwards"] = 1 }
+                return outcome
             }
         }
+        if tally["goodPicturesAfterwards"] == nil { untested.append("a good picture after the removal") }
     }
 
-    /// Captures for about a second, one right after the other, and reads every picture.
+    /// Captures for about a second, one right after the other, and reads every picture. It ends when the
+    /// display went while a picture was read: the next capture could not tell anything about the removal.
     private func watchRemoval(of display: Int, _ scene: Scene, _ trial: GateLog.Trial) async -> Outcome {
         let end = clock.now + .seconds(1)
         var captures = 0.0
+        var last = Outcome()
         while true {
             let present = Self.activeDisplays()
+            guard present.contains(display) else {
+                last.metrics["captures"] = captures
+                last.metrics["removedBetweenCaptures"] = 1
+                return last
+            }
             let shot = await shoot(scene)
             captures += 1
             // The list can follow a little after the capture that the removal has ended.
             if shot.image == nil { try? await Task.sleep(for: .milliseconds(500)) }
             let isHit = CaptureRules.wasRemoved(display, before: present, after: Self.activeDisplays())
             var outcome = isHit ? await imageOrExplainedError(shot, scene, trial) : await judge(shot, scene, trial)
-            guard isHit || !outcome.pass || clock.now >= end else { continue }
+            guard isHit || !outcome.pass || clock.now >= end else {
+                last = outcome
+                continue
+            }
             outcome.metrics["captures"] = captures
             outcome.metrics["removedDuringCapture"] = isHit ? 1 : 0
             if isHit { outcome.tally["removedDuringCapture"] = 1 }

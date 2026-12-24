@@ -225,7 +225,7 @@ def install(case, place, versions=("5.1.187", "2.1.357")):
         (claude, f"{versions[1]} (Claude Code)", "exit 1"),
     ]:
         with open(path, "w") as f:
-            f.write(f"#!/bin/sh\nif [ \"$1\" = --version ]; then echo '{said}'; exit; fi\n{otherwise}\n")
+            f.write(f"#!/bin/sh\nif [ \"$1\" = --version ]; then /bin/pwd -P > /dev/null || exit 1; echo '{said}'; exit; fi\n{otherwise}\n")
         os.chmod(path, 0o700)
     return omo, claude
 

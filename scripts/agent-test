@@ -229,7 +229,8 @@ def versions_of(command, env):
     require_isolation(command, env)
     found = []
     for program in (command[3], env["CLAUDE_CODE_EXECUTABLE"]):
-        said = subprocess.run([*command[:3], program, "--version"], env=env, stdin=subprocess.DEVNULL, capture_output=True,
+        # Not where this script was started: that can lie in the projects of the person, which the sandbox closes.
+        said = subprocess.run([*command[:3], program, "--version"], cwd="/", env=env, stdin=subprocess.DEVNULL, capture_output=True,
                               text=True).stdout
         match = re.search(r"\d+(?:[.]\d+)+\S*", said)
         found.append(match.group() if match else "unknown")

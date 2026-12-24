@@ -482,6 +482,7 @@ import Testing
     @Test(arguments: [
         ["guard_plan": "takeOverPointer"], ["window_id": 11], ["resume": true], ["risky": "no"],
         ["target": ["x": 1]], ["target": ["element": "e1", "x": 1, "y": 2]], ["expect": "Saved"],
+        ["target": ["element": "e1", "button": "right"]],
         ["expect": ["text": "Saved"]], ["expect": ["kind": "text_matches", "text": "Saved"]],
         ["expect": ["kind": "text_present"]], ["expect": ["kind": "text_absent", "text": ""]],
         ["expect": ["kind": "text_present", "text": "Saved", "within": ""]],

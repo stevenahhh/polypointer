@@ -12,10 +12,10 @@ struct ChildProcessTests {
         return String(decoding: data, as: UTF8.self)
     }
 
-    /// A real child, started while this process has a variable of its own.
+    /// A real child, while this process has more variables than a child may see. The test sets none of its own, because
+    /// other tests start programs at the same time, and these read the environment without a lock.
     @Test func childSeesOnlyTheFixedEnvironment() throws {
-        setenv("POLY_TEST_LEAK", "1", 1)
-        defer { unsetenv("POLY_TEST_LEAK") }
+        #expect(!Set(ProcessInfo.processInfo.environment.keys).isSubset(of: ChildProcess.environment.keys))
         let lines = try output(.shell, ["-c", "/usr/bin/env"]).split(separator: "\n").map(String.init)
         var seen = Dictionary(lines.compactMap { line in
             line.firstIndex(of: "=").map { (String(line[..<$0]), String(line[line.index(after: $0)...])) }

@@ -30,6 +30,22 @@ struct PromptPanelTests {
         }
     }
 
+    /// The person can drag it anywhere but at a button.
+    @Test func everythingButTheButtonsMovesThePrompt() throws {
+        let panel = panel()
+        #expect(panel.panel.isMovable && panel.panel.isMovableByWindowBackground)
+        for subject in [PromptSubject.action(Fixture.request), app] {
+            panel.show(subject, id: 1)
+            let view = try #require(panel.panel.contentView)
+            for child in [view] + all(view) where !(child is NSButton) && !(child.superview is NSControl) {
+                let point = child.convert(CGPoint(x: child.bounds.midX, y: child.bounds.midY), to: view)
+                guard let hit = view.hitTest(view.convert(point, to: view.superview)), !(hit is NSButton) else { continue }
+                #expect(hit.mouseDownCanMoveWindow, "\(type(of: hit))")
+            }
+            for button in try buttons(panel) { #expect(!button.mouseDownCanMoveWindow) }
+        }
+    }
+
     @Test func theDetailsMoveNoButton() throws {
         let panel = panel()
         panel.show(app, id: 1)

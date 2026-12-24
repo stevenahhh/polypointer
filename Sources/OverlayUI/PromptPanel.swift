@@ -70,6 +70,7 @@ final class PromptPanel: NSObject, PromptSurface, NSWindowDelegate {
         self.voiceOver = voiceOver
         super.init()
         panel.hasShadow = true
+        panel.isMovableByWindowBackground = true
         panel.delegate = self
         // What was announced before VoiceOver was on, nobody heard.
         voiceOver.onTurnedOn = { [weak self] in

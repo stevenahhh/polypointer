@@ -268,10 +268,12 @@ private final class DetailsButton: NSButton {
     }
 }
 
-/// Says nothing that the text beside it does not say.
+/// Says nothing that the text beside it does not say, and moves the prompt like that text.
 private final class SymbolView: NSImageView {
     convenience init(_ image: NSImage) {
         self.init(image: image)
         setAccessibilityElement(false)
     }
+
+    override var mouseDownCanMoveWindow: Bool { true }
 }

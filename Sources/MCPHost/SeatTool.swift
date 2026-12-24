@@ -128,7 +128,7 @@ enum SeatTool: String, CaseIterable {
             ]
         case .pressKey:
             return [
-                "key": Self.field("string", "The key, for example a, Return, Tab, Escape or ArrowDown."),
+                "key": Self.field("string", "The key, for example a, Return, Tab, Escape or ArrowDown. Letters are lowercase, as on a US keyboard."),
                 "modifiers": [
                     "type": "array", "description": "Modifier keys to hold.",
                     "items": ["type": "string", "enum": .array(KeyModifier.allCases.map { .string($0.toolName) })],

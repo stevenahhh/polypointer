@@ -541,6 +541,22 @@ import Testing
         try await host.stop()
     }
 
+    /// Without Shift it is the same command, and "Cmd+S" is a usual way to write it. Without Command it is a capital.
+    @Test func aCapitalLetterWithCommandIsTheKeyWithoutShift() async throws {
+        let backend = FakeBackend()
+        let host = try await Host(backend: backend)
+        let client = try await host.seated(FakeCatalog.first)
+        let presses: [(String, [KeyModifier], String)] = [
+            ("S", [.command], "s"), ("C", [.command], "c"), ("Z", [.command, .option], "z"), ("S", [.command, .shift], "S"), ("S", [], "S"),
+            ("Ы", [.command], "Ы"), ("Return", [.command], "Return"),
+        ]
+        for (key, modifiers, _) in presses {
+            _ = try await client.call("press_key", ["key": .string(key), "modifiers": .array(modifiers.map { .string("\($0)") })])
+        }
+        #expect(backend.seen.value.map(\.intent) == presses.map { .pressKey(KeyPress(key: $0.2, modifiers: Set($0.1))) })
+        try await host.stop()
+    }
+
     // MARK: Reading windows
 
     @Test func waitForReturnsWhenTheConditionHolds() async throws {

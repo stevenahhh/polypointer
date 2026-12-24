@@ -19,10 +19,10 @@ public struct Surroundings: Hashable, Sendable {
     /// Stands for everything that was given, so a change behind a cut is noticed too.
     private let whole: Int
 
-    /// Blank texts are left out.
+    /// Texts without a visible character are left out.
     public init(_ texts: [String]) {
-        let given = texts.filter { !$0.allSatisfy(\.isWhitespace) }
-        self.init(texts: Self.shortened(given), whole: given.hashValue)
+        let given = texts.map { (whole: $0, visible: Self.visible($0)) }.filter { !$0.visible.isEmpty }
+        self.init(texts: Self.shortened(given.map(\.visible)), whole: given.map(\.whole).hashValue)
     }
 
     private init(texts: [String]?, whole: Int) {
@@ -38,6 +38,27 @@ public struct Surroundings: Hashable, Sendable {
             [texts, others].filter { place < $0.count }.map { $0[place] }
         }
         return Surroundings(texts: Self.shortened(turns), whole: [whole, other.whole].hashValue)
+    }
+
+    /// Without the characters that show nothing and with single spaces between words, so that neither
+    /// uses up the length.
+    private static func visible(_ text: String) -> String {
+        var kept = String.UnicodeScalarView()
+        var pendingSpace = false
+        for scalar in text.unicodeScalars where !scalar.properties.isDefaultIgnorableCodePoint {
+            if scalar.properties.isWhitespace || scalar == "\u{2800}" {
+                pendingSpace = !kept.isEmpty
+                continue
+            }
+            switch scalar.properties.generalCategory {
+            case .control, .format, .surrogate, .privateUse, .unassigned: continue
+            default:
+                if pendingSpace { kept.append(" ") }
+                pendingSpace = false
+                kept.append(scalar)
+            }
+        }
+        return String(kept)
     }
 
     private static func shortened(_ texts: [String]) -> [String] {

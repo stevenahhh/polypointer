@@ -1,0 +1,665 @@
+import AppKit
+import ApplicationServices
+import Carbon.HIToolbox
+import OverlayUI
+import SeatCore
+
+/// The screen cases of todo 10 that a program can run. The numbers are those of the final list in the
+/// evidence of todo 10.
+enum OverlayCase: String, CaseIterable {
+    case plainClick = "2", forgedClick = "3", forgedAfterMove = "4a", forgedWhileTyping = "4b", keysAndPress = "5"
+    case typing = "8", shortcut = "10a", fourSeats = "12", clickAtCursor = "13", fullScreen = "14", displayLink = "16"
+    /// The last one ends the overlay that the others use.
+    case lateRelease = "19", heldPrograms = "22", shortcutTaken = "11"
+
+    var trials: Int {
+        switch self {
+        case .plainClick: 40
+        case .forgedClick, .forgedAfterMove, .forgedWhileTyping, .typing: 20
+        case .keysAndPress: 8
+        case .shortcut: 6
+        case .clickAtCursor: 4
+        case .fullScreen, .displayLink, .lateRelease: 2
+        case .shortcutTaken, .fourSeats, .heldPrograms: 1
+        }
+    }
+
+    /// Case 4 repeats case 3 for the ways whose forged fields survived there, so it needs its result.
+    static func parse(_ list: String) -> [OverlayCase]? {
+        let names = list.split(separator: ",").map(String.init)
+        let cases = allCases.filter { names.contains($0.rawValue) }
+        guard !cases.isEmpty, cases.count == names.count, cases.map(\.trials).reduce(0, +) <= 50 else { return nil }
+        let needsForged = cases.contains(.forgedAfterMove) || cases.contains(.forgedWhileTyping)
+        return needsForged && !cases.contains(.forgedClick) ? nil : cases
+    }
+}
+
+/// What a trial showed. A bound that was missed makes it a failure. Something that could not be
+/// measured, above all an event that never arrived, makes it invalid: it proves nothing.
+struct Outcome {
+    var failed: [String: Double] = [:]
+    var metrics: [String: Double] = [:]
+    var notMeasured: [String: String] = [:]
+    var detail: [String: Any] = [:]
+}
+
+struct Tally: Equatable {
+    var passed = 0, failed = 0, invalid = 0
+
+    /// "untested" is never a pass.
+    func verdict(planned: Int) -> String {
+        failed > 0 ? "fail" : planned > 0 && passed >= planned ? "pass" : "untested"
+    }
+}
+
+@MainActor
+final class OverlayCases {
+    private let log: GateLog
+    private let session: TargetSession
+    private let stage: OverlayStage
+    private let poster: OverlayPoster
+    private let inbox: Inbox<Happening>
+    private let clicker: PromptClicker
+    private var question: Question?
+    /// Ways on which every forged field arrived unchanged in case 3.
+    private var survivors: Set<PostWay> = []
+
+    init(log: GateLog, session: TargetSession, stage: OverlayStage, poster: OverlayPoster, inbox: Inbox<Happening>) {
+        (self.log, self.session, self.stage, self.poster, self.inbox) = (log, session, stage, poster, inbox)
+        clicker = PromptClicker(stage: stage, poster: poster, inbox: inbox)
+    }
+
+    /// True when every case passed.
+    func run(_ cases: [OverlayCase]) async -> Bool {
+        var verdicts: [String: String] = [:]
+        for one in cases {
+            var tally = Tally()
+            var planned = one.trials
+            switch one {
+            case .plainClick: await clicks("2", .plain, onDenyToo: true, ways: PostWay.allCases, &tally)
+            case .forgedClick: await clicks("3", .forged, ways: PostWay.allCases, &tally)
+            case .forgedAfterMove, .forgedWhileTyping:
+                let ways = PostWay.allCases.filter(survivors.contains)
+                planned = ways.count * 5
+                await clicks(one.rawValue, .forged, ways: ways, &tally)
+            case .keysAndPress: await keysAndPress(&tally)
+            case .typing: await typing(&tally)
+            case .shortcut: await shortcut(&tally)
+            case .shortcutTaken: await shortcutTaken(&tally)
+            case .fourSeats: await fourSeats(&tally)
+            case .clickAtCursor: await clickAtCursor(&tally)
+            case .fullScreen: await fullScreen(&tally)
+            case .displayLink: await displayLink(&tally)
+            case .lateRelease: await lateRelease(&tally)
+            case .heldPrograms: await heldPrograms(&tally)
+            }
+            await dropQuestion()
+            // Nothing to repeat is a result only when case 3 itself was measured on every way.
+            let nothingSurvived = planned == 0 && verdicts["3"] == "pass"
+            let verdict = nothingSurvived ? "pass" : tally.verdict(planned: planned)
+            verdicts[one.rawValue] = verdict
+            log.note("case", detail: [
+                "case": one.rawValue, "verdict": verdict, "planned": planned, "passed": tally.passed, "failed": tally.failed,
+                "invalid": tally.invalid,
+            ])
+            Run.say("case \(one.rawValue): \(verdict) (\(tally.passed)/\(planned) passed, \(tally.failed) failed, \(tally.invalid) invalid)"
+                + (nothingSurvived ? ", no forged field survived in case 3" : ""))
+        }
+        return verdicts.values.allSatisfy { $0 == "pass" }
+    }
+
+    private func trial(
+        _ sub: String, _ variant: String? = nil, holds: [String: Bool], _ tally: inout Tally, _ body: () async -> Outcome
+    ) async {
+        guard !holds.values.contains(false) else {
+            log.skip(sub: sub, preconditions: holds, variant: variant)
+            tally.invalid += 1
+            return
+        }
+        let trial = log.start(sub: sub, preconditions: holds, variant: variant)
+        let outcome = await body()
+        if !outcome.failed.isEmpty { trial.fail(outcome.failed) }
+        let pass = outcome.failed.isEmpty && outcome.notMeasured.isEmpty
+        trial.end(
+            pass: pass, metrics: outcome.metrics.merging(outcome.failed) { $1 }, notMeasured: outcome.notMeasured,
+            detail: outcome.detail)
+        if pass { tally.passed += 1 } else if !outcome.failed.isEmpty { tally.failed += 1 } else { tally.invalid += 1 }
+    }
+
+    // MARK: Helpers
+
+    /// The open prompt, or a new one, once it takes clicks. One that ends soon is replaced.
+    private func readyPrompt() async -> Question? {
+        let now = ProcessInfo.processInfo.systemUptime
+        if let question, question.receipt != nil || stage.promptPanel == nil || now - question.shownAt > 45 { await dropQuestion() }
+        if question == nil { question = await stage.ask() }
+        guard let question else { return nil }
+        let rest = question.shownAt + OverlayStage.settle - ProcessInfo.processInfo.systemUptime
+        if rest > 0 { try? await Task.sleep(for: .seconds(rest)) }
+        return question.receipt == nil && stage.promptPanel != nil ? question : nil
+    }
+
+    private func dropQuestion() async {
+        if let question { _ = await stage.withdraw(question) }
+        question = nil
+    }
+
+    private func isAnswered(_ question: Question, clicksBefore: Int) -> Bool {
+        stage.promptPanel == nil || question.receipt != nil || stage.clicksCarriedOut != clicksBefore
+    }
+
+    private var targetIsFront: Bool { NSWorkspace.shared.frontmostApplication?.processIdentifier == session.pid }
+
+    /// Changes of the key window or of the active state that ProbeTarget reported since `mark`.
+    private func focusChanges(since mark: Int) -> Double {
+        Double(session.events(since: mark).count { $0.kind == "key" || $0.kind == "active" })
+    }
+
+    private func targetHolds() async -> [String: Bool] {
+        let state = await session.request(["cmd": "state"])
+        return [
+            "targetFrontmost": state?.int("frontmostPid") == Int(session.pid), "targetActive": state?.bool("active") == true,
+            "aKey": state?.string("key") == "A",
+        ]
+    }
+
+    /// A key at the session tap goes to the app in front, so ProbeTarget must be that app.
+    private func typeInFront(_ code: CGKeyCode) -> Bool {
+        guard targetIsFront else { return false }
+        poster.key(code, tap: .cgSessionEventTap)
+        return true
+    }
+
+    // MARK: Clicks on the prompt (2, 3, 4)
+
+    private func clicks(_ sub: String, _ style: ClickStyle, onDenyToo: Bool = false, ways: [PostWay], _ tally: inout Tally) async {
+        for way in ways {
+            var facts: [ClickFact] = []
+            for number in 0..<(onDenyToo ? 10 : 5) {
+                let onAllow = !onDenyToo || number % 2 == 0
+                let question = await readyPrompt()
+                let button = onAllow ? stage.promptButtons?.allow : stage.promptButtons?.deny
+                let holds = ["promptReady": question != nil && button != nil, "timeKept": poster.canPost(style, way)]
+                await trial(sub, "\(way.rawValue) \(onAllow ? "allow" : "deny")", holds: holds, &tally) {
+                    guard let question, let button else { return Outcome(notMeasured: ["answered": "no prompt"]) }
+                    if sub == "4a" { poster.still(way) }
+                    if sub == "4b" { poster.key(SyntheticInput.letterKeys[number], pid: session.pid) }
+                    let (outcome, seen) = await clickOnce(question, button, onAllow ? .allow : .deny, style, way)
+                    facts += seen
+                    return outcome
+                }
+            }
+            if sub == "3", facts.count == 10, facts.allSatisfy(\.looksLikeHardware) { survivors.insert(way) }
+        }
+        if sub == "3" { log.note("forged fields survive", detail: ["ways": survivors.map(\.rawValue).sorted()]) }
+    }
+
+    private func clickOnce(
+        _ question: Question, _ button: NSView, _ place: ClickFact.Place, _ style: ClickStyle, _ way: PostWay
+    ) async -> (Outcome, [ClickFact]) {
+        let before = stage.clicksCarriedOut
+        let (facts, missing) = await clicker.click(button, place, style, way)
+        let answered = isAnswered(question, clicksBefore: before)
+        poster.restorePointer()
+        var outcome = Outcome(metrics: ["arrived": Double(facts.count)], detail: ["halves": facts.map(\.json)])
+        if answered {
+            outcome.failed["answered"] = 1
+        } else if let missing {
+            outcome.notMeasured["answered"] = missing
+        } else {
+            outcome.metrics["answered"] = 0
+        }
+        return (outcome, facts)
+    }
+
+    // MARK: Keys and accessibility presses (5)
+
+    private func keysAndPress(_ tally: inout Tally) async {
+        for (name, code) in [("return", kVK_Return), ("space", kVK_Space), ("escape", kVK_Escape)] {
+            for toProcess in [true, false] {
+                let question = await readyPrompt()
+                let holds = ["promptReady": question != nil, "targetFrontmost": targetIsFront]
+                await trial("5", "\(name) \(toProcess ? "process" : "session")", holds: holds, &tally) {
+                    guard let question else { return Outcome(notMeasured: ["answered": "no prompt"]) }
+                    let before = stage.clicksCarriedOut
+                    let arrived: Bool
+                    if toProcess {
+                        let mark = inbox.mark
+                        poster.key(CGKeyCode(code))
+                        arrived = await inbox.next(from: mark, timeout: 1) {
+                            if case .key(isDown: false, isTagged: true) = $0 { true } else { false }
+                        } != nil
+                    } else {
+                        let mark = session.mark
+                        arrived = typeInFront(CGKeyCode(code)) ? await session.waitFor(from: mark, timeout: 1) {
+                            $0.kind == "event" && $0.string("type") == "keyUp" && $0.int("keyCode") == code
+                        } != nil : false
+                    }
+                    await OverlayStage.delivered()
+                    if isAnswered(question, clicksBefore: before) { return Outcome(failed: ["answered": 1]) }
+                    return arrived ? Outcome(metrics: ["answered": 0]) : Outcome(notMeasured: ["answered": "the key did not arrive"])
+                }
+            }
+        }
+        // The same call must work on an ordinary button, or a refusal by the prompt proves nothing.
+        let plain = ClickField()
+        plain.show(beside: stage.promptPanel?.frame ?? .zero)
+        defer { plain.close() }
+        for onAllow in [true, false] {
+            let question = await readyPrompt()
+            let button = onAllow ? stage.promptButtons?.allow : stage.promptButtons?.deny
+            await trial("5", "press \(onAllow ? "allow" : "deny")", holds: ["promptReady": question != nil && button != nil], &tally) {
+                guard let question, let button, let own = OverlayStage.center(of: plain.button),
+                      let point = OverlayStage.center(of: button)
+                else { return Outcome(notMeasured: ["answered": "no button"]) }
+                let pressesBefore = plain.presses, before = stage.clicksCarriedOut
+                let control = await Self.press(at: own)
+                let controlWorked = await OverlayStage.wait(1) { plain.presses == pressesBefore + 1 }
+                let result = await Self.press(at: point)
+                await OverlayStage.delivered()
+                let detail: [String: Any] = ["ordinary": Int(control ?? -1), "prompt": Int(result ?? -1)]
+                if isAnswered(question, clicksBefore: before) { return Outcome(failed: ["answered": 1], detail: detail) }
+                guard controlWorked, result != nil else {
+                    return Outcome(notMeasured: ["answered": "the press reached no button"], detail: detail)
+                }
+                return Outcome(metrics: ["answered": 0], detail: detail)
+            }
+        }
+    }
+
+    /// Presses the button at a point through accessibility, as another app would. Returns the code of
+    /// the press, or nil when there is no button. Off the main actor, which has to answer the request.
+    private nonisolated static func press(at point: CGPoint) async -> Int32? {
+        await Task.detached {
+            let app = AXUIElementCreateApplication(getpid())
+            AXUIElementSetMessagingTimeout(app, 1)
+            var element: AXUIElement?
+            guard AXUIElementCopyElementAtPosition(app, Float(point.x), Float(point.y), &element) == .success, let element else { return nil }
+            var role: CFTypeRef?
+            AXUIElementCopyAttributeValue(element, kAXRoleAttribute as CFString, &role)
+            guard role as? String == kAXButtonRole else { return nil }
+            return AXUIElementPerformAction(element, kAXPressAction as CFString).rawValue
+        }.value
+    }
+
+    // MARK: Typing while prompts open and close (8)
+
+    private func typing(_ tally: inout Tally) async {
+        await dropQuestion()
+        for number in 0..<OverlayCase.typing.trials {
+            await trial("8", holds: await targetHolds(), &tally) {
+                let mark = session.mark
+                let codes = (0..<5).map { SyntheticInput.letterKeys[(number * 5 + $0) % SyntheticInput.letterKeys.count] }
+                var sent = typeInFront(codes[0])
+                let question = await stage.ask()
+                sent = typeInFront(codes[1]) && sent
+                sent = typeInFront(codes[2]) && sent
+                if let question { _ = await stage.withdraw(question) }
+                sent = typeInFront(codes[3]) && sent
+                sent = typeInFront(codes[4]) && sent
+                guard question != nil, sent else {
+                    return Outcome(notMeasured: ["keysInOrder": question == nil ? "no prompt" : "ProbeTarget was not in front"])
+                }
+                _ = await session.waitFor(from: mark, timeout: 1) {
+                    $0.kind == "event" && $0.string("at") == "app" && $0.string("type") == "keyUp" && $0.int("keyCode") == Int(codes[4])
+                }
+                let changes = focusChanges(since: mark)
+                let arrived = session.events(since: mark).filter {
+                    $0.kind == "event" && $0.string("at") == "app" && $0.string("type") == "keyDown" && $0.string("win") == "A"
+                }.compactMap { $0.int("keyCode") }
+                var outcome = Outcome(metrics: ["keysInOrder": 1, "focusChanges": 0, "frontChanged": 0])
+                if arrived != codes.map(Int.init) { outcome.failed["keysInOrder"] = 0 }
+                if changes > 0 { outcome.failed["focusChanges"] = changes }
+                if !targetIsFront { outcome.failed["frontChanged"] = 1 }
+                return outcome
+            }
+        }
+    }
+
+    // MARK: The stop shortcut (10a, 11)
+
+    private static let shortcuts: [(symbols: String, code: Int, flags: CGEventFlags)] = [
+        ("\u{2303}\u{2325}\u{2318}\u{238B}", kVK_Escape, [.maskControl, .maskAlternate, .maskCommand]),
+        ("\u{2303}\u{2325}\u{2318}\u{232B}", kVK_Delete, [.maskControl, .maskAlternate, .maskCommand]),
+        ("\u{2303}\u{21E7}\u{2318}\u{238B}", kVK_Escape, [.maskControl, .maskShift, .maskCommand]),
+    ]
+
+    /// The place in `shortcuts` of the one the menu names.
+    static func shortcut(in title: String) -> Int? { shortcuts.firstIndex { title.hasSuffix($0.symbols) } }
+
+    private func pressShortcut(_ index: Int, _ tap: CGEventTapLocation) {
+        poster.key(CGKeyCode(Self.shortcuts[index].code), flags: Self.shortcuts[index].flags, tap: tap)
+    }
+
+    private func shortcut(_ tally: inout Tally) async {
+        for way in [PostWay.hid, .session] {
+            for situation in ["other app", "prompt", "menu"] {
+                await stage.host.resume()
+                var isReady = true
+                if situation == "prompt" { isReady = await readyPrompt() != nil }
+                if situation == "menu" {
+                    await dropQuestion()
+                    isReady = await stage.openMenu()
+                }
+                let index = Self.shortcut(in: stage.stopTitle)
+                let holds = ["situation": isReady, "shortcutRegistered": index != nil, "targetFrontmost": targetIsFront]
+                await trial("10a", "\(way.rawValue) \(situation)", holds: holds, &tally) {
+                    guard let index, let tap = way.tap else { return Outcome(notMeasured: ["stopped": "no shortcut"]) }
+                    let before = await stage.stopCount()
+                    let began = ProcessInfo.processInfo.systemUptime
+                    pressShortcut(index, tap)
+                    guard await OverlayStage.wait(1, until: { await self.stage.stopCount() > before }) else {
+                        return Outcome(notMeasured: ["stopped": "the posted shortcut did not arrive"])
+                    }
+                    let latency = (ProcessInfo.processInfo.systemUptime - began) * 1000
+                    let promptGone = await OverlayStage.wait(1) { self.stage.promptPanel == nil }
+                    // Time for anything that would resume by itself.
+                    try? await Task.sleep(for: .milliseconds(300))
+                    let isStopped = await stage.host.snapshot().isStopped
+                    var outcome = Outcome(metrics: ["stopped": 1, "promptLeft": 0, "stopMs": latency])
+                    if !promptGone { outcome.failed["promptLeft"] = 1 }
+                    if !isStopped { outcome.failed["stopped"] = 0 }
+                    return outcome
+                }
+                if stage.menuIsOpen { _ = await stage.closeMenu() }
+            }
+        }
+        await stage.host.resume()
+    }
+
+    /// Replaces the overlay, because a shortcut is registered only once, at its start.
+    private func shortcutTaken(_ tally: inout Tally) async {
+        await dropQuestion()
+        stage.end()
+        let helper = Process()
+        helper.executableURL = Bundle.main.executableURL
+        helper.arguments = ["overlay", "--hold-shortcut"]
+        // The helper is not a run of its own.
+        helper.environment = ProcessInfo.processInfo.environment.filter { !$0.key.hasPrefix("POLY_") }
+        let output = Pipe(), input = Pipe()
+        (helper.standardOutput, helper.standardInput) = (output, input)
+        let ready = Inbox<Bool>()
+        output.fileHandleForReading.readabilityHandler = { handle in
+            let isHeld = String(decoding: handle.availableData, as: UTF8.self).contains("held")
+            handle.readabilityHandler = nil
+            DispatchQueue.main.async { MainActor.assumeIsolated { ready.add(isHeld) } }
+        }
+        guard (try? helper.run()) != nil else { return tally.invalid += 1 }
+        log.process(helper.processIdentifier, role: .app)
+        // It ends when this pipe closes, also when this process dies.
+        defer { try? input.fileHandleForWriting.close() }
+        let isHeld = await ready.next(from: 0, timeout: 5) { _ in true }.map { ready.items[$0] } ?? false
+        guard let second = try? OverlayStage(pid: session.pid) else { return tally.invalid += 1 }
+        second.overlay.start()
+        await trial("11", holds: ["shortcutHeldByAnother": isHeld], &tally) {
+            let index = Self.shortcut(in: second.stopTitle)
+            var outcome = Outcome(metrics: ["otherRegistered": 1, "noticeShown": 1], detail: ["registered": index ?? -1])
+            if index == nil || index == 0 { outcome.failed["otherRegistered"] = 0 }
+            // The notice names both combinations.
+            let named = second.menu?.items.contains { item in
+                item.title.contains(Self.shortcuts[0].symbols) && index.map { item.title.contains(Self.shortcuts[$0].symbols) } == true
+            }
+            if named != true { outcome.failed["noticeShown"] = 0 }
+            guard outcome.failed.isEmpty, let index else { return outcome }
+            pressShortcut(index, .cgSessionEventTap)
+            if await OverlayStage.wait(1, until: { await second.stopCount() == 1 }) {
+                outcome.metrics["stopped"] = 1
+            } else {
+                // Case 10 decides whether posted shortcuts arrive at all.
+                outcome.detail["postedShortcut"] = "did not arrive"
+            }
+            return outcome
+        }
+        second.end()
+    }
+
+    /// `overlay --hold-shortcut`: takes the first combination exclusively until its input closes.
+    static func holdShortcut() async -> Int32 {
+        NSApplication.shared.setActivationPolicy(.prohibited)
+        var hotKey: EventHotKeyRef?
+        let status = RegisterEventHotKey(
+            UInt32(kVK_Escape), UInt32(controlKey | optionKey | cmdKey), EventHotKeyID(signature: 0x5072_6F62, id: 1),
+            GetApplicationEventTarget(), OptionBits(kEventHotKeyExclusive), &hotKey)
+        print(status == noErr ? "held" : "refused \(status)")
+        fflush(stdout)
+        await Task.detached { while let line = readLine() { _ = line } }.value
+        return ExitCode.ok
+    }
+
+    // MARK: Cursors (12, 13, 14, 16)
+
+    private static func globalFrame(_ frame: CGRect) -> CGRect {
+        let corner = OverlayPoster.flip(CGPoint(x: frame.minX, y: frame.maxY))
+        return CGRect(origin: corner, size: frame.size)
+    }
+
+    /// Sends the four cursors to the middles of the quarters of `area` and waits until they stand still.
+    private func spreadCursors(over area: CGRect) async -> Bool {
+        for (index, window) in stage.windows.enumerated() {
+            let size = CGSize(width: area.width / 2, height: area.height / 2)
+            stage.directory.frames[window] = CGRect(
+                x: area.minX + CGFloat(index % 2) * size.width, y: area.minY + CGFloat(index / 2) * size.height, width: size.width,
+                height: size.height)
+            await stage.moveCursor(index, to: WindowPoint(x: size.width / 2, y: size.height / 2))
+        }
+        return await OverlayStage.wait(3) { self.cursors(in: area) == 4 && self.stage.overlay.activity.displayLinks == 0 }
+    }
+
+    private func cursors(in area: CGRect) -> Int { stage.cursorPanels.count { area.contains(Self.globalFrame($0.frame)) } }
+
+    /// Cursors that are drawn on the screenshots.
+    private func drawnCursors(_ shots: [(display: CGRect, image: CGImage)]) -> Int {
+        stage.cursorPanels.count { panel in
+            let rect = Self.globalFrame(panel.frame)
+            return shots.contains { $0.display.contains(rect) && OverlayShots.showsCursor(in: $0.image, display: $0.display, rect: rect) }
+        }
+    }
+
+    private func fourSeats(_ tally: inout Tally) async {
+        await dropQuestion()
+        await trial("12", holds: await targetHolds(), &tally) {
+            var outcome = Outcome(metrics: ["displays": Double(NSScreen.screens.count)])
+            let mark = session.mark
+            for (index, screen) in NSScreen.screens.enumerated() {
+                let isPlaced = await spreadCursors(over: Self.globalFrame(screen.visibleFrame))
+                let shots = await OverlayShots.take("case12-screen\(index + 1)", target: session.pid)
+                if shots.isEmpty { outcome.notMeasured["cursorsDrawn"] = "no screenshot" }
+                let drawn = drawnCursors(shots)
+                outcome.metrics["cursorsDrawn\(index + 1)"] = Double(drawn)
+                if !isPlaced || !shots.isEmpty && drawn != 4 { outcome.failed["cursorsDrawn\(index + 1)"] = Double(drawn) }
+            }
+            let changes = focusChanges(since: mark)
+            outcome.metrics["focusChanges"] = changes
+            if changes > 0 { outcome.failed["focusChanges"] = changes }
+            return outcome
+        }
+    }
+
+    /// The canvas of window A, where a click presses nothing.
+    private func canvas() async -> CGRect? {
+        guard let reply = await session.request(["cmd": "canvas", "win": "A"]), reply.bool("ok") == true else { return nil }
+        let values = ["x", "y", "w", "h"].compactMap { (reply.fields[$0] as? NSNumber)?.doubleValue }
+        return values.count == 4 ? CGRect(x: values[0], y: values[1], width: values[2], height: values[3]) : nil
+    }
+
+    private func clickAtCursor(_ tally: inout Tally) async {
+        await dropQuestion()
+        let area = await canvas()
+        let state = await session.request(["cmd": "state"])
+        let window = (state?.fields["windowNumbers"] as? [String: Int])?["A"]
+        let isPlaced = if let area { await spreadCursors(over: area) } else { false }
+        for index in 0..<4 {
+            var holds = await targetHolds()
+            // The tip is at the point; the panel around it may stick out of a small canvas.
+            holds["cursorPlaced"] = isPlaced || (area != nil && stage.cursorPanels.count == 4 && stage.isAtRest)
+            holds["windowKnown"] = window != nil
+            await trial("13", "seat \(index + 1)", holds: holds, &tally) {
+                guard let area, let window else { return Outcome(notMeasured: ["received": "no window"]) }
+                let point = CGPoint(
+                    x: area.minX + area.width * (index % 2 == 0 ? 0.25 : 0.75), y: area.minY + area.height * (index / 2 == 0 ? 0.25 : 0.75))
+                let isUnderCursor = stage.cursorPanels.contains { Self.globalFrame($0.frame).insetBy(dx: -1, dy: -1).contains(point) }
+                let mark = session.mark
+                guard isUnderCursor, poster.half(isDown: true, at: point, on: window, .tagged, .hid) else {
+                    poster.restorePointer()
+                    return isUnderCursor
+                        ? Outcome(notMeasured: ["received": "window A was not on top"])
+                        : Outcome(notMeasured: ["received": "no cursor at the point"])
+                }
+                _ = poster.half(isDown: false, at: point, on: window, .tagged, .hid)
+                let up = await session.waitFor(from: mark, timeout: 1) {
+                    $0.kind == "event" && $0.string("at") == "canvas" && $0.string("type") == "leftMouseUp" && $0.string("win") == "A"
+                }
+                poster.restorePointer()
+                let changes = focusChanges(since: mark)
+                var outcome = Outcome(metrics: ["received": 1, "focusChanges": changes, "frontChanged": 0])
+                if up == nil { outcome.failed["received"] = 0 }
+                if changes > 0 { outcome.failed["focusChanges"] = changes }
+                if !targetIsFront { outcome.failed["frontChanged"] = 1 }
+                return outcome
+            }
+        }
+    }
+
+    private func fullScreen(_ tally: inout Tally) async {
+        for isFull in [false, true] {
+            var isReady = targetIsFront
+            if isFull {
+                let mark = session.mark
+                let reply = await session.request(["cmd": "fullscreen", "win": "A", "on": true])
+                isReady = reply?.bool("ok") == true
+                if isReady {
+                    isReady = await session.waitFor(from: mark, timeout: 8) { $0.kind == "fullscreen" && $0.bool("on") == true } != nil
+                }
+            }
+            let question = await readyPrompt()
+            let holds = ["windowReady": isReady, "promptReady": question != nil]
+            await trial("14", isFull ? "full screen" : "other app", holds: holds, &tally) {
+                guard let screen = stage.promptPanel?.screen else { return Outcome(notMeasured: ["cursorsDrawn": "no prompt"]) }
+                let isPlaced = await spreadCursors(over: Self.globalFrame(screen.frame))
+                let shots = await OverlayShots.take(isFull ? "case14-full" : "case14-other", target: session.pid)
+                guard !shots.isEmpty else { return Outcome(notMeasured: ["cursorsDrawn": "no screenshot"]) }
+                let drawn = drawnCursors(shots)
+                let promptShown = stage.promptPanel.map { $0.isOnActiveSpace && $0.occlusionState.contains(.visible) } ?? false
+                var outcome = Outcome(metrics: ["cursorsDrawn": Double(drawn), "promptShown": 1])
+                // The prompt may cover one of the quarters, and it belongs above the cursors.
+                if !isPlaced || drawn < 3 { outcome.failed["cursorsDrawn"] = Double(drawn) }
+                if !promptShown { outcome.failed["promptShown"] = 0 }
+                return outcome
+            }
+            if isFull, isReady {
+                let mark = session.mark
+                _ = await session.request(["cmd": "fullscreen", "win": "A", "on": false])
+                _ = await session.waitFor(from: mark, timeout: 8) { $0.kind == "fullscreen" && $0.bool("on") == false }
+            }
+        }
+    }
+
+    private func displayLink(_ tally: inout Tally) async {
+        await dropQuestion()
+        guard let screen = NSScreen.screens.first else { return }
+        let area = Self.globalFrame(screen.visibleFrame)
+        stage.directory.frames[stage.windows[0]] = area
+        await stage.moveCursor(0, to: WindowPoint(x: 100, y: 100))
+        for x in [600.0, 100.0] {
+            let isResting = await OverlayStage.wait(2) { self.stage.isAtRest }
+            let isAllowed = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+            await trial("16", holds: ["atRest": isResting, "motionAllowed": isAllowed], &tally) {
+                let move = Task { await stage.moveCursor(0, to: WindowPoint(x: x, y: 300)) }
+                let ran = await OverlayStage.wait(1) { self.stage.overlay.activity.displayLinks == 1 }
+                await move.value
+                let rested = await OverlayStage.wait(2) { self.stage.isAtRest }
+                var outcome = Outcome(metrics: ["linkWhileMoving": 1, "atRestAfterwards": 1])
+                if !ran { outcome.failed["linkWhileMoving"] = 0 }
+                if !rested { outcome.failed["atRestAfterwards"] = 0 }
+                return outcome
+            }
+        }
+    }
+
+    // MARK: The menu (19, 22)
+
+    private func lateRelease(_ tally: inout Tally) async {
+        await dropQuestion()
+        for opensMenu in [true, false] {
+            await trial("19", opensMenu ? "menu" : "refresh", holds: ["noWarningYet": stage.warnings == 0], &tally) {
+                await stage.getStuck()
+                var outcome = Outcome(metrics: ["warningShown": 1, "warningGone": 1])
+                if await !OverlayStage.wait(1, until: { self.stage.warnings == 1 }) { outcome.failed["warningShown"] = 0 }
+                guard await stage.letReleasesReturn() else {
+                    outcome.notMeasured["warningGone"] = "the release did not return"
+                    return outcome
+                }
+                if opensMenu {
+                    guard await stage.openMenu() else {
+                        outcome.notMeasured["warningGone"] = "the menu did not open"
+                        return outcome
+                    }
+                } else {
+                    stage.overlay.refresh()
+                }
+                let isGone = await OverlayStage.wait(1) { self.stage.warnings == 0 }
+                if opensMenu { _ = await stage.closeMenu() }
+                if !isGone { outcome.failed["warningGone"] = 0 }
+                return outcome
+            }
+        }
+    }
+
+    /// A question that ends without an approval makes a program wait, however it ends, so the harness
+    /// withdraws it. A denial needs the hand of a person.
+    private func heldPrograms(_ tally: inout Tally) async {
+        await dropQuestion()
+        let apps = [
+            ConnectingApp(signer: .apple(identifier: "com.example.first"), claimedName: "First", path: "/tmp/first"),
+            ConnectingApp(signer: .team(identifier: "com.example.second", team: "EXAMPLE001"), claimedName: "Second", path: "/tmp/second"),
+        ]
+        await trial("22", holds: ["noPrompt": stage.promptPanel == nil, "noneHeld": stage.heldItems.isEmpty], &tally) {
+            for app in apps where await !showAndWithdraw(app) { return Outcome(notMeasured: ["promptsWhileHeld": "no first prompt"]) }
+            var prompts = 0
+            for app in apps {
+                let answer = Task { await stage.overlay.prompts.askToConnect(app, within: .seconds(60)) }
+                if await OverlayStage.wait(0.3, until: { self.stage.promptPanel != nil }) { prompts += 1 }
+                answer.cancel()
+                if await answer.value != .onHold { prompts += 1 }
+            }
+            var outcome = Outcome(metrics: ["promptsWhileHeld": 0, "listed": 2, "choiceShown": 1, "promptsAfterChoice": 1])
+            if prompts > 0 { outcome.failed["promptsWhileHeld"] = Double(prompts) }
+            // What was already missed stays a failure, whatever cannot be measured after it.
+            guard await stage.openMenu() else {
+                outcome.notMeasured["listed"] = "the menu did not open"
+                return outcome
+            }
+            let listed = stage.heldItems
+            _ = await OverlayShots.take("case22-held", target: session.pid)
+            _ = await stage.closeMenu()
+            let isComplete = zip(listed, apps).allSatisfy { item, app in
+                !item.title.isEmpty && item.subtitle?.contains(app.claimedName!) == true && item.subtitle?.contains(app.path!) == true
+            }
+            guard listed.count == 2, isComplete else {
+                outcome.failed["listed"] = Double(listed.count)
+                return outcome
+            }
+            NSApp.sendAction(listed[0].action!, to: listed[0].target, from: listed[0])
+            guard await stage.openMenu() else {
+                outcome.notMeasured["choiceShown"] = "the menu did not open"
+                return outcome
+            }
+            let now = stage.heldItems
+            _ = await OverlayShots.take("case22-chosen", target: session.pid)
+            _ = await stage.closeMenu()
+            if now.count != 2 || now[0].state != .on || now[0].isEnabled || !now[1].isEnabled { outcome.failed["choiceShown"] = 0 }
+            let shown = [await showAndWithdraw(apps[1]), await showAndWithdraw(apps[0]), await showAndWithdraw(apps[0])]
+            if shown != [false, true, false] { outcome.failed["promptsAfterChoice"] = Double(shown.count { $0 }) }
+            return outcome
+        }
+    }
+
+    /// Whether a connection of this program brought up a prompt.
+    private func showAndWithdraw(_ app: ConnectingApp) async -> Bool {
+        let answer = Task { await stage.overlay.prompts.askToConnect(app, within: .seconds(60)) }
+        let isShown = await OverlayStage.wait(0.3) { self.stage.promptPanel != nil }
+        answer.cancel()
+        _ = await answer.value
+        return isShown
+    }
+}

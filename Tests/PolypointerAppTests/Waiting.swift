@@ -18,9 +18,9 @@ final class Shared<Value: Sendable>: Sendable {
 func eventually(
     _ what: Comment, at location: SourceLocation = #_sourceLocation, _ holds: @MainActor () async throws -> Bool
 ) async throws {
-    let limit = ContinuousClock.now + .seconds(15)
+    let limit = SuspendingClock.now + .seconds(15)
     while try await !holds() {
-        guard ContinuousClock.now < limit else {
+        guard SuspendingClock.now < limit else {
             Issue.record(what, sourceLocation: location)
             throw TimedOut()
         }

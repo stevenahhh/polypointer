@@ -62,7 +62,9 @@ final class TestApp {
     private(set) var delegate: AppDelegate?
     private(set) var composition: Composition!
     private(set) var quits = 0
-    private var sleepHandler: (@MainActor () -> Void)?
+    let sessionStop = Shared<StopCause?>(nil)
+    let timeAsleep = Shared(Duration.zero)
+    private var sessionHandler: (@MainActor (StopCause) -> Void)?
     private let first: TestApp?
 
     init(
@@ -112,7 +114,14 @@ final class TestApp {
             await beforeServer()
             try await server.start(at: endpoint)
         }
-        edges.beforeSleep = { [unowned self] in sleepHandler = $0 }
+        edges.awakeClock = clock
+        edges.session = SessionEdge(
+            observe: { [unowned self] handler in
+                sessionHandler = handler
+                return self
+            },
+            stopCause: { [sessionStop] in sessionStop.value }, timeAsleep: { [timeAsleep] in timeAsleep.value }
+        )
         edges.endProcess = { [processEnded] in
             processEnded.set(true)
             onProcessEnd()
@@ -165,7 +174,15 @@ final class TestApp {
         return agent
     }
 
-    func sleep() { sleepHandler?() }
+    func report(_ cause: StopCause) { sessionHandler?(cause) }
+
+    /// As the person does it, from the menu and with a click on the prompt.
+    func resume() async throws {
+        try await eventually("the menu offers to resume") { overlay.menuItems[2].isEnabled }
+        let resumed = try #require(overlay.askToResume())
+        _ = try await answer(.approve)
+        await resumed.value
+    }
 
     /// The engine refuses every action until then.
     func isFocusKnown() async -> Bool {

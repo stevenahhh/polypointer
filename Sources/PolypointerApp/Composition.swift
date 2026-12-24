@@ -29,12 +29,9 @@ struct AppEdges {
     var startServer: @Sendable (SeatServer, SocketEndpoint) async throws(EndpointError) -> Void = { server, endpoint throws(EndpointError) in
         try await server.start(at: endpoint)
     }
-    /// The Mac goes to sleep only after the handler returned.
-    var beforeSleep: @MainActor (@escaping @MainActor () -> Void) -> Void = { handler in
-        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: nil) { _ in
-            MainActor.assumeIsolated(handler)
-        }
-    }
+    var session = SessionEdge.live
+    /// For limits on how long a client may take.
+    var awakeClock: any EngineClock = AwakeClock()
     /// At once, since whatever would still run at an orderly exit may be what hangs.
     var endProcess: @Sendable () -> Void = { _exit(1) }
 
@@ -57,6 +54,8 @@ final class Composition {
     let menu: AppMenu
     private let edges: AppEdges
     private let keeper: LeaseKeeper
+    private let session: Session
+    private var sessionObserver: AnyObject?
     private let server: SeatServer?
     private var stopping: Task<Void, Never>?
 
@@ -69,11 +68,13 @@ final class Composition {
         let prompts = Prompts(connectionLimit: serverLimits.promptTimeout)
         let listings = Listings(catalog: edges.services.catalog)
 
+        let session = Session(edges.session)
         let host = SeatHost(
             backends: drivers.backends, humanFocus: edges.services.focus, denyList: denyList, clock: edges.clock,
-            classifier: TargetClassifier(drivers: drivers), gate: prompts, guardPolicy: drivers.guardPolicy, limits: engineLimits
+            classifier: TargetClassifier(drivers: drivers), gate: prompts, guardPolicy: drivers.guardPolicy, limits: engineLimits,
+            session: { session.stopCause() }
         )
-        let control = EngineControl(host: host, clock: edges.clock, endProcess: edges.endProcess)
+        let control = EngineControl(host: host, session: session, awakeClock: edges.awakeClock, endProcess: edges.endProcess)
 
         let menu = AppMenu(
             features: features, permissions: edges.permissions, canAct: !drivers.backends.isEmpty, text: edges.text, quit: quit
@@ -93,10 +94,11 @@ final class Composition {
             SeatServer(
                 engine: host.engine, denyList: denyList, windows: AgentWindows(listings: listings, keeper: keeper),
                 observer: Observer(drivers: drivers, capture: edges.capture, host: host), peers: peers, prompt: prompts,
-                clock: edges.clock, limits: serverLimits
+                clock: edges.clock, awakeClock: edges.awakeClock, limits: serverLimits
             )
         }
-        (self.edges, self.host, self.control, self.overlay, self.menu, self.keeper) = (edges, host, control, overlay, menu, keeper)
+        (self.edges, self.host, self.control, self.overlay) = (edges, host, control, overlay)
+        (self.menu, self.keeper, self.session) = (menu, keeper, session)
         // This is what makes the system ask for Input Monitoring.
         if features.isOn(.mouseSeize) { overlay.permissions.setSecondMouseEnabled(true) }
     }
@@ -104,10 +106,11 @@ final class Composition {
     /// Agents can connect only after everything that protects the person runs.
     func start() async {
         guard !control.isEnding else { return }
-        edges.beforeSleep { [weak self] in self?.willSleep() }
+        sessionObserver = edges.session.observe { [weak self] in self?.sessionEnds($0) }
         edges.startServices(edges.services)
         edges.startOverlay(overlay)
         keeper.start()
+        if let cause = session.stopCause() { await overlay.stopAll(for: cause).value }
         guard let server else {
             menu.connections = .notSigned
             return
@@ -123,17 +126,19 @@ final class Composition {
     /// Every stop goes through the overlay, which keeps stops and resumes in order.
     func stopAll() { overlay.stopAll() }
 
-    /// Without this an action would go on after waking up, in a window that the person may use by then,
-    /// or its button or key would stay down as long as the Mac sleeps. Leases stay; the person resumes.
-    private func willSleep() {
+    /// Leases stay, but nobody acts until the person resumes, however long ago the Mac woke up or the screen
+    /// was unlocked. When this returns the Mac may sleep, so held input has to be released by then: it would
+    /// stay down until the Mac wakes up.
+    private func sessionEnds(_ cause: StopCause) {
+        overlay.stopAll(for: cause)
+        guard cause == .macSlept else { return }
         let released = DispatchSemaphore(value: 0)
         Task.detached(priority: .userInitiated) { [control] in
-            await control.stopAndRelease()
+            await control.stopAndReleaseEnded()
             released.signal()
         }
         // The engine gives a release 2 s.
         _ = released.wait(timeout: .now() + 3)
-        overlay.stopAll()
     }
 
     /// For the end of the app. The engine stops first, while the overlay still shows it; then every

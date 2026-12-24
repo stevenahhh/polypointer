@@ -7,17 +7,19 @@ import Synchronization
 /// can be busy or stuck when it matters most.
 final class EngineControl: SeatControl {
     /// Longer than an orderly shutdown takes at worst: releasing input and telling every agent its
-    /// receipts, each within its own limit.
+    /// receipts, each within its own limit. Like the limits of the agents it counts awake time only.
     static let endLimit = Duration.seconds(10)
 
     private let host: SeatHost
-    private let clock: any EngineClock
+    private let session: Session
+    private let awakeClock: any EngineClock
     private let endProcess: @Sendable () -> Void
     private let ending = Mutex(false)
 
-    init(host: SeatHost, clock: any EngineClock, endProcess: @escaping @Sendable () -> Void) {
+    init(host: SeatHost, session: Session, awakeClock: any EngineClock, endProcess: @escaping @Sendable () -> Void) {
         self.host = host
-        self.clock = clock
+        self.session = session
+        self.awakeClock = awakeClock
         self.endProcess = endProcess
     }
 
@@ -30,6 +32,7 @@ final class EngineControl: SeatControl {
     /// Once the app ends, nothing brings the engine back.
     func resume() async {
         guard !isEnding else { return }
+        session.personResumes()
         await host.resume()
         if isEnding { await host.stopAll() }
     }
@@ -44,21 +47,23 @@ final class EngineControl: SeatControl {
         guard isFirst else { return }
         Task.detached(priority: .userInitiated) { [host] in await host.stopAll() }
         Task.detached { [self] in
-            try? await clock.sleep(until: clock.now + Self.endLimit)
+            try? await awakeClock.sleep(until: awakeClock.now + Self.endLimit)
             await closeSeats()
             endProcess()
         }
     }
 
-    /// Returns when no action holds input any more.
-    func stopAndRelease() async {
+    /// Returns when a stop has arrived and no action holds input any more.
+    func stopAndReleaseEnded() async {
         let events = host.cursorEvents()
-        await host.stopAll()
-        guard await isActing() else { return }
-        for await _ in events where await !isActing() { return }
+        guard await !isAtRest() else { return }
+        for await _ in events where await isAtRest() { return }
     }
 
-    private func isActing() async -> Bool { await host.snapshot().seats.contains { $0.runningAction != nil } }
+    private func isAtRest() async -> Bool {
+        let now = await host.snapshot()
+        return now.isStopped && now.seats.allSatisfy { $0.runningAction == nil }
+    }
 
     /// Closing a seat releases its input, within the engine's own limit.
     private func closeSeats() async {

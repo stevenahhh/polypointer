@@ -1,20 +1,27 @@
 #!/usr/bin/python3 -I
 """Scans the history that is about to be published for data that must not leave this Mac.
 
-    scripts/audit-public [--repo DIR] [REF ...]   scan the history reachable from REF
-                                                  (default: every local branch and tag)
-                                                  --no-signing-identity: this Mac has none; without
-                                                  that option, finding none is exit 2
-    scripts/audit-public --self-test              prove on a throwaway repository that the
+    scripts/audit-public [--repo DIR] [SELECTION ...] [REF ...]
+    scripts/audit-public --self-test              prove on throwaway repositories that the
                                                   scan finds what it must
+
+SELECTION is --branches, --tags, --remotes[=NAME] or --all; REF is a ref name. The scan covers the
+history reachable from them and their names (default: every local branch and tag). Other options:
+--no-signing-identity says that this Mac has none; without it, finding none is exit 2.
 
 It reads every blob, commit message and commit header once, through one `git cat-file --batch`,
 and looks for secrets, email addresses other than GitHub noreply, home-directory paths, and the
 signing identities, team identifiers, account names and device serial numbers of this Mac. The
 local values are read at run time and are never written down here.
 
-A hit is printed as: kind, commit, path, line. The matched value is never printed.
+A hit is printed as: kind, commit, path, line. The matched value is never printed, and a name that
+matches a rule is withheld.
 Exit 0: clean. Exit 1: hits. Exit 2: the scan could not run or could not finish; that is never clean.
+
+What is searched: ASCII, UTF-8 and UTF-16 text, in blobs, commit messages, commit and tag headers,
+file names and the names of the refs scanned. What is NOT searched: a value that is base64-encoded,
+compressed or otherwise encoded, and a value split across lines. Git notes, stashes and a detached
+HEAD are scanned only when named (or with --all). A clean result is therefore not proof.
 """
 import getpass
 import os
@@ -30,6 +37,9 @@ EXIT_CLEAN, EXIT_HITS, EXIT_UNCHECKED = 0, 1, 2
 # Visible allow lists. Everything not named here is a hit.
 NOREPLY_DOMAINS = ("users.noreply.github.com",)
 NOREPLY_ADDRESSES = ("noreply@github.com",)
+# Invented addresses that this repository's own history holds as literals (commit d59ed03, in the
+# self-test); they belong to nobody. New fixtures build such strings at run time instead.
+INVENTED_ADDRESSES = ("a@selftest-mail.org",)
 # Domains that RFC 2606 and RFC 6761 reserve for examples and tests. No person can own an address
 # there, so a fixture may use them: a domain equal to or below an entry, or ending in a suffix.
 RESERVED_DOMAINS = ("example.com", "example.org", "example.net")
@@ -39,7 +49,9 @@ RESERVED_SUFFIXES = (".test", ".example", ".invalid", ".localhost")
 ALLOWED_HOME_PATHS = ("/Users/Shared",)
 
 HOME_PATH = re.compile(rb"/(?:Users|home)/[A-Za-z0-9._-]+")
-EMAIL = re.compile(rb"[A-Za-z0-9._%+-]+@([A-Za-z][A-Za-z0-9-]*(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,})")
+EMAIL = re.compile(rb"[A-Za-z0-9._%+-]{1,64}@([A-Za-z0-9][A-Za-z0-9-]*(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,})")
+# Image scale suffixes such as icon@2x.png look like an address at a domain that starts with a digit.
+SCALE_SUFFIX = re.compile(r"[0-9]x\.(?:png|jpe?g|gif|heic|webp|pdf|svg|tiff?)")
 
 
 def has_letter_and_digit(value):
@@ -184,10 +196,13 @@ def findings(data, needles):
             yield "home-path", match.start()
     for match in EMAIL.finditer(data):
         domain = match.group(1).decode().lower()
+        if SCALE_SUFFIX.fullmatch(domain):
+            continue
         address = match.group(0).decode().lower()
         reserved = domain.endswith(RESERVED_SUFFIXES) or any(
             domain == name or domain.endswith("." + name) for name in RESERVED_DOMAINS)
-        if domain not in NOREPLY_DOMAINS and address not in NOREPLY_ADDRESSES and not reserved:
+        allowed = domain in NOREPLY_DOMAINS or address in NOREPLY_ADDRESSES + INVENTED_ADDRESSES
+        if not allowed and not reserved:
             yield "email", match.start()
     for kind, pattern, group, test in SECRET_PATTERNS:
         for match in pattern.finditer(data):
@@ -196,6 +211,34 @@ def findings(data, needles):
     for kind, pattern in needles:
         for match in pattern.finditer(data):
             yield kind, match.start()
+
+
+def utf16_text(data):
+    """The data decoded from UTF-16 as UTF-8 bytes, or None when it does not look like UTF-16."""
+    sample = data[:4096]
+    if sample[:2] in (b"\xff\xfe", b"\xfe\xff"):
+        codec = "utf-16"
+    elif len(sample) >= 4 and sample[1::2].count(0) * 4 > len(sample):
+        codec = "utf-16-le"
+    elif len(sample) >= 4 and sample[0::2].count(0) * 4 > len(sample):
+        codec = "utf-16-be"
+    else:
+        return None
+    return data.decode(codec, "replace").encode("utf-8")
+
+
+def ref_names(repo, flags, refs):
+    """(commit, name) of every ref the scan covers: a name can carry a value too."""
+    namespaces = {"--branches": "refs/heads", "--tags": "refs/tags", "--remotes": "refs/remotes"}
+    names = [("(argument)", ref) for ref in refs]
+    if flags:
+        patterns = [] if "--all" in flags else [
+            namespaces.get(flag) or "refs/remotes/" + flag.split("=", 1)[1] for flag in flags]
+        listing = git(repo, "for-each-ref", "--format=%(objectname) %(refname)", *patterns)
+        for line in listing.decode("utf-8", "replace").splitlines():
+            commit, _, name = line.partition(" ")
+            names.append((commit, name))
+    return names
 
 
 def read_objects(repo, shas):
@@ -271,7 +314,7 @@ def line_of(data, offset):
     return data.count(b"\n", 0, offset) + 1
 
 
-def audit(repo, ref_args, needles):
+def audit(repo, ref_args, needles, scanned_refs):
     """Return (hits, commits scanned, blobs scanned); each hit is (kind, commit, path, line)."""
     refuse_incomplete(repo)
     listing = git(repo, "rev-list", "--objects", *ref_args).splitlines()
@@ -286,15 +329,20 @@ def audit(repo, ref_args, needles):
     origins = blob_origins(repo, ref_args)
 
     hits, commits, blobs = set(), 0, 0
+    for commit, name in scanned_refs:
+        for found, _ in findings(name.encode(), needles):
+            hits.add((found, commit, "(ref name)", 0))
     for sha, kind, content in read_objects(repo, shas):
         if kind == "tree":
             continue
         if kind == "blob":
             blobs += 1
             places = origins.get(sha) or [("unknown", names.get(sha, "(unknown path)"))]
-            for found, offset in findings(content, needles):
-                for commit, path in places:
-                    hits.add((found, commit, path, line_of(content, offset)))
+            wide = utf16_text(content)
+            for text in [content] + ([wide] if wide is not None else []):
+                for found, offset in findings(text, needles):
+                    for commit, path in places:
+                        hits.add((found, commit, path, line_of(text, offset)))
             for commit, path in places:  # a file name can carry a value too
                 for found, _ in findings(path.encode(), needles):
                     hits.add((found, commit, "(file name)", 0))
@@ -325,11 +373,13 @@ def report(hits, commits, blobs, out, needles):
     return EXIT_HITS if hits else EXIT_CLEAN
 
 
-def scan(repo, ref_args, out, identity_required):
+def scan(repo, flags, refs, out, identity_required):
     needles = []
+    # "--" ends the revisions: a name that is not a ref is an error, never a path that limits the history.
+    revisions = flags + (["--end-of-options"] + refs if refs else []) + ["--"]
     try:
         needles = local_needles(identity_required)
-        hits, commits, blobs = audit(repo, ref_args, needles)
+        hits, commits, blobs = audit(repo, revisions, needles, ref_names(repo, flags, refs))
         return report(hits, commits, blobs, out, needles)
     except Unchecked as problem:
         out.write("audit-public: could not check: %s\n" % withheld(str(problem), needles))
@@ -360,7 +410,7 @@ def self_test():
 
     def commit(path, message, files=None, removed=(), email=noreply):
         for name, text in (files or {}).items():
-            with open(os.path.join(path, name), "w") as handle:
+            with open(os.path.join(path, name), "wb" if isinstance(text, bytes) else "w") as handle:
                 handle.write(text)
         for name in removed:
             os.remove(os.path.join(path, name))
@@ -436,7 +486,7 @@ def self_test():
               and "(commit message)" in output)
 
         clean = repo_with("clean")
-        fixtures = "\ncontact a" + "@" + "evil.test and b" + "@" + "mail.example.org"
+        fixtures = "\ncontact a" + "@" + "evil.test and b" + "@" + "mail.example.org and icon" + "@2x.png"
         commit(clean, "first", {"a.txt": "example path /Users/Shared/tests\ncontact " + noreply + fixtures + "\n"})
         code, output = audit_run("--repo", clean)
         check("noreply addresses, reserved example domains and the allowed example path are clean", code == EXIT_CLEAN and "clean" in output)
@@ -464,11 +514,46 @@ def self_test():
         check("a repository without commits is unchecked, not clean", code == EXIT_UNCHECKED)
 
         named = repo_with("named")
-        commit(named, "named", {token + ".txt": "path = /Users/" + person + "/x\n", "mail-" + "a@selftest-mail.org": "x\n"})
+        commit(named, "named", {token + ".txt": "path = /Users/" + person + "/x\n", "mail-a" + "@selftest-mail.org": "x\n"})
         code, output = audit_run("--repo", named)
         check("a file name that carries a value is a hit", code == EXIT_HITS and "(file name)" in output)
         check("no hit line prints a file name that matches a rule", token not in output and token[4:] not in output
               and "selftest-mail" not in output and person not in output)
+
+        digits = repo_with("digits")
+        digit_commit = commit(digits, "x", {"a.txt": "mail a" + "@163.com\nicon" + "@2x.png\n"})
+        code, output = audit_run("--repo", digits)
+        check("an address at a domain that starts with a digit is found",
+              re.search(r"email +commit " + digit_commit[:12] + r" +a\.txt:1", output))
+        check("an image scale suffix is not an address", "a.txt:2" not in output)
+
+        for kind, command in (("branch", ["branch", token]), ("tag", ["tag", "mail-a" + "@selftest-mail.org"])):
+            named_ref = repo_with(kind + "-name")
+            commit(named_ref, "x", {"a.txt": "fine\n"})
+            run(["git", "-C", named_ref] + command)
+            code, output = audit_run("--repo", named_ref)
+            check("a %s name that carries a value is a hit" % kind, code == EXIT_HITS and "(ref name)" in output)
+            check("the %s name is not printed" % kind, token not in output and "selftest-mail" not in output)
+
+        upstream = repo_with("upstream")
+        commit(upstream, "main work", {"a.txt": "fine\n"})
+        trunk = run(["git", "-C", upstream, "branch", "--show-current"]).decode().strip()
+        run(["git", "-C", upstream, "checkout", "-q", "-b", "leak"])
+        commit(upstream, "leak", {"b.txt": secret_file})
+        run(["git", "-C", upstream, "checkout", "-q", trunk])
+        mirror = os.path.join(work, "mirror")
+        run(["git", "clone", "-q", "file://" + upstream, mirror])
+        code, output = audit_run("--repo", mirror)
+        check("local branches and tags do not include a remote branch", code == EXIT_CLEAN)
+        code, output = audit_run("--repo", mirror, "--remotes=origin")
+        check("--remotes=origin scans what origin holds", code == EXIT_HITS and "b.txt:1" in output)
+
+        wide = repo_with("wide")
+        text16 = ("token = %s\n" % token)
+        commit(wide, "x", {"bom.txt": text16.encode("utf-16"), "nobom-le.txt": text16.encode("utf-16-le"),
+                           "nobom-be.txt": text16.encode("utf-16-be")})
+        code, output = audit_run("--repo", wide)
+        check("a token in UTF-16 text is found", all(name + ":1" in output for name in ("bom.txt", "nobom-le.txt", "nobom-be.txt")))
 
         fake_mac(identities=False)
         code, output = audit_run("--repo", clean)
@@ -516,25 +601,29 @@ def self_test():
 
 def main(argv):
     repo = "."
-    refs = []
+    refs, flags = [], []
     identity_required = True
     arguments = list(argv)
     if arguments == ["--self-test"]:
         return self_test()
+    if arguments in (["-h"], ["--help"]):
+        sys.stdout.write(__doc__)
+        return EXIT_CLEAN
     while arguments:
         argument = arguments.pop(0)
         if argument == "--repo" and arguments:
             repo = arguments.pop(0)
         elif argument == "--no-signing-identity":
             identity_required = False
+        elif argument in ("--all", "--branches", "--tags", "--remotes") or re.fullmatch(r"--remotes=[A-Za-z0-9._-]+", argument):
+            flags.append(argument)
         elif argument.startswith("-"):
-            sys.stderr.write("usage: audit-public [--repo DIR] [--no-signing-identity] [REF ...] | --self-test\n")
+            sys.stderr.write("usage: audit-public [--repo DIR] [--no-signing-identity] [SELECTION ...] [REF ...]"
+                             " | --self-test | --help\n")
             return EXIT_UNCHECKED
         else:
             refs.append(argument)
-    # "--" ends the revisions: a name that is not a ref is an error, never a path that limits the history.
-    revisions = (["--end-of-options"] + refs if refs else ["--branches", "--tags"]) + ["--"]
-    return scan(repo, revisions, sys.stdout, identity_required)
+    return scan(repo, flags or ([] if refs else ["--branches", "--tags"]), refs, sys.stdout, identity_required)
 
 
 if __name__ == "__main__":

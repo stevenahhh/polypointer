@@ -58,9 +58,9 @@ public final class SeatHost: Sendable {
 
     public func stopAll() async { await stopAll(for: .humanStop) }
 
-    /// For showing a stop before the engine tells of it: why agents were stopped last, if a snapshot with this
-    /// `stopEpoch` is older than that stop. Answers at once, on any thread, also while the engine is stuck.
-    public func unseenStop(since epoch: UInt64) -> StopCause? { engine.stopEpoch.latest(since: epoch) }
+    /// For showing a stop before the engine tells of it: why agents are stopped, if a snapshot with this
+    /// `stopEpoch` is older than the last stop. It is the cause that the next snapshot names, the first since the last resume. Answers at once, on any thread, also while the engine is stuck.
+    public func unseenStop(since epoch: UInt64) -> StopCause? { engine.stopEpoch.unseen(since: epoch) }
 
     /// `epoch` is the `stopEpoch` that was seen when the human decided. Refused when anybody stopped after it, so a
     /// stop is final when its call returns, whatever was sent before it.

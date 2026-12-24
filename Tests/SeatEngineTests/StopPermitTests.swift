@@ -153,6 +153,33 @@ private final class WatchingBackend: InputBackend {
         #expect(try await h.perform(Fixture.click, seat).outcome == Fixture.verifiedClick)
     }
 
+    /// The person stops, then the screen locks. Permits, the source for the display and the snapshot say the same.
+    @Test func everybodyIsToldTheFirstCause() async throws {
+        let h = try Harness([]), stop = await h.engine.stopEpoch, round = Round(stop)
+        let first = stop.request(.humanStop), second = stop.request(.screenLocked)
+        #expect(round.validity.cause == .humanStop)
+        #expect(h.host.unseenStop(since: 0) == .humanStop)
+        // The news arrives in the wrong order.
+        try await within { await h.engine.stop(for: .screenLocked, epoch: second) }
+        #expect(try await within { await h.host.snapshot() }.stopCause == .humanStop)
+        #expect(h.host.unseenStop(since: first) == .humanStop)
+        try await within { await h.engine.stop(for: .humanStop, epoch: first) }
+        try await h.resume()
+        #expect(h.host.unseenStop(since: 0) == nil)
+        _ = stop.request(.macSlept)
+        #expect(h.host.unseenStop(since: second) == .macSlept)
+    }
+
+    @Test func anActionThatIsOverIsForgotten() async throws {
+        let backend = GestureBackend(), h = try Harness([backend]), seat = try await h.seat()
+        let action = h.start(Fixture.click, seat)
+        try await wait(backend.started)
+        #expect(await !h.engine.stopEpoch.running.isEmpty)
+        backend.resume.fire()
+        _ = try await value(action)
+        #expect(await h.engine.stopEpoch.running.isEmpty)
+    }
+
     /// Its news has not reached the engine yet, but nobody can act any more.
     @Test func aSnapshotShowsAStopThatIsOnItsWay() async throws {
         let h = try Harness([])

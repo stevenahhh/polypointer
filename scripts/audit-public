@@ -300,7 +300,8 @@ def read_objects(repo, shas):
 
 
 def blob_origins(repo, ref_args):
-    """blob sha -> [(commit, path)] where the blob first appears in a path, oldest commit first."""
+    """({blob sha: [(commit, path)]}, [(commit, path) of every submodule entry]); a blob is listed
+    where it first appears in a path, oldest commit first."""
     commits = git(repo, "rev-list", "--topo-order", "--reverse", *ref_args).split()
     with tempfile.TemporaryFile() as errors:
         diff = subprocess.run(
@@ -310,22 +311,25 @@ def blob_origins(repo, ref_args):
         )
     if diff.returncode != 0:
         raise Unchecked("git diff-tree failed")
-    origins, commit, tokens = {}, None, diff.stdout.split(b"\0")
+    origins, submodules, commit, tokens = {}, [], None, diff.stdout.split(b"\0")
     index = 0
     while index < len(tokens):
         token = tokens[index]
         if token.startswith(b":"):
             fields = token.split()
             path = tokens[index + 1].decode("utf-8", "replace")
-            places = origins.setdefault(fields[3].decode(), [])
-            if (commit, path) not in places:
-                places.append((commit, path))
+            if fields[1] == b"160000":  # a submodule entry has no blob; its path is all there is to scan
+                submodules.append((commit, path))
+            else:
+                places = origins.setdefault(fields[3].decode(), [])
+                if (commit, path) not in places:
+                    places.append((commit, path))
             index += 2
         else:
             if token:
                 commit = token.decode()
             index += 1
-    return origins
+    return origins, submodules
 
 
 def line_of(data, offset):
@@ -344,12 +348,15 @@ def audit(repo, ref_args, needles, scanned_refs):
             names.setdefault(parts[0].decode(), parts[1].decode("utf-8", "replace"))
     if not shas:
         raise Unchecked("no commits to scan")
-    origins = blob_origins(repo, ref_args)
+    origins, submodules = blob_origins(repo, ref_args)
 
     hits, commits, blobs = set(), 0, 0
     for commit, name in scanned_refs:
         for found, _ in findings(name.encode(), needles):
             hits.add((found, commit, "(ref name)", 0))
+    for commit, path in submodules:
+        for found, _ in findings(path.encode(), needles):
+            hits.add((found, commit, "(file name)", 0))
     for sha, kind, content in read_objects(repo, shas):
         if kind == "tree":
             continue
@@ -561,6 +568,14 @@ def self_test():
                             "dots.txt": "a." * 50000 + "\n", "dashes.txt": "a-" * 50000 + "\n"})
         code, output = audit_run("--repo", lines, timeout=20)
         check("long lines without spaces are scanned in bounded time", code == EXIT_CLEAN)
+
+        sub = repo_with("submodule")
+        commit(sub, "x", {"a.txt": "fine\n"})
+        run(["git", "-C", sub, "update-index", "--add", "--cacheinfo", "160000," + "ab" * 20 + ",mail-a" + "@selftest-mail.org"])
+        subprocess.run(["git", "-C", sub, "commit", "-q", "-m", "add a submodule entry"], check=True)
+        code, output = audit_run("--repo", sub)
+        check("the path of a submodule entry is scanned", code == EXIT_HITS and "(file name)" in output)
+        check("the path of a submodule entry is not printed", "selftest-mail" not in output)
 
         digits = repo_with("digits")
         digit_commit = commit(digits, "x", {"a.txt": "mail a" + "@163.com\nicon" + "@2x.png\n"})

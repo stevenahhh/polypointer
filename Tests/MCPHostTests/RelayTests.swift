@@ -256,7 +256,7 @@ private func output(of tool: String, _ arguments: String...) async throws -> Str
 }
 
 /// A copy of the built relay with an ad hoc signature, and a verifier for exactly that signature.
-private struct SignedRelay {
+struct SignedRelay {
     let scratch: Scratch
     let path: String
     let verifier: RecordingVerifier
@@ -276,7 +276,7 @@ private struct SignedRelay {
     }
 }
 
-private struct RecordingVerifier: PeerVerifying {
+struct RecordingVerifier: PeerVerifying {
     let refusals = Watched<[PeerRefusal]>([])
     private let real: SignedRelayVerifier
 
@@ -309,7 +309,7 @@ private struct DelayedVerifier: PeerVerifying {
     }
 }
 
-private final class RelayRun: Sendable {
+final class RelayRun: Sendable {
     let output = Watched("")
     let errors = Watched("")
     private let input = Pipe()

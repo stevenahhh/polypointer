@@ -9,14 +9,9 @@ struct InputFacts: Equatable, Sendable {
     var userData: Int64?
     /// Seconds since startup.
     var timestamp: TimeInterval
+}
 
-    init(sourcePID: Int64?, sourceStateID: Int64?, userData: Int64?, timestamp: TimeInterval) {
-        self.sourcePID = sourcePID
-        self.sourceStateID = sourceStateID
-        self.userData = userData
-        self.timestamp = timestamp
-    }
-
+extension InputFacts {
     init(_ event: NSEvent) {
         let origin = event.cgEvent
         self.init(

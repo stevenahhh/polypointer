@@ -2,7 +2,8 @@ import AppKit
 import SeatCore
 import SeatEngine
 
-/// Display links and timers that run now. Both are zero while no cursor moves and no prompt is open.
+/// Display links and timers that run now. Both are zero at rest: no cursor moves, no prompt is
+/// open, and the pause after the last look at the engine is over.
 public struct OverlayActivity: Equatable, Sendable {
     public let displayLinks: Int
     public let timers: Int
@@ -28,8 +29,8 @@ public final class SeatOverlay {
     private var displayObserver: (any NSObjectProtocol)?
 
     /// `control` is the app's `SeatHost`, and `limits` are the limits it was created with. Nothing
-    /// here resumes except a click on the resume prompt that `HardwareInputPolicy` accepts. `appItems` are menu items the
-    /// app adds, for example "Quit".
+    /// here resumes except a click on the resume prompt that `HardwareInputPolicy` accepts.
+    /// `appItems` are menu items the app adds, for example "Quit".
     public convenience init(
         control: any SeatControl, directory: any SeatDirectory, limits: EngineLimits = EngineLimits(),
         promptTimeout: Duration = .seconds(60), appItems: @escaping @MainActor () -> [NSMenuItem] = { [] }
@@ -76,7 +77,7 @@ public final class SeatOverlay {
         menu = StatusMenu(
             text: names.text, stop: { [weak self] in self?.stopAll() }, resume: { [weak self] in self?.askToResume() },
             openPermissions: { [weak self] in self?.openPermissions() },
-            letNextThrough: { [weak self] in self?.prompts.letNextThrough($0) }, appItems: appItems,
+            choose: { [weak self] in self?.prompts.choose($0) }, appItems: appItems,
             refresh: { [weak self] in
                 self?.watch.refresh()
                 self?.updateMenu()

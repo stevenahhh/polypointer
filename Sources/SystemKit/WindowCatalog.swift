@@ -76,10 +76,10 @@ public final class WindowCatalog: Sendable {
         /// Set while it is open whether the window still exists.
         var recheck: Recheck?
 
-        /// False when a recheck is running already.
-        mutating func beginRecheck(latestWasDestroyed: Bool) -> Bool {
+        /// False when a recheck is running already; that one then starts over.
+        mutating func beginRecheck() -> Bool {
             let isFirst = recheck == nil
-            recheck = Recheck(latestWasDestroyed: latestWasDestroyed || recheck?.latestWasDestroyed == true)
+            recheck = Recheck(mustStartOver: !isFirst)
             return isFirst
         }
     }
@@ -91,8 +91,8 @@ public final class WindowCatalog: Sendable {
     }
 
     private struct Recheck {
-        /// The latest followed element was destroyed, so a window that left the screen is closed.
-        let latestWasDestroyed: Bool
+        /// There was a new reason since the current round began, which that round may have missed.
+        let mustStartOver: Bool
     }
 
     private struct State {
@@ -100,7 +100,12 @@ public final class WindowCatalog: Sendable {
         var nextIncarnation: UInt64 = 0
     }
 
+    private struct TooManyElements: Error {}
+
     private static let watchTimeout = Duration.seconds(2)
+    /// An ordinary window needs one or two. An app that keeps replacing the element of a window ends
+    /// the watch with `lostWatches` instead of dropping an element that may be the right one.
+    static let maxFollowed = 4
     /// How long `watch` waits before it asks again when a window changed during the comparison.
     static let watchRetryDelays: [Duration] = [.milliseconds(100), .milliseconds(500)]
 
@@ -160,7 +165,9 @@ public final class WindowCatalog: Sendable {
     /// because one of them reports a move late. Then the element can belong to another window that
     /// has, or had, the frame of `window`: one that moved away while the app does not show `window`,
     /// or one that traded places with it, even if the app shows both. Titles that differ rule this
-    /// out. The frame of the element looks right until the late side has caught up.
+    /// out. The frame of the element looks right until the late side has caught up. A window that
+    /// replaced a closed one is also matched if the window server goes on listing the closed one on
+    /// screen after the recheck.
     public func match(_ window: WindowRef) throws -> WindowMatch<AXWindow> {
         let (found, shown) = try find(window)
         guard case .one(let one) = found else { return found }
@@ -193,8 +200,10 @@ public final class WindowCatalog: Sendable {
             return (shown.contains { $0.element == latest }, entry.incarnation)
         }
         guard let incarnation = stranger else { return isTrusted }
-        if isTrusted, (try? follow(found, as: window, incarnation: incarnation)) != nil { return true }
-        if change(window, incarnation, { $0.beginRecheck(latestWasDestroyed: false) }) == true {
+        if isTrusted, (try? follow(found, as: window, incarnation: incarnation)) != nil {
+            return change(window, incarnation) { $0.recheck == nil } ?? false
+        }
+        if change(window, incarnation, { $0.beginRecheck() }) == true {
             recheck(window, incarnation: incarnation)
         }
         return false
@@ -276,12 +285,14 @@ public final class WindowCatalog: Sendable {
     /// Stored before the subscription is made, so a close that arrives at once finds it.
     private func follow(_ shown: AXWindow, as window: WindowRef, incarnation: UInt64) throws {
         let element = shown.element
-        let isNew = change(window, incarnation) { entry in
+        let count = change(window, incarnation) { entry in
             let known = entry.followed.firstIndex { $0.element == element }.map { entry.followed.remove(at: $0) }
+            guard known != nil || entry.followed.count < Self.maxFollowed else { return Self.maxFollowed + 1 }
             entry.followed.append(known ?? Followed(element: element))
-            return known == nil
+            return known == nil ? entry.followed.count : 0
         }
-        guard isNew == true else { return }
+        guard let count, count > 0 else { return }
+        guard count <= Self.maxFollowed else { throw TooManyElements() }
         do {
             let observation = try accessibility.observeClose(of: shown, pid: window.pid) { [weak self] in
                 self?.elementDestroyed(element, followedAs: window, incarnation: incarnation)
@@ -305,8 +316,9 @@ public final class WindowCatalog: Sendable {
         }
     }
 
-    /// A window that is still on screen did not close: the window server is late, or the element
-    /// belonged to another window. Without a listing the notification is believed.
+    /// The close is believed at once only if no other followed element is left and the window is not on
+    /// screen, or there is no listing. Otherwise the element may have belonged to another window, or
+    /// the window server is late.
     private func elementDestroyed(_ element: AXElement, followedAs window: WindowRef, incarnation: UInt64) {
         let isListed = (try? windows()) != nil
         // Removed and marked in one step, or a match in between would trust a successor.
@@ -314,27 +326,28 @@ public final class WindowCatalog: Sendable {
             guard var entry = state.entries[window], entry.incarnation == incarnation,
                   let index = entry.followed.firstIndex(where: { $0.element == element })
             else { return false }
-            let wasLatest = index == entry.followed.count - 1
-            if wasLatest, !isListed || !entry.info.isOnScreen {
+            entry.followed.remove(at: index)
+            if entry.followed.isEmpty, !isListed || !entry.info.isOnScreen {
                 close(window, in: &state)
                 return false
             }
-            entry.followed.remove(at: index)
             defer { state.entries[window] = entry }
-            return entry.beginRecheck(latestWasDestroyed: wasLatest)
+            return entry.beginRecheck()
         }
         if needsRecheck { recheck(window, incarnation: incarnation) }
     }
 
     /// Gives a late window server time to stop listing the window, then looks for its element afresh.
+    /// Every destroyed element is followed by one complete round.
     private func recheck(_ window: WindowRef, incarnation: UInt64) {
         Task.detached { [weak self, clock] in
-            for delay in Self.watchRetryDelays {
-                guard (try? await clock.sleep(until: clock.now + delay)) != nil, let self,
-                      isStillOpen(window, incarnation: incarnation)
-                else { return }
-            }
-            await self?.watchAgain(window, incarnation: incarnation)
+            repeat {
+                for delay in Self.watchRetryDelays {
+                    guard (try? await clock.sleep(until: clock.now + delay)) != nil, let self,
+                          isStillOpen(window, incarnation: incarnation)
+                    else { return }
+                }
+            } while await self?.watchAgain(window, incarnation: incarnation) == false
         }
     }
 
@@ -342,22 +355,28 @@ public final class WindowCatalog: Sendable {
         let isListed = (try? windows()) != nil
         return state.withLock { state in
             guard let entry = state.entries[window], entry.incarnation == incarnation else { return false }
-            guard entry.recheck?.latestWasDestroyed == true, !isListed || !entry.info.isOnScreen else { return true }
+            guard entry.followed.isEmpty, !isListed || !entry.info.isOnScreen else { return true }
             close(window, in: &state)
             return false
         }
     }
 
-    private func watchAgain(_ window: WindowRef, incarnation: UInt64) async {
+    /// False when the recheck must start over.
+    private func watchAgain(_ window: WindowRef, incarnation: UInt64) async -> Bool {
         let result = try? await watch(window)
-        let isLost = change(window, incarnation) { entry in
+        let isDone = change(window, incarnation) { entry in
+            guard entry.recheck?.mustStartOver != true else {
+                entry.recheck = Recheck(mustStartOver: false)
+                return false
+            }
             entry.recheck = nil
-            // Empty also when the element that was just found is gone again.
-            guard result != .watching || entry.followed.isEmpty else { return false }
-            entry.followed = []
+            if result != .watching {
+                entry.followed = []
+                lost.yield(window)
+            }
             return true
         }
-        if isLost == true { lost.yield(window) }
+        return isDone ?? true
     }
 
     private func close(_ window: WindowRef, in state: inout State) {

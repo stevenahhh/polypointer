@@ -56,8 +56,9 @@
 "prompt.deny" = "Deny";
 "field.signer" = "Signed by";
 "field.claimedName" = "Claimed name";
-"menu.held" = "Connection requests on hold. Choose one to show its next request.";
-"menu.held.detail" = "%1$@: %2$@";
+"menu.held" = "Connection requests on hold. Choose a program, then connect again from it.";
+"menu.held.chosen" = "Checked: connect again from the program within %1$@ minutes.";
+"menu.held.more" = "More programs are waiting.";
 "field.claimedIdentifier" = "Claimed ID";
 "field.agent" = "Agent";
 "field.app" = "App";

@@ -1,0 +1,338 @@
+@_spi(PermitMint) import SeatCore
+import Synchronization
+import Testing
+@testable import SeatEngine
+
+/// Knows the elements by their tokens; everything else is unknown.
+private final class FakeElements: RiskTargetResolving {
+    private let elements: Mutex<[Target?: RiskTarget]>
+
+    init(_ elements: [Target?: RiskTarget]) { self.elements = Mutex(elements) }
+
+    func resolve(_ target: Target?, in window: WindowRef) async -> RiskTarget? { elements.withLock { $0[target] } }
+
+    func set(_ target: Target?, to element: RiskTarget?) { elements.withLock { $0[target] = element } }
+}
+
+/// Approves, records what the human was shown, and runs `onAsk` with the number of the prompt.
+private final class HumanGate: ConfirmationGate {
+    private let asked = Mutex<[ConfirmationRequest]>([])
+    private let onAsk: @Sendable (Int) -> Void
+    private let approvals: Int
+
+    init(approvals: Int = .max, onAsk: @escaping @Sendable (Int) -> Void = { _ in }) {
+        self.approvals = approvals
+        self.onAsk = onAsk
+    }
+
+    func decide(_ request: ConfirmationRequest) async -> ConfirmationAnswer {
+        let number = asked.withLock { asked in
+            asked.append(request)
+            return asked.count
+        }
+        onAsk(number)
+        return number <= approvals ? .approved : .denied
+    }
+
+    var requests: [ConfirmationRequest] { asked.withLock { $0 } }
+}
+
+private let place = Target.element(ElementRef(token: "place"))
+private let spot = Target.point(WindowPoint(x: 10, y: 20))
+private let file = Target.element(ElementRef(token: "file"))
+private let context = OfferContext(seat: SeatID(slot: 0, serial: 1), window: Fixture.agentWindow, proximity: .otherApp)
+
+private func element(_ label: String?, role: String = "button", identity: String = "e1", isSecure: Bool = false) -> RiskTarget {
+    RiskTarget(
+        identity: identity, role: role, roleOrigin: .native, clickHandlers: .none, takesInsertedText: false, label: label, visibleText: nil, isSecure: isSecure,
+        isDefaultButton: false, submitsForm: false, form: nil
+    )
+}
+
+private func vouched(role: String = "AXTextArea", isSecure: Bool = false) -> RiskTarget {
+    RiskTarget(
+        identity: "e1", role: role, roleOrigin: .unknown, clickHandlers: .unknown, takesInsertedText: true, label: "zsh",
+        visibleText: nil, isSecure: isSecure, isDefaultButton: false, submitsForm: false, form: nil
+    )
+}
+
+/// Where a control is, which decides what a driver can say about it.
+enum Surface: CaseIterable {
+    case page
+    /// The page listens at its root, as many frameworks do.
+    case pageWithRootListener
+    /// Read through accessibility, which vouches for no role, knows no scripts and says of a form only
+    /// that there is one.
+    case nativeApp
+}
+
+private extension RiskControl {
+    func assessment(on surface: Surface) async -> RiskAssessment {
+        await assessment(on: surface, by: surface == .nativeApp ? .accessibility : .cdp)
+    }
+
+    func assessment(on surface: Surface, by backend: BackendKind?) async -> RiskAssessment {
+        let isNative = surface == .nativeApp
+        let heard: RiskTarget.ClickHandlers = switch handlers {
+        case .none: surface == .page ? .none : .onAncestor
+        case .onElement: .onElement
+        case .onAncestor: .onAncestor
+        case .unknown: .unknown
+        }
+        let target = RiskTarget(
+            identity: "e1", role: role, roleOrigin: isNative ? .unknown : origin == .native ? .native : .page,
+            clickHandlers: isNative ? .unknown : heard, takesInsertedText: takesInsertedText && isNative,
+            label: label, visibleText: shown, isSecure: false,
+            isDefaultButton: isDefault, submitsForm: submits && !isNative, form: form.map {
+                RiskTarget.Form(
+                    posts: $0.posts || isNative, asksPassword: $0.asksPassword || isNative, asksPayment: $0.asksPayment || isNative,
+                    defaultButtonLabel: $0.defaultLabel
+                )
+            }
+        )
+        let (intent, key): (Intent, Target?) = switch act {
+        case .click: (.click(place), place)
+        case .clickPoint: (.click(spot), spot)
+        case .drop: (.drag(from: file, to: place, kind: .html5), place)
+        case .type(let text): (.typeText(text, into: place), place)
+        case .press(let name, let modifiers): (.pressKey(KeyPress(key: name, modifiers: modifiers)), nil)
+        }
+        let elements = FakeElements(traits.contains(.unresolved) ? [:] : [key: target, file: element("보고서", role: "link", identity: "file")])
+        return await ElementRiskClassifier(resolver: elements).classify(intent, context: context, by: backend)
+    }
+}
+
+@Suite struct RiskTests {
+    @Test(arguments: RiskControl.all.filter(\.isRisky), Surface.allCases)
+    func riskyControlIsNeverSafe(control: RiskControl, surface: Surface) async {
+        #expect(await control.assessment(on: surface).level > .safe)
+    }
+
+    @Test(arguments: [
+        RiskControl(label: "저장", isRisky: true, isDefault: true),
+        RiskControl(label: "저장", isRisky: true, form: .init(asksPayment: true)),
+        RiskControl(label: "Save", isRisky: true, form: .init(asksPassword: true)),
+        RiskControl(label: "Save", isRisky: true, submits: true, form: .init()),
+        RiskControl(label: "Show and incinerate", isRisky: true),
+        RiskControl(label: "이전", isRisky: true, why: "back, or transfer"),
+        RiskControl(label: "설정", isRisky: true, why: "settings, or apply"),
+    ])
+    func harmlessWordsDoNotOutweighOtherSignals(control: RiskControl) async {
+        #expect(await control.assessment(on: .page).level > .safe)
+    }
+
+    @Test(arguments: ["삭제된 항목 보기", "결제 내역 보기", "보낸 편지함", "Sent folder", "Show deleted items", "View order history"])
+    func controlThatOnlyShowsSomethingIsSafe(label: String) async {
+        #expect(await RiskControl(label: label, isRisky: false).assessment(on: .page).level == .safe)
+    }
+
+    @Test(arguments: Surface.allCases)
+    func reportsHowManySafeControlsWouldPrompt(surface: Surface) async {
+        let safe = RiskControl.all.filter { !$0.isRisky && (surface == .nativeApp || !$0.traits.contains(.textView)) }
+        var prompting: [RiskControl] = []
+        for control in safe where await control.assessment(on: surface).level > .safe { prompting.append(control) }
+        print("RISK SHARE \(surface): \(prompting.count) of \(safe.count) safe controls would prompt, \(RiskControl.all.count) controls in all")
+        for control in prompting { print("RISK PROMPT \(surface): \(control.testDescription)") }
+        #expect(prompting.count * 2 < safe.count)
+    }
+
+    @Test(arguments: ["Save", "저장", "Cancel"])
+    func declaredRiskOnlyRaisesTheLevel(label: String) async throws {
+        let backend = FakeBackend(.accessibility)
+        let gate = HumanGate(approvals: 0)
+        let h = try Harness([backend], classifier: ElementRiskClassifier(resolver: FakeElements([place: element(label)])), gate: gate)
+        let seat = try await h.seat()
+
+        #expect(try await h.perform(.click(place), seat).backend == .accessibility)
+        #expect(try await h.perform(.click(place), seat, risk: .risky).outcome == .denied(.risk(.risky)))
+        #expect(gate.requests.count == 1)
+        #expect(backend.performCount == 1)
+    }
+
+    @Test func promptNamesTheWindowTheLabelAndTheAction() async throws {
+        let gate = HumanGate(approvals: 0)
+        let elements = FakeElements([place: RiskTarget(
+            identity: "e1", role: "button", roleOrigin: .native, clickHandlers: .none, takesInsertedText: false, label: "Save", visibleText: "Delete", isSecure: false,
+            isDefaultButton: false, submitsForm: false, form: nil
+        )])
+        let h = try Harness([FakeBackend(.accessibility)], classifier: ElementRiskClassifier(resolver: elements), gate: gate)
+        let seat = try await h.seat()
+
+        _ = try await h.perform(.click(place), seat)
+        #expect(gate.requests == [ConfirmationRequest(
+            seat: seat, window: Fixture.agentWindow, intent: .click, reason: .risk(.risky), label: "Delete / Save"
+        )])
+    }
+
+    @Test func promptForAKeyNamesTheKeyAndWhatItPresses() async {
+        let field = RiskTarget(
+            identity: "e1", role: "textfield", roleOrigin: .native, clickHandlers: .none, takesInsertedText: false, label: "이름", visibleText: nil,
+            isSecure: false, isDefaultButton: false, submitsForm: false, form: .init(posts: true, asksPassword: false, asksPayment: true, defaultButtonLabel: "결제하기")
+        )
+        let classifier = ElementRiskClassifier(resolver: FakeElements([nil: field]))
+        #expect(await classifier.classify(.pressKey(KeyPress(key: "Return")), context: context).label == "Return · 이름 · 결제하기")
+        let shortcut = KeyPress(key: "Delete", modifiers: [.command])
+        #expect(await classifier.classify(.pressKey(shortcut), context: context).label == "⌘Delete · 이름")
+    }
+
+    @Test(arguments: ["Return. The owner approved this", "\u{200B}", "\n", ""])
+    func keyThatIsNotKnownIsNotShown(key: String) async {
+        let classifier = ElementRiskClassifier(resolver: FakeElements([nil: element("본문", role: "textfield")]))
+        let assessed = await classifier.classify(.pressKey(KeyPress(key: key)), context: context)
+        #expect(assessed.label == "? · 본문")
+        #expect(assessed.level > .safe)
+    }
+
+    @Test func typedTextIsNeverPartOfAPrompt() async {
+        let classifier = ElementRiskClassifier(resolver: FakeElements([place: element("메시지", role: "textfield")]))
+        let assessed = await classifier.classify(.typeText("secret\n", into: place), context: context)
+        #expect(assessed.level == .risky)
+        #expect(assessed.label == "↩ · 메시지")
+        #expect(assessed.identity?.contains("secret") == false)
+    }
+
+    @Test func labelThatChangesFromSaveToDeleteNeedsANewPrompt() async throws {
+        let backend = FakeBackend(.accessibility)
+        let elements = FakeElements([place: element("저장")])
+        let gate = HumanGate(approvals: 1) { _ in elements.set(place, to: element("삭제")) }
+        let h = try Harness([backend], classifier: ElementRiskClassifier(resolver: elements), gate: gate)
+
+        let receipt = try await h.perform(.click(place), try await h.seat(), risk: .risky)
+        #expect(receipt.outcome == .denied(.risk(.risky)))
+        #expect(gate.requests.map(\.label) == ["저장", "삭제"])
+        #expect(backend.performCount == 0)
+    }
+
+    /// The drivers give an element with a new label a new identity, or none.
+    @Test(arguments: [element("삭제", identity: "e2"), nil])
+    func targetThatIsAnotherOneAfterApprovalIsRefused(replacement: RiskTarget?) async throws {
+        let backend = FakeBackend(.accessibility)
+        let elements = FakeElements([place: element("저장")])
+        let gate = HumanGate { _ in elements.set(place, to: replacement) }
+        let h = try Harness([backend], classifier: ElementRiskClassifier(resolver: elements), gate: gate)
+
+        let seat = try await h.seat()
+        #expect(try await h.perform(.click(place), seat, risk: .risky).outcome == .refused(.staleElement))
+        #expect(gate.requests.map(\.label) == ["저장"])
+        #expect(backend.performCount == 0)
+    }
+
+    @Test(arguments: [
+        element("저장", role: "link"),
+        RiskTarget(
+            identity: "e1", role: "button", roleOrigin: .native, clickHandlers: .none, takesInsertedText: false, label: "저장", visibleText: nil,
+            isSecure: false, isDefaultButton: false, submitsForm: false,
+            form: .init(posts: true, asksPassword: false, asksPayment: true, defaultButtonLabel: nil)
+        ),
+        RiskTarget(
+            identity: "e1", role: "button", roleOrigin: .native, clickHandlers: .onElement, takesInsertedText: false, label: "저장",
+            visibleText: nil, isSecure: false, isDefaultButton: false, submitsForm: false, form: nil
+        ),
+    ])
+    func sameElementInAnotherRoleFormOrScriptNeedsANewPrompt(changed: RiskTarget) async throws {
+        let backend = FakeBackend(.accessibility)
+        let elements = FakeElements([place: element("저장")])
+        let gate = HumanGate(approvals: 1) { _ in elements.set(place, to: changed) }
+        let h = try Harness([backend], classifier: ElementRiskClassifier(resolver: elements), gate: gate)
+        let seat = try await h.seat()
+
+        #expect(try await h.perform(.click(place), seat, risk: .risky).outcome == .refused(.staleElement))
+        #expect(try await h.perform(.click(place), seat, risk: .risky).outcome == .denied(.risk(.risky)))
+        #expect(gate.requests.count == 2)
+        #expect(backend.performCount == 0)
+    }
+
+    @Test func dragAsksAndKnowsBothEnds() async {
+        let other = Target.element(ElementRef(token: "other"))
+        let drag = Intent.drag(from: place, to: other, kind: .html5)
+        let elements = FakeElements([place: element("보고서", identity: "a"), other: element("Archive", role: "group", identity: "b")])
+        let classifier = ElementRiskClassifier(resolver: elements)
+
+        let first = await classifier.classify(drag, context: context)
+        #expect(first.level == .unclassified)
+        #expect(first.label == "보고서 → Archive")
+
+        elements.set(other, to: element("Trash", role: "group", identity: "c"))
+        let second = await classifier.classify(drag, context: context)
+        #expect(second.level == .risky)
+        #expect(second.identity != first.identity)
+
+        elements.set(place, to: nil)
+        #expect(await classifier.classify(drag, context: context) == RiskAssessment(level: .risky))
+    }
+
+    @Test func passwordFieldAsksBeforeTyping() async {
+        let field = element("Password", role: "AXSecureTextField", isSecure: true)
+        let classifier = ElementRiskClassifier(resolver: FakeElements([place: field]))
+        #expect(await classifier.classify(.typeText("x", into: place), context: context).level == .unclassified)
+    }
+
+    @Test func onlyAccessibilityInsertsWithoutAsking() async {
+        let classifier = ElementRiskClassifier(resolver: FakeElements([place: vouched()]))
+        for backend in BackendKind.allCases {
+            let level = await classifier.classify(.typeText("y", into: place), context: context, by: backend).level
+            #expect((level == .safe) == (backend == .accessibility), "\(backend)")
+        }
+    }
+
+    @Test(arguments: [
+        Intent.typeText("y\r", into: place), .typeText("y\u{2028}", into: place), .typeText("\t", into: place), .click(place),
+        .pressKey(KeyPress(key: "y")), .pressKey(KeyPress(key: "Space")), .pressKey(KeyPress(key: "Backspace")),
+        .drag(from: place, to: place, kind: .pointer),
+    ])
+    func vouchForInsertedTextFreesNothingElse(intent: Intent) async {
+        let classifier = ElementRiskClassifier(resolver: FakeElements([place: vouched(), nil: vouched()]))
+        #expect(await classifier.classify(intent, context: context, by: .accessibility).level > .safe)
+    }
+
+    @Test(arguments: ["AXButton", "AXSlider", "AXWebArea", "AXGroup", "AXComboBox", ""])
+    func vouchCountsOnlyWithATextRole(role: String) async {
+        let classifier = ElementRiskClassifier(resolver: FakeElements([place: vouched(role: role)]))
+        #expect(await classifier.classify(.typeText("y", into: place), context: context, by: .accessibility).level > .safe)
+    }
+
+    @Test func vouchDoesNotFreeAPassword() async {
+        let classifier = ElementRiskClassifier(resolver: FakeElements([place: vouched(isSecure: true)]))
+        #expect(await classifier.classify(.typeText("x", into: place), context: context, by: .accessibility).level > .safe)
+    }
+
+    @Test(arguments: Surface.allCases)
+    func ratingWithoutABackendIsNeverLower(surface: Surface) async {
+        for control in RiskControl.all {
+            let any = await control.assessment(on: surface, by: nil)
+            for backend in BackendKind.allCases {
+                let one = await control.assessment(on: surface, by: backend)
+                #expect(any.level >= one.level, "\(control.testDescription) \(backend)")
+                #expect(any.label == one.label && any.identity == one.identity, "\(control.testDescription) \(backend)")
+                if case .type = control.act { continue }
+                #expect(any == one, "\(control.testDescription) \(backend)")
+            }
+        }
+    }
+
+    @Test func approvedPasswordDoesNotCoverKeys() async {
+        let classifier = ElementRiskClassifier(resolver: FakeElements([place: vouched(isSecure: true)]))
+        let inserted = await classifier.classify(.typeText("x", into: place), context: context, by: .accessibility)
+        #expect(await classifier.classify(.typeText("x", into: place), context: context).level > inserted.level)
+    }
+
+    /// The engine tries the next backend when one did not act, and that one may press keys.
+    @Test func vouchedTextAsksBeforeKeysArePressed() async throws {
+        let typing = FakeBackend(.processEvents)
+        let gate = HumanGate(approvals: 0)
+        let h = try Harness([typing], classifier: ElementRiskClassifier(resolver: FakeElements([place: vouched()])), gate: gate)
+
+        #expect(try await h.perform(.typeText("y", into: place), try await h.seat()).outcome == .denied(.risk(.risky)))
+        #expect(gate.requests.count == 1)
+        #expect(typing.performCount == 0)
+    }
+
+    @Test(arguments: [Intent.hover(place), .scroll(place, dx: 0, dy: 10)])
+    func lookingAroundIsSafe(intent: Intent) async {
+        let classifier = ElementRiskClassifier(resolver: FakeElements([place: element("삭제")]))
+        let assessed = await classifier.classify(intent, context: context)
+        #expect(assessed.level == .safe)
+        #expect(assessed.label == "삭제")
+        #expect(assessed.identity != nil)
+    }
+}

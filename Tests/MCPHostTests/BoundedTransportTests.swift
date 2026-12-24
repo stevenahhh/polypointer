@@ -34,13 +34,19 @@ private actor FakeWriter: Transport {
 /// A transport over one end of a socket pair, and what it read and reported as written.
 private final class Line: Sendable {
     let transport: BoundedTransport
+    let messages: AsyncThrowingStream<Data, any Error>
+    let leased = Watched<WindowRef?>(nil)
     let read = Watched<[String]>([])
     let ended = Signal()
+    let failed = Signal()
     let written = Watched<[Data]>([])
     private let own: Int32
     private let peer: Watched<Int32?>
 
-    init(limit: Int, writer: FakeWriter = FakeWriter()) async throws {
+    init(
+        limit: Int, writer: FakeWriter = FakeWriter(), messageBytes: Int = SeatServerLimits().messageBytes,
+        heldBytes: Int = SeatServerLimits().heldBytes, iterating: Bool = true
+    ) async throws {
         var ends: [Int32] = [0, 0]
         try #require(socketpair(AF_UNIX, SOCK_STREAM, 0, &ends) == 0)
         try #require(fcntl(ends[0], F_SETFL, O_NONBLOCK) == 0)
@@ -48,16 +54,19 @@ private final class Line: Sendable {
         peer = Watched(ends[1])
         var limits = SeatServerLimits()
         limits.unansweredRequests = limit
-        transport = BoundedTransport(writer, reading: own, clock: ManualClock(), limits: limits, written: { [written] data in
+        limits.messageBytes = messageBytes
+        limits.heldBytes = heldBytes
+        transport = BoundedTransport(writer, reading: own, clock: ManualClock(), limits: limits, leasedWindow: { [leased] in leased.value }, written: { [written] data in
             written.update { $0.append(data) }
         })
-        let messages = await transport.receive()
-        Task { [read, ended] in
+        messages = await transport.receive()
+        guard iterating else { return }
+        Task { [messages, read, ended, failed] in
             defer { ended.fire() }
             do {
                 for try await message in messages { read.update { $0.append(String(decoding: message, as: UTF8.self)) } }
             } catch {
-                Issue.record(error)
+                failed.fire()
             }
         }
     }
@@ -77,9 +86,12 @@ private final class Line: Sendable {
         try await transport.send(Data(message.utf8), options: TransportSendOptions())
     }
 
-    func paused(after count: Int, at location: SourceLocation = #_sourceLocation) async throws {
-        try await within(at: location) { while !(await self.transport.isPaused && self.read.value.count == count) { await Task.yield() } }
+    /// Waits until the server got `count` messages and others are held back.
+    func holds(after count: Int, at location: SourceLocation = #_sourceLocation) async throws {
+        try await within(at: location) { while !(await self.transport.isHolding && self.read.value.count == count) { await Task.yield() } }
     }
+
+    func endInput() { shutdown(peer.value!, SHUT_WR) }
 
     /// Ends the reading before the descriptor goes away.
     func finish() async throws {
@@ -89,20 +101,27 @@ private final class Line: Sendable {
     }
 
     static func request(_ id: Int) -> String { #"{"id":\#(id),"jsonrpc":"2.0","method":"ping"}"# }
+    static func batch(_ messages: String...) -> String { "[" + messages.joined(separator: ",") + "]" }
+
+    /// The ids in the batch that the server got as its message at `index`.
+    func ids(at index: Int) throws -> [Int] {
+        try JSONDecoder().decode([Value].self, from: Data(read.value[index].utf8)).compactMap { $0.objectValue?["id"]?.intValue }
+    }
+
     static func cancel(_ id: Int) -> String {
         #"{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":\#(id)}}"#
     }
 }
 
 @Suite struct BoundedTransportTests {
-    @Test func readingStopsAtTheLimitAndGoesOnWithEachAnswer() async throws {
+    @Test func messagesWaitAtTheLimitAndStartInOrderWithEachAnswer() async throws {
         let line = try await Line(limit: 3)
-        line.send(Line.request(1), Line.request(2), Line.request(3), Line.request(4), Line.request(5))
-        try await line.paused(after: 3)
+        line.send(Line.request(1), Line.request(2), Line.request(3), Line.request(4), Line.request(5), Line.request(6))
+        try await line.holds(after: 3)
         try await line.answer(2)
-        try await line.paused(after: 4)
+        try await line.holds(after: 4)
         try await line.answer(1)
-        try await line.paused(after: 5)
+        try await line.holds(after: 5)
         #expect(line.read.value == (1...5).map(Line.request))
         try await line.finish()
     }
@@ -115,43 +134,93 @@ private final class Line: Sendable {
         let answer = Task { try await line.answer(1) }
         try await writer.entered.wait { $0 == 1 }
         line.send(Line.request(2), Line.request(3), Line.request(4))
-        try await line.paused(after: 2)
+        try await line.holds(after: 2)
         gate.fire()
         try await within { try await answer.value }
-        try await line.paused(after: 3)
+        try await line.holds(after: 3)
         try await line.finish()
     }
 
-    /// The SDK never answers a cancelled request.
-    @Test func aCancelledRequestNoLongerCounts() async throws {
+    /// The SDK never answers a cancelled request, so its place is free.
+    @Test func aCancellationOvertakesWhatWaitsAndFreesItsPlace() async throws {
+        let line = try await Line(limit: 2)
+        line.send(Line.request(1), Line.request(2), Line.request(3), Line.request(4))
+        try await line.holds(after: 2)
+        line.send(Line.cancel(1))
+        try await line.holds(after: 4)
+        #expect(line.read.value.count == 4)
+        let third = try JSONDecoder().decode(Value.self, from: Data(line.read.value[2].utf8))
+        #expect(third == ["jsonrpc": "2.0", "method": "notifications/cancelled", "params": ["requestId": 1]])
+        #expect(line.read.value[3] == Line.request(3))
+        try await line.finish()
+    }
+
+    @Test func aRequestCancelledBeforeItStartedNeverStarts() async throws {
         let line = try await Line(limit: 3)
-        line.send(Line.request(1), Line.request(2), Line.cancel(1), Line.request(3), Line.request(4), Line.request(5))
-        try await line.paused(after: 5)
+        line.send(Line.batch(Line.request(1), Line.request(2), Line.request(3)))
+        line.send(Line.request(4), Line.batch(Line.request(5), Line.request(6)), Line.request(7), Line.request(8))
+        try await line.holds(after: 1)
+        // In a batch, too, a cancellation counts at once.
+        line.send(Line.cancel(4), Line.batch(Line.cancel(5), Line.request(9), Line.cancel(9)), Line.cancel(7), Line.request(10))
+        // Its effect shows that everything before it was read. It frees one place.
+        line.send(Line.cancel(1))
+        try await line.holds(after: 3)
+        #expect(try line.ids(at: 2) == [6])
+        try await line.answer(2, 3)
+        try await line.read.wait { $0.count == 5 }
+        #expect(line.read.value.suffix(2) == [Line.request(8), Line.request(10)])
+        try await line.finish()
+    }
+
+    @Test func aRequestIsForTheWindowThatWasLeasedWhenItStarted() async throws {
+        let line = try await Line(limit: 2)
+        line.leased.update { $0 = FakeCatalog.first }
+        line.send(Line.request(1), Line.request(2), Line.request(3))
+        try await line.holds(after: 2)
+        line.leased.update { $0 = FakeCatalog.second }
+        #expect(await line.transport.window(of: 1) == FakeCatalog.first)
+        try await line.answer(1)
+        try await line.read.wait { $0.count == 3 }
+        #expect(await line.transport.window(of: 1) == nil)
+        #expect(await line.transport.window(of: 2) == FakeCatalog.first)
+        #expect(await line.transport.window(of: 3) == FakeCatalog.second)
         try await line.finish()
     }
 
     @Test func theRequestsOfABatchCountOneByOneUntilItsOneAnswer() async throws {
         let line = try await Line(limit: 4)
-        let batch = "[" + [Line.request(1), Line.request(2), Line.request(3)].joined(separator: ",") + "]"
-        line.send(batch, Line.cancel(2), Line.request(4), Line.request(5), Line.request(6), Line.request(7), Line.request(8))
-        try await line.paused(after: 4)
-        try await line.answer(1, 3)
-        try await line.paused(after: 6)
+        line.send(Line.batch(Line.request(1), Line.request(2), Line.request(3)), Line.request(4), Line.request(5), Line.request(6))
+        try await line.holds(after: 2)
+        try await line.answer(1, 2, 3)
+        try await line.read.wait { $0.count == 4 }
         try await line.finish()
     }
 
-    @Test func aBatchAtTheLimitIsReadAndALargerOneIsRefused() async throws {
+    @Test func aBatchAtTheLimitStartsAndALargerOneIsRefused() async throws {
         let line = try await Line(limit: 2)
-        let allowed = "[" + [Line.request(1), Line.request(2)].joined(separator: ",") + "]"
-        let refused = "[" + [Line.request(3), Line.cancel(1), Line.request(4)].joined(separator: ",") + "]"
-        line.send(allowed, refused, Line.request(5))
-        try await line.paused(after: 1)
+        let allowed = Line.batch(Line.request(1), Line.request(2))
+        line.send(allowed, Line.batch(Line.request(3), Line.cancel(1), Line.request(4)), Line.request(5))
+        try await line.holds(after: 1)
         try await line.answer(1, 2)
         try await line.read.wait { $0.count == 2 }
         #expect(line.read.value == [allowed, Line.request(5)])
-        let answer = try JSONDecoder().decode([Value].self, from: #require(line.written.value.last))
+        let written = try await line.written.wait { $0.count == 2 }
+        let answer = try JSONDecoder().decode([Value].self, from: written[1])
         #expect(answer.map { $0.objectValue?["id"] } == [3, 4])
         #expect(answer.allSatisfy { $0.objectValue?["error"]?.objectValue?["code"] == -32600 })
+        try await line.finish()
+    }
+
+    /// The SDK would drop some of its own error answers to such ids, and their places stay taken.
+    @Test func aRequestWithAVeryLongIDIsRefused() async throws {
+        let line = try await Line(limit: 1)
+        let longest = String(repeating: "i", count: BoundedTransport.longestID)
+        line.send(#"{"id":"\#(longest)i","jsonrpc":"2.0","method":"ping"}"#, #"{"id":"\#(longest)","jsonrpc":"2.0","method":"ping"}"#)
+        try await line.read.wait { $0.count == 1 }
+        #expect(line.read.value[0].contains(#""\#(longest)""#))
+        let answer = try JSONDecoder().decode(Value.self, from: #require(line.written.value.first)).objectValue
+        #expect(answer?["id"] == .string(longest + "i"))
+        #expect(answer?["error"]?.objectValue?["code"] == -32600)
         try await line.finish()
     }
 
@@ -159,27 +228,95 @@ private final class Line: Sendable {
         let line = try await Line(limit: 1)
         let notification = #"{"jsonrpc":"2.0","method":"notifications/initialized"}"#
         line.send(notification, notification, #"{"id":9,"jsonrpc":"2.0","result":{}}"#, Line.request(1), Line.request(2))
-        try await line.paused(after: 4)
+        try await line.holds(after: 4)
         try await line.finish()
     }
 
-    @Test func aClientThatLeavesDuringAPauseEndsTheReading() async throws {
+    /// Whether the client only ended its input or is gone; nothing that waited starts any more.
+    @Test(arguments: [false, true]) func theEndOfTheInputIsHeardWhileMessagesWait(_ leaves: Bool) async throws {
         let line = try await Line(limit: 1)
         line.send(Line.request(1), Line.request(2))
-        try await line.paused(after: 1)
-        line.hangUp()
+        try await line.holds(after: 1)
+        if leaves { line.hangUp() } else { line.endInput() }
         try await line.ended.wait()
         #expect(line.read.value == [Line.request(1)])
         try await line.finish()
     }
 
-    @Test func disconnectingEndsAPause() async throws {
-        let line = try await Line(limit: 1)
-        line.send(Line.request(1), Line.request(2))
-        try await line.paused(after: 1)
+    /// With too many bytes waiting nobody reads, and the end of the input must still be heard.
+    @Test(arguments: [false, true]) func theEndOfTheInputIsHeardWhileNobodyReads(_ leaves: Bool) async throws {
+        let line = try await Line(limit: 1, heldBytes: 1000)
+        line.send(Line.request(1))
+        try await line.read.wait { $0.count == 1 }
+        for id in 2...10 { line.send(Line.request(id)) }
+        try await within { while await line.transport.isReading { await Task.yield() } }
+        if leaves { line.hangUp() } else { line.endInput() }
+        try await line.ended.wait()
+        #expect(line.read.value == [Line.request(1)])
+        try await line.finish()
+    }
+
+    @Test func readingGoesOnOnceFewerBytesWait() async throws {
+        let line = try await Line(limit: 1, heldBytes: 1000)
+        for id in 1...10 { line.send(Line.request(id)) }
+        try await within { while await line.transport.isReading { await Task.yield() } }
+        for id in 1...10 {
+            try await line.read.wait { $0.count == id }
+            try await line.answer(id)
+        }
+        #expect(line.read.value == (1...10).map(Line.request))
+        try await line.finish()
+    }
+
+    @Test func disconnectingEndsTheReadingWhileMessagesWait() async throws {
+        let line = try await Line(limit: 1, heldBytes: 1000)
+        for id in 1...10 { line.send(Line.request(id)) }
+        try await within { while await line.transport.isReading { await Task.yield() } }
         try await within { await line.transport.disconnect() }
         try await line.ended.wait()
         try await line.finish()
+    }
+
+    /// The server was busy when the connection was cut, and asks for the next message afterwards.
+    @Test func nothingThatWaitedStartsAfterTheConnectionWasCut() async throws {
+        let line = try await Line(limit: 1, heldBytes: 1, iterating: false)
+        line.send(Line.request(1))
+        try await within { while await line.transport.isReading { await Task.yield() } }
+        try await within { await line.transport.disconnect() }
+        try await within { for try await message in line.messages { Issue.record("started \(message.count) bytes") } }
+        try await line.finish()
+    }
+
+    /// Cuts the connection at another point of the reading each time.
+    @Test func nothingReadWhileTheConnectionIsCutStarts() async throws {
+        for round in 0..<100 {
+            let line = try await Line(limit: 1, iterating: false)
+            for id in 1...150 { line.send(Line.request(id)) }
+            for _ in 0..<round { await Task.yield() }
+            try await within { await line.transport.disconnect() }
+            let started = Watched(0)
+            try await within { for try await _ in line.messages { started.update { $0 += 1 } } }
+            #expect(started.value == 0)
+            try await line.finish()
+        }
+    }
+
+    /// The whole line arrives in one read, so it is judged as a complete line.
+    @Test func aCompleteLineAboveTheLimitEndsTheReadingAndOneAtTheLimitDoesNot() async throws {
+        let request = Line.request(1)
+        for extra in [0, 1] {
+            let line = try await Line(limit: 2, messageBytes: 100)
+            line.send(request + String(repeating: " ", count: 100 + extra - request.utf8.count), Line.request(2))
+            if extra == 0 {
+                try await line.read.wait { $0.count == 2 }
+                #expect(!line.failed.value)
+            } else {
+                try await line.ended.wait()
+                #expect(line.failed.value)
+                #expect(line.read.value.isEmpty)
+            }
+            try await line.finish()
+        }
     }
 
     @Test func aMessageIsReportedOnlyAfterItWasWritten() async throws {
@@ -242,7 +379,7 @@ private final class Line: Sendable {
         try await host.stop()
     }
 
-    @Test func theServerStopsWhileAFloodIsPaused() async throws {
+    @Test func theServerStopsDuringAFlood() async throws {
         let host = try await Host()
         let client = try host.client(reading: false)
         _ = Self.flood(client, 1000)

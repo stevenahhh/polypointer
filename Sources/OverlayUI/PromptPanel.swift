@@ -62,6 +62,12 @@ final class PromptView: NSView {
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 12
+        if let reason = content.repeatReason {
+            stack.addArrangedSubview(NSTextField.wrapping(
+                reason, font: .systemFont(ofSize: 12), color: .labelColor, width: Self.innerWidth
+            ))
+            stack.setCustomSpacing(4, after: title)
+        }
         if !content.rows.isEmpty { stack.addArrangedSubview(Self.grid(content.rows)) }
         let notes = NSStackView(views: content.notes.map {
             NSTextField.wrapping($0, font: .systemFont(ofSize: 12), color: .secondaryLabelColor, width: Self.innerWidth)

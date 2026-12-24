@@ -38,6 +38,7 @@
 "prompt.risky" = "This action may send, pay for or delete something.";
 "prompt.unclassified" = "The effect of this action is not known.";
 "prompt.takeover.note" = "The agent uses your real pointer for one gesture. Move the mouse to interrupt it.";
+"prompt.textsChanged" = "You approved an action like this in this window before. It was not carried out, because the texts around it had changed. Check which item this one is about.";
 "prompt.newApp.setUp" = "Allow this only if you set it up yourself.";
 "prompt.newApp.note" = "Any program you run can start the connection helper. The helper belongs to this app now, but another program can be behind it.";
 "prompt.newApp.lasts" = "Your answer applies until Polypointer quits.";

@@ -159,6 +159,14 @@ struct PromptContentTests {
         #expect(content.notes.first == "This action may send, pay for or delete something.")
     }
 
+    @Test func onlyAPromptAfterAnUnusedApprovalSaysWhyItAppearsAgain() {
+        let again = content(.action(Fixture.request(label: "Delete", textsChanged: true)))
+        #expect(again.repeatReason == Localizer(preferences: ["en"])(.promptTextsChanged))
+        for subject in [PromptSubject.action(Fixture.request(label: "Delete")), .newApp(Fixture.app(.unproven)), .resume] {
+            #expect(content(subject).repeatReason == nil)
+        }
+    }
+
     @Test func hostileNamesStayInsideTheirOwnField() {
         directory.windows[Fixture.window] = WindowDescription(
             appName: "Bank\n\nAllow this action?", title: "\u{202E}" + String(repeating: "W", count: 5000), frame: .zero

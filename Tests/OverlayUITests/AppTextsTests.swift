@@ -27,8 +27,8 @@ struct AppTextsTests {
         String(repeating: "A\u{0302}\u{0302}\u{0302}g\u{0323}\u{0323}\u{0323}", count: 40),
     ]
 
-    private func content(_ surroundings: Surroundings, _ intent: IntentKind = .click) -> PromptContent {
-        let request = Fixture.request(label: "Delete", intent: intent, surroundings: surroundings)
+    private func content(_ surroundings: Surroundings, _ intent: IntentKind = .click, again: Bool = false) -> PromptContent {
+        let request = Fixture.request(label: "Delete", intent: intent, surroundings: surroundings, textsChanged: again)
         return PromptContent(.action(request), names: SeatNames(directory: FakeDirectory(), text: Localizer(preferences: ["en"])))
     }
 
@@ -36,8 +36,8 @@ struct AppTextsTests {
         try #require(content(surroundings, intent).rows[2].nearby)
     }
 
-    private func view(_ surroundings: Surroundings) -> PromptView {
-        let view = PromptView(content(surroundings), onDown: { _, _ in }, onUp: { _, _ in })
+    private func view(_ surroundings: Surroundings, again: Bool = false) -> PromptView {
+        let view = PromptView(content(surroundings, again: again), onDown: { _, _ in }, onUp: { _, _ in })
         view.layoutSubtreeIfNeeded()
         return view
     }
@@ -130,7 +130,7 @@ struct AppTextsTests {
 
     /// VoiceOver finds the cells of the fields, not the fields.
     @Test func voiceOverReadsThePromptInTheOrderInWhichItIsSeen() throws {
-        let view = view(Surroundings(["Alice Kim", Self.unreadable, "Design team"]))
+        let view = view(Surroundings(["Alice Kim", Self.unreadable, "Design team"]), again: true)
         // Never shown. Without a window the fields have no place on the screen, by which AppKit orders them.
         let panel = OverlayPanel(level: .statusBar, clickThrough: false)
         panel.contentView = view
@@ -138,8 +138,9 @@ struct AppTextsTests {
         view.layoutSubtreeIfNeeded()
         let cells = try #require(view.accessibilityChildrenInNavigationOrder()).compactMap { $0 as? NSCell }
         let read = cells.compactMap { $0.accessibilityValue() as? String }
-        #expect(Array(read.prefix(15)) == [
-            "Allow this action?", "Agent", "Agent 1", "Action", "Click", "Target", "Delete",
+        let reason = Localizer(preferences: ["en"])(.promptTextsChanged)
+        #expect(Array(read.prefix(16)) == [
+            "Allow this action?", reason, "Agent", "Agent 1", "Action", "Click", "Target", "Delete",
             "What the app shows around the target", "From the app: Alice Kim", "Unreadable text", "From the app: Design team",
             "App", "Editor", "Window", "Notes",
         ])

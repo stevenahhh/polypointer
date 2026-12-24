@@ -309,6 +309,19 @@ struct PageScriptTests {
         #expect(around["texts"]?.array?.compactMap(\.string) == texts, "\(around)")
     }
 
+    /// A frame of another site shows a person something that nobody here can read. One that shows nothing does not matter.
+    @Test(arguments: [
+        ("style='width:200px;height:50px'", nil), ("title=Order style='width:200px;height:50px'", nil), ("style='display:none'", ["Delete?"]),
+        ("style='width:1px;height:1px;border:0'", ["Delete?"]), ("style='visibility:hidden'", ["Delete?"]),
+    ] as [(String, [String]?)])
+    func aFrameThatCannotBeReadMakesTheTextsUnknown(attributes: String, texts: [String]?) async throws {
+        for (open, close) in [("<div role=dialog>", "</div>"), ("<ul><li>", "</li><li>Other</li></ul>")] {
+            let page = try await ScriptPage("\(open)Delete? <iframe sandbox srcdoc='<p>Anna</p>' \(attributes)></iframe><button>T</button>\(close)")
+            let around = try await page.read("return r.signals('\(try await page.token("T"))')")
+            #expect(around["texts"]?.array?.compactMap(\.string) == texts, "\(open)")
+        }
+    }
+
     @Test func theLastItemOfAListStaysOne() async throws {
         let page = try await ScriptPage("""
             <div id=list><div><h3>One</h3><button>T</button></div><div><h3>Two</h3><button>T</button></div></div>

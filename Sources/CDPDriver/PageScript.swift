@@ -587,11 +587,11 @@ enum PageScript {
       };
       // Everything that a person reads in `scope` outside of `el`, nearest to it first. `texts` tell what it is about;
       // the names of other controls do not, and stand in `rest`. `states` counts the changes of every field, box and
-      // list. Null when there is too much to read.
+      // list. Null when there is too much to read, or a frame that shows something and cannot be read.
       const textsAround = (el, scope) => {
         const found = [], states = [], path = [];
         for (let at = el; at && at !== scope; at = parentOf(at)) path.push(at);
-        let nodes = 0, length = 0, run = '', owner = scope, inControl = false, frame = null;
+        let nodes = 0, length = 0, run = '', owner = scope, inControl = false, frame = null, isWhole = true;
         const add = (text, at) => {
           const shown = squash(text);
           if (shown) found.push({ text: shown, inControl, rank: [...path, scope].findIndex((outer) => contains(outer, frame ?? at)) });
@@ -613,7 +613,8 @@ enum PageScript {
           const isShown = style.visibility === 'visible', before = [owner, inControl, frame], isJoined = JOINED.has(tag);
           if (!isJoined) { flush(); owner = node; }
           inControl ||= role === 'button';
-          const inner = isFrame(node) && frameDocument(node);
+          const inner = isFrame(node) && frameDocument(node), area = call(node, 'getBoundingClientRect');
+          if (isFrame(node) && !inner && isShown && area.width > 1 && area.height > 1) isWhole = false;
           if (tag === 'img') add(textFrom(node, 'alt'), node);
           else if (tag === 'select') add(valueOf(node, role), node);
           else if (buttonText(node) !== null) add(buttonText(node), node);
@@ -630,7 +631,7 @@ enum PageScript {
         };
         visit(scope, true);
         flush();
-        if (nodes > MAX_NODES / 10 || length > 20000) return null;
+        if (!isWhole || nodes > MAX_NODES / 10 || length > 20000) return null;
         const told = (isRest) => found.filter((item) => item.inControl === isRest).sort((a, b) => a.rank - b.rank).map(({ text }) => text);
         return { texts: told(false), rest: told(true), states: states.join(' ') };
       };

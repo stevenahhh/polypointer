@@ -105,10 +105,18 @@ private extension RiskTarget {
         return RiskWords.isSafe(name) && (inDialogOrBar == .yes || !RiskWords.closesOrSaves(name))
     }
 
+    /// Cancel and Close leave the dialog they stand in and send nothing, so neither the fields of the dialog
+    /// nor being its default button count against them. A submit button sends the form whatever its name is.
+    var onlyLeavesDialog: Bool {
+        Self.actionRoles.contains(role) && inDialogOrBar == .yes && inItem == .no && !submitsForm
+            && !texts.isEmpty && texts.allSatisfy(RiskWords.onlyCloses)
+    }
+
     var clickLevel: RiskLevel {
         // The click only places the caret. The name tells what to write there, not what the click does.
         if isText, clickHandlers == .none, !submitsForm, !isDefaultButton { return .safe }
         if saysRisky { return .risky }
+        if onlyLeavesDialog { return .safe }
         if let form, form.asksPayment || form.asksPassword { return .risky }
         guard Self.actionRoles.contains(role), !texts.isEmpty, texts.allSatisfy(isHarmlessHere) else { return .risky }
         // What a default button agrees to stands in the dialog, not on the button.

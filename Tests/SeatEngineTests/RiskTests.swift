@@ -108,7 +108,7 @@ private extension RiskControl {
             identity: "e1", role: role, roleOrigin: isNative ? .unknown : origin == .native ? .native : .page,
             clickHandlers: isNative ? .unknown : heard, takesInsertedText: takesInsertedText && isNative,
             label: label, visibleText: shown, surroundings: surroundings ?? Surroundings(near), inItem: itemFact, inDialogOrBar: standFact, isSecure: false,
-            isDefaultButton: isDefault, submitsForm: submits && !isNative, form: form.map {
+            isDefaultButton: isDefault, submitsForm: submits, form: form.map {
                 RiskTarget.Form(
                     posts: $0.posts || isNative, asksPassword: $0.asksPassword || isNative, asksPayment: $0.asksPayment || isNative,
                     defaultButtonLabel: $0.defaultLabel

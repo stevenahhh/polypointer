@@ -12,7 +12,8 @@ enum RiskWords {
     ]
 
     /// Safe only in a dialog or toolbar. Elsewhere they cancel an order, close an account or save a payment.
-    private static let closing: Set<String> = ["저장", "취소", "닫기", "save", "cancel", "close"]
+    private static let closing: Set<String> = saving.union(["취소", "닫기", "cancel", "close"])
+    private static let saving: Set<String> = ["저장", "save"]
 
     /// Names that change nothing but what is on the screen, whatever item they stand in.
     private static let showing: Set<String> = ["미리보기", "펼치기", "접기", "preview", "expand", "collapse"]
@@ -65,15 +66,20 @@ enum RiskWords {
         return scalars.count == 1 && scalars.first.map(closingSigns.contains) == true
     }
 
-    /// One of the words of `closing` or one of the signs for it alone. A word may have 하기 at its end and punctuation or math signs around
-    /// it, as in 취소하기, "Cancel…" or "× Close". With another word or sign it is a name nobody knows, such as
-    /// "Save as", "Cancel order" or one with an emoji, and asks everywhere.
-    static func closesOrSaves(_ text: String) -> Bool {
-        if isClosingSign(text) { return true }
+    static func closesOrSaves(_ text: String) -> Bool { closingWord(in: text) != nil }
+
+    static func onlyCloses(_ text: String) -> Bool { closingWord(in: text).map { !saving.contains($0) } ?? false }
+
+    /// The word of `closing` that the label is, or "close" for a sign. A word may have 하기 at its end and
+    /// punctuation or math signs around it, as in 취소하기, "Cancel…" or "× Close". With another word or sign it
+    /// is a name nobody knows, such as "Save as", "Cancel order" or one with an emoji, and asks everywhere.
+    private static func closingWord(in text: String) -> String? {
+        if isClosingSign(text) { return "close" }
         let plain = text.precomposedStringWithCanonicalMapping.lowercased()
-        let word = plain.unicodeScalars.drop(while: isMark).reversed().drop(while: isMark).reversed()
-        let name = String(String.UnicodeScalarView(word))
-        return closing.contains(name) || (name.hasSuffix("하기") && closing.contains(String(name.dropLast(2))))
+        let bare = plain.unicodeScalars.drop(while: isMark).reversed().drop(while: isMark).reversed()
+        let name = String(String.UnicodeScalarView(bare))
+        let word = name.hasSuffix("하기") ? String(name.dropLast(2)) : name
+        return closing.contains(word) ? word : nil
     }
 
     private static func isMark(_ scalar: Unicode.Scalar) -> Bool {

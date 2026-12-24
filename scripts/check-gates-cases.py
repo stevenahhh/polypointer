@@ -40,6 +40,7 @@ KEYS = {"keysInB": 0, "missing": 0, "duplicated": 0, "reordered": 0}
 DRAG = {"frontmostChanges": 0, "trustedDrop": 1, "payloadIntact": 1,
         "keyWindowChanges": 0, "dragEnded": 1, "leftPlace": 0}
 LAUNCH = {"frontmostChanges": 0, "pageLoaded": 1, "keyWindowChanges": 0, "windowsOverFront": 0, "closed": 1}
+IDLE = dict(LAUNCH, openSeconds=5.1)
 SEIZE = {"deviceCount": 2, "observedMovement": 5.0, "systemCursorMovement": 0.0, "refusedWhileHeld": 1,
          "releasedAfterSigkill": 1}
 NOT_SEIZED = ("observedMovement", "systemCursorMovement", "refusedWhileHeld", "releasedAfterSigkill")
@@ -141,8 +142,9 @@ def hold(autorepeat_fail=(), korean_fail=(), corruptions=1, gate="key-hold", **o
         ("autorepeat", 100 if autorepeat_fail else 0, KEYS, {"fail": autorepeat_fail})], **options)
 
 
-def browser(launches=(("launch", 20, LAUNCH, {}),), drags=(("coveredDrag", 100, DRAG, {}),), rest=(), **options):
-    return build("browser-background", [*launches, *drags, *rest], **options)
+def browser(launches=(("launch", 20, LAUNCH, {}),), idle=(("idleOpen", 20, IDLE, {}),),
+            drags=(("coveredDrag", 100, DRAG, {}),), rest=(), **options):
+    return build("browser-background", [*launches, *idle, *drags, *rest], **options)
 
 
 def seize(metrics=None, cut=None, end="summary", **extra):
@@ -1179,7 +1181,7 @@ def all_cases(checker):
         return r.update("selftest", control(), chosen="selftest-9.jsonl")
 
     # --- verdict rules that express the plan
-    go("a clean browser gate", "browser-background", browser(), "go", minimized="untested")
+    go("a clean browser gate", "browser-background", browser(), "go", launch="go", idleOpen="go", minimized="untested")
     go("an optional failure does not decide the browser gate", "browser-background",
        browser(rest=[("minimized", 20, DRAG, {"fail": {1}})]), "go", minimized="no-go")
     go("browser cases are always listed as separate verdicts", "browser-background", browser(drags=()), "untested",
@@ -1187,12 +1189,12 @@ def all_cases(checker):
     directions = [(sub, 50, DRAG, {"variant": v}) for sub in ("sameSiteIframe", "crossOriginIframe")
                   for v in ("intoFrame", "outOfFrame")]
     front = dict(DRAG, frontmostChanges=1)
-    idle = dict(LAUNCH, openSeconds=5.1)
-    go("a browser that is left alone", "browser-background", browser(rest=[("idleOpen", 20, idle, {})]), "go", idleOpen="go")
+    go("launches without a browser that was left alone", "browser-background", browser(idle=()), "untested", launch="untested",
+       idleOpen="untested", coveredDrag="go")
     go("a browser that comes forward while it is left alone", "browser-background", browser(rest=[
-        ("idleOpen", 20, idle, {}), ("idleOpen", 1, dict(idle, frontmostChanges=1), {"pass": False})]), "go", idleOpen="no-go")
-    go("a browser that was not left alone for long enough", "browser-background", browser(rest=[
-        ("idleOpen", 20, dict(idle, openSeconds=4.9), {"pass": False})]), "go", idleOpen="no-go")
+        ("idleOpen", 1, dict(IDLE, frontmostChanges=1), {"pass": False})]), "no-go", launch="untested", idleOpen="no-go")
+    go("a browser that was not left alone for long enough", "browser-background", browser(idle=[
+        ("idleOpen", 20, dict(IDLE, openSeconds=4.9), {"pass": False})]), "no-go", launch="untested", idleOpen="no-go")
     go("a front that was lost in the set-up of the drags", "browser-background", browser(rest=[
         ("launch", 1, LAUNCH, {"without": ["otherAppFrontmost"]})]), "no-go", launch="no-go")
     go("an iframe drag that changed the front app", "browser-background", browser(rest=[

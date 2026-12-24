@@ -26,6 +26,9 @@ public struct AXElement: Hashable, @unchecked Sendable {
 struct AXFailure: Error, Hashable {
     let code: Int32
 
+    /// Not a code of the system.
+    static let ownProcess = AXFailure(code: .min)
+
     static func check(_ error: AXError) throws(AXFailure) {
         guard error == .success else { throw AXFailure(code: error.rawValue) }
     }
@@ -47,8 +50,13 @@ protocol AccessibilitySystem: Sendable {
     /// Reports that a window of the app appeared, moved, or changed its size or title.
     func observeLayout(pid: Int32, _ onChange: @escaping @Sendable () -> Void) throws -> any AXObservation
     func observeClose(of window: AXWindow, pid: Int32, _ onClose: @escaping @Sendable () -> Void) throws -> any AXObservation
+    func observeResize(of window: AXWindow, pid: Int32, _ onResize: @escaping @Sendable () -> Void) throws -> any AXObservation
 }
 
+/// It never asks the own process. AppKit answers such a call on the thread of the caller, not on the main
+/// thread, and a window with accessibility code of its own then crashes. Going to the main thread instead
+/// could deadlock, and nobody needs the answer: windows of this app are never leased, and while it is in
+/// front the focus is unknown in its windows only.
 final class LiveAccessibility: AccessibilitySystem {
     /// Below the callers' lane deadlines, so a stalled app normally returns an error and frees its
     /// lane instead of hanging it.
@@ -117,6 +125,13 @@ final class LiveAccessibility: AccessibilitySystem {
         )
     }
 
+    func observeResize(of window: AXWindow, pid: Int32, _ onResize: @escaping @Sendable () -> Void) throws -> any AXObservation {
+        try LiveObservation(
+            pid: pid, element: window.element.raw, notifications: [kAXWindowResizedNotification],
+            thread: thread, handler: onResize
+        )
+    }
+
     /// An app without one of these notifications is still followed, only checked less often.
     func observeLayout(pid: Int32, _ onChange: @escaping @Sendable () -> Void) throws -> any AXObservation {
         try LiveObservation(
@@ -146,7 +161,11 @@ final class LiveAccessibility: AccessibilitySystem {
         return AXWindow(element: AXElement(element), title: title, frame: CGRect(origin: origin, size: size))
     }
 
+    /// Every read goes through here.
     private func copy(_ attribute: String, of element: AXUIElement) throws -> CFTypeRef {
+        var pid: pid_t = 0
+        try AXFailure.check(AXUIElementGetPid(element, &pid))
+        guard pid != getpid() else { throw AXFailure.ownProcess }
         var value: CFTypeRef?
         try AXFailure.check(AXUIElementCopyAttributeValue(element, attribute as CFString, &value))
         guard let value else { throw AXFailure(code: AXError.noValue.rawValue) }
@@ -213,6 +232,7 @@ private final class LiveObservation: AXObservation, @unchecked Sendable {
         pid: Int32, element: AXUIElement, notifications: [String], allowsUnsupported: Bool = false, thread: ObserverThread,
         handler: @escaping @Sendable () -> Void
     ) throws {
+        guard pid != getpid() else { throw AXFailure.ownProcess }
         var created: AXObserver?
         try AXFailure.check(AXObserverCreate(pid, { _, _, _, context in
             guard let context else { return }

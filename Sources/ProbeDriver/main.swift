@@ -9,6 +9,7 @@ let commands: [String: @MainActor ([String]) async -> Int32] = [
     "selftest": Selftest.run,
     "sentinel": SentinelCommand.run,
     "focus-gate": FocusGate.run,
+    "other-app-gate": OtherAppGate.run,
     "hold-gate": HoldGate.run,
     "browser-gate": BrowserGate.run,
     "seize-gate": SeizeGate.run,

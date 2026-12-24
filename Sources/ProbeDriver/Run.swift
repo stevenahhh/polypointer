@@ -20,6 +20,7 @@ enum ExitCode {
 ///   log               path of the gate log (GateLog)     clock      uptime when that log began
 ///   timeout           written by gui-run before it stops a run that took too long
 ///   attended          written by gui-run --attended: the owner takes part
+///   secure            ProbeTarget may have taken secure event input, so gui-run checks that it is off
 @MainActor
 enum Run {
     private nonisolated static let requestedDirectory = ProcessInfo.processInfo.environment["POLY_RUN_DIR"]

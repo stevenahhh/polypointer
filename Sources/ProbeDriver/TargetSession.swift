@@ -246,7 +246,7 @@ final class TargetSession {
         continuation.resume(returning: event)
     }
 
-    private static func listen(at path: String) throws -> Int32 {
+    static func listen(at path: String) throws -> Int32 {
         unlink(path)
         let fd = socket(AF_UNIX, SOCK_STREAM, 0)
         guard fd >= 0 else { throw ProbeError.socket("socket: \(String(cString: strerror(errno)))") }

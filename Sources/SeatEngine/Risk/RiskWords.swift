@@ -15,6 +15,9 @@ enum RiskWords {
     private static let closing: Set<String> = saving.union(["취소", "닫기", "cancel", "close"])
     private static let saving: Set<String> = ["저장", "save"]
 
+    /// The only words by which a form may be sent without a question.
+    private static let sending: Set<String> = ["검색", "찾기", "필터", "정렬", "search", "find", "filter", "sort"]
+
     /// Names that change nothing but what is on the screen, whatever item they stand in.
     private static let showing: Set<String> = ["미리보기", "펼치기", "접기", "preview", "expand", "collapse"]
 
@@ -67,6 +70,10 @@ enum RiskWords {
     }
 
     static func closesOrSaves(_ text: String) -> Bool { closingWord(in: text) != nil }
+
+    static func maySendForm(_ text: String) -> Bool { sending.contains(words(of: text).joined(separator: " ")) }
+
+    static func saves(_ text: String) -> Bool { closingWord(in: text).map(saving.contains) ?? false }
 
     static func onlyCloses(_ text: String) -> Bool { closingWord(in: text).map { !saving.contains($0) } ?? false }
 

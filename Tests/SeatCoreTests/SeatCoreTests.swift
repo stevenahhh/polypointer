@@ -25,7 +25,7 @@ private final class ScriptedValidity: PermitValidity {
 private func permit(_ validity: ScriptedValidity) -> ActionPermit {
     ActionPermit(
         seat: SeatID(slot: 0, serial: 1), window: WindowRef(pid: 1, windowID: 1), guardPlan: .verifyOnly,
-        epoch: validity.currentEpoch, deadline: Moment(sinceOrigin: .seconds(5)), validity: validity
+        epoch: validity.currentEpoch, deadline: Moment(sinceOrigin: .seconds(5)), textsMustBeUnchanged: false, validity: validity
     )
 }
 
@@ -58,6 +58,21 @@ private func permit(_ validity: ScriptedValidity) -> ActionPermit {
     let late = watch("late")
     #expect(told.withLock { $0 } == ["kept", "late"])
     withExtendedLifetime((kept, late)) {}
+}
+
+/// What a watch keeps is let go with it, and that can be the last reference to another watch of the same permit.
+@Test func aWatchThatHoldsAnotherOneCanEnd() async {
+    await #expect(processExitsWith: .success) {
+        final class Holder: Sendable {
+            let watch: StopWatch
+            init(_ watch: StopWatch) { self.watch = watch }
+        }
+        let signal = StopSignal()
+        var holder: Holder? = Holder(StopWatch(signal) {})
+        let outer = StopWatch(signal) { [holder] in _ = holder }
+        holder = nil
+        outer.end()
+    }
 }
 
 /// The epoch moves before the signal is raised, and somebody can begin to watch in between.

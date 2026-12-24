@@ -9,7 +9,7 @@ import SeatCore
 enum OverlayCase: String, CaseIterable {
     /// 3w is case 3, on both buttons, with clicks that name the window of the prompt and the point in it.
     case plainClick = "2", forgedClick = "3", forgedInWindow = "3w", forgedAfterMove = "4a", forgedWhileTyping = "4b", keysAndPress = "5"
-    case typing = "8", shortcut = "10a", fourSeats = "12", clickAtCursor = "13", fullScreen = "14", displayLink = "16"
+    case typing = "8", shortcut = "10a", menuStop = "10c", secureField = "10s", fourSeats = "12", clickAtCursor = "13", fullScreen = "14", displayLink = "16"
     /// The last one ends the overlay that the others use.
     case lateRelease = "19", heldPrograms = "22", shortcutTaken = "11"
 
@@ -20,7 +20,9 @@ enum OverlayCase: String, CaseIterable {
         case .forgedClick, .typing: 20
         case .forgedInWindow: 10
         case .keysAndPress: 8
-        case .shortcut: 6
+        case .menuStop: 6
+        case .secureField: SecureInput.trialsPerRun
+        case .shortcut: 2 * StopSituation.allCases.map(\.trials).reduce(0, +)
         case .clickAtCursor: 4
         case .fullScreen, .displayLink, .lateRelease: 2
         case .shortcutTaken, .fourSeats, .heldPrograms: 1
@@ -31,8 +33,25 @@ enum OverlayCase: String, CaseIterable {
         let names = list.split(separator: ",").map(String.init)
         let cases = allCases.filter { names.contains($0.rawValue) }
         guard !cases.isEmpty, cases.count == names.count, cases.map(\.trials).reduce(0, +) <= 50 else { return nil }
+        if cases.contains(.secureField), cases.count > 1 { return nil }
         return cases
     }
+}
+
+/// Where the stop shortcut is pressed in case 10a. The own menu comes last, so that it is known by then whether the
+/// shortcut arrives by a way at all.
+enum StopSituation: String, CaseIterable {
+    case otherApp = "other app", prompt, otherMenu = "menu of another app", twice = "two presses", draggedPrompt = "prompt dragged"
+    case ownMenu = "menu"
+
+    var trials: Int {
+        switch self {
+        case .otherApp, .prompt, .ownMenu: 1
+        case .otherMenu, .twice, .draggedPrompt: 3
+        }
+    }
+
+    var needsPrompt: Bool { self == .prompt || self == .draggedPrompt }
 }
 
 /// What a trial showed. A bound that was missed makes it a failure. Something that could not be
@@ -105,6 +124,8 @@ final class OverlayCases {
             case .keysAndPress: await keysAndPress(&tally)
             case .typing: await typing(&tally)
             case .shortcut: await shortcut(&tally)
+            case .menuStop: await menuStop(&tally)
+            case .secureField: await secureField(&tally)
             case .shortcutTaken: await shortcutTaken(&tally)
             case .fourSeats: await fourSeats(&tally)
             case .clickAtCursor: await clickAtCursor(&tally)
@@ -440,41 +461,245 @@ final class OverlayCases {
 
     private func shortcut(_ tally: inout Tally) async {
         for way in [PostWay.hid, .session] {
-            for situation in ["other app", "prompt", "menu"] {
-                await stage.host.resume()
-                var isReady = true
-                if situation == "prompt" { isReady = await readyPrompt() != nil }
-                if situation == "menu" {
-                    await dropQuestion()
-                    isReady = await stage.openMenu()
-                }
-                let index = Self.shortcut(in: stage.stopTitle)
-                let holds = ["situation": isReady, "shortcutRegistered": index != nil, "targetFrontmost": targetIsFront]
-                await trial("10a", "\(way.rawValue) \(situation)", holds: holds, &tally) {
-                    guard let index, let tap = way.tap else { return Outcome(notMeasured: ["stopped": "no shortcut"]) }
-                    let before = await stage.stopCount()
-                    let began = ProcessInfo.processInfo.systemUptime
-                    guard pressShortcut(index, tap) else { return Outcome(notMeasured: ["stopped": "ProbeTarget was not in front"]) }
-                    guard await OverlayStage.wait(1, until: { await self.stage.stopCount() > before }) else {
-                        return Outcome(notMeasured: ["stopped": "the posted shortcut did not arrive"])
-                    }
-                    let latency = (ProcessInfo.processInfo.systemUptime - began) * 1000
-                    let promptGone = await OverlayStage.wait(1) { self.stage.promptPanel == nil }
-                    // Time for anything that would resume by itself.
-                    try? await Task.sleep(for: .milliseconds(300))
-                    let isStopped = await stage.host.snapshot().isStopped
-                    var outcome = Outcome(metrics: ["stopped": 1, "promptLeft": 0, "stopMs": latency])
-                    if !promptGone { outcome.failed["promptLeft"] = 1 }
-                    if !isStopped { outcome.failed["stopped"] = 0 }
-                    return outcome
-                }
-                if stage.menuIsOpen { _ = await stage.closeMenu() }
+            var arrivedElsewhere = false
+            for situation in StopSituation.allCases {
+                for _ in 0..<situation.trials { await pressShortcut(in: situation, by: way, &arrivedElsewhere, &tally) }
             }
         }
         await stage.host.resume()
     }
 
-    /// Replaces the overlay, because a shortcut is registered only once, at its start.
+    private func pressShortcut(in situation: StopSituation, by way: PostWay, _ arrivedElsewhere: inout Bool, _ tally: inout Tally) async {
+        await stage.host.resume()
+        let isReady = await prepare(situation)
+        let index = Self.shortcut(in: stage.stopTitle)
+        let holds = ["situation": isReady, "shortcutRegistered": index != nil, "targetFrontmost": targetIsFront]
+        await trial("10a", "\(way.rawValue) \(situation.rawValue)", holds: holds, &tally) {
+            guard let index, let tap = way.tap else { return Outcome(notMeasured: ["stopped": "no shortcut"]) }
+            let before = await stage.stopCount()
+            if situation == .draggedPrompt, await !dragPrompt() { return Outcome(notMeasured: ["stopped": "the prompt did not move with the pointer"]) }
+            let began = ProcessInfo.processInfo.systemUptime
+            guard pressShortcut(index, tap) else { return Outcome(notMeasured: ["stopped": "ProbeTarget was not in front"]) }
+            var gap: Double?
+            if situation == .twice {
+                try? await Task.sleep(for: .milliseconds(50))
+                gap = (ProcessInfo.processInfo.systemUptime - began) * 1000
+                guard pressShortcut(index, tap) else { return Outcome(notMeasured: ["stopped": "ProbeTarget was not in front"]) }
+            }
+            guard await OverlayStage.wait(1, until: { await self.stage.stopCount() > before }) else {
+                guard situation == .ownMenu else { return Outcome(notMeasured: ["stopped": Self.lostShortcut(cameLate: nil)]) }
+                let stayedOpen = stage.menuIsOpen
+                _ = await stage.closeMenu()
+                let cameLate = await OverlayStage.wait(1) { await self.stage.stopCount() > before }
+                var outcome = Self.menuMiss(arrivedElsewhere: arrivedElsewhere, cameLate: cameLate)
+                outcome.detail = ["menuStayedOpen": stayedOpen, "stoppedAfterMenu": cameLate, "reason": Self.lostShortcut(cameLate: cameLate)]
+                return outcome
+            }
+            arrivedElsewhere = true
+            let latency = (ProcessInfo.processInfo.systemUptime - began) * 1000
+            let promptGone = await OverlayStage.wait(1) { self.stage.promptPanel == nil }
+            // Time for anything that would resume by itself, and for a second press.
+            try? await Task.sleep(for: .milliseconds(300))
+            let isStopped = await stage.host.snapshot().isStopped
+            var outcome = Outcome(metrics: ["stopped": 1, "promptLeft": 0, "stopMs": latency])
+            if !promptGone { outcome.failed["promptLeft"] = 1 }
+            if !isStopped { outcome.failed["stopped"] = 0 }
+            if let gap {
+                let heard = await stage.stopCount() - before
+                (outcome.metrics["pressesHeard"], outcome.metrics["gapMs"]) = (Double(heard), gap)
+                outcome.notMeasured["pressesHeard"] = Self.twoPresses(heard: heard, gap: gap)
+            }
+            return outcome
+        }
+        await leave(situation)
+    }
+
+    private func prepare(_ situation: StopSituation) async -> Bool {
+        if situation.needsPrompt { return await readyPrompt() != nil }
+        await dropQuestion()
+        switch situation {
+        case .ownMenu: return await stage.openMenu()
+        case .otherMenu:
+            let mark = session.mark
+            guard await session.request(["cmd": "attach", "win": "A", "what": "menu"])?.bool("ok") == true else { return false }
+            return await session.waitFor(from: mark, timeout: 1) { $0.kind == "attached" && $0.string("what") == "menu" } != nil
+        case .otherApp, .prompt, .draggedPrompt, .twice: return true
+        }
+    }
+
+    private func leave(_ situation: StopSituation) async {
+        switch situation {
+        case .ownMenu: if stage.menuIsOpen { _ = await stage.closeMenu() }
+        case .otherMenu: _ = await session.request(["cmd": "detach"])
+        case .draggedPrompt:
+            poster.finish(ownerReleased: false)
+            poster.restorePointer()
+        case .otherApp, .prompt, .twice: break
+        }
+    }
+
+    /// Holds the prompt at a corner, where no button is, and moves the pointer. The button of the mouse stays down.
+    private func dragPrompt() async -> Bool {
+        guard let panel = stage.promptPanel, let content = panel.contentView else { return false }
+        let start = panel.frame, corner = CGPoint(x: 8, y: start.height - 8)
+        if content.hitTest(content.superview?.convert(corner, from: nil) ?? corner) is NSButton { return false }
+        let point = OverlayPoster.flip(CGPoint(x: start.minX + corner.x, y: start.minY + corner.y))
+        guard poster.half(isDown: true, at: point, on: panel.windowNumber, .tagged, .hid) else { return false }
+        for _ in 0..<6 {
+            guard poster.drag(by: CGSize(width: -4, height: 4)) || poster.drag(by: CGSize(width: 4, height: 4)) else { return false }
+            await OverlayStage.delivered()
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        return await OverlayStage.wait(0.3) { panel.frame.origin != start.origin }
+    }
+
+    /// Why two presses do not count as heard, or nil.
+    static func twoPresses(heard: UInt64, gap: Double) -> String? {
+        if !(40...90).contains(gap) { return "the presses were not about 50 ms apart" }
+        return heard == 2 ? nil : "\(heard) of 2 presses were heard"
+    }
+
+    /// A stop that is not heard while the own menu is open. The menu shows the shortcut at that moment, so it is a
+    /// failure when the same way arrived in another situation of the run. Otherwise the way may be at fault.
+    static func menuMiss(arrivedElsewhere: Bool, cameLate: Bool) -> Outcome {
+        arrivedElsewhere ? Outcome(failed: ["stopped": 0]) : Outcome(notMeasured: ["stopped": lostShortcut(cameLate: cameLate)])
+    }
+
+    /// `cameLate`: whether the stop came once the menu of the app had closed; nil when it was not open.
+    static func lostShortcut(cameLate: Bool?) -> String {
+        switch cameLate {
+        case nil: "the posted shortcut did not arrive"
+        case true?: "the posted shortcut arrived only after the menu had closed"
+        case false?: "the posted shortcut was lost while the menu was open"
+        }
+    }
+
+    /// Presses the shortcut while a password field of ProbeTarget has the focus. A way is used only if its presses can
+    /// be told from input of the person by their time, which is tried before, without secure input.
+    private func secureField(_ tally: inout Tally) async {
+        await dropQuestion()
+        for way in [PostWay.hid, .session] {
+            guard let index = Self.shortcut(in: stage.stopTitle), let tap = way.tap else { return }
+            let apart = await isToldApart(index, tap)
+            log.note("posted shortcut on the HID clock", detail: ["way": way.rawValue, "toldApart": apart.holds, "moved": apart.moved, "stopped": apart.stopped, "presses": 3])
+            guard apart.holds else {
+                Run.say("case 10s: no trials by \(way.rawValue): its presses cannot be told from input of the person")
+                continue
+            }
+            for _ in 0..<(SecureInput.trialsPerRun / 2) {
+                await stage.host.resume()
+                await trial("10s", way.rawValue, holds: await targetHolds().merging(["secureInputOff": !SecureInput.isOn]) { $1 }, &tally) {
+                    await pressInFrontOfSecureField(index, tap, arrivedBefore: apart.stopped)
+                }
+                await requireSecureInputOff()
+            }
+        }
+        await stage.host.resume()
+    }
+
+    private func pressInFrontOfSecureField(_ index: Int, _ tap: CGEventTapLocation, arrivedBefore: Bool) async -> Outcome {
+        let sentinel = poster.sentinel
+        guard sentinel.allowSecureInput(heldBy: session.pid) else { return Outcome(notMeasured: ["stopped": "secure input was not allowed"]) }
+        let mark = session.mark, before = await stage.stopCount()
+        let isFocused = await session.request(["cmd": "secureField", "win": "A", "on": true], timeout: 0.4)?.bool("ok") == true
+        let isOn = isFocused && SecureInput.isOn && SecureInput.holder == session.pid
+        var isPressed = false, isStopped = false
+        if isOn {
+            sentinel.posting { isPressed = pressShortcut(index, tap) }
+            isStopped = await OverlayStage.wait(0.5) { await self.stage.stopCount() > before }
+        }
+        let stayedOn = SecureInput.isOn
+        _ = await session.request(["cmd": "secureField", "win": "A", "on": false], timeout: 0.4)
+        _ = await session.waitFor(from: mark, timeout: 0.2) { $0.kind == "secure" && $0.bool("on") == false }
+        _ = await OverlayStage.wait(0.2) { !SecureInput.isOn }
+        sentinel.endSecureInput()
+        guard isOn, isPressed, stayedOn || isStopped else { return Outcome(notMeasured: ["stopped": "secure input was not on, or ProbeTarget was not in front"]) }
+        return isStopped ? Outcome(metrics: ["stopped": 1]) : Self.secureMiss(arrivedBefore: arrivedBefore)
+    }
+
+    /// A posted shortcut that does not stop in front of a password field is a failure when the same way stopped the engine
+    /// in this run without secure input. Otherwise the way may be at fault.
+    static func secureMiss(arrivedBefore: Bool) -> Outcome {
+        arrivedBefore ? Outcome(failed: ["stopped": 0]) : Outcome(notMeasured: ["stopped": lostShortcut(cameLate: nil)])
+    }
+
+    /// Three presses without secure input. Every new moment on the HID clock must be one of a press; that it does not
+    /// move at all is just as good. `stopped` says whether one of them stopped the engine.
+    private func isToldApart(_ index: Int, _ tap: CGEventTapLocation) async -> (holds: Bool, moved: Int, stopped: Bool) {
+        var moved = 0, stopped = false
+        for _ in 0..<3 {
+            await stage.host.resume()
+            let before = await stage.stopCount()
+            guard let last = HIDClock.lastInput() else { return (false, moved, stopped) }
+            var watch = InputWatch(last: last)
+            watch.willPost(at: HIDClock.now())
+            let isPressed = pressShortcut(index, tap)
+            watch.posted(at: HIDClock.now())
+            guard isPressed else { return (false, moved, stopped) }
+            var isForeign = false
+            _ = await OverlayStage.wait(0.7) {
+                isForeign = watch.isForeign(HIDClock.lastInput())
+                return isForeign
+            }
+            if watch.last != last { moved += 1 }
+            if await stage.stopCount() > before { stopped = true }
+            if isForeign { return (false, moved, stopped) }
+        }
+        return (true, moved, stopped)
+    }
+
+    /// Secure input that stays on would block the programs of the person.
+    private func requireSecureInputOff() async {
+        if await OverlayStage.wait(0.5, until: { !SecureInput.isOn }) { return }
+        let reason = "secure input is STILL ON: " + SecureInput.holderDescription
+        log.note(reason)
+        Run.say(reason)
+        Run.finish(ExitCode.failure)
+    }
+
+    /// Clicks "Stop" in the open menu, at the place where the item is.
+    private func menuStop(_ tally: inout Tally) async {
+        await dropQuestion()
+        for way in [PostWay.hid, .session] {
+            for _ in 0..<3 {
+                await stage.host.resume()
+                let isOpen = await stage.openMenu()
+                var frame: CGRect?
+                if isOpen {
+                    _ = await OverlayStage.wait(1) {
+                        frame = self.stage.stopItemFrame()
+                        return frame != nil
+                    }
+                }
+                await trial("10c", way.rawValue, holds: ["menuOpen": isOpen, "itemFound": frame != nil], &tally) {
+                    guard let frame else { return Outcome(notMeasured: ["stopped": "no item"]) }
+                    let point = CGPoint(x: frame.midX, y: frame.midY), before = await stage.stopCount()
+                    let place = ["item": [frame.minX, frame.minY, frame.width, frame.height]]
+                    guard poster.half(isDown: true, at: point, on: OverlayPoster.windowOnTop(at: point), .tagged, way) else {
+                        return Outcome(notMeasured: ["stopped": "the window at the item is not of ProbeDriver"], detail: place)
+                    }
+                    await OverlayStage.delivered()
+                    _ = poster.half(isDown: false, at: point, on: 0, .tagged, way)
+                    let stopped = await OverlayStage.wait(1) { await self.stage.stopCount() > before }
+                    let closed = await OverlayStage.wait(1) { !self.stage.menuIsOpen }
+                    var outcome = Self.menuClick(stopped: stopped, menuClosed: closed)
+                    outcome.detail = place
+                    return outcome
+                }
+                if stage.menuIsOpen { _ = await stage.closeMenu() }
+                poster.restorePointer()
+            }
+        }
+        await stage.host.resume()
+    }
+
+    /// A menu that closed has taken the click, so without a stop it failed. One that stays open may not have got it.
+    static func menuClick(stopped: Bool, menuClosed: Bool) -> Outcome {
+        if stopped { return Outcome(metrics: ["stopped": 1]) }
+        return menuClosed ? Outcome(failed: ["stopped": 0]) : Outcome(notMeasured: ["stopped": "the menu did not take the click"])
+    }
+
+    /// Replaces the overlay, because a shortcut that works is kept until a better one is free.
     private func shortcutTaken(_ tally: inout Tally) async {
         await dropQuestion()
         stage.end()

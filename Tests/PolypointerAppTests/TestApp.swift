@@ -65,7 +65,10 @@ final class StuckLook: Sendable {
 @MainActor
 private final class FakeSessionObserver {
     let handler: @MainActor (StopCause) -> Void
-    init(_ handler: @escaping @MainActor (StopCause) -> Void) { self.handler = handler }
+    let personIsBack: @MainActor () -> Void
+    init(_ handler: @escaping @MainActor (StopCause) -> Void, _ personIsBack: @escaping @MainActor () -> Void) {
+        (self.handler, self.personIsBack) = (handler, personIsBack)
+    }
 }
 
 /// The app as it is composed, with fakes only where it meets the system.
@@ -150,8 +153,8 @@ final class TestApp {
         }
         edges.awakeClock = clock
         edges.session = SessionEdge(
-            observe: { [unowned self] handler in
-                let observer = FakeSessionObserver(handler)
+            observe: { [unowned self] handler, personIsBack in
+                let observer = FakeSessionObserver(handler, personIsBack)
                 sessionObserver = observer
                 return observer
             },
@@ -217,6 +220,7 @@ final class TestApp {
     }
 
     func report(_ cause: StopCause) { sessionObserver?.handler(cause) }
+    func reportThatThePersonIsBack() { sessionObserver?.personIsBack() }
 
     /// As the person does it, from the menu and with a click on the prompt.
     func resume() async throws {

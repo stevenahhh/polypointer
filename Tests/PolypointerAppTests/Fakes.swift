@@ -205,12 +205,14 @@ struct HarmlessReader: WindowReader {
 @MainActor
 final class FakeRegistrar: HotKeyRegistrar {
     private var onPress: (@MainActor () -> Void)?
+    private(set) var registrations = 0
     var isRegistered: Bool { onPress != nil }
     func register(_ combination: KeyCombination, onPress: @escaping @MainActor () -> Void) -> Bool {
         self.onPress = onPress
+        registrations += 1
         return true
     }
-    func unregister() { onPress = nil }
+    func unregister(_ combination: KeyCombination) { onPress = nil }
     func press() { onPress?() }
 }
 

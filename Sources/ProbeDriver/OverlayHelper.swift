@@ -43,7 +43,7 @@ final class OverlayHelper {
 struct ClickHalfOrder {
     var isDown: Bool
     /// Global, with the origin at the top left.
-    let point: CGPoint
+    var point: CGPoint
     let window: Int
     /// The point in the window, from the upper left corner of its frame.
     let inWindow: CGPoint

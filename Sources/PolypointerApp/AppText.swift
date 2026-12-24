@@ -94,6 +94,8 @@ struct AppText: Sendable {
         case .keyHoldPrivate: pick("Holding your keys for a shorter moment", "키 입력을 더 짧게 보관")
         case .browserBackground: pick("Browser in the background", "백그라운드 브라우저")
         case .mouseSeize: pick("Second mouse", "두 번째 마우스")
+        case .otherAppFirstMouseClick:
+            pick("Clicking in other apps, where a view accepts the first click", "첫 클릭을 받는 다른 앱의 뷰에서 클릭")
         }
     }
 

@@ -57,17 +57,21 @@ public struct ActionPermit: ~Copyable, Sendable {
     public let guardPlan: HumanGuard.Plan
     public let epoch: UInt64
     public let deadline: Moment
+    /// The driver compares the texts around the target right before the event, and stops when they changed or
+    /// cannot be read. Set after an approval, and for a press that goes unasked by a word that saves something.
+    public let textsMustBeUnchanged: Bool
     private let validity: any PermitValidity
 
     @_spi(PermitMint) public init(
         seat: SeatID, window: WindowRef, guardPlan: HumanGuard.Plan, epoch: UInt64, deadline: Moment,
-        validity: any PermitValidity
+        textsMustBeUnchanged: Bool, validity: any PermitValidity
     ) {
         self.seat = seat
         self.window = window
         self.guardPlan = guardPlan
         self.epoch = epoch
         self.deadline = deadline
+        self.textsMustBeUnchanged = textsMustBeUnchanged
         self.validity = validity
     }
 

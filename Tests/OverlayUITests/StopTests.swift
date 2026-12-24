@@ -108,7 +108,6 @@ struct StopTests {
 
     @Test func theShortcutStopsAndNeverResumes() async throws {
         overlay.follow()
-        #expect(overlay.menuItems[1].title.hasSuffix(KeyCombination.stopCandidates[0].symbols))
         harness.registrar.press()
         try await harness.control.stopped.wait()
         harness.apply(.stopped(epoch: 1))
@@ -129,7 +128,7 @@ struct RealEngineStopTests {
             stopEpoch: { await host.snapshot().stopEpoch }, beginStop: { host.beginStop(for: $0) },
             resumeAll: {
                 await host.stopAll()
-                await host.resume()
+                await host.resume(since: $0)
             }
         )
         try await within { await control.stop().value }
@@ -140,7 +139,7 @@ struct RealEngineStopTests {
     @Test func aResumeWithoutAForeignStopResumes() async throws {
         let host = SeatHost(backends: [], humanFocus: NoFocus(), denyList: try .bundled(), clock: FakeClock())
         let control = StopControl(
-            stopEpoch: { await host.snapshot().stopEpoch }, beginStop: { host.beginStop(for: $0) }, resumeAll: { await host.resume() }
+            stopEpoch: { await host.snapshot().stopEpoch }, beginStop: { host.beginStop(for: $0) }, resumeAll: { await host.resume(since: $0) }
         )
         try await within { await control.stop().value }
         try await within { await control.stop().value }

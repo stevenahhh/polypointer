@@ -206,7 +206,7 @@ public final class SeatOverlay {
             case .acting: .acting
             default: .idle
             }
-            let style = CursorStyle(slot: seat.id.slot, name: names.seat(seat.id), state: state)
+            let style = CursorStyle(slot: seat.id.slot, name: names.cursor(seat.id), state: state)
             let spot = names.spot(of: seat).flatMap { spot in seat.lease.map { stack.shows($0, at: spot) } == true ? spot : nil }
             deck.place(seat.id, style: style, at: spot)
         }

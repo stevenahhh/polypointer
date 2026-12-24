@@ -41,9 +41,15 @@ struct SeatNames {
     let directory: any SeatDirectory
     let text: Localizer
 
-    func seat(_ id: SeatID) -> String {
+    func seat(_ id: SeatID) -> String { chosenName(of: id) ?? text(.seatDefaultName, String(id.slot + 1)) }
+
+    /// At the cursor: the number that a prompt calls the agent, then the name it has. What is cut is the name.
+    func cursor(_ id: SeatID) -> String {
+        chosenName(of: id).map { "\(id.slot + 1) \(UntrustedText.isolated($0))" } ?? seat(id)
+    }
+
+    private func chosenName(of id: SeatID) -> String? {
         UntrustedText.clean(directory.name(of: id), maxLength: Self.maxSeatNameLength)
-            ?? text(.seatDefaultName, String(id.slot + 1))
     }
 
     /// The seat's number as the subject of a sentence. A name that somebody else chose never stands in a title.

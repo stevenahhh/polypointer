@@ -50,7 +50,10 @@ struct OverlayTests {
         harness.apply(.leased(seat, Fixture.window))
         harness.directory.names[seat] = "Writer\u{202E}\n" + String(repeating: "x", count: 100)
         harness.apply(Fixture.acting(seat, .point(WindowPoint(x: 10, y: 20))))
-        #expect(harness.cursors.surface(slot: 0)?.style.name == "Writer " + String(repeating: "x", count: 17) + "\u{2026}")
+        #expect(harness.cursors.surface(slot: 0)?.style.name == "1 \u{2068}Writer " + String(repeating: "x", count: 17) + "\u{2026}\u{2069}")
+        harness.directory.names[seat] = nil
+        harness.apply(Fixture.acting(seat, .point(WindowPoint(x: 10, y: 30))))
+        #expect(harness.cursors.surface(slot: 0)?.style.name == "Agent 1")
     }
 
     @Test func aDisplayChangePutsCursorsBackOnTheirWindows() {

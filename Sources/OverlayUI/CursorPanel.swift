@@ -18,6 +18,8 @@ final class CursorView: NSView {
     private static var attributes: [NSAttributedString.Key: Any] {
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineBreakMode = .byTruncatingTail
+        // The number stays in front of a name that reads from the right.
+        paragraph.baseWritingDirection = .leftToRight
         return [
             .font: NSFont.systemFont(ofSize: 12, weight: .semibold), .foregroundColor: NSColor.white,
             .paragraphStyle: paragraph,

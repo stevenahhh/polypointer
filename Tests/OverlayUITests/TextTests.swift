@@ -113,7 +113,7 @@ struct LongClusterTests {
         func width(_ text: String) -> CGFloat { (text as NSString).size(withAttributes: [.font: NSFont.menuFont(ofSize: 0)]).width }
         #expect(width(names.menuSeat(Fixture.seat(0))) <= 200)
         #expect(width(names.menuPlace(directory.describe(Fixture.window))) <= 400)
-        #expect(CursorView.tagWidth(CursorStyle(slot: 0, name: names.seat(Fixture.seat(0)))) <= 180)
+        #expect(CursorView.tagWidth(CursorStyle(slot: 0, name: names.cursor(Fixture.seat(0)))) <= 180)
     }
 }
 

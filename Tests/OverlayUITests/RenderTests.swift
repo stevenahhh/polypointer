@@ -182,6 +182,20 @@ struct RenderTests {
         }
     }
 
+    /// Two agents of the same name: if the number were cut off, their cursors would look the same.
+    @Test(arguments: LongClusterTests.hostile + ["\u{5E9}\u{5DC}\u{5D5}\u{5DD} \u{5E2}\u{5D5}\u{5DC}\u{5DD} \u{5D2}\u{5D3}\u{5D5}\u{5DC}"])
+    func theNumberAtACursorIsDrawnHoweverLongTheNameIs(raw: String) throws {
+        let directory = FakeDirectory(), names = SeatNames(directory: directory, text: Localizer(preferences: ["en"]))
+        for slot in 0..<2 { directory.names[Fixture.seat(slot)] = raw }
+        let area = CGRect(x: 0, y: 0, width: 400, height: 200)
+        let placement = CursorPlacement.choose(at: CGPoint(x: 20, y: 20), tagWidth: 180, on: area, avoiding: [])
+        let pictures = try (0..<2).map { slot in
+            let style = CursorStyle(slot: 0, name: names.cursor(Fixture.seat(slot)))
+            return try #require(Picture.image(of: CursorView(style: style, placement: placement, label: "")).tiffRepresentation)
+        }
+        #expect(pictures[0] != pictures[1])
+    }
+
     /// Four cursors at one point, as they lie on top of each other on screen.
     @Test(arguments: [NSAppearance.Name.aqua, .darkAqua])
     func cursorsAtOnePointAreDrawnApart(appearance: NSAppearance.Name) throws {

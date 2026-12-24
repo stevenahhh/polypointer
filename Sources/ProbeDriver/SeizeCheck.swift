@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 import HIDPointers
 import MCPHost
@@ -37,12 +38,19 @@ enum SeizeCheck {
             && FileManager.default.contents(atPath: kept) == text)
         check("a link to nothing is not followed", !Run.create(text, at: new + "-link") && access(new, F_OK) != 0)
 
+        let gray = CGContext(
+            data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 1, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: 0)
+        _ = Run.create(text, at: place + "/shot.png")
+        if let image = gray?.makeImage() { for name in ["shot", "new-shot"] { OverlayShots.save(image, name, in: place) } }
+        check("a picture of overlay replaces none", FileManager.default.contents(atPath: place + "/shot.png") == text
+            && FileManager.default.fileExists(atPath: place + "/new-shot.png"))
+
         check("a run directory of gui-run is accepted", Run.isRunDirectory(place))
         let other = place + "/Documents", wide = place + "/pp-run-wide", alias = place + "/pp-run-link"
         mkdir(other, 0o700)
         mkdir(wide, 0o755)
         symlink(other, alias)
-        for (name, path) in [("another name", other), ("readable by others", wide), ("a link", alias), ("none", place + "/pp-run-x")] {
+        for (name, path) in [("another name", other), ("readable by others", wide), ("a link", alias), ("a link and a slash", alias + "/"), ("a link and a dot", alias + "/."), ("none", place + "/pp-run-x")] {
             check("a run directory is refused: \(name)", !Run.isRunDirectory(path))
         }
         guard failures == 0 else {

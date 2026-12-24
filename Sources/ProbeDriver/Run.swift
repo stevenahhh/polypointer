@@ -82,7 +82,8 @@ enum Run {
     /// one like those that gui-run makes is accepted: its name, private to this user, and no link.
     nonisolated static func isRunDirectory(_ path: String) -> Bool {
         var info = stat()
-        return URL(fileURLWithPath: path).lastPathComponent.hasPrefix("pp-run-") && lstat(path, &info) == 0
+        // With a slash at the end, lstat would look behind a link.
+        return !path.hasSuffix("/") && URL(fileURLWithPath: path).lastPathComponent.hasPrefix("pp-run-") && lstat(path, &info) == 0
             && info.st_mode & S_IFMT == S_IFDIR && info.st_uid == getuid() && info.st_mode & 0o077 == 0
     }
 

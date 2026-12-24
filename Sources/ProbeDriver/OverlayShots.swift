@@ -24,7 +24,7 @@ enum OverlayShots {
 
     static func save(_ image: CGImage, _ name: String, in directory: String? = ProcessInfo.processInfo.environment["POLY_LOG_DIR"]) {
         guard let directory, let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else { return }
-        try? png.write(to: URL(fileURLWithPath: directory).appendingPathComponent("\(name).png"))
+        if !Run.create(png, at: "\(directory)/\(name).png") { Run.say("cannot write \(name).png, or it exists already") }
     }
 
     /// Whether a drawn cursor is in `rect` (points of the display): a strong color and white text or

@@ -54,6 +54,22 @@ import Testing
         #expect(throws: AXCallFailure.cannotComplete) { try parse(["AXRole": failed(.cannotComplete)]) }
     }
 
+    @Test func theValueAndTheChildrenAreToldApartFromTheirErrors() throws {
+        func inside(_ value: AnyObject, _ children: AnyObject) throws -> AXInside {
+            try #require(LiveAccessibilityCalls.inside(from: [value, children], limit: 2))
+        }
+        let child = AXUIElementCreateApplication(9_999_999), text = "Alice" as NSString
+        let found = try inside(text, [child] as NSArray)
+        #expect(try found.value.get() == .text("Alice"))
+        #expect(try found.children.get().elements == [AXElement(child)])
+        #expect(try inside(failed(.noValue), failed(.attributeUnsupported)).value.get() == nil)
+        #expect(try inside(failed(.noValue), failed(.attributeUnsupported)).children.get().elements.isEmpty)
+        #expect(throws: AXCallFailure.cannotComplete) { try inside(failed(.cannotComplete), [] as NSArray).value.get() }
+        #expect(throws: AXCallFailure.invalidElement) { try inside(text, failed(.invalidUIElement)).children.get() }
+        // More than are wanted are asked for in another way.
+        #expect(LiveAccessibilityCalls.inside(from: [text, [child, child, child] as NSArray], limit: 2) == nil)
+    }
+
     @Test func aProcessThatDoesNotExistIsAnErrorForEveryCall() {
         // Above the largest process identifier of macOS.
         let nobody: Int32 = 9_999_999
@@ -61,6 +77,7 @@ import Testing
         let calls = LiveAccessibilityCalls()
         #expect(throws: AXCallFailure.self) { try calls.attributes(of: element) }
         #expect(throws: AXCallFailure.self) { try calls.children(of: element, limit: 1) }
+        #expect(throws: AXCallFailure.self) { try calls.inside(of: element, limit: 1) }
         #expect(throws: AXCallFailure.self) { try calls.focusedWindow(pid: nobody) }
         #expect(throws: AXCallFailure.self) { try calls.isFrontmost(pid: nobody) }
         #expect(throws: AXCallFailure.self) { _ = try calls.observeChanges(pid: nobody) {} }

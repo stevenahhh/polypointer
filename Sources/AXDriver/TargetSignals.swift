@@ -63,7 +63,7 @@ extension AccessibilityDriver {
             let content = try check(found, root: root, evidence: outline.evidence(of: index, withTold: false))
             references.tell(surroundings, about: ref)
             let path = try found.path.map { try calls.attributes(of: $0) }
-            let form = path.dropLast().lastIndex { $0.subrole == "AXLandmarkForm" }.map { found.path[$0] }
+            let form = path.dropLast().lastIndex { $0.subrole == "AXLandmarkForm" }.flatMap { outline.index(of: found.path[$0]) }
             let defaultButton = try defaultButton(around: found)
             return TargetSignals(
                 role: content.role, label: content.label, visibleText: try visibleText(of: found, content),
@@ -72,7 +72,7 @@ extension AccessibilityDriver {
                 takesInsertedText: takesInsertedText(found, content),
                 isDefaultButton: defaultButton == found.element,
                 defaultButtonLabel: try defaultButton.flatMap(label),
-                isInForm: try form != nil || isBesideField(found), asksPassword: try asksPassword(form ?? root),
+                isInForm: try form != nil || isBesideField(found), asksPassword: outline.asksPassword(form ?? 0),
                 identity: ref.token
             )
         }
@@ -159,11 +159,5 @@ extension AccessibilityDriver {
             guard sibling != target.element, let found = try calls.attributesUnlessGone(of: sibling) else { return false }
             return found.isSecure || Self.textRoles.contains(found.role)
         }
-    }
-
-    private func asksPassword(_ scope: AXElement) throws -> Bool? {
-        let tree = try readTree(scope)
-        if tree.contents.contains(where: \.isSecure) { return true }
-        return tree.end == .complete ? false : nil
     }
 }

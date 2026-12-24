@@ -26,6 +26,19 @@ struct NodeContent: Hashable, Sendable {
         unread = attributes.unread
     }
 
+    /// A value that the element did not tell is unknown. Throws when the element or the app is gone.
+    init(_ attributes: AXAttributes, _ value: Result<AXContent?, AXCallFailure>) throws(AXCallFailure) {
+        var attributes = attributes
+        var content: AXContent?
+        switch value {
+        case .success(let found): content = found
+        case .failure(let error):
+            guard ![.cannotComplete, .permissionMissing, .invalidElement].contains(error) else { throw error }
+            attributes.unread.insert(.value)
+        }
+        self.init(attributes, value: content)
+    }
+
     var isSecure: Bool { role == kAXSecureTextFieldSubrole }
 
     /// A reference names an element only as long as this is known to stay the same.
@@ -101,11 +114,9 @@ struct WindowTree: Sendable {
             let (element, parent, depth) = pending[next]
             next += 1
             do {
-                let (content, frame) = try calls.describe(element)
+                let (content, frame, inside) = try calls.describe(element, limit: limits.childrenPerElement)
                 nodes.append(Node(element: element, parent: parent, depth: depth, content: content, frame: frame))
-                // The parts of a secure text field would tell the length of its value.
-                if content.isSecure { continue }
-                let (children, isAll) = try calls.children(of: element, limit: limits.childrenPerElement)
+                guard let (children, isAll) = try inside?.get() else { continue }
                 if !isAll { cut(at: nodes.count - 1) }
                 for child in children where !seen.contains(child) {
                     guard pending.count < limits.elements, depth < limits.depth else {
@@ -161,17 +172,22 @@ struct WindowTree: Sendable {
 }
 
 extension AccessibilityCalls {
-    /// The only place that reads the value of an element for its content.
+    /// With `describe(_:limit:)` the only place that reads the value of an element for its content.
     func describe(_ element: AXElement) throws(AXCallFailure) -> (content: NodeContent, frame: CGRect?) {
-        var attributes = try attributes(of: element)
-        var content: AXContent?
-        do {
-            if !attributes.isSecure { content = try value(of: element) }
-        } catch {
-            guard ![.cannotComplete, .permissionMissing, .invalidElement].contains(error) else { throw error }
-            attributes.unread.insert(.value)
-        }
-        return (NodeContent(attributes, value: content), attributes.frame)
+        let attributes = try attributes(of: element)
+        let value: Result<AXContent?, AXCallFailure> = attributes.isSecure
+            ? .success(nil) : Result { () throws(AXCallFailure) in try self.value(of: element) }
+        return (try NodeContent(attributes, value), attributes.frame)
+    }
+
+    /// The same with the children. Nil for a secure text field, whose parts would tell the length of its value.
+    func describe(
+        _ element: AXElement, limit: Int
+    ) throws(AXCallFailure) -> (content: NodeContent, frame: CGRect?, children: Result<(elements: [AXElement], isAll: Bool), AXCallFailure>?) {
+        let attributes = try attributes(of: element)
+        guard !attributes.isSecure else { return (NodeContent(attributes, value: nil), attributes.frame, nil) }
+        let inside = try inside(of: element, limit: limit)
+        return (try NodeContent(attributes, inside.value), attributes.frame, inside.children)
     }
 
     func attributesUnlessGone(of element: AXElement) throws(AXCallFailure) -> AXAttributes? {

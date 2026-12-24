@@ -44,6 +44,11 @@ struct AXAttributes: Hashable, Sendable {
     var unread: Set<AXPart> = []
 }
 
+struct AXInside: Sendable {
+    let value: Result<AXContent?, AXCallFailure>
+    let children: Result<(elements: [AXElement], isAll: Bool), AXCallFailure>
+}
+
 enum AXSettable: Hashable, Sendable { case value, selectedText, selected }
 
 enum AXLink: Hashable, Sendable { case parent, defaultButton, verticalScrollBar, horizontalScrollBar }
@@ -59,6 +64,8 @@ protocol AccessibilityCalls: Sendable {
     func selection(of element: AXElement) throws(AXCallFailure) -> NSRange?
     /// At most `limit` children; `isAll` is false when there are more.
     func children(of element: AXElement, limit: Int) throws(AXCallFailure) -> (elements: [AXElement], isAll: Bool)
+    /// The value and the children with one question. Never call it for a secure text field.
+    func inside(of element: AXElement, limit: Int) throws(AXCallFailure) -> AXInside
     func canPress(_ element: AXElement) throws(AXCallFailure) -> Bool
     func canSet(_ attribute: AXSettable, of element: AXElement) throws(AXCallFailure) -> Bool
     func element(_ link: AXLink, of element: AXElement) throws(AXCallFailure) -> AXElement?
@@ -152,10 +159,36 @@ struct LiveAccessibilityCalls: AccessibilityCalls {
     }
 
     func value(of element: AXElement) throws(AXCallFailure) -> AXContent? {
-        guard let value = try copy(kAXValueAttribute, of: element) else { return nil }
+        Self.content(try copy(kAXValueAttribute, of: element))
+    }
+
+    private static func content(_ value: AnyObject?) -> AXContent? {
         if let text = value as? String { return .text(text) }
         if let text = value as? NSAttributedString { return .text(text.string) }
         return (value as? NSNumber).map { .number($0.doubleValue) }
+    }
+
+    func inside(of element: AXElement, limit: Int) throws(AXCallFailure) -> AXInside {
+        var copied: CFArray?
+        let names = [kAXValueAttribute, kAXChildrenAttribute]
+        let error = AXUIElementCopyMultipleAttributeValues(ready(element), names as CFArray, [], &copied)
+        if error == .success, let values = copied as? [AnyObject], let found = Self.inside(from: values, limit: limit) { return found }
+        guard error != .invalidUIElement, error != .apiDisabled, error != .cannotComplete else { throw AXCallFailure(error) }
+        // Of a long list only a part is wanted.
+        return AXInside(
+            value: Result { () throws(AXCallFailure) in try value(of: element) },
+            children: Result { () throws(AXCallFailure) in try children(of: element, limit: limit) })
+    }
+
+    /// Nil when there are more children than `limit`.
+    static func inside(from values: [AnyObject], limit: Int) -> AXInside? {
+        guard values.count == 2 else { return nil }
+        func failure(_ value: AnyObject) -> AXCallFailure? { error(in: value).flatMap { $0.isAbsence ? nil : $0 } }
+        let children = (values[1] as? [AXUIElement] ?? []).map(AXElement.init)
+        guard children.count <= limit else { return nil }
+        return AXInside(
+            value: failure(values[0]).map { .failure($0) } ?? .success(content(values[0])),
+            children: failure(values[1]).map { .failure($0) } ?? .success((children, true)))
     }
 
     func selection(of element: AXElement) throws(AXCallFailure) -> NSRange? {

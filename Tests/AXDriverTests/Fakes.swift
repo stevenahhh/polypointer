@@ -219,6 +219,8 @@ final class FakeApp: AccessibilityCalls, WindowLocating {
         var refusesObservers = false
         var handlers: [ObjectIdentifier: @Sendable () -> Void] = [:]
         var counts: [Call: Int] = [:]
+        /// Values and children that were asked for with one question.
+        var together = 0
         var pressed: [Int32] = []
         var sets: [Int32] = []
         var setAttributes: [AXSettable] = []
@@ -273,6 +275,8 @@ final class FakeApp: AccessibilityCalls, WindowLocating {
     var pressed: [Int32] { change { $0.pressed } }
     var sets: [Int32] { change { $0.sets } }
     func count(_ call: Call) -> Int { change { $0.counts[call] ?? 0 } }
+    /// Every question to the app.
+    var questions: Int { change { $0.counts.values.reduce(0, +) - $0.together } }
     func text(_ id: Int32) -> String? { change { $0.elements[id]?.value?.string } }
 
     func add(
@@ -361,6 +365,13 @@ final class FakeApp: AccessibilityCalls, WindowLocating {
         try enter(.children)
         let children = try guarded(element).children
         return (children.prefix(limit).map(Self.element), children.count <= limit)
+    }
+
+    func inside(of element: AXElement, limit: Int) throws(AXCallFailure) -> AXInside {
+        change { $0.together += 1 }
+        return AXInside(
+            value: Result { () throws(AXCallFailure) in try value(of: element) },
+            children: Result { () throws(AXCallFailure) in try children(of: element, limit: limit) })
     }
 
     private func guarded(_ element: AXElement) throws(AXCallFailure) -> FakeElement {

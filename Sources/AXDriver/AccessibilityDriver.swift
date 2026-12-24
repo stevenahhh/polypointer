@@ -73,8 +73,9 @@ extension WindowCatalog: WindowLocating {}
 /// that is not key cannot be relied on.
 ///
 /// A click is done when its expected condition came true, or when the element, the row or group it is in,
-/// or the set of windows, sheets and menus of the app changed. Any other change in the window can
-/// happen by itself, so without a condition the result is then uncertain.
+/// or the set of windows of the app and of the sheets, popovers and menus directly in the leased one
+/// changed. Any other change in the window can happen by itself, so without a condition the result is
+/// then uncertain.
 ///
 /// Nothing here uses the menu bar. An item of a menu inside the window is pressed only while the
 /// window is the focused one of its app, because an item without a target of its own sends its
@@ -182,8 +183,9 @@ public final class AccessibilityDriver: Sendable {
         let end = clock.now + Self.treeTimeout
         for before in evidence {
             let (now, children) = try unlessGone { () throws(AXCallFailure) in
-                (try calls.describe(before.element).content, before.children == nil
-                    ? nil : try calls.children(of: before.element, limit: limits.childrenPerElement).elements)
+                guard before.children != nil else { return (try calls.describe(before.element).content, nil as [AXElement]?) }
+                let (content, _, children) = try calls.describe(before.element, limit: limits.childrenPerElement)
+                return (content, try children?.get().elements ?? [])
             }
             guard clock.now < end, children == before.children else { throw Problem.stale }
             guard TreeOutline.texts(of: now, isInPane: before.isInPane) == before.texts,
@@ -212,12 +214,12 @@ public final class AccessibilityDriver: Sendable {
 
     /// The same before an action, which is also not performed when it would not be about what the
     /// person was told.
-    func checkItem(_ target: Referenced, in tree: WindowTree) throws -> [Reading] {
+    func checkItem(_ target: Referenced, in tree: WindowTree) throws -> (outline: TreeOutline, index: Int) {
         let outline = TreeOutline(tree)
         guard let index = outline.index(of: target.element) else { throw Problem.stale }
         guard target.told == nil || target.told == outline.surroundings(of: index) else { throw Problem.textsChanged }
         try checkFingerprint(target, at: index, in: outline)
-        return outline.evidence(of: index, withTold: target.told != nil)
+        return (outline, index)
     }
 
     private func checkPath(_ target: Referenced, root: AXElement) throws {

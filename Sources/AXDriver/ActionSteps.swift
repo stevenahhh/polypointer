@@ -15,19 +15,21 @@ extension AccessibilityDriver {
     /// last read: the person only between the last answer of the app and the arrival of the call, the
     /// element also during the few reads about the person, and a text of its item also during the reads
     /// of the rest of the item. Nil when there is nothing to do.
-    func look(_ operation: Operation, on target: Referenced, in window: WindowRef, expect: Condition?) throws -> LookBefore? {
+    func look(
+        _ operation: Operation, on target: Referenced, in window: WindowRef, expect: Condition?, after first: LookBefore? = nil
+    ) throws -> LookBefore? {
         do {
-            let gathered = Result { try facts(operation, target, expect, in: window) }
+            let gathered = Result { try facts(operation, target, expect, in: window, after: first?.basis) }
             if case .failure(let failure as AXCallFailure) = gathered, failure != .invalidElement { throw failure }
             let root = try locate(window)
             // An element that is another one by now is stale, whatever else was wrong with it.
-            let content = try check(target, root: root, evidence: (try? gathered.get())?.evidence ?? [])
+            let content = try check(target, root: root, evidence: (try? gathered.get())?.basis.evidence ?? [])
             guard let facts = try gathered.get() else { return nil }
             guard content.isEnabled, !content.isSecure else { throw Problem.unsupported }
             let seen = try facts.seen(content)
             let isMenuItem = ["AXMenuItem", "AXMenuBarItem"].contains(content.role)
             let human = try requireHumanElsewhere(root, pid: window.pid, needsCommands: isMenuItem)
-            return LookBefore(act: facts.act, element: facts.element, seen: seen, human: human)
+            return LookBefore(act: facts.act, element: facts.element, basis: facts.basis, seen: seen, human: human)
         } catch let failure as AXCallFailure where failure == .invalidElement {
             throw Problem.stale
         }
@@ -36,43 +38,48 @@ extension AccessibilityDriver {
     private struct Facts {
         let act: Act
         let element: AXElement
-        /// What tells the item of the target.
-        let evidence: [Reading]
+        let basis: LookBefore.Basis
         /// The state before the action, given what the target is at its last check.
         let seen: (NodeContent) throws -> LookBefore.Seen
     }
 
-    private func facts(_ operation: Operation, _ target: Referenced, _ expect: Condition?, in window: WindowRef) throws -> Facts? {
+    /// Only the first look reads the whole window. The last one, with a `basis`, reads again what the first
+    /// one found to matter: all that tells the item, and all that an effect is looked for in. Of the rest of
+    /// the window it does not see that another item has become equal to this one meanwhile.
+    private func facts(
+        _ operation: Operation, _ target: Referenced, _ expect: Condition?, in window: WindowRef, after earlier: LookBefore.Basis?
+    ) throws -> Facts? {
         switch operation {
         case .click:
-            let tree = try readTree(target.window)
-            let evidence = try checkItem(target, in: tree)
+            let isWholeAsked = expect.map { $0.within == nil } ?? false
+            let tree = earlier == nil || isWholeAsked ? try readTree(target.window) : nil
+            let basis = try earlier ?? basis(of: target, in: tree!)
             let content = try calls.describe(target.element).content
             guard !MenuReference.opensMenu(content) else { throw Problem.unsupported }
             let (act, element) = try clickAct(target, content)
             let other = element == target.element ? nil : try calls.describe(element).content
-            let judged = try expect.map { try $0.within == nil ? $0.judge(tree) : judge($0, in: window, root: target.window) }
-            let outline = TreeOutline(tree)
-            let vicinity = outline.index(of: target.element).flatMap(outline.vicinity)
+            let judged = try expect.map { isWholeAsked ? $0.judge(tree!) : try judge($0, in: window, root: target.window) }
+            let around = try basis.vicinity.flatMap { try read($0) }
             // Not knowing the windows of the app only leaves out one kind of proof.
-            let openings = (try? calls.windows(pid: window.pid)).flatMap(outline.openings)
-            return Facts(act: act, element: element, evidence: evidence) { content in
+            let opened = try? openings(of: window, root: target.window)
+            return Facts(act: act, element: element, basis: basis) { content in
                 // Unlike typing, a click has no reason to find another value in a field.
                 guard !Self.textRoles.contains(content.role) || content.value == target.content.value else { throw Problem.stale }
                 let state = other ?? content
-                if let shown = tree.nodes.first(where: { $0.element == element }), shown.content != state {
-                    // The window changed during this look, so the tree is not its state before the action.
-                    return .click(element: state, vicinity: nil, openings: openings, judged: judged.map { _ in .unknown })
+                let shown = [tree?.nodes, around?.nodes].compactMap { $0?.first { $0.element == element }?.content }
+                guard shown.allSatisfy({ $0 == state }) else {
+                    // The window changed during this look, so what was read is not its state before the action.
+                    return .click(element: state, vicinity: nil, openings: opened, judged: judged.map { _ in .unknown })
                 }
-                return .click(element: state, vicinity: vicinity, openings: openings, judged: judged)
+                return .click(element: state, vicinity: around?.contents, openings: opened, judged: judged)
             }
 
         case .insert(let text):
-            let evidence = try checkItem(target, in: readTree(target.window))
+            let basis = try earlier ?? basis(of: target, in: readTree(target.window))
             let content = try calls.describe(target.element).content
             let insertion = try insertion(of: text, into: target.element, content: content)
             let act = insertion.atCaret ? Act.set(.selectedText, .text(text)) : .set(.value, .text(insertion.expected))
-            return Facts(act: act, element: target.element, evidence: evidence) { now in
+            return Facts(act: act, element: target.element, basis: basis) { now in
                 guard now.value == content.value else { throw Problem.stale }
                 return .text(insertion)
             }
@@ -86,10 +93,49 @@ extension AccessibilityDriver {
                 else { throw Problem.unsupported }
                 let goal = min(max(position + points / hidden, 0), 1)
                 guard goal != position else { return nil }
-                return Facts(act: .set(.value, .number(goal)), element: bar, evidence: []) { _ in .position(position, forward: goal > position) }
+                return Facts(act: .set(.value, .number(goal)), element: bar, basis: LookBefore.Basis(evidence: [], vicinity: nil)) { _ in
+                    .position(position, forward: goal > position)
+                }
             }
             throw Problem.unsupported
         }
+    }
+
+    private func basis(of target: Referenced, in tree: WindowTree) throws -> LookBefore.Basis {
+        let (outline, index) = try checkItem(target, in: tree)
+        return LookBefore.Basis(evidence: outline.evidence(of: index, withTold: target.told != nil), vicinity: outline.vicinity(of: index))
+    }
+
+    /// What is around an element now, without what changes by itself. Something that is gone has no content.
+    /// Nil when not all of it was read, or when it is not known whether it is gone.
+    func read(_ vicinity: Vicinity) throws(AXCallFailure) -> (nodes: [Node], contents: [NodeContent])? {
+        do {
+            let (siblings, isAll) = try calls.children(of: vicinity.parent, limit: limits.childrenPerElement)
+            guard siblings.contains(vicinity.member) else { return isAll ? ([], []) : nil }
+        } catch {
+            guard error == .invalidElement else { throw error }
+            return nil
+        }
+        do {
+            let tree = try readTree(vicinity.member)
+            return tree.end == .complete ? (tree.nodes, tree.readingOrder.map { tree.nodes[$0].content.withoutPassingTexts }) : nil
+        } catch {
+            guard error == .invalidElement else { throw error }
+            return ([], [])
+        }
+    }
+
+    /// The windows of the app, and the sheets, popovers and menus directly in the leased one. Those deeper
+    /// in it count only in the vicinity of the target. Nil when not all of them are known.
+    func openings(of window: WindowRef, root: AXElement) throws(AXCallFailure) -> Set<AXElement>? {
+        let (parts, isAll) = try calls.children(of: root, limit: limits.childrenPerElement)
+        guard isAll, let windows = try? calls.windows(pid: window.pid) else { return nil }
+        var found = Set(windows)
+        for part in parts {
+            guard let attributes = try? calls.attributes(of: part) else { return nil }
+            if ["AXSheet", "AXDrawer", "AXPopover", "AXMenu"].contains(attributes.role) { found.insert(part) }
+        }
+        return found
     }
 
     /// Looks again and acts. It throws only while nothing was done; what the app answers to the action
@@ -100,7 +146,7 @@ extension AccessibilityDriver {
     ) throws -> Acted {
         let last: LookBefore?
         do {
-            last = try look(operation, on: target, in: window, expect: expect)
+            last = try look(operation, on: target, in: window, expect: expect, after: first)
         } catch Problem.changing {
             // Asking again would need another authorization.
             throw Problem.stale
@@ -118,7 +164,7 @@ extension AccessibilityDriver {
             failure = error
         }
         return Acted(
-            element: last.element, root: target.window, effect: last.seen.effect(after: first.seen), failure: failure,
+            element: last.element, vicinity: last.basis.vicinity, root: target.window, effect: last.seen.effect(after: first.seen), failure: failure,
             disturbances: (try? humanState(pid: window.pid)).map { $0.disturbances(since: last.human) }, changes: changes
         )
     }
@@ -179,13 +225,20 @@ enum Act: Sendable {
 struct LookBefore: Sendable {
     enum Seen: Sendable {
         /// A part is nil when it was not read well enough to be compared.
-        case click(element: NodeContent, vicinity: Vicinity?, openings: Openings?, judged: Judgement?)
+        case click(element: NodeContent, vicinity: [NodeContent]?, openings: Set<AXElement>?, judged: Judgement?)
         case text(AccessibilityDriver.Insertion)
         case position(Double, forward: Bool)
     }
 
+    /// What the last look reads again.
+    struct Basis: Sendable {
+        let evidence: [Reading]
+        let vicinity: Vicinity?
+    }
+
     let act: Act
     let element: AXElement
+    let basis: Basis
     let seen: Seen
     let human: AccessibilityDriver.HumanState
 }
@@ -214,7 +267,7 @@ extension LookBefore.Seen {
 
 enum Effect: Sendable {
     /// A part is nil when it changed by itself.
-    case change(element: NodeContent?, vicinity: Vicinity?, openings: Openings?, expectFailed: Bool)
+    case change(element: NodeContent?, vicinity: [NodeContent]?, openings: Set<AXElement>?, expectFailed: Bool)
     case text(String, isNew: Bool)
     case position(from: Double, forward: Bool, isSteady: Bool)
 }
@@ -222,6 +275,7 @@ enum Effect: Sendable {
 /// A step that may have taken effect, whatever the app answered.
 struct Acted: Sendable {
     let element: AXElement
+    let vicinity: Vicinity?
     let root: AXElement
     let effect: Effect
     let failure: AXCallFailure?

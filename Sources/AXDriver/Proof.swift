@@ -103,21 +103,18 @@ extension AccessibilityDriver {
     /// value of a progress indicator. Only what was read counts; an error is no change.
     /// When the app refused the action, only the element itself and the end of its window count.
     private func change(
-        after acted: Acted, _ element: NodeContent?, _ vicinity: Vicinity?, _ openings: Openings?, in window: WindowRef
+        after acted: Acted, _ element: NodeContent?, _ vicinity: [NodeContent]?, _ openings: Set<AXElement>?, in window: WindowRef
     ) throws -> String? {
         if let element, let now = try calls.contentUnlessGone(of: acted.element), now.withoutPassingTexts.differs(from: element.withoutPassingTexts) {
             return "the element changed"
         }
         do {
-            let outline = TreeOutline(try readTree(acted.root))
+            let opened = try self.openings(of: window, root: acted.root)
             guard acted.failure == nil || acted.failure == .cannotComplete else { return nil }
-            if let vicinity, let now = outline.contents(of: vicinity.member, in: vicinity.parent), now.differs(from: vicinity.contents) {
+            if let vicinity, let place = acted.vicinity, let now = try read(place)?.contents, now.differs(from: vicinity) {
                 return "what is around the element changed"
             }
-            if let openings, let now = outline.openings(windows: try calls.windows(pid: window.pid)),
-               now.isComplete == openings.isComplete, now != openings {
-                return "a window, sheet or menu opened or closed"
-            }
+            if let openings, let opened, opened != openings { return "a window, sheet or menu opened or closed" }
             return nil
         } catch where error == .invalidElement {
             // Neither the window server nor the app may list it any more. An app that quit does not answer.

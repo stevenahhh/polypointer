@@ -291,6 +291,8 @@ struct RandomList: Sendable {
 
     private struct Tally: Sendable {
         var tried = 0
+        /// Changes that came during the last look and not after it.
+        var during = 0
         var acted = 0
         var violations: [String: (count: Int, example: String)] = [:]
         var kept: [String: (kept: Int, of: Int)] = [:]
@@ -333,7 +335,7 @@ struct RandomList: Sendable {
                 let ticks = Bool.random(using: &choice) ? list.ticks(using: &choice) : []
                 let writes = list.writes(from: list.shown, to: after)
                 // The number of calls of the last look is not known before, so some come too late.
-                let index = Int.random(in: 0..<Int.random(in: 1...400, using: &choice), using: &choice)
+                let index = Int.random(in: 0..<Int.random(in: 1...150, using: &choice), using: &choice)
                 if isLate {
                     harness.validity.during(1) { calls.arm(before: index) { app.change { RandomList.apply(writes + ticks, to: &$0) } } }
                 } else {
@@ -341,6 +343,7 @@ struct RandomList: Sendable {
                 }
                 _ = try await harness.perform(intent)
                 tally.tried += 1
+                if isLate, index < calls.names.count { tally.during += 1 }
                 guard let acted = (app.pressed + app.sets).first, let reached = list.slot(of: acted) else { continue }
                 tally.acted += 1
                 guard after[reached] != list.shown[slot], !isLate || index < calls.names.count else { continue }
@@ -374,13 +377,14 @@ struct RandomList: Sendable {
                 tally.violations[kind, default: (0, example)].count += 1
             }
         }
-        print("RANDOM LISTS: \(Self.lists) lists, \(tally.tried) actions, \(tally.acted) acted, "
+        print("RANDOM LISTS: \(Self.lists) lists, \(tally.tried) actions, \(tally.during) changes during the last look, \(tally.acted) acted, "
             + "\(tally.violations.values.reduce(0) { $0 + $1.count }) reached another item, "
             + "\(tally.underOtherHeading) the same item under another heading, \(tally.inBoxes) another scroll area or the like")
         for (kind, found) in tally.violations.sorted(by: { $0.key < $1.key }) {
             Issue.record("\(found.count) x \(kind); \(found.example)")
         }
         #expect(tally.acted > Self.lists / 2)
+        #expect(tally.during > Self.lists / 2)
     }
 
     /// The button does nothing, and meanwhile a text goes on that changes by itself.

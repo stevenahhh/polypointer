@@ -56,7 +56,7 @@ struct Reading: Sendable {
     let element: AXElement
     let texts: [Fingerprint.Text]
     let isInPane: Bool
-    /// Nil when other children do not matter.
+    /// Nil for a field.
     let children: [AXElement]?
 }
 
@@ -65,14 +65,6 @@ struct Reading: Sendable {
 struct Vicinity: Hashable, Sendable {
     let parent: AXElement
     let member: AXElement
-    let contents: [NodeContent]
-}
-
-/// The windows of the app, and the sheets and menus in the leased one.
-struct Openings: Hashable, Sendable {
-    let elements: Set<AXElement>
-    /// Without it only what is directly in the window counts.
-    let isComplete: Bool
 }
 
 /// A tree with its elements by parent.
@@ -83,7 +75,6 @@ final class TreeOutline {
     ])
     private static let listRoles: Set<String> = ["AXList", "AXTable", "AXOutline", "AXGrid", "AXBrowser"]
     private static let containerRoles = listRoles.union(["AXWindow", "AXSheet", "AXWebArea", "AXScrollArea", "AXSplitGroup", "AXTabGroup"])
-    private static let openingRoles: Set<String> = ["AXSheet", "AXDrawer", "AXPopover", "AXMenu"]
 
     /// What makes elements look alike: of a control its name, of anything else the texts that can name it.
     private struct Look: Hashable {
@@ -178,7 +169,7 @@ final class TreeOutline {
         func reading(_ part: Part) -> Reading {
             Reading(
                 element: nodes[part.index].element, texts: texts(of: part, target: target), isInPane: part.isInPane,
-                children: part.isInPane && part.isOnPath || isField(part.index) ? nil : children[part.index].map { nodes[$0].element })
+                children: isField(part.index) ? nil : children[part.index].map { nodes[$0].element })
         }
         let twins = twins(of: scope).flatMap { twins in
             let parent = scope.path[twins.level - 1]
@@ -241,30 +232,16 @@ final class TreeOutline {
 
     // MARK: - Effects
 
-    /// Nil when not all of it was read.
     func vicinity(of target: Int) -> Vicinity? {
         let scope = scope(of: target)
         let candidates = [scope.whole.map { scope.path[$0] }, nodes[target].parent].compactMap { $0 }
         let member = candidates.first { $0 != 0 && !Self.containerRoles.contains(nodes[$0].content.role) } ?? target
-        guard let parent = nodes[member].parent else { return nil }
-        return contents(of: nodes[member].element, in: nodes[parent].element).map {
-            Vicinity(parent: nodes[parent].element, member: nodes[member].element, contents: $0)
-        }
+        return nodes[member].parent.map { Vicinity(parent: nodes[$0].element, member: nodes[member].element) }
     }
 
-    /// A member that is gone has no content. Nil when it is not known whether it is gone.
-    func contents(of member: AXElement, in parent: AXElement) -> [NodeContent]? {
-        guard tree.end != .time, let parent = index(of: parent), nodes[parent].isWhole else { return nil }
-        guard let member = children[parent].first(where: { nodes[$0].element == member }) else { return [] }
-        return isWhole[member] ? subtree(of: member).map { nodes[$0].content.withoutPassingTexts } : nil
-    }
-
-    /// Nil when an element could not be read, because it may be one of them.
-    func openings(windows: [AXElement]) -> Openings? {
-        guard tree.end == .complete || tree.end == .size && nodes[0].isWhole else { return nil }
-        let isComplete = tree.end == .complete
-        let inside = nodes.filter { Self.openingRoles.contains($0.content.role) && (isComplete || $0.depth == 1) }
-        return Openings(elements: Set(windows + inside.map(\.element)), isComplete: isComplete)
+    /// Whether there is a secure text field in an element. Nil when not everything in it could be read.
+    func asksPassword(_ index: Int) -> Bool? {
+        subtree(of: index).contains { nodes[$0].content.isSecure } ? true : isWhole[index] ? false : nil
     }
 
     // MARK: - What counts

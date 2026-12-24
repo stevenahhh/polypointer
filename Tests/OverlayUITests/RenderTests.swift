@@ -3,7 +3,6 @@ import SeatCore
 import Testing
 @testable import OverlayUI
 
-/// Lays views out without a window. Set `POLY_RENDER_DIR` to also save them as images.
 @MainActor
 struct RenderTests {
     private static let longKorean = "2026년 하반기 고객사 제안서 최종 검토본 및 부서별 예산 집행 내역 정리 문서 (홍길동 수정, 재무팀 확인 요청)"
@@ -15,39 +14,6 @@ struct RenderTests {
             directory.windows[Fixture.window] = WindowDescription(appName: "한글과 문서 편집기", title: Self.longKorean, frame: .zero)
         }
         return SeatNames(directory: directory, text: Localizer(preferences: [language]))
-    }
-
-    private func check(_ view: NSView, _ name: String, _ appearance: NSAppearance.Name) throws {
-        view.appearance = NSAppearance(named: appearance)
-        view.layoutSubtreeIfNeeded()
-        func inspect(_ parent: NSView) throws {
-            for child in parent.subviews {
-                #expect(view.bounds.insetBy(dx: -1, dy: -1).contains(child.convert(child.bounds, to: view)), "\(name): \(child)")
-                if let label = child as? NSTextField {
-                    let font = try #require(label.font)
-                    let shortest = min(label.stringValue.count, 3)
-                    #expect(label.bounds.width >= CGFloat(shortest) * font.pointSize / 4, "\(name) collapsed: \(label.stringValue)")
-                    let needed = label.cell?.cellSize(forBounds: CGRect(x: 0, y: 0, width: label.bounds.width, height: 10_000)).height ?? 0
-                    #expect(label.bounds.height + 1 >= needed, "\(name) cuts off: \(label.stringValue)")
-                }
-                if !(child is NSControl) { try inspect(child) }
-            }
-        }
-        try inspect(view)
-
-        guard let folder = ProcessInfo.processInfo.environment["POLY_RENDER_DIR"] else { return }
-        let image = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
-        let context = try #require(NSGraphicsContext(bitmapImageRep: image))
-        NSGraphicsContext.saveGraphicsState()
-        NSGraphicsContext.current = context
-        view.effectiveAppearance.performAsCurrentDrawingAppearance {
-            NSColor.windowBackgroundColor.setFill()
-            view.bounds.fill()
-        }
-        NSGraphicsContext.restoreGraphicsState()
-        view.cacheDisplay(in: view.bounds, to: image)
-        let data = try #require(image.representation(using: .png, properties: [:]))
-        try data.write(to: URL(filePath: folder).appending(path: "\(name)-\(appearance == .aqua ? "light" : "dark").png"))
     }
 
     @Test(arguments: ["en", "ko"], [NSAppearance.Name.aqua, .darkAqua])

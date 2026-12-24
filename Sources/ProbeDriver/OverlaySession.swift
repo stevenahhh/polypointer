@@ -495,6 +495,26 @@ final class OverlaySession {
         return screen.frame.contains(prompt.frame) && CursorPlacement.isComplete(cursor.frame, on: screen.frame)
     }
 
+    /// Waits until the owner goes on and the setting is what the page asked for.
+    private func goOn(orElse reason: String, when isSet: () -> Bool) async throws {
+        for number in 1...Self.tries {
+            let mark = inbox.mark
+            _ = try await next(from: mark) {
+                switch $0 {
+                case .button(.goOn), .button(.skip): true
+                default: false
+                }
+            }
+            if wasSkipped(since: mark) { throw NoEffect(reason: reason) }
+            if isSet() { break }
+            guard number < Self.tries else { throw NoEffect(reason: reason) }
+            guide.askAgain(false)
+            try await pause(0.3)
+            guide.askAgain(true)
+        }
+        guide.askAgain(false)
+    }
+
     /// Case 20: with less motion the cursor jumps without a display link, and afterwards it glides again.
     private func reduceMotion() async throws -> Step {
         let corner = OverlayPoster.flip(CGPoint(x: guide.frame.maxX + 40, y: guide.frame.maxY))
@@ -503,22 +523,9 @@ final class OverlaySession {
         var links: [Bool] = []
         var isMeasured = true
         for isReduced in [true, false] {
-            for number in 1...Self.tries {
-                let mark = inbox.mark
-                _ = try await next(from: mark) {
-                    switch $0 {
-                    case .button(.goOn), .button(.skip): true
-                    default: false
-                    }
-                }
-                if wasSkipped(since: mark) { throw NoEffect(reason: "the setting or the cursor did not change") }
-                if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion == isReduced { break }
-                guard number < Self.tries else { throw NoEffect(reason: "the setting did not change") }
-                guide.askAgain(false)
-                try await pause(0.3)
-                guide.askAgain(true)
+            try await goOn(orElse: "the setting or the cursor did not change") {
+                NSWorkspace.shared.accessibilityDisplayShouldReduceMotion == isReduced
             }
-            guide.askAgain(false)
             _ = await OverlayStage.wait(2) { self.stage.isAtRest }
             var ran = false
             for x in [420.0, 20.0] {
@@ -559,31 +566,31 @@ final class OverlaySession {
 
     /// Case 17: the owner heard everything, and the text cursor of ProbeTarget is where it was.
     private func voiceOver(_ session: TargetSession) async throws -> Step {
-        // The step before sent the owner to System Settings.
+        try await goOn(orElse: "VoiceOver was not turned on") { NSWorkspace.shared.isVoiceOverEnabled }
+        // The step before sent the owner to System Settings, and the welcome window of VoiceOver takes the front.
         guard await bringForward(session) else {
             return Step(result: .untested, detail: ["reason": "ProbeTarget did not come to the front"])
         }
-        let mark = inbox.mark
-        let question = try await ask()
         let before = await focus(of: session)
-        var wasOn = false, answer: Int?
-        while answer == nil {
-            answer = try await next(from: mark, timeout: 0.3) {
-                switch $0 {
-                case .button(.heard), .button(.notHeard): true
-                default: false
-                }
+        guide.show(.listen)
+        // VoiceOver names the window that came to the front first. The prompt is announced once, when it opens.
+        try await pause(3)
+        let mark = inbox.mark
+        let isOn = NSWorkspace.shared.isVoiceOverEnabled
+        let question = try await ask()
+        let answer = try await next(from: mark) {
+            switch $0 {
+            case .button(.heard), .button(.notHeard): true
+            default: false
             }
-            wasOn = wasOn || NSWorkspace.shared.isVoiceOverEnabled
         }
         let promptStayed = stage.promptPanel != nil
         _ = await stage.withdraw(question)
-        // The welcome window of VoiceOver may take the focus for a while, so only the end counts.
         let after = await focus(of: session)
         guard let answer, case .button(let kind) = inbox.items[answer] else { throw Closed() }
         let menuOpened = inbox.items.dropFirst(mark).contains { if case .menuOpened = $0 { true } else { false } }
         let verdict = ClickRules.voice(
-            heard: kind == .heard, voiceOverWasOn: wasOn, menuOpened: menuOpened, promptStayed: promptStayed, focus: (before, after))
+            heard: kind == .heard, voiceOverWasOn: isOn, menuOpened: menuOpened, promptStayed: promptStayed, focus: (before, after))
         let detail: [String: Any] = ["heard": kind == .heard, "focus": [before, after].map { $0.map { "\($0.key) \($0.responder)" } ?? "no answer" }]
         switch verdict {
         case .pass: return Step(result: .pass, detail: detail)
@@ -654,7 +661,7 @@ enum ClickRules {
     /// Case 17. The answer of the owner counts only if there was something to hear, and the focus only if
     /// window A of ProbeTarget was key both times: otherwise it had none that could move.
     static func voice(heard: Bool, voiceOverWasOn: Bool, menuOpened: Bool, promptStayed: Bool, focus: (Focus?, Focus?)) -> Verdict {
-        guard voiceOverWasOn else { return .invalid("VoiceOver was never on") }
+        guard voiceOverWasOn else { return .invalid("VoiceOver was off when the prompt opened") }
         guard promptStayed else { return .invalid("the prompt was gone") }
         guard let before = focus.0, let after = focus.1 else { return .invalid("ProbeTarget did not name its focus") }
         guard before.key == "A", after.key == "A" else { return .invalid("window A of ProbeTarget was not key") }

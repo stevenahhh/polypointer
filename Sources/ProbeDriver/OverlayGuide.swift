@@ -84,15 +84,28 @@ struct GuidePage: Sendable {
         평소에 켜 두셨다면 시험이 끝난 뒤 다시 켜세요. 중간에 그만두실 때도 원래대로 돌려놓으세요.
         """, buttons: [.skip, .goOn], clicks: 2...2)
     static let voice = GuidePage(
-        title: "11단계", text: """
+        title: "11단계: VoiceOver 켜기", text: """
         Command와 F5를 함께 눌러 VoiceOver를 켜세요. 노트북 키보드에서는 Fn도 함께 누르세요. 환영 창이 열리면 Return 키를 누르세요. \
         VoiceOver가 켜진 채로 창이 닫힙니다.
 
-        승인 창의 제목, 항목, 두 버튼의 이름을 읽어 주는지 들어 보세요. 그다음 메뉴 막대의 Polypointer 아이콘을 클릭하고 메뉴 항목도 \
-        읽어 주는지 들어 보세요.
+        VoiceOver가 말하기 시작하면 "계속"을 누르세요. "다시"가 보이면 VoiceOver가 아직 켜지지 않은 것입니다. 켜지지 않으면 \
+        "건너뛰기"를 누르세요.
+
+        중간에 그만두실 때도 VoiceOver를 원래대로 돌려놓으세요.
+        """, buttons: [.skip, .goOn], clicks: 1...1)
+    static let listen = GuidePage(
+        title: "11단계: 들어 보기", text: """
+        곧 화면 오른쪽 위에 승인 창이 열립니다. 열릴 때 제목을 읽어 주는지 들어 보세요.
+
+        승인 창의 제목 위에 포인터를 올리세요. 클릭하지 말고 Control, Option, Shift, F5를 함께 누르세요. 노트북 키보드에서는 Fn도 함께 \
+        누르세요. 그다음 Control과 Option을 누른 채로 오른쪽 화살표 키를 누를 때마다 다음 항목으로 넘어갑니다. 모든 항목과 두 버튼의 \
+        이름을 읽어 주는지 들어 보세요.
+
+        이제 메뉴 막대의 Polypointer 아이콘을 클릭하세요. 아래쪽 화살표 키로 옮겨 가며 메뉴 항목도 읽어 주는지 들어 보세요. Esc 키를 \
+        누르면 메뉴가 닫힙니다.
 
         Command와 F5를 다시 누르면 VoiceOver가 꺼집니다. 노트북 키보드에서는 이때도 Fn을 함께 누르세요. 끝으로 "모두 들렸음"이나 \
-        "안 들린 것이 있음"을 고르세요. 중간에 그만두실 때도 VoiceOver를 원래대로 돌려놓으세요.
+        "안 들린 것이 있음"을 고르세요.
         """, buttons: [.heard, .notHeard], clicks: 2...2)
 
     /// Step 8 names the shortcut that is registered.
@@ -111,7 +124,7 @@ struct GuidePage: Sendable {
     static let shortcutKeys = ["Control, Option, Command, Esc", "Control, Option, Command, Delete", "Control, Shift, Command, Esc"]
 
     static let clickPages = [start(clicksDuration), press, tap, mouse, hold, field, double, warped, shortcut(shortcutKeys[0])]
-    static let screenPages = [start(screenDuration), display, motion, voice]
+    static let screenPages = [start(screenDuration), display, motion, voice, listen]
 }
 
 /// Tells the owner one step at a time. It never activates ProbeDriver, and closing it ends the session.

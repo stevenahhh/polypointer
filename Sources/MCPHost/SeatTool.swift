@@ -101,7 +101,7 @@ enum SeatTool: String, CaseIterable {
         case .windowLease:
             return ["window_id": Self.field("integer", "A window_id from windows_list.")]
         case .observe:
-            return ["include_image": Self.field("boolean", "Also return a picture of the window. Default false.")]
+            return ["include_image": Self.field("boolean", "Also return a picture of the window. Default false. If the window changes its size and back while the picture is taken, points in it can be off, so take the targets of your actions from the elements.")]
         case .click:
             return ["target": Self.target("What to click."), "expect": expect, "risky": risky]
         case .typeText:

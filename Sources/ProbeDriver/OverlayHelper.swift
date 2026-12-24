@@ -1,4 +1,5 @@
 import AppKit
+import MCPHost
 
 /// A second ProbeDriver process that holds the stop shortcut, as another program could. It posts nothing. It
 /// ends when its input closes, also when this process dies.
@@ -14,21 +15,20 @@ final class OverlayHelper {
 
     /// Nil when it does not start or says nothing within 5 s.
     static func start(_ argument: String, log: GateLog) async -> OverlayHelper? {
-        let process = Process()
-        process.executableURL = Bundle.main.executableURL
-        process.arguments = ["overlay", argument]
-        // It is not a run of its own.
-        process.environment = ProcessInfo.processInfo.environment.filter { !$0.key.hasPrefix("POLY_") }
         let output = Pipe(), input = Pipe()
-        (process.standardOutput, process.standardInput) = (output, input)
         let said = OverlayEventInbox<String>()
         output.fileHandleForReading.readabilityHandler = { handle in
             let line = String(decoding: handle.availableData, as: UTF8.self)
             handle.readabilityHandler = nil
             DispatchQueue.main.async { MainActor.assumeIsolated { said.add(line) } }
         }
-        guard (try? process.run()) != nil else { return nil }
-        log.process(process.processIdentifier, role: .app)
+        let child = try? OwnChild.start(
+            ["overlay", argument], input: input.fileHandleForReading.fileDescriptor,
+            output: output.fileHandleForWriting.fileDescriptor)
+        try? input.fileHandleForReading.close()
+        try? output.fileHandleForWriting.close()
+        guard let child else { return nil }
+        log.process(child.pid, role: .app)
         guard let index = await said.next(from: 0, timeout: 5, where: { !$0.isEmpty }) else {
             try? input.fileHandleForWriting.close()
             return nil

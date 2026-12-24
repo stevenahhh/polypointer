@@ -13,6 +13,8 @@ public final class PointerReader {
     public enum Failure: Error, Hashable, Sendable {
         /// Not a mouse, or a mouse with keys that was to be seized. It is never opened.
         case notAPointer
+        /// What allows it, such as a window that the person sees, is missing.
+        case notAllowed
         case gone
         /// The answer of the system.
         case refused(IOReturn)
@@ -32,11 +34,15 @@ public final class PointerReader {
 
     private var sources: [Source] = []
     private let options: IOOptionBits
+    private let allowed: @MainActor () -> Bool
 
-    /// For seizing, take the interfaces from `SeizePolicy`. All are opened, or none stays open.
+    /// For seizing, take the interfaces from `SeizePolicy`. All are opened, or none stays open. `allowed` is
+    /// asked right before each one is opened.
     public init(
-        _ interfaces: [HIDInterface], seize: Bool, onEvent: @escaping @MainActor (Event) -> Void
+        _ interfaces: [HIDInterface], seize: Bool, whileAllowed allowed: @escaping @MainActor () -> Bool,
+        onEvent: @escaping @MainActor (Event) -> Void
     ) throws(Failure) {
+        self.allowed = allowed
         options = IOOptionBits(seize ? kIOHIDOptionsTypeSeizeDevice : kIOHIDOptionsTypeNone)
         guard interfaces.allSatisfy({ seize ? $0.kind == .pointer : $0.isMouse }) else { throw .notAPointer }
         for interface in interfaces {
@@ -50,6 +56,7 @@ public final class PointerReader {
     }
 
     private func open(_ interface: HIDInterface, _ onEvent: @escaping @MainActor (Event) -> Void) throws(Failure) {
+        guard allowed() else { throw .notAllowed }
         let service = IOServiceGetMatchingService(kIOMainPortDefault, IORegistryEntryIDMatching(interface.registryID))
         guard service != 0 else { throw .gone }
         defer { IOObjectRelease(service) }
@@ -74,6 +81,7 @@ public final class PointerReader {
         }, context)
         IOHIDDeviceScheduleWithRunLoop(device, CFRunLoopGetMain(), CFRunLoopMode.defaultMode.rawValue)
         sources.append(source)
+        guard allowed() else { throw .notAllowed }
         let result = IOHIDDeviceOpen(device, options)
         guard result == kIOReturnSuccess else { throw .refused(result) }
     }

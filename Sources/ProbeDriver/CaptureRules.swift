@@ -55,6 +55,25 @@ enum CaptureRules {
         }
     }
 
+    static let sizeOfB = CGSize(width: 480, height: 400)
+    /// Around B: the cover and the sheet reach beyond it, and S7 moves it to the right and makes it larger.
+    private static let around = (left: 80.0, top: 40.0, right: 160.0, bottom: 160.0)
+    static let room = CGSize(
+        width: around.left + sizeOfB.width + around.right, height: around.top + sizeOfB.height + around.bottom)
+
+    /// Where B goes on a display that shows `visible`, or nil without enough room. Both count from the
+    /// top left, like the window server.
+    static func placeOfB(in visible: CGRect) -> CGRect? {
+        guard visible.width >= room.width, visible.height >= room.height else { return nil }
+        let left = min(200, around.left + ((visible.width - room.width) / 2).rounded(.down))
+        let top = min(120, around.top + ((visible.height - room.height) / 2).rounded(.down))
+        return CGRect(origin: CGPoint(x: visible.minX + left, y: visible.minY + top), size: sizeOfB)
+    }
+
+    static func text(_ rect: CGRect) -> String {
+        "x \(Double(rect.minX)), y \(Double(rect.minY)), \(Double(rect.width)) x \(Double(rect.height))"
+    }
+
     static func isSame(_ a: CGRect, _ b: CGRect) -> Bool {
         [a.minX - b.minX, a.minY - b.minY, a.width - b.width, a.height - b.height].allSatisfy { abs($0) < 0.5 }
     }
@@ -71,7 +90,20 @@ enum CaptureRules {
         func isSheetShown(_ entry: [CFString: Any], before: Set<Int> = [1]) -> Bool {
             isShown(sheet.size, of: 10, over: b, in: [entry].compactMap(ListedWindow.init), before: before)
         }
+        /// 1280 x 800 with menu bar and Dock, this Mac's sizes, a large one, one to the left, one above.
+        let displays = [
+            CGRect(x: 0, y: 37, width: 1280, height: 683), CGRect(x: 0, y: 38, width: 1512, height: 944),
+            CGRect(x: 0, y: 39, width: 1800, height: 1130), CGRect(x: 0, y: 25, width: 2560, height: 1345),
+            CGRect(x: -1920, y: 200, width: 1920, height: 1055), CGRect(x: 300, y: -1080, width: 1280, height: 763),
+        ]
+        let hasRoom = displays.allSatisfy { visible in
+            guard let b = placeOfB(in: visible) else { return false }
+            return visible.contains(CGRect(
+                x: b.minX - around.left, y: b.minY - around.top, width: room.width, height: room.height))
+        }
         let checks: [(String, Bool)] = [
+            ("B and what surrounds it fit on every display", hasRoom),
+            ("a display without room", placeOfB(in: CGRect(x: 0, y: 25, width: 1024, height: 550)) == nil),
             ("inside", isInside(5, 6, 5, 6)), ("starts before", !isInside(4, 6, 5, 9)), ("ends after", !isInside(6, 10, 5, 9)),
             ("refused by screenRect", isRefusedByScreenRect(isHit: true, .screenRect)),
             ("refused by a lookup", !isRefusedByScreenRect(isHit: true, .lookup)),

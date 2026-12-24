@@ -17,11 +17,14 @@ public struct RiskAssessment: Hashable, Sendable {
     /// A stable identity of the resolved target (for example element reference, role and frame),
     /// so two targets with the same level and label are never taken for one. Nil when unknown.
     public let identity: String?
+    /// Why the action must not run, whoever would approve it.
+    public let refusal: Refusal?
 
-    public init(level: RiskLevel, label: String? = nil, identity: String? = nil) {
+    public init(level: RiskLevel, label: String? = nil, identity: String? = nil, refusal: Refusal? = nil) {
         self.level = level
         self.label = label
         self.identity = identity
+        self.refusal = refusal
     }
 }
 

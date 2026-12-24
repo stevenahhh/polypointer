@@ -47,6 +47,7 @@ extension SeatEngine {
             guard let (context, mark) = admitted, context.proximity != .sameWindow else {
                 return finish(.refused(.wouldDivertHumanInput))
             }
+            if let ruledOut = resolved.refusal { return finish(.refused(ruledOut)) }
             if let basis = approvedRisk ?? approvedTakeover {
                 guard let identity = assessed.identity, identity == basis.identity else {
                     return finish(.refused(.staleElement))

@@ -80,6 +80,7 @@ private extension Refusal {
         case .busy: "busy"
         case .permissionMissing: "permission_missing"
         case .staleElement: "stale_element"
+        case .indistinctElement: "indistinct_element"
         case .leaseLost: "lease_lost"
         }
     }

@@ -1,6 +1,8 @@
 public enum Refusal: Hashable, Sendable {
     case humanPresent, wouldDivertHumanInput, needsPointerTakeover, noBackend, busy
     case permissionMissing, staleElement, leaseLost
+    /// Nothing tells the element apart from others, and observing it again does not change that.
+    case indistinctElement
 }
 
 public enum StopCause: Hashable, Sendable {

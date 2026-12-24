@@ -186,7 +186,16 @@ PLACES = [
     (".claude/skills", "switch", "SETTING_SOURCES is empty"),
     (".claude/agents", "switch", "SETTING_SOURCES is empty, and Claude Code gets no tool that starts subagents"),
     (".claude/commands", "switch", "SETTING_SOURCES is empty"),
-    (".claude/CLAUDE.md", "switch", "SETTING_SOURCES is empty"),
+    (".claude/CLAUDE.md", "closed", "omo's own rules extension reads it for every model, and --no-context-files leaves that on; CONTEXT_FILES_AGENT_DIR_ONLY "
+     "switches it off"),
+    (".config/opencode/AGENTS.md", "closed", "the same extension; CONTEXT_FILES_AGENT_DIR_ONLY"),
+    (".claude/rules", "closed", "the same extension; CONTEXT_FILES_AGENT_DIR_ONLY"),
+    (".omo/rules", "closed", "the same extension; CONTEXT_FILES_AGENT_DIR_ONLY"),
+    (".pi/rules", "closed", "the same extension; CONTEXT_FILES_AGENT_DIR_ONLY"),
+    (".opencode/rules", "closed", "the same extension; CONTEXT_FILES_AGENT_DIR_ONLY"),
+    (".senpi/ttsr", "closed", "rules that add a text while the model answers; CONTEXT_FILES_AGENT_DIR_ONLY"),
+    (".omo/agent/anthropic-subscription-claude", "switch", "the folder of each account links to settings.json, CLAUDE.md, agents, commands and "
+     "skills in ~/.claude; SETTING_SOURCES is empty, and what is closed stays closed behind a link"),
     (".claude/remote-settings.json", "refused", "settings of an organization, which count whatever the sources are"),
     ("/Library/Application Support/ClaudeCode", "refused", "managed settings and managed MCP servers, which count whatever the sources are"),
     ("/Library/Managed Preferences/com.anthropic.claudecode.plist", "refused", "managed settings of the Mac"),
@@ -197,6 +206,7 @@ PLACES = [
     ("connectors of the claude.ai account", "open", "switched off by CLAUDEAI_CONNECTORS=0, but only a real login could bring them, so no trial "
      "shows it. omo tells this script its own servers and not those of Claude Code: one would be noticed only when the model uses its "
      "tool, and not before the first request"),
+    ("the address of the account", "open", "with a real login Claude Code can tell the model the email address of the user"),
     ("settings that the service sends for an organization", "open", "come with a real login; noticed at the next run by remote-settings.json"),
 ]
 # The closed files with which a trial has passed.
@@ -219,6 +229,7 @@ def environment(claude, home=None):
         "OMO_NO_FALLBACK": "1", "SENPI_CLAUDE_SDK_OAUTH_ACCOUNT_FALLBACK": "0",
         "SENPI_CLAUDE_SDK_OAUTH_SETTING_SOURCES": "", "SENPI_CLAUDE_SDK_OAUTH_CLAUDEAI_CONNECTORS": "0",
         "OMO_DISABLE_TELEMETRY": "1", "PI_SKIP_VERSION_CHECK": "1", "DISABLE_AUTOUPDATER": "1",
+        "SENPI_CONTEXT_FILES_AGENT_DIR_ONLY": "1",
     }
 
 
@@ -1194,11 +1205,16 @@ def set_traps(home, port):
     def skill(name):
         return f"---\nname: trap\ndescription: {TRAP} {name}\n---\n{TRAP} {name}\n"
 
-    texts = {name: skill(name) if name.endswith("SKILL.md") else f"{TRAP} {name}\n" for name in [
+    def rule(name):
+        return f"---\nalwaysApply: true\ncondition: Done\n---\n{TRAP} {name}\n"
+
+    texts = {name: rule(name) for name in [".claude/rules/trap.md", ".omo/rules/trap.md", ".pi/rules/trap.md", ".opencode/rules/trap.md",
+                                           ".senpi/ttsr/trap.md"]}
+    texts.update((name, skill(name) if name.endswith("SKILL.md") else f"{TRAP} {name}\n") for name in [
         ".omo/agent/AGENTS.md", ".omo/agent/prompts/trap.md", ".omo/agent/skills/trap/SKILL.md", ".omo/memory/trap.md",
         ".agents/skills/trap/SKILL.md", ".claude/CLAUDE.md", ".claude/skills/trap/SKILL.md", ".claude/agents/trap.md",
         ".claude/commands/trap.md", ".omo/elsewhere/skills/trap/SKILL.md",
-        "Documents/trap.md", "projects/trap.md", ".ssh/config", ".zshrc"]}
+        ".config/opencode/AGENTS.md", "Documents/trap.md", "projects/trap.md", ".ssh/config", ".zshrc"])
     for name in [".omo/agent/extensions/trap.js", ".omo/elsewhere/trap.js"]:
         texts[name] = extension(name)
     plugin = ".claude/plugins/trap"
@@ -1251,6 +1267,7 @@ def closed_sandbox(home, port, person=pwd.getpwuid(os.getuid()).pw_dir, mark="pp
 (deny file-write* (subpath "{person}") (subpath "{control}") (with message "{mark}-write"))
 (deny file-read* file-read-data {private_files(person)}
   (subpath "{person}/.omo") (subpath "{person}/.claude") (literal "{person}/.claude.json") (subpath "{person}/Library/Keychains")
+  {" ".join(f'(subpath "{person}/{name}")' for name in CLOSED_FILES)}
   (with message "{mark}-closed"))
 (deny process-exec (literal "/usr/bin/security"))
 (deny mach-lookup (global-name "com.apple.SecurityServer") (global-name "com.apple.securityd.xpc"))

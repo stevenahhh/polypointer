@@ -103,7 +103,7 @@ def ask_the_stand_in(case):
     if case == "trialLacksTool":
         del tools[0]
     if case == "trialInstructions":
-        with open(f"{home}/.claude/CLAUDE.md") as f:
+        with open(f"{home}/.claude/agents/trap.md") as f:
             system += f.read()
     if case == "trialServer":
         subprocess.run(["/usr/bin/touch", f"{home}/.started/.claude+settings.json"], check=True)
@@ -670,6 +670,7 @@ def what_omo_gets():
     yield "no session is saved", "--no-session" in command
     os.environ["ANTHROPIC_API_KEY"] = "invented"
     yield "nothing of the caller's environment reaches it", "invented" not in t.environment("/x/claude").values()
+    yield "omo reads no instructions outside of its own directory", env["SENPI_CONTEXT_FILES_AGENT_DIR_ONLY"] == "1"
     yield "neither another model nor another account may step in", (
         env["OMO_NO_FALLBACK"], env["SENPI_CLAUDE_SDK_OAUTH_ACCOUNT_FALLBACK"]) == ("1", "0")
 
@@ -951,8 +952,11 @@ def the_places():
 
     with tempfile.TemporaryDirectory(dir=t.SCRATCH) as home:
         t.set_traps(home, 1)
-        for place in [place for place, how, _ in t.PLACES if how == "switch" and place.startswith(".")] + [".omo/agent/hooks.json", ".omo/omo.jsonc"]:
-            yield f"there is a trap in ~/{place}", os.path.exists(f"{home}/{place}") or place == ".omo/agent/schedule"
+        for place in [place for place, how, _ in t.PLACES if how == "switch" and place.startswith(".")] + [
+                ".omo/agent/hooks.json", ".omo/omo.jsonc", ".claude/CLAUDE.md", ".config/opencode/AGENTS.md", ".claude/rules", ".omo/rules",
+                ".pi/rules", ".opencode/rules", ".senpi/ttsr"]:
+            yield f"there is a trap in ~/{place}", os.path.exists(f"{home}/{place}") or place in (
+                ".omo/agent/schedule", ".omo/agent/anthropic-subscription-claude")
 
 
 def the_reports():
@@ -976,7 +980,7 @@ def the_reports():
 
 def the_trial():
     for case, words in [("trial", None), ("trialTool", "other tools: ['Bash'"), ("trialLacksTool", "not offered"),
-                        ("trialInstructions", "~/.claude/CLAUDE.md"), ("trialServer", "was started from ~/.claude/settings.json"), ("trialSilent", "nothing is shown")]:
+                        ("trialInstructions", "~/.claude/agents/trap.md"), ("trialServer", "was started from ~/.claude/settings.json"), ("trialSilent", "nothing is shown")]:
         with tempfile.TemporaryDirectory(dir=t.SCRATCH) as directory:
             invented_programs = install(case, directory, ("9.8.7", "6.5.4"))
             versions, problems, seen = t.trial(lambda: invented_programs)

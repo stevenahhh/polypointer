@@ -74,6 +74,7 @@ final class FakeAccessibility: AccessibilitySystem {
         var refusesObservers = false
         var onEachCall: (@Sendable () -> Void)?
         var putAway = false
+        var tabs: [AXElement: [AXTab]] = [:]
         var closeWaiters: [AXWindow: OneShot<Void>] = [:]
     }
 
@@ -91,6 +92,7 @@ final class FakeAccessibility: AccessibilitySystem {
     func setWindows(_ windows: [AXWindow], pid: Int32) { state.withLock { $0.windows[pid] = windows } }
     func setFocused(_ window: AXWindow, pid: Int32) { state.withLock { $0.focused[pid] = window } }
     func setNoFocusedWindow(pid: Int32) { state.withLock { $0.focused[pid] = .some(nil) } }
+    func stopAnswering(pid: Int32) { state.withLock { $0.windows[pid] = nil } }
     func stopAnsweringFocus(pid: Int32) { state.withLock { $0.focused[pid] = nil } }
 
     /// The next call into `pid` blocks.
@@ -106,6 +108,9 @@ final class FakeAccessibility: AccessibilitySystem {
     /// Every window is minimized.
     func putAway() { state.withLock { $0.putAway = true } }
     func isPutAway(_ window: AXWindow, pid: Int32) -> Bool { state.withLock { $0.putAway } }
+
+    func setTabs(_ tabs: [AXTab], of window: AXWindow) { state.withLock { $0.tabs[window.element] = tabs } }
+    func tabBars(of window: AXWindow) throws -> [[AXTab]] { state.withLock { $0.tabs[window.element] }.map { [$0] } ?? [] }
 
     /// Settles when the close of `window` is observed next.
     func nextCloseObservation(of window: AXWindow) -> OneShot<Void> {

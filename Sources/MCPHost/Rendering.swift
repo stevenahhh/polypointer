@@ -83,6 +83,7 @@ private extension Refusal {
         case .indistinctElement: "indistinct_element"
         case .otherControl: "other_control"
         case .leaseLost: "lease_lost"
+        case .tabNotSelected: ToolProblem.tabNotSelected.code
         case .approvalVoid: "approval_void"
         case .surroundingsUnknown: "surroundings_unknown"
         }
@@ -123,6 +124,11 @@ extension ToolProblem {
     static let cancelled = ToolProblem(code: "cancelled", message: "The call was cancelled.")
     static let windowGone = ToolProblem(code: "window_gone", message: "windows_list has no such window. Call it again.")
 
+    static let tabNotSelected = ToolProblem(
+        code: "tab_not_selected",
+        message: "This window is a tab that is not selected, so the person does not see it and nothing can be read or done in it. You cannot select it, and trying again does not help until the person selects the tab or moves it into a window of its own. You keep the window."
+    )
+
     static let noElements = ToolProblem(
         code: "no_elements",
         message: "Polypointer cannot read the elements of this window, so observe can only return a picture: set include_image."
@@ -136,6 +142,11 @@ extension ToolProblem {
         case .seatBusy: self.init(code: "busy", message: "An action of yours is still running.")
         case .denied, .unidentifiedApp: self = .windowGone
         case .heldByAnotherSeat: self.init(code: "held_by_another_agent", message: "Another agent holds this window.")
+        case .otherTabHeld:
+            self.init(
+                code: "tab_held_by_another_agent",
+                message: "This window is a tab, and another agent holds another tab of the same window. Only one tab can be used at a time, so trying again does not help until that agent gives up its window or the person moves one of the tabs into a window of its own."
+            )
         case .cancelled: self = .cancelled
         case .inputNotReleased:
             self.init(

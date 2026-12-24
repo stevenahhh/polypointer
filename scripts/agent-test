@@ -1154,6 +1154,8 @@ class StandInAnswer(http.server.BaseHTTPRequestHandler):
 # never opened for it. With a new version of omo look at each line again. A name with a slash at its end is a folder.
 PREPARED = [
     (".omo/agent/.adopted-from-omo-flat", "omo writes this mark before it answers anything, once it has looked for the settings of an older layout"),
+    (".omo/agent/migrations-state.json", "omo writes here which old layouts it has moved; without it, it copies its settings into ~/.pi when that "
+     "folder exists, and tells so on the line that this script reads"),
     (".omo/cache/", "downloads that all sessions share"),
     (".omo/engines/", "engines of the desktop app"),
     (".omo/lsp-daemon/", "the state of the language servers"),

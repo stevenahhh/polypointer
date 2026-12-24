@@ -342,6 +342,14 @@ is never a child of ProbeDriver, because it would get the grants.
 - **What the agent can use:** the tools of the relay and nothing else; `scripts/agent-test --help` says how.
 - **Which omo and Claude Code:** only the versions in `TRIED` of `scripts/agent-test`. For others run `scripts/agent-test
   try-isolation` first: it asks no model and works in an invented home, not in that of the person.
+- **What a run in the real home sends to the model service, by reading the tried versions.** The script cannot see those requests.
+  Kept out: instructions, rules, hooks and settings of the plugin by the sandbox, and a run is refused while such files exist and
+  no trial has passed with them closed; skills, prompts, memory, extensions, Claude Code's settings, plugins and agents by
+  switches; names and tools of the person's MCP servers and connectors by `--strict-mcp-config` and the connector switch, where
+  the connectors were never tried with a real login. Still sent: **the email address of the account**, for which the tried Claude
+  Code has no switch; the kind of Mac, its processor and macOS version; the path of the temporary directory, which holds no user
+  name; the date and time zone; an identifier of the installation. And what the test itself is about: the task, the titles and
+  elements of the ProbeTarget windows.
 - **How it ends:** the script gives the host 15 s, then it kills ProbeDriver and every ProbeTarget of the run, and the run has failed.
 - **What it does not prove:** the prompts of the installed app with their texts and limits, a connection that is held or not
   answered, quitting, its own grants, and anything about the hand of a person.

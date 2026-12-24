@@ -36,6 +36,21 @@ public enum OwnParent {
         return write(Data(hex(nonce).utf8) + order + Data([0x0A]), to: socket)
     }
 
+    /// For a process that was opened as an app of its own and so has no parent to ask: the order from the other
+    /// end of a socket that it was told to use, once that end is proven to run this build.
+    public static func orderFromOtherEnd(of socket: Int32) throws(Refusal) -> Data {
+        try order(
+            parent: { PeerToken(socket: socket) }, isOwnProgram: isOwnProgram, otherEnd: { PeerToken(socket: socket) },
+            ask: { ask(socket) }
+        ).order
+    }
+
+    /// For whoever gives that order: whether the other end is this process and runs this build.
+    public static func isOwnProgram(_ pid: pid_t, at socket: Int32) -> Bool {
+        guard let peer = PeerToken(socket: socket), peer.pid == pid else { return false }
+        return isOwnProgram(peer)
+    }
+
     public static func isStill(_ parent: PeerToken) -> Bool { current() == parent }
 
     /// The parent is checked before it is asked, and must be the same process image afterwards.

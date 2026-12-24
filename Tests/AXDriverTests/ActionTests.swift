@@ -805,7 +805,7 @@ private func type(_ text: String, _ ref: ElementRef) -> Intent { .typeText(text,
         let action = harness.start(click(ref))
         try await blocker.entered()
         harness.clock.advance(by: Harness.timeout)
-        #expect(try await harness.end(action).error == .notDispatched(.unsupported))
+        #expect(try await harness.end(action).error == .notDispatched(.noAnswer))
         blocker.open()
         try await harness.release()
         #expect(app.pressed.isEmpty)
@@ -826,7 +826,7 @@ private func type(_ text: String, _ ref: ElementRef) -> Intent { .typeText(text,
         addLamp()
         let ref = try await harness.ref("Light")
         app.change { $0.failures[.match] = .cannotComplete }
-        #expect(try await harness.perform(click(ref)).error == .notDispatched(.unsupported))
+        #expect(try await harness.perform(click(ref)).error == .notDispatched(.noAnswer))
         app.change { state in
             state.isTrusted = false
             state.failures[.match] = .cannotComplete

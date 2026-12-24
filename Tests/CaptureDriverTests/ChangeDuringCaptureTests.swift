@@ -49,6 +49,14 @@ struct ChangeDuringCaptureTests {
         #expect(try await rig.error() == .geometryUncertain)
     }
 
+    /// The window server still lists the window as before.
+    @Test(arguments: [Step.lookup(1), .listing, .imaging, .encoding, .lookup(4)])
+    func noImageIsReturnedOnceTheAppReportsAClose(step: Step) async throws {
+        let rig = Rig()
+        rig.desk.during(step) { [desk = rig.desk] in desk.set { $0.facts[Desk.window]?.mayBeClosed = true } }
+        #expect(try await rig.error() == .unavailable)
+    }
+
     @Test func aResizeBeforeTheCaptureDoesNotMatter() async throws {
         let rig = Rig()
         rig.desk.set { $0.facts[Desk.window]?.resizes = 3 }

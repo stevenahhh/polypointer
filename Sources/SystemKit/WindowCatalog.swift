@@ -221,6 +221,12 @@ public final class WindowCatalog: Sendable {
     /// not watched or whose app does not report it, and a report can come late, so an equal count proves nothing.
     public func resizes(of window: WindowRef) -> Int { state.withLock { $0.entries[window]?.resizes ?? 0 } }
 
+    /// Whether the app reported that the element of a watched window is gone, or shows another one for it, and it
+    /// is still open whether the window closed. True also when the window is not known any more.
+    public func mayBeClosed(_ window: WindowRef) -> Bool {
+        state.withLock { state in state.entries[window].map { $0.recheck != nil } ?? true }
+    }
+
     private func subscribe(
         to window: WindowRef, incarnation: UInt64, until deadline: Moment
     ) async -> WindowMatch<Void> {

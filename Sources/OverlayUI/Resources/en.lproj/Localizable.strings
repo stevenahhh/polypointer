@@ -6,6 +6,7 @@
 "status.stopped.locked" = "Stopped because the screen was locked. No agent acts until you resume.";
 "status.stopped.otherUser" = "Stopped because another user took over. No agent acts until you resume.";
 "status.stopped.lockUnknown" = "Stopped because Polypointer cannot tell whether the screen is locked. No agent acts until it can and you resume.";
+"status.stopped.notResponding" = "Stopped because Polypointer did not respond. No agent acts until you resume.";
 "menu.stopAll" = "Stop All Agents";
 "menu.resume" = "Resume Agents…";
 "menu.permissions" = "Permissions…";

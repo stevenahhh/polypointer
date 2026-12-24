@@ -1,0 +1,53 @@
+import SeatCore
+
+/// What the classifier knows about the element an action would reach. All text and every role comes
+/// from the app or the page: it is data, and none of it approves anything.
+public struct RiskTarget: Hashable, Sendable {
+    public struct Form: Hashable, Sendable {
+        /// Sends its fields to be stored, unlike a search.
+        public let posts: Bool
+        public let asksPassword: Bool
+        public let asksPayment: Bool
+        /// The label of the button that Return presses in this form.
+        public let defaultButtonLabel: String?
+
+        public init(posts: Bool, asksPassword: Bool, asksPayment: Bool, defaultButtonLabel: String?) {
+            self.posts = posts
+            self.asksPassword = asksPassword
+            self.asksPayment = asksPayment
+            self.defaultButtonLabel = defaultButtonLabel
+        }
+    }
+
+    /// The same for the same element and for nothing else.
+    public let identity: String
+    /// As the driver names it: an accessibility role such as `AXButton`, or a page role such as `button`.
+    public let role: String
+    /// The name for assistive software. It can differ from what is shown.
+    public let label: String?
+    public let visibleText: String?
+    public let isSecure: Bool
+    public let isDefaultButton: Bool
+    public let submitsForm: Bool
+    public let form: Form?
+
+    public init(
+        identity: String, role: String, label: String?, visibleText: String?, isSecure: Bool,
+        isDefaultButton: Bool, submitsForm: Bool, form: Form?
+    ) {
+        self.identity = identity
+        self.role = role
+        self.label = label
+        self.visibleText = visibleText
+        self.isSecure = isSecure
+        self.isDefaultButton = isDefaultButton
+        self.submitsForm = submitsForm
+        self.form = form
+    }
+}
+
+/// Looks up what an action would reach. The app connects it to the driver of the window.
+public protocol RiskTargetResolving: Sendable {
+    /// The element now, or the focused element when `target` is nil. Nil when it is not known.
+    func resolve(_ target: Target?, in window: WindowRef) async -> RiskTarget?
+}

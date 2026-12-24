@@ -113,6 +113,7 @@
       }
     },
     "repeatClick": {},
+    "clickPlaces": {},
     "commandMainB": {},
     "command": {},
     "variants": {}
@@ -145,6 +146,20 @@
       "reasons": []
     },
     "repeatClick": {
+      "verdict": "untested",
+      "required": false,
+      "trials": 0,
+      "passes": 0,
+      "invalid": 0,
+      "byReason": {},
+      "longestSeconds": 0,
+      "notMeasured": {},
+      "variants": {},
+      "reasons": [
+        "no valid trials"
+      ]
+    },
+    "clickPlaces": {
       "verdict": "untested",
       "required": false,
       "trials": 0,

@@ -8,6 +8,7 @@ import AppKit
 ///               count    one click on a view that accepts the first click (default); 200 are needed
 ///               repeat   that click, then a second and a third one into B, which is the main window by then;
 ///                        nothing is set back in between; 200 are needed, 100 of each
+///               places   that click near the four corners of the canvas and on a button; 200 are needed, 40 of each
 ///               scroll   a scroll that names its window
 ///               command  a button, a toolbar item and a check box without a target, after B was made the main window
 ///     --trials  1...1000; one run does at most 50, so repeat it until the series is complete
@@ -28,8 +29,10 @@ enum OtherAppGate {
         let sub: String
         let name: String
         let action: Action
+        /// Nil is the middle of the canvas.
+        var place: FocusSpot.Place?
 
-        var loggedVariant: String? { ["variants", "command", "commandMainB", "repeatClick"].contains(sub) ? name : nil }
+        var loggedVariant: String? { ["variants", "command", "commandMainB", "repeatClick", "clickPlaces"].contains(sub) ? name : nil }
         var acceptsFirstMouse: Bool { if case .click(let shape) = action { shape.acceptsFirstMouse } else { false } }
         var control: FocusControl? { if case .press(let control, _) = action { control } else { nil } }
         /// Clicks into what the click before it left. Nothing is repaired or set back in between.
@@ -40,7 +43,7 @@ enum OtherAppGate {
         @MainActor
         func perform(_ trial: FocusTrial) async -> FocusOutcome {
             var outcome = switch action {
-            case .click(let shape): await trial.clickBehind(shape)
+            case .click(let shape): await trial.clickBehind(shape, onButton: place == .button)
             case .scroll(let namesWindow): await trial.scrollBehind(namesWindow: namesWindow)
             case .press(let control, let afterMain): await trial.pressBehind(control, afterMain: afterMain)
             }
@@ -53,6 +56,9 @@ enum OtherAppGate {
         static let batch = 50
         static let count = Case(sub: "click", name: "firstMouse", action: .click(FocusShape(acceptsFirstMouse: true)))
         static let repeats = [count] + ["second", "third"].map { Case(sub: "repeatClick", name: $0, action: count.action) }
+        static let places = FocusSpot.Place.allCases.map {
+            Case(sub: "clickPlaces", name: $0.rawValue, action: count.action, place: $0)
+        }
         static let scroll = Case(sub: "scroll", name: "named", action: .scroll(namesWindow: true))
         static let survey: [Case] = [
             Case(sub: "variants", name: "plain", action: .click(FocusShape())),
@@ -64,7 +70,7 @@ enum OtherAppGate {
             Case(sub: "command", name: "button", action: .press(.button, afterMain: false)),
             Case(sub: "command", name: "toolbar", action: .press(.toolbar, afterMain: false)),
             Case(sub: "command", name: "checkBox", action: .press(.checkBox, afterMain: false)),
-        ] + commands + repeats
+        ] + commands + repeats + places
         static let commands = [
             Case(sub: "commandMainB", name: "button", action: .press(.button, afterMain: true)),
             Case(sub: "commandMainB", name: "toolbar", action: .press(.toolbar, afterMain: true)),
@@ -88,6 +94,7 @@ enum OtherAppGate {
                 switch (flag, value) {
                 case ("--part", "count"): options.cases = [count]
                 case ("--part", "repeat"): options.cases = repeats
+                case ("--part", "places"): options.cases = places
                 case ("--part", "scroll"): options.cases = [scroll]
                 case ("--part", "command"): options.cases = commands
                 case ("--part", "survey"):
@@ -130,8 +137,9 @@ enum OtherAppGate {
         while valid < options.planned && attempts < options.planned + max(2, options.planned / 10) {
             attempts += 1
             let next = options.cases[turn % options.cases.count]
-            let ready: Ready
+            let ready: Ready, spot: FocusSpot
             do {
+                spot = try next.place.map { try FocusSpot.find($0, in: rig.layout) } ?? rig.spots.covered
                 ready = try await prepare(next, after: last, rig, cover)
             } catch {
                 return FocusRig.stop(error, log)
@@ -148,7 +156,7 @@ enum OtherAppGate {
             last = LastTrial(mark: rig.session.mark, decides: !next.isInformation)
             let trial = log.start(sub: next.sub, preconditions: holds, variant: next.loggedVariant)
             var outcome = await next.perform(FocusTrial(
-                stage: rig.session, hands: rig.hands, before: ready.state, spot: rig.spots.covered, server: rig.server,
+                stage: rig.session, hands: rig.hands, before: ready.state, spot: spot, server: rig.server,
                 miss: next.isInformation ? nil : { trial.fail($0) }))
             outcome.detail["madeAMainBefore"] = ready.madeAMain
             if !ready.repaired.isEmpty { outcome.detail["repairedBefore"] = ready.repaired }
@@ -294,19 +302,30 @@ extension FocusTrial {
         var detail: [String: Any] = [:]
     }
 
-    /// One click on B while another application is in front.
-    func clickBehind(_ shape: FocusShape) async -> FocusOutcome {
+    /// One click on B while another application is in front. On the button its action is the delivery, because
+    /// AppKit takes the release out of the queue there before anybody else sees it.
+    func clickBehind(_ shape: FocusShape, onButton: Bool = false) async -> FocusOutcome {
         let start = stage.mark, began = hands.now
         server?.start()
         let posted = await hands.click(shape, at: spot)
-        await arrival(of: "leftMouseUp", from: start)
-        return await watched(from: start, began, wanted: ["deliveries": 1]) { facts, _ in
-            let isTried = posted && ![.neverArrived, .arrivedWithoutTag].contains(facts.fate)
-            return Shown(
-                metrics: ["deliveries": Double(facts.deliveries)],
-                untried: isTried ? [:] : ["deliveries": "no press with the tag reached ProbeTarget (posted \(posted))"],
-                detail: ["posted": posted, "fate": facts.fate.rawValue, "presses": facts.pressDetail])
+        if onButton {
+            _ = await stage.waitFor(from: start, timeout: Self.signal, Self.isButtonAction)
+        } else {
+            await arrival(of: "leftMouseUp", from: start)
         }
+        return await watched(from: start, began, wanted: ["deliveries": 1]) { facts, events in
+            let deliveries = onButton ? events.filter(Self.isButtonAction).count : facts.deliveries
+            let fate = onButton && deliveries > 0 ? .delivered : facts.fate
+            let isTried = posted && ![.neverArrived, .arrivedWithoutTag].contains(fate)
+            return Shown(
+                metrics: ["deliveries": Double(deliveries)],
+                untried: isTried ? [:] : ["deliveries": "no press with the tag reached ProbeTarget (posted \(posted))"],
+                detail: ["posted": posted, "fate": fate.rawValue, "presses": facts.pressDetail])
+        }
+    }
+
+    private nonisolated static func isButtonAction(_ event: ProbeEvent) -> Bool {
+        event.kind == "action" && event.string("win") == "B" && event.string("control") == "button"
     }
 
     /// One scroll over B while another application is in front.

@@ -157,7 +157,7 @@ BLURRED = {**CLICKED, "longestGapMs": 8.1}
 COMMANDED = {"pressed": 1, "mainIsB": 1, "commandsInPressedWindow": 1, "commandsInOtherWindow": 0, "activations": 0,
              "passedWindows": 0, "frontLost": 0}
 
-PRECONDITIONS.update(click=BEHIND, commandMainB=BEHIND, repeatClick={**BEHIND, "bIsMain": True})
+PRECONDITIONS.update(click=BEHIND, clickPlaces=BEHIND, commandMainB=BEHIND, repeatClick={**BEHIND, "bIsMain": True})
 
 
 def other_app(count=200, extra=(), series="count", **options):
@@ -1281,6 +1281,11 @@ def all_cases(checker):
         ("repeatClick", 200, CLICKED, {"variant": "second"})]), "go", repeatClick="untested")
     go("a window that did not stay the main one", OTHER_APP, other_app(extra=[
         *again, ("repeatClick", 1, CLICKED, {"variant": "third", "without": ["bIsMain"]})]), "go", repeatClick="no-go")
+    places = [("clickPlaces", 40, CLICKED, {"variant": name}) for name in ("topLeft", "topRight", "bottomLeft", "bottomRight", "button")]
+    go("clicks at five places", OTHER_APP, other_app(extra=places), "go", clickPlaces="go")
+    go("clicks at four of five places", OTHER_APP, other_app(extra=[*places[:4], *places[:1]]), "go", clickPlaces="untested")
+    go("a click on the button that activated the application", OTHER_APP, other_app(extra=[
+        *places, ("clickPlaces", 1, {**CLICKED, "activations": 1}, {"variant": "button", "pass": False})]), "go", clickPlaces="no-go")
     both_controls = [("commandMainB", 50, COMMANDED, {"variant": name}) for name in ("button", "toolbar", "checkBox")]
     go("commands stay in the main window", OTHER_APP, other_app(extra=both_controls), "go", commandMainB="go")
     go("only buttons were tried", OTHER_APP, other_app(extra=[

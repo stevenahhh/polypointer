@@ -351,6 +351,12 @@ enum FocusGateChecks {
 @MainActor
 final class SimulatedTarget: FocusStage, FocusHands, ServerWatch {
     let spot = FocusSpot(window: 6, global: CGPoint(x: 336, y: 285), local: CGPoint(x: 176, y: 55), fromTop: CGPoint(x: 176, y: 245))
+    /// Window B with its canvas and its button; `spot` lies in that canvas.
+    static let layout = ProbeEvent(index: 0, fields: ["windows": ["B": [
+        "number": 6, "frame": ["x": 160.0, "y": 40.0, "w": 420.0, "h": 300.0],
+        "canvas": ["x": 172.0, "y": 240.0, "w": 396.0, "h": 88.0], "button": ["x": 172.0, "y": 160.0, "w": 60.0, "h": 24.0],
+    ] as [String: Any]]])
+    private var aim: FocusSpot?
     var acceptsFirstMouse = false
     var stallMs = 0
     var restoreWorks = true
@@ -474,6 +480,7 @@ final class SimulatedTarget: FocusStage, FocusHands, ServerWatch {
 
     func click(_ shape: FocusShape, at spot: FocusSpot) async -> Bool {
         if dropsClicks { return true }
+        aim = spot
         let namesWindow = shape.address == .window && !losesWindow
         if let clicksArriveAfter {
             due.append((now + clicksArriveAfter, { [self] in land(namesWindow) }))
@@ -554,6 +561,11 @@ final class SimulatedTarget: FocusStage, FocusHands, ServerWatch {
         }
         if let losesFrontLate { due.append((now + losesFrontLate, { [self] in isThirdInFront = true })) }
         if active { makeKey(window) } else if !mainStays { main = window }
+        if let aim, aim == (try? FocusSpot.find(.button, in: Self.layout)) {
+            guard acceptsFirstMouse else { return }
+            for _ in 0..<(doubles ? 2 : 1) { emit("action", ["win": window, "control": "button"]) }
+            return
+        }
         if delivers { mouse("leftMouseDown", window, "canvas") }
         mouse("leftMouseUp", window, "app")
         if delivers && !losesRelease { mouse("leftMouseUp", window, "canvas") }
@@ -569,7 +581,7 @@ final class SimulatedTarget: FocusStage, FocusHands, ServerWatch {
     }
 
     private func mouse(_ type: String, _ window: String, _ at: String) {
-        emit("event", ["type": type, "win": window, "at": at, "tagged": true, "x": spot.local.x + offset, "y": Double(spot.local.y)])
+        emit("event", ["type": type, "win": window, "at": at, "tagged": true, "x": (aim ?? spot).local.x + offset, "y": Double((aim ?? spot).local.y)])
     }
 
     @discardableResult

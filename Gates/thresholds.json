@@ -255,6 +255,25 @@
           },
           "setAside": {"metric": "longestGapMs", "above": 8, "maxTrials": 400}
         },
+        "clickPlaces": {
+          "required": false,
+          "minValidTrials": 200,
+          "belowMinTrials": "untested",
+          "minPassRate": 1.0,
+          "maxInvalidShare": 0.05,
+          "maxTrialSeconds": 10,
+          "preconditions": ["targetInactive", "driverInFront", "driverOverB"],
+          "interference": [],
+          "trialsPerVariant": {"topLeft": 40, "topRight": 40, "bottomLeft": 40, "bottomRight": 40, "button": 40},
+          "metrics": {
+            "deliveries": {"range": [0, null], "integer": true, "bounds": {"min": {"min": 1}, "max": {"max": 1}}},
+            "activations": {"range": [0, null], "integer": true, "bounds": {"sum": {"max": 0}}},
+            "passedWindows": {"range": [0, null], "integer": true, "bounds": {"sum": {"max": 0}}},
+            "frontLost": {"range": [0, 1], "integer": true, "bounds": {"sum": {"max": 0}}},
+            "longestGapMs": {"range": [0, null]}
+          },
+          "setAside": {"metric": "longestGapMs", "above": 8, "maxTrials": 400}
+        },
         "commandMainB": {
           "required": false,
           "minValidTrials": 150,

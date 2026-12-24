@@ -155,6 +155,8 @@ log.finish()                                      // the run did what it set out
   last answer; `lateGapMs` in the detail is for the time after it). At most 400 clicks may be made for the 200.
   `repeatClick` has the same bounds for a second and a third click into B, which the click before it made the main
   window. Nothing is set back in between; if B is not the main window any more, the click is `lost`.
+  `clickPlaces` has the same bounds near the four corners of the canvas and on a button with a target of its own,
+  where the action of the button is the delivery.
   Nobody opens, closes or moves windows meanwhile: a window of another application that goes back by itself looks
   the same. A `go` holds only for views that accept the first click; the name says so, because the capability is
   read by its name. Survey logs have the setting `series: survey` and never count.

@@ -21,7 +21,8 @@ enum OtherAppChecks {
             change(target)
             var missed: Set<String> = []
             let outcome = await one.perform(FocusTrial(
-                stage: target, hands: target, before: target.state(), spot: target.spot, server: target,
+                stage: target, hands: target, before: target.state(), spot: one.place.flatMap { try? FocusSpot.find($0, in: SimulatedTarget.layout) } ?? target.spot,
+                server: target,
                 miss: one.isInformation ? nil : { missed.formUnion($0.keys) }))
             return (outcome, missed)
         }
@@ -71,6 +72,18 @@ enum OtherAppChecks {
         check("after a skip the clicks begin again with the first one",
               [0, 1, 2, 3, 4, 5].map { OtherAppGate.firstTurn(of: $0, repeats) } == [0, 0, 0, 3, 3, 3])
         check("cases that stand alone are repeated where they are", OtherAppGate.firstTurn(of: 4, OtherAppGate.Options.commands) == 4)
+
+        let points = FocusSpot.Place.allCases.compactMap { try? FocusSpot.find($0, in: SimulatedTarget.layout).global }
+        check("four corners inside the canvas and the middle of the button", points == [
+            CGPoint(x: 182, y: 250), CGPoint(x: 558, y: 250), CGPoint(x: 182, y: 318), CGPoint(x: 558, y: 318), CGPoint(x: 202, y: 172),
+        ])
+        for one in OtherAppGate.Options.places {
+            let hit = await attempt(one)
+            check("\(one.name): a click there passes", hit.outcome.pass && hit.outcome.detail["fate"] as? String == "delivered")
+            check("\(one.name): a swallowed click fails", await attempt(one) { $0.acceptsFirstMouse = false }.missed.contains("deliveries"))
+            check("\(one.name): a click delivered twice fails", await attempt(one) { $0.doubles = true }.missed.contains("deliveries"))
+        }
+        check("a click that lands 5 points away fails", await attempt(OtherAppGate.Options.places[0]) { $0.offset = 5 }.missed.contains("deliveries"))
 
         let survey = OtherAppGate.Options.parse(["--part", "survey"])
         func named(_ sub: String, _ name: String) -> OtherAppGate.Case {
@@ -135,7 +148,7 @@ enum OtherAppChecks {
             check("\(one.sub) \(one.name): the metrics of the checker",
                   !metrics.isEmpty && written.isSubset(of: metrics.keys) && needed.isSubset(of: written))
         }
-        for sub in ["click", "repeatClick"] {
+        for sub in ["click", "repeatClick", "clickPlaces"] {
             let aside = subs?[sub]?["setAside"] as? [String: Any]
             check("\(sub): the longest gap that counts is that of the checker",
                   aside?["metric"] as? String == "longestGapMs" && aside?["above"] as? Double == OtherAppGate.longestGapThatCounts)

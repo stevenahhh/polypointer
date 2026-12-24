@@ -15,6 +15,7 @@
     "other-app-first-mouse-click": {
       "subVerdicts": {
         "click": "go",
+        "clickPlaces": "untested",
         "command": "untested",
         "commandMainB": "untested",
         "repeatClick": "untested",

@@ -106,7 +106,8 @@ extension PageAction {
         return aim
     }
 
-    /// For input that goes to the focus. The pointer compares them in its own last look.
+    /// Before the first event of every action, and again before text goes in. The pointer compares them once more in
+    /// its own last look.
     func checkSurroundings(
         of token: String?, isTyping: Bool, _ document: PageDocument, _ permit: borrowing ActionPermit
     ) async throws(ActionError) {
@@ -119,8 +120,7 @@ extension PageAction {
     /// An approval was given for a target among these texts and for nothing else.
     func compare(_ around: Around?, of token: String?, isTyping: Bool) throws(ActionError) {
         guard let known = known(token), around?.stillFits(known.around, isTyping: isTyping) != true else { return }
-        // Nothing in the core says this before the first event; a missing element looks the same there.
-        throw gesture.hasPosted ? .dispatchedUnverified(BrowserDriver.surroundingsChanged) : .notDispatched(.staleElement)
+        throw gesture.hasPosted ? .dispatchedUnverified(BrowserDriver.surroundingsChanged) : .notDispatched(.surroundingsChanged)
     }
 
     func checkBinding(_ document: PageDocument, _ permit: borrowing ActionPermit) async throws(ActionError) {

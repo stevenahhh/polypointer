@@ -18,7 +18,8 @@ struct SurroundingsTests {
         #expect(around.inItem == inItem && around.surroundings == surroundings)
     }
 
-    private static func judged(_ target: Target?, now: JSONValue) async throws -> Harness {
+    /// `now` is seen from the first look of the action on, or only from the last one, after the pointer moved.
+    private static func judged(_ target: Target?, now: JSONValue, isLate: Bool = false) async throws -> Harness {
         let harness = try await Harness()
         let before: JSONValue = ["Order 12", "3 min ago"]
         harness.browser.onRead { name, _ in
@@ -28,7 +29,7 @@ struct SurroundingsTests {
             case "focused": .result(["token": "t", "hosts": 0])
             case "confirm", "confirmFocus":
                 .result(["frame": "none", "same": true, "inItem": now["inItem"] ?? .null, "texts": now["texts"] ?? .null])
-            case "around": .result(now)
+            case "around": .result(isLate ? ["inItem": "yes", "texts": before] : now)
             default: nil
             }
         }
@@ -55,12 +56,24 @@ struct SurroundingsTests {
         (["inItem": "yes", "texts": ["Order 12", "4 min ago"]], false),
     ] as [(JSONValue, Bool)])
     func nothingIsPressedOnceTheTextsChanged(now: JSONValue, isChanged: Bool) async throws {
-        let click = try await Self.judged(Fixture.point, now: now)
+        let click = try await Self.judged(Fixture.point, now: now, isLate: true)
         let clicked = try await click.perform(.click(Fixture.point))
         #expect(clicked.error == (isChanged ? .dispatchedUnverified(BrowserDriver.surroundingsChanged) : nil))
         #expect(click.browser.input == (isChanged ? ["mouseMoved"] : ["mouseMoved", "mousePressed", "mouseReleased"]))
         let key = try await Self.judged(nil, now: now)
         let pressed = try await key.perform(.pressKey(KeyPress(key: "Return")))
-        #expect(pressed.error == (isChanged ? .notDispatched(.staleElement) : nil) && key.browser.input.isEmpty == isChanged)
+        #expect(pressed.error == (isChanged ? .notDispatched(.surroundingsChanged) : nil) && key.browser.input.isEmpty == isChanged)
+    }
+
+    /// The permit wants the texts compared before the first event, so not even the pointer moves or a field gets the focus.
+    @Test func aChangeBeforeTheFirstEventSendsNothing() async throws {
+        for intent in [
+            Intent.click(Fixture.point), .typeText("x", into: Fixture.point),
+            .drag(from: Fixture.point, to: Fixture.farPoint, kind: .html5), .drag(from: Fixture.farPoint, to: Fixture.point, kind: .html5),
+        ] {
+            let harness = try await Self.judged(Fixture.point, now: ["inItem": "yes", "texts": ["Order 13"]])
+            #expect(try await harness.perform(intent).error == .notDispatched(.surroundingsChanged), "\(intent)")
+            #expect(harness.browser.input.isEmpty && !harness.browser.commands.contains { $0.method == "DOM.focus" }, "\(intent)")
+        }
     }
 }

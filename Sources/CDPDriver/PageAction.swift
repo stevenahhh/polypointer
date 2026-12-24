@@ -56,6 +56,7 @@ struct PageAction: Sendable {
             return try await focus(aim, expect, document, permit)
         }
         try await arm(aim.token, "click", expect, document, permit)
+        try await checkSurroundings(of: aim.judged, isTyping: false, document, permit)
         try await mouse("mouseMoved", aim.x, aim.y, holding: .nothing, permit)
         let last = try await confirm(aim, document, permit)
         try await mouse("mousePressed", aim.x, aim.y, holding: .button, permit)
@@ -118,12 +119,14 @@ struct PageAction: Sendable {
             guard !aim.isSecure else { throw refused(.unsupported) }
             token = aim.token
             guard let handle = try await handle(of: aim.token, document, permit) else { throw refused(.staleElement) }
+            try await checkSurroundings(of: aim.judged, isTyping: false, document, permit)
             try await event("DOM.focus", ["objectId": .string(handle)], holding: .nothing, permit)
         } else {
             token = try await focused(document, permit)
         }
         try await checkBinding(document, permit)
-        try await checkSurroundings(of: token, isTyping: true, document, permit)
+        // Many forms show a hint when their field gets the focus, and here it just did.
+        try await checkSurroundings(of: token, isTyping: target != nil, document, permit)
         let prepared = try await read("prepareText", [token.map { .string($0) } ?? .null, .string(text)], document, permit)
         switch prepared["problem"]?.string {
         case nil: break
@@ -201,6 +204,7 @@ struct PageAction: Sendable {
         let hold = HeldInput.Hold.drag(from: origin)
 
         try await arm(end.token, "drop", expect, document, permit)
+        for aim in [start, end] { try await checkSurroundings(of: aim.judged, isTyping: false, document, permit) }
         let interception = try held.prepare("Input.setInterceptDrags", ["enabled": true], holding: .interception, by: gesture)
         try await answered(interception, permit)
         let drags = page.connection.nextDrag(in: page.session)

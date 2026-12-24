@@ -1,0 +1,346 @@
+#!/usr/bin/python3 -I
+"""Drives the installed Polypointer.app through its relay only, as an MCP client would.
+
+usage: scripts/gui-run scripts/e2e [--clients 2] [--public-only] [--stop] [--log FILE]
+
+Each client leases its own window of ProbeTarget (A, B), presses the button and types a text, while
+generated keys go to a third window (C) of the same app, which stays the key window.
+  --public-only  start the app with every private feature forced off
+  --stop         press "stop all" through its test hook (SIGUSR1) while all clients act
+
+A person has to allow the connection when the prompt appears. Every line of evidence goes to FILE as JSON.
+
+Exit codes: 0 passed, 1 failed, 64 usage, 69 an app is not installed, 75 not run (outside gui-run,
+Polypointer runs already, or nobody allowed the connection), 77 a permission is missing.
+"""
+import argparse, ctypes, ctypes.util, json, os, signal, socket, subprocess, sys, tempfile, threading, time
+
+APPS = os.path.expanduser("~/Applications")
+APP = f"{APPS}/Polypointer.app"
+RELAY = f"{APP}/Contents/Helpers/SeatRelay"
+TARGET = f"{APPS}/PolypointerProbes/ProbeTarget.app"
+WINDOWS = ["A", "B"]
+ANSWER_LIMIT = 90
+CALL_LIMIT = 30
+
+
+class Stop(Exception):
+    def __init__(self, code, reason):
+        super().__init__(reason)
+        self.code = code
+
+
+class Log:
+    def __init__(self, path):
+        self.file = open(path, "w") if path else None
+        self.lock = threading.Lock()
+
+    def write(self, kind, **fields):
+        line = json.dumps({"kind": kind, "t": time.clock_gettime(time.CLOCK_UPTIME_RAW), **fields}, sort_keys=True)
+        with self.lock:
+            print(line, file=self.file or sys.stdout, flush=True)
+
+
+class Lines:
+    """JSON lines from a stream, readable from any thread, each wait bounded."""
+
+    def __init__(self, stream):
+        self.seen, self.ended, self.changed = [], False, threading.Condition()
+        threading.Thread(target=self._read, args=(stream,), daemon=True).start()
+
+    def _read(self, stream):
+        for raw in stream:
+            with self.changed:
+                self.seen.append(json.loads(raw))
+                self.changed.notify_all()
+        with self.changed:
+            self.ended = True
+            self.changed.notify_all()
+
+    def first(self, matches, limit, what):
+        def found():
+            return next((line for line in self.seen if matches(line)), None)
+
+        with self.changed:
+            self.changed.wait_for(lambda: found() or self.ended, limit)
+            line = found()
+        if line is None:
+            raise Stop(1, f"{what}: {'the other side ended' if self.ended else 'no answer in time'}")
+        return line
+
+
+class Target:
+    """ProbeTarget and its log."""
+
+    def __init__(self, directory, tag):
+        path = f"{directory}/target"
+        with socket.socket(socket.AF_UNIX) as server:
+            server.bind(path)
+            server.listen(1)
+            server.settimeout(20)
+            subprocess.run(["/usr/bin/open", "-n", TARGET, "--args", "--control", path, "--tag", str(tag)], check=True)
+            self.connection, _ = server.accept()
+        self.lines = Lines(self.connection.makefile("rb"))
+        self.next_id = 0
+        ready = self.lines.first(lambda line: line["ev"] == "ready", 20, "ProbeTarget")
+        self.pid, self.windows = ready["pid"], ready["windowNumbers"]
+
+    def command(self, name, **fields):
+        self.next_id += 1
+        number = self.next_id
+        self.connection.sendall(json.dumps({"cmd": name, "id": number, **fields}).encode() + b"\n")
+        return self.lines.first(lambda line: line["ev"] == "reply" and line["id"] == number, 20, name)
+
+    def log_after(self, position):
+        self.command("state")  # Its reply comes after everything that happened before.
+        return [line for line in self.lines.seen if line["seq"] >= position]
+
+    def position(self):
+        return self.command("state")["seq"] + 1
+
+
+class Refused(Exception):
+    pass
+
+
+class Client:
+    def __init__(self, name, log):
+        self.name, self.log, self.next_id = name, log, 1
+        self.relay = subprocess.Popen([RELAY], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        self.lines = Lines(self.relay.stdout)
+        answer = self._request("initialize", {
+            "protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": {"name": f"e2e-{name}", "version": "1"},
+        }, ANSWER_LIMIT)
+        if "error" in answer:
+            raise Stop(75, f"the connection was refused: {answer['error']['message']}")
+        self._send({"jsonrpc": "2.0", "method": "notifications/initialized"})
+
+    def _send(self, message):
+        self.relay.stdin.write(json.dumps(message).encode() + b"\n")
+        self.relay.stdin.flush()
+
+    def _request(self, method, params, limit=CALL_LIMIT):
+        number, self.next_id = self.next_id, self.next_id + 1
+        self._send({"jsonrpc": "2.0", "id": number, "method": method, "params": params})
+        # A refused connection answers without an id.
+        return self.lines.first(lambda line: "id" in line and line["id"] in (number, None), limit, f"{self.name} {method}")
+
+    def call(self, tool, **arguments):
+        answer = self._request("tools/call", {"name": tool, "arguments": arguments})
+        result = answer.get("result", {}).get("structuredContent")
+        if result is None:
+            raise Stop(1, f"{tool}: {answer}")
+        self.log.write("answer", client=self.name, tool=tool, result=result)
+        if result.get("error") == "permission_missing" or result.get("reason") == "permission_missing":
+            raise Stop(77, "Polypointer lacks a permission; its menu says which one")
+        return result
+
+    def element(self, matches):
+        elements = self.call("observe").get("elements")
+        if elements is None:
+            raise Stop(1, "the app cannot read elements; its accessibility driver is missing")
+        found = [element for element in elements if matches(element)]
+        if len(found) != 1:
+            raise Stop(1, f"{len(found)} elements match in window of {self.name}")
+        return found[0]
+
+    def button(self):
+        return self.element(lambda e: e["role"] == "AXButton" and e.get("label") == "Press")
+
+    def field(self):
+        return self.element(lambda e: e["role"] == "AXTextField")
+
+    def leave(self):
+        self.relay.stdin.close()
+        self.relay.wait(20)
+
+
+class Keys:
+    """Generated typing of the person: tagged keys posted to one process, never to the session."""
+
+    def __init__(self, tag, pid):
+        self.graphics = ctypes.CDLL(ctypes.util.find_library("ApplicationServices"))
+        if not self.graphics.CGPreflightPostEventAccess():
+            raise Stop(77, "this terminal may not post events, so the typing cannot be generated")
+        for name, result, arguments in [
+            ("CGEventSourceCreate", ctypes.c_void_p, [ctypes.c_int32]),
+            ("CGEventCreateKeyboardEvent", ctypes.c_void_p, [ctypes.c_void_p, ctypes.c_uint16, ctypes.c_bool]),
+            ("CGEventSetIntegerValueField", None, [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_int64]),
+            ("CGEventPostToPid", None, [ctypes.c_int32, ctypes.c_void_p]),
+            ("CFRelease", None, [ctypes.c_void_p]),
+        ]:
+            function = getattr(self.graphics, name)
+            function.restype, function.argtypes = result, arguments
+        self.source = self.graphics.CGEventSourceCreate(-1)  # A private state, apart from the person's keys.
+        self.tag, self.pid, self.posted, self.ended = tag, pid, [], threading.Event()
+        self.thread = threading.Thread(target=self._type, daemon=True)
+        self.thread.start()
+
+    def _type(self):
+        letters = [0x00, 0x0B, 0x08, 0x02, 0x0E, 0x03, 0x05, 0x04]
+        while not self.ended.wait(0.02):  # The pace of the typing, not a wait for anything.
+            code = letters[len(self.posted) % len(letters)]
+            for down in (True, False):
+                event = self.graphics.CGEventCreateKeyboardEvent(self.source, code, down)
+                self.graphics.CGEventSetIntegerValueField(event, 42, self.tag)  # kCGEventSourceUserData
+                self.graphics.CGEventPostToPid(self.pid, event)
+                self.graphics.CFRelease(event)
+            self.posted.append(code)
+
+    def end(self):
+        self.ended.set()
+        self.thread.join()
+        return self.posted
+
+
+def together(actions):
+    """Runs the actions at the same time; the first failure counts."""
+    results, failures = [None] * len(actions), []
+
+    def run(index, action):
+        try:
+            results[index] = action()
+        except Exception as failure:
+            failures.append(failure)
+
+    threads = [threading.Thread(target=run, args=pair) for pair in enumerate(actions)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    if failures:
+        raise failures[0]
+    return results
+
+
+def check(problems, holds, what):
+    if not holds:
+        problems.append(what)
+
+
+def act(client, window, text):
+    pressed = client.call("click", target={"element": client.button()["ref"]})
+    typed = client.call("type_text", text=text, target={"element": client.field()["ref"]})
+    return pressed, typed, client.field().get("value")
+
+
+def happy(target, clients, problems):
+    texts = [f"text of {client.name}" for client in clients]
+    start = target.position()
+    results = together([lambda c=c, w=w, t=t: act(c, w, t) for c, w, t in zip(clients, WINDOWS, texts)])
+    seen = target.log_after(start)
+    for window, text, (pressed, typed, value) in zip(WINDOWS, texts, results):
+        presses = sum(1 for line in seen if line["ev"] == "action" and line["win"] == window and line["control"] == "button")
+        check(problems, pressed.get("outcome") == "done", f"{window}: the click ended as {pressed}")
+        check(problems, presses == 1, f"{window}: the target saw {presses} presses for one receipt")
+        check(problems, typed.get("outcome") == "done", f"{window}: the typing ended as {typed}")
+        check(problems, value == text, f"{window}: the field holds another text")
+
+
+def stop(target, clients, app_pid, problems):
+    """Every client keeps acting until its receipt says that the person stopped it."""
+    acting = threading.Barrier(len(clients) + 1)
+
+    def until_stopped(client):
+        button, first = client.button()["ref"], True
+        for _ in range(500):
+            receipt = client.call("click", target={"element": button})
+            if first:
+                acting.wait(CALL_LIMIT)
+                first = False
+            if receipt.get("outcome") != "done":
+                return receipt
+        raise Stop(1, "the stop never arrived")
+
+    def press_stop():
+        acting.wait(CALL_LIMIT)
+        os.kill(app_pid, signal.SIGUSR1)
+
+    *receipts, _ = together([lambda c=c: until_stopped(c) for c in clients] + [press_stop])
+    stopped_at = target.position()
+    for receipt in receipts:
+        check(problems, receipt.get("outcome") == "stopped", f"after the stop: {receipt}")
+    again = [client.call("click", target={"element": "e1"}) for client in clients]
+    check(problems, all(r.get("outcome") == "stopped" for r in again), f"a new action after the stop: {again}")
+    late = [line for line in target.log_after(stopped_at) if line["ev"] == "action"]
+    check(problems, not late, f"{len(late)} presses after the stop")
+
+
+def run(options, tag, directory, log):
+    problems, clients, target, app_pid = [], [], None, None
+    try:
+        target = Target(directory, tag)
+        environment = ["--env", "POLY_PUBLIC_ONLY=1"] if options.public_only else []
+        subprocess.run(["/usr/bin/open", "-g", *environment, APP], check=True)
+        print("e2e: allow the connection when Polypointer asks", file=sys.stderr, flush=True)
+        for window in WINDOWS[: options.clients]:
+            clients.append(Client(window, log))
+        app_pid = int(subprocess.run(["/usr/bin/pgrep", "-x", "Polypointer"], capture_output=True, text=True, check=True).stdout)
+
+        for client, window in zip(clients, WINDOWS):
+            answer = client.call("window_lease", window_id=target.windows[window])
+            if "leased_window_id" not in answer:
+                raise Stop(1, f"window {window} could not be leased: {answer}")
+        for index, client in enumerate(clients[1:]):
+            answer = client.call("window_lease", window_id=target.windows[WINDOWS[index]])
+            check(problems, answer.get("error") == "held_by_another_agent", f"a second lease of {WINDOWS[index]}: {answer}")
+
+        target.command("focus", win="C")
+        start = target.position()
+        keys = Keys(tag, target.pid)
+        try:
+            if options.stop:
+                stop(target, clients, app_pid, problems)
+            else:
+                happy(target, clients, problems)
+        finally:
+            posted = keys.end()
+        seen = target.log_after(start)
+        typed = [line for line in seen if line["ev"] == "event" and line["at"] == "app" and line["type"] == "keyDown"]
+        log.write("typing", posted=len(posted), arrived=len(typed))
+        check(problems, posted and [line.get("keyCode") for line in typed] == posted, "generated keys were lost or changed their order")
+        check(problems, all(line["win"] == "C" for line in typed), "a generated key reached another window")
+        check(problems, not [line for line in seen if line["ev"] == "key"], "the key window changed")
+        check(problems, target.command("state")["key"] == "C", "window C is not the key window any more")
+    finally:
+        for client in clients:
+            client.leave()
+        if app_pid:
+            os.kill(app_pid, signal.SIGTERM)
+        if target:
+            restore = os.environ.get("POLY_RESTORE_PID")
+            target.command("shutdown", **({"restorePid": int(restore)} if restore else {}))
+    return problems
+
+
+def main():
+    parser = argparse.ArgumentParser(usage=__doc__)
+    parser.add_argument("--clients", type=int, default=2, choices=range(1, len(WINDOWS) + 1))
+    parser.add_argument("--public-only", action="store_true")
+    parser.add_argument("--stop", action="store_true")
+    parser.add_argument("--log")
+    parser.error = lambda message: (print(f"e2e: {message}", file=sys.stderr), sys.exit(64))
+    options = parser.parse_args()
+    try:
+        tag = os.environ.get("POLY_EVENT_TAG")
+        if not tag:
+            raise Stop(75, "run it through scripts/gui-run, which protects the person at the Mac")
+        for path in (RELAY, TARGET):
+            if not os.path.exists(path):
+                raise Stop(69, f"{os.path.basename(path)} is not installed; run scripts/build-app")
+        if subprocess.run(["/usr/bin/pgrep", "-x", "Polypointer"], capture_output=True).returncode == 0:
+            raise Stop(75, "Polypointer runs already; quit it, because its switches are set when it starts")
+        log = Log(options.log)
+        with tempfile.TemporaryDirectory(prefix="pp-", dir="/tmp") as directory:
+            problems = run(options, int(tag), directory, log)
+    except Stop as failure:
+        print(f"e2e: {failure}", file=sys.stderr)
+        return failure.code
+    log.write("result", passed=not problems, problems=problems)
+    for problem in problems:
+        print(f"e2e: {problem}", file=sys.stderr)
+    return 1 if problems else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

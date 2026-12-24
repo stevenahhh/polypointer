@@ -16,8 +16,9 @@ run without a person. So one process connects first and stays, and the measured 
 
          scripts/gui-run scripts/e2e run [--stop] [--log FILE]
 
-     Each client leases its own window of ProbeTarget (A, B), presses the button and types a text, while
-     generated keys go to a third window (C) of the same app, which stays the key window. With --stop,
+     Each client has a ProbeTarget process of its own. It leases window A there, presses the button and types a
+     text, while generated keys go to window C of one more process, which stays in front. It is one process each,
+     because a button in a window behind another one of its app is never pressed. With --stop,
      "stop all" is pressed through its test hook (SIGUSR1) while all clients act. Only the person can
      resume after that, so --stop comes last.
 
@@ -30,7 +31,7 @@ Every line of evidence goes to FILE as JSON. Exit codes: 0 passed, 1 failed, 64 
 installed, 75 not run (`run` outside gui-run or without step 1, Polypointer runs already, or nobody
 allowed the connection), 77 a permission is missing.
 """
-import argparse, ctypes, ctypes.util, json, os, shutil, signal, socket, subprocess, sys, tempfile, threading, time
+import argparse, ctypes, ctypes.util, json, os, secrets, shutil, signal, socket, subprocess, sys, tempfile, threading, time
 
 APPS = os.path.expanduser("~/Applications")
 APP = f"{APPS}/Polypointer.app"
@@ -38,7 +39,9 @@ RELAY = f"{APP}/Contents/Helpers/SeatRelay"
 TARGET = f"{APPS}/PolypointerProbes/ProbeTarget.app"
 # The user's own temporary directory whatever TMPDIR says, so that both steps find it.
 MEETING = os.path.join(os.confstr(65537), "polypointer-e2e")
-WINDOWS = ["A", "B"]
+AGENTS = ["agent 1", "agent 2"]
+# The main window of a ProbeTarget that was just started, and the one for the keys of the person.
+LEASED, TYPED = "A", "C"
 # The button of ProbeTarget gets this name, because nobody is there to approve a press of an unknown one.
 HARMLESS = "Search"
 ANSWER_LIMIT = 90
@@ -164,12 +167,12 @@ def connect(options):
         environment = ["--env", "POLY_PUBLIC_ONLY=1"] if options.public_only else []
         subprocess.run(["/usr/bin/open", "-g", *environment, APP], check=True)
         print("e2e: click \"Allow\" when Polypointer asks", file=sys.stderr, flush=True)
-        for name in WINDOWS[: options.clients]:
+        for name in AGENTS[: options.clients]:
             relays.append(Relay(name))
         pid = app_pid()
         with socket.socket(socket.AF_UNIX) as server:
             server.bind(f"{MEETING}/calls")
-            server.listen(len(WINDOWS) + 1)
+            server.listen(len(AGENTS) + 1)
 
             def accept():
                 while True:
@@ -229,7 +232,7 @@ class Meeting:
 
 class Client:
     def __init__(self, number, log):
-        self.number, self.name, self.log, self.meeting = number, WINDOWS[number], log, Meeting()
+        self.number, self.name, self.log, self.meeting = number, AGENTS[number], log, Meeting()
 
     def call(self, tool, **arguments):
         answer = self.meeting.ask({"client": self.number, "params": {"name": tool, "arguments": arguments}})
@@ -247,7 +250,7 @@ class Client:
             raise Stop(1, "the app cannot read elements; its accessibility driver is missing")
         found = [element for element in elements if matches(element)]
         if len(found) != 1:
-            raise Stop(1, f"{len(found)} elements match in window {self.name}")
+            raise Stop(1, f"{len(found)} elements match in the window of {self.name}")
         return found[0]
 
     def button(self):
@@ -265,7 +268,7 @@ class Target:
     """ProbeTarget and its log."""
 
     def __init__(self, directory, tag):
-        path = f"{directory}/target"
+        path = f"{directory}/{secrets.token_hex(4)}"
         with socket.socket(socket.AF_UNIX) as server:
             server.bind(path)
             server.listen(1)
@@ -360,21 +363,22 @@ def act(client, text):
     return pressed, typed, client.field().get("value")
 
 
-def happy(target, clients, problems):
+def happy(targets, clients, problems):
     texts = [f"text of {client.name}" for client in clients]
-    start = target.position()
+    starts = [target.position() for target in targets]
     results = together([lambda c=c, t=t: act(c, t) for c, t in zip(clients, texts)])
-    seen = target.log_after(start)
-    for client, text, (pressed, typed, value) in zip(clients, texts, results):
+    for client, target, start, text, (pressed, typed, value) in zip(clients, targets, starts, texts, results):
         window = client.name
-        presses = sum(1 for line in seen if line["ev"] == "action" and line["win"] == window and line["control"] == "button")
+        actions = [line for line in target.log_after(start) if line["ev"] == "action" and line["control"] == "button"]
+        presses = sum(1 for line in actions if line["win"] == LEASED)
+        check(problems, len(actions) == presses, f"{window}: a button in another window was pressed")
         check(problems, pressed.get("outcome") == "done", f"{window}: the click ended as {pressed}")
         check(problems, presses == 1, f"{window}: the target saw {presses} presses for one receipt")
         check(problems, typed.get("outcome") == "done", f"{window}: the typing ended as {typed}")
         check(problems, value == text, f"{window}: the field holds another text")
 
 
-def stop(target, clients, pid, problems):
+def stop(targets, clients, pid, problems):
     """Every client keeps acting until its receipt says that the person stopped it."""
     acting = threading.Barrier(len(clients) + 1)
 
@@ -394,51 +398,60 @@ def stop(target, clients, pid, problems):
         os.kill(pid, signal.SIGUSR1)
 
     *receipts, _ = together([lambda c=c: until_stopped(c) for c in clients] + [press_stop])
-    stopped_at = target.position()
+    stopped_at = [target.position() for target in targets]
     for receipt in receipts:
         check(problems, receipt.get("outcome") == "stopped", f"after the stop: {receipt}")
     again = [client.call("click", target={"element": "e1"}) for client in clients]
     check(problems, all(r.get("outcome") == "stopped" for r in again), f"a new action after the stop: {again}")
-    late = [line for line in target.log_after(stopped_at) if line["ev"] == "action"]
+    late = [line for target, start in zip(targets, stopped_at) for line in target.log_after(start) if line["ev"] == "action"]
     check(problems, not late, f"{len(late)} presses after the stop")
 
 
 def measure(options, tag, directory, log):
-    problems, target = [], None
+    problems, targets, typing = [], [], None
     state = Meeting().ask({})
     clients = [Client(number, log) for number in range(state["clients"])]
     try:
-        target = Target(directory, tag)
         for client in clients:
-            target.command("button", win=client.name, op="rename", title=HARMLESS)
-            answer = client.call("window_lease", window_id=target.windows[client.name])
+            target = Target(directory, tag)
+            targets.append(target)
+            target.command("button", win=LEASED, op="rename", title=HARMLESS)
+            answer = client.call("window_lease", window_id=target.windows[LEASED])
             if "leased_window_id" not in answer:
-                raise Stop(1, f"window {client.name} could not be leased: {answer}")
-        for held, client in zip(clients, clients[1:]):
-            answer = client.call("window_lease", window_id=target.windows[held.name])
-            check(problems, answer.get("error") == "held_by_another_agent", f"a second lease of {held.name}: {answer}")
+                raise Stop(1, f"the window of {client.name} could not be leased: {answer}")
+        for held, client in zip(targets, clients[1:]):
+            answer = client.call("window_lease", window_id=held.windows[LEASED])
+            check(problems, answer.get("error") == "held_by_another_agent", f"a second lease by {client.name}: {answer}")
 
-        target.command("focus", win="C")
-        start = target.position()
-        keys = Keys(tag, target.pid)
+        typing = Target(directory, tag)
+        typing.command("focus", win=TYPED)
+        start, quiet = typing.position(), [target.position() for target in targets]
+        keys = Keys(tag, typing.pid)
         try:
             if options.stop:
-                stop(target, clients, state["app"], problems)
+                stop(targets, clients, state["app"], problems)
             else:
-                happy(target, clients, problems)
+                happy(targets, clients, problems)
         finally:
             posted = keys.end()
-        seen = target.log_after(start)
+        seen = typing.log_after(start)
         typed = [line for line in seen if line["ev"] == "event" and line["at"] == "app" and line["type"] == "keyDown"]
         log.write("typing", posted=len(posted), arrived=len(typed))
         check(problems, posted and [line.get("keyCode") for line in typed] == posted, "generated keys were lost or changed their order")
-        check(problems, all(line["win"] == "C" for line in typed), "a generated key reached another window")
+        check(problems, all(line["win"] == TYPED for line in typed), "a generated key reached another window")
+        strayed = [
+            line for target, position in zip(targets, quiet) for line in target.log_after(position)
+            if line["ev"] == "event" and line["type"] == "keyDown"]
+        check(problems, not strayed, "a generated key reached the window of an agent")
         check(problems, not [line for line in seen if line["ev"] == "key"], "the key window changed")
-        check(problems, target.command("state")["key"] == "C", "window C is not the key window any more")
+        now = typing.command("state")
+        check(problems, now["active"] and now["key"] == TYPED, "the window with the keys of the person lost them")
     finally:
-        if target:
+        for target in targets:
+            target.command("shutdown")
+        if typing:
             restore = os.environ.get("POLY_RESTORE_PID")
-            target.command("shutdown", **({"restorePid": int(restore)} if restore else {}))
+            typing.command("shutdown", **({"restorePid": int(restore)} if restore else {}))
     return problems
 
 
@@ -464,7 +477,7 @@ def main():
     parser = argparse.ArgumentParser(usage=__doc__)
     steps = parser.add_subparsers(dest="step", required=True)
     first = steps.add_parser("connect")
-    first.add_argument("--clients", type=int, default=2, choices=range(1, len(WINDOWS) + 1))
+    first.add_argument("--clients", type=int, default=2, choices=range(1, len(AGENTS) + 1))
     first.add_argument("--public-only", action="store_true")
     first.set_defaults(action=connect)
     second = steps.add_parser("run")

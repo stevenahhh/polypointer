@@ -91,6 +91,7 @@ extension MenuModel {
         case .screenLocked: .statusStoppedLocked
         case .otherUser: .statusStoppedOtherUser
         case .screenLockUnknown: .statusStoppedLockUnknown
+        case .notResponding: .statusStoppedNotResponding
         default: .statusStopped
         }
     }

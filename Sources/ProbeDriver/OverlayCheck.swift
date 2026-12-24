@@ -41,8 +41,36 @@ enum OverlayCheck {
         checkEvents(check)
         checkOwnWindow(check)
         check("the menu names the shortcut", OverlayCases.shortcut(in: "Stop  \u{2303}\u{21E7}\u{2318}\u{238B}") == 2)
+        check("10a: a shortcut that is late, lost in the menu or never seen has three names", OverlayCases.lostShortcut(cameLate: true).contains("only after the menu had closed")
+            && OverlayCases.lostShortcut(cameLate: false).contains("lost while the menu was open") && !OverlayCases.lostShortcut(cameLate: nil).contains("menu"))
+        check("10a: a miss in the own menu fails when the way arrived elsewhere", [true, false].allSatisfy {
+            OverlayCases.menuMiss(arrivedElsewhere: true, cameLate: $0).failed == ["stopped": 0]
+        })
+        check("10a: otherwise it is untested", [true, false].allSatisfy {
+            let outcome = OverlayCases.menuMiss(arrivedElsewhere: false, cameLate: $0)
+            return outcome.failed.isEmpty && !outcome.notMeasured.isEmpty
+        })
+        check("10a: three trials of every new situation, and the own menu last", StopSituation.allCases.last == .ownMenu
+            && [StopSituation.otherMenu, .twice, .draggedPrompt].allSatisfy { $0.trials == 3 } && OverlayCase.shortcut.trials == 24)
+        check("10a: both presses must be heard, about 50 ms apart", OverlayCases.twoPresses(heard: 2, gap: 52) == nil
+            && OverlayCases.twoPresses(heard: 1, gap: 52) != nil && OverlayCases.twoPresses(heard: 2, gap: 200) != nil)
+        let drag = OverlayPoster.dragEvent(to: CGPoint(x: 12, y: 34), tag: 5)
+        check("10a: a drag carries the tag", drag?.type == .leftMouseDragged && drag?.location == CGPoint(x: 12, y: 34)
+            && drag?.getIntegerValueField(.eventSourceUserData) == 5)
+        let stop = CGRect(x: 10, y: 30, width: 200, height: 22)
+        let items = [MenuItemPlace(title: "Running", frame: CGRect(x: 10, y: 8, width: 200, height: 22)), MenuItemPlace(title: "Stop", frame: stop)]
+        check("10c: the item is found where it is, and only if it is the only one", MenuItemPlace.only("Stop", in: items) == stop
+            && MenuItemPlace.only("Stop", in: items + items) == nil && MenuItemPlace.only("Stop", in: [MenuItemPlace(title: "Stop", frame: .zero)]) == nil
+            && MenuItemPlace.only("", in: [MenuItemPlace(title: "", frame: stop)]) == nil)
+        let taken = OverlayCases.menuClick(stopped: false, menuClosed: true), ignored = OverlayCases.menuClick(stopped: false, menuClosed: false)
+        check("10c: a click that the menu took must stop", taken.failed == ["stopped": 0] && ignored.failed.isEmpty && !ignored.notMeasured.isEmpty)
+        let item = NSMenuItem(title: "Stop", action: nil, keyEquivalent: "\u{1B}")
+        item.keyEquivalentModifierMask = [.control, .option, .command]
+        check("the shortcut is read from the key of the item, whose title stays without it",
+            OverlayCases.shortcut(in: OverlayStage.line(of: item)) == 0 && OverlayCases.shortcut(in: item.title) == nil)
         check("no shortcut in the menu", OverlayCases.shortcut(in: "Stop All Agents") == nil)
 
+        checkSecureInput(check)
         checkRules(check)
         func code(_ results: [String: OverlaySession.Result], complete: Bool = true) -> Int32 {
             OverlaySession.report(.clicks, end: "finished", results, [:], isComplete: complete).code
@@ -156,6 +184,44 @@ enum OverlayCheck {
         check("17: nothing to hear is no pass", isInvalid(voice(on: false)) && isInvalid(voice(menu: false)) && isInvalid(voice(prompt: false)))
         check("9: only a click on Allow after the jump counts (G5)", ClickRules.warped(click, hasJumped: true) == .pass
             && isInvalid(ClickRules.warped(click, hasJumped: false)) && isInvalid(ClickRules.warped([fact(true, 1, .field), fact(false, 1.1, .field)], hasJumped: true)))
+    }
+
+    private static func checkSecureInput(_ check: (String, Bool) -> Void) {
+        func refused(now: Double = 1, target: pid_t = 7, front: pid_t? = 7, holder: pid_t? = 7) -> Bool {
+            SecureInput.refusal(now: now, until: 1.5, target: target, front: front, holder: holder) != nil
+        }
+        check("10s: secure input is allowed for its time", !refused() && refused(now: 1.6) && SecureInput.longest == 1.5)
+        check("10s: only while ProbeTarget is in front", refused(front: 8) && refused(front: nil))
+        check("10s: only when ProbeTarget holds it", refused(holder: 8) && refused(holder: nil))
+
+        func isForeign(_ reading: Double?, post: (Double, Double)? = (5, 5.001)) -> Bool {
+            var watch = InputWatch(last: 1)
+            if let post {
+                watch.willPost(at: post.0)
+                watch.posted(at: post.1)
+            }
+            return watch.isForeign(reading)
+        }
+        check("10s: no new input, or one at the moment of a post, is not the person's", !isForeign(1.0005) && !isForeign(5) && !isForeign(5.01))
+        check("10s: input at any other moment is", isForeign(4.99) && isForeign(5.03) && isForeign(1.01) && isForeign(5, post: nil))
+        check("10s: a clock that cannot be read counts as input", isForeign(nil))
+        var twice = InputWatch(last: 1)
+        twice.willPost(at: 5)
+        twice.posted(at: 5.001)
+        check("10s: input after a post is seen at the next read", !twice.isForeign(5.002) && twice.isForeign(5.05))
+        func posts(afterInputAt reading: Double) -> Bool {
+            var watch = InputWatch(last: 1), isPosted = false
+            SecureInput.post(ifFree: { !watch.isForeign(reading) }) { isPosted = true }
+            return isPosted
+        }
+        check("10s: no key is posted when the look before it finds input of the person", posts(afterInputAt: 1) && !posts(afterInputAt: 4))
+        let miss = OverlayCases.secureMiss(arrivedBefore: true), unknown = OverlayCases.secureMiss(arrivedBefore: false)
+        check("10s: a miss fails when the way stopped the engine before", miss.failed == ["stopped": 0] && unknown.failed.isEmpty && !unknown.notMeasured.isEmpty)
+        check("10s: it needs ten minutes without input", SecureInput.isIdleEnough("600") && !SecureInput.isIdleEnough("599.9")
+            && !SecureInput.isIdleEnough(nil) && !SecureInput.isIdleEnough("x"))
+        check("10s: it runs alone, with four trials", OverlayCase.parse("10s") == [.secureField] && OverlayCase.parse("10a,10s") == nil
+            && OverlayCase.secureField.trials == 4)
+        check("10s: the clock of the HID system can be read", HIDClock.lastInput().map { $0 <= HIDClock.now() } == true)
     }
 
     /// The rule for a way that does not reach the prompt. Each change to a record that meets it breaks one condition.

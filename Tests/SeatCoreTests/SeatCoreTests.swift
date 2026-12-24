@@ -60,6 +60,21 @@ private func permit(_ validity: ScriptedValidity) -> ActionPermit {
     withExtendedLifetime((kept, late)) {}
 }
 
+/// What a watch keeps is let go with it, and that can be the last reference to another watch of the same permit.
+@Test func aWatchThatHoldsAnotherOneCanEnd() async {
+    await #expect(processExitsWith: .success) {
+        final class Holder: Sendable {
+            let watch: StopWatch
+            init(_ watch: StopWatch) { self.watch = watch }
+        }
+        let signal = StopSignal()
+        var holder: Holder? = Holder(StopWatch(signal) {})
+        let outer = StopWatch(signal) { [holder] in _ = holder }
+        holder = nil
+        outer.end()
+    }
+}
+
 /// The epoch moves before the signal is raised, and somebody can begin to watch in between.
 @Test func aStopThatWasNotAnnouncedYetIsToldAtOnceAndNotAgain() {
     let validity = ScriptedValidity(), check = permit(validity).stopCheck, told = Mutex(0)

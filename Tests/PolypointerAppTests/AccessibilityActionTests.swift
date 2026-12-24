@@ -69,6 +69,20 @@ import Testing
         await app.stop()
     }
 
+    /// As the instructions for agents say: it helps to wait and repeat.
+    @Test func anAppThatDoesNotAnswerIsNamedAndCanBeTriedAgain() async throws {
+        let window = Self.app(), (app, agent) = try await Self.start(window)
+        let name = try #require(try await Self.refs("Name", agent).first)
+        let type = ["text": "hello", "target": ["element": name]] as [String: Any]
+        window.stopAnsweringWhoIsInFront()
+        let refused = try await agent.call("type_text", type)
+        #expect(refused["outcome"] as? String == "refused" && refused["reason"] as? String == "app_not_responding", "\(refused)")
+        #expect(window.text(of: 31) == nil)
+        window.answerAgain()
+        #expect(try await agent.call("type_text", type)["outcome"] as? String == "done")
+        await app.stop()
+    }
+
     /// The app would carry out the button in its main window. As the instructions for agents say, typing goes on.
     @Test func aButtonThatCouldActInAnotherWindowIsRefusedAndTypingIsNot() async throws {
         let window = Self.app(), (app, agent) = try await Self.start(window)

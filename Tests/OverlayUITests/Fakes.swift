@@ -38,14 +38,14 @@ final class FakeRegistrar: HotKeyRegistrar {
         return true
     }
 
-    func holds(_ combination: KeyCombination) -> Bool { !taken.contains(combination) }
-
     func unregister(_ combination: KeyCombination) {
         history.append((history.last ?? []).filter { $0 != combination })
         if registered == nil { onPress = nil }
     }
 
     func press() { onPress?() }
+    /// The system delivers it no more and tells nobody.
+    func loseSilently() { onPress = nil }
 }
 
 @MainActor

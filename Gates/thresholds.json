@@ -489,6 +489,25 @@
             "loadSeconds": {"range": [0, null]}
           }
         },
+        "idleOpen": {
+          "required": false,
+          "minValidTrials": 20,
+          "belowMinTrials": "untested",
+          "minPassRate": 1.0,
+          "maxInvalidShare": 0.1,
+          "maxTrialSeconds": 60,
+          "preconditions": ["otherAppFrontmost"],
+          "interference": [],
+          "metrics": {
+            "frontmostChanges": {"range": [0, null], "integer": true, "bounds": {"sum": {"max": 0}}},
+            "pageLoaded": {"range": [0, 1], "integer": true, "bounds": {"min": {"min": 1}}},
+            "keyWindowChanges": {"range": [0, null], "integer": true, "bounds": {"sum": {"max": 0}}},
+            "windowsOverFront": {"range": [0, null], "integer": true, "bounds": {"sum": {"max": 0}}},
+            "closed": {"range": [0, 1], "integer": true, "bounds": {"min": {"min": 1}}},
+            "loadSeconds": {"range": [0, null]},
+            "openSeconds": {"range": [0, null], "bounds": {"min": {"min": 5}}}
+          }
+        },
         "coveredDrag": {
           "required": true,
           "minValidTrials": 100,

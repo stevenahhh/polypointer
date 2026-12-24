@@ -55,6 +55,20 @@ extension BrowserGate {
         if let kept = series.trials.last?.kept { try await stage.quit(kept) }
         expect("the first start of reuse is a trial", series.trials.first?.metrics["frontmostChanges"] == 1 && !series.passed)
         expect("the trials after it are clean", series.trials.dropFirst().map(\.passed) == [true, true])
+        stage = Stage(session: SimulatedFront(), log: log, windows: { [] })
+        let calm = try await launches(1, keeps: false, idle: 0.2, options, pages, stage).trials.first
+        expect("a browser that is left alone and stays behind passes",
+               calm?.passed == true && calm?.metrics["openSeconds"].map { $0 >= 0.2 } == true)
+        let late = SimulatedFront()
+        looks = 0
+        stage = Stage(session: late, log: log, windows: {
+            looks += 1
+            if looks == 3 { late.loseFront() }
+            return []
+        })
+        let woken = try await launches(1, keeps: false, idle: 0.2, options, pages, stage).trials.first
+        expect("a browser that comes forward while it is left alone fails",
+               woken?.passed == false && woken?.metrics["frontmostChanges"] == 1)
         let apart = [Stage.Window(number: 1, pid: 5, frame: CGRect(x: 0, y: 0, width: 9, height: 9)),
                      Stage.Window(number: 2, pid: quiet.pid, frame: CGRect(x: 50, y: 50, width: 9, height: 9))]
         expect("a window ahead counts without an overlap",
@@ -65,6 +79,12 @@ extension BrowserGate {
         let unstarted = try await launches(1, keeps: false, broken, pages, stage).trials.first
         expect("nothing is invented about a browser that did not start",
                unstarted?.passed == false && unstarted.map { Set($0.notMeasured.keys) } == ["closed", "loadSeconds", "windowsOverFront"])
+        expect("a run can be of idle browsers only", Options(["--idle", "20"])?.idle == 20 && Options(["--idle", "51"]) == nil)
+        let subs = (((try? Data(contentsOf: URL(fileURLWithPath: "Gates/thresholds.json")))
+            .flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any])?["gates"] as? [String: Any])?["browser-background"]
+            .flatMap { ($0 as? [String: Any])?["subs"] as? [String: [String: Any]] }
+        let bounds = (subs?["idleOpen"]?["metrics"] as? [String: [String: Any]])?["openSeconds"]?["bounds"] as? [String: [String: Double]]
+        expect("the checker asks for the same time", bounds?["min"]?["min"] == idleSeconds)
         log.finish()
         Run.write(["type": "selfCheck", "case": "rules", "failed": failed], to: STDOUT_FILENO)
         return failed.isEmpty

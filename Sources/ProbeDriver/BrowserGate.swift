@@ -2,7 +2,8 @@ import AppKit
 import MCPHost
 
 /// Whether Chrome starts without taking the front, and whether HTML5 drags work in its covered window.
-///   browser-gate [--launches N] [--drags N] [--case NAME] [options]   N up to 50 in one run
+///   browser-gate [--launches N] [--idle N] [--drags N] [--case NAME] [options]   N up to 50 in one run
+///     --idle               launches whose window then stays open for 5 s and is not used
 ///     --case               coveredDrag (default), sameSiteIframe, crossOriginIframe, minimized, otherSpace
 ///     --launch-method      workspace (default), open-g-j, no-startup-window, restore-front, reuse
 ///     --no-anti-throttling, --no-focus-emulation   leave these aids out
@@ -39,6 +40,7 @@ enum BrowserGate {
 
     struct Options {
         var launches = 0
+        var idle = 0
         var drags = 0
         var dragCase = Case.coveredDrag
         var method = GateBrowser.Method.workspace
@@ -55,6 +57,9 @@ enum BrowserGate {
                 case "--launches":
                     guard let count = number(rest.popFirst()) else { return nil }
                     launches = count
+                case "--idle":
+                    guard let count = number(rest.popFirst()) else { return nil }
+                    idle = count
                 case "--drags":
                     guard let count = number(rest.popFirst()) else { return nil }
                     drags = count
@@ -75,7 +80,7 @@ enum BrowserGate {
                 default: return nil
                 }
             }
-            guard selfCheck != nil || launches + drags > 0 else { return nil }
+            guard selfCheck != nil || launches + idle + drags > 0 else { return nil }
         }
 
         var settings: [String: Any] {
@@ -108,7 +113,7 @@ enum BrowserGate {
             }
             guard let log = GateLog(
                 gate: "browser-background", settings: options.settings,
-                planned: options.launches + options.drags + (options.drags > 0 ? 1 : 0))  // one launch before the drags
+                planned: options.launches + options.idle + options.drags + (options.drags > 0 ? 1 : 0))  // one launch before the drags
             else { return ExitCode.failure }
             let tag = UInt64.random(in: 1...UInt64.max)
             guard await HumanSentinel.guardRun(tag: tag) != nil else { return ExitCode.notRun }
@@ -119,6 +124,10 @@ enum BrowserGate {
                 if let kept = series.trials.last?.kept { try await stage.quit(kept) }
                 try await stage.expectQuiet(after: "the last launch")
                 passed = series.passed
+            }
+            if options.idle > 0 {
+                passed = try await launches(options.idle, keeps: false, idle: idleSeconds, options, pages, stage).passed && passed
+                try await stage.expectQuiet(after: "the last browser left alone")
             }
             if options.drags > 0 { passed = try await drags(options, pages, stage) && passed }
             log.finish()
@@ -140,10 +149,14 @@ enum BrowserGate {
         let kept: GateBrowser?
     }
 
-    /// With `keeps` the first trial leaves its browser running, and the later ones open a window in it.
+    /// How long the window of an idle trial stays open. Gates/thresholds.json asks for the same.
+    static let idleSeconds = 5.0
+
+    /// With `keeps` the first trial leaves its browser running, and the later ones open a window in it. With
+    /// `idle` the window stays open for so many seconds and is left alone, and the trials are those of `idleOpen`.
     @MainActor
     static func launches(
-        _ planned: Int, keeps: Bool, _ options: Options, _ pages: BrowserPages, _ stage: Stage
+        _ planned: Int, keeps: Bool, idle: Double? = nil, _ options: Options, _ pages: BrowserPages, _ stage: Stage
     ) async throws -> (passed: Bool, trials: [Launch]) {
         let url = pages.url(frame: .none, acceptsDrops: true)
         var trials: [Launch] = []
@@ -156,11 +169,11 @@ enum BrowserGate {
             }
             let holds = ["otherAppFrontmost": await stage.isFrontUntouched()]
             guard !holds.values.contains(false) else {
-                stage.log.skip(sub: "launch", preconditions: holds)
+                stage.log.skip(sub: idle == nil ? "launch" : "idleOpen", preconditions: holds)
                 await stage.bringTargetToFront()
                 return nil
             }
-            let launch = await launch(url, in: running, keeps: keeps, holds, options, stage)
+            let launch = await launch(url, in: running, keeps: keeps, idle: idle, holds, options, stage)
             trials.append(launch)
             return (launch.counted, launch.passed)
         }
@@ -169,10 +182,11 @@ enum BrowserGate {
 
     @MainActor
     private static func launch(
-        _ url: String, in running: GateBrowser?, keeps: Bool, _ holds: [String: Bool], _ options: Options, _ stage: Stage
+        _ url: String, in running: GateBrowser?, keeps: Bool, idle: Double?, _ holds: [String: Bool], _ options: Options,
+        _ stage: Stage
     ) async -> Launch {
         let mark = stage.session.mark
-        let trial = stage.log.start(sub: "launch", preconditions: holds)
+        let trial = stage.log.start(sub: idle == nil ? "launch" : "idleOpen", preconditions: holds)
         var watch = Watch(trial: trial, session: stage.session, mark: mark)
         var metrics: [String: Double] = [:], notMeasured: [String: String] = [:]
         var problem = "none", browser = running, page: GateBrowser.Page?, kept: GateBrowser?
@@ -193,13 +207,32 @@ enum BrowserGate {
         }
         metrics["pageLoaded"] = page == nil ? 0 : 1
         watch.look()
+        var raised = 0
+        func lookAtWindows() {
+            let now = browser.map { stage.windowsOverTarget(of: $0.pid) } ?? 0
+            if now > raised { trial.fail(["windowsOverFront": Double(now)]) }
+            raised = max(raised, now)
+        }
         // A browser can take the front a moment after its page is there.
-        _ = await stage.session.waitFor(from: mark, timeout: Stage.lateChange) { Watch.isFrontChange($0) }
+        if let idle, page != nil {
+            let opened = ProcessInfo.processInfo.systemUptime
+            func openFor() -> Double { ProcessInfo.processInfo.systemUptime - opened }
+            while openFor() < idle {
+                _ = await stage.session.waitFor(from: stage.session.mark, timeout: min(Stage.lateChange, max(0.01, idle - openFor()))) {
+                    Watch.isFrontChange($0)
+                }
+                watch.look()
+                lookAtWindows()
+            }
+            metrics["openSeconds"] = openFor()
+        } else {
+            _ = await stage.session.waitFor(from: mark, timeout: Stage.lateChange) { Watch.isFrontChange($0) }
+            if idle != nil { notMeasured["openSeconds"] = "the page did not load" }
+        }
         watch.look()
+        lookAtWindows()
         if let browser {
-            let raised = stage.windowsOverTarget(of: browser.pid)
             metrics["windowsOverFront"] = Double(raised)
-            if raised > 0 { trial.fail(["windowsOverFront": Double(raised)]) }
             if options.method == .restoreFront { await stage.bringTargetToFront() }
             var isClosed = false
             if keeps, let page {

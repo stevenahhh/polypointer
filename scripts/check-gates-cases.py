@@ -13,7 +13,8 @@ START = 1000.0
 IN_A = {"aFront": True, "aKey": True, "targetActive": True, "targetFrontmost": True}
 KOREAN = {**IN_A, "koreanInputSource": True}
 COVERED = {"otherAppFrontmost": True, "windowCovered": True}
-PRECONDITIONS = {"launch": {"otherAppFrontmost": True}, "coveredDrag": COVERED, "sameSiteIframe": COVERED,
+PRECONDITIONS = {"launch": {"otherAppFrontmost": True}, "idleOpen": {"otherAppFrontmost": True},
+                 "coveredDrag": COVERED, "sameSiteIframe": COVERED,
                  "crossOriginIframe": COVERED, "minimized": {"otherAppFrontmost": True, "windowMinimized": True},
                  "seize": {}, "korean": KOREAN, "koreanNegativeControl": KOREAN}
 SETTINGS = {"same-app-focus": {"recipe": "r", "stallMs": 0},
@@ -1186,6 +1187,14 @@ def all_cases(checker):
     directions = [(sub, 50, DRAG, {"variant": v}) for sub in ("sameSiteIframe", "crossOriginIframe")
                   for v in ("intoFrame", "outOfFrame")]
     front = dict(DRAG, frontmostChanges=1)
+    idle = dict(LAUNCH, openSeconds=5.1)
+    go("a browser that is left alone", "browser-background", browser(rest=[("idleOpen", 20, idle, {})]), "go", idleOpen="go")
+    go("a browser that comes forward while it is left alone", "browser-background", browser(rest=[
+        ("idleOpen", 20, idle, {}), ("idleOpen", 1, dict(idle, frontmostChanges=1), {"pass": False})]), "go", idleOpen="no-go")
+    go("a browser that was not left alone for long enough", "browser-background", browser(rest=[
+        ("idleOpen", 20, dict(idle, openSeconds=4.9), {"pass": False})]), "go", idleOpen="no-go")
+    go("a front that was lost in the set-up of the drags", "browser-background", browser(rest=[
+        ("launch", 1, LAUNCH, {"without": ["otherAppFrontmost"]})]), "no-go", launch="no-go")
     go("an iframe drag that changed the front app", "browser-background", browser(rest=[
         *directions, ("crossOriginIframe", 1, front, {"variant": "intoFrame", "pass": False})]), "go",
        sameSiteIframe="go", crossOriginIframe="no-go")

@@ -73,6 +73,7 @@
         "p99": 0
       }
     },
+    "idleOpen": {},
     "coveredDrag": {
       "dragEnded": {
         "count": 100,
@@ -375,6 +376,20 @@
       "notMeasured": {},
       "variants": {},
       "reasons": []
+    },
+    "idleOpen": {
+      "verdict": "untested",
+      "required": false,
+      "trials": 0,
+      "passes": 0,
+      "invalid": 0,
+      "byReason": {},
+      "longestSeconds": 0,
+      "notMeasured": {},
+      "variants": {},
+      "reasons": [
+        "no valid trials"
+      ]
     },
     "coveredDrag": {
       "verdict": "go",

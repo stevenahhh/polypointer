@@ -50,3 +50,21 @@ func within<T: Sendable>(_ operation: @escaping @Sendable () async throws -> T) 
     for await first in results { return try first.get() }
     throw CancellationError()
 }
+
+final class Arrivals: Sendable {
+    private let missing: Mutex<Int>
+    private let complete: Signal
+
+    init(_ count: Int, _ complete: Signal) {
+        missing = Mutex(count)
+        self.complete = complete
+    }
+
+    func arrive() {
+        let left = missing.withLock { missing in
+            missing -= 1
+            return missing
+        }
+        if left == 0 { complete.fire() }
+    }
+}

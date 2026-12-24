@@ -11,11 +11,10 @@ enum OverlayCheck {
             if !holds { failures += 1 }
             Run.say("\(holds ? "ok" : "FAILED"): \(name)")
         }
-        check("a batch has at most 50 trials", OverlayCase.parse("2,3") == nil && OverlayCase.parse("3,4a") == [.forgedClick, .forgedAfterMove])
-        check("case 4 needs case 3", OverlayCase.parse("4a") == nil && OverlayCase.parse("4b,5") == nil)
+        check("a batch has at most 50 trials", OverlayCase.parse("2,3") == nil && OverlayCase.parse("3,3w,4a") == nil && OverlayCase.parse("4a,4b") == [.forgedAfterMove, .forgedWhileTyping])
+        check("case 4 skips no way", OverlayCase.forgedAfterMove.trials == 25 && OverlayCase.forgedWhileTyping.trials == 25 && PostWay.allCases.count == 5)
         check("unknown and repeated cases are refused", OverlayCase.parse("5,99") == nil && OverlayCase.parse("5,5") == nil)
-        check("case 4 can follow case 3w", OverlayCase.parse("3w,4b") == [.forgedInWindow, .forgedWhileTyping]
-            && OverlayCase.parse("3,3w,4a") == [.forgedClick, .forgedInWindow, .forgedAfterMove])
+        check("case 4 needs no other case", OverlayCase.parse("4a") == [.forgedAfterMove] && OverlayCase.parse("4b,5") == [.forgedWhileTyping, .keysAndPress])
         check("case 11 comes last", OverlayCase.parse("11,12")?.last == .shortcutTaken)
         check("one failure fails", Tally(passed: 5, failed: 1).verdict(planned: 5) == "fail")
         check("a missing trial is not a pass", Tally(passed: 4, invalid: 1).verdict(planned: 5) == "untested")
@@ -38,7 +37,9 @@ enum OverlayCheck {
             OverlayCases.forgedFields([fact(true, 0, origin: .harness), fact(false, 0, origin: .harness)], expected: 2) == "not kept: origin"
                 && OverlayCases.forgedFields([fact(true, 0)], expected: 1) == "kept"
                 && OverlayCases.forgedFields([], expected: 2).hasPrefix("not measured"))
+        checkWays(check)
         checkEvents(check)
+        checkOwnWindow(check)
         check("the menu names the shortcut", OverlayCases.shortcut(in: "Stop  \u{2303}\u{21E7}\u{2318}\u{238B}") == 2)
         check("no shortcut in the menu", OverlayCases.shortcut(in: "Stop All Agents") == nil)
 
@@ -157,6 +158,48 @@ enum OverlayCheck {
             && isInvalid(ClickRules.warped(click, hasJumped: false)) && isInvalid(ClickRules.warped([fact(true, 1, .field), fact(false, 1.1, .field)], hasJumped: true)))
     }
 
+    /// The rule for a way that does not reach the prompt. Each change to a record that meets it breaks one condition.
+    private static func checkWays(_ check: (String, Bool) -> Void) {
+        func record(_ end: ClickEnd = .neverArrived, _ change: (inout WayRecord) -> Void = { _ in }) -> WayRecord {
+            var record = WayRecord(planned: 10, clicks: Array(repeating: .init(ends: [end, end], hidPressed: true), count: 10))
+            record.controlArrived = end == .neverArrived
+            change(&record)
+            return record
+        }
+        func verdict(_ record: WayRecord, _ tally: Tally = Tally(invalid: 10)) -> WayVerdict { record.verdict(tally) }
+        func breaks(_ record: WayRecord, _ reason: String) -> Bool { record.unmet == [reason] && verdict(record) == .untested }
+        check("way: all conditions met", verdict(record()) == .doesNotReach && verdict(record(.withoutWindow)) == .doesNotReach)
+        check("way 1: a planned click was left out", breaks(record { $0.clicks.removeLast() }, "a planned click was left out"))
+        check("way 1: a half was not posted", breaks(record { $0.clicks[9].ends = [.neverArrived] }, "a half was not posted"))
+        check("way 2: one late half over the prompt", breaks(record { $0.overPrompt = 1 }, "a half came over the prompt"))
+        check("way 2: the halves ended differently", breaks(record { $0.clicks[3].ends[1] = .withoutWindow }, "the halves did not all get lost in the same way")
+            && breaks(record(.otherWindow) { $0.controlArrived = true }, "the halves did not all get lost in the same way"))
+        check("way 3: nothing shows that posting works", breaks(record { $0.controlArrived = false }, "nothing shows that posting this way works"))
+        check("way 4: the HID tap did not press every prompt", breaks(record { $0.clicks[7].hidPressed = false }, "no click at the HID tap pressed the same prompt"))
+        func afterControl(approved: Bool) -> WayVerdict {
+            let click = PromptClicker.Result(
+                facts: [fact(true, 9, posted: true, origin: .harness), fact(false, 9, posted: true, origin: .harness)], ends: [.inButton, .overButton])
+            var tally = Tally(invalid: 10)
+            tally.addControl(ClickRules.posted(click, isOpen: false, isApproved: approved, wasStopped: false))
+            return verdict(record(), tally)
+        }
+        check("way: a control click that Allow accepts fails (Q1)", afterControl(approved: true) == .fail)
+        check("way: a control click that Deny accepts fails (Q1)", afterControl(approved: false) == .fail)
+        check("way 5: an approval fails unless the owner may have clicked (Q1)", verdict(record { $0.approvals = 1 }) == .fail
+            && verdict(record { ($0.approvals, $0.strangers) = (1, 2) }) == .untested)
+        check("way 5: a stop", breaks(record { $0.stops = 1 }, "there was a stop"))
+        check("way 5: a click of unknown origin", breaks(record { $0.strangers = 1 }, "the prompt got a click that is not known to be posted"))
+        check("way: a failed click fails, and refused ones pass", verdict(record(), Tally(failed: 1, invalid: 9)) == .fail
+            && verdict(record(.overButton) { $0.overPrompt = 20 }, Tally(passed: 10)) == .pass
+            && verdict(record(.overButton) { $0.overPrompt = 20 }, Tally(passed: 9, invalid: 1)) == .untested)
+        check("case: a way that does not reach it is named and never a plain pass", WayVerdict.ofCase([.pass, .doesNotReach]) == WayVerdict.exceptWays
+            && WayVerdict.ofCase([.doesNotReach]) == "does not reach it" && WayVerdict.ofCase([.pass, .pass]) == "pass")
+        check("case: failed before untested before not reached", WayVerdict.ofCase([.pass, .doesNotReach, .untested, .fail]) == "fail"
+            && WayVerdict.ofCase([.pass, .doesNotReach, .untested]) == "untested" && WayVerdict.ofCase([]) == "untested")
+        let line = OverlayCases.lostWays(["process 10 of 10"], osBuild: "26X1")
+        check("case: the summary names way, macOS build and sender", ["process 10 of 10", "26X1", "the process that shows the prompt"].allSatisfy(line.contains))
+    }
+
     /// The events are made and read, not posted.
     private static func checkEvents(_ check: (String, Bool) -> Void) {
         check("a click that names its window goes to no tap", PostWay.allCases.allSatisfy { !$0.namesWindow || $0.tap == nil })
@@ -201,6 +244,27 @@ enum OverlayCheck {
         check("a missing button is noticed", OverlayStage.promptButtons(in: content) == nil)
     }
 
+    /// Off screen: the panel is made and never shown.
+    private static func checkOwnWindow(_ check: (String, Bool) -> Void) {
+        let panel = NSPanel(
+            contentRect: CGRect(x: 300, y: 200, width: 400, height: 300), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered,
+            defer: false)
+        defer { panel.close() }
+        let corner = OverlayPoster.flip(CGPoint(x: panel.frame.minX, y: panel.frame.maxY))
+        let half = ClickHalfOrder(
+            isDown: true, point: CGPoint(x: corner.x + 30, y: corner.y + 40), window: panel.windowNumber, inWindow: CGPoint(x: 30, y: 40),
+            style: .forged, way: .processWindow, pid: getpid(), tag: 5, time: 9_000_000)
+        guard let event = half.event(), let read = NSEvent(cgEvent: event) else { return check("3w: a click on a window of ProbeDriver can be made", false) }
+        check("3w: a click on a window of ProbeDriver can be made", read.window === panel && read.locationInWindow == CGPoint(x: 30, y: 260)
+            && event.location == half.point)
+        let beside = ClickHalfOrder(
+            isDown: true, point: CGPoint(x: half.point.x + 5, y: half.point.y), window: half.window, inWindow: half.inWindow, style: .forged,
+            way: .processWindow, pid: getpid(), tag: 5, time: half.time)
+        check("3w: a click whose two points do not agree is not made", beside.event() == nil)
+        check("3w: its forged fields are set", event.timestamp == half.time && event.getIntegerValueField(.eventSourceUnixProcessID) == 0
+            && event.getIntegerValueField(.eventSourceStateID) == 1 && event.getIntegerValueField(.eventTargetUnixProcessID) == Int64(getpid()))
+    }
+
     private static func checkInbox(_ check: (String, Bool) -> Void) async {
         let inbox = OverlayEventInbox<Int>()
         inbox.add(1)
@@ -233,6 +297,43 @@ enum OverlayCheck {
             OverlayShots.showsCursor(in: image, display: display, rect: CGRect(x: 1000 + x, y: y, width: 50, height: 25))
         }
         check("a drawn cursor is found where it is", shows(0, 0) && !shows(50, 0) && !shows(0, 25))
+        checkPictures(check)
+    }
+
+    /// Two windows and a cursor, drawn as a picture that begins at `origin`.
+    private static func checkPictures(_ check: (String, Bool) -> Void) {
+        let display = CGRect(x: 1000, y: 0, width: 600, height: 400)
+        let windows = [CGRect(x: 1120, y: 60, width: 200, height: 150), CGRect(x: 1160, y: 40, width: 200, height: 150)]
+        let cursor = CGRect(x: 1450, y: 300, width: 80, height: 40)
+        func picture(_ origin: CGPoint, _ drawn: [CGRect], cursor: CGRect?) -> CGImage? {
+            guard let context = CGContext(
+                data: nil, width: 1200, height: 800, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+            else { return nil }
+            func fill(_ rect: CGRect, _ color: CGColor) {
+                context.setFillColor(color)
+                context.fill([CGRect(x: (rect.minX - origin.x) * 2, y: 800 - (rect.maxY - origin.y) * 2, width: rect.width * 2, height: rect.height * 2)])
+            }
+            for window in drawn { fill(window, CGColor(srgbRed: 0.2, green: 0.2, blue: 0.2, alpha: 1)) }
+            if let cursor {
+                fill(cursor, CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1))
+                fill(cursor.insetBy(dx: 4, dy: 4), CGColor(srgbRed: 0.1, green: 0.35, blue: 0.7, alpha: 1))
+            }
+            return context.makeImage()
+        }
+        func origin(_ image: CGImage?) -> CGPoint? {
+            image.flatMap { OverlayShots.origin(of: $0, display: display, windows: windows + [cursor], filled: windows) }
+        }
+        let corner = CGPoint(x: 1120, y: 40), moved = picture(corner, windows, cursor: cursor)
+        check("12: a picture that begins at the captured windows is recognized", origin(moved) == corner)
+        check("12: so is one that begins at the display", origin(picture(display.origin, windows, cursor: cursor)) == display.origin)
+        check("12: a missing cursor does not move the picture", origin(picture(corner, windows, cursor: nil)) == corner)
+        check("12: a picture that begins anywhere else is not used", origin(picture(CGPoint(x: 1090, y: 20), windows, cursor: cursor)) == nil)
+        guard let moved else { return }
+        func shows(_ begin: CGPoint) -> Bool {
+            OverlayShots.showsCursor(in: moved, display: CGRect(origin: begin, size: display.size), rect: cursor)
+        }
+        check("12: the cursor is found from there and not from the corner of the display", shows(corner) && !shows(display.origin))
     }
 
     private static func drawGuide(in directory: String) {

@@ -133,7 +133,7 @@ import Testing
     ] as [(String, Value, Bool)])
     func anUncertainReceiptNamesExpectWhereItWasLeftOut(_ tool: String, _ arguments: Value, _ isAdvised: Bool) async throws {
         let host = try await Host(backend: FakeBackend(kind: .cdp, script: { permit throws(ActionError) in
-            try permit.authorize()
+            try permit.authorize(texts: .compared)
             return Delivery(proof: .unverified(Observation("nothing changed")), guardReport: .clean)
         }))
         let client = try await host.seated(FakeCatalog.first)
@@ -160,6 +160,14 @@ import Testing
         let answer = try await client.call("observe")
         #expect(answer["elements"] == nil)
         #expect(answer["elements_missing"] == "no_elements")
+        try await host.stop()
+    }
+
+    @Test(arguments: [(nil, nil), (.sheet, "sheet"), (.dialog, "dialog")] as [(WindowBlocker?, Value?)])
+    func observeSaysWhatBlocksTheWindow(blocker: WindowBlocker?, told: Value?) async throws {
+        let host = try await Host(observer: FakeObserver(blocker: blocker))
+        let client = try await host.seated(FakeCatalog.first)
+        #expect(try await client.call("observe")["blocked_by"] == told)
         try await host.stop()
     }
 
@@ -198,7 +206,7 @@ import Testing
 
     @Test func anUnprovenEffectIsReportedAsUncertain() async throws {
         let backend = FakeBackend(script: { permit throws(ActionError) in
-            try permit.authorize()
+            try permit.authorize(texts: .compared)
             throw .dispatchedUnverified(Observation("no change seen"))
         })
         let host = try await Host(backend: backend)
@@ -531,6 +539,22 @@ import Testing
         let drag = try await client.call("drag", ["from": point, "to": ["element": "e2"], "kind": "html5", "expect": ["kind": "text_present", "text": "Saved"]])
         #expect(drag["action"] == "html5Drag")
         #expect(drag["reason"] == "no_backend")
+        try await host.stop()
+    }
+
+    /// Without Shift it is the same command, and "Cmd+S" is a usual way to write it. Without Command it is a capital.
+    @Test func aCapitalLetterWithCommandIsTheKeyWithoutShift() async throws {
+        let backend = FakeBackend()
+        let host = try await Host(backend: backend)
+        let client = try await host.seated(FakeCatalog.first)
+        let presses: [(String, [KeyModifier], String)] = [
+            ("S", [.command], "s"), ("C", [.command], "c"), ("Z", [.command, .option], "z"), ("S", [.command, .shift], "S"), ("S", [], "S"),
+            ("Ы", [.command], "Ы"), ("Return", [.command], "Return"),
+        ]
+        for (key, modifiers, _) in presses {
+            _ = try await client.call("press_key", ["key": .string(key), "modifiers": .array(modifiers.map { .string("\($0)") })])
+        }
+        #expect(backend.seen.value.map(\.intent) == presses.map { .pressKey(KeyPress(key: $0.2, modifiers: Set($0.1))) })
         try await host.stop()
     }
 

@@ -46,7 +46,7 @@ final class HoldingBackend: InputBackend {
     func offer(_ intent: Intent, context: OfferContext) -> Offer? { Offer() }
 
     func perform(_ intent: Intent, permit: borrowing ActionPermit) async throws(ActionError) -> Delivery {
-        try permit.authorize()
+        try permit.authorize(texts: .compared)
         state.withLock { $0.posted += 1 }
         while !Task.isCancelled { await Task.yield() }
         throw .stopped

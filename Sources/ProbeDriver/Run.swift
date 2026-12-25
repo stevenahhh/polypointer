@@ -14,6 +14,7 @@ enum ExitCode {
 /// POLY_RUN_DIR, POLY_RESTORE_PID (the app to give the front back to) and POLY_RUNNER_PID (the
 /// runner; its exit aborts this run). Run files in POLY_RUN_DIR, the protocol with gui-run:
 ///   pid, target.pid   written by this process          exit       exit status
+///   target-2.pid ...  further ProbeTargets of this run
 ///   sentinel          HumanSentinel is watching          heartbeat  sentinel heartbeat (mtime)
 ///   human             "<epoch> <cause> <reason>"         handoff    written by gui-run: go ahead
 ///   log               path of the gate log (GateLog)     clock      uptime when that log began

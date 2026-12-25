@@ -98,16 +98,18 @@ enum UntrustedText {
         return kept + ellipsis
     }
 
-    /// Cuts cleaned text to a drawn width and puts it in quotation marks. Marks of the text itself become
+    /// Cuts cleaned text to a drawn width for a place in quotation marks. Marks of the text itself become
     /// apostrophes, so it does not seem to end its quote.
-    static func quoted(_ text: String, width: CGFloat, font: NSFont) -> String {
+    static func quotable(_ text: String, width: CGFloat, font: NSFont) -> String {
         var inner = String.UnicodeScalarView()
         for scalar in text.unicodeScalars {
             let isMark = scalar.properties.isQuotationMark
             if !isMark || inner.last != "'" { inner.append(isMark ? "'" : scalar) }
         }
-        return "\u{201C}\(isolated(fit(String(inner), width: width, font: font)))\u{201D}"
+        return fit(String(inner), width: width, font: font)
     }
+
+    static func quoted(_ quotable: String) -> String { "\u{201C}\(isolated(quotable))\u{201D}" }
 
     /// Keeps the direction of `text` from affecting the sentence it is placed in.
     static func isolated(_ text: String) -> String { "\u{2068}\(text)\u{2069}" }

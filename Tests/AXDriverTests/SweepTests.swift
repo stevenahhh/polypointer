@@ -66,6 +66,8 @@ final class SteppedCalls: AccessibilityCalls, WindowLocating {
     func mainWindow(pid: Int32) throws(AXCallFailure) -> AXElement? { step("mainWindow"); return try app.mainWindow(pid: pid) }
     func focusedElement(pid: Int32) throws(AXCallFailure) -> AXElement? { step("focusedElement"); return try app.focusedElement(pid: pid) }
     func element(at point: CGPoint, pid: Int32) throws(AXCallFailure) -> AXElement? { step("elementAt"); return try app.element(at: point, pid: pid) }
+    func selectedRows(of list: AXElement, limit: Int) throws(AXCallFailure) -> [AXElement] { step("selectedRows"); return try app.selectedRows(of: list, limit: limit) }
+    func isModal(_ window: AXElement) throws(AXCallFailure) -> Bool { step("isModal"); return try app.isModal(window) }
     func isFrontmost(pid: Int32) throws(AXCallFailure) -> Bool { step("isFrontmost"); return try app.isFrontmost(pid: pid) }
     func press(_ element: AXElement) throws(AXCallFailure) { step("act"); try app.press(element) }
     func set(_ attribute: AXSettable, to content: AXContent, of element: AXElement) throws(AXCallFailure) {

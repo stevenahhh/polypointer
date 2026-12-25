@@ -366,6 +366,15 @@ struct PageScriptTests {
         #expect(try await page.read("return r.signals('\(try await page.token("T"))')")["isLink"] == .bool(isLink))
     }
 
+    @Test(arguments: [
+        ("<a href=/account/delete?id=1#now>T</a>", "/account/delete?id=1#now"), ("<svg><a href=/logout><text y=9>T</text></a></svg>", "/logout"),
+        ("<a href=mailto:kim>T</a>", "kim"), ("<button>T</button>", nil),
+    ] as [(String, String?)])
+    func theAddressOfALinkIsTold(html: String, address: String?) async throws {
+        let page = try await ScriptPage(html, at: URL(string: "https://page.test/x0"))
+        #expect(try await page.read("return r.signals('\(try await page.token("T"))')")["linkAddress"] == address.map { .string($0) } ?? .null)
+    }
+
     @Test func theLastItemOfAListStaysOne() async throws {
         let page = try await ScriptPage("""
             <div id=list><div><h3>One</h3><button>T</button></div><div><h3>Two</h3><button>T</button></div></div>

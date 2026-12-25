@@ -139,6 +139,19 @@ enum RiskWords {
             || riskyLatin.contains { stem in (words + [joined]).contains { $0.hasPrefix(stem) } }
     }
 
+    /// Words that act when an address is opened, besides those of a label.
+    private static let actingAddresses = ["logout", "logoff", "signout", "signoff", "cancel", "revoke", "deactivat", "terminat", "disconnect", "unfollow"]
+
+    /// Whether the path, query or fragment of a link says that opening it does something, whatever the link shows. One
+    /// that cannot be decoded may say anything.
+    static func isRiskyAddress(_ address: String) -> Bool {
+        guard let plain = address.removingPercentEncoding else { return true }
+        let apart = plain.replacingOccurrences(of: "([a-z0-9])([A-Z])", with: "$1 $2", options: .regularExpression)
+        let words = undisguised(apart).split { !$0.isLetter }.map(String.init), pairs = zip(words, words.dropFirst()).map { $0 + $1 }
+        return riskyKorean.contains(where: words.joined().contains)
+            || (riskyLatin + actingAddresses).contains { stem in (words + pairs).contains { $0.hasPrefix(stem) } }
+    }
+
     private static func undisguised(_ text: String) -> String {
         var kept = String.UnicodeScalarView()
         for scalar in text.decomposedStringWithCompatibilityMapping.lowercased().unicodeScalars {

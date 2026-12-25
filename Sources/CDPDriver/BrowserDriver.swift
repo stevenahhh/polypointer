@@ -108,6 +108,8 @@ public struct ElementSignals: Hashable, Sendable {
     /// A press is proven to reach this plain link, which stands in no item, dialog, form or other control, and all that it
     /// does by itself is to open an address of the same site. A script of the page can still do anything.
     public let onlyOpensLink: Bool
+    /// Path, query and fragment of the address that a link opens. Nil for anything else.
+    public let linkAddress: String?
 }
 
 public enum PageReadError: Error, Hashable, Sendable {
@@ -340,7 +342,8 @@ public final class BrowserDriver: Sendable {
                     asksPayment: form["asksPayment"]?.bool ?? true, defaultButtonLabel: form["defaultLabel"]?.string
                 )
             },
-            site: seen["site"]?.string, onlyOpensLink: unproven == nil && seen["isLink"]?.bool == true && seen["site"]?.string?.hasPrefix("http") == true
+            site: seen["site"]?.string, onlyOpensLink: unproven == nil && seen["isLink"]?.bool == true && seen["site"]?.string?.hasPrefix("http") == true,
+            linkAddress: seen["linkAddress"]?.string
         )
     }
 

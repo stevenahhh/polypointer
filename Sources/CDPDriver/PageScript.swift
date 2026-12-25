@@ -903,6 +903,12 @@ enum PageScript {
         return form && [...['action', 'method', 'target'].map((name) => get(form, name)),
           ...['formAction', 'formMethod', 'formTarget'].map((name) => button && get(button, name))].join(' ');
       };
+      // What the address of a link says besides its host. One that cannot be read comes out as it is written.
+      const linkAddressOf = (el) => {
+        if (!isLink(el)) return null;
+        const address = String(get(el, 'href')?.baseVal ?? get(el, 'href'));
+        try { const { pathname, search, hash } = new URL(address, get(document, 'baseURI')); return pathname + search + hash; } catch { return address; }
+      };
       const factPrint = (el, facts) => JSON.stringify([facts, addressOf(el)]);
       // Whether an element that a person or a rating knows is still what was told about it.
       const compared = (token, node, isKey = false) => {
@@ -1098,7 +1104,7 @@ enum PageScript {
           if (told.size > MAX_TOKENS) told.delete(told.keys().next().value);
           hosts = [...beside];
           return { ...facts, token, ...near, beside: hosts.length, words: wordsOf(item.el), wasSecret: everSecure.has(item.el),
-            address: addressOf(item.el), isLink: isPlainLink(item.el),
+            address: addressOf(item.el), isLink: isPlainLink(item.el), linkAddress: linkAddressOf(item.el),
             site: location.origin };
         },
         size: () => ({ width: innerWidth, height: innerHeight }),

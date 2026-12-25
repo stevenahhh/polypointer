@@ -94,6 +94,8 @@ public struct RiskTarget: Hashable, Sendable {
     /// does by itself is to open a http or https address of the same site. That can still act, such as logging out, and so
     /// can a script of the page.
     public let onlyOpensLink: Bool
+    /// Path, query and fragment of the address that a link opens. Nil for anything else.
+    public let linkAddress: String?
 
     public init(
         identity: String, role: String, roleOrigin: RoleOrigin, takesInsertedText: Bool,
@@ -101,7 +103,7 @@ public struct RiskTarget: Hashable, Sendable {
         inDialogOrBar: InDialogOrBar, isSecure: Bool,
         isDefaultButton: Bool, submitsForm: Bool, form: Form?, alsoActs: [RiskTarget]? = nil,
         unproven: Unproven? = nil, mayBeSecret: Bool = false, surroundingsWithValues: Surroundings? = nil,
-        site: String? = nil, onlyOpensLink: Bool = false
+        site: String? = nil, onlyOpensLink: Bool = false, linkAddress: String? = nil
     ) {
         self.identity = identity
         self.role = role
@@ -122,6 +124,7 @@ public struct RiskTarget: Hashable, Sendable {
         self.unproven = unproven
         self.site = site
         self.onlyOpensLink = onlyOpensLink
+        self.linkAddress = linkAddress
     }
 }
 

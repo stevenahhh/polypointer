@@ -192,7 +192,11 @@ private extension RiskTarget {
             && visibleText != nil && !texts.isEmpty && texts.allSatisfy(RiskWords.onlyCloses)
     }
 
-    var clickLevel: RiskLevel { unproven == nil ? provenLevel : max(provenLevel, .unclassified) }
+    /// What the address says counts like a risky word, also behind a harmless name.
+    var clickLevel: RiskLevel {
+        guard linkAddress.map(RiskWords.isRiskyAddress) != true else { return .risky }
+        return unproven == nil ? provenLevel : max(provenLevel, .unclassified)
+    }
 
     /// A plain link that stands alone, and nothing speaks against it but a name that nobody knows. What makes it risky by
     /// its place, its role, its form or a known word keeps its level and asks every time.
@@ -200,7 +204,7 @@ private extension RiskTarget {
         onlyOpensLink && site != nil && role == "link" && roleOrigin == .native && unproven == nil && alsoActs == []
             && inItem == .no && inDialogOrBar == .no && form == nil && !submitsForm && !isDefaultButton
             && visibleText != nil && !texts.isEmpty && !texts.contains { RiskWords.isRisky($0) || RiskWords.closesOrSaves($0) }
-            && surroundings.texts != nil
+            && surroundings.texts != nil && linkAddress.map(RiskWords.isRiskyAddress) != true
     }
 
     private var provenLevel: RiskLevel { followsLink ? min(levelByName, .unclassified) : levelByName }

@@ -18,12 +18,12 @@ private final class Page: RiskTargetResolving {
 private func link(
     _ label: String = "World news", site: String? = "https://a.test", isLink: Bool = true, identity: String = "l",
     surroundings: Surroundings = .none, unproven: RiskTarget.Unproven? = nil, inItem: RiskTarget.InItem = .no,
-    inDialog: RiskTarget.InDialogOrBar = .no, form: RiskTarget.Form? = nil, role: String = "link", origin: RiskTarget.RoleOrigin = .native
+    inDialog: RiskTarget.InDialogOrBar = .no, form: RiskTarget.Form? = nil, role: String = "link", origin: RiskTarget.RoleOrigin = .native, address: String? = nil
 ) -> RiskTarget {
     RiskTarget(
         identity: identity, role: role, roleOrigin: origin, takesInsertedText: false, label: label, visibleText: label,
         surroundings: surroundings, inItem: inItem, inDialogOrBar: inDialog, isSecure: false, isDefaultButton: false, submitsForm: false,
-        form: form, alsoActs: [], unproven: unproven, site: site, onlyOpensLink: isLink
+        form: form, alsoActs: [], unproven: unproven, site: site, onlyOpensLink: isLink, linkAddress: address
     )
 }
 
@@ -60,6 +60,25 @@ private func link(
         page.show(other)
         for _ in 0..<2 { _ = try await h.perform(click, seat) }
         #expect(gate.reasons.count == 3 && !gate.reasons.dropFirst().contains(Self.asked))
+    }
+
+    /// The address says what opening it does, whatever the link shows, and also behind a harmless name.
+    @Test(arguments: ["/logout", "/account/delete?id=1", "/orders/1/cancel", "/a?action=remove", "/log-out", "/signOut", "/x#/unsubscribe", "/%64elete", "/%zz", "/주문/취소/삭제", "/users/log/out"])
+    func aRiskyAddressAsksEachTime(address: String) async throws {
+        for name in ["World news", "Home"] {
+            let page = Page(link()), gate = RecordingGate(), (h, _) = try Self.harness(page, gate), seat = try await h.seat()
+            _ = try await h.perform(click, seat)
+            page.show(link(name, address: address))
+            for _ in 0..<2 { _ = try await h.perform(click, seat) }
+            #expect(gate.reasons == [Self.asked, .risk(.risky), .risk(.risky)], "\(name)")
+        }
+    }
+
+    @Test(arguments: ["/news/2026/12/25", "/wiki/Tea?lang=en#History", "/catalog", "/", "/뉴스/정치"])
+    func anOrdinaryAddressDoesNot(address: String) async throws {
+        let gate = RecordingGate(), (h, _) = try Self.harness(Page(link(address: address)), gate), seat = try await h.seat()
+        for _ in 0..<2 { _ = try await h.perform(click, seat) }
+        #expect(gate.reasons == [Self.asked])
     }
 
     @Test func whatTheAgentCallsRiskyAsks() async throws {

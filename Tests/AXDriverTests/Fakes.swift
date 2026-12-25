@@ -399,7 +399,7 @@ final class FakeApp: AccessibilityCalls, WindowLocating {
             found["AXPosition"] = AXValueCreate(.cgPoint, &origin)!
             found["AXSize"] = AXValueCreate(.cgSize, &size)!
         }
-        var answered = try LiveAccessibilityCalls.attributes(from: found)
+        var answered = try LiveAccessibilityCalls().labelled(LiveAccessibilityCalls.attributes(from: found), from: found)
         answered.unread.formUnion(stored.unread)
         return answered
     }

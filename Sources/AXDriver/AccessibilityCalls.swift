@@ -121,21 +121,29 @@ struct LiveAccessibilityCalls: AccessibilityCalls {
         return children.count <= limit ? .success((children, true)) : nil
     }
 
+    /// What the driver asks of every element with one question, before the attributes it wants besides.
+    static let names = [
+        kAXRoleAttribute, kAXSubroleAttribute, kAXTitleAttribute, kAXDescriptionAttribute, kAXTitleUIElementAttribute,
+        kAXPlaceholderValueAttribute, kAXIdentifierAttribute, kAXEnabledAttribute, kAXSelectedAttribute,
+        kAXExpandedAttribute, kAXDisclosingAttribute, kAXPositionAttribute, kAXSizeAttribute,
+    ]
+
     private func read(_ element: AXElement, with others: [String]) throws(AXCallFailure) -> (attributes: AXAttributes, others: [AnyObject]) {
-        let names = [
-            kAXRoleAttribute, kAXSubroleAttribute, kAXTitleAttribute, kAXDescriptionAttribute, kAXTitleUIElementAttribute,
-            kAXPlaceholderValueAttribute, kAXIdentifierAttribute, kAXEnabledAttribute, kAXSelectedAttribute,
-            kAXExpandedAttribute, kAXDisclosingAttribute, kAXPositionAttribute, kAXSizeAttribute,
-        ] + others
+        let (found, values) = try answers(of: element, with: others)
+        return (try labelled(Self.attributes(from: found), from: found), values)
+    }
+
+    /// The answers of the app to the one question, by attribute, and those of `others` in their order.
+    func answers(of element: AXElement, with others: [String]) throws(AXCallFailure) -> (found: [String: AnyObject], others: [AnyObject]) {
+        let names = Self.names + others
         var copied: CFArray?
         try check(AXUIElementCopyMultipleAttributeValues(ready(element), names as CFArray, [], &copied))
         guard let values = copied as? [AnyObject], values.count == names.count else { throw AXCallFailure(.failure) }
-        let found = Dictionary(uniqueKeysWithValues: zip(names, values))
-        return (try labelled(Self.attributes(from: found), from: found), Array(values.suffix(others.count)))
+        return (Dictionary(uniqueKeysWithValues: zip(names, values)), Array(values.suffix(others.count)))
     }
 
     /// With the name that another element or the placeholder gives, when the element has none of its own.
-    private func labelled(_ attributes: AXAttributes, from found: [String: AnyObject]) throws(AXCallFailure) -> AXAttributes {
+    func labelled(_ attributes: AXAttributes, from found: [String: AnyObject]) throws(AXCallFailure) -> AXAttributes {
         var attributes = attributes
         guard attributes.label == nil, !attributes.unread.contains(.label) else { return attributes }
         do {

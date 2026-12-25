@@ -39,7 +39,7 @@ struct PromptAnnouncementTests {
         #expect(spoken.texts.isEmpty)
         voiceOver.changed(to: false)
         panel.show(.action(Fixture.request), id: 1)
-        panel.show(.resume, id: 2)
+        panel.show(.resume(after: nil), id: 2)
         voiceOver.changed(to: true)
         #expect(spoken.texts.count == 3)
         #expect(isAbout("Resume all agents?", spoken.texts.last))
@@ -52,7 +52,7 @@ struct PromptAnnouncementTests {
     @Test func aPromptThatIsReplacedOrComesBackWhileVoiceOverIsOnIsAnnouncedOnce() {
         voiceOver.changed(to: true)
         panel.show(.action(Fixture.request), id: 1)
-        panel.show(.resume, id: 2)
+        panel.show(.resume(after: nil), id: 2)
         panel.hide()
         panel.show(.action(Fixture.request), id: 3)
         #expect(spoken.texts.count == 3)
@@ -68,7 +68,8 @@ struct PromptAnnouncementTests {
         directory.windows[Fixture.window] = WindowDescription(appName: hostile, title: hostile, frame: .zero)
         let names = SeatNames(directory: directory, text: Localizer(preferences: [language]))
         let app = Fixture.app(.team(identifier: hostile, team: hostile), name: hostile, path: "/" + hostile)
-        for subject in [PromptSubject.action(Fixture.request(label: hostile)), .newApp(app), .resume] {
+        let paused = Fixture.paused(hostile, identifier: hostile)
+        for subject in [PromptSubject.action(Fixture.request(label: hostile)), .newApp(app), .resume(after: nil), .pausedApp(paused)] {
             let content = PromptContent(subject, names: names)
             #expect(content.announcement == content.title + " " + names.text(.promptNeedsClick))
             #expect(!content.announcement.contains("Approved"))

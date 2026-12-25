@@ -25,7 +25,9 @@ enum SeatTool: String, CaseIterable {
         was sent too, whatever the reason. In both cases look at the window with observe before you do \
         anything else, and do not simply repeat the action. "refused" and "denied" mean that nothing was \
         done, and so does an error without a receipt. "denied" means that the person refused or did not \
-        answer. Every receipt has a number. earlier_receipts \
+        answer. With person_asked false they were not asked, because they refused the same action a few minutes \
+        ago. Do not repeat it: do something else, or tell them what you need. If they want to be asked after all, they \
+        can choose that below your row in the menu of Polypointer. Every receipt has a number. earlier_receipts \
         lists actions whose own result may not have reached you, for example because you cancelled the \
         call: each ended as it says, and the same number is the same action.
         Some reasons in receipts: person_focus_unknown means that the person may be in your window and it \
@@ -54,6 +56,9 @@ enum SeatTool: String, CaseIterable {
         less. \
         texts_not_compared means that Polypointer could not make sure, right before the action, that the texts \
         around the target were still the same. Nothing was done, and trying again does not help. \
+        look_too_old means that too much time passed between the last look at the element and the action, so \
+        nothing was sent. Do not try this element again: while it stays as it is, the person is not asked for \
+        it again. Do it in another way, or tell the person. \
         command_goes_elsewhere means that the app could carry out this button in another of its windows, \
         because that one is its key or main window. Nothing was done. Trying again does not help until your \
         window is the main one of its app, for example after the person has left the app or closed the other \
@@ -62,8 +67,8 @@ enum SeatTool: String, CaseIterable {
         app is in the background, so clicking again does not help: ask the person. clicks_disturbed_person \
         means that at the time of an earlier click or scroll in this app, the app in front or the order of the \
         windows changed, as person_disturbed said in its receipt. The person may have done that themselves. \
-        Nothing more is sent to this app until Polypointer is started again, so trying again does not help. \
-        window_too_large \
+        Nothing more is sent to this app until they allow it again in the menu of Polypointer, so trying again \
+        does not help before. window_too_large \
         means that the window is too large to read in time, so the element cannot be checked. Nothing was \
         done, and observing or trying again does not help while the window shows this much. tab_not_selected \
         means that your window is a tab behind another one. You keep it, but only the person can select it \

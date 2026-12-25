@@ -52,6 +52,8 @@ public struct ConfirmationRequest: Hashable, Sendable {
 
 public enum ConfirmationAnswer: Hashable, Sendable {
     case approved, denied
+    /// The human was not asked, because they denied the same a short time ago.
+    case deniedBefore
 }
 
 /// The engine's policy hook for risky actions and pointer takeover.

@@ -106,6 +106,23 @@ import Testing
         #expect(!app.registrar.isRegistered)
     }
 
+    @Test func whoUnlocksTheScreenIsAskedWhetherTheAgentsMayGoOn() async throws {
+        let app = try Self.app(FakeBackend())
+        try await app.start()
+        // It holds its window as long as it is connected.
+        let agent = try await app.agent(leasing: Desk.first)
+        app.sessionStop.set(.screenLocked)
+        app.report(.screenLocked)
+        // The Mac woke up, and the screen is still locked.
+        #expect(app.composition.personIsBack() == nil)
+        app.sessionStop.set(nil)
+        app.reportThatThePersonIsBack()
+        #expect(try await app.answer(.approve) == .resume(after: .screenLocked))
+        try await eventually("the agents may go on") { await !app.host.snapshot().isStopped }
+        withExtendedLifetime(agent) {}
+        await app.stop()
+    }
+
     /// What the I/O registry could say.
     enum Lock: Sendable {
         case yes, no, absent, number, text

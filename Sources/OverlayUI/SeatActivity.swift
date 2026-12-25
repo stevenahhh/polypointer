@@ -15,6 +15,7 @@ extension SeatBoard.Activity {
         case .uncertain: .outcomeUncertain
         case .refused: .outcomeRefused
         case .denied: .outcomeDenied
+        case .deniedBefore: .outcomeNotShown
         case .stopped: .outcomeStopped
         }
     }
@@ -24,6 +25,7 @@ extension SeatBoard.Activity {
         switch self {
         case .refused(let refusal): refusal.reason
         case .stopped(let cause): cause.reason
+        case .deniedBefore: .reasonDeniedBefore
         case .idle, .acting, .done, .uncertain, .denied: nil
         }
     }
@@ -51,9 +53,9 @@ private extension Refusal {
         case .commandGoesElsewhere: .refusalOtherWindow
         case .windowTooLarge: .refusalTooLarge
         case .noAnswer: .refusalNoAnswer
-        case .textsNotCompared: .refusalNotCompared
+        case .textsNotCompared, .lookTooOld: .refusalNotCompared
         case .ignoresBackgroundClicks: .refusalIgnoredClick
-        case .clicksDisturbedPerson: .refusalMovedWindows
+        case .clicksDisturbedPerson: .refusalPausedApp
         }
     }
 }

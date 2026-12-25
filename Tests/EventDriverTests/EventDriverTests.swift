@@ -177,13 +177,13 @@ private struct Harness {
     let driver: EventDriver
     static let seat = SeatID(slot: 0, serial: 1)
 
-    init(clicks: Bool = true, scrolls: Bool = true, hasWatchdog: Bool = true, stopsWhilePosting: Bool = false) {
+    init(clicks: Bool = true, scrolls: Bool = true, hasWatchdog: Bool = true, stopsWhilePosting: Bool = false, trail: EventTrail? = nil) {
         let clock = StillClock()
         let hands = Hands(record: record) { [validity] in if stopsWhilePosting { validity.stop() } }
         driver = EventDriver(
             permission: EventPermission(clicks: clicks, scrolls: scrolls), targets: targets, desk: desk,
             verify: VerifyOnlyGuard(person: IdlePerson(), hands: hands, holds: Holds(isAvailable: hasWatchdog, told: told), clock: clock),
-            clock: clock
+            clock: clock, trail: trail
         )
     }
 
@@ -255,11 +255,23 @@ private extension Result where Success == Delivery, Failure == ActionError {
         }
     }
 
+    @Test func theTrailEndsAtTheCheckThatRefused() async {
+        func last(_ change: @escaping @Sendable (Harness) -> Void) async -> EventTrail.Check? {
+            let trail = EventTrail(clock: StillClock()), h = Harness(trail: trail)
+            change(h)
+            _ = await h.perform()
+            return trail.steps.last?.check
+        }
+        #expect(await last { _ in } == .posted)
+        #expect(await last { h in h.targets.change { $0.duringLast = { [desk = h.desk] in desk.change { $0.isListed = false } } } } == .seeWindow)
+        #expect(await last { h in h.targets.change { $0.age = EventTicket.life } } == .ticket)
+    }
+
     @Test func aLookThatIsTooOldIsNotActedOn() async {
         for intent in [click, .scroll(element, dx: 0, dy: 30)] {
             let h = Harness()
             h.targets.change { $0.age = EventTicket.life }
-            #expect(await h.perform(intent).error == .notDispatched(.surroundingsChanged))
+            #expect(await h.perform(intent).error == .notDispatched(.lookTooOld))
             #expect(h.record.all == [] && h.validity.events == 0)
         }
     }

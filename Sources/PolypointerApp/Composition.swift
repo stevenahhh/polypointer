@@ -95,7 +95,9 @@ final class Composition {
             control, OverlayWindows(listings: listings), engineLimits, serverLimits.promptTimeout, AppPart(
                 problem: { menu.problem },
                 command: Bundle.main.bundleURL.appending(path: "Contents/Helpers/SeatRelay").path(percentEncoded: false),
-                pageClosed: edges.firstStart.end, takeBack: { decisions.takeBack($0) }, items: { menu.items() }
+                pageClosed: edges.firstStart.end, takeBack: { decisions.takeBack($0) },
+                pausedApps: { (drivers.eventMemory?.pauses ?? []).map { PausedApp($0) } },
+                allowAgain: { drivers.eventMemory?.allowAgain($0.identifier) }, items: { menu.items() }
             )
         )
         menu.onChange = { [weak overlay] in overlay?.refresh() }
@@ -124,7 +126,7 @@ final class Composition {
     /// Agents can connect only after everything that protects the person runs.
     func start() async {
         guard !control.isEnding else { return }
-        sessionObserver = edges.session.observe({ [weak self] in self?.sessionEnds($0) }, { [overlay] in overlay.renewStopShortcut() })
+        sessionObserver = edges.session.observe({ [weak self] in self?.sessionEnds($0) }, { [weak self] in self?.personIsBack() })
         edges.startServices(edges.services)
         edges.startOverlay(overlay)
         watch.start()
@@ -158,6 +160,13 @@ final class Composition {
         overlay.stopAll(for: cause)
         guard cause == .macSlept else { return }
         control.waitForRelease()
+    }
+
+    /// The system tells of it more than once, also when the Mac woke up and the screen is still locked.
+    @discardableResult
+    func personIsBack() -> Task<Void, Never>? {
+        overlay.renewStopShortcut()
+        return session.isOpen ? overlay.offerToResume() : nil
     }
 
     /// For the end of the app. The engine stops first, while the overlay still shows it; then every

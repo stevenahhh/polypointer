@@ -8,7 +8,8 @@ import Foundation
 /// logged. Descriptions and mirrors leave them out.
 public struct Surroundings: Hashable, Sendable {
     public static let maxTexts = 3
-    /// Counted in Unicode scalars, because a single character can hold any number of them.
+    /// Counted in Unicode scalars, because a single character can hold any number of them. A longer text ends with an
+    /// ellipsis, and never with a part of a number.
     public static let maxLength = 200
 
     /// The driver looked and there are none.
@@ -129,7 +130,7 @@ public struct Surroundings: Hashable, Sendable {
     }
 
     private static func shortened(_ texts: [String]) -> [String] {
-        texts.prefix(maxTexts).map { String($0.unicodeScalars.prefix(maxLength)) }
+        texts.prefix(maxTexts).map { WholeNumbers.cut($0, to: maxLength, keepsWords: true) }
     }
 }
 

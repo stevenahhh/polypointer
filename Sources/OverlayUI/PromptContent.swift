@@ -138,18 +138,9 @@ struct PromptContent: Equatable {
         ]
         let nearby: Message = isDrag ? .fieldDragEnds : isOne ? .fieldNearby : .fieldNearbySeveral, around = request.surroundings
         return targets + [
-            .init(label: nearby, style: .nearby, raws: (around.texts ?? []).map(withOpenEnd), hiddenValues: around.hiddenValues),
+            .init(label: nearby, style: .nearby, raws: around.texts ?? [], hiddenValues: around.hiddenValues),
             .init(label: .fieldApp, raws: [window?.appName]), .init(label: .fieldWindow, style: .window, raws: [window?.title]),
         ]
-    }
-
-    /// `Surroundings` cuts a long text without a mark. The last word can be a part of another one then, and a number
-    /// before it a part of an amount, so both go and the text says that it goes on.
-    private static func withOpenEnd(_ text: String) -> String {
-        guard text.unicodeScalars.count >= Surroundings.maxLength else { return text }
-        var words = text.split(separator: " ")
-        repeat { words.removeLast() } while words.last?.contains(where: \.isNumber) == true
-        return (words.isEmpty ? text : words.joined(separator: " ")) + "\u{2026}"
     }
 
     private static func fields(_ app: ConnectingApp) -> [AppBox.Field] {

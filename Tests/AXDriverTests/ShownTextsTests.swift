@@ -8,7 +8,7 @@ import Testing
     private var app: FakeApp { harness.app }
 
     private enum Part {
-        case text(String), field(String?, String), secure(String?), button(String)
+        case text(String), field(String?, String), secure(String?), button(String), popUp(String?, String)
     }
 
     /// The parts stand in one group in this order, and the target is the last of them.
@@ -34,6 +34,7 @@ import Testing
                     field.attributes.isSecure = true
                 }
             case .button(let name): app.addButton(id, name, to: 9)
+            case .popUp(let label, let value): app.add(id, "AXPopUpButton", label: label, value: .text(value), to: 9)
             }
         }
         return try await harness.signals(harness.ref(target))
@@ -108,6 +109,124 @@ import Testing
         app.add(11, "AXStaticText", value: .text("4321987"), to: 10)
         app.addButton(12, "Send", to: 9)
         #expect(try await harness.signals(harness.ref("Send")).surroundingsWithValues.texts == ["PIN"])
+    }
+
+    /// A part of a number is another number.
+    @Test(arguments: [("Pay back 1,250,000 won to", "Pay back\u{2026}"), ("Fee of USD 1,250.50 due", "Fee of\u{2026}"), ("Raise by - 1,250 a month", "Raise by\u{2026}"),
+                      ("보낼금액은최대 1,250,000원까지", "보낼금액은최대\u{2026}"), ("Up to 5 hundred thousand", "Up to\u{2026}"), ("Send 50 won to the seller", "Send 50 won to\u{2026}"),
+                      ("1,250,000 won or more", "1,250,000 won o\u{2026}"), ("1,250,000,000 won or more", "\u{2026}")])
+    func aLabelIsNotCutInsideOfANumber(label: String, start: String) async throws {
+        let told = try await shown([.field(label, "Kim")]).surroundingsWithValues
+        #expect(told.texts == ["\(start): Kim"])
+    }
+
+    @Test(arguments: ["Amount", "금액", "Total"], [true, false]) func anAmountGoesBeforeOtherFields(label: String, isOwn: Bool) async throws {
+        let amount: [Part] = isOwn ? [.field(label, "fifty")] : [.text(label), .field(nil, "fifty")]
+        let told = try await shown([.field("To", "110-234"), .field("Phone", "010"), .field("Bank", "3")] + amount).surroundingsWithValues
+        #expect(told.texts == ["To: 110-234", "Phone: 010", "\(label): fifty"] && told.leftOut == 1)
+    }
+
+    @Test func anAmountTakesThePlaceOfNoOtherText() async throws {
+        let parts: [Part] = [.text("Alice"), .text("open"), .text("today"), .field("Amount", "fifty"), .field("Memo", "lunch")]
+        let told = try await shown(parts, in: "AXRow", list: "AXTable").surroundingsWithValues
+        #expect(told.texts == ["Amount: fifty", "Memo: lunch", "Alice"])
+    }
+
+    /// Often it names the item.
+    @Test func theFirstFieldStaysBesideManyAmounts() async throws {
+        let told = try await shown([
+            .field("Name", "Alice"), .field("Amount", "ten"), .field("Total", "eleven"), .field("Price", "nine"),
+        ]).surroundingsWithValues
+        #expect(told.texts?.contains("Name: Alice") == true && told.leftOut == 1)
+    }
+
+    /// One amount is enough. To whom matters as well.
+    @Test(arguments: [["From", "To", "Amount", "Total"], ["출금 계좌", "받는 분", "이체 금액", "총액"]], [true, false])
+    func aSecondAmountDoesNotHideTheRecipient(labels: [String], isInPage: Bool) async throws {
+        let fields = zip(labels, ["110-1", "Alice 220-5", "50000", "50100"]).map { Part.field($0, $1) }
+        let told = try await shown(fields, page: isInPage, by: "Transfer").surroundingsWithValues
+        #expect(told.texts == ["\(labels[0]): 110-1", "\(labels[1]): Alice 220-5", "\(labels[2]): 50000"] && told.leftOut == 1)
+    }
+
+    @Test func anAmountTakesThePlaceOfTheLastFieldInTheWindow() async throws {
+        let told = try await shown([.field("From", "110-1"), .field("To", "Alice"), .field("Date", "today"), .popUp("Amount", "50000")]).surroundingsWithValues
+        #expect(Set(told.texts ?? []) == ["From: 110-1", "To: Alice", "Amount: 50000"] && told.leftOut == 1)
+    }
+
+    /// The limit of this form of the prompt.
+    @Test func anAmountOutsideOfTheGroupIsNotShown() async throws {
+        app.add(30, "AXGroup")
+        app.add(31, "AXTextField", label: "Amount", value: .text("50000"), to: 30)
+        #expect(try await shown([.text("Kim")]).surroundingsWithValues.texts == ["Kim"])
+    }
+
+    @Test(arguments: [true, false]) func aPopUpButtonInTheGroupIsShownWhereAPlaceIsLeft(isOwn: Bool) async throws {
+        let popUp: [Part] = isOwn ? [.popUp("Account", "Savings")] : [.text("Account"), .popUp(nil, "Savings")]
+        let told = try await shown([.text("Kim")] + popUp)
+        #expect(told.surroundingsWithValues.texts?.contains("Kim") == true && told.surroundingsWithValues.texts?.last == "Account: Savings")
+        #expect(told.surroundingsWithValues.leftOut == 0)
+        // Beside another button its value stays out.
+        #expect(told.surroundings.texts?.contains { $0.contains("Savings") } == false && told.surroundings.leftOut == 1)
+    }
+
+    @Test func aPopUpButtonTakesNoPlaceButCounts() async throws {
+        let told = try await shown([.field("To", "Kim"), .field("Bank", "First"), .popUp("Account", "Savings"), .field("Memo", "lunch")]).surroundingsWithValues
+        #expect(told.texts == ["Memo: lunch", "Bank: First", "To: Kim"] && told.leftOut == 1)
+        let texts = try await shown([.text("Alice"), .text("open"), .popUp("Amount", "50000"), .text("today")]).surroundingsWithValues
+        #expect(texts.texts == ["today", "open", "Alice"] && texts.leftOut == 1)
+    }
+
+    @Test func aPopUpButtonWithAnAmountGoesBeforeOtherFields() async throws {
+        let told = try await shown([.field("To", "Kim"), .field("Bank", "First"), .popUp("Amount", "50000"), .field("Memo", "lunch")]).surroundingsWithValues
+        #expect(told.texts?.contains("Amount: 50000") == true && told.texts?.contains("To: Kim") == true && told.leftOut == 1)
+    }
+
+    /// Nobody can tell what one without a label holds.
+    @Test(arguments: [nil, "PIN", "Password", "Card number", "Recovery phrase", "인증번호"], [true, false])
+    func aSecretInTheGroupIsHiddenOrCounted(label: String?, isInPage: Bool) async throws {
+        let told = try await shown([.text("Pay Kim"), .field(label ?? "PIN", "4821 7733"), .popUp(label, "4821 7733")], page: isInPage)
+        for told in [told.surroundings, told.surroundingsWithValues] {
+            #expect(told.texts == [label ?? "PIN", "Pay Kim"] && told.hiddenValues == [0] && told.leftOut == 1)
+        }
+    }
+
+    /// It belongs to something else.
+    @Test func aPopUpButtonInAnotherGroupIsNotShown() async throws {
+        app.add(8, "AXGroup")
+        for (item, name) in [(Int32(100), "Carol"), (200, "Alice")] {
+            app.add(item, "AXGroup", to: 8)
+            app.add(item + 1, "AXStaticText", value: .text(name), to: item)
+            app.add(item + 2, "AXPopUpButton", label: "Role", value: .text("Role of \(name)"), to: item)
+        }
+        app.addButton(300, "Send", to: 8)
+        let told = try await harness.signals(harness.ref("Send")).surroundingsWithValues
+        #expect(told.texts?.contains { $0.contains("Role") } == false)
+    }
+
+    /// In a window with a list the driver compares only the nearest texts and some fields. An amount is shown from farther
+    /// away, so it counts as well, with the text that names it, before the action and during its last look.
+    @Test(arguments: ["AXTextArea", "AXTextField", "AXPopUpButton"], [true, false])
+    func whatThePromptShowsIsCompared(role: String, changesLabel: Bool) async throws {
+        for isBefore in [true, false] {
+            let harness = Harness(), app = harness.app
+            app.add(29, "AXTable")
+            app.add(40, "AXGroup")
+            for (id, text) in [(Int32(41), "To Kim"), (42, "Amount"), (44, "Free"), (45, "Safe"), (46, "Fast")] {
+                app.add(id, "AXStaticText", value: .text(text), to: 40)
+                if id == 42 { app.add(43, role, value: .text("5"), to: 40) }
+            }
+            app.add(47, "AXTextField", label: "Memo", value: .text("lunch"), to: 40)
+            app.add(48, "AXTextField", label: "Bank", value: .text("First"), to: 40)
+            app.addButton(49, "Send", to: 40)
+            let ref = try await harness.ref("Send")
+            #expect(try await harness.signals(ref).surroundingsWithValues.texts?.contains("Amount: 5") == true)
+            let change: @Sendable () -> Void = {
+                app.change { state in state.change(changesLabel ? 42 : 43) { $0.value = .text(changesLabel ? "Fee" : "5000") } }
+            }
+            if isBefore { change() } else { harness.validity.during(1, change) }
+            #expect(try await harness.perform(.click(.element(ref)), mustBeUnchanged: true).error == .notDispatched(.surroundingsChanged), "\(isBefore)")
+            #expect(app.pressed.isEmpty)
+        }
     }
 
     @Test func onlyAWindowWithoutAnyOtherTextHasNoFurtherText() async throws {

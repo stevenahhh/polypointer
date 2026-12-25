@@ -78,10 +78,11 @@ private final class Desk: EventDesk {
 
         mutating func bringForward(_ pid: Int32?) { log.record(pid == persons.pid ? .window(persons) : .noKeyWindow(frontApp: pid)) }
 
-        /// The person presses a button there, and their pointer stays.
-        mutating func pressed(in window: WindowRef) {
-            person.usedButton = true
-            person.pointer = window == persons ? CGPoint(x: 250, y: 50) : window == menu ? CGPoint(x: 80, y: 50) : CGPoint(x: 20, y: 50)
+        /// The person presses a button, and their pointer is there now. Unless it has moved, it was there then too.
+        mutating func pressed(in window: WindowRef, thenMoved: Bool = false) {
+            let place = window == persons ? CGPoint(x: 250, y: 50) : window == menu ? CGPoint(x: 80, y: 50) : CGPoint(x: 20, y: 50)
+            person = PersonTrace(
+                pointer: place, sinceMove: thenMoved ? 0.1 : 5, sinceModifier: 5, sincePress: 0.2, within: .milliseconds(800))
         }
     }
 
@@ -123,7 +124,7 @@ private final class Targets: EventTargets {
         var lastError: ActionError?
         var proof = Proof.verified(Observation("changed"))
         var comparesTexts = true
-        /// How long ago the look ended when the engine is asked.
+        /// How long ago the texts were read when the engine is asked.
         var age = Duration.zero
         var duringLast: @Sendable () async -> Void = {}
         var duringEffect: @Sendable () async -> Void = {}
@@ -133,7 +134,7 @@ private final class Targets: EventTargets {
         let state: State
         let texts: TextsLook
         var identity: String { state.identity }
-        var endedAt: Moment { Moment(sinceOrigin: .zero - state.age) }
+        var textsReadAt: Moment { Moment(sinceOrigin: .zero - state.age) }
         var point: CGPoint { CGPoint(x: 5, y: 6) }
         func again(until deadline: Moment) async throws(ActionError) -> any EventLook {
             await state.duringLast()
@@ -308,7 +309,12 @@ private extension Result where Success == Delivery, Failure == ActionError {
         (Change { $0.bringForward(200); $0.person.usedModifier = true }, [.activation], .appCameForward, .personOrClick),
         (Change { $0.order = [leased, persons]; $0.person.usedModifier = true }, [.windowOrder], .windowCameForward, .personOrClick),
         (Change { $0.bringForward(200); $0.pressed(in: persons) }, [.activation], .appCameForward, .personOrClick),
-        (Change { $0.bringForward(200); $0.person.swiped = true }, [.activation], .appCameForward, .personOrClick),
+        // Another Space, by a swipe of theirs or because an app came forward there.
+        (Change { $0.isOnScreen = false; $0.order = []; $0.bringForward(200) }, [.activation], .appCameForward, .personOrClick),
+        (Change { $0.isOnScreen = false; $0.order = []; $0.bringForward(400) }, [.activation], .otherAppCameForward, .personOrClick),
+        // They pressed in their own window and moved the pointer over the clicked one.
+        (Change { $0.bringForward(200); $0.pressed(in: leased, thenMoved: true) }, [.activation], .appCameForward, .personOrClick),
+        (Change { $0.order = [leased, persons]; $0.pressed(in: leased, thenMoved: true) }, [.windowOrder], .windowCameForward, .personOrClick),
         // In a menu of their own app that lies over the clicked one.
         (Change { $0.bringForward(200); $0.pressed(in: menu) }, [.activation], .appCameForward, .personOrClick),
     ] as [Pausing])
@@ -334,11 +340,8 @@ private extension Result where Success == Delivery, Failure == ActionError {
         Change { $0.bringForward(200); $0.order = [leased, persons]; $0.pressed(in: leased) },
         // She quits her app, and macOS brings the next one forward.
         Change { $0.hasQuit = true; $0.order = [leased]; $0.bringForward(nil); $0.bringForward(200) },
-        // She swipes to another Space, where the app has a window too, and back to none of hers.
-        Change { $0.isOnScreen = false; $0.order = []; $0.bringForward(200); $0.person.swiped = true },
         // She goes to a third app.
         Change { $0.bringForward(400); $0.person.usedModifier = true }, Change { $0.bringForward(400); $0.pressed(in: persons) },
-        Change { $0.bringForward(400); $0.person.swiped = true },
     ])
     fileprivate func whatThePersonDidThemselvesSetsOffNoPause(_ change: Change) async {
         let h = Harness()
@@ -351,6 +354,16 @@ private extension Result where Success == Delivery, Failure == ActionError {
         #expect(h.driver.memory.pauses.isEmpty)
         h.desk.change { $0 = Desk.State() }
         #expect(await h.perform().error == nil)
+    }
+
+    @Test func whereThePersonPressedIsKnownOnlyWhileThePointerHasNotMoved() {
+        func trace(move: Double, press: Double, modifier: Double = 9) -> PersonTrace {
+            PersonTrace(pointer: CGPoint(x: 1, y: 2), sinceMove: move, sinceModifier: modifier, sincePress: press, within: .milliseconds(500))
+        }
+        #expect(trace(move: 0.4, press: 0.3).pressedAt == CGPoint(x: 1, y: 2))
+        #expect(trace(move: 0.2, press: 0.3).pressedAt == nil && trace(move: 0.2, press: 0.3).usedButton)
+        #expect(trace(move: 9, press: 0.6).pressedAt == nil && !trace(move: 9, press: 0.6).mayHaveSwitched)
+        #expect(trace(move: 9, press: 9, modifier: 0.5).mayHaveSwitched)
     }
 
     @Test func theFirstReasonOfAPauseStays() {

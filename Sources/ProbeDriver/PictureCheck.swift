@@ -55,6 +55,45 @@ enum PictureCheck {
         let alien: Int
         /// The box around the foreign pixels, from the top left in pixels.
         let foreignBox: (left: Int, top: Int, right: Int, bottom: Int)?
+        /// The foreign pixels, one entry for all that lie together.
+        let things: [Thing]
+
+        /// The pixels of the cursor: all that is foreign, if it is one thing at `spot`, in points of the window. Else 0.
+        func cursor(at spot: CGPoint) -> Int { things.count == 1 && things[0].isAt(spot) ? things[0].count : 0 }
+    }
+
+    /// Foreign pixels in squares of the window that touch each other. A gap of 4 points or more divides two things.
+    struct Thing: Sendable {
+        static let side = 2.0
+        var count = 0
+        var squares: [SIMD2<Int>] = []
+
+        static func square(_ x: Double, _ y: Double) -> SIMD2<Int> { SIMD2(Int((x / side).rounded(.down)), Int((y / side).rounded(.down))) }
+
+        /// Within 8 points.
+        func isAt(_ spot: CGPoint) -> Bool {
+            let at = Self.square(spot.x, spot.y)
+            return squares.contains { abs($0.x - at.x) <= 4 && abs($0.y - at.y) <= 4 }
+        }
+
+        static func all(in counts: [SIMD2<Int>: Int]) -> [Thing] {
+            var left = counts, things: [Thing] = []
+            while let first = left.popFirst() {
+                var thing = Thing(), next = [first]
+                while let (square, count) = next.popLast() {
+                    thing.count += count
+                    thing.squares.append(square)
+                    for dx in -1...1 {
+                        for dy in -1...1 {
+                            let beside = SIMD2(square.x + dx, square.y + dy)
+                            if let count = left.removeValue(forKey: beside) { next.append((key: beside, value: count)) }
+                        }
+                    }
+                }
+                things.append(thing)
+            }
+            return things
+        }
     }
 
     /// Pixels near one forbidden color: how many, the box around them from the top left in pixels, and their
@@ -127,7 +166,7 @@ enum PictureCheck {
             // the rounded corners.
             let xs = markers.map(\.center.x), ys = markers.map(\.center.y)
             guard let left = xs.min(), let right = xs.max(), let top = ys.min(), let bottom = ys.max() else {
-                return Reading(distances: distances, strangers: strangers, centers: centers, foreign: 0, background: Color(0, 0, 0), alien: 0, foreignBox: nil)
+                return Reading(distances: distances, strangers: strangers, centers: centers, foreign: 0, background: Color(0, 0, 0), alien: 0, foreignBox: nil, things: [])
             }
             let area = (x: columns(left - 12, right + 12), y: rows(top - 12, bottom + 12))
             var counts: [Int: Int] = [:]
@@ -151,6 +190,7 @@ enum PictureCheck {
                 }
             }
             var foreign = 0, alien = 0, box = (left: Int.max, top: Int.max, right: 0, bottom: 0)
+            var squares: [SIMD2<Int>: Int] = [:]
             for y in area.y {
                 for x in area.x where !color(x, y).isNear(background, 24) {
                     let (px, py) = ((Double(x) + 0.5) / scale, (Double(y) + 0.5) / scale)
@@ -159,12 +199,13 @@ enum PictureCheck {
                     }
                     guard !isMarker else { continue }
                     foreign += 1
+                    squares[Thing.square(px, py), default: 0] += 1
                     box = (min(box.left, x), min(box.top, y), max(box.right, x), max(box.bottom, y))
                     if !isOfMarker(color(x, y)) { alien += 1 }
                 }
             }
             return Reading(distances: distances, strangers: strangers, centers: centers, foreign: foreign, background: background, alien: alien,
-                foreignBox: foreign > 0 ? box : nil)
+                foreignBox: foreign > 0 ? box : nil, things: Thing.all(in: squares))
         }
     }
 
@@ -214,7 +255,9 @@ enum PictureCheck {
         let markers = zip(centers, colors).map { Marker(center: CGPoint(x: $0.0, y: $0.1), side: 24, color: $1) }
         let orange = Color(255, 128, 0)
 
-        func drawn(_ scale: Double, shift: Double = 0, dim: Double = 1, extra: (CGRect, Color)? = nil) -> Data? {
+        func drawn(
+            _ scale: Double, shift: Double = 0, dim: Double = 1, extra: (CGRect, Color)? = nil, more: [CGRect] = []
+        ) -> Data? {
             let (w, h) = (Int(size.width * scale), Int(size.height * scale))
             guard let space = CGColorSpace(name: CGColorSpace.sRGB), let context = CGContext(
                 data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: space,
@@ -231,6 +274,7 @@ enum PictureCheck {
                 fill(CGRect(x: marker.center.x - 12 + shift, y: marker.center.y - 12, width: 24, height: 24), marker.color)
             }
             if let extra { fill(extra.0, extra.1) }
+            for rect in more { fill(rect, Color(0, 0, 0)) }
             let data = NSMutableData()
             guard let image = context.makeImage(),
                   let output = CGImageDestinationCreateWithData(data, "public.png" as CFString, 1, nil) else { return nil }
@@ -252,6 +296,13 @@ enum PictureCheck {
             reading.map { $0.distances.map { $0 ?? .infinity }.max() ?? .infinity } ?? .infinity
         }
 
+        /// What counts as the cursor when these are drawn and the pointer is at (130, 150).
+        func cursor(_ rects: CGRect...) -> Int? {
+            drawn(2, more: rects).flatMap { read($0, scale: 2, markers: markers, forbidden: []) }?.cursor(at: CGPoint(x: 130, y: 150))
+        }
+        let pointer = CGRect(x: 129, y: 149, width: 10, height: 16)
+        let around = cursor(CGRect(x: 116, y: 146, width: 8, height: 8), CGRect(x: 136, y: 146, width: 8, height: 8))
+        let farAway = cursor(CGRect(x: 300, y: 300, width: 10, height: 16))
         let checks: [(String, Bool)] = [
             ("scale 1", worst(picture(1)) < 0.1), ("scale 2", worst(picture(2)) < 0.1), ("scale 0.5", worst(picture(0.5)) < 0.6),
             ("clean", picture(2).map { $0.foreign == 0 && $0.forbidden == 0 } ?? false),
@@ -273,6 +324,9 @@ enum PictureCheck {
             ("the same picture, and one of another size", drawn(2).flatMap { normal in
                 difference(normal, from: normal).map { $0.count == 0 && drawn(1).flatMap { difference($0, from: normal) } == nil }
             } ?? false),
+            ("the cursor at the pointer", cursor(pointer) == 640), ("no cursor", cursor() == 0),
+            ("two things around the pointer", around == 0), ("something away from the pointer", farAway == 0),
+            ("the cursor and something else", cursor(pointer, CGRect(x: 300, y: 300, width: 4, height: 4)) == 0),
             ("a cursor", (picture(2, extra: (CGRect(x: 150, y: 150, width: 8, height: 12), Color(0, 0, 0)))?.foreign ?? 0) > 300),
         ]
         for (name, passed) in checks where !passed { Run.say("picture check failed: \(name)") }

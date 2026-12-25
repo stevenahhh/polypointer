@@ -163,10 +163,10 @@
 "field.app" = "앱";
 "field.window" = "창";
 "nearby.none" = "앱이 추가로 제공한 텍스트가 없습니다.";
-"nearby.leftOut" = "앱에 텍스트가 더 있지만 여기에는 표시하지 않았습니다.";
+"nearby.leftOut" = "앱에 항목이 더 있지만 여기에는 표시하지 않았습니다.";
 "nearby.hidden" = "(값 비공개)";
-"nearby.more.one" = "표시하지 않은 앱 텍스트가 1개 더 있습니다.";
-"nearby.more" = "표시하지 않은 앱 텍스트가 %1$@개 더 있습니다.";
+"nearby.more.one" = "표시하지 않은 앱 항목이 1개 더 있습니다.";
+"nearby.more" = "표시하지 않은 앱 항목이 %1$@개 더 있습니다.";
 "nearby.unknown" = "주변 텍스트를 읽지 못했습니다.";
 "nearby.unreadable" = "주변 텍스트 중 읽지 못한 것이 있습니다.";
 "nearby.spoken" = "앱 텍스트: %1$@";

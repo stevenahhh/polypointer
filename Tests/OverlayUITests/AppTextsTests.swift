@@ -140,9 +140,9 @@ struct AppTextsTests {
     @Test func thePromptSaysThereIsNoFurtherTextOnlyWhenThatIsTrue() {
         let states: [(Surroundings, String?, [String])] = [
             (.none, nil, ["The app gives no further text."]), (.unknown, nil, ["The texts nearby could not be read."]),
-            (Surroundings([], leftOut: 7), "The app has more text that is not shown here.", []), (Surroundings(["Alice"]), nil, []),
-            (Surroundings(["Alice"], leftOut: 1), "1 more text from the app is not shown.", []),
-            (Surroundings(["Alice"], leftOut: 12), "12 more texts from the app are not shown.", []),
+            (Surroundings([], leftOut: 7), "The app has more that is not shown here.", []), (Surroundings(["Alice"]), nil, []),
+            (Surroundings(["Alice"], leftOut: 1), "1 more item from the app is not shown.", []),
+            (Surroundings(["Alice"], leftOut: 12), "12 more items from the app are not shown.", []),
         ]
         for (surroundings, line, gaps) in states {
             let view = view(surroundings)
@@ -186,7 +186,7 @@ struct AppTextsTests {
         #expect(Array(read.prefix(17)) == [
             "Polypointer", "Agent 1 wants to click", text(.promptTextsChanged), text(.promptRisky), "Target", "From the app: Delete",
             "Around it", "From the app: Alice Kim", "From the app: PIN", "(value hidden)", "App", "From the app: Editor",
-            "Window", "From the app: Notes", text(.promptBoxNote), "4 more texts from the app are not shown.", text(.promptHint),
+            "Window", "From the app: Notes", text(.promptBoxNote), "4 more items from the app are not shown.", text(.promptHint),
         ])
         // The warning belongs to the box, so what is missing in it comes after.
         let missing = self.view(.none), labels = all(missing).compactMap { $0 as? NSTextField }

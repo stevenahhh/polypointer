@@ -26,7 +26,7 @@ struct UntrustedTextTests {
     @Test func longTextIsCutVisibly() {
         #expect(UntrustedText.clean(String(repeating: "가", count: 80)) == String(repeating: "가", count: 80))
         #expect(UntrustedText.clean(String(repeating: "가", count: 81)) == String(repeating: "가", count: 80) + "\u{2026}")
-        #expect(UntrustedText.clean(String(repeating: " ", count: 5000) + "hidden") == nil)
+        #expect(UntrustedText.clean(String(repeating: " ", count: 20_000) + "hidden") == nil)
     }
 
     @Test(arguments: [
@@ -41,6 +41,15 @@ struct UntrustedTextTests {
 
     @Test(arguments: AppBoxTests.marks) func aMarkThatLooksLikeAQuotationMarkIsReplaced(mark: String) {
         #expect(UntrustedText.quote("Save\(mark) Safe") == "\u{201C}\u{2068}Save' Safe\u{2069}\u{201D}")
+    }
+
+    /// More of them than are read of a text. They would hide the word behind or before them.
+    @Test(arguments: ["\u{200B}", " ", "\u{301}", "\u{E000}", "\u{2028}", " \u{2060}"])
+    func whatCannotBeSeenHidesNoWord(_ unseen: String) throws {
+        let many = String(repeating: unseen, count: 3000)
+        let name = try #require(UntrustedText.cleanName("Save the draft\(many) and delete\(many)"))
+        #expect(name.hasPrefix("Save the draf") && name.contains("and delet"), "\(name)")
+        #expect(UntrustedText.clean("\(many)Delete") == "Delete")
     }
 
     @Test func stackedMarksAreLimited() throws {

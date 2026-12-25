@@ -7,8 +7,10 @@ enum UntrustedText {
     static let maxLength = 80
     /// Some scripts join any number of scalars into one character, so scalars are limited as well.
     static let maxScalarsPerCharacter = 8
-    /// Input past this many scalars, counted from the end in use, is never read: a huge title costs nothing.
+    /// Input past this many scalars that can be seen, counted from the end in use, is never read: a huge title costs
+    /// nothing. Those that cannot be seen do not count, or enough of them would hide a word.
     private static let maxInputScalars = 1000
+    private static let maxReadScalars = 10_000
     private static let maxStackedMarks = 3
     private static let ellipsis = "\u{2026}"
 
@@ -16,11 +18,10 @@ enum UntrustedText {
     /// as many scalars, plus the ellipsis.
     static func clean(_ raw: String?, maxLength: Int = maxLength) -> String? {
         guard let raw else { return nil }
-        let head = raw.unicodeScalars.prefix(maxInputScalars)
-        let (text, isReduced) = visible(head)
+        let (head, isAll) = read(raw.unicodeScalars), (text, isReduced) = visible(head)
         let (kept, isShortened) = limited(text, to: maxLength)
         guard !kept.isEmpty else { return nil }
-        let isCut = head.endIndex != raw.unicodeScalars.endIndex || isReduced || isShortened
+        let isCut = !isAll || isReduced || isShortened
         return isCut ? kept + ellipsis : kept
     }
 
@@ -47,12 +48,12 @@ enum UntrustedText {
 
     private static func ends(_ raw: String?, _ kind: Ends, maxLength: Int = maxLength, fits: (String) -> Bool) -> String? {
         guard let raw else { return nil }
-        let front = raw.unicodeScalars.prefix(maxInputScalars), isAll = front.endIndex == raw.unicodeScalars.endIndex
+        let (front, isAll) = read(raw.unicodeScalars)
         let (text, isReduced) = visible(front), (kept, isShortened) = limited(text, to: maxLength)
         guard !kept.isEmpty else { return nil }
         let isWhole = isAll && !isShortened, whole = isReduced ? kept + ellipsis : kept
         if isWhole, fits(whole) { return whole }
-        let back = isAll ? text : visible(raw.unicodeScalars.suffix(maxInputScalars)).text
+        let back = isAll ? text : visible(read(raw.unicodeScalars.reversed()).scalars.reversed()).text
         if kind == .name, let words = wholeWords(text, isAll ? nil : back, gap: kind.gap, fits: { $0.count <= maxLength && fits($0) }) {
             return words
         }
@@ -115,6 +116,31 @@ enum UntrustedText {
         return text
     }
 
+    /// The first ones, without most of what cannot be seen: `visible` leaves out the rest of it.
+    private static func read(_ scalars: some Sequence<Unicode.Scalar>) -> (scalars: [Unicode.Scalar], isAll: Bool) {
+        var found: [Unicode.Scalar] = [], marks = 0
+        for (place, scalar) in scalars.enumerated() {
+            guard found.count < maxInputScalars, place < maxReadScalars else { return (found, false) }
+            if isInvisible(scalar) || isSpace(scalar) && found.last.map(isSpace) == true { continue }
+            marks = [.nonspacingMark, .enclosingMark].contains(scalar.properties.generalCategory) ? marks + 1 : 0
+            // Some of them become one character with the letter.
+            if marks <= 4 * maxStackedMarks { found.append(scalar) }
+        }
+        return (found, true)
+    }
+
+    private static func isSpace(_ scalar: Unicode.Scalar) -> Bool { scalar.properties.isWhitespace || scalar == "\u{2800}" }
+
+    private static func isInvisible(_ scalar: Unicode.Scalar) -> Bool {
+        let properties = scalar.properties
+        guard !isSpace(scalar) else { return false }
+        if properties.isDefaultIgnorableCodePoint || properties.isBidiControl { return true }
+        return switch properties.generalCategory {
+        case .control, .format, .surrogate, .privateUse, .unassigned, .lineSeparator, .paragraphSeparator: true
+        default: false
+        }
+    }
+
     private static func visible(_ scalars: some Collection<Unicode.Scalar>) -> (text: String, isReduced: Bool) {
         var isReduced = false
         // Composed first, so decomposed Hangul (common in file names) is not taken for stacked marks.
@@ -123,15 +149,12 @@ enum UntrustedText {
         var marks = 0
         var pendingSpace = false
         for scalar in composed.unicodeScalars {
-            let properties = scalar.properties
-            if properties.isWhitespace || scalar == "\u{2800}" {
+            if isSpace(scalar) {
                 pendingSpace = !kept.isEmpty
                 continue
             }
-            if properties.isDefaultIgnorableCodePoint || properties.isBidiControl { continue }
-            switch properties.generalCategory {
-            case .control, .format, .surrogate, .privateUse, .unassigned, .lineSeparator, .paragraphSeparator:
-                continue
+            if isInvisible(scalar) { continue }
+            switch scalar.properties.generalCategory {
             case .nonspacingMark, .enclosingMark:
                 if kept.isEmpty { continue }
                 marks += 1

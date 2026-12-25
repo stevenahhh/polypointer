@@ -73,6 +73,27 @@ struct AppTextsTests {
         #expect(lines.map(\.isQuote) == [false, true])
     }
 
+    @Test(arguments: [("en", "(value hidden)", "(12 more not shown)"), ("ko", "(값 비공개)", "(외 12개 생략)")])
+    func whatIsHiddenOrLeftOutIsSaidAfterTheQuote(language: String, hidden: String, more: String) throws {
+        let long = String(repeating: "wide ", count: 30)
+        let request = Fixture.request(label: "Send", surroundings: Surroundings(["Amount: 50000", long + "PIN"], hiddenValues: [1], leftOut: 12))
+        let content = PromptContent(.action(request), names: SeatNames(directory: FakeDirectory(), text: Localizer(preferences: [language])))
+        let lines = try #require(content.rows[2].nearby).lines
+        #expect(lines[0].shown == quoted("Amount: 50000"))
+        #expect(lines[1].shown.hasSuffix("\u{2069}\u{201D} \(hidden) \(more)") && lines[1].spoken.hasSuffix(" \(hidden) \(more)"))
+        let view = PromptView(content, onDown: { _, _ in }, onUp: { _, _ in })
+        view.layoutSubtreeIfNeeded()
+        let ground = try #require(all(view).first { $0 is QuoteGround })
+        for label in all(ground).compactMap({ $0 as? NSTextField }) {
+            #expect(label.attributedStringValue.size().width + 4 <= label.bounds.width, "\(label.stringValue)")
+        }
+    }
+
+    @Test func thePromptSaysThereIsNoFurtherTextOnlyWhenThatIsTrue() throws {
+        #expect(try nearby(.none).label == "The app gives no further text.")
+        #expect(try nearby(Surroundings([], leftOut: 1)).label == "The app has more text that is not shown here.")
+    }
+
     @Test(arguments: IntentKind.allCases)
     func onlyADragSpeaksOfItsStartAndEnd(intent: IntentKind) throws {
         let isDrag = intent == .pointerDrag || intent == .html5Drag

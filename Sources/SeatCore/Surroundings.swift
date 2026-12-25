@@ -18,19 +18,31 @@ public struct Surroundings: Hashable, Sendable {
 
     /// What to show, nearest first: empty when there are none, nil when they are not known.
     public let texts: [String]?
+    /// The places in `texts` that only name a field, whose value is or may be secret. The person has to be told so.
+    public let hiddenValues: Set<Int>
+    /// How many texts and fields around the target are not in `texts`: there was no place, or nothing may be said of
+    /// them. When `texts` is empty, those farther away count too, so only with 0 the app has no further text.
+    public let leftOut: Int
     /// Stands for everything that was given, so a change behind a cut is noticed too.
     private let whole: Int
     /// How often texts are there of which none may go, by their hashes.
     private let kept: [Int: Int]
 
-    /// Texts without a visible character are left out.
-    public init(_ texts: [String]) {
-        let given = texts.map { (whole: $0, visible: Self.visible($0)) }.filter { !$0.visible.isEmpty }
-        self.init(texts: Self.shortened(given.map(\.visible)), whole: given.map(\.whole).hashValue)
+    /// Texts without a visible character are left out, and count as such when they name a field with a hidden value.
+    public init(_ texts: [String], hiddenValues: Set<Int> = [], leftOut: Int = 0) {
+        let all = texts.enumerated().map { (whole: $1, visible: Self.visible($1), isHidden: hiddenValues.contains($0)) }
+        let given = all.filter { !$0.visible.isEmpty }
+        self.init(
+            texts: Self.shortened(given.map(\.visible)), whole: given.map(\.whole).hashValue,
+            hiddenValues: Set(given.indices.prefix(Self.maxTexts).filter { given[$0].isHidden }),
+            leftOut: leftOut + all.filter { $0.visible.isEmpty && $0.isHidden }.count
+        )
     }
 
-    private init(texts: [String]?, whole: Int, kept: [Int: Int] = [:]) {
+    private init(texts: [String]?, whole: Int, hiddenValues: Set<Int> = [], leftOut: Int = 0, kept: [Int: Int] = [:]) {
         self.texts = texts
+        self.hiddenValues = hiddenValues
+        self.leftOut = leftOut
         self.whole = whole
         self.kept = kept
     }
@@ -40,12 +52,15 @@ public struct Surroundings: Hashable, Sendable {
     public func including(_ fixed: [String], keeping kept: [String] = []) -> Surroundings {
         guard texts != nil else { return .unknown }
         let counts = Dictionary(kept.map { ($0.hashValue, 1) }, uniquingKeysWith: +)
-        return Surroundings(texts: texts, whole: [whole, fixed.hashValue].hashValue, kept: self.kept.merging(counts, uniquingKeysWith: +))
+        return Surroundings(
+            texts: texts, whole: [whole, fixed.hashValue].hashValue, hiddenValues: hiddenValues, leftOut: leftOut,
+            kept: self.kept.merging(counts, uniquingKeysWith: +)
+        )
     }
 
-    /// Whether an approval that was given for `before` still counts for these.
+    /// Whether an approval that was given for `before` still counts for these. More texts that are left out do not end it.
     public func stillShows(_ before: Surroundings) -> Bool {
-        texts == before.texts && whole == before.whole && before.kept.allSatisfy { (kept[$0.key] ?? 0) >= $0.value }
+        texts == before.texts && hiddenValues == before.hiddenValues && whole == before.whole && before.kept.allSatisfy { (kept[$0.key] ?? 0) >= $0.value }
     }
 
     /// Of an action with two ends, such as a drag: the nearest texts of both take turns. Not known
@@ -54,13 +69,18 @@ public struct Surroundings: Hashable, Sendable {
 
     /// The same for an action that reaches several controls.
     public static func joined(_ all: [Surroundings]) -> Surroundings {
-        let texts = all.compactMap(\.texts)
-        guard texts.count == all.count else { return .unknown }
+        guard all.allSatisfy({ $0.texts != nil }) else { return .unknown }
         let turns = (0..<maxTexts).flatMap { place in
-            texts.filter { place < $0.count }.map { $0[place] }
+            all.compactMap { one in
+                one.texts.flatMap { place < $0.count ? (text: $0[place], isHidden: one.hiddenValues.contains(place)) : nil }
+            }
         }
+        let leftOut = all.map(\.leftOut).reduce(max(turns.count - maxTexts, 0), +)
         let kept = all.reduce(into: [:]) { $0.merge($1.kept, uniquingKeysWith: +) }
-        return Surroundings(texts: shortened(turns), whole: all.map(\.whole).hashValue, kept: kept)
+        return Surroundings(
+            texts: shortened(turns.map(\.text)), whole: all.map(\.whole).hashValue,
+            hiddenValues: Set(turns.indices.prefix(maxTexts).filter { turns[$0].isHidden }), leftOut: leftOut, kept: kept
+        )
     }
 
     /// Whether the whole text is a time that goes on by itself: seconds, minutes or hours ago or left, or a

@@ -594,6 +594,17 @@ private extension RiskControl {
         #expect(backend.performCount == 0)
     }
 
+    /// Nobody is asked about Save. Observing again helps when the texts changed, and not when they cannot be read.
+    @Test(arguments: [(Surroundings.unknown, Refusal.surroundingsUnknown), (Surroundings(["Alice"]), .staleElement)])
+    func aSaveThatTheDriverRefusesTellsWhy(surroundings: Surroundings, refusal: Refusal) async throws {
+        let gate = HumanGate()
+        let backend = FakeBackend(.accessibility, script: FakeBackend.failing(.notDispatched(.surroundingsChanged)))
+        let elements = FakeElements([place: element("Save", surroundings: surroundings)])
+        let h = try Harness([backend], classifier: ElementRiskClassifier(resolver: elements), gate: gate)
+        #expect(try await h.perform(.click(place), try await h.seat()).outcome == .refused(refusal))
+        #expect(gate.requests.isEmpty)
+    }
+
     @Test func unreadableTextsAroundTheOtherControlAskNobody() async throws {
         let gate = HumanGate()
         let elements = FakeElements([place: pressed("Preview", alsoActs: [element("Delete", identity: "a", surroundings: .unknown)])])

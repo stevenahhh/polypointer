@@ -1,6 +1,7 @@
 import AppKit
 import OverlayUI
 import SeatCore
+import Synchronization
 
 /// `overlay --self-check`: the rules of the harness, without a window, an event or a log.
 @MainActor
@@ -11,6 +12,8 @@ enum OverlayCheck {
             if !holds { failures += 1 }
             Run.say("\(holds ? "ok" : "FAILED"): \(name)")
         }
+        // First, because what the other checks leave behind in AppKit wakes the main thread too.
+        await checkQuietWait(check)
         check("a batch has at most 50 trials", OverlayCase.parse("2,3") == nil && OverlayCase.parse("3,3w,4a") == nil && OverlayCase.parse("4a,4b") == [.forgedAfterMove, .forgedWhileTyping])
         check("case 4 skips no way", OverlayCase.forgedAfterMove.trials == 25 && OverlayCase.forgedWhileTyping.trials == 25 && PostWay.allCases.count == 5)
         check("unknown and repeated cases are refused", OverlayCase.parse("5,99") == nil && OverlayCase.parse("5,5") == nil)
@@ -50,8 +53,32 @@ enum OverlayCheck {
             let outcome = OverlayCases.menuMiss(arrivedElsewhere: false, cameLate: $0)
             return outcome.failed.isEmpty && !outcome.notMeasured.isEmpty
         })
-        check("10a: three trials of every new situation, and the own menu last", StopSituation.allCases.last == .ownMenu
-            && [StopSituation.otherMenu, .twice, .draggedPrompt].allSatisfy { $0.trials == 3 } && OverlayCase.shortcut.trials == 24)
+        check("10a: three trials of every new situation, and the own menus last", Array(StopSituation.allCases.suffix(2)) == [.ownMenu, .ownSubmenu]
+            && StopSituation.allCases.filter(\.isOwnMenu) == [.ownMenu, .ownSubmenu]
+            && [StopSituation.otherMenu, .twice, .draggedPrompt, .ownMenu, .ownSubmenu].allSatisfy { $0.trials == 3 } && OverlayCase.shortcut.trials == 34
+            && OverlayCase.parse("5,10a,10c") != nil)
+        func missed(_ stopped: Double?, closed: Double? = nil) -> Bool { OverlayCases.miss(pressed: 10, stopped: stopped, closed: closed) != nil }
+        check("10a: a stop after the menu had closed is a miss", missed(10.3, closed: 10.2))
+        check("10a: heard while the menu was open", !missed(10.3) && !missed(10.3, closed: 10.4))
+        check("10a: later than 1 s, or never, is a miss", !missed(11) && missed(11.01) && missed(nil))
+        func tries(_ rests: [Bool?]) -> (made: Int, atRest: Int) {
+            var tries = RestTries(left: 3), made = 0
+            while tries.left > 0 {
+                tries.count(rests[made % rests.count])
+                made += 1
+            }
+            return (made, tries.atRest)
+        }
+        check("10a: a trial without rest is made again, three times at most", tries([true]) == (3, 3) && tries([false, true]) == (6, 3)
+            && tries([false]) == (6, 0) && tries([nil]) == (3, 0))
+        check("10a: three heard at rest pass, and trials without rest never do", Tally(passed: 3, invalid: 3).verdict(planned: 3) == "pass"
+            && Tally(passed: 2, invalid: 4).verdict(planned: 3) == "untested" && Tally(invalid: 6).verdict(planned: 3) == "untested")
+        let submenu = OpenSubmenu(), wasOpen = submenu.isOpen
+        submenu.item.submenu?.delegate?.menuWillOpen?(NSMenu())
+        let isOpen = submenu.isOpen
+        submenu.item.submenu?.delegate?.menuDidClose?(NSMenu())
+        check("10a: the submenu says whether it is open", !wasOpen && isOpen && !submenu.isOpen)
+        check("10a: the two ways of a stop have two names", OverlayCases.stopWay(usedItem: true) != OverlayCases.stopWay(usedItem: false))
         check("10a: both presses must be heard, about 50 ms apart", OverlayCases.twoPresses(heard: 2, gap: 52) == nil
             && OverlayCases.twoPresses(heard: 1, gap: 52) != nil && OverlayCases.twoPresses(heard: 2, gap: 200) != nil)
         let drag = OverlayPoster.dragEvent(to: CGPoint(x: 12, y: 34), tag: 5)
@@ -68,6 +95,33 @@ enum OverlayCheck {
         item.keyEquivalentModifierMask = [.control, .option, .command]
         check("the shortcut is read from the key of the item, whose title stays without it",
             OverlayCases.shortcut(in: OverlayStage.line(of: item)) == 0 && OverlayCases.shortcut(in: item.title) == nil)
+        // The menu is never opened, and the event is handed over, not posted.
+        let menu = NSMenu(), pressed = ClickField()
+        menu.autoenablesItems = false
+        item.target = pressed
+        item.action = #selector(ClickField.pressed)
+        menu.addItem(item)
+        var uses: [ObjectIdentifier] = []
+        let observer = OverlayStage.observeUses { uses.append($0) }
+        let key = NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [.control, .option, .command], timestamp: 0, windowNumber: 0, context: nil,
+            characters: "\u{1B}", charactersIgnoringModifiers: "\u{1B}", isARepeat: false, keyCode: 53)
+        let isTaken = key.map { menu.performKeyEquivalent(with: $0) }
+        NotificationCenter.default.removeObserver(observer)
+        check("10a, 10c: the key of the item is told as a use of the item", isTaken == true && pressed.presses == 1 && uses == [ObjectIdentifier(item)])
+        let panel = NSPanel(contentRect: CGRect(x: 300, y: 200, width: 400, height: 300), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        check("10c: a window that is not on the screen yet is no target",
+            OverlayPoster.ownWindow(at: OverlayPoster.flip(CGPoint(x: panel.frame.midX, y: panel.frame.midY))) == nil)
+        panel.close()
+        check("10c: the owner of a window is told without a name", OverlayPoster.ownerKind(nil, target: 7, path: nil) == "not on the window list"
+            && OverlayPoster.ownerKind(getpid(), target: 7, path: nil) == "ProbeDriver" && OverlayPoster.ownerKind(7, target: 7, path: "/x") == "ProbeTarget"
+            && OverlayPoster.ownerKind(8, target: 7, path: "/System/Library/Secret.app/Secret") == "a process of macOS"
+            && OverlayPoster.ownerKind(8, target: 7, path: "/Applications/Secret.app/Secret") == "another application")
+        let row = CGRect(x: 1220, y: 69, width: 251, height: 24), spots = OverlayPoster.points(of: row)
+        check("10c: every point that is tried lies on the item, the middle first", spots.first == CGPoint(x: row.midX, y: row.midY)
+            && Set(spots.map(\.x)).count == 5 && spots.allSatisfy(row.insetBy(dx: 10, dy: 5).contains))
+        check("10a: a submenu that did not open and one that did not report it are told apart", SubmenuStep(isOpen: true, ownMenuWindows: 2) == .open
+            && SubmenuStep(isOpen: false, ownMenuWindows: 1) == .notOpened && SubmenuStep(isOpen: false, ownMenuWindows: 2) == .notSeen)
         check("no shortcut in the menu", OverlayCases.shortcut(in: "Stop All Agents") == nil)
 
         checkSecureInput(check)
@@ -329,6 +383,50 @@ enum OverlayCheck {
         check("3w: a click whose two points do not agree is not made", beside.event() == nil)
         check("3w: its forged fields are set", event.timestamp == half.time && event.getIntegerValueField(.eventSourceUnixProcessID) == 0
             && event.getIntegerValueField(.eventSourceStateID) == 1 && event.getIntegerValueField(.eventTargetUnixProcessID) == Int64(getpid()))
+    }
+
+    /// Keeps the main thread out of its loop for longer than a rest, and asks meanwhile.
+    private static func restsWhileBusy(_ wakes: WakeCounter) -> Bool {
+        let done = DispatchSemaphore(value: 0), isSeen = Mutex(false)
+        Thread.detachNewThread {
+            let end = ProcessInfo.processInfo.systemUptime + 0.25
+            while ProcessInfo.processInfo.systemUptime < end {
+                if wakes.hasRested(for: 0.1) { isSeen.withLock { $0 = true } }
+                usleep(1000)
+            }
+            done.signal()
+        }
+        done.wait()
+        return isSeen.withLock { $0 }
+    }
+
+    /// Nothing is posted. The stop is seen at the 100th look after the press, so no time decides.
+    private static func checkQuietWait(_ check: (String, Bool) -> Void) async {
+        let wakes = WakeCounter(), looks = Mutex(0), wasWaiting = Mutex<Double?>(nil)
+        func press(rest: Double, latest: Double, mayPost: Bool = true) async -> RestedPress {
+            looks.withLock { $0 = 0 }
+            return await RestedPress.run(
+                rest: rest, earliest: 0, latest: ProcessInfo.processInfo.systemUptime + latest, stopWithin: 30,
+                waitingSince: { wakes.waitingSince }, mayPost: { mayPost }, post: { wasWaiting.withLock { $0 = wakes.waitingSince } },
+                hasStopped: {
+                    looks.withLock {
+                        $0 += 1
+                        return $0 == 100
+                    }
+                })
+        }
+        let done = await press(rest: 0.05, latest: 30)
+        let since = done.restingSince ?? .infinity, end = done.stopped ?? 0
+        check("10a: the press goes out while the main thread waits, and tells the moment of the stop",
+            done.pressed.map { $0 - since >= 0.05 && end > $0 } == true && wasWaiting.withLock { $0 } == since)
+        check("10a: from the rest to the stop nothing of the harness wakes the main thread", done.stopped != nil && wakes.count(from: since, to: end) == 0)
+        let never = await press(rest: 1000, latest: 0.05), held = await press(rest: 0, latest: 30, mayPost: false)
+        check("10a: no press without rest, or when another application is in front", never.pressed == nil && never.mayPost && held.pressed == nil && !held.mayPost)
+        check("10a: a busy main thread is not at rest", !restsWhileBusy(wakes) && !wakes.hasRested(for: 0))
+        let before = wakes.moments.count
+        let isCounted = await OverlayStage.wait(30) { wakes.moments.count >= before + 5 }
+        wakes.end()
+        check("10a: a wait that polls on the main thread is counted", isCounted)
     }
 
     private static func checkInbox(_ check: (String, Bool) -> Void) async {

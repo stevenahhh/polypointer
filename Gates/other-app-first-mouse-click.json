@@ -1,16 +1,16 @@
 {
   "gate": "other-app-first-mouse-click",
   "osBuild": "26C62",
-  "build": "b546f2980b59a192",
+  "build": "e76555f1e1f3ee4b",
   "settings": {
     "series": "count"
   },
-  "trials": 350,
-  "passes": 350,
+  "trials": 800,
+  "passes": 800,
   "metrics": {
     "click": {
       "activations": {
-        "count": 249,
+        "count": 209,
         "sum": 0,
         "min": 0,
         "max": 0,
@@ -20,8 +20,8 @@
         "p99": 0
       },
       "deliveries": {
-        "count": 249,
-        "sum": 249,
+        "count": 209,
+        "sum": 209,
         "min": 1,
         "max": 1,
         "mean": 1.0,
@@ -30,7 +30,7 @@
         "p99": 1
       },
       "frontLost": {
-        "count": 249,
+        "count": 209,
         "sum": 0,
         "min": 0,
         "max": 0,
@@ -40,17 +40,17 @@
         "p99": 0
       },
       "longestGapMs": {
-        "count": 249,
-        "sum": 898.2446669833735,
-        "min": 1.7022916581481695,
-        "max": 7.78087496291846,
-        "mean": 3.607408301138046,
-        "p50": 3.4332916839048266,
-        "p95": 5.173958314117044,
-        "p99": 6.917458318639547
+        "count": 209,
+        "sum": 768.8357084989548,
+        "min": 2.1201666677370667,
+        "max": 7.914291694760323,
+        "mean": 3.6786397535835156,
+        "p50": 3.5707916831597686,
+        "p95": 4.995000024791807,
+        "p99": 7.126125041395426
       },
       "passedWindows": {
-        "count": 249,
+        "count": 209,
         "sum": 0,
         "min": 0,
         "max": 0,
@@ -93,16 +93,120 @@
       },
       "longestGapMs": {
         "count": 100,
-        "sum": 376.1434588814154,
-        "min": 2.4586666258983314,
-        "max": 6.859666667878628,
-        "mean": 3.7614345888141543,
-        "p50": 3.746291680727154,
-        "p95": 4.947666660882533,
-        "p99": 5.428958334960043
+        "sum": 338.0014577996917,
+        "min": 2.2327500046230853,
+        "max": 5.010999972000718,
+        "mean": 3.380014577996917,
+        "p50": 3.3174583222717047,
+        "p95": 4.451083368621767,
+        "p99": 4.703083308413625
       },
       "passedWindows": {
         "count": 100,
+        "sum": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0.0,
+        "p50": 0,
+        "p95": 0,
+        "p99": 0
+      }
+    },
+    "repeatClick": {
+      "activations": {
+        "count": 219,
+        "sum": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0.0,
+        "p50": 0,
+        "p95": 0,
+        "p99": 0
+      },
+      "deliveries": {
+        "count": 219,
+        "sum": 219,
+        "min": 1,
+        "max": 1,
+        "mean": 1.0,
+        "p50": 1,
+        "p95": 1,
+        "p99": 1
+      },
+      "frontLost": {
+        "count": 219,
+        "sum": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0.0,
+        "p50": 0,
+        "p95": 0,
+        "p99": 0
+      },
+      "longestGapMs": {
+        "count": 219,
+        "sum": 801.822874636855,
+        "min": 2.0895000197924674,
+        "max": 5.767416674643755,
+        "mean": 3.6612916650084704,
+        "p50": 3.621083335019648,
+        "p95": 4.841583373490721,
+        "p99": 5.244166648481041
+      },
+      "passedWindows": {
+        "count": 219,
+        "sum": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0.0,
+        "p50": 0,
+        "p95": 0,
+        "p99": 0
+      }
+    },
+    "clickPlaces": {
+      "activations": {
+        "count": 245,
+        "sum": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0.0,
+        "p50": 0,
+        "p95": 0,
+        "p99": 0
+      },
+      "deliveries": {
+        "count": 245,
+        "sum": 245,
+        "min": 1,
+        "max": 1,
+        "mean": 1.0,
+        "p50": 1,
+        "p95": 1,
+        "p99": 1
+      },
+      "frontLost": {
+        "count": 245,
+        "sum": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0.0,
+        "p50": 0,
+        "p95": 0,
+        "p99": 0
+      },
+      "longestGapMs": {
+        "count": 245,
+        "sum": 886.9115003035404,
+        "min": 2.10883334511891,
+        "max": 7.9047499457374215,
+        "mean": 3.6200469400144506,
+        "p50": 3.531416703481227,
+        "p95": 4.745833342894912,
+        "p99": 7.482333341613412
+      },
+      "passedWindows": {
+        "count": 245,
         "sum": 0,
         "min": 0,
         "max": 0,
@@ -120,13 +224,13 @@
     "click": {
       "verdict": "go",
       "required": true,
-      "trials": 249,
-      "passes": 249,
+      "trials": 209,
+      "passes": 209,
       "invalid": 0,
       "byReason": {
-        "setAside:longestGapMs": 1
+        "setAside:longestGapMs": 10
       },
-      "longestSeconds": 0.571,
+      "longestSeconds": 0.634,
       "notMeasured": {},
       "variants": {},
       "reasons": []
@@ -138,9 +242,67 @@
       "passes": 100,
       "invalid": 0,
       "byReason": {},
-      "longestSeconds": 0.566,
+      "longestSeconds": 0.565,
       "notMeasured": {},
       "variants": {},
+      "reasons": []
+    },
+    "repeatClick": {
+      "verdict": "go",
+      "required": true,
+      "trials": 219,
+      "passes": 219,
+      "invalid": 0,
+      "byReason": {
+        "setAside:longestGapMs": 12
+      },
+      "longestSeconds": 0.622,
+      "notMeasured": {},
+      "variants": {
+        "second": {
+          "trials": 113,
+          "passes": 113
+        },
+        "third": {
+          "trials": 106,
+          "passes": 106
+        }
+      },
+      "reasons": []
+    },
+    "clickPlaces": {
+      "verdict": "go",
+      "required": true,
+      "trials": 245,
+      "passes": 245,
+      "invalid": 0,
+      "byReason": {
+        "setAside:longestGapMs": 5
+      },
+      "longestSeconds": 0.57,
+      "notMeasured": {},
+      "variants": {
+        "topLeft": {
+          "trials": 49,
+          "passes": 49
+        },
+        "bottomLeft": {
+          "trials": 50,
+          "passes": 50
+        },
+        "bottomRight": {
+          "trials": 49,
+          "passes": 49
+        },
+        "button": {
+          "trials": 49,
+          "passes": 49
+        },
+        "topRight": {
+          "trials": 48,
+          "passes": 48
+        }
+      },
       "reasons": []
     },
     "commandMainB": {
@@ -189,8 +351,8 @@
   "logs": {
     "Gates/logs/other-app-first-mouse-click-1.jsonl": {
       "sha256": "6a82fa0e11025cc4660cfe06fba0c4487e5bb0253a8764f266217289d820bef1",
-      "counted": true,
-      "why": "",
+      "counted": false,
+      "why": "another build (b546f2980b59a192) and earlier thresholds, which did not require repeatClick and clickPlaces for click",
       "osBuild": "26C62",
       "build": "b546f2980b59a192",
       "settings": {
@@ -206,8 +368,8 @@
     },
     "Gates/logs/other-app-first-mouse-click-2.jsonl": {
       "sha256": "ed1174249da1697ab35852a5fe582643799aa9e5cc5ed3fc8d2ddaa4f42184b5",
-      "counted": true,
-      "why": "",
+      "counted": false,
+      "why": "another build (b546f2980b59a192) and earlier thresholds, which did not require repeatClick and clickPlaces for click",
       "osBuild": "26C62",
       "build": "b546f2980b59a192",
       "settings": {
@@ -223,8 +385,8 @@
     },
     "Gates/logs/other-app-first-mouse-click-3.jsonl": {
       "sha256": "e586ced89297cf2b2a2d2665cb0d35266816a135c989f1ea95332f8fae1cb9a3",
-      "counted": true,
-      "why": "",
+      "counted": false,
+      "why": "another build (b546f2980b59a192) and earlier thresholds, which did not require repeatClick and clickPlaces for click",
       "osBuild": "26C62",
       "build": "b546f2980b59a192",
       "settings": {
@@ -240,8 +402,8 @@
     },
     "Gates/logs/other-app-first-mouse-click-4.jsonl": {
       "sha256": "ec7f8fae22a0e4ff50142d0b93bdbb97aba111acf82ca81849fec2e4d2063a00",
-      "counted": true,
-      "why": "",
+      "counted": false,
+      "why": "another build (b546f2980b59a192) and earlier thresholds, which did not require repeatClick and clickPlaces for click",
       "osBuild": "26C62",
       "build": "b546f2980b59a192",
       "settings": {
@@ -257,8 +419,8 @@
     },
     "Gates/logs/other-app-first-mouse-click-5.jsonl": {
       "sha256": "b9b8ef7a2e9c70ac22e01f5dea9ed3b87be52a342dab59c5caefb28d010d88a6",
-      "counted": true,
-      "why": "",
+      "counted": false,
+      "why": "another build (b546f2980b59a192) and earlier thresholds, which did not require repeatClick and clickPlaces for click",
       "osBuild": "26C62",
       "build": "b546f2980b59a192",
       "settings": {
@@ -274,8 +436,8 @@
     },
     "Gates/logs/other-app-first-mouse-click-6.jsonl": {
       "sha256": "37620be1da648fd3bcdcbd6dc37179782a639e4a121eb8e1e59d6dd5efd6b56c",
-      "counted": true,
-      "why": "",
+      "counted": false,
+      "why": "another build (b546f2980b59a192) and earlier thresholds, which did not require repeatClick and clickPlaces for click",
       "osBuild": "26C62",
       "build": "b546f2980b59a192",
       "settings": {
@@ -291,10 +453,282 @@
     },
     "Gates/logs/other-app-first-mouse-click-7.jsonl": {
       "sha256": "9113c22a7db860789cdf39475d9d2a39239e3123b5778abad81f2cf6cdcf8f92",
+      "counted": false,
+      "why": "another build (b546f2980b59a192) and earlier thresholds, which did not require repeatClick and clickPlaces for click",
+      "osBuild": "26C62",
+      "build": "b546f2980b59a192",
+      "settings": {
+        "series": "count"
+      },
+      "acted": true,
+      "trials": 50,
+      "passes": 50,
+      "ending": "complete",
+      "unfinished": null,
+      "failed": false,
+      "notes": 3
+    },
+    "Gates/logs/other-app-first-mouse-click-8.jsonl": {
+      "sha256": "5576737aeb6e33033e455a75b41bb5641258fe63ee5c4f7674559f3bc51f70e4",
       "counted": true,
       "why": "",
       "osBuild": "26C62",
-      "build": "b546f2980b59a192",
+      "build": "e76555f1e1f3ee4b",
+      "settings": {
+        "series": "count"
+      },
+      "acted": true,
+      "trials": 50,
+      "passes": 50,
+      "ending": "complete",
+      "unfinished": null,
+      "failed": false,
+      "notes": 3
+    },
+    "Gates/logs/other-app-first-mouse-click-9.jsonl": {
+      "sha256": "d2e386d59b26580d42846e47976dfd3dd910df38360bf7f4b0a936f16ed86d4a",
+      "counted": true,
+      "why": "",
+      "osBuild": "26C62",
+      "build": "e76555f1e1f3ee4b",
+      "settings": {
+        "series": "count"
+      },
+      "acted": true,
+      "trials": 50,
+      "passes": 50,
+      "ending": "complete",
+      "unfinished": null,
+      "failed": false,
+      "notes": 3
+    },
+    "Gates/logs/other-app-first-mouse-click-10.jsonl": {
+      "sha256": "7793062ca169e59c7f971efdbff20709c4376bbc93bbf60783086c20d059fd2c",
+      "counted": true,
+      "why": "",
+      "osBuild": "26C62",
+      "build": "e76555f1e1f3ee4b",
+      "settings": {
+        "series": "count"
+      },
+      "acted": true,
+      "trials": 50,
+      "passes": 50,
+      "ending": "complete",
+      "unfinished": null,
+      "failed": false,
+      "notes": 3
+    },
+    "Gates/logs/other-app-first-mouse-click-11.jsonl": {
+      "sha256": "49815a4ba88a843cc75e25cea3a70f900939a70c545f1169c8c3be741f0cbfb8",
+      "counted": true,
+      "why": "",
+      "osBuild": "26C62",
+      "build": "e76555f1e1f3ee4b",
+      "settings": {
+        "series": "count"
+      },
+      "acted": true,
+      "trials": 50,
+      "passes": 50,
+      "ending": "complete",
+      "unfinished": null,
+      "failed": false,
+      "notes": 3
+    },
+    "Gates/logs/other-app-first-mouse-click-12.jsonl": {
+      "sha256": "790eaaa4f1b5850b4bdc2f092244179c6b1150d63905c73c4211cf83450448f8",
+      "counted": true,
+      "why": "",
+      "osBuild": "26C62",
+      "build": "e76555f1e1f3ee4b",
+      "settings": {
+        "series": "count"
+      },
+      "acted": true,
+      "trials": 50,
+      "passes": 50,
+      "ending": "complete",
+      "unfinished": null,
+      "failed": false,
+      "notes": 3
+    },
+    "Gates/logs/other-app-first-mouse-click-13.jsonl": {
+      "sha256": "a9a1dd5c077177690f6e262060fba6e7ff46f71fb1cb77d86863e23134a4cf1f",
+      "counted": true,
+      "why": "",
+      "osBuild": "26C62",
+      "build": "e76555f1e1f3ee4b",
+      "settings": {
+        "series": "count"
+      },
+      "acted": true,
+      "trials": 50,
+      "passes": 50,
+      "ending": "complete",
+      "unfinished": null,
+      "failed": false,
+      "notes": 3
+    },
+    "Gates/logs/other-app-first-mouse-click-14.jsonl": {
+      "sha256": "a8f29d7f284371dd761d68b0c1a922c7feb9e3b17fc05838d23802c4150c97f7",
+      "counted": true,
+      "why": "",
+      "osBuild": "26C62",
+      "build": "e76555f1e1f3ee4b",
+      "settings": {
+        "series": "count"
+      },
+      "acted": true,
+      "trials": 50,
+      "passes": 50,
+      "ending": "complete",
+      "unfinished": null,
+      "failed": false,
+      "notes": 3
+    },
+    "Gates/logs/other-app-first-mouse-click-15.jsonl": {
+      "sha256": "3dc59e7e773fc50723f5ff614cb12ba283c1db5f19e5f81929baf65e4125f215",
+      "counted": true,
+      "why": "",
+      "osBuild": "26C62",
+      "build": "e76555f1e1f3ee4b",
+      "settings": {
+        "series": "count"
+      },
+      "acted": true,
+      "trials": 50,
+      "passes": 50,
+      "ending": "complete",
+      "unfinished": null,
+      "failed": false,
+      "notes": 3
+    },
+    "Gates/logs/other-app-first-mouse-click-16.jsonl": {
+      "sha256": "25e888fee9eaa86cd07f8892d7f346b96489423bbfcae5c7cf172a29b0e08c2d",
+      "counted": true,
+      "why": "",
+      "osBuild": "26C62",
+      "build": "e76555f1e1f3ee4b",
+      "settings": {
+        "series": "count"
+      },
+      "acted": true,
+      "trials": 50,
+      "passes": 50,
+      "ending": "complete",
+      "unfinished": null,
+      "failed": false,
+      "notes": 3
+    },
+    "Gates/logs/other-app-first-mouse-click-17.jsonl": {
+      "sha256": "68626d67847ab7530e1d275504f790d74a1a32a02de3a34dee6256705729b34d",
+      "counted": true,
+      "why": "",
+      "osBuild": "26C62",
+      "build": "e76555f1e1f3ee4b",
+      "settings": {
+        "series": "count"
+      },
+      "acted": true,
+      "trials": 50,
+      "passes": 50,
+      "ending": "complete",
+      "unfinished": null,
+      "failed": false,
+      "notes": 3
+    },
+    "Gates/logs/other-app-first-mouse-click-18.jsonl": {
+      "sha256": "8e7508d401797325ab36bed064103d69838362d541528c1fb0630d7423387250",
+      "counted": true,
+      "why": "",
+      "osBuild": "26C62",
+      "build": "e76555f1e1f3ee4b",
+      "settings": {
+        "series": "count"
+      },
+      "acted": true,
+      "trials": 50,
+      "passes": 50,
+      "ending": "complete",
+      "unfinished": null,
+      "failed": false,
+      "notes": 3
+    },
+    "Gates/logs/other-app-first-mouse-click-19.jsonl": {
+      "sha256": "471ff7d9a3ae3f4ca39fff301cad8a472fa00d7407e0cb914a77fc34575da755",
+      "counted": true,
+      "why": "",
+      "osBuild": "26C62",
+      "build": "e76555f1e1f3ee4b",
+      "settings": {
+        "series": "count"
+      },
+      "acted": true,
+      "trials": 50,
+      "passes": 50,
+      "ending": "complete",
+      "unfinished": null,
+      "failed": false,
+      "notes": 3
+    },
+    "Gates/logs/other-app-first-mouse-click-20.jsonl": {
+      "sha256": "b86287a267eaa93b0f500f5086ec28a65df92c2a4323407ddcf37e9cbed12dfd",
+      "counted": true,
+      "why": "",
+      "osBuild": "26C62",
+      "build": "e76555f1e1f3ee4b",
+      "settings": {
+        "series": "count"
+      },
+      "acted": true,
+      "trials": 50,
+      "passes": 50,
+      "ending": "complete",
+      "unfinished": null,
+      "failed": false,
+      "notes": 3
+    },
+    "Gates/logs/other-app-first-mouse-click-21.jsonl": {
+      "sha256": "c94cf1feb399b95a16d74b0b4d0337d9b7bfd087033858323d987a6fd749b8fc",
+      "counted": true,
+      "why": "",
+      "osBuild": "26C62",
+      "build": "e76555f1e1f3ee4b",
+      "settings": {
+        "series": "count"
+      },
+      "acted": true,
+      "trials": 50,
+      "passes": 50,
+      "ending": "complete",
+      "unfinished": null,
+      "failed": false,
+      "notes": 3
+    },
+    "Gates/logs/other-app-first-mouse-click-22.jsonl": {
+      "sha256": "270a64e952722b42bc7c02bd36267551e625f377fd6d8585e6fceb3509457c81",
+      "counted": true,
+      "why": "",
+      "osBuild": "26C62",
+      "build": "e76555f1e1f3ee4b",
+      "settings": {
+        "series": "count"
+      },
+      "acted": true,
+      "trials": 50,
+      "passes": 50,
+      "ending": "complete",
+      "unfinished": null,
+      "failed": false,
+      "notes": 3
+    },
+    "Gates/logs/other-app-first-mouse-click-23.jsonl": {
+      "sha256": "19d282e32cb1d0ff880ce9e35d37df8821b2380611048b402d294a43e57085d2",
+      "counted": true,
+      "why": "",
+      "osBuild": "26C62",
+      "build": "e76555f1e1f3ee4b",
       "settings": {
         "series": "count"
       },
@@ -309,5 +743,5 @@
   },
   "verdict": "go",
   "cause": "",
-  "notes": "macOS 26C62, one display 1800 x 1169 points, scale 2, 120 Hz, main. BUILD b546f2980b59a192 (first 16 digits of the sha256 of the installed ProbeDriver), COMMIT 72093e5608438499d291e09759183602473cbb2d (polypointer/gate-3b, clean). Survey (never counted, outside Gates, SCREEN RUN 8): 24 of 24 valid, 12 passed; variants firstMouse and scrollNamed hold, so steps 2 and 3 ran; commandMainB does not hold, so step 4 was left out: of three controls without a target of their own, pressed through accessibility, only the toolbar item sent its command to the pressed window; the command of the button and of the check box reached no window, also while A was the main window. Step 2: 5 runs of 50 clicks, 250 clicks made of at most 400, 249 counted, 1 set aside (a click with a gap of 8.3 ms, which counts neither way, in run 4); no failed click, no SKIP. Step 3: 2 runs of 50 scroll trials that name their window, 100 valid, all passed. The 8 ms hold for the clicks, from the click until 50 ms after the last answer. The window order was watched on until 0.5 s, and gaps there decide nothing: 5 of 350 were above 8 ms, the longest 17.5 ms, all after clicks. A window that passed only within such a gap would not have been seen. command, commandMainB and variants have no counted trials and stay untested. The go holds only for views that accept the first click; a view that refuses it got nothing in the survey, 2 of 2. It does not cover buttons and check boxes without a target. Each counted click began with window A as the main window of the target. A click made window B the main one, without changing the order of the windows, and the harness set A back before the next click; a scroll did not change it. A second click into a window that is already the main one was not measured. In front was ProbeDriver with one window over the target; the target was one view of ProbeTarget, an AppKit test application, always at the same point, with the left button. Not measured either: other applications or toolkits, double and right clicks, drags, several displays, a person who types or clicks meanwhile, pop-up buttons, radio buttons, sliders, disclosure triangles, and what a click causes more than 0.5 s later."
+  "notes": "Counted: run 11, build e76555f1e1f3ee4b, commit 7a2e9e8, logs 8 to 23. 800 trials, none failed; 27 clicks were set aside because two readings of the window order lay more than 8 ms apart, up to 62 ms. After the click, until 0.5 s, 29 of 800 trials had such a gap, up to 58.9 ms; a window that passed only within it would not have been seen. Clicks went to the middle and near the four corners of one canvas and to one button with a target of its own. The first click of a row began with A as the main window, the second and third with B. What follows is the first count, build b546f2980b59a192, which no longer counts: macOS 26C62, one display 1800 x 1169 points, scale 2, 120 Hz, main. BUILD b546f2980b59a192 (first 16 digits of the sha256 of the installed ProbeDriver), COMMIT 72093e5608438499d291e09759183602473cbb2d (polypointer/gate-3b, clean). Survey (never counted, outside Gates, SCREEN RUN 8): 24 of 24 valid, 12 passed; variants firstMouse and scrollNamed hold, so steps 2 and 3 ran; commandMainB does not hold, so step 4 was left out: of three controls without a target of their own, pressed through accessibility, only the toolbar item sent its command to the pressed window; the command of the button and of the check box reached no window, also while A was the main window. Step 2: 5 runs of 50 clicks, 250 clicks made of at most 400, 249 counted, 1 set aside (a click with a gap of 8.3 ms, which counts neither way, in run 4); no failed click, no SKIP. Step 3: 2 runs of 50 scroll trials that name their window, 100 valid, all passed. The 8 ms hold for the clicks, from the click until 50 ms after the last answer. The window order was watched on until 0.5 s, and gaps there decide nothing: 5 of 350 were above 8 ms, the longest 17.5 ms, all after clicks. A window that passed only within such a gap would not have been seen. command, commandMainB and variants have no counted trials and stay untested. The go holds only for views that accept the first click; a view that refuses it got nothing in the survey, 2 of 2. It does not cover buttons and check boxes without a target. A click made window B the main one, without changing the order of the windows, and the harness set A back before the next click; a scroll did not change it. Second and third clicks into the window that is already the main one were measured in run 11 (219 of 219, on views that accept the first click); a button in such a window was not. In front was ProbeDriver with one window over the target; the target was ProbeTarget, an AppKit test application, with the left button. Not measured either: other applications or toolkits, double and right clicks, drags, several displays, a person who types or clicks meanwhile, pop-up buttons, radio buttons, sliders, disclosure triangles, and what a click causes more than 0.5 s later. Counted run 11 (logs 8 to 23, build e76555f1e1f3ee4b, commit 7a2e9e8): measured in ProbeTarget only, on one Mac with one display. Not measured: more than three clicks in a row, clicks closer together than about 0.55 s, a button in a window that is already the main one."
 }

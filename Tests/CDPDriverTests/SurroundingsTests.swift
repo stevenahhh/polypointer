@@ -88,9 +88,12 @@ struct SurroundingsTests {
 
     @Test func aValueThatMayBeSecretIsNotShown() {
         let fields: JSONValue = ["valued": [
-            "Pay", ["label": "Code", "words": "one-time-code | Code", "value": "1234"], ["label": "", "words": "Amount", "value": "500"],
-        ]]
-        #expect(Around.withValues(fields)?.texts == ["Pay", "Code", "500"])
+            "Pay", ["label": "Code", "words": "one-time-code | Code", "value": "1234"], ["label": "Memo", "words": "Memo", "value": "lunch"],
+            ["label": "To", "words": "To", "value": "Kim"], ["label": "Amount of this transfer", "words": "Amount", "value": "50000"],
+        ], "unsaid": 1]
+        let shown = Around.withValues(fields)
+        // The amount is never the one that finds no place.
+        #expect(shown?.texts == ["Amount of this \u{2026}: 50000", "Code", "Memo: lunch"] && shown?.hiddenValues == [1] && shown?.leftOut == 3)
         #expect(Around.withValues(["valued": .null]) == nil)
     }
 

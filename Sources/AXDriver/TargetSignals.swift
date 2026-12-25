@@ -16,9 +16,9 @@ public struct TargetSignals: Hashable, Sendable {
     /// The texts that tell a person which item the target belongs to. They are part of what is compared
     /// before an action: it is not performed when they are not the ones last given here. They stand for the
     /// texts of its `Section` too, and are unknown when not all of those could be read.
-    /// Of a field they have the value only when it names an item of a list outside of web content, else the label.
+    /// What they show of a field is in `TreeOutline.shown`.
     public let surroundings: Surroundings
-    /// The same with the values of fields that have a label and may not be secret, for a target that sends something.
+    /// The same with the values of fields that may not be secret, for a target that sends something.
     public let surroundingsWithValues: Surroundings
     /// Whether the target is, or belongs to, an item of a list. Nil when that cannot be told.
     public let isInListItem: Bool?
@@ -99,7 +99,7 @@ extension AccessibilityDriver {
         }
     }
 
-    private func reference(for target: Target?, in window: WindowRef, root: AXElement) throws -> ElementRef {
+    func reference(for target: Target?, in window: WindowRef, root: AXElement) throws -> ElementRef {
         let element: AXElement?
         switch target {
         case .element(let ref): return ref

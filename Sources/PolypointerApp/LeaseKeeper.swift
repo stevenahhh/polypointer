@@ -84,8 +84,8 @@ final class LeaseKeeper: Sendable {
             case .leased(_, let window?):
                 held.insert(window)
                 Task { await self.lookAfterLeasing(window) }
-            // Another agent may have it by now.
-            case .vacated(_, let window) where await !leasedWindows().contains(window):
+            // Another agent may have it by now, or have had it, and then its release may still run.
+            case .vacated(_, let window) where await !isInUse(window):
                 if held.remove(window) != nil { windowVacated(window) }
             default: break
             }
@@ -129,6 +129,11 @@ final class LeaseKeeper: Sendable {
     }
 
     private func watchOnceSelected(_ tab: WindowRef) { unwatchedTabs.withLock { _ = $0.insert(tab) } }
+
+    private func isInUse(_ window: WindowRef) async -> Bool {
+        let now = await host.snapshot()
+        return now.leaving.contains(window) || now.seats.contains { $0.lease == window }
+    }
 
     private func leasedWindows() async -> Set<WindowRef> { Set(await host.snapshot().seats.compactMap(\.lease)) }
 }

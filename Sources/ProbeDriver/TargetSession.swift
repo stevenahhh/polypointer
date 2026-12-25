@@ -42,6 +42,8 @@ final class TargetSession {
     private let listenFD: Int32
     private var connectionFD: Int32 = -1
     private var pending = Data()
+    private var reader: (any DispatchSourceRead)?
+    private var isPaused = false
     private var sources: [any DispatchSourceProtocol] = []
     private var waiters: [Waiter] = []
     private var nextRequestID = 1
@@ -63,16 +65,18 @@ final class TargetSession {
     }
 
     /// In the run directory, which gui-run removes even when this process was killed.
-    static var controlPath: String {
-        Run.runDirectory.map { $0 + "/control.sock" } ?? NSTemporaryDirectory() + "pp-\(getpid()).sock"
+    private static func controlPath(_ suffix: String) -> String {
+        Run.runDirectory.map { $0 + "/control\(suffix).sock" } ?? NSTemporaryDirectory() + "pp-\(getpid())\(suffix).sock"
     }
 
-    static func launch(tag: UInt64, log: GateLog, extraArguments: [String] = [], readyTimeout: Double = 15) async throws
-        -> TargetSession
-    {
+    /// `number` tells several of one run apart. gui-run and scripts/agent-test end them all, by the files `target*.pid`.
+    static func launch(
+        tag: UInt64, log: GateLog, number: Int = 1, extraArguments: [String] = [], readyTimeout: Double = 15
+    ) async throws -> TargetSession {
+        let suffix = number == 1 ? "" : "-\(number)"
         let url = targetURL
         guard FileManager.default.fileExists(atPath: url.path) else { throw ProbeError.targetMissing(url.lastPathComponent) }
-        let path = controlPath
+        let path = controlPath(suffix)
         let listenFD = try listen(at: path)
         let app: NSRunningApplication
         do {
@@ -86,7 +90,7 @@ final class TargetSession {
         }
         log.process(app.processIdentifier, role: .target)
         let session = TargetSession(pid: app.processIdentifier, log: log, socketPath: path, listenFD: listenFD)
-        Run.writeRunFile("target.pid", "\(session.pid)")
+        Run.writeRunFile("target\(suffix).pid", "\(session.pid)")
         Run.atExit { session.shutdown(restorePid: Run.restorePid) }
         guard let ready = await session.waitFor(from: 0, timeout: readyTimeout, { $0.kind == "ready" }) else {
             throw ProbeError.notReady
@@ -164,6 +168,9 @@ final class TargetSession {
                 _ = Self.waitForExit(pid, seconds: 2)
             }
         }
+        // A source that is released while it is suspended ends the process.
+        resumeReading()
+        reader = nil
         sources.forEach { $0.cancel() }
         sources.removeAll()
         if connectionFD >= 0 { close(connectionFD) }
@@ -200,6 +207,20 @@ final class TargetSession {
         source.setEventHandler { [weak self] in MainActor.assumeIsolated { self?.readAvailable() } }
         source.resume()
         sources.append(source)
+        reader = source
+    }
+
+    /// Lines of ProbeTarget wait until `resumeReading`, because each one wakes the main thread.
+    func pauseReading() {
+        guard !isPaused, let reader else { return }
+        reader.suspend()
+        isPaused = true
+    }
+
+    func resumeReading() {
+        guard isPaused, let reader else { return }
+        isPaused = false
+        reader.resume()
     }
 
     private func readAvailable() {

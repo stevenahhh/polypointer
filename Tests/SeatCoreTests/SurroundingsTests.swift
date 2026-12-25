@@ -42,6 +42,14 @@ import Testing
         let from = Surroundings(["Alice", "Team"]), to = Surroundings(["Trash"])
         #expect(from.joined(with: to).texts == ["Alice", "Trash", "Team"])
         #expect(from.joined(with: .unknown) == .unknown)
+        let hidden = Surroundings(["Name", "\u{200B}", "PIN"], hiddenValues: [1, 2], leftOut: 2)
+        #expect(hidden.texts == ["Name", "PIN"] && hidden.hiddenValues == [1] && hidden.leftOut == 3)
+        let both = Surroundings(["Send"]).joined(with: hidden).including(["x"])
+        #expect(both.texts == ["Send", "Name", "PIN"] && both.hiddenValues == [2] && both.leftOut == 3)
+        #expect(Surroundings(["a", "b"]).joined(with: hidden).leftOut == 4)
+        // The person was told that a value is hidden, and how many are left out says nothing about the target.
+        #expect(!Surroundings(["PIN"]).stillShows(Surroundings(["PIN"], hiddenValues: [0])))
+        #expect(Surroundings(["PIN"], leftOut: 1).stillShows(Surroundings(["PIN"])))
         #expect(Surroundings.unknown.joined(with: to) == .unknown)
     }
 

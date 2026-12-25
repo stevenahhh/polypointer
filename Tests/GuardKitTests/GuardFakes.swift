@@ -2,11 +2,13 @@ import CoreGraphics
 import Dispatch
 @_spi(PermitMint) import SeatCore
 import Synchronization
+import SystemKit
 @testable import GuardKit
 
 final class FakePerson: PersonInput {
     struct Doing {
         var isPressing: Bool? = false
+        var isPressingKey: Bool? = false
         var isComposing: Bool? = false
         var isSecureInputOn = false
         var held: Set<HeldInput> = []
@@ -21,6 +23,7 @@ final class FakePerson: PersonInput {
     func now(_ change: (inout Doing) -> Void) { doing.withLock { change(&$0) } }
 
     var isPressing: Bool? { doing.withLock { $0.isPressing } }
+    var isPressingKey: Bool? { doing.withLock { $0.isPressingKey } }
     var isSecureInputOn: Bool { doing.withLock { $0.isSecureInputOn } }
     func holds(_ input: HeldInput) -> Bool { doing.withLock { $0.held.contains(input) } }
     func isComposing() async -> Bool? {
@@ -120,9 +123,11 @@ final class FakeTarget: PointerTarget {
 }
 
 final class FakeProcessHands: ProcessHands {
-    let record = Record()
+    private let record: Record
+    private let start: ProcessStart?
+    init(_ record: Record, start: ProcessStart?) { (self.record, self.start) = (record, start) }
+    func processStart(_ pid: Int32) -> ProcessStart? { start }
     func post(_ event: CGEvent, to pid: Int32) { record.add("\(event.name) to \(pid)") }
-    func letGo(_ input: HeldInput, in sink: InputSink) { record.add("up \(input.name)") }
 }
 
 /// Real events that nobody posts.
@@ -140,6 +145,17 @@ extension CGEvent {
         CGEvent(mouseEventSource: CGEventSource(stateID: state), mouseType: type, mouseCursorPosition: point, mouseButton: .left)!
     }
 
+    static var scroll: CGEvent {
+        CGEvent(scrollWheelEvent2Source: CGEventSource(stateID: .privateState), units: .line, wheelCount: 1, wheel1: -3, wheel2: 0, wheel3: 0)!
+    }
+
+    /// Also for types that Core Graphics does not name.
+    static func typed(_ type: UInt32) -> CGEvent {
+        let event = move
+        event.type = CGEventType(rawValue: type)!
+        return event
+    }
+
     static func key(_ code: UInt16, isDown: Bool) -> CGEvent {
         CGEvent(keyboardEventSource: CGEventSource(stateID: .privateState), virtualKey: code, keyDown: isDown)!
     }
@@ -149,7 +165,9 @@ extension CGEvent {
         case (.mouseMoved, _): "move"
         case (.leftMouseDragged, _): "drag"
         case (.otherMouseDragged, _): "late"
+        case (.scrollWheel, _): "scroll"
         case (_, .press(let input)): "down \(input.name)"
+        case (_, .release(let input)): "up \(input.name)"
         default: "event \(type.rawValue)"
         }
     }
@@ -180,7 +198,11 @@ final class FakeHolds: HoldReporting {
         }
     }
 
-    func didRelease(_ hold: HoldID) { record.add("released \(hold.number)") }
+    let released = Signal()
+    func didRelease(_ hold: HoldID) {
+        record.add("released \(hold.number)")
+        released.fire()
+    }
 
     private let hurried = Mutex<[Duration]>([])
     /// How soon the watchdog was told to let go by itself.

@@ -159,10 +159,11 @@ BLURRED = {**CLICKED, "longestGapMs": 8.1}
 COMMANDED = {"pressed": 1, "mainIsB": 1, "commandsInPressedWindow": 1, "commandsInOtherWindow": 0, "activations": 0,
              "passedWindows": 0, "frontLost": 0}
 
+PRECONDITIONS.update(click=BEHIND, clickPlaces=BEHIND, commandMainB=BEHIND, repeatClick={**BEHIND, "bIsMain": True})
+
 
 def other_app(count=200, extra=(), series="count", **options):
-    return build(OTHER_APP, [("click", count, CLICKED, {}), *extra], preconditions=BEHIND, settings={"series": series},
-                 **options)
+    return build(OTHER_APP, [("click", count, CLICKED, {}), *extra], settings={"series": series}, **options)
 
 
 def every_sub(checker):
@@ -1246,7 +1247,11 @@ def all_cases(checker):
     go("a losing variant and its counterpart, whichever comes first", "same-app-focus", focus(variants=False, extra=[
         ("variants", 20, RECIPE, {"variant": "baseline"}),
         ("variants", 20, MISSED, {"variant": "noWindow", "pass": False})]), "go")
-    go("200 clicks into another application", OTHER_APP, other_app(), "go")
+    again = [("repeatClick", 100, CLICKED, {"variant": name}) for name in ("second", "third")]
+    places = [("clickPlaces", 40, CLICKED, {"variant": name}) for name in ("topLeft", "topRight", "bottomLeft", "bottomRight", "button")]
+    full = [*again, *places]
+    go("200 clicks into another application, the repeated clicks and the clicks at five places", OTHER_APP, other_app(extra=full), "go",
+       click="go", repeatClick="go", clickPlaces="go")
     go("199 clicks into another application", OTHER_APP, other_app(199), "untested")
     for name, change in (("a window that passed another application", {"passedWindows": 1}), ("an activation", {"activations": 1}),
                          ("a front that was lost after the click", {"frontLost": 1}),
@@ -1262,13 +1267,13 @@ def all_cases(checker):
         ("click", 1, CLICKED, {"without": ["targetInactive"]})]), "no-go", click="no-go")
     for name, count, blurred, want in (("do not count", 200, 200, "go"), ("do not fill a series", 199, 201, "untested"),
                                        ("beyond twice the planned number", 200, 201, "untested")):
-        go(f"passing clicks with a long gap {name}", OTHER_APP, other_app(count, extra=[("click", blurred, BLURRED, {})]),
+        go(f"passing clicks with a long gap {name}", OTHER_APP, other_app(count, extra=[("click", blurred, BLURRED, {}), *full]),
            want, click=want)
     @case("clicks with a long gap are tallied and make no batch short", 0, None, both(
         verdict(OTHER_APP, "go"), tally(OTHER_APP, "click", {"setAside:longestGapMs": 50})))
     def _(r):
-        return r.record(OTHER_APP, other_app(), build(OTHER_APP, [("click", 50, BLURRED, {})], number=2, planned=50,
-                        preconditions=BEHIND, settings={"series": "count"}))
+        return r.record(OTHER_APP, other_app(extra=full), build(OTHER_APP, [("click", 50, BLURRED, {})], number=2, planned=50,
+                        settings={"series": "count"}))
 
     go("a failed click with a long gap", OTHER_APP, other_app(extra=[
         ("click", 1, {**BLURRED, "deliveries": 0}, {"pass": False})]), "no-go", click="no-go")
@@ -1276,11 +1281,34 @@ def all_cases(checker):
         ("click", 1, {k: v for k, v in CLICKED.items() if k != "longestGapMs"}, {"notMeasured": {"longestGapMs": "not read"}})]),
         1, "longestGapMs not measured")
     one("a survey of other applications never counts", OTHER_APP, other_app(series="survey"), 1, "settings.series")
+    go("only second clicks were made", OTHER_APP, other_app(extra=[
+        ("repeatClick", 200, CLICKED, {"variant": "second"}), *places]), "untested", click="untested", repeatClick="untested")
+    go("a window that did not stay the main one", OTHER_APP, other_app(extra=[
+        *full, ("repeatClick", 1, CLICKED, {"variant": "third", "without": ["bIsMain"]})]), "no-go",
+       click="untested", repeatClick="no-go")
+    go("clicks at four of five places", OTHER_APP, other_app(extra=[*again, *places[:4], *places[:1]]), "untested",
+       click="untested", clickPlaces="untested")
+    go("a click on the button that activated the application", OTHER_APP, other_app(extra=[
+        *full, ("clickPlaces", 1, {**CLICKED, "activations": 1}, {"variant": "button", "pass": False})]), "no-go",
+       click="untested", clickPlaces="no-go")
+    go("a third click that was swallowed", OTHER_APP, other_app(extra=[*full, (
+        "repeatClick", 1, {**CLICKED, "deliveries": 0}, {"variant": "third", "pass": False})]), "no-go",
+       click="untested", repeatClick="no-go")
+    go("a front that was lost after a first click, which shows as a skipped second click", OTHER_APP, other_app(extra=[
+        *full, ("repeatClick", 1, CLICKED, {"variant": "second", "without": ["driverInFront"]})]), "no-go",
+       click="untested", repeatClick="no-go")
+    go("a corner that swallowed the click", OTHER_APP, other_app(extra=[*full, (
+        "clickPlaces", 1, {**CLICKED, "deliveries": 0}, {"variant": "topRight", "pass": False})]), "no-go",
+       click="untested", clickPlaces="no-go")
+    go("a survey that left out the clicks at five places", OTHER_APP, other_app(extra=again), "untested",
+       click="untested", clickPlaces="untested")
+    go("a survey that left out the repeated clicks", OTHER_APP, other_app(extra=places), "untested",
+       click="untested", repeatClick="untested")
     both_controls = [("commandMainB", 50, COMMANDED, {"variant": name}) for name in ("button", "toolbar", "checkBox")]
-    go("commands stay in the main window", OTHER_APP, other_app(extra=both_controls), "go", commandMainB="go")
+    go("commands stay in the main window", OTHER_APP, other_app(extra=[*full, *both_controls]), "go", commandMainB="go")
     go("only buttons were tried", OTHER_APP, other_app(extra=[
-        ("commandMainB", 150, COMMANDED, {"variant": "button"})]), "go", commandMainB="untested")
-    go("a command that went elsewhere does not decide the clicks", OTHER_APP, other_app(extra=[*both_controls, (
+        *full, ("commandMainB", 150, COMMANDED, {"variant": "button"})]), "go", commandMainB="untested")
+    go("a command that went elsewhere does not decide the clicks", OTHER_APP, other_app(extra=[*full, *both_controls, (
         "commandMainB", 1, {**COMMANDED, "commandsInPressedWindow": 0, "commandsInOtherWindow": 1},
         {"variant": "toolbar", "pass": False})]), "go", commandMainB="no-go")
     failed_call = "the accessibility call failed"

@@ -10,6 +10,7 @@ struct FocusRig {
     }
 
     let session: TargetSession
+    let layout: ProbeEvent
     let spots: (covered: FocusSpot, exposed: FocusSpot)
     let hands: LiveFocusHands
     let numberOfA: Int
@@ -39,7 +40,7 @@ struct FocusRig {
             guard let a = windows?["A"]?["number"] as? Int, let frame = windows?["B"].flatMap({ FocusSpot.rect($0["frame"]) })
             else { throw FocusMissing("layout: the number of A or the frame of B is missing") }
             return .ready(FocusRig(
-                session: session, spots: spots, hands: try search.hands.get(), numberOfA: a, frameOfB: frame))
+                session: session, layout: layout, spots: spots, hands: try search.hands.get(), numberOfA: a, frameOfB: frame))
         } catch {
             return .over(stop(error, log))
         }

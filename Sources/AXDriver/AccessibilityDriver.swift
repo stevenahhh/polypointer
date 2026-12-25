@@ -386,7 +386,7 @@ public final class AccessibilityDriver: Sendable {
 
 /// Why something could not be read, or why an action did not begin.
 enum Problem: Error, Hashable {
-    case permissionMissing, gone, notShown, tabNotSelected, tabBar, ambiguous, changing, stale, textsChanged, indistinct, tooLarge, humanPresent, commandGoesElsewhere, unsupported, noAnswer, cancelled
+    case permissionMissing, gone, notShown, tabNotSelected, tabBar, ambiguous, changing, stale, textsChanged, indistinct, tooLarge, humanPresent, commandGoesElsewhere, otherControl, unsupported, noAnswer, cancelled
 
     init(_ error: any Error, isTrusted: Bool) {
         switch error {
@@ -408,7 +408,7 @@ enum Problem: Error, Hashable {
         case .stale, .textsChanged: .staleElement
         case .indistinct: .indistinctElement
         case .tooLarge: .windowTooLarge
-        case .notShown, .changing, .humanPresent, .commandGoesElsewhere, .unsupported, .noAnswer, .cancelled: .notReadable
+        case .notShown, .changing, .humanPresent, .commandGoesElsewhere, .otherControl, .unsupported, .noAnswer, .cancelled: .notReadable
         }
     }
 }

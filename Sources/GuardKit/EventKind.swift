@@ -3,7 +3,10 @@ import CoreGraphics
 /// What an event does to a button or key. The guard reads it from the event, so nobody can press something by
 /// calling it a movement.
 enum EventKind: Equatable {
-    case press(HeldInput), release(HeldInput), other
+    /// A movement with a button down counts as one too.
+    case press(HeldInput), release(HeldInput), move
+    /// Scrolls, tablets, gestures and whatever has no name: nobody knows what they do to the pointer, so they are not posted.
+    case unlisted
 }
 
 extension CGEvent {
@@ -23,14 +26,15 @@ extension CGEvent {
             // A modifier that is not known counts as pressed.
             let isUp = Self.modifiers[code].map { !flags.contains($0) } ?? false
             return isUp ? .release(.key(code: code, flags: 0)) : .press(.key(code: code, flags: 0))
-        default: return .other
+        case .mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged: return .move
+        default: return .unlisted
         }
     }
 
     /// Whether it takes the pointer to its place, and with it whatever is held.
     var movesPointer: Bool {
-        switch type {
-        case .mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged, .leftMouseDown, .rightMouseDown, .otherMouseDown: true
+        switch kind {
+        case .move, .press(.button): true
         default: false
         }
     }

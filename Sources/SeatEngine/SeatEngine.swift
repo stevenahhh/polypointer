@@ -19,15 +19,19 @@ public actor SeatEngine: CursorStream {
 
     private var seats: [SeatID: Seat] = [:]
     private var leaseHolders: [WindowRef: SeatID] = [:]
-    /// Input not confirmed released, per window. Such a window is never leased to another seat,
-    /// and once it leaves its seat it stays out of leasing until the window closes.
+    /// Input not confirmed released, per window. Such a window is never leased to another seat, and once it leaves
+    /// its seat it stays out of leasing until the release has returned.
     private var stuckInput: [WindowRef: Set<BackendKind>] = [:]
     /// Releases still running, at most one per seat and backend, with the callers waiting for each.
     /// While one runs, that backend gets no new action from that seat.
     private var releasing: [ReleaseKey: [ReleaseWait]] = [:]
     private let releases = InputReleases()
-    /// Windows that left their seat, until `vacated` was told.
-    private var leaving: Set<WindowRef> = []
+    /// Windows that left their seat, until `vacated` was told. Nobody leases them before that, also when they closed:
+    /// an app can hide a closed window and show it again.
+    private var leaving: [UInt64: Departure] = [:]
+    private var nextDeparture: UInt64 = 0
+    /// Of the windows that a seat holds.
+    private var leases: [WindowRef: Lease] = [:]
     private(set) var stopCause: StopCause?
     /// Why nobody may act right now, whatever was reported before.
     private let session: @Sendable () -> StopCause?
@@ -67,7 +71,7 @@ public actor SeatEngine: CursorStream {
                 EngineSnapshot.Seat(id: id, lease: seat.lease, runningAction: seat.action?.intent)
             },
             stuckInput: stuckInput,
-            leaving: leaving.union(leaseHolders.filter { seats[$0.value] == nil }.keys)
+            leaving: Set(leaving.values.map(\.window)).union(leaseHolders.filter { seats[$0.value] == nil }.keys)
         )
     }
 
@@ -118,10 +122,16 @@ public actor SeatEngine: CursorStream {
         let holder = leaseHolders[candidate.window]
         if let holder, holder != id { throw .heldByAnotherSeat }
         if holder == nil, candidate.otherTabs.contains(where: { leaseHolders[$0].map { $0 != id } == true }) { throw .otherTabHeld }
-        if holder == nil, stuckInput[candidate.window] != nil { throw .inputNotReleased }
+        if holder == nil, leaving.values.contains(where: { $0.mayBe(candidate) }) { throw .inputNotReleased }
         if let previous = seat.lease, previous != candidate.window { vacate(previous, from: id) }
+        // What is left belongs to a window that is gone and had the same number.
+        if holder == nil {
+            stuckInput[candidate.window] = nil
+            leases[candidate.window] = Lease(earlierReleases: Set(releases.running(for: id).values))
+        }
         seats[id]?.lease = candidate.window
         leaseHolders[candidate.window] = id
+        leases[candidate.window]?.identity = candidate.identity
         hub.emit(.leased(id, candidate.window))
     }
 
@@ -142,15 +152,14 @@ public actor SeatEngine: CursorStream {
         return true
     }
 
-    /// The window catalog reports a closed window: the action in flight on it stops, its lease
-    /// ends and any record of stuck input in it is dropped. The permit is void before this waits for the engine.
+    /// The window catalog reports a closed window: the action in flight on it stops and its lease ends. Input that
+    /// was not released still keeps it out of leasing. The permit is void before this waits for the engine.
     public nonisolated func windowClosed(_ window: WindowRef) async {
         stopEpoch.running.end(in: window, for: .windowClosed)
         await forget(window)
     }
 
     private func forget(_ window: WindowRef) {
-        stuckInput[window] = nil
         guard let holder = leaseHolders[window] else { return }
         seats[holder]?.action?.interrupt(.windowClosed)
         vacate(window, from: holder)
@@ -194,24 +203,29 @@ public actor SeatEngine: CursorStream {
             seats[id]?.linkSite = nil
             hub.emit(.leased(id, nil))
         }
-        leaving.insert(window)
-        if let action = seats[id]?.action { action.lostWindow = true } else { tellVacated(window, by: id) }
+        nextDeparture += 1
+        leaving[nextDeparture] = Departure(window: window, seat: id, lease: leases.removeValue(forKey: window) ?? Lease())
+        if let action = seats[id]?.action { action.departure = nextDeparture } else { tellVacated(nextDeparture, by: id) }
     }
 
     /// The wait for a release is bounded, but the release goes on after it, and until it returns a backend may
     /// still work in the window.
-    private func tellVacated(_ window: WindowRef, by id: SeatID) {
-        let running = releases.running(for: id)
-        guard !running.isEmpty else { return endLeaving(window, by: id) }
+    private func tellVacated(_ departure: UInt64, by id: SeatID) {
+        guard let lease = leaving[departure]?.lease else { return }
+        let running = releases.running(for: id).values.filter(lease.covers)
+        guard !running.isEmpty else { return endLeaving(departure) }
         Task.detached { [weak self] in
             for release in running { await release.value }
-            await self?.endLeaving(window, by: id)
+            await self?.endLeaving(departure)
         }
     }
 
-    private func endLeaving(_ window: WindowRef, by id: SeatID) {
-        leaving.remove(window)
-        hub.emit(.vacated(id, window))
+    private func endLeaving(_ departure: UInt64) {
+        guard let ended = leaving.removeValue(forKey: departure) else { return }
+        if leaseHolders[ended.window] == nil, !leaving.values.contains(where: { $0.window == ended.window }) {
+            stuckInput[ended.window] = nil
+        }
+        hub.emit(.vacated(ended.seat, ended.window))
     }
 
     /// Does not wait for the engine. No permit authorizes an event any more, so nothing is posted after the
@@ -297,7 +311,7 @@ public actor SeatEngine: CursorStream {
                 stopEpoch.running.remove(action.validity)
                 if seats[id]?.action === action { seats[id]?.action = nil }
                 action.ended.settle(())
-                if action.lostWindow { tellVacated(window, by: id) }
+                if let departure = action.departure { tellVacated(departure, by: id) }
             }
         } else {
             result = receipt(id, intent, .refused(.leaseLost))
@@ -330,7 +344,7 @@ public actor SeatEngine: CursorStream {
     /// A release of a backend that is still releasing this seat joins the running call: the permit
     /// was sealed before that call started and none is minted while it runs, so it covers all of
     /// the seat's input, if the backend orders its events as `InputBackend.releaseAll` asks. Input
-    /// not confirmed released is recorded against the window while the seat still holds it.
+    /// not confirmed released is recorded against the window, also when it closed meanwhile.
     private func releaseInput(seat: SeatID, window: WindowRef?, kinds: [BackendKind]) async -> Set<BackendKind> {
         guard !kinds.isEmpty else { return [] }
         let clock = self.clock
@@ -359,14 +373,26 @@ public actor SeatEngine: CursorStream {
         timer.cancel()
         let unreleased = wait.pending
         for kind in unreleased { releasing[ReleaseKey(seat: seat, kind: kind)]?.removeAll { $0 === wait } }
-        if let window, !unreleased.isEmpty, leaseHolders[window] == seat {
-            stuckInput[window, default: []].formUnion(unreleased)
+        if let window {
+            let running = releases.running(for: seat)
+            func record(in lease: Lease?) -> Bool {
+                let own = unreleased.filter { kind in running[kind].map { lease?.covers($0) == true } ?? false }
+                if !own.isEmpty { stuckInput[window, default: []].formUnion(own) }
+                return !own.isEmpty
+            }
+            if leaseHolders[window] == seat {
+                _ = record(in: leases[window])
+            } else if leaseHolders[window] == nil,
+                      record(in: leaving.values.first { $0.window == window && $0.seat == seat }?.lease),
+                      let stuck = stuckInput[window] {
+                hub.emit(.inputStuck(window, unreleased: stuck))
+            }
         }
         return unreleased
     }
 
     /// A backend's release returned, in time or late. The window the seat still holds is no longer
-    /// stuck for it; a window that already left the seat stays quarantined until it closes.
+    /// stuck for it. One that already left the seat is free when all its releases have returned, see `endLeaving`.
     private func releaseFinished(_ key: ReleaseKey) {
         guard let waits = releasing.removeValue(forKey: key) else { return }
         if let window = leaseHolders.first(where: { $0.value == key.seat })?.key {
@@ -386,6 +412,29 @@ private final class ReleaseWait {
     let arbiter = Arbiter<Void>()
 
     init(pending: Set<BackendKind>) { self.pending = pending }
+}
+
+private struct Lease {
+    var identity: UInt64?
+    /// Releases of the seat that ran already when it leased the window. Their backends get no action from the seat
+    /// until they return, so none of them is of input in this window.
+    var earlierReleases: Set<Task<Void, Never>> = []
+
+    func covers(_ release: Task<Void, Never>) -> Bool { !earlierReleases.contains(release) }
+}
+
+/// A window that left its seat, whose input may not be released yet.
+private struct Departure {
+    let window: WindowRef
+    let seat: SeatID
+    let lease: Lease
+
+    /// False only when it is certain that the candidate is another window with the same number.
+    func mayBe(_ candidate: LeaseCandidate) -> Bool {
+        guard window == candidate.window else { return false }
+        guard let identity = lease.identity, let other = candidate.identity else { return true }
+        return identity == other
+    }
 }
 
 private struct Seat {

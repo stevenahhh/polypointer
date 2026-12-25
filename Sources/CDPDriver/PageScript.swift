@@ -630,10 +630,10 @@ enum PageScript {
       const textsAround = (el, scope, budget) => {
         const found = [], states = [], levels = new Map();
         for (let at = el; at && at !== scope; at = parentOf(at)) levels.set(at, levels.size);
-        let length = 0, run = '', rank = levels.size, inControl = false, isWhole = true;
+        let length = 0, run = '', rank = levels.size, inControl = false, isWhole = true, inLabel = false, owner = null;
         const add = (text) => {
           const shown = squash(text);
-          if (shown) found.push({ text: shown, inControl, rank });
+          if (shown && !inLabel) found.push({ text: shown, inControl, rank, owner });
           length += shown.length;
         };
         const flush = () => { add(run); run = ''; };
@@ -648,16 +648,20 @@ enum PageScript {
           const style = styleOf(node), tag = tagOf(node), role = roleOf(node);
           if (style.display === 'none') return;
           if (isField(node)) states.push(versionOf(node));
-          if (hides(node)) return;
-          if (isTextField(node)) {
+          if (isTextField(node) || (hides(node) && isField(node))) {
             flush();
-            const name = nameOf(node, role), isNamedBeside = list(get(node, 'labels')).length > 0;
-            const field = name && { label: isNamedBeside ? '' : name, words: wordsOf(node), value: get(node, 'value') };
-            if (field) found.push({ text: field.label, field, inControl, rank });
+            // Without a name of its own a field takes the text directly before it, which is then not told twice.
+            const before = found.at(-1), isBefore = before && !before.field && before.owner === get(node, 'parentElement');
+            const label = nameOf(node, role) || (isBefore ? found.pop().text : ''), secret = hides(node);
+            found.push({ text: label, field: { label, secret, words: wordsOf(node) || '', value: secret ? '' : get(node, 'value') }, inControl, rank });
             return;
           }
-          const isShown = style.visibility === 'visible', before = [rank, inControl], isJoined = JOINED.has(tag);
-          if (!isJoined) { flush(); rank = levels.get(node) ?? rank; }
+          if (hides(node)) return;
+          const isShown = style.visibility === 'visible', before = [rank, inControl, inLabel, owner], isJoined = JOINED.has(tag);
+          if (!isJoined) { flush(); rank = levels.get(node) ?? rank; owner = node; }
+          // The words of a label are told as the name of its field.
+          const labelled = tag === 'label' && get(node, 'control');
+          inLabel ||= Boolean(labelled) && isTextField(labelled) && contains(scope, labelled);
           inControl ||= role === 'button';
           const inner = isFrame(node) && frameDocument(node), area = call(node, 'getBoundingClientRect');
           const isDrawn = isShown && area.width > 1 && area.height > 1;
@@ -673,16 +677,17 @@ enum PageScript {
             for (const child of childrenOf(node)) visit(child, isShown);
             drawn(node, '::after');
           }
-          if (!isJoined) { flush(); [rank, inControl] = before; }
+          if (!isJoined) { flush(); [rank, inControl, inLabel, owner] = before; }
         };
         visit(scope, true);
         flush();
         if (!isWhole || budget.nodes < 0 || length > budget.length) return null;
         const told = (isRest) => found.filter((item) => item.inControl === isRest).sort((a, b) => a.rank - b.rank);
-        const plain = (items) => items.map(({ text }) => text).filter(Boolean), texts = told(false);
+        const plain = (items) => items.map(({ text }) => text).filter(Boolean), texts = told(false), named = texts.filter(({ text }) => text);
         // With the values of fields, for the person alone. Outside, those that may be secret are left out.
         const valued = texts.some(({ field }) => field) ? texts.map(({ text, field }) => field ?? text) : null;
-        return { texts: plain(texts), valued, rest: plain(told(true)), states: states.join(' ') };
+        return { texts: plain(texts), valued, secret: named.map(({ field }, place) => (field?.secret ? place : -1)).filter((place) => place >= 0),
+          fieldWords: named.map(({ field }) => field?.words ?? null), unsaid: texts.length - named.length, rest: plain(told(true)), states: states.join(' ') };
       };
       // Whether the element belongs to an item of a list, and what tells what it is about: the texts of the item, or of
       // the dialog or form around it, or of the smallest part of the page around it that shows any other text.

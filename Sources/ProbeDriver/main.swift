@@ -22,6 +22,7 @@ let commands: [String: @MainActor ([String]) async -> Int32] = [
     "events": Events.run,
     "second-mouse": SecondMouse.run,
     "accelerators": Accelerators.run,
+    "agent-host": AgentHost.run,
 ]
 
 let arguments = Array(CommandLine.arguments.dropFirst())

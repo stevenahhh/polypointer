@@ -359,8 +359,10 @@ struct HostilePageTests {
             """) { live in
             let send = Target.element(try await live.element("Send").ref)
             let signals = try #require(await live.driver.signals(for: send, in: live.window))
-            #expect(signals.surroundings.texts == ["Amount", "Name", "PIN"])
-            #expect(signals.surroundingsWithValues?.texts == ["Amount", "500", "Name"])
+            #expect(signals.surroundings.texts == ["Amount", "Name", "PIN"] && signals.surroundings.hiddenValues == [2])
+            #expect(signals.surroundings.leftOut == 1, "the password field")
+            let shown = try #require(signals.surroundingsWithValues)
+            #expect(shown.texts == ["Amount: 500", "Name: Anna", "PIN"] && shown.hiddenValues == [2] && shown.leftOut == 1)
             let seen = try await live.driver.observe(live.window)
             #expect(seen.elements.allSatisfy { $0.value == nil })
             _ = try await live.page("(a.value='900',1)")

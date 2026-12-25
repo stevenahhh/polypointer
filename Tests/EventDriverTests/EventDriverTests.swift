@@ -124,7 +124,7 @@ private final class Targets: EventTargets {
         var lastError: ActionError?
         var proof = Proof.verified(Observation("changed"))
         var comparesTexts = true
-        /// How long ago the look ended when the engine is asked.
+        /// How long ago the texts were read when the engine is asked.
         var age = Duration.zero
         var duringLast: @Sendable () async -> Void = {}
         var duringEffect: @Sendable () async -> Void = {}
@@ -134,7 +134,7 @@ private final class Targets: EventTargets {
         let state: State
         let texts: TextsLook
         var identity: String { state.identity }
-        var endedAt: Moment { Moment(sinceOrigin: .zero - state.age) }
+        var textsReadAt: Moment { Moment(sinceOrigin: .zero - state.age) }
         var point: CGPoint { CGPoint(x: 5, y: 6) }
         func again(until deadline: Moment) async throws(ActionError) -> any EventLook {
             await state.duringLast()

@@ -32,6 +32,7 @@ extension AccessibilityDriver {
             if case .press? = (try? gathered.get())?.act { needsCommands = maySendCommand(target) }
             if case .clickByEvent = operation { needsCommands = clickMaySendCommand(target) }
             if let section = first?.basis.section { try checkSection(section, of: target) }
+            let textsReadAt = clock.now
             // An element that is another one by now is stale, whatever else was wrong with it.
             let content = try check(target, root: root, evidence: (try? gathered.get())?.basis.evidence ?? [], mustBeUnchanged: mustBeUnchanged)
             guard let facts = try gathered.get() else { return nil }
@@ -47,7 +48,7 @@ extension AccessibilityDriver {
                 needsMain = true
             }
             return LookBefore(
-                act: facts.act, element: facts.element, basis: facts.basis, seen: seen, human: human, needsMain: needsMain)
+                act: facts.act, element: facts.element, basis: facts.basis, seen: seen, human: human, needsMain: needsMain, textsReadAt: textsReadAt)
         } catch let failure as AXCallFailure where failure == .invalidElement {
             throw Problem.stale
         }
@@ -294,6 +295,8 @@ struct LookBefore: Sendable {
     let human: AccessibilityDriver.HumanState
     /// The window has to become the main one of its app before the press.
     let needsMain: Bool
+    /// Directly after the last look had compared the texts. The rest of a look can take long in a slow app.
+    let textsReadAt: Moment
 
     /// What this look did, and not what it was asked to do: there is a section only when its texts were compared.
     var texts: TextsLook { basis.section == nil ? .notCompared : .compared }

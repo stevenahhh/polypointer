@@ -8,7 +8,7 @@ public enum WholeNumbers {
         let codes = "usd|krw|eur|jpy|gbp|cny|chf|aud|cad|hkd|nzd|sgd|inr|sek|nok|dkk|pln|czk|brl|mxn|try|rub|twd|thb|vnd"
         let words = "hundred|thousand|million|billion|trillion|lakh|crore|won|dollars?|euros?|pounds?|yen|yuan|cents?|percent|\(codes)"
         let korean = "[십백천만억조]+(?: ?(?:원|달러|유로|엔|위안))?|원|달러|유로|엔|위안|퍼센트|[十百千万億兆萬亿]+[円元]?|[円元]"
-        let currency = "(?:(?<![a-z])(?:us|ca|au|hk|nz|r))?\\p{Sc}|(?<!\\p{L})(?:\(codes))(?![a-z])"
+        let currency = "(?:(?<![a-z])(?:us|ca|au|hk|nz|r))?\\p{Sc}|(?<!\\p{Latin})(?:\(codes))(?![a-z])"
         // One sign can stand between the digits, as in "1,250,000", "1 250 000" and "110-234".
         let digits = "\\p{N}+(?:[^\\p{L}\\p{N}]\\p{N}+)*"
         // Written together a short unit or one letter belongs to it, as in "10GB" and "1.5M".

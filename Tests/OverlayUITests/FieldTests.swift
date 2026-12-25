@@ -54,10 +54,10 @@ struct FieldTests {
         }
     }
 
-    /// The end that the prompt gets of a long text is not the real one: here it is "Fee: 12,500".
+    /// The end that the prompt gets of a long text is not the real one.
     @Test func aTextThatWasCutBeforeGoesOnAndEndsWithNoAmount() throws {
         let around = Surroundings([String(repeating: "Transfers are final. ", count: 9) + "Fee: 12,500,000 won"])
-        try #require(around.texts?.first?.hasSuffix("Fee: 12,500") == true)
+        try #require(around.texts?.first?.hasSuffix("Fee:\u{2026}") == true)
         let content = PromptContent(
             .action(Fixture.request(label: "Transfer", surroundings: around)),
             names: SeatNames(directory: FakeDirectory(), text: Localizer(preferences: ["en"])), styles: TextStyles()

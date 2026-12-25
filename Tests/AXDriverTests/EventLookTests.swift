@@ -15,13 +15,13 @@ import Testing
     }
 
     private func look(
-        _ kind: AXEventKind = .click, at target: Target? = nil, expect: Condition? = nil
+        _ kind: AXEventKind = .click, at target: Target? = nil, expect: Condition? = nil, mustBeUnchanged: Bool = false
     ) async throws -> Result<AXEventLook, ActionError> {
         let place = if let target { target } else { Target.element(try await harness.ref("Canvas")) }
         return try await within { [harness] in
             do throws(ActionError) {
                 return .success(try await harness.driver.look(
-                    before: kind, at: place, in: FakeApp.leased, expect: expect, until: harness.clock.now + Harness.timeout))
+                    before: kind, at: place, in: FakeApp.leased, expect: expect, mustBeUnchanged: mustBeUnchanged, until: harness.clock.now + Harness.timeout))
             } catch { return .failure(error) }
         }
     }
@@ -137,6 +137,25 @@ import Testing
         let first = try await test.look().get()
         test.app.change { $0.hit = FakeApp.humanWindow }
         #expect(try await test.error(test.again(first)) == .notDispatched(.otherControl))
+    }
+
+    /// After an approval, also a text that does not tell the view from others.
+    @Test(arguments: [AXEventKind.click, .scroll], [true, false])
+    func theTextsAroundTheViewAreComparedWhenTheyMustBeUnchanged(_ kind: AXEventKind, mustBeUnchanged: Bool) async throws {
+        app.add(40, "AXGroup")
+        app.add(41, "AXStaticText", value: .text("Alice"), to: 40)
+        app.add(9, "AXGroup")
+        app.add(11, "AXStaticText", value: .text("Draft"), to: 9)
+        app.add(10, "AXGroup", label: "Canvas", to: 9)
+        app.change { $0.hit = 10 }
+        let ref = try await harness.ref("Canvas")
+        if mustBeUnchanged { #expect(try await error(look(kind, at: .element(ref), mustBeUnchanged: true)) != nil, "nobody has judged it yet") }
+        _ = try await harness.signals(ref)
+        let first = try await look(kind, at: .element(ref), mustBeUnchanged: mustBeUnchanged).get()
+        let same = try await again(first).get()
+        #expect([first.texts, same.texts] == (mustBeUnchanged ? [.compared, .compared] : [.notCompared, .notCompared]))
+        app.change { $0.change(41) { $0.value = .text("Bob") } }
+        #expect(try await error(again(first)) == (mustBeUnchanged ? .notDispatched(.surroundingsChanged) : nil))
     }
 
     @Test func aScrollIsProvenOnlyByThePositionOfTheBar() async throws {

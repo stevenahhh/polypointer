@@ -105,12 +105,14 @@ private final class Targets: EventTargets {
         var firstError: ActionError?
         var lastError: ActionError?
         var proof = Proof.verified(Observation("changed"))
+        var comparesTexts = true
         var duringLast: @Sendable () async -> Void = {}
         var duringEffect: @Sendable () async -> Void = {}
     }
 
     struct Look: EventLook {
         let state: State
+        let texts: TextsLook
         var identity: String { state.identity }
         var point: CGPoint { CGPoint(x: 5, y: 6) }
         func again(until deadline: Moment) async throws(ActionError) -> any EventLook {
@@ -127,10 +129,10 @@ private final class Targets: EventTargets {
     private let state = Mutex(State())
     func change(_ body: (inout State) -> Void) { state.withLock { body(&$0) } }
 
-    func look(at target: Target, in window: WindowRef, toClick: Bool, expect: Condition?, until deadline: Moment) async throws(ActionError) -> any EventLook {
+    func look(at target: Target, in window: WindowRef, toClick: Bool, expect: Condition?, mustBeUnchanged: Bool, until deadline: Moment) async throws(ActionError) -> any EventLook {
         let state = state.withLock { $0 }
         if let error = state.firstError { throw error }
-        return Look(state: state)
+        return Look(state: state, texts: mustBeUnchanged && state.comparesTexts ? .compared : .notCompared)
     }
 }
 
@@ -221,12 +223,15 @@ private extension Result where Success == Delivery, Failure == ActionError {
         #expect(h.record.all == [])
     }
 
-    @Test func anApprovedActionIsRefusedBecauseNobodyComparedTheTexts() async {
-        let h = Harness()
+    @Test func anApprovedActionGoesOutOnlyIfItsTextsWereCompared() async {
         for intent in [click, .scroll(element, dx: 0, dy: 30)] {
-            #expect(await h.perform(intent, isApproved: true).error == .notDispatched(.textsNotCompared))
+            let h = Harness()
+            #expect(await h.perform(intent, isApproved: true).isVerified == true)
+            let blind = Harness()
+            blind.targets.change { $0.comparesTexts = false }
+            #expect(await blind.perform(intent, isApproved: true).error == .notDispatched(.textsNotCompared))
+            #expect(blind.record.all == [] && blind.validity.events == 0)
         }
-        #expect(h.record.all == [] && h.validity.events == 0)
     }
 
     @Test func aLongWayIsScrolledInSmallSteps() async {

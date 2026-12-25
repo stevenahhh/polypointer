@@ -16,8 +16,6 @@ public final class EventDriver: InputBackend {
     /// What was measured at once.
     private static let linesAtOnce = 3
     private static let settleTime = Duration.seconds(1)
-    /// No look here compares the texts around a target with the approved ones, so an approved action is refused.
-    private static let texts = TextsLook.notCompared
     /// An app can come to the front a moment after the click did what it should.
     private static let watchTime = Duration.milliseconds(300)
     /// How long before the event the person can have begun a switch that shows only after it.
@@ -64,7 +62,8 @@ public final class EventDriver: InputBackend {
             throw .notDispatched(.unsupported)
         }
         let first = try await targets.look(
-            at: request.target, in: permit.window, toClick: request.act == .click, expect: request.expect, until: permit.deadline
+            at: request.target, in: permit.window, toClick: request.act == .click, expect: request.expect,
+            mustBeUnchanged: permit.textsMustBeUnchanged, until: permit.deadline
         )
         let (_, app, start) = try see(permit.window)
         let view = EventMemory.View(window: permit.window, identity: first.identity)
@@ -85,14 +84,14 @@ public final class EventDriver: InputBackend {
             defer { stopWatch.end() }
             last = try await first.again(until: permit.deadline)
             before = try see(permit.window).scene
-            let ticket = try verify.authorize(permit, texts: Self.texts, toPress: true)
+            let ticket = try verify.authorize(permit, texts: last.texts, toPress: true)
             guard flight.beginPosting() else { throw .stopped }
             try verify.click(prepared, ticket)
         case .scroll(let lines):
             last = try await first.again(until: permit.deadline)
             before = try see(permit.window).scene
             let spot = WindowSpot(window: permit.window, start: start, point: first.point)
-            try scroll(lines, at: spot, permit, flight)
+            try scroll(lines, at: spot, permit, last.texts, flight)
         }
         // The button is up, so a release has nothing to wait for.
         flights.finish(flight, for: permit.seat)
@@ -120,7 +119,7 @@ public final class EventDriver: InputBackend {
     }
 
     private func scroll(
-        _ lines: Int, at spot: WindowSpot, _ permit: borrowing ActionPermit, _ flight: Flight
+        _ lines: Int, at spot: WindowSpot, _ permit: borrowing ActionPermit, _ texts: TextsLook, _ flight: Flight
     ) throws(ActionError) {
         guard flight.beginPosting() else { throw .stopped }
         var left = lines
@@ -128,7 +127,7 @@ public final class EventDriver: InputBackend {
             let step = min(left, Self.linesAtOnce)
             do throws(ActionError) {
                 // Down is negative in an event.
-                try verify.scroll(lines: -step, at: spot, verify.authorize(permit, texts: Self.texts, toPress: false))
+                try verify.scroll(lines: -step, at: spot, verify.authorize(permit, texts: texts, toPress: false))
             } catch {
                 guard left < lines, case .notDispatched = error else { throw error }
                 throw .dispatchedUnverified(Observation("only a part of the way was scrolled"))
@@ -164,9 +163,10 @@ private extension Proof {
 /// What the driver has to know about a control. The app fills it, because drivers do not know each other.
 public protocol EventTargets: Sendable {
     /// Throws unless the control at the target is the one that was judged, and may be clicked in this window. One that
-    /// opens a menu may never be: the menu could come up over the windows of the person.
+    /// opens a menu may never be: the menu could come up over the windows of the person. With `mustBeUnchanged` the texts
+    /// around the control are compared with those that were judged, in this look and in the last one.
     func look(
-        at target: Target, in window: WindowRef, toClick: Bool, expect: Condition?, until deadline: Moment
+        at target: Target, in window: WindowRef, toClick: Bool, expect: Condition?, mustBeUnchanged: Bool, until deadline: Moment
     ) async throws(ActionError) -> any EventLook
 }
 
@@ -175,6 +175,8 @@ public protocol EventLook: Sendable {
     var identity: String { get }
     /// From the upper left corner of the window.
     var point: CGPoint { get }
+    /// What this look did about the texts around the control, and not what it was asked to do.
+    var texts: TextsLook { get }
     /// Directly before the event. Throws when the control, its place or the texts around it changed.
     func again(until deadline: Moment) async throws(ActionError) -> any EventLook
     /// Whether the event did something, by the rules of the contract.

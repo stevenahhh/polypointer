@@ -51,10 +51,15 @@ import Testing
         #expect(found.unread == [.label] && found.unanswered.isEmpty)
     }
 
-    @Test func aNameThatWasFoundIsNeverUnanswered() throws {
+    @Test func aNameThatWasFoundFirstIsNeverUnanswered() throws {
         #expect(try read(["AXTitle": "Press" as NSString, "AXDescription": failed(.failure)], role: "AXButton").unanswered.isEmpty)
-        let found = try read(["AXDescription": failed(.failure), "AXPlaceholderValue": "Search" as NSString], role: "AXTextField")
+        let found = try read(["AXPlaceholderValue": "Search" as NSString], role: "AXTextField")
         #expect(found.label == "Search" && found.unanswered.isEmpty && found.unread.isEmpty)
+    }
+
+    @Test func aNameThatCannotBeAnsweredIsNotReplacedByAPlaceholder() throws {
+        let found = try read(["AXDescription": failed(.failure), "AXPlaceholderValue": "Search" as NSString], role: "AXTextField")
+        #expect(found.label == nil && found.unanswered == [.label] && found.unread.isEmpty)
     }
 
     @Test func aNullIsNoAnswerToRefuse() throws {

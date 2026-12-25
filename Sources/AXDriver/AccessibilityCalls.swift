@@ -154,7 +154,8 @@ struct LiveAccessibilityCalls: AccessibilityCalls {
     /// With the name that another element or the placeholder gives, when the element has none of its own.
     func labelled(_ attributes: AXAttributes, from found: [String: AnyObject]) throws(AXCallFailure) -> AXAttributes {
         var attributes = attributes
-        guard attributes.label == nil, !attributes.unread.contains(.label) else { return attributes }
+        // A name that comes first and is not answered hides every later one: the element has no name, and nobody may take the next as its.
+        guard attributes.label == nil, !attributes.unread.contains(.label), !attributes.unanswered.contains(.label) else { return attributes }
         do {
             attributes.label = try title(from: found[kAXTitleUIElementAttribute])
         } catch {
@@ -167,9 +168,9 @@ struct LiveAccessibilityCalls: AccessibilityCalls {
             attributes.unread.insert(.label)
         } else if others.contains(where: { Self.isUnanswered($0, in: found) }) {
             attributes.unanswered.insert(.label)
+            return attributes
         }
         attributes.label = attributes.label ?? Self.string(kAXPlaceholderValueAttribute, in: found)
-        if attributes.label != nil { attributes.unanswered.remove(.label) }
         return attributes
     }
 

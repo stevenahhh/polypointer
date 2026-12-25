@@ -187,6 +187,8 @@ struct FakeElement: Sendable {
     var attributes: AXAttributes
     /// What the app answers for these attributes instead of what it has: an error number, as in the multiple read.
     var answers: [String: AXError] = [:]
+    /// What the app answers with a text for these attributes, such as a placeholder.
+    var texts: [String: String] = [:]
     var value: AXContent?
     var selection: NSRange?
     var children: [Int32] = []
@@ -380,13 +382,15 @@ final class FakeApp: AccessibilityCalls, WindowLocating {
     func attributes(of element: AXElement) throws(AXCallFailure) -> AXAttributes {
         try enter(.attributes)
         let found = try find(element)
-        return try Self.answered(found.attributes, absent: change { $0.absentAnswer }, answers: found.answers)
+        return try Self.answered(found.attributes, absent: change { $0.absentAnswer }, answers: found.answers, texts: found.texts)
     }
 
     /// What the live calls make of the answers of an app that tells these attributes. What an element lacks of identifier, selected
     /// and expanded is answered as `absent`; the others as no value, because an app that answered a missing subrole with a
     /// failure would show every element as one that may be secure, and nothing of a window.
-    static func answered(_ stored: AXAttributes, absent: AXError, answers: [String: AXError] = [:]) throws(AXCallFailure) -> AXAttributes {
+    static func answered(
+        _ stored: AXAttributes, absent: AXError, answers: [String: AXError] = [:], texts: [String: String] = [:]
+    ) throws(AXCallFailure) -> AXAttributes {
         func error(_ error: AXError) -> AnyObject {
             var error = error
             return AXValueCreate(.axError, &error)!
@@ -402,6 +406,7 @@ final class FakeApp: AccessibilityCalls, WindowLocating {
             "AXExpanded": flag(stored.isExpanded), "AXDisclosing": lacking, "AXPosition": none, "AXSize": none,
         ]
         for (name, answer) in answers { found[name] = error(answer) }
+        for (name, text) in texts { found[name] = text as NSString }
         if let frame = stored.frame {
             var origin = frame.origin, size = frame.size
             found["AXPosition"] = AXValueCreate(.cgPoint, &origin)!

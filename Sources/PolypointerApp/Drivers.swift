@@ -58,13 +58,12 @@ enum TargetAnswer: Sendable {
 struct TargetFacts: Sendable {
     enum Form: Sendable {
         case none, unknown
-        case known(posts: Bool?, asksPassword: Bool?, asksPayment: Bool?, defaultButtonLabel: String?, opensAddress: Bool? = nil)
+        case known(asksPassword: Bool?, asksPayment: Bool?, defaultButtonLabel: String?, opensAddress: Bool? = nil)
     }
 
     var identity: String
     var role: String
     var roleOrigin: RiskTarget.RoleOrigin?
-    var clickHandlers: RiskTarget.ClickHandlers?
     var takesInsertedText: Bool?
     var label: String?
     var visibleText: String?
@@ -102,7 +101,7 @@ extension TargetFacts {
         submitsForm = isNative ? false : nil
         alsoActs = isNative ? [] : nil
         form = isNative && asksPassword == false && defaultButtonLabel == nil ? .none : .known(
-            posts: nil, asksPassword: asksPassword, asksPayment: isNative ? false : nil, defaultButtonLabel: defaultButtonLabel
+            asksPassword: asksPassword, asksPayment: isNative ? false : nil, defaultButtonLabel: defaultButtonLabel
         )
     }
 }
@@ -112,13 +111,13 @@ extension RiskTarget {
     init(_ facts: TargetFacts) {
         let form: Form? = switch facts.form {
         case .none: nil
-        case .unknown: Form(posts: true, asksPassword: true, asksPayment: true, defaultButtonLabel: nil)
-        case .known(let posts, let password, let payment, let button, let opensAddress):
-            Form(posts: posts ?? true, asksPassword: password ?? true, asksPayment: payment ?? true, defaultButtonLabel: button, opensAddress: opensAddress ?? false)
+        case .unknown: Form(asksPassword: true, asksPayment: true, defaultButtonLabel: nil)
+        case .known(let password, let payment, let button, let opensAddress):
+            Form(asksPassword: password ?? true, asksPayment: payment ?? true, defaultButtonLabel: button, opensAddress: opensAddress ?? false)
         }
         self.init(
             identity: facts.identity, role: facts.role, roleOrigin: facts.roleOrigin ?? .page,
-            clickHandlers: facts.clickHandlers ?? .unknown, takesInsertedText: facts.takesInsertedText ?? false,
+            takesInsertedText: facts.takesInsertedText ?? false,
             label: facts.label, visibleText: facts.visibleText, surroundings: facts.surroundings,
             inItem: facts.inItem.map { $0 ? .yes : .no } ?? .unknown,
             inDialogOrBar: facts.inDialogOrBar.map { $0 ? .yes : .no } ?? .unknown,

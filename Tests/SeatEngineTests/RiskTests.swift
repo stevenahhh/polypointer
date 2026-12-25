@@ -46,21 +46,21 @@ private func element(
     _ label: String?, role: String = "button", identity: String = "e1", surroundings: Surroundings = .none, isSecure: Bool = false
 ) -> RiskTarget {
     RiskTarget(
-        identity: identity, role: role, roleOrigin: .native, clickHandlers: .none, takesInsertedText: false, label: label, visibleText: "", surroundings: surroundings, inItem: .no, inDialogOrBar: .yes, isSecure: isSecure,
+        identity: identity, role: role, roleOrigin: .native, takesInsertedText: false, label: label, visibleText: "", surroundings: surroundings, inItem: .no, inDialogOrBar: .yes, isSecure: isSecure,
         isDefaultButton: false, submitsForm: false, form: nil, alsoActs: []
     )
 }
 
 private func vouched(role: String = "AXTextArea", isSecure: Bool = false) -> RiskTarget {
     RiskTarget(
-        identity: "e1", role: role, roleOrigin: .unknown, clickHandlers: .unknown, takesInsertedText: true, label: "zsh",
+        identity: "e1", role: role, roleOrigin: .unknown, takesInsertedText: true, label: "zsh",
         visibleText: "", surroundings: .none, inItem: .no, inDialogOrBar: .yes, isSecure: isSecure, isDefaultButton: false, submitsForm: false, form: nil, alsoActs: []
     )
 }
 
 private func pressed(_ label: String?, alsoActs: [RiskTarget]?, role: String = "button", identity: String = "e1") -> RiskTarget {
     RiskTarget(
-        identity: identity, role: role, roleOrigin: .native, clickHandlers: .none, takesInsertedText: false, label: label, visibleText: "",
+        identity: identity, role: role, roleOrigin: .native, takesInsertedText: false, label: label, visibleText: "",
         surroundings: Surroundings(["Alice"]), inItem: .no, inDialogOrBar: .yes, isSecure: false, isDefaultButton: false,
         submitsForm: false, form: nil, alsoActs: alsoActs
     )
@@ -78,10 +78,7 @@ enum StandReport: CaseIterable {
 /// Where a control is, which decides what a driver can say about it.
 enum Surface: CaseIterable {
     case page
-    /// The page listens at its root, as many frameworks do.
-    case pageWithRootListener
-    /// Read through accessibility, which vouches for no role, knows no scripts and says of a form only
-    /// that there is one.
+    /// Read through accessibility, which vouches for no role and says of a form only that there is one.
     case nativeApp
 }
 
@@ -92,12 +89,6 @@ private extension RiskControl {
 
     func target(on surface: Surface, report: StandReport, surroundings: Surroundings?, identity: String = "e1") -> RiskTarget {
         let isNative = surface == .nativeApp
-        let heard: RiskTarget.ClickHandlers = switch handlers {
-        case .none: surface == .page ? .none : .onAncestor
-        case .onElement: .onElement
-        case .onAncestor: .onAncestor
-        case .unknown: .unknown
-        }
         let itemFact: RiskTarget.InItem = switch inItem {
         case .yes: .yes
         case .no: .no
@@ -113,11 +104,11 @@ private extension RiskControl {
         }
         return RiskTarget(
             identity: identity, role: role, roleOrigin: isNative ? .unknown : origin == .native ? .native : .page,
-            clickHandlers: isNative ? .unknown : heard, takesInsertedText: takesInsertedText && isNative,
+            takesInsertedText: takesInsertedText && isNative,
             label: label, visibleText: shown ?? "", surroundings: surroundings ?? Surroundings(near), inItem: itemFact, inDialogOrBar: standFact, isSecure: false,
             isDefaultButton: isDefault, submitsForm: submits, form: form.map {
                 RiskTarget.Form(
-                    posts: $0.posts || isNative, asksPassword: $0.asksPassword || isNative, asksPayment: $0.asksPayment || isNative,
+                    asksPassword: $0.asksPassword || isNative, asksPayment: $0.asksPayment || isNative,
                     defaultButtonLabel: $0.defaultLabel, opensAddress: $0.opensAddress && !isNative
                 )
             },
@@ -257,9 +248,9 @@ private extension RiskControl {
     @Test(arguments: [("Search", RiskLevel.safe), ("Delete account / Search", .risky)])
     func returnIsRatedByWhatTheDefaultButtonShows(label: String, level: RiskLevel) async {
         let field = RiskTarget(
-            identity: "e1", role: "textfield", roleOrigin: .native, clickHandlers: .none, takesInsertedText: false, label: "Name",
+            identity: "e1", role: "textfield", roleOrigin: .native, takesInsertedText: false, label: "Name",
             visibleText: "", surroundings: .none, inItem: .no, inDialogOrBar: .yes, isSecure: false, isDefaultButton: false, submitsForm: false,
-            form: .init(posts: false, asksPassword: false, asksPayment: false, defaultButtonLabel: label, opensAddress: true), alsoActs: []
+            form: .init(asksPassword: false, asksPayment: false, defaultButtonLabel: label, opensAddress: true), alsoActs: []
         )
         let classifier = ElementRiskClassifier(resolver: FakeElements([nil: field]))
         #expect(await classifier.classify(.pressKey(KeyPress(key: "return")), context: context).level == level)
@@ -269,7 +260,7 @@ private extension RiskControl {
     @Test(arguments: [("Search", "", RiskLevel.safe), ("Search", nil, .risky), ("Cancel", "", .safe), ("Cancel", nil, .risky)] as [(String, String?, RiskLevel)])
     func aTextThatWasNotReadMakesNoNameHarmless(label: String, shown: String?, level: RiskLevel) async {
         let target = RiskTarget(
-            identity: "e1", role: "AXButton", roleOrigin: .native, clickHandlers: .none, takesInsertedText: false, label: label,
+            identity: "e1", role: "AXButton", roleOrigin: .native, takesInsertedText: false, label: label,
             visibleText: shown, surroundings: .none, inItem: .no, inDialogOrBar: .yes, isSecure: false, isDefaultButton: false,
             submitsForm: false, form: nil, alsoActs: []
         )
@@ -280,7 +271,7 @@ private extension RiskControl {
     @Test func promptNamesTheWindowTheLabelTheActionAndTheSurroundings() async throws {
         let gate = HumanGate(approvals: 0)
         let elements = FakeElements([place: RiskTarget(
-            identity: "e1", role: "button", roleOrigin: .native, clickHandlers: .none, takesInsertedText: false, label: "Save", visibleText: "Delete", surroundings: Surroundings(["Alice"]), inItem: .no, inDialogOrBar: .yes, isSecure: false,
+            identity: "e1", role: "button", roleOrigin: .native, takesInsertedText: false, label: "Save", visibleText: "Delete", surroundings: Surroundings(["Alice"]), inItem: .no, inDialogOrBar: .yes, isSecure: false,
             isDefaultButton: false, submitsForm: false, form: nil, alsoActs: []
         )])
         let h = try Harness([FakeBackend(.accessibility)], classifier: ElementRiskClassifier(resolver: elements), gate: gate)
@@ -295,8 +286,8 @@ private extension RiskControl {
 
     @Test func promptForAKeyNamesTheKeyAndWhatItPresses() async {
         let field = RiskTarget(
-            identity: "e1", role: "textfield", roleOrigin: .native, clickHandlers: .none, takesInsertedText: false, label: "이름", visibleText: "", surroundings: .none, inItem: .no, inDialogOrBar: .yes,
-            isSecure: false, isDefaultButton: false, submitsForm: false, form: .init(posts: true, asksPassword: false, asksPayment: true, defaultButtonLabel: "결제하기"), alsoActs: []
+            identity: "e1", role: "textfield", roleOrigin: .native, takesInsertedText: false, label: "이름", visibleText: "", surroundings: .none, inItem: .no, inDialogOrBar: .yes,
+            isSecure: false, isDefaultButton: false, submitsForm: false, form: .init(asksPassword: false, asksPayment: true, defaultButtonLabel: "결제하기"), alsoActs: []
         )
         let classifier = ElementRiskClassifier(resolver: FakeElements([nil: field]))
         #expect(await classifier.classify(.pressKey(KeyPress(key: "Return")), context: context).label == "Return · 이름 · 결제하기")
@@ -349,16 +340,12 @@ private extension RiskControl {
     @Test(arguments: [
         element("저장", role: "link"),
         RiskTarget(
-            identity: "e1", role: "button", roleOrigin: .native, clickHandlers: .none, takesInsertedText: false, label: "저장", visibleText: "", surroundings: .none, inItem: .no, inDialogOrBar: .yes,
+            identity: "e1", role: "button", roleOrigin: .native, takesInsertedText: false, label: "저장", visibleText: "", surroundings: .none, inItem: .no, inDialogOrBar: .yes,
             isSecure: false, isDefaultButton: false, submitsForm: false,
-            form: .init(posts: true, asksPassword: false, asksPayment: true, defaultButtonLabel: nil), alsoActs: []
-        ),
-        RiskTarget(
-            identity: "e1", role: "button", roleOrigin: .native, clickHandlers: .onElement, takesInsertedText: false, label: "저장",
-            visibleText: "", surroundings: .none, inItem: .no, inDialogOrBar: .yes, isSecure: false, isDefaultButton: false, submitsForm: false, form: nil, alsoActs: []
+            form: .init(asksPassword: false, asksPayment: true, defaultButtonLabel: nil), alsoActs: []
         ),
     ])
-    func sameElementInAnotherRoleFormOrScriptNeedsANewPrompt(changed: RiskTarget) async throws {
+    func sameElementInAnotherRoleOrFormNeedsANewPrompt(changed: RiskTarget) async throws {
         let backend = FakeBackend(.accessibility)
         let elements = FakeElements([place: element("저장")])
         let gate = HumanGate(approvals: 1) { _ in elements.set(place, to: changed) }

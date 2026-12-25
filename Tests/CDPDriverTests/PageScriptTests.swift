@@ -406,25 +406,11 @@ struct PageScriptTests {
         }
         let pay = try await signals("결제")
         #expect(pay["isDefault"] == true && pay["submits"] == true)
-        #expect(pay["form"] == ["method": "post", "opensAddress": false, "asksPassword": true, "asksPayment": true, "defaultLabel": "결제"])
+        #expect(pay["form"] == ["opensAddress": false, "asksPassword": true, "asksPayment": true, "defaultLabel": "결제"])
         #expect(try await signals("Later")["isDefault"] == false)
         #expect(try await signals("Help")["submits"] == false)
         #expect(try await signals("Card")["form"]?["defaultLabel"] == "결제")
         #expect(try await signals("Alone")["form"] == .null)
-    }
-
-    @Test(arguments: [
-        ("<form><button>Go</button></form>", "get"), ("<form method=post><button>Go</button></form>", "post"),
-        ("<form><button formmethod=post>Go</button></form>", "post"), ("<form method=post><button formmethod=get>Go</button></form>", "get"),
-        ("<form action=/a><button formaction=/pay>Go</button></form>", "unknown"),
-        ("<form action=/a><button formaction='javascript:pay()'>Go</button></form>", "unknown"),
-        ("<form action='javascript:pay()'><button>Go</button></form>", "unknown"),
-        ("<form><input name=method value=x><button>Go</button></form>", "get"),
-    ])
-    func theAttributesOfTheButtonDecideHowAFormIsSent(html: String, method: String) async throws {
-        let page = try await ScriptPage(html)
-        let form = try await page.read("return r.signals('\(try await page.token("Go"))').form")
-        #expect(form["method"]?.string == method)
     }
 
     @Test(arguments: [

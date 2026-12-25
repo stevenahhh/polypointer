@@ -195,7 +195,7 @@ struct HarmlessReader: WindowReader {
     func facts(about target: Target?, in window: WindowRef) async -> TargetAnswer {
         asked.set(asked.value + 1)
         return answer ?? .known(TargetFacts(
-            identity: "e1", role: "AXButton", roleOrigin: .native, clickHandlers: RiskTarget.ClickHandlers.none, label: "Search",
+            identity: "e1", role: "AXButton", roleOrigin: .native, label: "Search",
             visibleText: "Search", inItem: false, isSecure: false, isDefaultButton: false, submitsForm: false, form: .none,
             alsoActs: []
         ))

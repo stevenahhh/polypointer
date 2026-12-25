@@ -34,7 +34,6 @@ public struct PageObservation: Hashable, Sendable {
 public struct ElementSignals: Hashable, Sendable {
     public struct Form: Hashable, Sendable {
         /// Sends its fields to be stored. Also true when a script or an address of its own decides.
-        public let posts: Bool
         /// Sending it does no more than opening a written http or https address with GET, and it asks for no secret.
         public let opensAddress: Bool
         public let asksPassword: Bool
@@ -336,13 +335,10 @@ public final class BrowserDriver: Sendable {
             isSecure: seen["secure"]?.bool ?? true, mayBeSecret: Self.mayBeSecret(seen), isDefaultButton: seen["isDefault"]?.bool ?? false,
             submitsForm: seen["submits"]?.bool ?? false,
             form: seen["form"].flatMap { form in
-                form["method"]?.string.map { method in
-                    ElementSignals.Form(
-                        posts: method != "get", opensAddress: form["opensAddress"]?.bool ?? false,
-                        asksPassword: form["asksPassword"]?.bool ?? true,
-                        asksPayment: form["asksPayment"]?.bool ?? true, defaultButtonLabel: form["defaultLabel"]?.string
-                    )
-                }
+                form == .null ? nil : ElementSignals.Form(
+                    opensAddress: form["opensAddress"]?.bool ?? false, asksPassword: form["asksPassword"]?.bool ?? true,
+                    asksPayment: form["asksPayment"]?.bool ?? true, defaultButtonLabel: form["defaultLabel"]?.string
+                )
             },
             site: seen["site"]?.string, onlyOpensLink: unproven == nil && seen["isLink"]?.bool == true && seen["site"]?.string?.hasPrefix("http") == true
         )

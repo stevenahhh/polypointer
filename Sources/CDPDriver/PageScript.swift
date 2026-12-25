@@ -1010,15 +1010,6 @@ enum PageScript {
       // The first submit button of the form is the one that Return presses.
       const defaultButtonOf = (form) => list(call(call(form, 'getRootNode'), 'querySelectorAll', 'button, input'))
         .find((el) => isSubmit(el) && get(el, 'form') === form) || null;
-      // How the form is sent by `button`, whose own attributes come before those of the form. A script,
-      // or a place that only this button sends to, can do anything.
-      const methodOf = (form, button) => {
-        const overrides = (name) => button !== null && has(button, name);
-        const method = overrides('formmethod') ? get(button, 'formMethod') : get(form, 'method');
-        if (method === 'post') return 'post';
-        const action = overrides('formaction') ? get(button, 'formAction') : get(form, 'action');
-        return overrides('formaction') || action.startsWith('javascript:') ? 'unknown' : 'get';
-      };
       // Whether sending the form does no more than following a link. A form that names no method or no address is
       // how pages write one that a script sends, so both must stand there, for the button too.
       const opensAddress = (form, button, fields) => {
@@ -1034,7 +1025,7 @@ enum PageScript {
       const describeForm = (form, el) => {
         const fields = list(get(form, 'elements')), button = defaultButtonOf(form);
         return {
-          method: methodOf(form, isSubmit(el) ? el : button), opensAddress: opensAddress(form, isSubmit(el) ? el : button, fields),
+          opensAddress: opensAddress(form, isSubmit(el) ? el : button, fields),
           asksPassword: fields.some(hides),
           asksPayment: fields.some(isPayment),
           defaultLabel: button && clip(nameOf(button, 'button'), MAX_LABEL),

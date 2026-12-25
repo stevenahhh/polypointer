@@ -121,10 +121,10 @@ private extension RiskTarget {
 
     var hasTextRole: Bool { Self.textRoles.contains(role) }
 
-    /// An approval counts for the element in this role and this form, with these scripts, only.
+    /// An approval counts for the element in this role and this form only.
     var approvedIdentity: String {
-        let asks = form.map { "\($0.posts) \($0.asksPassword) \($0.asksPayment)" } ?? "no form"
-        return "\(role.utf8.count):\(role) \(roleOrigin) \(clickHandlers) \(submitsForm) \(isDefaultButton) \(asks) \(identity)"
+        let asks = form.map { "\($0.opensAddress) \($0.asksPassword) \($0.asksPayment)" } ?? "no form"
+        return "\(role.utf8.count):\(role) \(roleOrigin) \(submitsForm) \(isDefaultButton) \(asks) \(identity)"
     }
 
     /// Everything a press sets off, the target first.
@@ -205,7 +205,7 @@ private extension RiskTarget {
 
     private var levelByName: RiskLevel {
         // The click only places the caret. The name tells what to write there, not what the click does.
-        if isText, clickHandlers == .none, !submitsForm, !isDefaultButton { return .safe }
+        if isText, !submitsForm, !isDefaultButton { return .safe }
         if saysRisky { return .risky }
         if onlyLeavesDialog { return .safe }
         if let form, form.asksPayment || form.asksPassword { return .risky }
@@ -213,7 +213,7 @@ private extension RiskTarget {
         guard Self.actionRoles.contains(role), visibleText != nil, !texts.isEmpty, texts.allSatisfy(isHarmlessHere) else { return .risky }
         if submitsForm {
             // Then it is no more than a link, and still only these words tell what the address does.
-            let onlyOpensAddress = form.map { $0.opensAddress && !$0.posts } ?? false
+            let onlyOpensAddress = form?.opensAddress ?? false
             return onlyOpensAddress && texts.allSatisfy(RiskWords.maySendForm) ? .safe : .unclassified
         }
         // What a default button agrees to stands in the dialog, not on the button.
@@ -231,7 +231,7 @@ private extension RiskTarget {
     var returnLevel: RiskLevel {
         guard isText, let form else { return .risky }
         return RiskTarget(
-            identity: identity, role: "button", roleOrigin: .unknown, clickHandlers: .unknown, takesInsertedText: false,
+            identity: identity, role: "button", roleOrigin: .unknown, takesInsertedText: false,
             label: form.defaultButtonLabel, visibleText: "", surroundings: .none, inItem: inItem,
             inDialogOrBar: inDialogOrBar, isSecure: false,
             isDefaultButton: true, submitsForm: true, form: form, unproven: unproven

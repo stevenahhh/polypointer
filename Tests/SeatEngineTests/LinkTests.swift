@@ -20,7 +20,7 @@ private func link(
     surroundings: Surroundings = .none, unproven: RiskTarget.Unproven? = nil, inItem: RiskTarget.InItem = .yes
 ) -> RiskTarget {
     RiskTarget(
-        identity: identity, role: "link", roleOrigin: .native, clickHandlers: .unknown, takesInsertedText: false, label: label, visibleText: label,
+        identity: identity, role: "link", roleOrigin: .native, takesInsertedText: false, label: label, visibleText: label,
         surroundings: surroundings, inItem: inItem, inDialogOrBar: .no, isSecure: false, isDefaultButton: false, submitsForm: false,
         form: nil, alsoActs: [], unproven: unproven, site: site, onlyOpensLink: isLink
     )

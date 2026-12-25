@@ -40,8 +40,7 @@ extension TargetFacts {
         let isText = signals.role == "textfield"
         self.init(
             identity: signals.identity, role: signals.role, roleOrigin: RiskTarget.RoleOrigin(signals.roleOrigin),
-            // A click into a field only gives it the focus, so no script hears one. Nothing else says it.
-            clickHandlers: isText ? RiskTarget.ClickHandlers.none : .unknown, takesInsertedText: isText && !signals.isSecure,
+            takesInsertedText: isText && !signals.isSecure,
             label: signals.label, visibleText: signals.visibleText, surroundings: signals.surroundings,
             surroundingsWithValues: signals.surroundingsWithValues,
             inItem: signals.inItem == .unknown ? nil : signals.inItem == .yes,
@@ -50,7 +49,7 @@ extension TargetFacts {
             submitsForm: signals.submitsForm,
             form: signals.form.map { form in
                 .known(
-                    posts: form.posts, asksPassword: form.asksPassword, asksPayment: form.asksPayment,
+                    asksPassword: form.asksPassword, asksPayment: form.asksPayment,
                     defaultButtonLabel: form.defaultButtonLabel, opensAddress: form.opensAddress
                 )
             } ?? .none,

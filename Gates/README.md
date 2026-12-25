@@ -357,7 +357,9 @@ is never a child of ProbeDriver, because it would get the grants.
 - **Before and after a run with the login:** `scripts/agent-test before` says whether everything is ready and what the runner looks at
   himself. A run then compares the home by names, sizes and times, and fails when a lock, a process or its folder is left, when a
   new file could start a program, or when the first answer took in more tokens than `FIRST_ANSWER` allows. It opens no file with
-  the state of the accounts, and keeps a clone of it in the cache directory of the user.
+  the state of the accounts, and makes a clone of it before omo starts, which only the user can open. When the person's own omo has answered after the run, call
+  `scripts/agent-test after`: it deletes the clone. It keeps it and tells its name when the run may have hurt the file, and no new
+  run begins while one is left.
 - **What a run in the real home sends to the model service, by reading the tried versions.** The script cannot see those requests.
   Kept out: instructions, rules, hooks and settings of the plugin by the sandbox, and a run is refused while such files exist and
   no trial has passed with them closed; skills, prompts, memory, extensions, Claude Code's settings, plugins and agents by

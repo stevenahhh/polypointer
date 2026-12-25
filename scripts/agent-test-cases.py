@@ -99,6 +99,7 @@ def invented_omo(case):
             answer([{"type": "text", "text": "Done."}], **{
                 "otherModel": {"model": "claude-other"}, "otherProvider": {"provider": "anthropic"},
                 "noAnswer": {"stopReason": "error", "errorMessage": "rate limited"},
+                "rehearseNoAnswer": {"stopReason": "error", "errorMessage": "rate limited", "usage": {"input": 5000, "output": 1}},
                 "rehearseMuchText": {"usage": {"input": 9001, "output": 1}},
                 "muchText": {"usage": {"input": 3000, "output": 1, "cacheRead": 3000, "cacheWrite": 3001}}, "noTokens": {"usage": None},
             }.get(case, {}))
@@ -1136,9 +1137,51 @@ def the_real_run():
         agent = types.SimpleNamespace(family={}, place=f"{directory}/none")
         yield "nothing is wrong when nothing happened", t.RealRun(home).after([agent], 0) == ([], [])
 
-        copy = t.RealRun(home).keep_copy(directory)
-        with open(copy) as f:
-            yield "the state of the accounts is copied", f.read() == "invented health"
+        state, invented = f"{home}/{t.POOL}", "invented health"
+        os.chmod(state, 0o644)
+
+        def write(text):
+            with open(state, "w") as f:
+                f.write(text)
+
+        def after_a_run(well=True, text=invented):
+            """What `after` returns and leaves, behind a run that made its copy."""
+            shutil.rmtree(f"{directory}/{t.COPIES}", ignore_errors=True)
+            write(invented)
+            real = t.RealRun(home, directory)
+            real.keep_copy()
+            if well is None:
+                pass
+            elif well:
+                t.look_after(real, [agent], t.Log(f"{directory}/log"))
+            else:
+                t.look_after(real, [types.SimpleNamespace(family={}, place=f"{directory}/none", broke_off=True)], t.Log(f"{directory}/log"))
+            write(text)
+            return t.after(None, home, directory), len(t.copies_in(directory))
+
+        agent.broke_off = False
+        real = t.RealRun(home, directory)
+        real.keep_copy()
+        with open(real.copy) as f:
+            yield "the state of the accounts is copied", f.read() == invented
+        yield "only the user can open the copy and its folder", [
+            stat.S_IMODE(os.stat(path).st_mode) for path in (real.copy, os.path.dirname(real.copy))] == [0o600, 0o700]
+        try:
+            t.RealRun(home, directory)
+            yield "no run begins while an earlier copy is left", False
+        except t.Stop as stop:
+            yield "no run begins while an earlier copy is left", stop.code == t.EX_NOT_RUN and real.copy in str(stop)
+        yield "after a good run the copy is deleted", after_a_run() == (0, 0)
+        yield "also when omo has written more into the file", after_a_run(text=invented * 3) == (0, 0)
+        yield "a copy stays when the agent broke off", after_a_run(well=False) == (1, 1)
+        yield "a copy stays when the script was ended before it looked", after_a_run(well=None) == (1, 1)
+        yield "a copy stays when the file holds much less than before", after_a_run(text="inv") == (1, 1)
+        after_a_run(well=None)
+        os.remove(state)
+        yield "a copy stays when the file is gone", t.after(None, home, directory) == 1 and len(t.copies_in(directory)) == 1
+        write(invented)
+        shutil.rmtree(f"{directory}/{t.COPIES}")
+        yield "without a copy there is nothing to do", t.after(None, home, directory) == 0
         try:
             t.clone(f"{home}/.omo/agent/none", f"{directory}/copy")
             yield "without a copy there is no run", False
@@ -1175,7 +1218,8 @@ def the_real_run():
         except t.Stop as stop:
             yield "without the state of the accounts there is no run", stop.code == t.EX_NOT_RUN
 
-    for case, words in {"rehearse": None, "rehearseMuchText": "9001 tokens", "rehearseOtherTool": "drag, which was not offered"}.items():
+    for case, words in {"rehearse": None, "rehearseMuchText": "9001 tokens", "rehearseOtherTool": "drag, which was not offered",
+                        "rehearseNoAnswer": "rate limited"}.items():
         with tempfile.TemporaryDirectory(dir=t.SCRATCH) as directory:
             home, found = ready(directory, case)
             code = t.rehearse(types.SimpleNamespace(log=f"{directory}/log"), home, lambda: found, directory)
@@ -1186,7 +1230,9 @@ def the_real_run():
                 code == 1 and len(told) == 1 and words in told[0])
             yield f"its log holds the looks and the tokens: {case}", lines["home"]["problems"] == [] and len(lines["agent"]["tokens"]) == 1
             yield f"it is counted and has its copy: {case}", t.counted_runs(f"{directory}/polypointer-agent-runs.json") == {
-                "rehearsal 5.1.187": 1} and len(glob.glob(f"{directory}/polypointer-credential-pool-state-*.json")) == 1
+                "rehearsal 5.1.187": 1} and len(t.copies_in(directory)) == 1
+            t.after(None, home, directory)
+            yield f"and the copy stays only where the file may be hurt: {case}", len(t.copies_in(directory)) == (case == "rehearseNoAnswer")
 
 
 def the_known_text():

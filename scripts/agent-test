@@ -10,6 +10,9 @@ has already.
   scripts/agent-test before
       What has to hold before a run with the login, as far as a script can see it, and what the runner has to look at himself. It asks both
       programs for their versions and starts no agent.
+  scripts/agent-test after
+      Deletes the copy of the state of the accounts that a run with the login made. Call it only when the person's own omo has answered
+      since. A copy whose run may have hurt that file stays, and its name is told.
   scripts/agent-test try-isolation
       Whether the installed omo and Claude Code keep a person's set-up out: they start in an invented home full of traps
       and talk to a stand-in for the model on this Mac. No screen, no app, no model, no login, no
@@ -511,6 +514,7 @@ class Agent:
         self.surfaces = self.settled = self.ended = self.over = False
         self.level, self.said, self.usage, self.seconds = None, "", {}, 0.0
         self.tokens, self.most_at_first, self.family = [], None, {}
+        self.broke_off = False
         require_nothing_above(os.path.join(neutral, "agent"))
         # Only this user can open it. It holds the two files below and nothing else.
         self.place = place = tempfile.mkdtemp(prefix="pp-agent-", dir=neutral)
@@ -554,6 +558,7 @@ class Agent:
             done = self.changed.wait_for(
                 lambda: self.settled or self.ended or self.troubles or self.turns > turns, seconds)
             self.over = not self.settled and (not done or self.turns > turns)
+            self.broke_off |= self.ended and not self.settled
             if self.ended and not self.settled and not self.troubles:
                 self.troubles.append(f"omo ended before the task did: {self._last_error()}")
         if not self.settled and not self.ended:
@@ -578,6 +583,7 @@ class Agent:
 
     def kill(self):
         """Its server and Claude Code end with it, because their input does."""
+        self.broke_off = True
         self.process.kill()
         self.process.wait()
 
@@ -650,6 +656,7 @@ class Agent:
         if named != (PROVIDER, MODEL):
             self.troubles.append(f"another model answered: {'/'.join(map(str, named))}")
         if message.get("stopReason") == "error":
+            self.broke_off = True
             self.troubles.append(f"the model did not answer: {str(message.get('errorMessage'))[:300]}")
         self.level = message.get("thinkingLevel")
         self.tokens.append({part: (message.get("usage") or {}).get(part, 0) for part in ("input", "output", "cacheRead", "cacheWrite")})
@@ -669,9 +676,10 @@ class Agent:
 # --- before and after a run with the login ------------------------------------------------------
 
 BEFORE = ["the person's own omo has answered shortly before, so that no renewal of the login falls into the run"]
-AFTER = ["the person's own omo still answers", "the files that changed fit his other sessions", "the log stays out of the repository",
+AFTER = ["the person's own omo still answers; then `scripts/agent-test after`, which deletes the copy of the state of the accounts", "the files that changed fit his other sessions", "the log stays out of the repository",
          "a run that failed is not repeated"]
 LEFT_LIMIT = 10
+COPIES, ENDED_WELL = "polypointer-agent-state", ".ended-well"
 
 
 def processes():
@@ -697,10 +705,15 @@ def clone(path, copy):
 class RealRun:
     """The looks before and after a run with the login, by names, sizes and times. No file of the person is opened for them."""
 
-    def __init__(self, home):
-        self.home, self.agent = home, f"{home}/.omo/agent"
+    def __init__(self, home, caches=CACHES):
+        self.home, self.agent, self.copy = home, f"{home}/.omo/agent", None
+        self.folder = os.path.join(caches, COPIES)
         if not os.path.isfile(f"{home}/{POOL}"):
             raise Stop(EX_NOT_RUN, f"~/{POOL} is missing; the person's own omo makes it when it answers")
+        earlier = copies_in(caches)
+        if earlier:
+            raise Stop(EX_NOT_RUN, f"a copy of the state of the accounts is left from an earlier run: {', '.join(earlier)}. When the "
+                                   "person's own omo has answered, run scripts/agent-test after")
         self.files, self.places = self._files(), self._places()
 
     def _files(self):
@@ -719,10 +732,19 @@ class RealRun:
     def _held(self):
         return {name for name in os.listdir(self.agent) if re.fullmatch(r"(credential-pool-state|auth)[.]json([.].*)?[.](lock|tmp)", name)}
 
-    def keep_copy(self, folder):
-        copy = os.path.join(folder, f"polypointer-credential-pool-state-{time.strftime('%Y%m%d-%H%M%S')}.json")
+    def keep_copy(self):
+        """The way back, for as long as the run could hurt the file. Only this user can open the folder and the copy."""
+        os.makedirs(self.folder, exist_ok=True)
+        os.chmod(self.folder, 0o700)
+        copy = os.path.join(self.folder, f"{time.strftime('%Y%m%d-%H%M%S')}.json")
         clone(f"{self.home}/{POOL}", copy)
-        return copy
+        os.chmod(copy, 0o600)
+        self.copy = copy
+
+    def release_copy(self):
+        """Only a copy with this end may be deleted later. One whose run broke off never gets it."""
+        os.rename(self.copy, self.copy + ENDED_WELL)
+        self.copy += ENDED_WELL
 
     def after(self, agents, patience=LEFT_LIMIT):
         """What is wrong now, and which files changed. Another omo of the person takes the same locks, so only one that stays counts."""
@@ -742,8 +764,38 @@ class RealRun:
         ], sorted(name for name in {*files, *self.files} if files.get(name) != self.files.get(name))
 
 
+def copies_in(caches):
+    return sorted(glob.glob(os.path.join(glob.escape(caches), COPIES, "*")))
+
+
+def is_whole(path, copy):
+    """By name and size. A file that omo had to begin anew holds less than half of what was there."""
+    return os.path.isfile(path) and not os.path.islink(path) and 2 * os.path.getsize(path) >= os.path.getsize(copy)
+
+
+def after(options, home=pwd.getpwuid(os.getuid()).pw_dir, caches=CACHES):
+    """Whoever calls it says that the person's own omo has answered since. The script cannot see that: omo does not write this file
+    with every answer, so its time tells nothing."""
+    kept = []
+    for copy in copies_in(caches):
+        if copy.endswith(ENDED_WELL) and is_whole(f"{home}/{POOL}", copy):
+            os.remove(copy)
+        else:
+            kept.append(copy)
+    for copy in kept:
+        say(f"this copy stays, because its run may have hurt ~/{POOL}: {copy}. If the person's own omo works, delete it by hand")
+    if not kept:
+        say("no copy of the state of the accounts is left")
+    return 1 if kept else 0
+
+
 def look_after(real, agents, log):
     problems, changed = real.after(agents)
+    if real.copy:
+        if not problems and not any(agent.broke_off for agent in agents) and is_whole(f"{real.home}/{POOL}", real.copy):
+            real.release_copy()
+        else:
+            say(f"this run may have hurt ~/{POOL}; its copy stays: {real.copy}")
     log.write("home", changed=changed, problems=problems)
     for line in [f"changed in the home: {', '.join(changed) or 'nothing'}", *(f"for the runner, after: {line}" for line in AFTER)]:
         say(line)
@@ -1202,7 +1254,6 @@ def run(options):
     real, agents = RealRun(omo.home), []
     build = f"{code_hash(DRIVER)} {code_hash(RELAY)}"
     log = Log(options.log)
-    say(f"copy of the state of the accounts: {real.keep_copy(CACHES)}")
 
     def make_agent(name, place, server):
         agents.append(Agent(name, place, server, omo))
@@ -1210,6 +1261,7 @@ def run(options):
 
     def count():
         log.write("start", task=options.scenario, **omo.known, build=build, run=count_run(options.scenario, build))
+        real.keep_copy()
 
     # ProbeDriver accepts only a directory named like those of gui-run, private to this user.
     with tempfile.TemporaryDirectory(prefix="pp-run-", dir=TEMPORARY) as place:
@@ -1269,13 +1321,13 @@ def judge_rehearsal(lines):
 
 def rehearse(options, home=pwd.getpwuid(os.getuid()).pw_dir, find=programs, caches=CACHES):
     omo = isolated_omo(home, find)
-    real, log, code, problems = RealRun(home), Log(options.log), 1, []
-    say(f"copy of the state of the accounts: {real.keep_copy(caches)}")
+    real, log, code, problems = RealRun(home, caches), Log(options.log), 1, []
     log.write("start", task="rehearsal", **omo.known,
               run=count_run("rehearsal", omo.versions[0], os.path.join(caches, os.path.basename(RUNS))))
     with tempfile.TemporaryDirectory(prefix="pp-agent-", dir=TEMPORARY) as directory:
         agent = Agent("1", directory, stand_in_server(directory), omo)
         try:
+            real.keep_copy()
             agent.begin(len(REHEARSAL_TOOLS))
             agent.work(REHEARSAL_TASK, seconds=180, turns=15, most_at_first=FIRST_ANSWER["rehearsal"])
         except Stop as stop:
@@ -1836,15 +1888,16 @@ def main():
         os.execv(sys.executable, [sys.executable, "-I", "-B", cases, os.path.abspath(__file__)])
     parser = argparse.ArgumentParser(usage=__doc__)
     tasks = parser.add_subparsers(dest="task", required=True)
-    alone, screen, isolation, look = (tasks.add_parser(name) for name in ("rehearse", "run", "try-isolation", "before"))
+    alone, screen, isolation, look, end = (tasks.add_parser(name) for name in ("rehearse", "run", "try-isolation", "before", "after"))
     look.set_defaults(action=before)
+    end.set_defaults(action=after)
     isolation.set_defaults(action=try_isolation)
     alone.set_defaults(action=rehearse)
     screen.set_defaults(action=run)
     screen.add_argument("scenario")
     for each in (alone, screen):
         each.add_argument("--log")
-    for each in (parser, alone, screen, isolation, look):
+    for each in (parser, alone, screen, isolation, look, end):
         each.error = lambda message: (say(message), sys.exit(64))
     options = parser.parse_args()
     for number in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):

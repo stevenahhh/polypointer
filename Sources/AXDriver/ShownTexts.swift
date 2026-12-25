@@ -69,6 +69,7 @@ extension TreeOutline {
         func missing(_ isCounted: (Candidate) -> Bool) -> Int { texts.filter(isCounted).count - chosen.filter(isCounted).count }
         var leftOut = all.count + popUps.count - texts.count + missing(\.isField) + (values ? missing { !$0.isField } : 0)
         leftOut += amountsOutside(of: found, than: target, isInRow: row != nil)
+        leftOut += unansweredNames(around: target)
         if chosen.isEmpty, leftOut == 0 { leftOut = countOfOthers(than: target) }
         return Shown(
             surroundings: Surroundings(
@@ -189,6 +190,14 @@ extension TreeOutline {
                 && !(ownLabel(index) == nil && textBefore(index).map(inside.contains) == true)
                 && !(isInRow && row(of: index) != nil) && labelText(of: index).map(AmountWords.areIn) == true
         }.count
+    }
+
+    /// An element in the group of the target whose name the app answers with kAXErrorFailure may have something to tell that is not shown.
+    /// It is counted as such once, and it is never safer than an element without a name. Elsewhere in the window it changes nothing.
+    private func unansweredNames(around target: Int) -> Int {
+        guard let group = ownGroup(of: target) else { return 0 }
+        let own = Set(subtree(of: target))
+        return subtree(of: group).filter { !own.contains($0) && nodes[$0].content.unanswered.contains(.label) }.count
     }
 
     private func ownLabel(_ index: Int) -> String? { nodes[index].content.label.flatMap(Self.withoutColon) }

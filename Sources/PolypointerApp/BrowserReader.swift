@@ -54,7 +54,7 @@ extension TargetFacts {
                 )
             } ?? .none,
             alsoActs: signals.unproven == nil ? [] : nil, unproven: signals.unproven.map(RiskTarget.Unproven.init), site: signals.site,
-            onlyOpensLink: signals.onlyOpensLink, linkAddress: signals.linkAddress, pageLoad: signals.pageLoad
+            onlyOpensLink: signals.onlyOpensLink, linkAddress: signals.linkAddress, linkTitle: signals.linkTitle, pageLoad: signals.pageLoad
         )
     }
 }

@@ -351,11 +351,12 @@ struct PageScriptTests {
         #expect(around["texts"]?.array?.first == "Near" && around["inItem"] != "unknown")
     }
 
-    /// Only a plain link of the same site that stands alone. One that leads nowhere is a button for a script.
+    /// Only a plain link of the same site, also in an item. One that leads nowhere is a button for a script.
     @Test(arguments: [
         ("<a href=/x>T</a>", true), ("<p>See <a href=https://page.test/y?a=1>T</a></p>", true), ("<a href='#k'>T</a><p id=k>x</p>", true),
         ("<a href=https://a.test/x>T</a>", false), ("<a href=http://page.test/x>T</a>", false), ("<a href=/x role=button>T</a>", false),
-        ("<a href=/x role=link>T</a>", false), ("<ul><li><a href=/x>T</a></li></ul>", false), ("<table><tr><td><a href=/x>T</a></table>", false),
+        ("<a href=/x role=link>T</a>", false), ("<ul><li><a href=/x>T</a></li></ul>", true), ("<table><tr><td><a href=/x>T</a></table>", true),
+        ("<ul role=dialog><li><a href=/x>T</a></li></ul>", false), ("<form><ul><li><a href=/x>T</a></li></ul></form>", false),
         ("<div role=dialog>Sure? <a href=/x>T</a></div>", false), ("<dialog open><a href=/x>T</a></dialog>", false),
         ("<form><a href=/x>T</a></form>", false), ("<details open><a href=/x>T</a></details>", false),
         ("<a href='#'>T</a>", false), ("<a href='#gone'>T</a>", false), ("<a href=''>T</a>", false), ("<a href='#%E0%A4%A'>T</a>", false),
@@ -373,6 +374,15 @@ struct PageScriptTests {
     func theAddressOfALinkIsTold(html: String, address: String?) async throws {
         let page = try await ScriptPage(html, at: URL(string: "https://page.test/x0"))
         #expect(try await page.read("return r.signals('\(try await page.token("T"))')")["linkAddress"] == address.map { .string($0) } ?? .null)
+    }
+
+    @Test(arguments: [
+        ("<a href=/x title='Delete it'>T</a>", "Delete it"), ("<a href=/x>T<img alt=Remove width=9 height=9></a>", "Remove"),
+        ("<a href=/x>T</a>", nil), ("<button title=Delete>T</button>", nil),
+    ] as [(String, String?)])
+    func whatALinkSaysBesidesItsTextIsTold(html: String, title: String?) async throws {
+        let page = try await ScriptPage(html, at: URL(string: "https://page.test/x0")), token = try await page.token(html.contains("alt=") ? "T Remove" : "T")
+        #expect(try await page.read("return r.signals('\(token)')")["linkTitle"] == title.map { .string($0) } ?? .null)
     }
 
     @Test func theLastItemOfAListStaysOne() async throws {

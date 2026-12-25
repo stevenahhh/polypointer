@@ -455,9 +455,9 @@ enum PageScript {
       };
       const onlyOpens = (link) => ['http:', 'https:'].includes(get(link, 'protocol')) && !has(link, 'download') && get(link, 'ping') === ''
         && !goesSomewhere(get(link, 'target'));
-      // The only kind of link that one answer of the person covers: it stands alone and opens an address of this site.
+      // The only kind of link that one answer of the person covers: it opens an address of this site and stands in no dialog or form.
       const isPlainLink = (el) => tagOf(el) === 'a' && isLink(el) && !has(el, 'role') && onlyOpens(el) && get(el, 'origin') === location.origin
-        && leadsSomewhere(el) && !around(el, LISTED + ', ' + NAMED);
+        && leadsSomewhere(el) && !around(el, NAMED);
       // Whether the link opens another address, or a part of this page that is there. One that leads nowhere is how pages
       // write a button for a script.
       const leadsSomewhere = (link) => {
@@ -919,7 +919,10 @@ enum PageScript {
         const address = String(get(el, 'href')?.baseVal ?? get(el, 'href'));
         try { const { pathname, search, hash } = new URL(address, get(document, 'baseURI')); return pathname + search + hash; } catch { return address; }
       };
-      const factPrint = (el, facts) => JSON.stringify([facts, addressOf(el)]);
+      // What a link and its parts say besides the text that shows. It is only rated, never shown.
+      const linkTitleOf = (el) => (isLink(el) && squash([el, ...insideOf(el)]
+        .flatMap((at) => ['title', 'aria-label', 'aria-description', 'alt'].map((name) => textFrom(at, name))).join(' '))) || null;
+      const factPrint = (el, facts) => JSON.stringify([facts, addressOf(el), linkTitleOf(el)]);
       // Whether an element that a person or a rating knows is still what was told about it.
       const compared = (token, node, isKey = false) => {
         const item = token && resolve(token);
@@ -1117,7 +1120,7 @@ enum PageScript {
           if (told.size > MAX_TOKENS) told.delete(told.keys().next().value);
           hosts = [...beside];
           return { ...facts, token, ...near, beside: hosts.length, words: wordsOf(item.el), wasSecret: everSecure.has(item.el),
-            address: addressOf(item.el), isLink: isPlainLink(item.el), linkAddress: linkAddressOf(item.el), left,
+            address: addressOf(item.el), isLink: isPlainLink(item.el), linkAddress: linkAddressOf(item.el), linkTitle: linkTitleOf(item.el), left,
             site: location.origin };
         },
         size: () => ({ width: innerWidth, height: innerHeight }),

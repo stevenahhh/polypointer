@@ -18,12 +18,13 @@ private final class Page: RiskTargetResolving {
 private func link(
     _ label: String = "World news", site: String? = "https://a.test", isLink: Bool = true, identity: String = "l",
     surroundings: Surroundings = .none, unproven: RiskTarget.Unproven? = nil, inItem: RiskTarget.InItem = .no,
-    inDialog: RiskTarget.InDialogOrBar = .no, form: RiskTarget.Form? = nil, role: String = "link", origin: RiskTarget.RoleOrigin = .native, address: String? = nil, load: String? = "1"
+    inDialog: RiskTarget.InDialogOrBar = .no, form: RiskTarget.Form? = nil, role: String = "link", origin: RiskTarget.RoleOrigin = .native, address: String? = nil, title: String? = nil,
+    load: String? = "1"
 ) -> RiskTarget {
     RiskTarget(
         identity: identity, role: role, roleOrigin: origin, takesInsertedText: false, label: label, visibleText: label,
         surroundings: surroundings, inItem: inItem, inDialogOrBar: inDialog, isSecure: false, isDefaultButton: false, submitsForm: false,
-        form: form, alsoActs: [], unproven: unproven, site: site, onlyOpensLink: isLink, linkAddress: address, pageLoad: load
+        form: form, alsoActs: [], unproven: unproven, site: site, onlyOpensLink: isLink, linkAddress: address, linkTitle: title, pageLoad: load
     )
 }
 
@@ -40,17 +41,25 @@ private func link(
 
     @Test func oneAnswerCoversTheLinksOfTheSite() async throws {
         let page = Page(link()), gate = RecordingGate(), (h, backend) = try Self.harness(page, gate), seat = try await h.seat()
-        for label in ["World news", "Sports", "Home"] {
-            page.show(link(label, identity: label))
+        let links = [
+            link("World news"), link("Sports"), link("Home"), link("Green tea", title: "Green tea, a drink"),
+            link("Green tea", surroundings: Surroundings(["Delete all orders?"]), inItem: .yes), link("예능", inItem: .yes, address: "/news/2"),
+        ]
+        for link in links {
+            page.show(link)
             #expect(try await h.perform(click, seat).backend == .cdp)
         }
-        #expect(gate.reasons == [Self.asked] && backend.performCount == 3)
+        #expect(gate.reasons == [Self.asked] && backend.performCount == links.count)
     }
 
     /// Everything else asks every time, before and after an answer about links.
     @Test(arguments: [
         link("Delete account"), link("Log out", unproven: .otherAddress), link(isLink: false), link(site: nil), link(load: nil), link("Subscribe"),
         link("Cancel"), link("Cancel", inItem: .yes), link("취소", inItem: .yes), link("Close", inItem: .yes), link("Yes", inDialog: .yes), link(inItem: .unknown),
+        link("Cancel", surroundings: Surroundings(["Order 5"]), inItem: .yes, address: "/orders/5"), link("Yes", inItem: .yes), link("OK!"), link("확인", inItem: .yes),
+        link("Log out", inItem: .yes), link("Cancel booking", inItem: .yes), link("예약 취소", inItem: .yes), link("로그아웃"), link("Home", inItem: .yes),
+        link("World news", inItem: .yes, inDialog: .yes), link("World news", inItem: .yes, role: "button", origin: .page),
+        link("World news", inItem: .yes, title: "Delete this order"), link("Home", title: "로그아웃"), link(inItem: .yes, address: "/orders/5/cancel"),
         link("Continue", form: .init(asksPassword: false, asksPayment: true, defaultButtonLabel: nil)), link("Stop server", role: "button", origin: .page),
         link(inDialog: .unknown), link(origin: .page),
     ])
@@ -129,7 +138,9 @@ private func link(
     @Test func textsThatCannotBeReadAreRefusedAsBefore() async throws {
         let gate = RecordingGate(), page = Page(link()), (h, _) = try Self.harness(page, gate), seat = try await h.seat()
         _ = try await h.perform(click, seat)
-        page.show(link(surroundings: .unknown))
-        #expect(try await h.perform(click, seat).outcome == .refused(.surroundingsUnknown))
+        for inItem in [RiskTarget.InItem.no, .yes] {
+            page.show(link(surroundings: .unknown, inItem: inItem))
+            #expect(try await h.perform(click, seat).outcome == .refused(.surroundingsUnknown))
+        }
     }
 }

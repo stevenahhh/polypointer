@@ -790,7 +790,7 @@ private extension RiskControl {
             if place.isAlone, isUnknown, with == .unclassified, without == .risky { lowered.insert(place.name) } else { wrong.insert("\(place)") }
         }
         #expect(wrong.isEmpty, "\(wrong.count), such as \(wrong.min() ?? "")")
-        #expect(lowered.contains("World news") && lowered.contains("뉴스"))
+        #expect(lowered.isSuperset(of: ["World news", "뉴스"]) && lowered.isDisjoint(with: ["Yes", "Log out"]))
     }
 }
 
@@ -805,7 +805,7 @@ private struct Place {
     var submits = false
     var isDefault = false
 
-    var isAlone: Bool { role == "link" && origin == .native && form == nil && inItem == .no && inDialog == .no && !submits && !isDefault }
+    var isAlone: Bool { role == "link" && origin == .native && form == nil && inItem != .unknown && inDialog == .no && !submits && !isDefault }
 
     func level(isLink: Bool) async -> RiskLevel {
         let target = RiskTarget(

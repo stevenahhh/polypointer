@@ -139,18 +139,30 @@ enum RiskWords {
             || riskyLatin.contains { stem in (words + [joined]).contains { $0.hasPrefix(stem) } }
     }
 
-    /// Words that act when an address is opened, besides those of a label.
-    private static let actingAddresses = ["logout", "logoff", "signout", "signoff", "cancel", "revoke", "deactivat", "terminat", "disconnect", "unfollow"]
+    /// Words for what a link can do when it is opened, besides those that are risky on every control.
+    private static let actingKorean = ["취소", "로그아웃", "해제", "철회", "차단"]
+    private static let actingLatin = ["logout", "logoff", "signout", "signoff", "cancel", "revoke", "deactivat", "terminat", "disconnect", "unfollow"]
 
     /// Whether the path, query or fragment of a link says that opening it does something, whatever the link shows. One
     /// that cannot be decoded may say anything.
     static func isRiskyAddress(_ address: String) -> Bool {
-        guard let plain = address.removingPercentEncoding else { return true }
-        let apart = plain.replacingOccurrences(of: "([a-z0-9])([A-Z])", with: "$1 $2", options: .regularExpression)
-        let words = undisguised(apart).split { !$0.isLetter }.map(String.init), pairs = zip(words, words.dropFirst()).map { $0 + $1 }
-        return riskyKorean.contains(where: words.joined().contains)
-            || (riskyLatin + actingAddresses).contains { stem in (words + pairs).contains { $0.hasPrefix(stem) } }
+        address.removingPercentEncoding.map(actsWhenOpened) ?? true
     }
+
+    /// Whether a link says that opening it does something, in its name, its title or its address.
+    static func actsWhenOpened(_ text: String) -> Bool {
+        let apart = text.replacingOccurrences(of: "([a-z0-9])([A-Z])", with: "$1 $2", options: .regularExpression)
+        let words = undisguised(apart).split { !$0.isLetter }.map(String.init), pairs = zip(words, words.dropFirst()).map { $0 + $1 }
+        return (riskyKorean + actingKorean).contains(where: words.joined().contains)
+            || (riskyLatin + actingLatin).contains { stem in (words + pairs).contains { $0.hasPrefix(stem) } }
+    }
+
+    private static let answers: Set<String> = [
+        "yes", "no", "ok", "okay", "continue", "proceed", "예", "네", "아니요", "아니오", "확인", "계속",
+    ]
+
+    /// Whether the whole label only answers a question. What it agrees to stands beside it.
+    static func isAnswer(_ text: String) -> Bool { answers.contains(undisguised(text).split { !$0.isLetter }.joined(separator: " ")) }
 
     private static func undisguised(_ text: String) -> String {
         var kept = String.UnicodeScalarView()

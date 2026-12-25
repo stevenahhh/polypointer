@@ -104,11 +104,13 @@ public struct ElementSignals: Hashable, Sendable {
     public let form: Form?
     /// The site of the page, such as "https://example.com", or "null" for a page without one. Nil when it is not known.
     public let site: String?
-    /// A press is proven to reach this plain link, which stands in no item, dialog, form or other control, and all that it
+    /// A press is proven to reach this plain link, which stands in no dialog, form or other control, and all that it
     /// does by itself is to open an address of the same site. A script of the page can still do anything.
     public let onlyOpensLink: Bool
     /// Path, query and fragment of the address that a link opens. Nil for anything else.
     public let linkAddress: String?
+    /// What a link says besides its text, such as its title. Nil when it says nothing more, and for anything else.
+    public let linkTitle: String?
     /// Stands for this one load of the page: another one after every navigation, also after going back.
     public let pageLoad: String?
 }
@@ -344,7 +346,7 @@ public final class BrowserDriver: Sendable {
                 )
             },
             site: seen["site"]?.string, onlyOpensLink: unproven == nil && seen["isLink"]?.bool == true && seen["site"]?.string?.hasPrefix("http") == true,
-            linkAddress: seen["linkAddress"]?.string, pageLoad: seen["left"]?.int.map { "\(document.nonce) \($0)" }
+            linkAddress: seen["linkAddress"]?.string, linkTitle: seen["linkTitle"]?.string, pageLoad: seen["left"]?.int.map { "\(document.nonce) \($0)" }
         )
     }
 

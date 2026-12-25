@@ -120,6 +120,7 @@ struct TargetFacts: Sendable {
     var site: String?
     var onlyOpensLink = false
     var linkAddress: String?
+    var linkTitle: String?
     var pageLoad: String?
 }
 
@@ -159,7 +160,7 @@ extension RiskTarget {
             isSecure: facts.isSecure ?? true, isDefaultButton: facts.isDefaultButton ?? true, submitsForm: facts.submitsForm ?? true,
             form: form, alsoActs: facts.alsoActs?.map { RiskTarget($0) }, unproven: facts.unproven,
             mayBeSecret: facts.mayBeSecret, surroundingsWithValues: facts.surroundingsWithValues,
-            site: facts.site, onlyOpensLink: facts.onlyOpensLink, linkAddress: facts.linkAddress, pageLoad: facts.pageLoad
+            site: facts.site, onlyOpensLink: facts.onlyOpensLink, linkAddress: facts.linkAddress, linkTitle: facts.linkTitle, pageLoad: facts.pageLoad
         )
     }
 }

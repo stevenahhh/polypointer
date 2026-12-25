@@ -192,19 +192,26 @@ private extension RiskTarget {
             && visibleText != nil && !texts.isEmpty && texts.allSatisfy(RiskWords.onlyCloses)
     }
 
+    /// Whether the address or the title of the link says that opening it does something, whatever its name is.
+    private var actsWhenOpened: Bool { linkAddress.map(RiskWords.isRiskyAddress) == true || linkTitle.map(RiskWords.actsWhenOpened) == true }
+
     /// What the address says counts like a risky word, also behind a harmless name.
     var clickLevel: RiskLevel {
-        guard linkAddress.map(RiskWords.isRiskyAddress) != true else { return .risky }
+        guard !actsWhenOpened else { return .risky }
         return unproven == nil ? provenLevel : max(provenLevel, .unclassified)
     }
 
-    /// A plain link that stands alone, and nothing speaks against it but a name that nobody knows. What makes it risky by
-    /// its place, its role, its form or a known word keeps its level and asks every time.
+    /// A plain link, also in an item, and nothing speaks against it but a name that nobody knows. What makes it risky by its
+    /// role, its form or a word that is known, also one that is only risky in an item, keeps its level and asks every time.
     var followsLink: Bool {
         onlyOpensLink && site != nil && pageLoad != nil && role == "link" && roleOrigin == .native && unproven == nil && alsoActs == []
-            && inItem == .no && inDialogOrBar == .no && form == nil && !submitsForm && !isDefaultButton
-            && visibleText != nil && !texts.isEmpty && !texts.contains { RiskWords.isRisky($0) || RiskWords.closesOrSaves($0) }
-            && surroundings.texts != nil && linkAddress.map(RiskWords.isRiskyAddress) != true
+            && inItem != .unknown && inDialogOrBar == .no && form == nil && !submitsForm && !isDefaultButton
+            && visibleText != nil && !texts.isEmpty && texts.allSatisfy(isUnknownOrHarmless)
+            && surroundings.texts != nil && !actsWhenOpened
+    }
+
+    private func isUnknownOrHarmless(_ name: String) -> Bool {
+        isHarmlessHere(name) || !(RiskWords.isSafe(name) || RiskWords.isRisky(name) || RiskWords.actsWhenOpened(name) || RiskWords.isAnswer(name))
     }
 
     private var provenLevel: RiskLevel { followsLink ? min(levelByName, .unclassified) : levelByName }

@@ -92,12 +92,14 @@ public struct RiskTarget: Hashable, Sendable {
     public let site: String?
     /// Stands for this one load of the page. Another load of the same address has another one, also after going back.
     public let pageLoad: String?
-    /// A press is proven to reach this plain link, which stands in no item, dialog, form or other control, and all that it
+    /// A press is proven to reach this plain link, which stands in no dialog, form or other control, and all that it
     /// does by itself is to open a http or https address of the same site. That can still act, such as logging out, and so
     /// can a script of the page.
     public let onlyOpensLink: Bool
     /// Path, query and fragment of the address that a link opens. Nil for anything else.
     public let linkAddress: String?
+    /// What a link says besides its text, such as its title. Nil when it says nothing more, and for anything else.
+    public let linkTitle: String?
 
     public init(
         identity: String, role: String, roleOrigin: RoleOrigin, takesInsertedText: Bool,
@@ -105,7 +107,7 @@ public struct RiskTarget: Hashable, Sendable {
         inDialogOrBar: InDialogOrBar, isSecure: Bool,
         isDefaultButton: Bool, submitsForm: Bool, form: Form?, alsoActs: [RiskTarget]? = nil,
         unproven: Unproven? = nil, mayBeSecret: Bool = false, surroundingsWithValues: Surroundings? = nil,
-        site: String? = nil, onlyOpensLink: Bool = false, linkAddress: String? = nil, pageLoad: String? = nil
+        site: String? = nil, onlyOpensLink: Bool = false, linkAddress: String? = nil, linkTitle: String? = nil, pageLoad: String? = nil
     ) {
         self.identity = identity
         self.role = role
@@ -127,6 +129,7 @@ public struct RiskTarget: Hashable, Sendable {
         self.site = site
         self.onlyOpensLink = onlyOpensLink
         self.linkAddress = linkAddress
+        self.linkTitle = linkTitle
         self.pageLoad = pageLoad
     }
 }

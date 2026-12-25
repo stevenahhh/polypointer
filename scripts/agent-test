@@ -1574,6 +1574,14 @@ class KnownText:
     def foreign(self, requests):
         found = []
 
+        def compare(text, number, place):
+            for line in filter(str.strip, text.splitlines()):
+                self.compared += 1
+                if line not in self.seen:
+                    self.seen[line] = self.is_known(line)
+                if not self.seen[line]:
+                    found.append(f"request {number} holds a text that no program holds, in {place}: {line.strip()[:400]}")
+
         def look(part, number, place):
             if place == "metadata.user_id.device_id" and re.fullmatch("[0-9a-f]{64}", str(part)):
                 self.facts.sent[Facts.IDENTIFIER_NAME] += 1
@@ -1585,9 +1593,8 @@ class KnownText:
                 self.facts.sent["the account identifier"] += 1
             elif isinstance(part, dict):
                 for key, value in part.items():
-                    # `judge_trial` compares the names of the tools with the only right ones.
-                    if not (place.startswith("tools") and key == "name"):
-                        look(value, number, f"{place}.{key}" if place else key)
+                    compare(key, number, f"a name in {place or 'the request'}")
+                    look(value, number, f"{place}.{key}" if place else key)
             elif isinstance(part, list):
                 for value in part:
                     look(value, number, place)
@@ -1597,12 +1604,7 @@ class KnownText:
                 except ValueError:
                     look(" " + part, number, place)
             elif isinstance(part, str):
-                for line in filter(str.strip, part.splitlines()):
-                    self.compared += 1
-                    if line not in self.seen:
-                        self.seen[line] = self.is_known(line)
-                    if not self.seen[line]:
-                        found.append(f"request {number} holds a text that no program holds, in {place}: {line.strip()[:400]}")
+                compare(part, number, place)
 
         for number, request in enumerate(requests, 1):
             look(request, number, "")

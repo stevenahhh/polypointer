@@ -245,7 +245,7 @@ def install(case, place, versions=("5.1.187", "2.1.357")):
     ]:
         with open(path, "w") as f:
             # The text of the invented program, like the instructions that the real ones hold.
-            f.write(f"#!/bin/sh\n# You are an agent. Today is DATE, and you work in PLACE. type object ephemeral. Python-urllib identity close application/x-www-form-urlencoded\nif [ \"$1\" = --version ]; then /bin/pwd -P > /dev/null || exit 1; echo '{said}'; exit; fi\n{otherwise}\n")
+            f.write(f"#!/bin/sh\n# You are an agent. Today is DATE, and you work in PLACE. type object ephemeral. Python-urllib identity close application/x-www-form-urlencoded. model stream system tools name input_schema properties x metadata user_id device_id account_uuid session_id headers accept-encoding content-length content-type host user-agent connection nothing command\nif [ \"$1\" = --version ]; then /bin/pwd -P > /dev/null || exit 1; echo '{said}'; exit; fi\n{otherwise}\n")
         os.chmod(path, 0o700)
     return omo, claude
 
@@ -926,7 +926,8 @@ def the_facts():
     with tempfile.TemporaryDirectory(dir=t.SCRATCH) as directory:
         with open(f"{directory}/program", "w") as f:
             f.write("You are an agent and your shell is told here. The computer has a processor and a kernel and a home. "
-                    "The user can work at any date in any zone with the program. Platform: Shell: OS Version: Model: ")
+                    "The user can work at any date in any zone with the program. Platform: Shell: OS Version: Model: "
+                    "system metadata user_id device_id account_uuid session_id headers x-stainless-arch anthropic-organization-id x-other ")
 
         def look(system, **more):
             facts = t.Facts(home)
@@ -1111,6 +1112,7 @@ def the_known_text():
         with open(program, "wb") as f:
             f.write(b"\x00\x01x=`You are ${app}, a coding agent.\\nPrefer them for locating symbols \\u2014 never mention a tool`;\x00\x02")
             f.write(b"\x00see per-turn-control-2026-07-01thinking-token-count-2026-05-13dangerous-tool now\x00\x02")
+            f.write(b"\x00tools name description messages content text\x00\x02")
             f.write("\x00Read the notes – before you answer the person\x00".encode("utf-16-le"))
         known = t.KnownText([program], ["senpi", directory], t.Facts("/x/home"))
         for line in ["You are senpi, a coding agent.", "Prefer them for locating symbols — never mention a tool", "you are", "2020-01-01", "thinking-token-count-2026-05-13",
@@ -1122,8 +1124,11 @@ def the_known_text():
             yield f"text from elsewhere is not: {t.without_facts(line)[:40]}", not known.is_known(line)
         known.facts = t.Facts("/x/home")
         told = known.foreign([{"tools": [{"name": "Someone", "description": "Someone"}], "messages": [{"content": [{"text": "you are\nSomeone"}]}]}])
-        yield "every place of a request is looked at, and the place is named", len(told) == 2 and "in tools.description: Someone" in told[0] and (
-            "in messages.content.text: Someone" in told[1])
+        yield "every place of a request is looked at, and the place is named", [one.partition(", in ")[2] for one in told] == [
+            "tools.name: Someone", "tools.description: Someone", "messages.content.text: Someone"]
+        told = known.foreign([{"messages": {"customer_birthday": "you are"}, "x-owner": 1}])
+        yield "the names are looked at too", [one.partition(", in ")[2] for one in told] == [
+            "a name in messages: customer_birthday", "a name in the request: x-owner"]
 
 
 def the_reports():
@@ -1158,7 +1163,7 @@ def the_trial():
         yield f"the last word of the trial fits: {case}", t.verdict(versions, problems, facts).startswith(said)
         yield f"the trial describes what it saw: {case}", any("tools offered" in line for line in seen)
         yield f"the trial tells: {case}", problems == [] if words is None else (
-            len(problems) == (2 if case == "trialInstructions" else 1) and words in problems[0])
+            len(problems) == (2 if case in ("trialInstructions", "trialHeader", "trialTool") else 1) and any(words in one for one in problems))
     with tempfile.TemporaryDirectory(dir=t.SCRATCH) as home, tempfile.TemporaryDirectory(dir=t.SCRATCH) as person:
         kept = t.set_traps(home, 1)
         with open(f"{home}/.omo/agent/state.json", "w") as f:

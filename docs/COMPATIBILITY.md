@@ -32,9 +32,10 @@ ProbeTarget is our own test application. Its rows show that a route works, not t
 | ProbeTarget | same application | 26C62 | 5 | untested | focus recipe keyAXMain+axMain, for a click into the window you are using; only 5 trials, 50 needed (gate part: no-go) |
 | ProbeTarget | click | 26C62 | 500 | 100.0% (500 passed) | accessibility driver: a press of a button in a window behind another application, 10 batches of 50 rounds |
 | ProbeTarget | click | 26C62 | 50 | 100.0% (50 passed) | accessibility driver: a press of a button in a window behind another application, one batch of 50 rounds |
-| ProbeTarget | text | 26C62 | 50 | 98.0% (49 passed) | accessibility driver: text into a field of a window behind another application, one batch of 50 rounds; round 3 ended at a check, so it did not pass |
-| ProbeTarget | click | 26C62 | 20 | untested | accessibility driver: a press of a button that was replaced after it was seen is refused as stale; only 20 trials, 50 needed (gate part: untested) |
-| ProbeTarget | same application | 26C62 | 20 | untested | accessibility driver: a press while the person works in the same application is refused; round 3 ended at a check; only 20 trials, 50 needed (gate part: no-go) |
+| ProbeTarget | text | 26C62 | 500 | 100.0% (500 passed) | accessibility driver: text into a field of a window behind another application, 10 batches of 50 rounds |
+| ProbeTarget | text | 26C62 | 50 | 100.0% (50 passed) | accessibility driver: text into a field of a window behind another application, one batch of 50 rounds |
+| ProbeTarget | click | 26C62 | 50 | 100.0% (50 passed) | accessibility driver: a press of a button that was replaced after it was seen is refused as stale, one batch of 50 rounds |
+| ProbeTarget | same application | 26C62 | 50 | 100.0% (50 passed) | accessibility driver: a press while the person works in the same application is refused, one batch of 50 rounds |
 | Chrome, agent browser with a test page | covered window | 26C62 | 100 | 100.0% (100 passed) | CDP: a drop onto a test page in a covered window; no CDP input route is connected to the app yet |
 | TextEdit | all | - | 0 | untested | A real application. Not opened for this version. |
 | Finder | all | - | 0 | untested | A real application. Not opened for this version. |

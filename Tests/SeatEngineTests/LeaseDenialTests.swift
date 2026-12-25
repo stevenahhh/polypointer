@@ -94,7 +94,7 @@ private let window = Fixture.agentWindow
 
     @Test(arguments: [false, true])
     func inputThatIsNotReleasedQuarantinesTheWindow(whileActing: Bool) async throws {
-        let backend = GestureBackend(releaseGate: Signal())
+        let gate = Signal(), backend = GestureBackend(releaseGate: gate)
         let h = try Harness([backend])
         let events = h.engine.cursorEvents()
         let seat = try await h.seat(), other = try await h.open()
@@ -118,6 +118,9 @@ private let window = Fixture.agentWindow
         let stuck = try await within { await events.first { if case .inputStuck = $0.event { true } else { false } }?.event }
         #expect(stuck == .inputStuck(window, unreleased: [.cdp]))
         try await h.windowClosed(window)
+        await #expect(throws: LeaseError.inputNotReleased) { try await h.lease(window, for: other) }
+        gate.fire()
+        #expect(try await h.vacated(events) == .vacated(seat, window))
         try await h.lease(window, for: other)
     }
 
@@ -159,15 +162,17 @@ private let window = Fixture.agentWindow
         try await h.lease(window, for: other)
     }
 
+    /// The next holder has another window with the same number.
     @Test func windowThatClosesMeanwhileIsNotTakenFromItsNextHolder() async throws {
         let gate = Signal()
         let backend = GestureBackend(releaseGate: gate)
         let h = try Harness([backend])
-        let seat = try await h.seat(), other = try await h.open()
+        let seat = try await h.seat(identity: 1), other = try await h.open()
         let ending = Task { try await deny(h) }
         try await wait(backend.releaseEntered)
         try await h.windowClosed(window)
-        try await h.lease(window, for: other)
+        await #expect(throws: LeaseError.inputNotReleased) { try await h.lease(window, identity: 1, for: other) }
+        try await h.lease(window, identity: 2, for: other)
 
         gate.fire()
         _ = try await within { try await ending.value }

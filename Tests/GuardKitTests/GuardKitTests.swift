@@ -67,7 +67,7 @@ import Testing
         let holds = FakeHolds(record)
         #expect(await run(takeover(holds: holds), drag()) == .success(.restored))
         #expect(record.all == untilTheDrag + ["late", "up button 0", "released 1", "cursor 100,200"])
-        #expect(holds.limits == [.seconds(11)], "a little longer than the action may take")
+        #expect(holds.limits == [.milliseconds(450)], "a little longer than a click may take, not the action")
         #expect(!focus.isRunning && !monitor.isWatching)
     }
 
@@ -139,7 +139,7 @@ import Testing
             person.now { $0.held = [.left] }
             monitor.send(.input)
         })
-        #expect(record.all == untilTheDrag + ["cursor 100,200", "released 1"])
+        #expect(record.all == untilTheDrag + ["released 1"], "and the pointer stays, or her next movement drags")
     }
 
     @Test func itDoesNotStartWhileThePersonIsBusyOrThatIsNotKnown() async {
@@ -339,13 +339,13 @@ import Testing
     }
 
     @Test func aStopLeavesThePersonTheirButton() async {
-        let hands = FakeHands(record)
-        _ = await run(takeover(hands: hands), drag { [person, validity] _, _ in
+        let holds = FakeHolds(record)
+        _ = await run(takeover(holds: holds), drag { [person, validity] _, _ in
             person.now { $0.held = [.left] }
             validity.stop()
-            await hands.returned.wait()
+            await holds.released.wait()
         })
-        #expect(record.all == untilTheDrag + ["cursor 100,200", "released 1"])
+        #expect(record.all == untilTheDrag + ["released 1"])
     }
 
     @Test func releaseAllLetsGoOfAGestureThatHangs() async {
@@ -468,6 +468,83 @@ import Testing
         })
         #expect(record.all == ["will hold key 56", "down key 56", "up key 56", "cursor 100,200", "released 1"])
         guard case .failure(.dispatchedUnverified) = result else { return #expect(Bool(false), "\(result)") }
+    }
+
+    /// Every takeover follows an approval, so its driver has to compare the texts. One that did not gets no event.
+    @Test(arguments: [true, false]) func aTakeoverPostsNothingForADriverThatDidNotCompareTheTexts(isPress: Bool) async {
+        let takeover = takeover()
+        await #expect(throws: ActionError.notDispatched(.textsNotCompared)) {
+            _ = try await takeover.run(validity.permit(.takeOverPointer, textsMustBeUnchanged: true)) { gesture, permit throws(ActionError) in
+                if isPress {
+                    try await gesture.press(.left, permit, texts: .notCompared, .leftDown)
+                } else {
+                    try gesture.post(permit, texts: .notCompared, .move)
+                }
+            }
+        }
+        #expect(record.all == (isPress ? ["will hold button 0", "released 1"] : []))
+        #expect(validity.events == 0 && !focus.isRunning)
+    }
+
+    @Test func thePointerStaysWhileThePersonHoldsAnyButton() async {
+        let hands = FakeHands(record)
+        let result = await run(takeover(hands: hands), { [person] gesture, permit throws(ActionError) in
+            try await gesture.press(.left, permit, texts: .compared, .mouse(.leftMouseDown, at: CGPoint(x: 7, y: 8)))
+            hands.personMoves(to: CGPoint(x: 300, y: 300))
+            person.now { $0.held = [.button(1)] }
+            gesture.letGo(.left)
+        })
+        #expect(record.all == ["will hold button 0", "down button 0", "up button 0", "released 1"], "ours is let go")
+        #expect(hands.cursor == CGPoint(x: 300, y: 300))
+        #expect(result == .success(.violated([.systemCursor])))
+    }
+
+    @Test func aButtonIsNotHeldForLong() async {
+        let (hands, pressed, goOn) = (FakeHands(record), Signal(), Signal())
+        async let result = run(takeover(hands: hands), { gesture, permit throws(ActionError) in
+            try await gesture.press(.left, permit, texts: .compared, .leftDown)
+            pressed.fire()
+            await goOn.wait()
+        })
+        await pressed.wait()
+        clock.advance(by: .milliseconds(199))
+        #expect(record.all == ["will hold button 0", "down button 0"])
+        clock.advance(by: .milliseconds(1))
+        await hands.returned.wait()
+        #expect(record.all.starts(with: ["will hold button 0", "down button 0", "up button 0", "cursor 100,200"]))
+        goOn.fire()
+        guard case .failure(.dispatchedUnverified) = await result else { return #expect(Bool(false), "a long press is no click") }
+    }
+
+    @Test func aModifierIsHeldAsLongAsTheAction() async {
+        let holds = FakeHolds(record)
+        let result = await run(takeover(holds: holds), { [clock] gesture, permit throws(ActionError) in
+            try await gesture.press(.shift, permit, texts: .compared, .key(56, isDown: true))
+            clock.advance(by: .seconds(1))
+            try gesture.post(permit, texts: .compared, .move)
+        })
+        #expect(result == .success(.restored))
+        #expect(holds.limits == [.seconds(11)])
+    }
+
+    @Test func onlyMovementsAndPressesAreOnTheList() async {
+        for event in [{ .scroll }, { .typed(23) }, { .typed(24) }, { .typed(29) }, { .typed(40) }] as [@Sendable () -> CGEvent] {
+            let result = await run(takeover(), { gesture, permit throws(ActionError) in try gesture.post(permit, texts: .compared, event()) })
+            #expect(result == .failure(.notDispatched(.unsupported)))
+        }
+        #expect(record.all == [])
+    }
+
+    /// One point further with every button would drag as well.
+    @Test func everyPressStaysAtTheFirstPlace() async {
+        _ = await run(takeover(), { gesture, permit throws(ActionError) in
+            try await gesture.press(.left, permit, texts: .compared, .leftDown)
+            try await gesture.press(.button(1), permit, texts: .compared, .mouse(.rightMouseDown, at: CGPoint(x: 1, y: 0)))
+            let third = CGEvent.mouse(.otherMouseDown, at: CGPoint(x: 2, y: 0))
+            third.setIntegerValueField(.mouseEventButtonNumber, value: 2)
+            try await gesture.press(.button(2), permit, texts: .compared, third)
+        })
+        #expect(record.all.filter { $0.hasPrefix("down") } == ["down button 0", "down button 1"])
     }
 
     @Test func thereIsOneGestureAtATime() async {

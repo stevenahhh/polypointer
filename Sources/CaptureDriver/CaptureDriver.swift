@@ -110,7 +110,9 @@ public final class WindowCapture: Sendable {
     /// `isLeased` says whether the caller's seat still holds `window`. It is asked before the
     /// capture, between its steps and, together with the window, once more after everything else.
     /// A gap remains that cannot be closed: both answers were true when they were given, up to
-    /// `maxAnswerAge` before the return, and the window or the lease can end right after. A caller
+    /// `maxAnswerAge` before the return, and the window or the lease can end right after. The window server
+    /// can also go on listing a window that its app has just closed, and the app reports the close later still.
+    /// The image then shows the window as it was right before the close. A caller
     /// that learns of a lost lease cancels its task, and drops an image it already got.
     ///
     /// `seat` is the one that holds the lease; only the screen cases have none.
@@ -323,6 +325,7 @@ public final class WindowCapture: Sendable {
             throw start.process == nil || facts.process == nil ? .unavailable : .leaseLost
         }
         guard facts.isOnScreen else { throw .notOnScreen }
+        guard !facts.mayBeClosed else { throw .unavailable }
         if let start, start.resizes != facts.resizes || !CaptureGeometry.isSame(start.size, facts.size) {
             throw .geometryUncertain
         }
@@ -367,6 +370,8 @@ struct WindowFacts: Equatable, Sendable {
     let process: ProcessStart?
     /// Only a difference says something.
     var resizes = 0
+    /// The app reported a close, and the window server still lists the window.
+    var mayBeClosed = false
 }
 
 protocol WindowLookup: Sendable {
@@ -380,6 +385,6 @@ struct LiveWindowLookup: WindowLookup {
     func facts(of window: WindowRef) throws -> WindowFacts? {
         guard let info = try catalog.windows().first(where: { $0.window == window }) else { return nil }
         return WindowFacts(size: info.frame.size, isOnScreen: info.isOnScreen, process: info.processStart,
-            resizes: catalog.resizes(of: window))
+            resizes: catalog.resizes(of: window), mayBeClosed: catalog.mayBeClosed(window))
     }
 }

@@ -23,7 +23,7 @@
 "app.unknown" = "알 수 없는 앱";
 "label.unknown" = "이름 없음";
 "stuck.title" = "버튼이나 키가 눌린 상태로 남아 있을 수 있습니다";
-"stuck.detail" = "%1$@. 이 창을 닫을 때까지 에이전트가 사용하지 못합니다.";
+"stuck.detail" = "%1$@. 입력이 끝나거나 앱을 다시 시작할 때까지 에이전트가 이 창을 사용하지 못합니다.";
 "activity.idle" = "대기 중";
 "activity.approval" = "승인을 기다리는 중";
 "activity.click" = "클릭하는 중";

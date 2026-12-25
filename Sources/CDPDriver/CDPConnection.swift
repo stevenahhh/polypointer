@@ -18,13 +18,6 @@ enum CDPFailure: Error, Hashable, Sendable {
     case noAnswer
     /// The page closed or crashed, or the connection ended, after the command was sent.
     case targetGone
-
-    var didNothing: Bool {
-        switch self {
-        case .notSent, .unknownCommand, .invalidParameters: true
-        case .documentGone, .failed, .noAnswer, .targetGone: false
-        }
-    }
 }
 
 /// One WebSocket. It delivers messages one after the other and `closed` once, as the last one.

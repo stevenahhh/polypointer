@@ -35,6 +35,7 @@ private struct IdlePerson: PersonInput {
 
 private struct Hands: ProcessHands {
     let record: Record
+    var whilePosting: @Sendable () -> Void = {}
     func processStart(_ pid: Int32) -> ProcessStart? { start }
     func post(_ event: CGEvent, to pid: Int32) {
         let name = switch event.type {
@@ -44,15 +45,20 @@ private struct Hands: ProcessHands {
         default: "other"
         }
         record.add("\(name) in \(pid)")
+        whilePosting()
     }
 }
 
 private struct Holds: HoldReporting {
     struct Watch: HoldWatch { func stop() {} }
     let isAvailable: Bool
-    func willHold(_ input: HeldInput, in sink: InputSink, for limit: Duration) async -> HoldID? { isAvailable ? HoldID(number: 1) : nil }
-    func didRelease(_ hold: HoldID) {}
-    func letGoSoon(_ hold: HoldID, within limit: Duration) {}
+    let told: Record
+    func willHold(_ input: HeldInput, in sink: InputSink, for limit: Duration) async -> HoldID? {
+        told.add("hold")
+        return isAvailable ? HoldID(number: 1) : nil
+    }
+    func didRelease(_ hold: HoldID) { told.add("forget") }
+    func letGoSoon(_ hold: HoldID, within limit: Duration) { told.add("let go soon") }
     func whenLost(_ lost: @escaping @Sendable () -> Void) -> any HoldWatch { Watch() }
 }
 
@@ -122,15 +128,16 @@ private final class Validity: PermitValidity {
 }
 
 private struct Harness {
-    let record = Record(), desk = Desk(), targets = Targets(), validity = Validity()
+    let record = Record(), told = Record(), desk = Desk(), targets = Targets(), validity = Validity()
     let driver: EventDriver
     static let seat = SeatID(slot: 0, serial: 1)
 
-    init(clicks: Bool = true, scrolls: Bool = true, hasWatchdog: Bool = true) {
+    init(clicks: Bool = true, scrolls: Bool = true, hasWatchdog: Bool = true, stopsWhilePosting: Bool = false) {
         let clock = StillClock()
+        let hands = Hands(record: record) { [validity] in if stopsWhilePosting { validity.stop() } }
         driver = EventDriver(
             permission: EventPermission(clicks: clicks, scrolls: scrolls), targets: targets, desk: desk,
-            verify: VerifyOnlyGuard(person: IdlePerson(), hands: Hands(record: record), holds: Holds(isAvailable: hasWatchdog), clock: clock),
+            verify: VerifyOnlyGuard(person: IdlePerson(), hands: hands, holds: Holds(isAvailable: hasWatchdog, told: told), clock: clock),
             clock: clock
         )
     }
@@ -267,6 +274,26 @@ private extension Result where Success == Delivery, Failure == ActionError {
         h.targets.change { $0.duringLast = { [validity = h.validity] in validity.stop() } }
         #expect(await h.perform().error == .stopped)
         #expect(h.record.all == [])
+    }
+
+    /// The watchdog would let go after a moment, and in an app that hangs the last look takes longer.
+    @Test(arguments: [true, false]) func beforeThePressTheWatchdogOnlyForgets(isStop: Bool) async {
+        let h = Harness(), atOnce = Record()
+        h.targets.change {
+            $0.duringLast = { [validity = h.validity, driver = h.driver, told = h.told] in
+                if isStop { validity.stop() } else { await driver.releaseAll(seat: Harness.seat) }
+                for entry in told.all { atOnce.add(entry) }
+            }
+        }
+        #expect(await h.perform().error == .stopped)
+        #expect(atOnce.all == ["hold", "forget"])
+        #expect(!h.told.all.contains("let go soon") && h.record.all == [])
+    }
+
+    @Test func aClickThatIsBeingPostedIsLetGoOfSoon() async {
+        let h = Harness(stopsWhilePosting: true)
+        _ = await h.perform()
+        #expect(h.told.all.contains("let go soon") && h.record.all == ["down in 200", "up in 200"])
     }
 
     @Test func aReleaseDropsWhatIsNotPostedYetAndWaitsForNothingAfterwards() async {

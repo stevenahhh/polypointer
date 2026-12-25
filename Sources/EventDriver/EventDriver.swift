@@ -79,8 +79,11 @@ public final class EventDriver: InputBackend {
         case .click:
             let spot = WindowSpot(window: permit.window, start: start, point: first.point)
             let prepared = try await verify.prepareClick(at: spot, permit)
-            flight.onHurry(prepared.hurry)
-            let stopWatch = permit.stopCheck.whenStopped { flight.hurry() }
+            guard flight.onStop(forget: prepared.forget, hurry: prepared.hurry) else { throw .stopped }
+            let stopWatch = permit.stopCheck.whenStopped {
+                flight.drop()
+                flight.tellWatchdog()
+            }
             defer { stopWatch.end() }
             last = try await first.again(until: permit.deadline)
             let ticket = try verify.authorize(permit, texts: Self.texts)
@@ -193,15 +196,19 @@ final class Flight: Sendable {
     private struct State {
         var isDropped = false
         var isPosting = false
+        var forget: (@Sendable () -> Void)?
         var hurry: (@Sendable () -> Void)?
     }
 
     private let state = Mutex(State())
 
-    func onHurry(_ hurry: @escaping @Sendable () -> Void) { state.withLock { $0.hurry = hurry } }
-
-    /// The watchdog lets go soon if the click hangs. Waits for nothing.
-    func hurry() { state.withLock { $0.hurry }?() }
+    /// What the watchdog is told when this ends early. False when it was dropped before.
+    func onStop(forget: @escaping @Sendable () -> Void, hurry: @escaping @Sendable () -> Void) -> Bool {
+        state.withLock { state in
+            (state.forget, state.hurry) = (forget, hurry)
+            return !state.isDropped
+        }
+    }
 
     /// False when it was dropped and must not post.
     func beginPosting() -> Bool {
@@ -212,12 +219,15 @@ final class Flight: Sendable {
     }
 
     /// True when it has posted nothing and never will.
-    func drop() -> Bool {
+    @discardableResult func drop() -> Bool {
         state.withLock { state in
             state.isDropped = !state.isPosting
             return state.isDropped
         }
     }
+
+    /// After `drop`. Waits for nothing.
+    func tellWatchdog() { state.withLock { $0.isDropped ? $0.forget : $0.hurry }?() }
 }
 
 /// The actions that a release has to wait for. The engine bounds the wait.
@@ -247,12 +257,14 @@ final class Flights: Sendable {
 
     func dropAndWait(for seat: SeatID) async {
         await withCheckedContinuation { continuation in
-            let flight = state.withLock { state -> Flight? in
-                guard let flight = state.running[seat], !flight.drop() else { return nil }
+            let (flight, isWaiting) = state.withLock { state -> (Flight?, Bool) in
+                guard let flight = state.running[seat] else { return (nil, false) }
+                guard !flight.drop() else { return (flight, false) }
                 state.waiting[seat, default: []].append(continuation)
-                return flight
+                return (flight, true)
             }
-            if let flight { flight.hurry() } else { continuation.resume() }
+            flight?.tellWatchdog()
+            if !isWaiting { continuation.resume() }
         }
     }
 }

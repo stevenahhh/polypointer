@@ -20,7 +20,13 @@ public struct PreparedClick: ~Copyable, Sendable {
     fileprivate let id: HoldID
     fileprivate let holds: any HoldReporting
 
-    /// For a stop and for `releaseAll`: waits for nothing. If the click hangs, the watchdog lets go soon.
+    /// For a stop before the press, after which the click must not be posted: the watchdog forgets it at once, or it would
+    /// let go of a button that nobody pressed. Waits for nothing.
+    public var forget: @Sendable () -> Void {
+        { [holds, id] in holds.didRelease(id) }
+    }
+
+    /// For a stop once posting has begun: if the click hangs, the watchdog lets go soon. Waits for nothing.
     public var hurry: @Sendable () -> Void {
         { [holds, id] in holds.letGoSoon(id, within: .milliseconds(250)) }
     }

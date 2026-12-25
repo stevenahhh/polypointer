@@ -153,7 +153,7 @@ struct AppTextsTests {
     }
 
     @Test func thereIsNoBoxWithoutATextOfTheApp() {
-        #expect(!all(PromptView(PromptContent(.resume, names: SeatNames(directory: FakeDirectory(), text: Localizer(preferences: ["en"]))),
+        #expect(!all(PromptView(PromptContent(.resume(after: nil), names: SeatNames(directory: FakeDirectory(), text: Localizer(preferences: ["en"]))),
                                 onDown: { _, _ in }, onUp: { _, _ in })).contains { $0 is AppBoxView })
         let directory = FakeDirectory()
         directory.windows = [:]

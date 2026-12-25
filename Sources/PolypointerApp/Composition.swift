@@ -128,7 +128,7 @@ final class Composition {
     /// Agents can connect only after everything that protects the person runs.
     func start() async {
         guard !control.isEnding else { return }
-        sessionObserver = edges.session.observe({ [weak self] in self?.sessionEnds($0) }, { [overlay] in overlay.renewStopShortcut() })
+        sessionObserver = edges.session.observe({ [weak self] in self?.sessionEnds($0) }, { [weak self] in self?.personIsBack() })
         edges.startServices(edges.services)
         edges.startOverlay(overlay)
         watch.start()
@@ -162,6 +162,13 @@ final class Composition {
         overlay.stopAll(for: cause)
         guard cause == .macSlept else { return }
         control.waitForRelease()
+    }
+
+    /// The system tells of it more than once, also when the Mac woke up and the screen is still locked.
+    @discardableResult
+    func personIsBack() -> Task<Void, Never>? {
+        overlay.renewStopShortcut()
+        return session.isOpen ? overlay.offerToResume() : nil
     }
 
     /// For the end of the app. The engine stops first, while the overlay still shows it; then every

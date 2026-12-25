@@ -22,6 +22,7 @@ public final class SeatOverlay {
     private let ticker: any FrameTicker
     private let engine: any SeatControl
     private let control: StopControl
+    private let resumeQuestion: ResumeQuestion
     private let hotKey: StopHotKey
     private let promptPanel: PromptPanel?
     private(set) var menu: StatusMenu!
@@ -81,6 +82,7 @@ public final class SeatOverlay {
             resumeAll: { await control.resume(since: $0) }
         )
         watch = EngineWatch(control: control, clock: clock)
+        resumeQuestion = ResumeQuestion(prompts: prompts, control: self.control) { [watch] in watch.refresh() }
         hotKey = StopHotKey(registrar: registrar)
         menu = StatusMenu(
             text: names.text, stop: { [weak self] in self?.stopAll() }, resume: { [weak self] in self?.askToResume() },
@@ -213,36 +215,31 @@ public final class SeatOverlay {
         let stop = control.stop(for: cause)
         prompts.cancelAll(for: stop)
         redraw()
-        return refreshed(after: stop)
-    }
-
-    /// A menu item can be pressed through accessibility or a synthetic click, so resuming goes
-    /// through the prompt, whose clicks are checked. What that check can miss is written at
-    /// `HardwareInputPolicy`.
-    @discardableResult
-    func askToResume() -> Task<Void, Never>? {
-        guard board.snapshot?.isStopped == true else { return nil }
-        let mark = control.mark
-        return Task {
-            guard await prompts.answer(.resume) == .approved else { return }
-            await refreshed(after: control.resume(decidedAfter: mark)).value
+        return Task { [watch] in
+            await stop.value
+            // The engine sends no event for a stop that changes nothing.
+            watch.refresh()
         }
     }
 
-    /// Through the prompt for the same reason.
+    @discardableResult
+    func askToResume() -> Task<Void, Never>? {
+        board.snapshot?.isStopped == true ? resumeQuestion.ask(after: board.stopCause) : nil
+    }
+
+    /// Call it when the person can see the screen again, after the Mac slept, the screen was locked or another user was at it.
+    /// If the agents were stopped for that, the question whether they may go on comes up by itself, once.
+    @discardableResult
+    public func offerToResume() -> Task<Void, Never> {
+        Task { await resumeQuestion.offer(in: engine.snapshot()) }
+    }
+
+    /// Through the prompt, like resuming and for the same reason.
     private func askToAllowClicks(in paused: PausedApp) {
         Task {
             guard await prompts.answer(.pausedApp(paused)) == .approved else { return }
             app.allowAgain(paused)
             updateMenu()
-        }
-    }
-
-    /// The engine sends no event for a stop or resume that changes nothing.
-    private func refreshed(after task: Task<Void, Never>) -> Task<Void, Never> {
-        Task { [watch] in
-            await task.value
-            watch.refresh()
         }
     }
 

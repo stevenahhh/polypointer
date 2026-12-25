@@ -18,7 +18,7 @@ enum Fixture {
     static let request = request(label: "Send")
     static let pausedApp = PausedApp(identifier: "com.example.editor", name: "Editor")
     /// One prompt of each kind.
-    static let prompts: [PromptSubject] = [.action(request), .newApp(app(.unproven)), .resume, .pausedApp(pausedApp)]
+    static let prompts: [PromptSubject] = [.action(request), .newApp(app(.unproven)), .resume(after: nil), .pausedApp(pausedApp)]
 
     static func app(_ signer: ProgramSigner, name: String? = "Tool", path: String? = nil) -> ConnectingApp {
         ConnectingApp(signer: signer, claimedName: name, path: path)

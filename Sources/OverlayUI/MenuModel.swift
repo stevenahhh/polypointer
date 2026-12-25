@@ -155,7 +155,7 @@ extension MenuModel {
         return text(.stopAnnounced) + (reason == .statusStoppedByPerson ? "" : " " + text(reason))
     }
 
-    private static func reason(_ cause: StopCause?) -> Message {
+    static func reason(_ cause: StopCause?) -> Message {
         switch cause {
         case .macSlept: .statusStoppedSleep
         case .screenLocked: .statusStoppedLocked

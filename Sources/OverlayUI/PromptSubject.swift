@@ -40,7 +40,8 @@ public enum PromptAnswer: Hashable, Sendable {
 enum PromptSubject: Hashable, Sendable {
     case action(ConfirmationRequest)
     case newApp(ConnectingApp)
-    case resume
+    /// With the reason why the agents were stopped.
+    case resume(after: StopCause?)
     /// Whether agents may click there again.
     case pausedApp(PausedApp)
 

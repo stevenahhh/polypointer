@@ -87,8 +87,11 @@ struct PromptContent: Equatable {
                 text(.promptNewAppCovers),
             ]
             (deny, approve) = (text(.promptDeny), text(.promptAllowApp))
-        case .resume:
+        case .resume(let cause):
             title = text(.promptResumeTitle)
+            let reason = MenuModel.reason(cause)
+            // Who stopped them knows why.
+            if reason != .statusStoppedByPerson { reasons = [Reason(text: text(reason))] }
             note = text(.promptResumeNote)
             (deny, approve) = (text(.promptCancel), text(.promptResume))
         case .pausedApp(let app):

@@ -150,7 +150,7 @@ struct StopTests {
         harness.apply(.stopped(epoch: 1))
         harness.press(2)
         try await harness.prompt.surface.shown.wait()
-        #expect(harness.prompt.surface.history.last?.subject == .resume)
+        #expect(harness.prompt.surface.history.last?.subject == .resume(after: .humanStop))
         harness.prompt.settle()
         harness.prompt.click(.approve, input: harness.prompt.hardware.postedClick())
         #expect(harness.prompt.surface.isVisible)

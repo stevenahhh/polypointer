@@ -152,7 +152,8 @@ struct RenderTests {
             (try? onSmallestDisplay(subject, names(language, long: false, title: Self.longKorean))) ?? NSView()
         }
         func tallest(_ language: String, names: [String] = []) -> PromptSubject {
-            action(language, label: Self.endings(language)[0], names: names, reason: .pointerTakeover, textsChanged: true, isNotProven: true)
+            let texts = Surroundings(["Alice Kim", "Design team", "Proposal 2026"], leftOut: 4)
+            return action(language, texts, label: Self.endings(language)[0], names: names, reason: .pointerTakeover, textsChanged: true, isNotProven: true)
         }
         try Picture.sheet("prompts-long-names", rows: [
             Picture.row("The dangerous word stands at the end", "prompt-ending") { prompt(one($0), $0, title: Self.longKorean) },
@@ -163,6 +164,36 @@ struct RenderTests {
             Picture.row("Every reason and three long names", "prompt-tallest-several-small") {
                 small(tallest($0, names: Self.endings($0)), $0)
             },
+        ])
+    }
+
+    /// In all pictures but the first its label is long and it stands in the last place, with one more text left out.
+    @Test func theAmountIsWholeInTheNarrowAndInTheTallPrompt() throws {
+        func plain(_ language: String) -> PromptSubject {
+            let isKorean = language == "ko"
+            let texts = isKorean ? ["금액: 1,250,000원", "받는 사람: 홍길동 110-234", "메모: 점심"]
+                : ["Amount: 1,250,000 won", "To: Alice Kim 110-234", "Memo: lunch"]
+            return action(language, Surroundings(texts), label: isKorean ? "이체" : "Transfer")
+        }
+        func transfer(_ language: String, names: Int = 0, isTall: Bool = false) -> PromptSubject {
+            let isKorean = language == "ko"
+            let texts = isKorean ? ["받는 사람: 홍길동 110-234", "메모: 점심", "보내실금액을숫자로만입력하세\u{2026}: 1,250,000원"]
+                : ["To: Alice Kim 110-234", "Memo: lunch", "How much do you\u{2026}: 1,250,000 won"]
+            let controls = isKorean ? ["이체", "수취인 저장", "영수증 인쇄"] : ["Transfer", "Save recipient", "Print receipt"]
+            return action(
+                language, Surroundings(texts, leftOut: 1), label: controls[0], names: Array(controls.prefix(names)),
+                reason: isTall ? .pointerTakeover : .risk(.risky), textsChanged: isTall, isNotProven: isTall
+            )
+        }
+        func small(_ subject: PromptSubject, _ language: String) -> NSView {
+            (try? onSmallestDisplay(subject, names(language, long: false))) ?? NSView()
+        }
+        try Picture.sheet("prompts-amount", rows: [
+            Picture.row("Amount, To and Memo beside Transfer", "amount-plain") { prompt(plain($0), $0) },
+            Picture.row("A long label before the amount, one text left out", "amount") { prompt(transfer($0), $0) },
+            Picture.row("Narrow: beside three controls", "amount-narrow") { prompt(transfer($0, names: 3), $0) },
+            Picture.row("Tall: every reason, smallest display", "amount-tall") { small(transfer($0, isTall: true), $0) },
+            Picture.row("Narrow and tall", "amount-narrow-tall") { small(transfer($0, names: 3, isTall: true), $0) },
         ])
     }
 

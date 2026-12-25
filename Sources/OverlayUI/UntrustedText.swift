@@ -65,13 +65,39 @@ enum UntrustedText {
         while !fits(joined()), !(head.isEmpty && tail.isEmpty) {
             if tail.isEmpty || Double(head.count) > kind.start * Double(head.count + tail.count) { head.removeLast() } else { tail.removeFirst() }
         }
+        guard kind == .name else { return joined() }
+        while cutsNumber(head, text.dropFirst(head.count)) { head.removeLast() }
+        while cutsNumber(back.dropLast(tail.count), tail) { tail.removeFirst() }
         return joined()
+    }
+
+    /// Whether a number goes on from one to the other. A part of it is another number, so it is shown whole or not at
+    /// all. One sign can stand between its digits, as in "1,250,000", "1 250 000" and "110-234", and what follows them
+    /// directly belongs to it, as in "1.5M" and "50만원".
+    private static func cutsNumber(_ left: some StringProtocol, _ right: some StringProtocol) -> Bool {
+        let before = Array(left.suffix(2)), after = Array(right.prefix(2))
+        guard let last = before.last, let next = after.first else { return false }
+        func isSign(_ character: Character) -> Bool { !character.isLetter && !character.isNumber }
+        if last.isNumber { return !isSign(next) || after.count > 1 && after[1].isNumber }
+        return isSign(last) && next.isNumber && before.count > 1 && before[0].isNumber
+    }
+
+    /// Between spaces, but a number whole and with the word after it, as in "1.5 million" and "1억 5000만원".
+    private static func words(_ text: String) -> [Substring] {
+        text.split(separator: " ").reduce(into: []) { words, word in
+            if let last = words.last, let end = last.last,
+               end.isNumber || end.isLetter && last.first?.isNumber == true && word.first?.isNumber == true {
+                words[words.count - 1] = text[last.startIndex..<word.endIndex]
+            } else {
+                words.append(word)
+            }
+        }
     }
 
     /// As many words of the start and of the end as fit. A part of a word can be another word, as "move" is of
     /// "remove", so words are broken only when this gives nil. `back` is the end of a text of which `front` is not all.
     private static func wholeWords(_ front: String, _ back: String?, gap: String, fits: (String) -> Bool) -> String? {
-        let first = front.split(separator: " "), last = back?.split(separator: " ") ?? first
+        let first = words(front), last = back.map(words) ?? first
         // At least one word is left out.
         let limit = back == nil ? first.count - 1 : .max
         func joined(_ head: Int, _ tail: Int) -> String? {
@@ -153,6 +179,20 @@ enum UntrustedText {
     /// `lines` lines of a label of this width. `inner` is what stands between the marks.
     static func quoted(_ text: String, width: CGFloat, lines: Int = 1, font: NSFont) -> (text: String, inner: String) {
         let kept = cut(text) { isDrawn(quote($0), width: width, lines: lines, font: font) }
+        return (quote(kept), withApostrophes(kept))
+    }
+
+    /// The same for a `raw` text around a target, on one line. Of a field, "label: value", the label gives way first, since
+    /// the value can be an amount. The first colon ends the label: behind a later one could be only a part of the value.
+    static func quotedField(_ raw: String?, width: CGFloat, font: NSFont) -> (text: String, inner: String) {
+        func fits(_ text: String) -> Bool { isDrawn(quote(text), width: width, lines: 1, font: font) }
+        var kept = ends(raw, .name, fits: fits) ?? ""
+        if let whole = cleanName(raw, maxLength: maxInputScalars), !fits(whole), let colon = whole.range(of: ": ") {
+            var label = whole[..<colon.lowerBound]
+            func shortened() -> String { "\(label)\(ellipsis)\(whole[colon.lowerBound...])" }
+            while !label.isEmpty, label.last == " " || cutsNumber(label, whole[label.endIndex...]) || !fits(shortened()) { label.removeLast() }
+            if fits(shortened()) { kept = shortened() }
+        }
         return (quote(kept), withApostrophes(kept))
     }
 

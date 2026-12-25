@@ -31,8 +31,8 @@ struct AppText: Equatable {
             long = UntrustedText.clean(raw, maxLength: Self.wholeLength)
         case .nearby:
             // The value of a field can stand here, so no more of it is read aloud than is drawn.
-            (shown, heard) = UntrustedText.quoted(clean, width: width, lines: style.maxLines, font: font)
-            long = UntrustedText.clean(raw, maxLength: Self.wholeLength)
+            (shown, heard) = UntrustedText.quotedField(raw, width: width, font: font)
+            long = UntrustedText.cleanName(raw, maxLength: Self.wholeLength)
         }
         lines = UntrustedText.isDrawn(shown, width: width, lines: 1, font: font) ? 1 : style.maxLines
         let more = long ?? clean

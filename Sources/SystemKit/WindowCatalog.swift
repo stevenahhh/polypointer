@@ -109,6 +109,9 @@ public final class WindowCatalog: Sendable {
     let lanes: ProcessLanes
     let clock: any EngineClock
     private let state = Mutex(State())
+    /// Windows whose element the app reported as gone, until that is settled. Kept apart from `state`, whose lock is
+    /// held during every listing. One that closed stays until its numbers are used again.
+    private let reportedCloses = Mutex<Set<WindowRef>>([])
 
     init(server: any WindowServer, accessibility: any AccessibilitySystem, lanes: ProcessLanes, clock: any EngineClock) {
         self.server = server
@@ -132,6 +135,7 @@ public final class WindowCatalog: Sendable {
                 let known = state.entries[info.window]?.processStart
                 if let known, let now = info.processStart, known != now { close(info.window, in: &state) }
                 if state.entries[info.window] == nil {
+                    reportedCloses.withLock { _ = $0.remove(info.window) }
                     state.nextIncarnation += 1
                     state.entries[info.window] = Entry(info: info, incarnation: state.nextIncarnation)
                 } else {
@@ -224,8 +228,11 @@ public final class WindowCatalog: Sendable {
     /// Whether the app reported that the element of a watched window is gone, or shows another one for it, and it
     /// is still open whether the window closed. True also when the window is not known any more.
     public func mayBeClosed(_ window: WindowRef) -> Bool {
-        state.withLock { state in state.entries[window].map { $0.recheck != nil } ?? true }
+        isCloseReported(window) || state.withLock { state in state.entries[window].map { $0.recheck != nil } ?? true }
     }
+
+    /// Only the report itself, without waiting for a listing that runs.
+    public func isCloseReported(_ window: WindowRef) -> Bool { reportedCloses.withLock { $0.contains(window) } }
 
     private func subscribe(
         to window: WindowRef, incarnation: UInt64, until deadline: Moment
@@ -297,12 +304,17 @@ public final class WindowCatalog: Sendable {
     /// the window server is late. A window that may be an unselected tab is looked at first, because
     /// it is not on screen either.
     private func elementDestroyed(_ element: AXElement, followedAs window: WindowRef, incarnation: UInt64) {
+        reportedCloses.withLock { _ = $0.insert(window) }
         let isListed = (try? windows()) != nil
         // Removed and marked in one step, or a match in between would trust a successor.
         let needsRecheck = state.withLock { state in
             guard var entry = state.entries[window], entry.incarnation == incarnation,
                   let index = entry.followed.firstIndex(where: { $0.element == element })
-            else { return false }
+            else {
+                // Of an element that is not followed any more.
+                if let entry = state.entries[window], entry.recheck == nil { reportedCloses.withLock { _ = $0.remove(window) } }
+                return false
+            }
             entry.followed.remove(at: index)
             if entry.followed.isEmpty, !isListed || !entry.info.isOnScreen,
                !(isListed && Self.mayBeTab(entry.info, among: state.entries.values.lazy.map(\.info))) {
@@ -349,6 +361,7 @@ public final class WindowCatalog: Sendable {
                 return false
             }
             entry.recheck = nil
+            reportedCloses.withLock { _ = $0.remove(window) }
             if result != .watching {
                 entry.followed = []
                 lost.yield(window)

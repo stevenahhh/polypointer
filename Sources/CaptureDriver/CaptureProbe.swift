@@ -225,6 +225,8 @@ private struct MeasuredLookup: WindowLookup {
     let clock: any EngineClock
     let record: Record
 
+    func isCloseReported(_ window: WindowRef) -> Bool { base.isCloseReported(window) }
+
     func facts(of window: WindowRef) throws -> WindowFacts? {
         record.asked(at: clock.now)
         let began = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW)

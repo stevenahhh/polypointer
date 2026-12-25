@@ -26,6 +26,7 @@ final class Desk: Sendable {
         var facts: [WindowRef: WindowFacts] = [:]
         var lookupFails = false
         var isLeased = true
+        var isCloseReported = false
         var isPermitted = true
         var listed: [WindowRef?] = [Desk.namesake, Desk.neighbor, Desk.window, nil]
         var sharedSize: CGSize
@@ -142,6 +143,8 @@ final class Desk: Sendable {
 }
 
 extension Desk: WindowLookup {
+    func isCloseReported(_ window: WindowRef) -> Bool { get(\.isCloseReported) }
+
     func facts(of window: WindowRef) throws -> WindowFacts? {
         let number = state.withLock { state in
             state.lookups += 1

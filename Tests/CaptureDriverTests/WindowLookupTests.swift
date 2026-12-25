@@ -72,11 +72,11 @@ struct WindowLookupTests {
         let catalog = SystemServices(clock: FakeClock(), server: ListedWindows(listed: [listed]), accessibility: accessibility).catalog
         #expect(try await within { try await catalog.watch(own) } == .watching)
         let lookup = LiveWindowLookup(catalog: catalog)
-        #expect(try lookup.facts(of: own)?.mayBeClosed == false)
+        #expect(try lookup.facts(of: own)?.mayBeClosed == false && !lookup.isCloseReported(own))
         let report = try #require(accessibility.closed.withLock { $0 })
         report()
         let after = try #require(try lookup.facts(of: own))
-        #expect(after.mayBeClosed && after.isOnScreen)
+        #expect(after.mayBeClosed && after.isOnScreen && lookup.isCloseReported(own))
     }
 
     private let own = WindowRef(pid: getpid(), windowID: 7)

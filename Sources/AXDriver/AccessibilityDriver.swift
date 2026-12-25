@@ -249,7 +249,8 @@ public final class AccessibilityDriver: Sendable {
             guard clock.now < end else { throw Problem.tooLarge }
             guard children == before.children else { throw Problem.stale }
             guard TreeOutline.texts(of: now, isInPane: before.isInPane) == before.texts,
-                  !now.unread.contains(.label), before.isInPane || !now.unread.contains(.value)
+                  !now.unread.contains(.label), before.isInPane || !now.unread.contains(.value),
+                  before.setting == nil || before.setting == now.value
             else { throw target.told == nil ? Problem.stale : .textsChanged }
         }
     }
@@ -275,20 +276,22 @@ public final class AccessibilityDriver: Sendable {
     /// last rating.
     func checkItem(
         _ target: Referenced, in tree: WindowTree, mustBeUnchanged: Bool
-    ) throws -> (outline: TreeOutline, index: Int, section: Section?) {
+    ) throws -> (outline: TreeOutline, index: Int, section: Section?, shown: [Shown]) {
         guard tree.end != .time else { throw Problem.tooLarge }
         let outline = TreeOutline(tree)
         guard let index = outline.index(of: target.element) else { throw Problem.stale }
-        var section: Section?
+        var section: Section?, shown: [Shown] = []
         if mustBeUnchanged {
             guard let told = target.told else { throw Problem.textsChanged }
             let found = try self.section(of: index, in: outline, isInWebContent: told.isInWebContent)
             try checkSection(found, of: target, in: tree)
             section = found
+            shown = outline.shown(around: index, isOutsideOfWeb: told.isInWebContent == false)
+            guard zip(shown, told.shown).allSatisfy({ $0.surroundings.stillShows($1) }) else { throw Problem.textsChanged }
         }
         guard target.told == nil || target.told?.surroundings == outline.surroundings(of: index) else { throw Problem.textsChanged }
         try checkFingerprint(target, at: index, in: outline)
-        return (outline, index, section)
+        return (outline, index, section, shown)
     }
 
     /// Without `tree` the texts are read now.

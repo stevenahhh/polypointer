@@ -190,6 +190,26 @@ import Testing
         #expect(told.texts?.contains { $0.contains("Role") } == false)
     }
 
+    /// In a window with a list the driver does not compare every text. The person saw this one, so it counts, before the
+    /// action and during its last look.
+    @Test(arguments: ["AXTextArea", "AXTextField", "AXPopUpButton"], [true, false])
+    func whatThePromptShowsIsCompared(role: String, isOwn: Bool) async throws {
+        for isBefore in [true, false] {
+            let harness = Harness(), app = harness.app
+            app.add(29, "AXTable")
+            app.add(40, "AXGroup")
+            app.add(41, "AXStaticText", value: .text("Amount"), to: 40)
+            app.add(42, role, label: isOwn ? "Amount" : nil, value: .text("5"), to: 40)
+            app.addButton(43, "Send", to: 40)
+            let ref = try await harness.ref("Send")
+            #expect(try await harness.signals(ref).surroundingsWithValues.texts?.contains("Amount: 5") == true)
+            let change: @Sendable () -> Void = { app.change { state in state.change(42) { $0.value = .text("5000") } } }
+            if isBefore { change() } else { harness.validity.during(1, change) }
+            #expect(try await harness.perform(.click(.element(ref)), mustBeUnchanged: true).error == .notDispatched(.surroundingsChanged), "\(isBefore)")
+            #expect(app.pressed.isEmpty)
+        }
+    }
+
     @Test func onlyAWindowWithoutAnyOtherTextHasNoFurtherText() async throws {
         app.addButton(20, "OK")
         app.addButton(21, "Cancel")

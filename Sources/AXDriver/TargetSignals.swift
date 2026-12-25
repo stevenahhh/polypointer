@@ -74,17 +74,16 @@ extension AccessibilityDriver {
             try requireOutsideOfTabBar(found)
             let isInWebContent = isInWebContent(found)
             let section = try texts(of: section(of: index, in: outline, isInWebContent: isInWebContent), target: found.element, in: outline.tree)
-            references.tell(Told(surroundings: surroundings, section: section?.fingerprint, isInWebContent: isInWebContent), about: ref)
-            func shown(values: Bool) -> Surroundings {
-                outline.shown(around: index, isOutsideOfWeb: isInWebContent == false, values: values)
-            }
+            let shown = outline.shown(around: index, isOutsideOfWeb: isInWebContent == false).map(\.surroundings)
+            references.tell(
+                Told(surroundings: surroundings, section: section?.fingerprint, shown: shown, isInWebContent: isInWebContent), about: ref)
             let path = try found.path.map { try calls.attributes(of: $0) }
             let form = path.dropLast().lastIndex { $0.subrole == "AXLandmarkForm" }.flatMap { outline.index(of: found.path[$0]) }
             let defaultButton = try defaultButton(around: found)
             return TargetSignals(
                 role: content.role, label: content.label, visibleText: try visibleText(of: found.element, content),
-                surroundings: section.map { shown(values: false).including($0.fixed, keeping: $0.kept) } ?? .unknown,
-                surroundingsWithValues: section.map { shown(values: true).including($0.fixed, keeping: $0.kept) } ?? .unknown,
+                surroundings: section.map { shown[0].including($0.fixed, keeping: $0.kept) } ?? .unknown,
+                surroundingsWithValues: section.map { shown[1].including($0.fixed, keeping: $0.kept) } ?? .unknown,
                 isInListItem: outline.isInItem(index, isOutsideOfWeb: isInWebContent == false),
                 isInDialogOrBar: isInWebContent != false ? nil : Self.isInDialogOrBar(path) { level in
                     outline.index(of: found.path[level]).flatMap { outline.isInItem($0, isOutsideOfWeb: true) } == false

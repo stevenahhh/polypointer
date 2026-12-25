@@ -5,6 +5,8 @@ private struct Candidate {
     let index: Int
     /// Nil for a field of which nothing may be said.
     let text: String?
+    /// The text that its label comes from.
+    var before: Int?
     var isField = false
     var isHidden = false
     /// What has a number comes first, because it can be the amount, and an empty field last.
@@ -12,6 +14,13 @@ private struct Candidate {
     /// Its label names an amount, and it has a value that is shown.
     var isAmount = false
     var isPopUp = false
+}
+
+/// What the prompt shows, and the elements that it comes from. The last look before the action reads these again, so that
+/// nothing can be shown that is not compared.
+struct Shown {
+    let surroundings: Surroundings
+    let elements: [Int]
 }
 
 /// What the prompt shows around the target. A field is one text, "Amount: 50000", so that no field takes the place of
@@ -26,12 +35,19 @@ extension TreeOutline {
     /// Of a longer label only the start is told with a value, which would find no place in a line otherwise.
     private static let longestLabel = 16
 
-    func shown(around target: Int, isOutsideOfWeb: Bool, values: Bool) -> Surroundings {
+    /// Without and with values. The driver does not know which of them the prompt shows, so it compares both.
+    func shown(around target: Int, isOutsideOfWeb: Bool) -> [Shown] {
+        [false, true].map { shown(around: target, isOutsideOfWeb: isOutsideOfWeb, values: $0) }
+    }
+
+    func shown(around target: Int, isOutsideOfWeb: Bool, values: Bool) -> Shown {
         // Groups that only look alike count as items elsewhere, but two parts of a form do too.
         let row = isOutsideOfWeb ? row(of: target) : nil
         let item = Set(row.map(subtree) ?? [])
         func tells(_ index: Int) -> Bool { !told(index).isEmpty || isInput(index) && ownLabel(index) != nil }
-        guard let found = near(target, where: tells, including: { isInput($0) && nodes[$0].content.isSecure || isPopUp($0) }) else { return .unknown }
+        guard let found = near(target, where: tells, including: { isInput($0) && nodes[$0].content.isSecure || isPopUp($0) }) else {
+            return Shown(surroundings: .unknown, elements: [])
+        }
 
         // A field can have its value inside as a text once more.
         let elements = found.filter { !isInsideInput($0) }
@@ -53,7 +69,11 @@ extension TreeOutline {
         func missing(_ isCounted: (Candidate) -> Bool) -> Int { texts.filter(isCounted).count - chosen.filter(isCounted).count }
         var leftOut = all.count + popUps.count - texts.count + missing(\.isField) + (values ? missing { !$0.isField } : 0)
         if chosen.isEmpty, leftOut == 0 { leftOut = countOfOthers(than: target) }
-        return Surroundings(chosen.map { $0.text ?? "" }, hiddenValues: Set(chosen.indices.filter { chosen[$0].isHidden }), leftOut: leftOut)
+        return Shown(
+            surroundings: Surroundings(
+                chosen.map { $0.text ?? "" }, hiddenValues: Set(chosen.indices.filter { chosen[$0].isHidden }), leftOut: leftOut),
+            elements: chosen.flatMap { [$0.index, $0.before].compactMap(\.self) }
+        )
     }
 
     /// Nearest first when there is a place for each. Otherwise fields with a value come before other texts, and the name
@@ -105,28 +125,30 @@ extension TreeOutline {
         let isSecret = nodes[index].content.isSecure || label.map(SecretWords.areIn) == true || own == nil && isBesideSecretWord(index)
         guard !isSecret else {
             if let before { labels.insert(before) }
-            return Candidate(index: index, text: label, isField: true, isHidden: true)
+            return Candidate(index: index, text: label, before: before, isField: true, isHidden: true)
         }
         guard let value = told(index).first, showsValue else {
             if let before { labels.insert(before) }
-            return Candidate(index: index, text: label, isField: true, rank: 2)
+            return Candidate(index: index, text: label, before: before, isField: true, rank: 2)
         }
         let start = label.map { WholeNumbers.cut($0, to: Self.longestLabel) }
         // A sentence that was cut is told in full as well.
         if let before, start == label { labels.insert(before) }
         return Candidate(
-            index: index, text: start.map { "\($0): \(value)" } ?? value, isField: true, rank: Self.hasNumber(value) ? 0 : 1,
+            index: index, text: start.map { "\($0): \(value)" } ?? value, before: before, isField: true, rank: Self.hasNumber(value) ? 0 : 1,
             isAmount: label.map(AmountWords.areIn) == true)
     }
 
     /// It takes no text away, because that has to stay when the button finds no place. Without a label nobody knows what is set.
     private func popUp(_ index: Int, showsValue: Bool) -> Candidate {
-        let label = ownLabel(index) ?? textBefore(index).flatMap { Self.withoutColon(told($0).joined(separator: " ")) }
+        let own = ownLabel(index), before = own == nil ? textBefore(index) : nil
+        let label = own ?? before.flatMap { Self.withoutColon(told($0).joined(separator: " ")) }
         guard showsValue, let label, !SecretWords.areIn(label), let value = nodes[index].content.value?.string else {
             return Candidate(index: index, text: nil, isField: true, isPopUp: true)
         }
         return Candidate(
-            index: index, text: "\(WholeNumbers.cut(label, to: Self.longestLabel)): \(value)", isField: true, isAmount: AmountWords.areIn(label), isPopUp: true)
+            index: index, text: "\(WholeNumbers.cut(label, to: Self.longestLabel)): \(value)", before: before, isField: true,
+            isAmount: AmountWords.areIn(label), isPopUp: true)
     }
 
     func isPopUp(_ index: Int) -> Bool {

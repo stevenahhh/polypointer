@@ -34,7 +34,7 @@ import Testing
                         let isOutsideOfWeb = ![.pageTable, .pageList, .pageGroups].contains(container)
                         for values in [false, true] {
                             let old = outline.oldShown(around: target, isOutsideOfWeb: isOutsideOfWeb, values: values)
-                            let new = outline.shown(around: target, isOutsideOfWeb: isOutsideOfWeb, values: values)
+                            let new = outline.shown(around: target, isOutsideOfWeb: isOutsideOfWeb, values: values).surroundings
                             layouts += 1
                             if new.texts != old.texts { changed += 1 }
                             check(new, old, "\(hanging) \(sentences) \(fields.map(\.0)) \(hasForm) \(popUp?.0 ?? "") \(values): \(old.texts ?? []) -> \(new.texts ?? [])")

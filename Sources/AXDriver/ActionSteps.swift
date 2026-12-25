@@ -131,9 +131,9 @@ extension AccessibilityDriver {
     }
 
     private func basis(of target: Referenced, in tree: WindowTree, _ mustBeUnchanged: Bool) throws -> LookBefore.Basis {
-        let (outline, index, section) = try checkItem(target, in: tree, mustBeUnchanged: mustBeUnchanged)
+        let (outline, index, section, shown) = try checkItem(target, in: tree, mustBeUnchanged: mustBeUnchanged)
         return LookBefore.Basis(
-            evidence: outline.evidence(of: index, withTold: target.told != nil), vicinity: outline.vicinity(of: index), section: section)
+            evidence: outline.evidence(of: index, withTold: target.told != nil, shown: shown), vicinity: outline.vicinity(of: index), section: section)
     }
 
     /// What is around an element now, as far as it can prove an action. Something that is gone has no content.

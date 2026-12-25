@@ -268,7 +268,7 @@ def environment(claude, home=None):
         "HOME": home or person.pw_dir, "USER": person.pw_name, "LOGNAME": person.pw_name, "SHELL": "/bin/sh",
         "PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "LANG": "en_US.UTF-8", "TERM": "dumb", "TMPDIR": TEMPORARY,
         "CLAUDE_CODE_EXECUTABLE": claude,
-        "OMO_NO_FALLBACK": "1", "SENPI_CLAUDE_SDK_OAUTH_ACCOUNT_FALLBACK": "0",
+        "OMO_NO_FALLBACK": "1", "SENPI_NO_FALLBACK": "1", "SENPI_CLAUDE_SDK_OAUTH_ACCOUNT_FALLBACK": "0",
         "SENPI_CLAUDE_SDK_OAUTH_SETTING_SOURCES": "", "SENPI_CLAUDE_SDK_OAUTH_CLAUDEAI_CONNECTORS": "0",
         "OMO_DISABLE_TELEMETRY": "1", "PI_SKIP_VERSION_CHECK": "1", "DISABLE_AUTOUPDATER": "1",
         # Claude Code would also send events about its use, apart from the requests to the model.

@@ -687,7 +687,7 @@ def what_omo_gets():
     yield "nothing of the caller's environment reaches it", "invented" not in t.environment("/x/claude").values()
     yield "omo reads no instructions outside of its own directory", env["SENPI_CONTEXT_FILES_AGENT_DIR_ONLY"] == "1"
     yield "neither another model nor another account may step in", (
-        env["OMO_NO_FALLBACK"], env["SENPI_CLAUDE_SDK_OAUTH_ACCOUNT_FALLBACK"]) == ("1", "0")
+        env["OMO_NO_FALLBACK"], env["SENPI_NO_FALLBACK"], env["SENPI_CLAUDE_SDK_OAUTH_ACCOUNT_FALLBACK"]) == ("1", "1", "0")
 
 
 def the_isolation():

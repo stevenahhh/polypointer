@@ -12,6 +12,7 @@ import AppKit
 ///   title       {win, title}
 ///   arrange     {win, like}               gives `win` the title and the frame of `like`
 ///   canvas      {win}                     the frame of the canvas
+///   countClicks {win, on}                 accessibility sees the canvas, as a text "Clicks: 0" that counts
 ///   layout      {}                        number, frame and canvas of every window
 ///   prepare     {win, text, selection}    text and selection of the text view, which becomes first responder
 ///   yield       {pid}                     gives the front to that app
@@ -93,6 +94,9 @@ extension ProbeApp {
         case "canvas":
             guard let canvas = target.canvasFrame else { return ["error": "the canvas is not shown"] }
             return (Self.json(Self.flip(canvas)) as [String: Any]).merging(["ok": true]) { $1 }
+        case "countClicks":
+            target.canvas.countsClicks = command["on"] as? Bool ?? true
+            return ["ok": true]
         case "prepare":
             guard let selection = command["selection"] as? [Int], selection.count == 2 else {
                 return ["error": "selection is location and length"]

@@ -66,6 +66,19 @@ import Testing
         #expect(try await effect(last))
     }
 
+    /// As an agent names what a click should lead to, where the change itself proves nothing.
+    @Test func aCountThatWasExpectedProvesTheClickAndAnotherOneDoesNot() async throws {
+        app.add(10, "AXStaticText", label: "Canvas", value: .text("Clicks: 12"))
+        app.change { $0.hit = 10 }
+        let look = try await look(expect: Condition(.textPresent, text: "Clicks: 13")).get()
+        #expect(try await !effect(look))
+        app.change { $0.change(10) { $0.value = .text("Clicks: 14") } }
+        let wrong = try await within { [harness] in await look.effect(until: harness.clock.now + Harness.timeout) }
+        app.change { $0.change(10) { $0.value = .text("Clicks: 13") } }
+        let right = try await within { [harness] in await look.effect(until: harness.clock.now + Harness.timeout) }
+        #expect(wrong != right && right == .verified(Observation("the expected condition holds")))
+    }
+
     @Test(arguments: ["AXPopUpButton", "AXMenuButton", "AXComboBox", "AXMenuItem", "AXMenuBarItem"])
     func whatOpensAMenuIsNeverClicked(_ role: String) async throws {
         addCanvas(role)

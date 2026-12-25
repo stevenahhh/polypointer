@@ -228,16 +228,20 @@ enum AXLiveCheck {
         check("press and text pass when nothing refuses", AXLiveDry.holds([], .nothing))
         check("press and text fail when one check would refuse", !AXLiveDry.holds([finding("checkItem", staleRefusal, part: .unreadLabel)], .nothing))
         check("replaced passes with staleElement first at checkPath",
-              AXLiveDry.holds([finding("checkPath", staleRefusal), finding("askPerson", goesElsewhere)], .refusal(staleRefusal, at: "checkPath")))
-        check("replaced fails when nothing refuses", !AXLiveDry.holds([], .refusal(staleRefusal, at: "checkPath")))
+              AXLiveDry.holds([finding("checkPath", staleRefusal), finding("askPerson", goesElsewhere)], .refusal(staleRefusal, at: ["outsideOfTabBar", "checkPath"])))
+        check("replaced passes with staleElement first at the tab bar, where a button directly in the window is noticed",
+              AXLiveDry.holds([finding("outsideOfTabBar", staleRefusal), finding("checkPath", staleRefusal)], .refusal(staleRefusal, at: ["outsideOfTabBar", "checkPath"])))
+        check("replaced fails when the tab bar says noAnswer for an element that is gone",
+              !AXLiveDry.holds([finding("outsideOfTabBar", .notDispatched(.noAnswer)), finding("checkPath", staleRefusal)], .refusal(staleRefusal, at: ["outsideOfTabBar", "checkPath"])))
+        check("replaced fails when nothing refuses", !AXLiveDry.holds([], .refusal(staleRefusal, at: ["outsideOfTabBar", "checkPath"])))
         check("replaced fails when staleElement comes from another check",
-              !AXLiveDry.holds([finding("checkItem", staleRefusal, part: .unreadLabel)], .refusal(staleRefusal, at: "checkPath")))
+              !AXLiveDry.holds([finding("checkItem", staleRefusal, part: .unreadLabel)], .refusal(staleRefusal, at: ["outsideOfTabBar", "checkPath"])))
         check("replaced fails when another refusal comes first",
-              !AXLiveDry.holds([finding("askPerson", goesElsewhere), finding("checkPath", staleRefusal)], .refusal(staleRefusal, at: "checkPath")))
+              !AXLiveDry.holds([finding("askPerson", goesElsewhere), finding("checkPath", staleRefusal)], .refusal(staleRefusal, at: ["outsideOfTabBar", "checkPath"])))
         check("same-app passes with commandGoesElsewhere first at askPerson",
-              AXLiveDry.holds([finding("askPerson", goesElsewhere)], .refusal(goesElsewhere, at: "askPerson")))
+              AXLiveDry.holds([finding("askPerson", goesElsewhere)], .refusal(goesElsewhere, at: ["askPerson"])))
         check("same-app fails with the unread label that run 18 showed",
-              !AXLiveDry.holds([finding("checkItem", staleRefusal, part: .unreadLabel), finding("askPersonCommands", goesElsewhere)], .refusal(goesElsewhere, at: "askPerson")))
+              !AXLiveDry.holds([finding("checkItem", staleRefusal, part: .unreadLabel), finding("askPersonCommands", goesElsewhere)], .refusal(goesElsewhere, at: ["askPerson"])))
         check("the other windows only list", AXLiveDry.holds([finding("checkItem", staleRefusal)], .listOnly) && AXLiveDry.holds([], .listOnly))
         let element = AXElement(AXUIElementCreateApplication(1))
         let row = AXLiveDry.row(

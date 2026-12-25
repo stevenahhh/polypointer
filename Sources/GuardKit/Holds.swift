@@ -13,8 +13,8 @@ public enum HeldInput: Hashable, Sendable {
 /// Where the button or key is held down.
 public enum InputSink: Hashable, Sendable {
     case session
-    /// In one process. `at` is where a button is let go, in global points.
-    case process(pid: Int32, start: ProcessStart, at: CGPoint)
+    /// The left button, in a window of one process.
+    case process(WindowSpot)
 }
 
 public struct HoldID: Hashable, Sendable {
@@ -77,12 +77,12 @@ enum HoldMessage: Equatable {
             case .button(let number): words[2] = UInt64(number)
             case .key(let code, let flags): (isKey, words[2], words[3]) = (1, UInt64(code), flags)
             }
-            if case .process(let pid, let start, let point) = sink {
+            if case .process(let spot) = sink {
                 isProcess = 1
-                words[4] = Double(point.x).bitPattern
-                words[5] = Double(point.y).bitPattern
-                words[7] = UInt64(UInt32(bitPattern: pid))
-                (words[8], words[9]) = (start.seconds, start.microseconds)
+                words[4] = Double(spot.point.x).bitPattern
+                words[5] = Double(spot.point.y).bitPattern
+                words[7] = UInt64(UInt32(bitPattern: spot.window.pid)) | UInt64(spot.window.windowID) << 32
+                (words[8], words[9]) = (spot.start.seconds, spot.start.microseconds)
             }
             words[6] = UInt64(max(1, limit / .milliseconds(1)))
             words[10] = UInt64(bitPattern: tag)
@@ -118,8 +118,11 @@ enum HoldMessage: Equatable {
             case 1:
                 let pid = Int32(truncatingIfNeeded: words[7])
                 let point = CGPoint(x: Double(bitPattern: words[4]), y: Double(bitPattern: words[5]))
-                guard pid > 1, point.x.isFinite, point.y.isFinite else { return nil }
-                sink = .process(pid: pid, start: ProcessStart(seconds: words[8], microseconds: words[9]), at: point)
+                guard pid > 1, point.x.isFinite, point.y.isFinite, input == .button(0) else { return nil }
+                sink = .process(WindowSpot(
+                    window: WindowRef(pid: pid, windowID: UInt32(words[7] >> 32)), start: ProcessStart(seconds: words[8], microseconds: words[9]),
+                    point: point
+                ))
             default: return nil
             }
             guard words[6] <= 60_000 else { return nil }

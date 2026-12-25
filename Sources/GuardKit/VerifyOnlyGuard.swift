@@ -1,0 +1,96 @@
+import CoreGraphics
+import SeatCore
+import struct SeatCore.WindowRef // QuickDraw declares a type of the same name.
+import SystemKit
+
+/// The right to post one click or scroll under the plan `verifyOnly`. It cannot be copied, and posting uses it up.
+public struct EventTicket: ~Copyable, Sendable {
+    /// So that nothing can come between the question and the event.
+    static let life = Duration.milliseconds(50)
+
+    fileprivate let window: WindowRef
+    fileprivate let stop: StopCheck
+    fileprivate let end: Moment
+}
+
+/// A click that the watchdog knows of, and that is not posted yet. The watchdog forgets it when this ends, whether
+/// it was posted or not.
+public struct PreparedClick: ~Copyable, Sendable {
+    fileprivate let spot: WindowSpot
+    fileprivate let id: HoldID
+    fileprivate let holds: any HoldReporting
+
+    /// For a stop and for `releaseAll`: waits for nothing. If the click hangs, the watchdog lets go soon.
+    public var hurry: @Sendable () -> Void {
+        { [holds, id] in holds.letGoSoon(id, within: .milliseconds(250)) }
+    }
+
+    deinit { holds.didRelease(id) }
+}
+
+/// The plan `verifyOnly`: events into the process of the leased window. It makes them itself, so a driver never holds
+/// a button and never names a window that was not leased.
+public struct VerifyOnlyGuard: Sendable {
+    /// Longer than the action may take. A release of a button that was never pressed would be worse.
+    private static let grace = Duration.seconds(1)
+
+    private let person: any PersonInput
+    private let hands: any ProcessHands
+    private let holds: any HoldReporting
+    private let clock: any EngineClock
+
+    /// `tag` marks the events of this app.
+    public init(tag: Int64, holds: any HoldReporting, clock: any EngineClock) {
+        self.init(person: SystemPersonInput(), hands: SystemProcessHands(tag: tag), holds: holds, clock: clock)
+    }
+
+    init(person: any PersonInput, hands: any ProcessHands, holds: any HoldReporting, clock: any EngineClock) {
+        (self.person, self.hands, self.holds, self.clock) = (person, hands, holds, clock)
+    }
+
+    /// Whether anybody would let go if this app died in the middle of a click.
+    public var canClick: Bool { holds.isAvailable }
+
+    /// Tells the watchdog. Look at the target once more after this, because it can take a moment.
+    public func prepareClick(at spot: WindowSpot, _ permit: borrowing ActionPermit) async throws(ActionError) -> PreparedClick {
+        let left = permit.deadline.sinceOrigin - clock.now.sinceOrigin
+        guard let id = await holds.willHold(.button(0), in: .process(spot), for: max(.zero, left) + Self.grace) else {
+            throw .notDispatched(.unsupported)
+        }
+        return PreparedClick(spot: spot, id: id, holds: holds)
+    }
+
+    /// The permit knows that the leased window is not the one that the person uses, and refuses when that is not known.
+    /// This adds the keys and modifiers that they hold, because an app can ask the hardware for them, and then a click
+    /// means something else. Their mouse has no part in an event for another process.
+    public func authorize(_ permit: borrowing ActionPermit) throws(ActionError) -> EventTicket {
+        guard permit.guardPlan == .verifyOnly else { throw .notDispatched(.unsupported) }
+        // Until the driver can say here that it compared them, nobody has.
+        guard !permit.textsMustBeUnchanged else { throw .notDispatched(.surroundingsChanged) }
+        guard person.isPressingKey == false else { throw .notDispatched(.humanPresent) }
+        try permit.authorize()
+        return EventTicket(window: permit.window, stop: permit.stopCheck, end: clock.now + EventTicket.life)
+    }
+
+    /// Presses and lets go, directly after each other. Nothing was posted if it throws.
+    public func click(_ prepared: consuming PreparedClick, _ ticket: consuming EventTicket) throws(ActionError) {
+        guard let down = WindowEvents.leftButton(isDown: true, at: prepared.spot),
+              let up = WindowEvents.leftButton(isDown: false, at: prepared.spot)
+        else { throw .notDispatched(.unsupported) }
+        try post([down, up], at: prepared.spot, ticket)
+    }
+
+    public func scroll(lines: Int, at spot: WindowSpot, _ ticket: consuming EventTicket) throws(ActionError) {
+        guard let event = WindowEvents.scroll(lines: lines, at: spot) else { throw .notDispatched(.unsupported) }
+        try post([event], at: spot, ticket)
+    }
+
+    private func post(_ events: [CGEvent], at spot: WindowSpot, _ ticket: consuming EventTicket) throws(ActionError) {
+        guard spot.window == ticket.window else { throw .notDispatched(.leaseLost) }
+        guard hands.processStart(spot.window.pid) == spot.start else { throw .notDispatched(.staleElement) }
+        guard clock.now < ticket.end, person.isPressingKey == false else { throw .notDispatched(.humanPresent) }
+        // Directly before the event, with nothing between them that can wait.
+        guard !ticket.stop.isStopped else { throw .stopped }
+        for event in events { hands.post(event, to: spot.window.pid) }
+    }
+}

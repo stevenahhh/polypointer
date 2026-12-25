@@ -254,7 +254,8 @@ PROVEN = {
 }
 CLOSED_FILES = [place for place, how, _ in PLACES if how == "closed"]
 STARTING = ["packages", "hooks", "npmCommand", "shellPath", "shellCommandPrefix"]
-ABOVE = [".omo", ".pi", ".senpi", ".agents", ".claude", ".mcp.json", "CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", ".env", "bunfig.toml"]
+ABOVE = [".omo", ".pi", ".senpi", ".agents", ".claude", ".mcp.json", "CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", ".env", "bunfig.toml",
+         ".cursor", ".github", "AGENTS.override.md", "CONTEXT.md"]
 # And in the home itself: what must not be readable, and what only must not be writable.
 SECRET = ["Documents", "Desktop", "Downloads", "projects", ".ssh", ".zshrc"]
 FIXED = [".config", ".local", ".local/bin", "Library"]

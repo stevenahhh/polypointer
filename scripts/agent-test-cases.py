@@ -1033,6 +1033,7 @@ def the_places():
                 yield f"{name} cannot read ~/{path}", subprocess.run(
                     ["/usr/bin/sandbox-exec", "-p", profile, "/bin/cat", f"{home}/{path}"], capture_output=True).returncode != 0
 
+        yield "the rules of omo have their places above the folder too", {".cursor", ".github", "AGENTS.override.md", "CONTEXT.md"} <= set(t.ABOVE)
         for name in t.ABOVE:
             above = f"{directory}/above-{name}"
             os.makedirs(f"{above}/{name}")

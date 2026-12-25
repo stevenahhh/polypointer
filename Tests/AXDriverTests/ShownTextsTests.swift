@@ -119,6 +119,33 @@ import Testing
         #expect(told.texts == ["\(start): Kim"])
     }
 
+    @Test(arguments: ["Amount", "금액", "Total"], [true, false]) func anAmountGoesBeforeOtherFields(label: String, isOwn: Bool) async throws {
+        let amount: [Part] = isOwn ? [.field(label, "fifty")] : [.text(label), .field(nil, "fifty")]
+        let told = try await shown([.field("To", "110-234"), .field("Phone", "010"), .field("Bank", "3")] + amount).surroundingsWithValues
+        #expect(told.texts == ["To: 110-234", "Phone: 010", "\(label): fifty"] && told.leftOut == 1)
+    }
+
+    @Test func anAmountTakesThePlaceOfNoOtherText() async throws {
+        let parts: [Part] = [.text("Alice"), .text("open"), .text("today"), .field("Amount", "fifty"), .field("Memo", "lunch")]
+        let told = try await shown(parts, in: "AXRow", list: "AXTable").surroundingsWithValues
+        #expect(told.texts == ["Amount: fifty", "Memo: lunch", "Alice"])
+    }
+
+    /// Often it names the item.
+    @Test func theFirstFieldStaysBesideManyAmounts() async throws {
+        let told = try await shown([
+            .field("Name", "Alice"), .field("Amount", "ten"), .field("Total", "eleven"), .field("Price", "nine"),
+        ]).surroundingsWithValues
+        #expect(told.texts?.contains("Name: Alice") == true && told.leftOut == 1)
+    }
+
+    /// The limit of this form of the prompt.
+    @Test func anAmountOutsideOfTheGroupIsNotShown() async throws {
+        app.add(30, "AXGroup")
+        app.add(31, "AXTextField", label: "Amount", value: .text("50000"), to: 30)
+        #expect(try await shown([.text("Kim")]).surroundingsWithValues.texts == ["Kim"])
+    }
+
     @Test func onlyAWindowWithoutAnyOtherTextHasNoFurtherText() async throws {
         app.addButton(20, "OK")
         app.addButton(21, "Cancel")

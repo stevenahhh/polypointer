@@ -9,6 +9,8 @@ private struct Candidate {
     var isHidden = false
     /// What has a number comes first, because it can be the amount, and an empty field last.
     var rank = 1
+    /// Its label names an amount, and it has a value that is shown.
+    var isAmount = false
 }
 
 /// What the prompt shows around the target. A field is one text, "Amount: 50000", so that no field takes the place of
@@ -16,6 +18,8 @@ private struct Candidate {
 ///
 /// The value of a field is shown in a row of a list outside of web content, where it names the item, and beside a target
 /// that sends something. Anywhere else only its label is. Never shown is the value of a field that is or may be secret.
+///
+/// An amount that stands outside of the group of the target is not shown.
 extension TreeOutline {
     /// Of a longer label only the start is told with a value, which would find no place in a line otherwise.
     private static let longestLabel = 16
@@ -47,7 +51,8 @@ extension TreeOutline {
     }
 
     /// Nearest first when there is a place for each. Otherwise fields with a value come before other texts, and the name
-    /// of the item, which often is its first text, keeps the last place.
+    /// of the item, which often is its first text, keeps the last place. A field with an amount that has no place then takes
+    /// that of the last other field, but not of the first field, which can be the name, and never of a text.
     private func choose(_ texts: [Candidate], row: Int?, showsValues: Bool) -> [Candidate] {
         let most = Surroundings.maxTexts
         guard texts.count > most else { return texts }
@@ -62,9 +67,15 @@ extension TreeOutline {
         }
         let first = showsValues && row == nil ? nil : texts.map(\.index).min { order[$0]! < order[$1]! }
         let name = first.flatMap { first in texts.lastIndex { $0.index == first } }
-        let chosen = ranked.prefix(most)
-        guard let name, !chosen.contains(name) else { return chosen.map { texts[$0] } }
-        return (chosen.dropLast() + [name]).map { texts[$0] }
+        var chosen = Array(ranked.prefix(most))
+        if let name, !chosen.contains(name) { chosen[most - 1] = name }
+
+        let fields = texts.indices.filter { texts[$0].isField }.sorted { order[texts[$0].index]! < order[texts[$1].index]! }
+        for amount in fields where texts[amount].isAmount && !chosen.contains(amount) {
+            guard let last = chosen.lastIndex(where: { texts[$0].isField && !texts[$0].isAmount && $0 != fields.first }) else { break }
+            chosen[last] = amount
+        }
+        return chosen.map { texts[$0] }
     }
 
     /// Without a label of its own a field takes the text directly before it, and that text is not told a second time.
@@ -83,7 +94,9 @@ extension TreeOutline {
         let start = label.map { WholeNumbers.cut($0, to: Self.longestLabel) }
         // A sentence that was cut is told in full as well.
         if let before, start == label { labels.insert(before) }
-        return Candidate(index: index, text: start.map { "\($0): \(value)" } ?? value, isField: true, rank: Self.hasNumber(value) ? 0 : 1)
+        return Candidate(
+            index: index, text: start.map { "\($0): \(value)" } ?? value, isField: true, rank: Self.hasNumber(value) ? 0 : 1,
+            isAmount: label.map(AmountWords.areIn) == true)
     }
 
     private func isInput(_ index: Int) -> Bool { isField[index] || nodes[index].content.isSecure }

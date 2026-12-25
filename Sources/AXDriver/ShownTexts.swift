@@ -68,7 +68,7 @@ extension TreeOutline {
         let chosen = choose(texts, around: target, row: row, showsValues: all.contains { $0.text != nil && $0.isField && (values || item.contains($0.index)) })
         func missing(_ isCounted: (Candidate) -> Bool) -> Int { texts.filter(isCounted).count - chosen.filter(isCounted).count }
         var leftOut = all.count + popUps.count - texts.count + missing(\.isField) + (values ? missing { !$0.isField } : 0)
-        leftOut += amountsOutside(of: found, than: target)
+        leftOut += amountsOutside(of: found, than: target, isInRow: row != nil)
         if chosen.isEmpty, leftOut == 0 { leftOut = countOfOthers(than: target) }
         return Shown(
             surroundings: Surroundings(
@@ -190,12 +190,14 @@ extension TreeOutline {
         ownLabel(index) ?? textBefore(index).flatMap { Self.withoutColon(told($0).joined(separator: " ")) }
     }
 
-    /// Fields and pop-up buttons elsewhere in the window that name an amount. They are not shown, but they are counted.
-    private func amountsOutside(of found: [Int], than target: Int) -> Int {
+    /// Fields and pop-up buttons elsewhere in the window that name an amount. They are not shown, but they are counted. Not
+    /// counted are one whose label is shown, and, beside a button in a row, those in other rows: they are about other items.
+    private func amountsOutside(of found: [Int], than target: Int, isInRow: Bool) -> Int {
         let inside = Set(found).union(subtree(of: target))
         return nodes.indices.dropFirst().filter { index in
             !inside.contains(index) && !isInsideInput(index) && (isInput(index) || isPopUp(index))
-                && labelText(of: index).map(AmountWords.areIn) == true
+                && !(ownLabel(index) == nil && textBefore(index).map(inside.contains) == true)
+                && !(isInRow && row(of: index) != nil) && labelText(of: index).map(AmountWords.areIn) == true
         }.count
     }
 

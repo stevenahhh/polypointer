@@ -166,7 +166,9 @@ extension SeatEngine {
             case .value(.failure(.notDispatched(let reason))) where validity.eventsPosted == 0:
                 skipped.insert(kind)
                 let isVoid = reason == .surroundingsChanged && approvedRisk != nil
-                refusal = refusal ?? (isVoid ? .approvalVoid : Self.refusal(for: reason))
+                // Nobody was asked about a word that saves, so only the driver noticed that not everything was read.
+                let isUnknown = reason == .surroundingsChanged && assessed.surroundings.texts == nil
+                refusal = refusal ?? (isVoid ? .approvalVoid : isUnknown ? .surroundingsUnknown : Self.refusal(for: reason))
                 continue
             case .value(.failure(.notDispatched)):
                 let seen = Observation("backend reported nothing dispatched after \(validity.eventsPosted) authorized events")

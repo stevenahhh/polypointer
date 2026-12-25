@@ -287,7 +287,7 @@ PLACES = [
 PROVEN = {
     ".omo/omo.jsonc": ("3fab9fd", ("5.1.187", "2.1.357")),
     ".claude/CLAUDE.md": ("3fab9fd", ("5.1.187", "2.1.357")),
-    ".omo/agent/settings.json": ("6105beb", ("5.1.187", "2.1.357")),
+    ".omo/agent/settings.json": ("ab2ba22", ("5.1.187", "2.1.357")),
 }
 CLOSED_FILES = [place for place, how, _ in PLACES if how == "closed"]
 STARTING = ["packages", "hooks", "npmCommand", "shellPath", "shellCommandPrefix"]

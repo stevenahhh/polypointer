@@ -78,10 +78,11 @@ private final class Desk: EventDesk {
 
         mutating func bringForward(_ pid: Int32?) { log.record(pid == persons.pid ? .window(persons) : .noKeyWindow(frontApp: pid)) }
 
-        /// The person presses a button there, and their pointer stays.
-        mutating func pressed(in window: WindowRef) {
-            person.usedButton = true
-            person.pointer = window == persons ? CGPoint(x: 250, y: 50) : window == menu ? CGPoint(x: 80, y: 50) : CGPoint(x: 20, y: 50)
+        /// The person presses a button, and their pointer is there now. Unless it has moved, it was there then too.
+        mutating func pressed(in window: WindowRef, thenMoved: Bool = false) {
+            let place = window == persons ? CGPoint(x: 250, y: 50) : window == menu ? CGPoint(x: 80, y: 50) : CGPoint(x: 20, y: 50)
+            person = PersonTrace(
+                pointer: place, sinceMove: thenMoved ? 0.1 : 5, sinceModifier: 5, sincePress: 0.2, within: .milliseconds(800))
         }
     }
 
@@ -309,6 +310,9 @@ private extension Result where Success == Delivery, Failure == ActionError {
         (Change { $0.order = [leased, persons]; $0.person.usedModifier = true }, [.windowOrder], .windowCameForward, .personOrClick),
         (Change { $0.bringForward(200); $0.pressed(in: persons) }, [.activation], .appCameForward, .personOrClick),
         (Change { $0.bringForward(200); $0.person.swiped = true }, [.activation], .appCameForward, .personOrClick),
+        // They pressed in their own window and moved the pointer over the clicked one.
+        (Change { $0.bringForward(200); $0.pressed(in: leased, thenMoved: true) }, [.activation], .appCameForward, .personOrClick),
+        (Change { $0.order = [leased, persons]; $0.pressed(in: leased, thenMoved: true) }, [.windowOrder], .windowCameForward, .personOrClick),
         // In a menu of their own app that lies over the clicked one.
         (Change { $0.bringForward(200); $0.pressed(in: menu) }, [.activation], .appCameForward, .personOrClick),
     ] as [Pausing])
@@ -351,6 +355,16 @@ private extension Result where Success == Delivery, Failure == ActionError {
         #expect(h.driver.memory.pauses.isEmpty)
         h.desk.change { $0 = Desk.State() }
         #expect(await h.perform().error == nil)
+    }
+
+    @Test func whereThePersonPressedIsKnownOnlyWhileThePointerHasNotMoved() {
+        func trace(move: Double, press: Double, modifier: Double = 9) -> PersonTrace {
+            PersonTrace(pointer: CGPoint(x: 1, y: 2), sinceMove: move, sinceModifier: modifier, sincePress: press, within: .milliseconds(500))
+        }
+        #expect(trace(move: 0.4, press: 0.3).pressedAt == CGPoint(x: 1, y: 2))
+        #expect(trace(move: 0.2, press: 0.3).pressedAt == nil && trace(move: 0.2, press: 0.3).usedButton)
+        #expect(trace(move: 9, press: 0.6).pressedAt == nil && !trace(move: 9, press: 0.6).mayHaveSwitched)
+        #expect(trace(move: 9, press: 9, modifier: 0.5).mayHaveSwitched)
     }
 
     @Test func theFirstReasonOfAPauseStays() {

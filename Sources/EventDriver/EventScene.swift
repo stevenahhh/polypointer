@@ -82,14 +82,18 @@ struct LiveEventDesk: EventDesk {
     }
 
     func person(within limit: Duration) -> PersonTrace {
-        func used(_ events: [CGEventType]) -> Bool {
-            events.contains { CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: $0) <= limit / .seconds(1) }
+        func since(_ events: CGEventType...) -> Double {
+            events.map { CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: $0) }.min() ?? .infinity
         }
-        return PersonTrace(
-            usedButton: used([.leftMouseDown, .rightMouseDown, .otherMouseDown]), usedModifier: used([.flagsChanged]),
-            // The number of a swipe between Spaces, which no header names. If it is wrong, such a swipe sets off a pause.
-            swiped: used([CGEventType(rawValue: 30)].compactMap { $0 }), pointer: CGEvent(source: nil)?.location
-        )
+        // In this order, so that a movement during these questions counts as one after the press.
+        let pointer = CGEvent(source: nil)?.location
+        let sinceMove = since(.mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged)
+        var trace = PersonTrace(
+            pointer: pointer, sinceMove: sinceMove, sinceModifier: since(.flagsChanged),
+            sincePress: since(.leftMouseDown, .rightMouseDown, .otherMouseDown), within: limit)
+        // The number of a swipe between Spaces, which no header names. If it is wrong, such a swipe sets off a pause.
+        trace.swiped = CGEventType(rawValue: 30).map { since($0) <= limit / .seconds(1) } ?? false
+        return trace
     }
 
     func isRunning(_ pid: Int32) -> Bool { kill(pid, 0) == 0 || errno == EPERM }

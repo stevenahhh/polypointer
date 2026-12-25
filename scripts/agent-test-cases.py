@@ -1089,6 +1089,8 @@ def the_places():
         except t.Stop as stop:
             yield "whoever asks the model looks at the home first", "mcp.json" in str(stop) and not os.path.exists(f"{home}/.ran")
         for path in t.CLOSED_FILES:
+            if os.path.isdir(f"{home}/{path}"):
+                continue  # A folder with closed files in it, which were tried before it.
             with_file(path, "something")()
             for name, profile in {"an agent": t.sandbox(home), "the trial": t.closed_sandbox(home, 1)}.items():
                 yield f"{name} cannot read ~/{path}", subprocess.run(

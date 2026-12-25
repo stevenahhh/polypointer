@@ -12,9 +12,10 @@ private final class ScriptedValidity: PermitValidity {
 
     var currentEpoch: UInt64 { epoch.withLock { $0 } }
 
-    func authorizeEvent(deadline: Moment) throws(ActionError) {
+    func authorizeEvent(deadline: Moment, unless refusal: ActionError?) throws(ActionError) {
         checks.withLock { $0 += 1 }
         if let failure { throw failure }
+        if let refusal { throw refusal }
     }
 
     func advanceEpoch() { epoch.withLock { $0 += 1 } }
@@ -22,10 +23,10 @@ private final class ScriptedValidity: PermitValidity {
     var eventChecks: Int { checks.withLock { $0 } }
 }
 
-private func permit(_ validity: ScriptedValidity) -> ActionPermit {
+private func permit(_ validity: ScriptedValidity, textsMustBeUnchanged: Bool = false) -> ActionPermit {
     ActionPermit(
         seat: SeatID(slot: 0, serial: 1), window: WindowRef(pid: 1, windowID: 1), guardPlan: .verifyOnly,
-        epoch: validity.currentEpoch, deadline: Moment(sinceOrigin: .seconds(5)), textsMustBeUnchanged: false, validity: validity
+        epoch: validity.currentEpoch, deadline: Moment(sinceOrigin: .seconds(5)), textsMustBeUnchanged: textsMustBeUnchanged, validity: validity
     )
 }
 
@@ -33,8 +34,17 @@ private func permit(_ validity: ScriptedValidity) -> ActionPermit {
     let validity = ScriptedValidity(failure: .deadline)
     let stale = permit(validity)
     validity.advanceEpoch()
-    #expect(throws: ActionError.stopped) { try stale.authorize() }
+    #expect(throws: ActionError.stopped) { try stale.authorize(texts: .compared) }
     #expect(validity.eventChecks == 0)
+}
+
+@Test func permitRefusesTextsThatWereNotComparedOnlyWhenTheyMustBeUnchanged() throws {
+    let strict = permit(ScriptedValidity(), textsMustBeUnchanged: true)
+    #expect(throws: ActionError.notDispatched(.textsNotCompared)) { try strict.authorize(texts: .notCompared) }
+    try strict.authorize(texts: .compared)
+    try permit(ScriptedValidity()).authorize(texts: .notCompared)
+    let ended = permit(ScriptedValidity(failure: .deadline), textsMustBeUnchanged: true)
+    #expect(throws: ActionError.deadline) { try ended.authorize(texts: .notCompared) }
 }
 
 @Test func aStopCheckOutlivesItsPermitAndAuthorizesNothing() {
@@ -87,8 +97,8 @@ private func permit(_ validity: ScriptedValidity) -> ActionPermit {
 }
 
 @Test func permitForwardsTheEnginesVerdict() throws {
-    try permit(ScriptedValidity()).authorize()
-    #expect(throws: ActionError.deadline) { try permit(ScriptedValidity(failure: .deadline)).authorize() }
+    try permit(ScriptedValidity()).authorize(texts: .compared)
+    #expect(throws: ActionError.deadline) { try permit(ScriptedValidity(failure: .deadline)).authorize(texts: .compared) }
 }
 
 @Test func intentNeverRevealsTypedText() {

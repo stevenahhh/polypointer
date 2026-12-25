@@ -20,7 +20,7 @@ private final class DraggingBackend: InputBackend {
     func perform(_ intent: Intent, permit: borrowing ActionPermit) async throws(ActionError) -> Delivery {
         let window = permit.window
         for await _ in steps {
-            do throws(ActionError) { try permit.authorize() } catch {
+            do throws(ActionError) { try permit.authorize(texts: .compared) } catch {
                 state.withLock { $0.refusal = error }
                 throw error
             }

@@ -131,6 +131,26 @@ import Testing
         #expect(try await harness.signals(harness.ref("Save")).isDefaultButton)
     }
 
+    /// Return presses it, whatever its name for assistive software is.
+    @Test func theDefaultButtonIsNamedByWhatItShows() async throws {
+        app.add(20, "AXTextField", label: "Name")
+        app.addButton(10, "Search")
+        app.change { $0.elements[FakeApp.root]!.links[.defaultButton] = 10 }
+        func name() async throws -> String? { try await harness.signals(harness.ref("Name")).defaultButtonLabel }
+        #expect(try await name() == "Search")
+        app.add(11, "AXStaticText", value: .text("Search"), to: 10)
+        #expect(try await name() == "Search")
+        app.change { state in state.change(11) { $0.value = .text("Delete account") } }
+        #expect(try await name() == "Delete account / Search")
+        app.change { state in state.change(10) { $0.attributes.label = nil } }
+        #expect(try await name() == "Delete account")
+        // Behind more parts than are read.
+        app.change { state in state.change(10) { ($0.attributes.label, $0.children) = ("Search", []) } }
+        for id in Int32(100)..<160 { app.add(id, "AXImage", to: 10) }
+        app.change { state in state.change(10) { $0.children.append(11) } }
+        #expect(try await name() == nil)
+    }
+
     @Test func aPasswordIsLookedForInTheFormOrElseInTheWindow() async throws {
         app.add(10, "AXGroup") { $0.attributes.subrole = "AXLandmarkForm" }
         app.addButton(11, "Search", to: 10)
@@ -243,13 +263,45 @@ import Testing
     }
 
     /// No item: a pane that shows one name, and a window with the name beside the button.
-    @Test(arguments: [true, false], ["AXStaticText", "AXTextField"])
-    func withoutAnItemTheClosestTextIsTold(isInPane: Bool, role: String) async throws {
+    @Test(arguments: [true, false])
+    func withoutAnItemTheClosestTextIsTold(isInPane: Bool) async throws {
         let parent = isInPane ? Int32(9) : FakeApp.root
         if isInPane { app.add(9, "AXGroup") }
-        app.add(10, role, value: .text("Alice"), to: parent)
+        app.add(10, "AXStaticText", value: .text("Alice"), to: parent)
         app.addButton(11, "Delete", to: parent)
         #expect(try await surroundings() == ["Alice"])
+    }
+
+    /// The person approves a transfer by its amount, so no field may push another one out.
+    @Test(arguments: [("Transfer", [("To", "Kim 110-234"), ("Amount", "50000"), ("Memo", "lunch")]),
+                      ("Send", [("To", "alice@example.com"), ("Subject", "Hello"), ("Message", "Dear Alice")])])
+    func aFormTellsEachFieldInOneText(button: String, fields: [(String, String)]) async throws {
+        app.add(9, "AXGroup")
+        for (place, field) in fields.enumerated() {
+            app.add(Int32(10 + place), "AXTextField", label: field.0, value: .text(field.1), to: 9)
+        }
+        app.addButton(20, button, to: 9)
+        let told = try #require(try await harness.signals(harness.ref(button)).surroundingsWithValues.texts)
+        #expect(Set(told) == Set(fields.map { "\($0.0): \($0.1)" }))
+    }
+
+    /// In a list a field names the item. Anywhere else, and in every page, it is told by its label.
+    @Test(arguments: [("AXTable", nil), ("AXTable", "Name"), ("AXTable", "PIN"), ("AXGroup", nil), ("AXGroup", "To"), ("AXGroup", "Verification code"),
+                      ("AXWebArea", "To"), ("AXWebArea", nil)] as [(String, String?)])
+    func theValueOfAFieldIsToldOnlyWhereItNamesAnItemOrForATargetThatSends(container: String, label: String?) async throws {
+        app.add(8, container)
+        for row in [Int32(20), 30] {
+            app.add(row, container == "AXGroup" ? "AXGroup" : "AXRow", to: container == "AXGroup" && row == 30 ? FakeApp.root : 8)
+            app.add(row + 1, "AXTextField", label: label, value: .text("alice \(row)"), to: row)
+            app.addButton(row + 2, "Send \(row)", to: row)
+        }
+        let isSecret = label == "PIN" || label == "Verification code", signals = try await harness.signals(harness.ref("Send 20"))
+        let names: [String] = label.map { [$0] } ?? []
+        let namesItem = container == "AXTable" && !isSecret
+        let whole = [label.map { "\($0): alice 20" } ?? "alice 20"]
+        #expect(signals.surroundings.texts == (namesItem ? whole : names))
+        #expect(signals.surroundingsWithValues.texts == (isSecret ? names : whole))
+        #expect(signals.surroundings.hiddenValues == (isSecret ? [0] : []) && signals.surroundingsWithValues.hiddenValues == (isSecret ? [0] : []))
     }
 
     /// The name of a link is not around it, also when a text in the link has it.
@@ -281,14 +333,15 @@ import Testing
         app.addButton(10, "Delete", to: 9)
         app.add(11, "AXGroup")
         app.add(12, "AXStaticText", value: .text("Inbox"), to: 11)
-        #expect(try await harness.signals(harness.ref("Delete")).surroundings == .none)
+        #expect(try await harness.signals(harness.ref("Delete")).surroundings.texts == [])
     }
 
     @Test func aSecureFieldTellsNothingAndWhatWasNotReadIsUnknown() async throws {
         app.add(9, "AXGroup")
         app.addSecureField(10, "secret", to: 9)
         app.addButton(11, "Delete", to: 9)
-        #expect(try await harness.signals(harness.ref("Delete")).surroundings == .none)
+        let told = try await harness.signals(harness.ref("Delete")).surroundings
+        #expect(told.texts == ["Password"] && told.hiddenValues == [0])
         #expect(app.change { $0.secretReads } == 0)
         app.add(12, "AXStaticText", value: .text("Alice"), to: 9) { $0.attributes.unread = [.value] }
         #expect(try await harness.signals(harness.ref("Delete")).surroundings == .unknown)
@@ -298,16 +351,16 @@ import Testing
     @Test(arguments: [true, false])
     func anActionIsNotAboutAnotherNameThanTheOneThatWasTold(isLate: Bool) async throws {
         app.add(9, "AXGroup")
-        app.add(10, "AXTextField", value: .text("Alice"), to: 9)
+        app.add(10, "AXTextField", label: "Name", value: .text("Alice"), to: 9)
         app.addButton(11, "Delete", to: 9)
         let ref = try await harness.ref("Delete")
-        #expect(try await harness.signals(ref).surroundings.texts == ["Alice"])
+        #expect(try await harness.signals(ref).surroundingsWithValues.texts == ["Name: Alice"])
         let change: @Sendable () -> Void = { [app] in app.change { state in state.change(10) { $0.value = .text("Bob") } } }
         if isLate { harness.validity.during(1, change) } else { change() }
         #expect(try await harness.perform(.click(.element(ref))).error == .notDispatched(.surroundingsChanged))
         #expect(app.pressed.isEmpty)
         // Asked again, the person sees the other name.
-        #expect(try await harness.signals(ref).surroundings.texts == ["Bob"])
+        #expect(try await harness.signals(ref).surroundingsWithValues.texts == ["Name: Bob"])
         #expect(try await harness.perform(.click(.element(ref))).error == nil)
         #expect(app.pressed == [11])
     }

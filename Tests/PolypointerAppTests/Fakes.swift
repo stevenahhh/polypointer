@@ -159,7 +159,7 @@ final class FakeBackend: InputBackend {
     func offer(_ intent: Intent, context: OfferContext) -> Offer? { Offer(disturbances: disturbances) }
 
     func perform(_ intent: Intent, permit: borrowing ActionPermit) async throws(ActionError) -> Delivery {
-        try permit.authorize()
+        try permit.authorize(texts: .compared)
         let window = permit.window
         state.withLock { $0.append(window) }
         return Delivery(proof: .verified(Observation("pressed")), guardReport: .clean)
@@ -174,8 +174,8 @@ struct FakeReader: WindowReader {
     var surroundings = Shared(Surroundings.none)
 
     func reads(_ window: WindowRef) -> Bool { true }
-    func elements(of window: WindowRef) async throws(PerceptionError) -> [ObservedElement] {
-        [ObservedElement(ref: ElementRef(token: "e1"), role: "button", label: label, value: nil, frame: nil)]
+    func elements(of window: WindowRef) async throws(PerceptionError) -> (all: [ObservedElement], blockedBy: WindowBlocker?) {
+        ([ObservedElement(ref: ElementRef(token: "e1"), role: "button", label: label, value: nil, frame: nil)], nil)
     }
     func waitFor(_ condition: Condition, in window: WindowRef) async throws(PerceptionError) -> Observation { Observation("holds") }
     func facts(about target: Target?, in window: WindowRef) async -> TargetAnswer {
@@ -190,7 +190,7 @@ struct HarmlessReader: WindowReader {
     var asked = Shared(0)
 
     func reads(_ window: WindowRef) -> Bool { true }
-    func elements(of window: WindowRef) async throws(PerceptionError) -> [ObservedElement] { [] }
+    func elements(of window: WindowRef) async throws(PerceptionError) -> (all: [ObservedElement], blockedBy: WindowBlocker?) { ([], nil) }
     func waitFor(_ condition: Condition, in window: WindowRef) async throws(PerceptionError) -> Observation { Observation("holds") }
     func facts(about target: Target?, in window: WindowRef) async -> TargetAnswer {
         asked.set(asked.value + 1)

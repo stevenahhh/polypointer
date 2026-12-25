@@ -34,7 +34,7 @@ struct UntrustedTextTests {
         ("\u{300C}\u{D55C}\u{AE00}\u{300D}", "'\u{D55C}\u{AE00}'"), (String(repeating: "W", count: 80), "WWWWWWWW\u{2026}"),
     ])
     func aQuotedTextCannotEndItsQuote(text: String, inner: String) {
-        let quoted = UntrustedText.quoted(text, width: 120, font: .systemFont(ofSize: 13))
+        let quoted = UntrustedText.quoted(UntrustedText.quotable(text, width: 120, font: .systemFont(ofSize: 13)))
         #expect(quoted == "\u{201C}\u{2068}\(inner)\u{2069}\u{201D}")
     }
 

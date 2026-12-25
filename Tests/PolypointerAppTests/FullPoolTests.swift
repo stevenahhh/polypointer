@@ -21,10 +21,10 @@ private final class ToldBackend: InputBackend {
             told.signal()
         }
         defer { watch.end() }
-        try permit.authorize()
+        try permit.authorize(texts: .compared)
         holds.set(true)
         while toldOnMainThread.value == nil { await Task.yield() }
-        try permit.authorize()
+        try permit.authorize(texts: .compared)
         throw .stopped
     }
 

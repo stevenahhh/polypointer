@@ -78,6 +78,9 @@ public struct RiskTarget: Hashable, Sendable {
     /// Empty when the element shows no text. Nil when that is not known, and then its name makes nothing harmless.
     public let visibleText: String?
     public let surroundings: Surroundings
+    /// The same with the values of the fields around it, which the person sees when the action sends something. Nil
+    /// when none was left out of `surroundings`. Never with the value of a field that is or may be secret.
+    public let surroundingsWithValues: Surroundings?
     public let inItem: InItem
     public let inDialogOrBar: InDialogOrBar
     public let isSecure: Bool
@@ -100,7 +103,7 @@ public struct RiskTarget: Hashable, Sendable {
         label: String?, visibleText: String?, surroundings: Surroundings, inItem: InItem,
         inDialogOrBar: InDialogOrBar, isSecure: Bool,
         isDefaultButton: Bool, submitsForm: Bool, form: Form?, alsoActs: [RiskTarget]? = nil,
-        unproven: Unproven? = nil, mayBeSecret: Bool = false
+        unproven: Unproven? = nil, mayBeSecret: Bool = false, surroundingsWithValues: Surroundings? = nil
     ) {
         self.identity = identity
         self.role = role
@@ -110,6 +113,7 @@ public struct RiskTarget: Hashable, Sendable {
         self.label = label
         self.visibleText = visibleText
         self.surroundings = surroundings
+        self.surroundingsWithValues = surroundingsWithValues
         self.inItem = inItem
         self.inDialogOrBar = inDialogOrBar
         self.isSecure = isSecure

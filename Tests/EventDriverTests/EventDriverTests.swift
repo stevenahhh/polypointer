@@ -295,20 +295,29 @@ private extension Result where Success == Delivery, Failure == ActionError {
         #expect(await h.perform().isVerified == true)
     }
 
-    /// To another app of theirs, before the press or with a device of theirs after it.
-    @Test(arguments: [true, false]) func aSwitchOfThePersonSetsOffNoPause(isBeforeThePress: Bool) async {
+    @Test func aSwitchOfThePersonBeforeThePressIsNotOurs() async {
         let h = Harness()
-        h.targets.change {
-            let change: @Sendable () async -> Void = { [desk = h.desk] in
-                desk.change {
-                    $0.bringForward(400)
-                    $0.personMayHaveSwitched = !isBeforeThePress
-                }
-            }
-            if isBeforeThePress { $0.duringLast = change } else { $0.duringEffect = change }
-        }
+        h.targets.change { $0.duringLast = { [desk = h.desk] in desk.change { $0.bringForward(400) } } }
         #expect(await h.perform().report == .clean)
         #expect(h.driver.memory.pausedApps.isEmpty && h.record.all.count == 2)
+    }
+
+    /// The person used the mouse, but a browser can as well have come up behind a link that was clicked for the agent.
+    @Test func anotherAppThatThePersonMayHaveSwitchedToIsNamedAndSetsOffNoPause() async throws {
+        let h = Harness()
+        h.targets.change {
+            $0.duringEffect = { [desk = h.desk] in
+                desk.change {
+                    $0.bringForward(400)
+                    $0.personMayHaveSwitched = true
+                }
+            }
+        }
+        let delivery = try await h.perform().get()
+        #expect(delivery.guardReport == .violated([.activation]))
+        #expect(delivery.proof != .verified(Observation("changed")), "the receipt says more than what the click did")
+        #expect(h.driver.memory.pausedApps.isEmpty)
+        #expect(await h.perform().error == nil)
     }
 
     @Test func aPauseThatAnotherAgentSetOffDuringTheLookCounts() async {
@@ -378,7 +387,7 @@ private extension Result where Success == Delivery, Failure == ActionError {
         desk.change { $0.order = before }
         guard let first = desk.scene(since: nil) else { return false }
         desk.change { $0.order = after }
-        return first.disturbances(until: desk.scene(since: first.focus.mark), by: 200, personMayHaveSwitched: false).contains(.windowOrder)
+        return first.disturbances(until: desk.scene(since: first.focus.mark), by: 200).contains(.windowOrder)
     }
 
     @Test func onlyAWindowThatPassesOneOfAnotherAppCounts() {

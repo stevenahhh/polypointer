@@ -37,16 +37,12 @@ struct EventScene: Sendable {
 
     /// What changed for the person, also if it is back by now: their keys of that moment went elsewhere. What cannot be
     /// read counts as changed.
-    /// `after` was taken since the mark of this one. An app of the person that came to the front counts as theirs if they
-    /// may have switched to it. For the app of the click, and for the order, nobody can tell, so those always count.
-    func disturbances(until after: EventScene?, by pid: Int32, personMayHaveSwitched: Bool) -> Set<Disturbance> {
+    /// `after` was taken since the mark of this one. The person can have done it themselves, so this is what the receipt
+    /// names, and `isPause` decides what follows from it.
+    func disturbances(until after: EventScene?, by pid: Int32) -> Set<Disturbance> {
         guard let after, let frontApp else { return [.activation, .windowOrder] }
         var found: Set<Disturbance> = []
-        let isDisturbed = after.focus.focuses.contains { focus in
-            guard let front = focus.frontApp, front != pid else { return true }
-            return front != frontApp && !personMayHaveSwitched
-        }
-        if isDisturbed { found.insert(.activation) }
+        if after.focus.focuses.contains(where: { $0.frontApp != frontApp }) { found.insert(.activation) }
         let known = Set(order), behindBefore = othersBehind(pid), behindAny = behindBefore.values.reduce(into: Set()) { $0.formUnion($1) }
         for (window, others) in after.othersBehind(pid) {
             // A new window of the app, such as a dialog, may lie where one of its windows was.
@@ -54,6 +50,13 @@ struct EventScene: Sendable {
             if !others.intersection(known).isSubset(of: allowed) { found.insert(.windowOrder) }
         }
         return found
+    }
+
+    /// Whether the app gets no more events after `disturbances` found these. Not when another app came to the front that
+    /// the person may have switched to. For the app of the click, and for the order, nobody can tell.
+    func isPause(_ found: Set<Disturbance>, until after: EventScene?, by pid: Int32, personMayHaveSwitched: Bool) -> Bool {
+        guard personMayHaveSwitched, found == [.activation], let after else { return !found.isEmpty }
+        return after.focus.focuses.contains { $0.frontApp == nil || $0.frontApp == pid }
     }
 
     /// For each window of the process, the windows of other apps behind it.

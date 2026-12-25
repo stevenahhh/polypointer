@@ -100,12 +100,15 @@ public final class EventDriver: InputBackend {
         let proof = await last.effect(until: min(clock.now + Self.settleTime, permit.deadline))
         try? await clock.sleep(until: watched)
         let passed = clock.now.sinceOrigin - posted.sinceOrigin
-        let disturbed = before.disturbances(
-            until: desk.scene(since: before.focus.mark), by: permit.window.pid,
-            personMayHaveSwitched: desk.personMayHaveSwitched(within: passed + Self.switchTime))
-        if !disturbed.isEmpty { memory.pause(app) }
+        let after = desk.scene(since: before.focus.mark), pid = permit.window.pid
+        let maySwitch = desk.personMayHaveSwitched(within: passed + Self.switchTime)
+        let disturbed = before.disturbances(until: after, by: pid)
+        if before.isPause(disturbed, until: after, by: pid, personMayHaveSwitched: maySwitch) { memory.pause(app) }
         if case .click = request.act { memory.note(view, wasIgnored: proof.isUnverified && disturbed.isEmpty) }
-        return Delivery(proof: proof, guardReport: disturbed.isEmpty ? .clean : .violated(disturbed))
+        guard !disturbed.isEmpty else { return Delivery(proof: proof, guardReport: .clean) }
+        return Delivery(
+            proof: proof.adding("the app in front or the order of the windows changed at that time" + (maySwitch ? ", perhaps by the person" : "")),
+            guardReport: .violated(disturbed))
     }
 
     /// Directly before the event once more, because the looks can take seconds in which the person changes something
@@ -160,6 +163,13 @@ public final class EventDriver: InputBackend {
 }
 
 private extension Proof {
+    func adding(_ text: String) -> Proof {
+        switch self {
+        case .verified(let seen): .verified(Observation(seen.summary + "; " + text))
+        case .unverified(let seen): .unverified(Observation(seen.summary + "; " + text))
+        }
+    }
+
     var isUnverified: Bool { if case .unverified = self { true } else { false } }
 }
 

@@ -165,7 +165,10 @@ import Testing
     @Test func anAmountOutsideOfTheGroupIsNotShown() async throws {
         app.add(30, "AXGroup")
         app.add(31, "AXTextField", label: "Amount", value: .text("50000"), to: 30)
-        #expect(try await shown([.text("Kim")]).surroundingsWithValues.texts == ["Kim"])
+        let told = try await shown([.text("Kim")]).surroundingsWithValues
+        #expect(told.texts == ["Kim"])
+        // But the prompt says that something is missing.
+        #expect(told.leftOut == 1)
     }
 
     @Test(arguments: [true, false]) func aPopUpButtonInTheGroupIsShownWhereAPlaceIsLeft(isOwn: Bool) async throws {

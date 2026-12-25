@@ -17,11 +17,15 @@ enum AXLiveCheck {
         func event(_ kind: String, _ fields: [String: Any] = [:]) -> ProbeEvent {
             ProbeEvent(index: 0, fields: fields.merging(["ev": kind]) { $1 })
         }
-        let state = event("state", ["frontmostPid": 100, "key": "B"])
+        // As ProbeTarget reports while ProbeDriver is in front: no key window, B the main one.
+        let state = event("state", ["active": false, "frontmostPid": 100, "key": "none", "main": "B", "pid": 300])
         let driver: pid_t = 7
-        func around(_ events: [ProbeEvent] = [], after: ProbeEvent? = state, moved: Bool = false) -> AXLive.Around {
+        func around(
+            _ events: [ProbeEvent] = [], after: ProbeEvent? = state, moved: Bool = false, main: (String?, String?) = ("B", "B")
+        ) -> AXLive.Around {
             AXLive.Around(
-                events[...], before: state, after: after, pointer: (CGPoint(x: 5, y: 5), CGPoint(x: moved ? 6 : 5, y: 5)), driver: driver)
+                events[...], before: state, after: after, main: main,
+                pointer: (CGPoint(x: 5, y: 5), CGPoint(x: moved ? 6 : 5, y: 5)), driver: driver)
         }
         func judge(_ scenario: AXLive.Scenario, _ rounds: [AXLive.Round], late: Int = 0, _ around: AXLive.Around) -> AXLive.Verdict {
             AXLive.judge(scenario, rounds, late: late, around: around)
@@ -59,6 +63,9 @@ enum AXLiveCheck {
             ("a change of the key window", around([key])),
             ("another application in front when read back", around(after: event("state", ["frontmostPid": 200, "key": "B"]))),
             ("another key window when read back", around(after: event("state", ["frontmostPid": 100, "key": "A"]))),
+            ("another main window when read back", around(main: ("B", "A"))),
+            ("a main window that cannot be read back", around(main: ("B", nil))),
+            ("a main window that was not known before", around(main: (nil, nil))),
             ("no answer of ProbeTarget at the end", around(after: nil)), ("a pointer that moved", around(moved: true)),
         ] {
             check("\(name) fails an otherwise right batch", !found.isCalm && !judge(.press, batch(press), found).passes)
@@ -66,6 +73,28 @@ enum AXLiveCheck {
         check("the metrics name what changed",
               judge(.press, batch(press), around([activated, key], moved: true)).metrics.filter { $0.value > 0 }.keys.sorted()
                 == ["actions", "activations", "done", "keyChanges", "pointerMoved", "right", "rounds"])
+
+        // Run 16 (commit 1e4e5d2), press-50-logs/ax-live-1.jsonl: the line that skipped batch 1 because of keyIsB. It holds only booleans;
+        // ProbeTarget behind ProbeDriver reports no key window, as AppKit has it, so the key window reported there is "none".
+        let logged = #"{"preconditions":{"driverInFront":true,"driverOverB":true,"isWindowOfThisRun":true,"keyIsB":false,"mainIsB":true,"targetInactive":true},"sub":"press","type":"skip","variant":"batch 1"}"#
+        let loggedHolds = ((try? JSONSerialization.jsonObject(with: Data(logged.utf8))) as? [String: Any])?["preconditions"] as? [String: Bool] ?? [:]
+        let looked = loggedHolds.filter { $0.key != "keyIsB" }
+        check("run 16 failed only at the key window of B, which ProbeTarget cannot have behind ProbeDriver",
+              loggedHolds.filter { !$0.value }.keys.sorted() == ["keyIsB"] && state.string("key") == "none" && state.string("key") != "B")
+        let started = AXLive.behindHolds(looked, state: state)
+        check("with the reports of run 16 the batch starts: nothing is asked that did not hold",
+              AXLive.unmet(started, state: state, main: "B", driver: 100).isEmpty && started["keyIsB"] == nil)
+        check("the same reports leave the batch calm when ProbeTarget stays behind", around().isCalm)
+        let active = event("state", ["active": true, "frontmostPid": 300, "key": "B", "main": "B", "pid": 300])
+        let woken = AXLive.unmet(AXLive.behindHolds(looked.merging(["driverInFront": false, "targetInactive": false, "mainIsB": false]) { $1 }, state: active),
+                                 state: active, main: "A", driver: 100)
+        check("a ProbeTarget that came to the front is refused, and the log names what was asked and what was found",
+              woken["targetHasNoKeyWindow"] == ["asked": "key window none", "found": "key window B"]
+                && woken["driverInFront"] == ["asked": "front pid 100", "found": "front pid 300"]
+                && woken["targetInactive"] == ["asked": "not active, not in front", "found": "active true, front pid 300"]
+                && woken["mainIsB"] == ["asked": "main window B", "found": "main window A"] && woken.count == 4)
+        check("a main window that cannot be read is named as not reported",
+              AXLive.unmet(["mainIsB": false], state: state, main: nil)["mainIsB"]?["found"] == "main window not reported")
 
         // A text: the field holds exactly what was sent, and nothing is pressed or typed as a key.
         let text = AXLive.Round(answer: done, textHolds: true)

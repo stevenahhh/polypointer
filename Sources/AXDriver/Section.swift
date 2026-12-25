@@ -211,11 +211,11 @@ extension AccessibilityDriver {
 private extension [NodeContent] {
     /// What names a row: its texts without dates and numbers, unless it has nothing else.
     func rowTexts(onlyFirst: Bool) -> [String] {
-        let all = flatMap { content in
-            TreeOutline.texts(of: content).filter { $0.kind != .control }.map(\.text) + (content.unanswered.contains(.label) ? [Section.unansweredName] : [])
-        }
+        let all = flatMap { TreeOutline.texts(of: $0) }.filter { $0.kind != .control }.map(\.text)
+        // The marks are no names: they neither take the first place nor stand for a row that has only numbers.
+        let marks = filter { $0.unanswered.contains(.label) }.map { _ in Section.unansweredName }
         let names = all.filter { !PassingText.isDateOrNumber($0) }
-        return names.isEmpty ? all : onlyFirst ? Array<String>(names.prefix(1)) : names
+        return (names.isEmpty ? all : onlyFirst ? Array<String>(names.prefix(1)) : names) + marks
     }
 }
 

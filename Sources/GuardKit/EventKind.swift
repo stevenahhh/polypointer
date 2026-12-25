@@ -4,8 +4,8 @@ import CoreGraphics
 /// calling it a movement.
 enum EventKind: Equatable {
     /// A movement with a button down counts as one too.
-    case press(HeldInput), release(HeldInput), move, scroll
-    /// Tablets, gestures and whatever has no name: nobody knows what they do to the pointer, so they are not posted.
+    case press(HeldInput), release(HeldInput), move
+    /// Scrolls, tablets, gestures and whatever has no name: nobody knows what they do to the pointer, so they are not posted.
     case unlisted
 }
 
@@ -27,7 +27,6 @@ extension CGEvent {
             let isUp = Self.modifiers[code].map { !flags.contains($0) } ?? false
             return isUp ? .release(.key(code: code, flags: 0)) : .press(.key(code: code, flags: 0))
         case .mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged: return .move
-        case .scrollWheel: return .scroll
         default: return .unlisted
         }
     }

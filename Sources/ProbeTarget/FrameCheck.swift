@@ -89,7 +89,9 @@ extension ProbeApp {
             return windows.filter { target in
                 answers[target.name]?["frame"] as? [String: Double] != frames[target.name]
                     || answers[target.name]?["canvas"] as? [String: Double] != canvas(of: target)
-            }.map { "layout: wrong frame or canvas of \($0.name)" }
+                    || answers[target.name]?["button"] as? [String: Double] != target.buttonFrame.map { Self.json(Self.flip($0)) }
+                    || answers[target.name]?["buttonAcceptsFirstMouse"] as? Bool != true
+            }.map { "layout: wrong frame, canvas or button of \($0.name), or its button refuses the first click" }
         case "canvas":
             return rect(reply) == windows.first { $0.name == win }.flatMap(canvas) ? [] : ["canvas: wrong frame"]
         case "cover":

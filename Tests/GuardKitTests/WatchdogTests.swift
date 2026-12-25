@@ -6,7 +6,7 @@ import Testing
 @testable import GuardKit
 
 private let start = ProcessStart(seconds: 7, microseconds: 8)
-private let inProcess = InputSink.process(pid: 300, start: start, at: CGPoint(x: -4.5, y: 9))
+private let inProcess = InputSink.process(WindowSpot(window: WindowRef(pid: 300, windowID: 0xFFFF_FFFE), start: start, point: CGPoint(x: -4.5, y: 9)))
 
 private func hold(
     _ number: UInt64, _ input: HeldInput = .left, _ sink: InputSink = .session, limit: Duration = .seconds(5)
@@ -26,7 +26,7 @@ private func nextMessage(_ descriptor: Int32) -> HoldMessage? {
 
 @Suite struct HoldMessageTests {
     @Test(arguments: [
-        hold(1), hold(.max, .button(31), inProcess), hold(3, .key(code: 0xFFFF, flags: .max), inProcess, limit: .milliseconds(1)),
+        hold(1), hold(.max, .button(31)), hold(3, .key(code: 0xFFFF, flags: .max), limit: .milliseconds(1)), hold(5, .left, inProcess),
         .hold(HoldID(number: 4), .shift, .session, limit: .seconds(60), tag: -1), .released(HoldID(number: 9)), .check(10), .letGoSoon(HoldID(number: 11), within: .milliseconds(500)),
     ])
     func messageArrivesAsItWasSent(_ message: HoldMessage) {
@@ -38,8 +38,8 @@ private func nextMessage(_ descriptor: Int32) -> HoldMessage? {
         let good = hold(1, .left, inProcess).bytes
         #expect(HoldMessage(bytes: good.dropLast()) == nil)
         // The version, the kind of message, of input and of sink, a button that does not exist, a place
-        // that is no number, a limit of days, and an identifier of no process.
-        for (index, value) in [(0, 2), (1, 3), (2, 2), (3, 2), (4, 1), (17, 1), (39, 0x7F), (52, 1), (60, 1)] as [(Int, UInt8)] {
+        // that is no number, a limit of days, and a key or another button in a process.
+        for (index, value) in [(0, 2), (1, 3), (2, 2), (3, 2), (4, 1), (17, 1), (39, 0x7F), (52, 1), (2, 1), (16, 1)] as [(Int, UInt8)] {
             var bad = good
             bad[index] = value
             if index == 39 { bad[38] = 0xF0 }
@@ -104,11 +104,21 @@ private func nextMessage(_ descriptor: Int32) -> HoldMessage? {
 
     @Test func aProcessThatReusedTheIdentifierGetsNothing() {
         hands.started(300, at: start)
-        var keeper = keeper(hold(1, .left, inProcess), hold(2, .shift, inProcess, limit: .seconds(1)))
+        var keeper = keeper(hold(1, .left, inProcess), hold(2, .left, inProcess, limit: .seconds(1)))
         keeper.expire(now: at(1))
         hands.started(300, at: ProcessStart(seconds: 7, microseconds: 9))
         keeper.letGoOfEverything()
-        #expect(hands.record.all == ["up key 56 in process tag 42"])
+        #expect(hands.record.all == ["up button 0 in process tag 42"])
+    }
+
+    /// They hold the same button in their own app. The release into the other one is not theirs.
+    @Test func aButtonOfThePersonKeepsNothingDownInAnotherProcess() {
+        hands.started(300, at: start)
+        hands.person(holds: [.left])
+        var keeper = keeper()
+        #expect(keeper.handle(hold(1, .left, inProcess), now: at(0))?.isKnown == true)
+        keeper.letGoOfEverything()
+        #expect(hands.record.all == ["up button 0 in process tag 42"])
     }
 
     @Test func acceptsNoHoldTwiceAndNoEndlessNumber() {

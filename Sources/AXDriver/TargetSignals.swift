@@ -99,7 +99,7 @@ extension AccessibilityDriver {
         }
     }
 
-    private func reference(for target: Target?, in window: WindowRef, root: AXElement) throws -> ElementRef {
+    func reference(for target: Target?, in window: WindowRef, root: AXElement) throws -> ElementRef {
         let element: AXElement?
         switch target {
         case .element(let ref): return ref

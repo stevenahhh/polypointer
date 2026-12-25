@@ -59,6 +59,8 @@ extension ProbeApp {
                 (target.name, [
                     "number": target.window.windowNumber, "frame": Self.json(Self.flip(target.window.frame)),
                     "canvas": target.canvasFrame.map { Self.json(Self.flip($0)) } ?? NSNull(),
+                    "button": target.buttonFrame.map { Self.json(Self.flip($0)) } ?? NSNull(),
+                    "buttonAcceptsFirstMouse": target.button.acceptsFirstMouse(for: nil),
                 ] as [String: Any])
             })]
         case "tabs":

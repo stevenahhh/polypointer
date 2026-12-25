@@ -49,7 +49,7 @@ extension AccessibilityDriver: InputBackend {
         disturbances.isEmpty ? .clean : .violated(disturbances)
     }
 
-    private func actionError(_ error: any Error, in window: WindowRef, afterEarlierStep: Bool) async -> ActionError {
+    func actionError(_ error: any Error, in window: WindowRef, afterEarlierStep: Bool) async -> ActionError {
         let found: ActionError
         if let error = error as? ActionError {
             found = error
@@ -64,6 +64,7 @@ extension AccessibilityDriver: InputBackend {
             case .tooLarge: .notDispatched(.windowTooLarge)
             case .humanPresent: .notDispatched(.humanPresent)
             case .commandGoesElsewhere: .notDispatched(.commandGoesElsewhere)
+            case .otherControl: .notDispatched(.otherControl)
             // For an element that nothing tells apart too: `staleElement` would ask to observe again.
             case .unsupported, .indistinct: .notDispatched(.unsupported)
             case .noAnswer: .notDispatched(.noAnswer)
@@ -142,6 +143,15 @@ enum Operation: Sendable {
     case click
     case insert(String)
     case scroll(AXLink, points: Double)
+    /// Only looked at here; another driver posts the event.
+    case clickByEvent, scrollByEvent
+
+    var isByEvent: Bool {
+        switch self {
+        case .clickByEvent, .scrollByEvent: true
+        case .click, .insert, .scroll: false
+        }
+    }
 }
 
 private extension Proof {

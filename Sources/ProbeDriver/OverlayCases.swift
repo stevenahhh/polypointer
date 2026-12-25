@@ -55,6 +55,30 @@ enum StopSituation: String, CaseIterable {
     var isOwnMenu: Bool { self == .ownMenu || self == .ownSubmenu }
 }
 
+/// The trials of one situation. One whose menu does not come to rest is made again, three times at most.
+struct RestTries {
+    var left: Int
+    private(set) var more = 3
+    private(set) var atRest = 0
+
+    init(left: Int) { self.left = left }
+
+    mutating func count(_ wasAtRest: Bool?) {
+        if wasAtRest == true { atRest += 1 }
+        if wasAtRest == false, more > 0 { more -= 1 } else { left -= 1 }
+    }
+}
+
+/// How far the case got with opening the submenu.
+enum SubmenuStep: String {
+    case menuClosed = "the menu did not open", noItem = "the item was not found", covered = "the window at the item is not of ProbeDriver"
+    case notPosted = "the click was not posted", notOpened = "clicked, but no second menu window appeared"
+    case notSeen = "clicked, and a second menu window is there, but the submenu did not report that it opened", open = "open"
+
+    /// After the click. The window server shows a second window of a menu whether or not the submenu reported it.
+    init(isOpen: Bool, ownMenuWindows: Int) { self = isOpen ? .open : ownMenuWindows > 1 ? .notSeen : .notOpened }
+}
+
 /// What a trial showed. A bound that was missed makes it a failure. Something that could not be
 /// measured, above all an event that never arrived, makes it invalid: it proves nothing.
 struct Outcome {
@@ -464,20 +488,31 @@ final class OverlayCases {
         for way in [PostWay.hid, .session] {
             var arrivedElsewhere = false
             for situation in StopSituation.allCases {
-                for _ in 0..<situation.trials { await pressShortcut(in: situation, by: way, &arrivedElsewhere, &tally) }
+                var own = Tally(), tries = RestTries(left: situation.trials)
+                while tries.left > 0 { tries.count(await pressShortcut(in: situation, by: way, &arrivedElsewhere, &own)) }
+                tally.add(own)
+                guard situation.isOwnMenu else { continue }
+                let verdict = own.verdict(planned: situation.trials)
+                log.note("menu at rest", detail: [
+                    "way": way.rawValue, "situation": situation.rawValue, "verdict": verdict, "planned": situation.trials, "atRest": tries.atRest,
+                    "heard": own.passed, "missed": own.failed, "notMeasured": own.invalid,
+                ])
+                Run.say("case 10a, \(situation.rawValue) by \(way.rawValue): \(verdict), \(own.passed) heard of \(tries.atRest) presses at rest")
             }
         }
         await stage.host.resume()
     }
 
-    private func pressShortcut(in situation: StopSituation, by way: PostWay, _ arrivedElsewhere: inout Bool, _ tally: inout Tally) async {
+    /// Whether the menu was at rest at the press; nil when the case did not come so far or has no menu.
+    private func pressShortcut(in situation: StopSituation, by way: PostWay, _ arrivedElsewhere: inout Bool, _ tally: inout Tally) async -> Bool? {
+        var isAtRest: Bool?
         await stage.host.resume()
         let isReady = await prepare(situation)
         let index = Self.shortcut(in: stage.stopTitle)
         let holds = ["situation": isReady, "shortcutRegistered": index != nil, "targetFrontmost": targetIsFront]
         await trial("10a", "\(way.rawValue) \(situation.rawValue)", holds: holds, &tally) {
             guard let index, let tap = way.tap else { return Outcome(notMeasured: ["stopped": "no shortcut"]) }
-            if situation.isOwnMenu { return await pressInOwnMenu(situation, index, tap, arrivedElsewhere: arrivedElsewhere) }
+            if situation.isOwnMenu { return await pressInOwnMenu(situation, index, tap, arrivedElsewhere: arrivedElsewhere, &isAtRest) }
             let before = await stage.stopCount()
             if situation == .draggedPrompt, await !dragPrompt() { return Outcome(notMeasured: ["stopped": "the prompt did not move with the pointer"]) }
             let began = ProcessInfo.processInfo.systemUptime
@@ -508,11 +543,12 @@ final class OverlayCases {
             return outcome
         }
         await leave(situation)
+        return isAtRest
     }
 
     /// The moments decide whether the stop was heard, not how things are once this looks at them.
     private func pressInOwnMenu(
-        _ situation: StopSituation, _ index: Int, _ tap: CGEventTapLocation, arrivedElsewhere: Bool
+        _ situation: StopSituation, _ index: Int, _ tap: CGEventTapLocation, arrivedElsewhere: Bool, _ isAtRest: inout Bool?
     ) async -> Outcome {
         guard isOpen(situation) else { return Outcome(notMeasured: ["stopped": "the menu had closed before the press"]) }
         let before = await stage.stopCount()
@@ -520,16 +556,33 @@ final class OverlayCases {
         defer { session.resumeReading() }
         let wakes = WakeCounter()
         defer { wakes.end() }
-        let pressed = ProcessInfo.processInfo.systemUptime
-        guard pressShortcut(index, tap) else { return Outcome(notMeasured: ["stopped": "ProbeTarget was not in front"]) }
-        let stopped = await QuietWait.first(until: pressed + Self.latestStop) { [host = stage.host] in host.unseenStop(since: before) != nil }
+        guard targetIsFront else { return Outcome(notMeasured: ["stopped": "ProbeTarget was not in front"]) }
+        let shortcut = Self.shortcuts[index], key = poster.preparedKey(CGKeyCode(shortcut.code), flags: shortcut.flags, tap: tap)
+        // The menu is announced before it is drawn, and drawing wakes the main thread. A person presses later.
+        let opened = ProcessInfo.processInfo.systemUptime
+        let press = await RestedPress.run(
+            rest: Self.restBeforePress, earliest: opened + 0.5, latest: opened + 2.5, stopWithin: Self.latestStop,
+            waitingSince: { wakes.waitingSince }, mayPost: { [pid = session.pid] in OverlayPoster.ownsFrontWindow(pid) },
+            post: { key.post() }, hasStopped: { [host = stage.host] in host.unseenStop(since: before) != nil })
+        let stopped = press.stopped
+        guard press.mayPost else { return Outcome(notMeasured: ["stopped": "ProbeTarget was not in front"]) }
+        guard let pressed = press.pressed, let restingSince = press.restingSince else {
+            isAtRest = false
+            return Outcome(notMeasured: ["stopped": "the menu did not come to rest"], detail: ["menuAtRest": false, "longestRestMs": press.longestRest * 1000])
+        }
         let wakeups = wakes.count(from: pressed, to: stopped ?? pressed + Self.latestStop)
         session.resumeReading()
+        isAtRest = true
         let used = stage.stopItemUsedAt.flatMap { $0 >= pressed ? $0 : nil }
         let closed = [stage.menuClosedAt, situation == .ownSubmenu ? stage.submenu?.closedAt : nil].compactMap(\.self).min()
-        let miss = Self.miss(pressed: pressed, stopped: stopped, closed: closed, used: used)
+        if let closed, closed < pressed { return Outcome(notMeasured: ["stopped": "the menu had closed before the press"]) }
+        let miss = Self.miss(pressed: pressed, stopped: stopped, closed: closed)
         // The harness wakes the main thread only after the stop or at the end of the wait.
         var detail: [String: Any] = ["menuOpenAtStop": stopped.map { $0 <= closed ?? .infinity } ?? false, "mainThreadWakeups": wakeups]
+        // Between a menu at rest and the stop only the press and what follows from it can wake the main thread.
+        (detail["menuAtRest"], detail["pressPostedOn"]) = (true, "a thread of its own")
+        (detail["openBeforePressMs"], detail["waitingBeforePressMs"]) = ((pressed - opened) * 1000, (pressed - restingSince) * 1000)
+        detail["wakeupsMs"] = wakes.moments.filter { $0 >= pressed && $0 <= stopped ?? .infinity }.prefix(20).map { (($0 - pressed) * 10_000).rounded() / 10 }
         detail["menuClosedMs"] = closed.map { ($0 - pressed) * 1000 }
         if let stopped { detail["by"] = Self.stopWay(usedItem: used.map { $0 <= stopped } ?? false) }
         let latency = stopped.map { ["stopMs": ($0 - pressed) * 1000] } ?? [:]
@@ -549,15 +602,17 @@ final class OverlayCases {
         return outcome
     }
 
+    /// So long the main thread must have been waiting in its loop without a break before the press.
+    nonisolated static let restBeforePress = 0.1
+
     /// Decided before the first run that uses it: a stop that comes later after the press is a miss.
     static let latestStop = 1.0
 
-    /// Why a press in the own menu was not heard, or nil. It was heard when the stop came in time and either through the
-    /// item of the menu or while the menu was still open. The item closes the menu when it is used.
-    static func miss(pressed: Double, stopped: Double?, closed: Double?, used: Double?) -> String? {
+    /// Why a press in the own menu was not heard, or nil. It was heard when the stop came in time and while the menu was
+    /// still open, whichever way it took.
+    static func miss(pressed: Double, stopped: Double?, closed: Double?) -> String? {
         guard let stopped else { return "no stop within \(latestStop) s" }
         if stopped - pressed > latestStop { return "the stop came later than \(latestStop) s after the press" }
-        if let used, used >= pressed, used <= stopped { return nil }
         if let closed, closed < stopped { return "the menu had closed before the stop came" }
         return nil
     }
@@ -582,26 +637,37 @@ final class OverlayCases {
 
     /// Opens the own menu and clicks the item with the submenu.
     private func openSubmenu() async -> Bool {
+        var step = SubmenuStep.menuClosed
+        defer { log.note("submenu", detail: ["step": step.rawValue]) }
         guard let submenu = stage.submenu, await stage.openMenu() else { return false }
-        let (frame, window) = await onScreen(submenu.item.title)
-        guard let frame, let window else { return false }
-        let point = CGPoint(x: frame.midX, y: frame.midY)
+        let (frame, spot) = await onScreen(submenu.item.title, "10a")
+        step = frame == nil ? .noItem : .covered
+        guard let (point, window) = spot else { return false }
+        step = .notPosted
         guard poster.half(isDown: true, at: point, on: window, .tagged, .hid) else { return false }
         await OverlayStage.delivered()
         _ = poster.half(isDown: false, at: point, on: window, .tagged, .hid)
-        return await OverlayStage.wait(1) { submenu.isOpen && self.stage.menuIsOpen }
+        let isOpen = await OverlayStage.wait(1) { submenu.isOpen && self.stage.menuIsOpen }
+        step = SubmenuStep(isOpen: isOpen, ownMenuWindows: OverlayPoster.ownMenuWindows())
+        return isOpen
     }
 
     /// Where an item of the open menu is, and the window it is in. The menu is announced and has its items before its
     /// window, which ProbeDriver owns, is on the screen.
-    private func onScreen(_ title: String) async -> (frame: CGRect?, window: Int?) {
-        var frame: CGRect?, window: Int?
+    private func onScreen(_ title: String, _ sub: String) async -> (frame: CGRect?, spot: (point: CGPoint, window: Int)?) {
+        var frame: CGRect?, spot: (point: CGPoint, window: Int)?
         _ = await OverlayStage.wait(1) {
             frame = self.stage.frame(ofItem: title)
-            window = frame.flatMap { OverlayPoster.ownWindow(at: CGPoint(x: $0.midX, y: $0.midY)) }
-            return window != nil
+            spot = frame.flatMap { frame in
+                OverlayPoster.points(of: frame).lazy.compactMap { point in OverlayPoster.ownWindow(at: point).map { (point, $0) } }.first
+            }
+            return spot != nil
         }
-        return (frame, window)
+        if let frame {
+            let covers = OverlayPoster.points(of: frame).map { OverlayPoster.cover(at: $0, of: frame, target: session.pid) }
+            log.note("windows at the item of the menu", detail: ["case": sub, "item": [frame.minX, frame.minY, frame.width, frame.height], "found": covers])
+        }
+        return (frame, spot)
     }
 
     private func leave(_ situation: StopSituation) async {
@@ -743,10 +809,12 @@ final class OverlayCases {
             for _ in 0..<3 {
                 await stage.host.resume()
                 let isOpen = await stage.openMenu()
-                let (frame, window) = isOpen ? await onScreen(stage.stopItem?.title ?? "") : (nil, nil)
-                await trial("10c", way.rawValue, holds: ["menuOpen": isOpen, "itemFound": frame != nil, "windowIsOurs": window != nil], &tally) {
-                    guard let frame, let window else { return Outcome(notMeasured: ["stopped": "no item"]) }
-                    let point = CGPoint(x: frame.midX, y: frame.midY), before = await stage.stopCount(), uses = stage.stopItemUses
+                var frame: CGRect?, spot: (point: CGPoint, window: Int)?
+                if isOpen { (frame, spot) = await onScreen(stage.stopItem?.title ?? "", "10c") }
+                await trial("10c", way.rawValue, holds: ["menuOpen": isOpen, "itemFound": frame != nil, "windowIsOurs": spot != nil], &tally) {
+                    guard let frame, let spot else { return Outcome(notMeasured: ["stopped": "no item"]) }
+                    let point = spot.point, window = spot.window
+                    let before = await stage.stopCount(), uses = stage.stopItemUses
                     var place: [String: Any] = ["item": [frame.minX, frame.minY, frame.width, frame.height]]
                     guard poster.half(isDown: true, at: point, on: window, .tagged, way) else {
                         return Outcome(notMeasured: ["stopped": "the window at the item is not of ProbeDriver"], detail: place)

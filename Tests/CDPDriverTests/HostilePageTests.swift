@@ -486,6 +486,24 @@ struct HostilePageTests {
         }
     }
 
+    /// Three items, and the button of the second. What cannot be read there is not the same as nothing.
+    @Test(arguments: [
+        ("<span style='-webkit-text-security:disc'>Person #</span>", nil, nil), ("<span class=n></span>", nil, nil), ("<span class=m></span>", nil, nil),
+        ("", [], 2), ("<img width=30 height=30 src=x.png>", [], 3), ("<canvas width=60 height=20></canvas>", [], 3),
+        ("<span class=t></span>", ["No. 1"], 0), ("Person #", ["Person 2"], 0),
+    ] as [(String, [String]?, Int?)])
+    func anItemThatCannotBeReadIsNoEmptyItem(inside: String, texts: [String]?, leftOut: Int?) async throws {
+        let items = (1...3).map { "<li>\(inside.replacingOccurrences(of: "#", with: "\($0)"))<button>Delete</button></li>" }.joined()
+        try await Self.on("""
+            <style>.n::before{counter-increment:n;content:counter(n)}.m::before{content:"No. " counter(n) "."}.t::before{content:"No. " "1"}</style><ul class=at>\(items)</ul>
+            """) { live in
+            let buttons = try await live.driver.observe(live.window).elements.filter { $0.label == "Delete" }
+            try #require(buttons.count == 3)
+            let told = try #require(await live.driver.signals(for: .element(buttons[1].ref), in: live.window)).surroundings
+            #expect(told.texts == texts && (texts == nil || told.leftOut == leftOut), "\(told.texts ?? []), \(told.leftOut) left out")
+        }
+    }
+
     // MARK: Keys
 
     /// A key goes to a field, and a control around it or inside of it hears it too.

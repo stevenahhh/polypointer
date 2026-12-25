@@ -646,7 +646,7 @@ enum PageScript {
       const textsAround = (el, scope, budget) => {
         const found = [], states = [], levels = new Map(), fields = new Set();
         for (let at = el; at && at !== scope; at = parentOf(at)) levels.set(at, levels.size);
-        let unsaid = 0, length = 0, run = '', rank = levels.size, inControl = false, isWhole = true, inLabel = false, owner = null;
+        let unsaid = 0, length = 0, run = '', rank = levels.size, inControl = false, isWhole = true, inLabel = false, owner = null, isUnread = false, pictures = 0;
         const add = (text) => {
           const shown = squash(text);
           if (shown && !inLabel) found.push({ text: shown, inControl, rank, owner });
@@ -654,8 +654,13 @@ enum PageScript {
         };
         const flush = () => { add(run); run = ''; };
         const drawn = (node, part) => {
-          const text = get(get(node, 'ownerDocument'), 'defaultView').getComputedStyle(node, part).content.match(/^"(.+)"$/);
-          if (text) run += text[1];
+          const { content, display } = get(get(node, 'ownerDocument'), 'defaultView').getComputedStyle(node, part);
+          const words = content.match(/^(?:"(?:[^"\\]|\\.)*"\s*)+(?=$|\/)/);
+          if (words) run += [...words[0].matchAll(/"((?:[^"\\]|\\.)*)"/g)].map(([, text]) => text).join('');
+          else if (display !== 'none' && !/^(?:|none|normal|(?:no-)?(?:open|close)-quote)$/.test(content)) {
+            // A picture, or something that the style makes up, such as a number that counts.
+            if (/^(?:url|image-set|[a-z-]*gradient)\(/.test(content)) pictures += 1; else isUnread = true;
+          }
         };
         const visit = (node, shown) => {
           if (--budget.nodes < 0) return;
@@ -675,7 +680,8 @@ enum PageScript {
             found.push({ text: field.label, field, inControl, rank });
             return;
           }
-          if (hides(node)) return;
+          // Masked text, which a person sees as dots.
+          if (hides(node)) { if (squash(get(node, 'textContent') || '')) isUnread = true; return; }
           const isShown = style.visibility === 'visible', before = [rank, inControl, inLabel, owner], isJoined = JOINED.has(tag);
           if (!isJoined) { flush(); rank = levels.get(node) ?? rank; owner = node; }
           // The words of a label are told as the name of its field.
@@ -686,6 +692,7 @@ enum PageScript {
           const isDrawn = isShown && area.width > 1 && area.height > 1;
           if (isFrame(node) && !inner && isDrawn) isWhole = false;
           if (canHost(node) && style.display !== 'none') beside.add(node);
+          if (isDrawn && (tag === 'canvas' || (tag === 'img' && !textFrom(node, 'alt')))) pictures += 1;
           if (tag === 'img') add(textFrom(node, 'alt'));
           else if (buttonText(node) !== null) add(buttonText(node));
           else if (inner) visit(get(inner, 'documentElement'), true);
@@ -702,7 +709,7 @@ enum PageScript {
         if (!isWhole || budget.nodes < 0 || length > budget.length) return null;
         const told = (isRest) => found.filter((item) => item.inControl === isRest).sort((a, b) => a.rank - b.rank), texts = told(false);
         return { texts: texts.map(({ text, field }) => field ?? text), first: texts.indexOf(found.find((item) => !item.inControl && item.text)),
-          rest: told(true).map(({ text }) => text).filter(Boolean), unsaid, fields, states: states.join(' ') };
+          rest: told(true).map(({ text }) => text).filter(Boolean), unsaid, fields, isUnread, pictures, states: states.join(' ') };
       };
       const says = ({ texts }) => texts.some((text) => text.label ?? text);
       // The fields of the rest of the page, or of the dialog: a button can stand in a group of its own. One without a
@@ -730,11 +737,13 @@ enum PageScript {
         if (item === undefined || item === el) return { inItem: 'unknown', ...UNKNOWN };
         if (item) {
           let found = textsAround(el, item, whole);
+          // What tells the item can be in the part that cannot be read, so it is not the same as an item without texts.
+          if (found?.isUnread) return { inItem: 'yes', ...UNKNOWN };
           // Alone in its item, the control names the item. What stands beside the item is about something else, so it is
           // only counted. A box or field without a name is something that nobody can be told about.
           if (found && !says(found) && !found.rest.length) {
             const list = found.states === '' && isElement(parentOf(item)) ? textsAround(el, parentOf(item), whole) : null;
-            found = list && { ...found, unsaid: list.texts.length + list.rest.length };
+            found = list && { ...found, unsaid: found.pictures + list.texts.length + list.rest.length };
           }
           return { inItem: 'yes', ...(found ?? UNKNOWN) };
         }
@@ -757,7 +766,8 @@ enum PageScript {
         return { inItem: 'no', ...kept, unsaid: (kept.unsaid ?? 0) + (isMore ? 1 : 0) };
       };
       const surroundingsOf = (el) => {
-        const { fields, ...near } = textsNear(el);
+        const { fields, isUnread, pictures, ...near } = textsNear(el);
+        if (isUnread && near.texts) near.unsaid += 1;
         if (near.inItem !== 'no' || !near.texts) return near;
         const { far, left, states } = fieldsElsewhere(el, fields ?? new Set());
         return { ...near, far, unsaidFar: left, states: near.states + states };

@@ -397,7 +397,20 @@ enum PageScript {
       const insideOf = (el) => list(call(el, 'querySelectorAll', '*'));
       // The runs of text in the element that a person can see, each with its place.
       const wordsIn = (el) => {
-        const found = [], area = call(el, 'getBoundingClientRect');
+        const found = [];
+        // What is left of the element for its text after every box in between has cut its part away.
+        const areaFor = (parent) => {
+          let { left, top, right, bottom } = call(el, 'getBoundingClientRect');
+          for (let at = parent; ; at = parentOf(at)) {
+            const style = styleOf(at);
+            if (style.clipPath !== 'none' || style.clip !== 'auto') return null;
+            if (style.overflowX !== 'visible' || style.overflowY !== 'visible') {
+              const box = call(at, 'getBoundingClientRect');
+              [left, top, right, bottom] = [Math.max(left, box.left), Math.max(top, box.top), Math.min(right, box.right), Math.min(bottom, box.bottom)];
+            }
+            if (at === el) return right - left > 1 && bottom - top > 1 ? { left, top, right, bottom } : null;
+          }
+        };
         const visit = (node) => {
           if (isElement(node)) {
             if (!['script', 'style', 'svg:script', 'svg:style', 'svg:title', 'svg:desc'].includes(tagOf(node))) {
@@ -407,11 +420,11 @@ enum PageScript {
           }
           if (!isText(node) || !get(node, 'data').trim()) return;
           const parent = get(node, 'parentElement'), style = styleOf(parent);
-          if (!call(parent, 'checkVisibility', { opacityProperty: true, visibilityProperty: true }) || style.clipPath !== 'none'
+          if (!call(parent, 'checkVisibility', { opacityProperty: true, visibilityProperty: true })
             || /(?:^rgba\(.*,|\/)\s*0(?:\.0+)?%?\)$/.test(style.webkitTextFillColor)) return;
-          const range = call(document, 'createRange');
+          const range = call(document, 'createRange'), area = areaFor(parent);
           range.selectNodeContents(node);
-          const rect = list(range.getClientRects()).find(({ width, height, x, y }) => width > 1 && height > 1
+          const rect = area && list(range.getClientRects()).find(({ width, height, x, y }) => width > 1 && height > 1
             && x + width / 2 >= area.left && x + width / 2 <= area.right && y + height / 2 >= area.top && y + height / 2 <= area.bottom);
           if (rect) found.push({ text: get(node, 'data'), spot: [rect.x + rect.width / 2, rect.y + rect.height / 2] });
         };
@@ -440,7 +453,8 @@ enum PageScript {
         }
         if (!acts(el)) return isKey ? 'otherFocus' : 'otherParts';
         const isButton = tagOf(el) === 'button';
-        if (!isButton && !(tagOf(el) === 'a' && isLink(el))) return 'otherParts';
+        // A reset button empties its form without any script.
+        if (isButton ? get(el, 'type') === 'reset' : !(tagOf(el) === 'a' && isLink(el))) return 'otherParts';
         const way = wayFrom(node ?? el), inside = insideOf(el);
         const around = way.slice(way.indexOf(el) + 1);
         const over = way.slice(0, way.indexOf(el)).filter((at) => !isPlain(at));

@@ -8,8 +8,8 @@ struct SurroundingsTests {
     @Test(arguments: [
         (["inItem": "yes", "texts": ["Order 12", "3 min ago", "2 days ago"]], .yes, Surroundings(["Order 12", "2 days ago"])),
         (["inItem": "no", "texts": []], .no, .none), (["inItem": "no", "texts": ["12:30:05"]], .no, .none),
-        // An item needs a text that names it.
-        (["inItem": "yes", "texts": []], .yes, .unknown), (["inItem": "yes", "texts": ["12:30:05"]], .yes, .unknown),
+        // An item can be named by the control alone, but not by a text that changes by itself.
+        (["inItem": "yes", "texts": []], .yes, .none), (["inItem": "yes", "texts": ["12:30:05"]], .yes, .unknown),
         (["inItem": "unknown", "texts": .null], .unknown, .unknown), (["inItem": "yes", "texts": .null], .yes, .unknown),
         (["inItem": "no", "texts": .null], .no, .unknown), (["inItem": "no", "texts": [1]], .no, .unknown),
         (["texts": []], .unknown, .unknown), (nil, .unknown, .unknown),

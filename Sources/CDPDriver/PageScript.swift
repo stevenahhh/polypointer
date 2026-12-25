@@ -672,7 +672,14 @@ enum PageScript {
         const budget = { nodes: MAX_NODES / 5 };
         const item = around(el, LISTED) || repeatedPart(el);
         if (item === undefined || item === el) return { inItem: 'unknown', ...UNKNOWN };
-        if (item) return { inItem: 'yes', ...(textsAround(el, item, budget) ?? UNKNOWN) };
+        if (item) {
+          let found = textsAround(el, item, budget);
+          // Alone in its item, the control names the item, and the list around it tells the rest. A box or field without
+          // a name is something that nobody can be told about.
+          const isAlone = found && !found.texts.length && !found.rest.length;
+          if (isAlone) found = found.states === '' && isElement(parentOf(item)) ? textsAround(el, parentOf(item), budget) : null;
+          return { inItem: 'yes', ...(found ?? UNKNOWN) };
+        }
         const named = around(el, DIALOGS + ', form, fieldset, details');
         const first = named && (call(named, 'matches', DIALOGS) || !wrapsPage(named)) ? named : parentOf(el);
         // What a dialog or form holds is kept, even when it shows no text. One that shows nothing at all can still

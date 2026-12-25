@@ -15,7 +15,7 @@ struct Around: Hashable, Sendable {
     }
 
     /// Anything that could not be read is unknown, never empty. What changes by its wording is left out. An item that
-    /// nothing else names is unknown.
+    /// is named only by such texts is unknown, but not one that has none.
     init(_ answer: JSONValue?) {
         inItem = answer?["inItem"]?.string.flatMap(ElementSignals.InItem.init) ?? .unknown
         guard inItem != .unknown, let given = answer?["texts"]?.array else {
@@ -25,7 +25,8 @@ struct Around: Hashable, Sendable {
         let texts = given.compactMap(\.string)
         let steady = Surroundings(texts.filter { !Surroundings.changesByItself($0) })
         let shown = Self.standing(steady, for: answer)
-        surroundings = texts.count == given.count && (inItem == .no || shown.texts?.isEmpty == false) ? shown : .unknown
+        let isNamed = inItem == .no || given.isEmpty || shown.texts?.isEmpty == false
+        surroundings = texts.count == given.count && isNamed ? shown : .unknown
     }
 
     /// The same with the values of the fields there, for the prompt alone. Nil without such a field. The value of one

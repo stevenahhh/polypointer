@@ -93,6 +93,7 @@ def the_browsers():
     chrome, second = "/Applications/Invented.app/Contents/MacOS/Invented", 1798164773
     start = " ".join(time.asctime(time.localtime(second)).split())
     real = p._kill, p._look, g.wait_exit, g.say, g.PROFILE_PAUSE
+    real_arguments, given = p._arguments, []
 
     def kill(pid, sig):
         if pid not in running:
@@ -109,11 +110,13 @@ def the_browsers():
             os.mkdir(os.path.join(folder, name))
             with open(os.path.join(run_dir, "browser-1"), "w") as f:
                 f.write(note if isinstance(note, str) else json.dumps({"profile": os.path.join(folder, name), **note}))
+            given[:] = [os.path.join(folder, name)]
             g.end_browsers(run_dir, folder)
             return list(sent), os.path.exists(os.path.join(folder, name)), len(said)
 
     try:
         p._kill, p._look, g.wait_exit = kill, running.get, (lambda pid, limit: pid not in running)
+        p._arguments = lambda pid: f"{chrome} --no-first-run --user-data-dir={given[0]} --use-mock-keychain"
         g.say, g.PROFILE_PAUSE = said.append, 0
         note = {"pid": 700, "start": second, "program": chrome}
         for name, ends, signals in [("quits at the first signal", {15}, [(700, 15)]), ("ignores it", {9}, [(700, 15), (700, 9)])]:
@@ -125,6 +128,11 @@ def the_browsers():
         running[700] = (start, "/Applications/Other.app/x")
         yield "another program is left alone and named", left(note) == ([], True, 1)
         running[700] = (start, chrome)
+        for name, line in {"another profile": "--user-data-dir=/Users/x/Library/Chrome", "none": "--no-first-run",
+                           "a longer name": "--user-data-dir={given}-old"}.items():
+            p._arguments = lambda pid, line=line: f"{chrome} {line.format(given=given[0])}"
+            yield f"a browser with {name} as its profile is left alone and named", left(note) == ([], True, 1)
+        p._arguments = lambda pid: f"{chrome} --no-first-run --user-data-dir={given[0]} --use-mock-keychain"
         for name, wrong in {"no process": {}, "no start": {**note, "start": None}, "no program": {**note, "program": "/"}}.items():
             yield f"a note with {name} ends nobody, and it is said", left(wrong) == ([], True, 1)
         for pid in (-1, 0, 1, os.getpid(), "700", True):
@@ -141,13 +149,16 @@ def the_browsers():
                 and not g.is_profile(os.path.join(folder, name), folder)
     finally:
         p._kill, p._look, g.wait_exit, g.say, g.PROFILE_PAUSE = real
-    child = subprocess.Popen(["/bin/sleep", "60"])
+        p._arguments = real_arguments
+    child = subprocess.Popen(["/bin/sh", "-c", "read x; :", "--user-data-dir=/tmp/profile-x"], stdin=subprocess.PIPE)
     try:
         began = time.mktime(time.strptime(p._look(child.pid)[0], "%a %b %d %H:%M:%S %Y"))
-        yield "the start of a real process, an own child, is told in the same words", p.noted(child.pid, int(began), "/bin/sleep") is not None \
-            and p.noted(child.pid, int(began) - 1, "/bin/sleep") is None
+        yield "the start and the profile of a real process, an own child, are told in the same words", \
+            p.noted(child.pid, int(began), "/bin/sh", "/tmp/profile-x") is not None \
+            and p.noted(child.pid, int(began) - 1, "/bin/sh", "/tmp/profile-x") is None \
+            and p.noted(child.pid, int(began), "/bin/sh", "/tmp/profile") is None
     finally:
-        child.kill()
+        child.stdin.close()
         child.wait()
 
 

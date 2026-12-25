@@ -56,6 +56,9 @@ enum SeatTool: String, CaseIterable {
         less. \
         texts_not_compared means that Polypointer could not make sure, right before the action, that the texts \
         around the target were still the same. Nothing was done, and trying again does not help. \
+        look_too_old means that too much time passed between the last look at the element and the action, so \
+        nothing was sent. Do not try this element again: while it stays as it is, the person is not asked for \
+        it again. Do it in another way, or tell the person. \
         command_goes_elsewhere means that the app could carry out this button in another of its windows, \
         because that one is its key or main window. Nothing was done. Trying again does not help until your \
         window is the main one of its app, for example after the person has left the app or closed the other \

@@ -12,6 +12,26 @@ import Testing
         #expect(texts?.last == "Team")
     }
 
+    /// At every place where the cut can fall. Chinese, Japanese and many Korean texts have no spaces.
+    @Test(arguments: ["1,250,000원", "1250000", "USD 1,250.50", "- 1,250,000 won", "5 hundred thousand won", "1억 5000만원", "¥1,250,000", "1 250 000 €", "110-234-567890"])
+    func aLongTextEndsWithNoPartOfANumber(number: String) throws {
+        for filler in ["가", "字", "word "] {
+            for length in 150...210 {
+                let start = String(repeating: "x", count: length % filler.count) + String(repeating: filler, count: length / filler.count)
+                let told = try #require(Surroundings([start + number + "을보냅니다 and more" + start]).texts?.first)
+                #expect(told.unicodeScalars.count <= Surroundings.maxLength && told.hasSuffix("\u{2026}"))
+                #expect(told.contains(number) || !told.contains { $0.isNumber || "$€¥-".contains($0) }, "\(length): \(told.suffix(40))")
+                #expect(told.contains(number) || !told.contains("USD") && !told.contains("hundred") && !told.contains("won"), "\(length): \(told.suffix(40))")
+            }
+        }
+    }
+
+    @Test func aTextThatIsNotCutHasNoEllipsis() {
+        let text = String(repeating: "가", count: Surroundings.maxLength)
+        #expect(Surroundings([text]).texts == [text])
+        #expect(Surroundings([text + "나"]).texts != [text])
+    }
+
     @Test(arguments: ["\u{200B}", "\u{2060}\u{FEFF}", "\u{3164}", "\u{2800}", "\u{202E}", "\u{0}", "\u{E000}", "\u{200B} \u{AD}", "\u{301}", "\u{20DD}\u{FE0F}", "\u{302} \u{303}"])
     func invisibleTextTakesNoPlace(invisible: String) {
         #expect(Surroundings([invisible, invisible, invisible, "Bob"]).texts == ["Bob"])

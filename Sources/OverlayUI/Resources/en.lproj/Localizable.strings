@@ -149,10 +149,10 @@
 "field.app" = "App";
 "field.window" = "Window";
 "nearby.none" = "The app gives no further text.";
-"nearby.leftOut" = "The app has more text that is not shown here.";
+"nearby.leftOut" = "The app has more that is not shown here.";
 "nearby.hidden" = "(value hidden)";
-"nearby.more.one" = "1 more text from the app is not shown.";
-"nearby.more" = "%1$@ more texts from the app are not shown.";
+"nearby.more.one" = "1 more item from the app is not shown.";
+"nearby.more" = "%1$@ more items from the app are not shown.";
 "nearby.unknown" = "The texts nearby could not be read.";
 "nearby.unreadable" = "Some text nearby could not be read.";
 "nearby.spoken" = "From the app: %1$@";

@@ -5,10 +5,22 @@ private struct Candidate {
     let index: Int
     /// Nil for a field of which nothing may be said.
     let text: String?
+    /// The text that its label comes from.
+    var before: Int?
     var isField = false
     var isHidden = false
     /// What has a number comes first, because it can be the amount, and an empty field last.
     var rank = 1
+    /// Its label names an amount, and it has a value that is shown.
+    var isAmount = false
+    var isPopUp = false
+}
+
+/// What the prompt shows, and the elements that it comes from. The last look before the action reads these again, so that
+/// nothing can be shown that is not compared.
+struct Shown {
+    let surroundings: Surroundings
+    let elements: [Int]
 }
 
 /// What the prompt shows around the target. A field is one text, "Amount: 50000", so that no field takes the place of
@@ -16,16 +28,26 @@ private struct Candidate {
 ///
 /// The value of a field is shown in a row of a list outside of web content, where it names the item, and beside a target
 /// that sends something. Anywhere else only its label is. Never shown is the value of a field that is or may be secret.
+///
+/// An amount that stands outside of the group of the target is not shown. A pop-up button in that group is told like a field
+/// where a place is left, and otherwise counted.
 extension TreeOutline {
     /// Of a longer label only the start is told with a value, which would find no place in a line otherwise.
     private static let longestLabel = 16
 
-    func shown(around target: Int, isOutsideOfWeb: Bool, values: Bool) -> Surroundings {
+    /// Without and with values. The driver does not know which of them the prompt shows, so it compares both.
+    func shown(around target: Int, isOutsideOfWeb: Bool) -> [Shown] {
+        [false, true].map { shown(around: target, isOutsideOfWeb: isOutsideOfWeb, values: $0) }
+    }
+
+    func shown(around target: Int, isOutsideOfWeb: Bool, values: Bool) -> Shown {
         // Groups that only look alike count as items elsewhere, but two parts of a form do too.
         let row = isOutsideOfWeb ? row(of: target) : nil
         let item = Set(row.map(subtree) ?? [])
         func tells(_ index: Int) -> Bool { !told(index).isEmpty || isInput(index) && ownLabel(index) != nil }
-        guard let found = near(target, where: tells, including: { isInput($0) && nodes[$0].content.isSecure }) else { return .unknown }
+        guard let found = near(target, where: tells, including: { isInput($0) && nodes[$0].content.isSecure || isPopUp($0) }) else {
+            return Shown(surroundings: .unknown, elements: [])
+        }
 
         // A field can have its value inside as a text once more.
         let elements = found.filter { !isInsideInput($0) }
@@ -38,33 +60,61 @@ extension TreeOutline {
             guard !labels.contains(index) else { return [] }
             return told(index).map { Candidate(index: index, text: $0, rank: values && Self.hasNumber($0) ? 0 : 1) }
         }
-        let texts = all.filter { $0.text != nil }
-        let chosen = choose(texts, row: row, showsValues: texts.contains { $0.isField && (values || item.contains($0.index)) })
+        let group = ownGroup(of: target)
+        let popUps = elements.filter(isPopUp).map { index in
+            popUp(index, showsValue: item.contains(index) || values && nodes[index].parent == group)
+        }
+        let texts = (all + popUps).filter { $0.text != nil }
+        let chosen = choose(texts, around: target, row: row, showsValues: all.contains { $0.text != nil && $0.isField && (values || item.contains($0.index)) })
         func missing(_ isCounted: (Candidate) -> Bool) -> Int { texts.filter(isCounted).count - chosen.filter(isCounted).count }
-        var leftOut = all.count - texts.count + missing(\.isField) + (values ? missing { !$0.isField } : 0)
+        var leftOut = all.count + popUps.count - texts.count + missing(\.isField) + (values ? missing { !$0.isField } : 0)
         if chosen.isEmpty, leftOut == 0 { leftOut = countOfOthers(than: target) }
-        return Surroundings(chosen.map { $0.text ?? "" }, hiddenValues: Set(chosen.indices.filter { chosen[$0].isHidden }), leftOut: leftOut)
+        return Shown(
+            surroundings: Surroundings(
+                chosen.map { $0.text ?? "" }, hiddenValues: Set(chosen.indices.filter { chosen[$0].isHidden }), leftOut: leftOut),
+            elements: chosen.flatMap { [$0.index, $0.before].compactMap(\.self) }
+        )
     }
 
     /// Nearest first when there is a place for each. Otherwise fields with a value come before other texts, and the name
-    /// of the item, which often is its first text, keeps the last place.
-    private func choose(_ texts: [Candidate], row: Int?, showsValues: Bool) -> [Candidate] {
+    /// of the item, which often is its first text, keeps the last place. When no amount has a place, the first one takes
+    /// that of the field that stands last in the window, and never that of a text.
+    /// The first field of the dialog, of the item and of whatever else is around the target stays, since it can be the name.
+    private func choose(_ texts: [Candidate], around target: Int, row: Int?, showsValues: Bool) -> [Candidate] {
+        // Pop-up buttons are the last ones, and only what is left is theirs.
+        let plain = texts.prefix { !$0.isPopUp }.indices
         let most = Surroundings.maxTexts
         guard texts.count > most else { return texts }
         let order = Dictionary(uniqueKeysWithValues: subtree(of: 0).enumerated().map { ($1, $0) })
-        var ranked = Array(texts.indices)
-        if showsValues {
+        var ranked = Array(plain)
+        if showsValues, plain.count > most {
             func key(_ place: Int) -> (Int, Int, Int) {
                 let text = texts[place]
                 return text.isField ? (0, text.rank, order[text.index]!) : (1, text.rank, place)
             }
             ranked.sort { key($0) < key($1) }
         }
-        let first = showsValues && row == nil ? nil : texts.map(\.index).min { order[$0]! < order[$1]! }
+        let first = plain.count <= most || showsValues && row == nil ? nil : texts[plain].map(\.index).min { order[$0]! < order[$1]! }
         let name = first.flatMap { first in texts.lastIndex { $0.index == first } }
-        let chosen = ranked.prefix(most)
-        guard let name, !chosen.contains(name) else { return chosen.map { texts[$0] } }
-        return (chosen.dropLast() + [name]).map { texts[$0] }
+        var chosen = Array(ranked.prefix(most))
+        if let name, !chosen.contains(name) { chosen[most - 1] = name }
+
+        let fields = texts.indices.filter { texts[$0].isField }.sorted { order[texts[$0].index]! < order[texts[$1].index]! }
+        var names: Set<Int> = [], next = nodes[target].parent
+        while let group = next {
+            let inside = Set(subtree(of: group))
+            if let first = fields.first(where: { !texts[$0].isPopUp && inside.contains(texts[$0].index) }) { names.insert(first) }
+            next = nodes[group].parent
+        }
+        if !chosen.contains(where: { texts[$0].isAmount }), let amount = fields.first(where: { texts[$0].isAmount }) {
+            if chosen.count < most {
+                chosen.append(amount)
+            } else if let last = fields.last(where: { chosen.contains($0) && !names.contains($0) }), let place = chosen.firstIndex(of: last) {
+                chosen[place] = amount
+            }
+        }
+        chosen += texts.indices.filter { texts[$0].isPopUp && !chosen.contains($0) }.prefix(most - chosen.count)
+        return chosen.map { texts[$0] }
     }
 
     /// Without a label of its own a field takes the text directly before it, and that text is not told a second time.
@@ -74,16 +124,45 @@ extension TreeOutline {
         let isSecret = nodes[index].content.isSecure || label.map(SecretWords.areIn) == true || own == nil && isBesideSecretWord(index)
         guard !isSecret else {
             if let before { labels.insert(before) }
-            return Candidate(index: index, text: label, isField: true, isHidden: true)
+            return Candidate(index: index, text: label, before: before, isField: true, isHidden: true)
         }
         guard let value = told(index).first, showsValue else {
             if let before { labels.insert(before) }
-            return Candidate(index: index, text: label, isField: true, rank: 2)
+            return Candidate(index: index, text: label, before: before, isField: true, rank: 2)
         }
-        let start = label.map { $0.unicodeScalars.count > Self.longestLabel ? "\(String($0.unicodeScalars.prefix(Self.longestLabel - 1)))\u{2026}" : $0 }
+        let start = label.map { WholeNumbers.cut($0, to: Self.longestLabel) }
         // A sentence that was cut is told in full as well.
         if let before, start == label { labels.insert(before) }
-        return Candidate(index: index, text: start.map { "\($0): \(value)" } ?? value, isField: true, rank: Self.hasNumber(value) ? 0 : 1)
+        return Candidate(
+            index: index, text: start.map { "\($0): \(value)" } ?? value, before: before, isField: true, rank: Self.hasNumber(value) ? 0 : 1,
+            isAmount: label.map(AmountWords.areIn) == true)
+    }
+
+    /// It takes no text away, because that has to stay when the button finds no place. Without a label nobody knows what is set.
+    private func popUp(_ index: Int, showsValue: Bool) -> Candidate {
+        let own = ownLabel(index), before = own == nil ? textBefore(index) : nil
+        let label = own ?? before.flatMap { Self.withoutColon(told($0).joined(separator: " ")) }
+        guard showsValue, let label, !SecretWords.areIn(label), let value = nodes[index].content.value?.string else {
+            return Candidate(index: index, text: nil, isField: true, isPopUp: true)
+        }
+        return Candidate(
+            index: index, text: "\(WholeNumbers.cut(label, to: Self.longestLabel)): \(value)", before: before, isField: true,
+            isAmount: AmountWords.areIn(label), isPopUp: true)
+    }
+
+    func isPopUp(_ index: Int) -> Bool {
+        nodes[index].content.role == "AXPopUpButton" && nodes[index].content.value?.string.contains { !$0.isWhitespace } == true
+    }
+
+    /// The closest element around the target that has anything else to tell.
+    private func ownGroup(of target: Int) -> Int? {
+        var child = target
+        while let parent = nodes[child].parent {
+            let known = Set(subtree(of: child))
+            if subtree(of: parent).contains(where: { !known.contains($0) && (!told($0).isEmpty || isInput($0) || isPopUp($0)) }) { return parent }
+            child = parent
+        }
+        return nil
     }
 
     private func isInput(_ index: Int) -> Bool { isField[index] || nodes[index].content.isSecure }

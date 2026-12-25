@@ -84,7 +84,7 @@ public final class EventDriver: InputBackend {
             defer { stopWatch.end() }
             last = try await first.again(until: permit.deadline)
             before = try see(permit.window).scene
-            let ticket = try verify.authorize(permit, texts: last.texts, toPress: true, lookedAt: last.endedAt)
+            let ticket = try verify.authorize(permit, texts: last.texts, toPress: true, lookedAt: last.textsReadAt)
             guard flight.beginPosting() else { throw .stopped }
             try verify.click(prepared, ticket)
         case .scroll(let lines):
@@ -133,7 +133,7 @@ public final class EventDriver: InputBackend {
             do throws(ActionError) {
                 // What was looked at moves with the first step, so the time of that look says nothing about the others.
                 let ticket = try verify.authorize(
-                    permit, texts: look.texts, toPress: false, lookedAt: left == lines ? look.endedAt : clock.now)
+                    permit, texts: look.texts, toPress: false, lookedAt: left == lines ? look.textsReadAt : clock.now)
                 // Down is negative in an event.
                 try verify.scroll(lines: -step, at: spot, ticket)
             } catch {
@@ -192,8 +192,8 @@ public protocol EventLook: Sendable {
     var point: CGPoint { get }
     /// What this look did about the texts around the control, and not what it was asked to do.
     var texts: TextsLook { get }
-    /// When it had read the last of the target.
-    var endedAt: Moment { get }
+    /// When it had compared those texts. When it ended, if it compared none.
+    var textsReadAt: Moment { get }
     /// Directly before the event. Throws when the control, its place or the texts around it changed.
     func again(until deadline: Moment) async throws(ActionError) -> any EventLook
     /// Whether the event did something, by the rules of the contract.

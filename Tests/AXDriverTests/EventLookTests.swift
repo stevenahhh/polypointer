@@ -183,6 +183,18 @@ import Testing
         #expect(try await error(again(first)) == (mustBeUnchanged ? .notDispatched(.surroundingsChanged) : nil))
     }
 
+    /// The rest of a look can take long, and what was compared gets older meanwhile.
+    @Test(arguments: [true, false]) func theAgeOfTheTextsCountsFromTheirComparison(mustBeUnchanged: Bool) async throws {
+        addCanvas()
+        let ref = try await harness.ref("Canvas")
+        _ = try await harness.signals(ref)
+        let first = try await look(at: .element(ref), mustBeUnchanged: mustBeUnchanged).get()
+        app.change { $0.beforeEach[.focusedWindow] = { [clock = harness.clock] _ in clock.advance(by: .milliseconds(400)) } }
+        let last = try await again(first).get()
+        let age = harness.clock.now.sinceOrigin - last.textsReadAt.sinceOrigin
+        #expect(mustBeUnchanged ? age >= .milliseconds(400) : age == .zero)
+    }
+
     @Test func aScrollIsProvenOnlyByThePositionOfTheBar() async throws {
         addCanvas()
         let unknown = try await look(.scroll).get()

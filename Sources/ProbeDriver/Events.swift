@@ -327,7 +327,7 @@ enum Events {
             var identity: String { look.identity }
             var point: CGPoint { look.point }
             var texts: TextsLook { look.texts }
-            var endedAt: Moment { look.endedAt }
+            var textsReadAt: Moment { look.textsReadAt }
 
             func again(until deadline: Moment) async throws(ActionError) -> any EventLook {
                 let next = try await look.again(until: deadline)

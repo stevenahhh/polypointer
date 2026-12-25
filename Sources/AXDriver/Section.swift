@@ -6,31 +6,34 @@ import SystemKit
 /// action and the comparison of the engine after a prompt all take them from here.
 ///
 /// 1. In a sheet, a popover, a drawer or a window that is a dialog: everything in it, items included. Of a list
-///    that is too long to be read whole only the selected rows count.
+///    that is too long to be read whole only the selected rows count, and as in 3 the ticked ones.
 /// 2. In an item outside of those: the item. In a native window also its title and the selected rows of the lists
 ///    that do not hold the item, because they can say whose it is.
 /// 3. Elsewhere in a native window, where much goes on by itself: the title, the selected rows of all lists, and
-///    outside of lists the settings and what stands in fields of one line. The texts that the prompt shows count
-///    in any case. A window without a list, a split view, a scroll area and a page counts whole, like a dialog.
+///    outside of lists the settings and what stands in fields of one line. Of a list with check boxes also the rows
+///    that are ticked, because a button beside it can act on all of them; if it is too long to be read whole, the
+///    section is unknown. The texts that the prompt shows count in any case. A window without a list, a split view, a scroll area and a page counts whole, like a dialog.
 /// 4. In a web page: no text of the page may go or change, and new ones may come. The selected rows of its lists stay
 ///    the same. A page can claim any role, so its dialogs are not known as such.
 ///
 /// The title counts without brackets that have a digit in them and without " — Edited". A selected row is the
 /// element itself with all of its texts, without dates and numbers unless it has nothing else. For a button that
-/// only sends, its first text is enough, because the list of a chat shows the last message. No other button is
-/// known to do nothing that cannot be undone.
+/// only sends, its first text is enough, because the list of a chat shows the last message, and ticked rows do not
+/// count. No other button is known to do nothing that cannot be undone. A ticked row is its check box with the texts
+/// that a selected row has.
 ///
 /// Names of buttons, texts that change by themselves and the value of a field that is the target never count, and a
 /// slider only in a dialog, because one shows how far a song has come.
 ///
 /// What goes unnoticed, all of it named so that nobody takes it for covered:
 /// - in a native window outside of dialogs: the text of a mail or document in a text area; a heading that is neither
-///   in the prompt nor in the title nor in a selected row; a slider; settings in the rows of a list; a number in
-///   brackets in the title, such as "Report (2)" that becomes "Report (3)";
-/// - in a selected row: a date or a number beside another text; for a button that sends, everything but the
+///   in the prompt nor in the title nor in a selected or ticked row; a slider; other settings than check boxes in the
+///   rows of a list; check boxes in other rows for a button that is in an item itself, or when no row that was read
+///   has one; a number in brackets in the title, such as "Report (2)" that becomes "Report (3)";
+/// - in a selected or ticked row: a date or a number beside another text; for a button that sends, everything but the
 ///   first text;
 /// - in a web page: two texts that change places, a slider, and that a text came;
-/// - in a list of a dialog that is too long to be read: every row that is not selected;
+/// - in a list of a dialog that is too long to be read: every row that is neither selected nor ticked;
 /// - everywhere: the value of a secure field, which is never read.
 ///
 /// What ends a right approval all the same: "General, 12 unread" as one label of the selected row; a last message in
@@ -49,9 +52,12 @@ struct Section: Sendable {
     let place: Place
     /// Whether the target is a button that only sends.
     let isSending: Bool
+    /// Lists beside the target whose ticked rows count.
+    var boxed: [AXElement]
 
     /// What a person sets with them does not change by itself.
     static let settingRoles: Set<String> = ["AXPopUpButton", "AXCheckBox", "AXRadioButton", "AXSwitch", "AXIncrementor"]
+    static let boxRoles: Set<String> = ["AXCheckBox", "AXSwitch"]
     /// Of one line, unlike a text area, in which logs and chats write.
     static let lineRoles: Set<String> = ["AXTextField", "AXComboBox"]
 
@@ -84,10 +90,32 @@ struct SectionTexts: Sendable {
 extension AccessibilityDriver {
     /// More of them are not read, and then the section is unknown.
     static let mostSelectedRows = 50
+    private static let triedRows = 3
 
     func section(of index: Int, in outline: TreeOutline, isInWebContent: Bool?) throws(AXCallFailure) -> Section {
         let window = try calls.attributes(of: outline.tree.nodes[0].element)
-        return outline.section(of: index, isInWebContent: isInWebContent, isInDialogWindow: ["AXDialog", "AXSystemDialog"].contains(window.subrole))
+        var section = outline.section(
+            of: index, isInWebContent: isInWebContent, isInDialogWindow: ["AXDialog", "AXSystemDialog"].contains(window.subrole))
+        var boxed: [AXElement] = []
+        for list in section.boxed { if try holdsBoxes(list, in: outline.tree) { boxed.append(list) } }
+        section.boxed = boxed
+        return section
+    }
+
+    /// The limit for a window can cut off the insides of all rows of a long list. Then a few rows are read by themselves.
+    private func holdsBoxes(_ list: AXElement, in tree: WindowTree) throws(AXCallFailure) -> Bool {
+        guard let top = tree.nodes.firstIndex(where: { $0.element == list }) else { return false }
+        if !tree.boxes(of: top).isEmpty { return true }
+        let areRead = tree.areRead, rows = tree.childIndices[top]
+        guard !areRead[top] else { return false }
+        let unread = rows.isEmpty
+            ? try calls.children(of: list, limit: Self.triedRows).elements
+            : rows.filter { !areRead[$0] }.prefix(Self.triedRows).map { tree.nodes[$0].element }
+        for row in unread {
+            let inside = try readTree(row, limits: WindowTree.Limits(elements: 100))
+            if inside.contents.contains(where: { Section.boxRoles.contains($0.role) }) { return true }
+        }
+        return false
     }
 
     /// The texts of the section in `tree`, a look at the whole window, or as they are now. The selected rows are always
@@ -96,14 +124,14 @@ extension AccessibilityDriver {
         func content(_ element: AXElement) throws -> NodeContent {
             try tree?.nodes.first { $0.element == element }?.content ?? calls.describe(element).content
         }
-        func all(below element: AXElement, inDialog: Bool) throws -> (texts: [String], cut: [AXElement])? {
+        func all(below element: AXElement, inDialog: Bool) throws -> (texts: [String], cut: [AXElement], tree: WindowTree)? {
             if let tree, let top = tree.nodes.firstIndex(where: { $0.element == element }), tree.isRead(below: top) {
-                return tree.sectionTexts(below: top, target: target, inDialog: inDialog)
+                return tree.sectionTexts(below: top, target: target, inDialog: inDialog).map { ($0.texts, $0.cut, tree) }
             }
             // The limits for a window can cut off what is read whole by itself, as it is right before the action.
             let own = try readTree(element)
             guard own.end != .time else { throw Problem.tooLarge }
-            return own.sectionTexts(below: 0, target: target, inDialog: inDialog)
+            return own.sectionTexts(below: 0, target: target, inDialog: inDialog).map { ($0.texts, $0.cut, own) }
         }
         func set(_ settings: [AXElement]) throws -> [String]? {
             let texts = try settings.map { try content($0).setting }
@@ -118,19 +146,31 @@ extension AccessibilityDriver {
             }
             return found
         }
+        func ticks(in lists: [AXElement]) throws -> [String]? {
+            var found: [String] = []
+            for list in lists {
+                guard let rows = try tickedRows(of: list, in: tree) else { return nil }
+                found += rows
+            }
+            return found
+        }
 
         switch section.place {
         case .unknown: return nil
         case .whole(let element):
-            guard let (texts, lists) = try all(below: element, inDialog: true), let rows = try rows(of: lists) else { return nil }
-            return SectionTexts(fixed: texts + rows)
+            guard let (texts, lists, whole) = try all(below: element, inDialog: true), let rows = try rows(of: lists),
+                  let ticks = try ticks(in: section.isSending ? [] : lists.filter { try holdsBoxes($0, in: whole) })
+            else { return nil }
+            return SectionTexts(fixed: texts + rows + ticks)
         case .page(let element, let lists):
-            guard let (texts, _) = try all(below: element, inDialog: false), let rows = try rows(of: lists) else { return nil }
+            guard let (texts, _, _) = try all(below: element, inDialog: false), let rows = try rows(of: lists) else { return nil }
             return SectionTexts(fixed: rows, kept: texts)
         case .parts(let item, let window, let lists, let settings):
             let title = try window.map(content)
-            guard title?.unread.contains(.label) != true, let set = try set(settings), let rows = try rows(of: lists) else { return nil }
-            return SectionTexts(fixed: item + [Section.title(title?.label ?? "")] + rows + set)
+            guard title?.unread.contains(.label) != true, let set = try set(settings), let rows = try rows(of: lists),
+                  let ticks = try ticks(in: section.boxed)
+            else { return nil }
+            return SectionTexts(fixed: item + [Section.title(title?.label ?? "")] + rows + ticks + set)
         }
     }
 
@@ -143,16 +183,62 @@ extension AccessibilityDriver {
             let tree = try readTree(row, limits: WindowTree.Limits(elements: 100))
             guard tree.end != .time else { throw Problem.tooLarge }
             guard tree.end == .complete, tree.contents.allSatisfy({ $0.unread.isDisjoint(with: [.label, .value]) }) else { return nil }
-            let all = tree.readingOrder.flatMap { TreeOutline.texts(of: tree.nodes[$0].content) }.filter { $0.kind != .control }.map(\.text)
-            let names = all.filter { !PassingText.isDateOrNumber($0) }
-            let texts = names.isEmpty ? all : isSending ? Array(names.prefix(1)) : names
+            let texts = tree.readingOrder.map { tree.nodes[$0].content }.rowTexts(onlyFirst: isSending)
             found.append(([String(row.hashValue)] + texts).joined(separator: "\n"))
         }
         return found
     }
+
+    /// One text for each ticked check box in the rows of the list, in no order of the list. Nil when not all of the
+    /// list was read, because the rest can have ticked ones.
+    private func tickedRows(of list: AXElement, in tree: WindowTree?) throws -> [String]? {
+        if let tree, let top = tree.nodes.firstIndex(where: { $0.element == list }), tree.isRead(below: top) { return tree.ticks(of: top) }
+        let own = try readTree(list)
+        guard own.end != .time else { throw Problem.tooLarge }
+        return own.end == .complete ? own.ticks(of: 0) : nil
+    }
+}
+
+private extension [NodeContent] {
+    /// What names a row: its texts without dates and numbers, unless it has nothing else.
+    func rowTexts(onlyFirst: Bool) -> [String] {
+        let all = flatMap { TreeOutline.texts(of: $0) }.filter { $0.kind != .control }.map(\.text)
+        let names = all.filter { !PassingText.isDateOrNumber($0) }
+        return names.isEmpty ? all : onlyFirst ? Array<String>(names.prefix(1)) : names
+    }
 }
 
 private extension WindowTree {
+    /// The check boxes in the rows of this list, and not of a list in it.
+    func boxes(of list: Int) -> [Int] {
+        nodes.indices.filter { index in
+            guard Section.boxRoles.contains(nodes[index].content.role) else { return false }
+            var parent = nodes[index].parent
+            while let next = parent, !TreeOutline.listRoles.contains(nodes[next].content.role) { parent = nodes[next].parent }
+            return parent == list
+        }
+    }
+
+    /// Nil when a check box or a text beside a ticked one was not read.
+    func ticks(of list: Int) -> [String]? {
+        let children = childIndices
+        var found: [String] = []
+        for box in boxes(of: list) {
+            guard let setting = nodes[box].content.setting else { return nil }
+            guard let value = nodes[box].content.value, value != .number(0) else { continue }
+            var row = box
+            while let parent = nodes[row].parent, parent != list { row = parent }
+            var contents: [NodeContent] = [], open = [row]
+            while let index = open.popLast() {
+                contents.append(nodes[index].content)
+                open += children[index].reversed()
+            }
+            guard contents.allSatisfy({ $0.unread.isDisjoint(with: [.label, .value]) }) else { return nil }
+            found.append(([String(nodes[box].element.hashValue), setting] + contents.rowTexts(onlyFirst: false)).joined(separator: "\n"))
+        }
+        return found.sorted()
+    }
+
     /// Of each element, whether everything in it was read.
     var areRead: [Bool] {
         var areRead = nodes.map(\.isWhole)

@@ -47,7 +47,7 @@ enum SeatTool: String, CaseIterable {
         approved ones any more, or could not be read. Nothing was done and the approval is used up. Observe \
         again; if the action is still right, repeat it, and the person is asked again. surroundings_unknown \
         means that the person would have to approve the action, but not everything it may be about can be read, \
-        for example because the page or list is too long or more than 50 rows are selected. Nothing was done. \
+        for example because the page or a list with check boxes is too long or more than 50 rows are selected. Nothing was done. \
         Repeating it does not help while the window shows this much; select fewer rows or make the window show \
         less. \
         command_goes_elsewhere means that the app could carry out this button in another of its windows, \

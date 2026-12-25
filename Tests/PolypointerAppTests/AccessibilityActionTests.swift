@@ -173,7 +173,7 @@ import Testing
                 EventPermission(clicks: clicks, scrolls: clicks), accessibility, services: app.services, clock: app.clock,
                 startWatchdog: { _ in watchdog })
             #expect(drivers.gated == (drivers.backends.count == 2 ? [.otherAppFirstMouseClick] : []))
-            #expect((drivers.pauses != nil) == (drivers.backends.count == 2))
+            #expect((drivers.eventMemory != nil) == (drivers.backends.count == 2))
             return drivers.backends.map(\.kind)
         }
         #expect(kinds(true, Watchdog()) == [.accessibility, .processEvents])

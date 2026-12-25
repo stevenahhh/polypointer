@@ -44,8 +44,9 @@ struct SessionEdge: Sendable {
             stopCause(session: CGSessionCopyCurrentDictionary() as? [String: Any], consoleLocked: consoleLocked())
         },
         timeAsleep: {
-            // The first goes on while the Mac sleeps, the second does not.
-            let all = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW), awake = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
+            // The first stands still while the Mac sleeps, the second does not. Read the other way round, they give less than
+            // nothing on a Mac that has not slept since it started.
+            let awake = clock_gettime_nsec_np(CLOCK_UPTIME_RAW), all = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW)
             return .nanoseconds(Int64(all) - Int64(awake))
         }
     )

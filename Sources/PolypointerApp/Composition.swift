@@ -96,10 +96,8 @@ final class Composition {
                 problem: { menu.problem },
                 command: Bundle.main.bundleURL.appending(path: "Contents/Helpers/SeatRelay").path(percentEncoded: false),
                 pageClosed: edges.firstStart.end, takeBack: { decisions.takeBack($0) },
-                pausedApps: {
-                    (drivers.pauses?.pausedApps ?? []).sorted().map { PausedApp(identifier: $0, name: listings.name(ofApp: $0)) }
-                },
-                allowAgain: { drivers.pauses?.allowAgain($0.identifier) }, items: { menu.items() }
+                pausedApps: { (drivers.eventMemory?.pauses ?? []).map { PausedApp(identifier: $0.app, name: $0.appName) } },
+                allowAgain: { drivers.eventMemory?.allowAgain($0.identifier) }, items: { menu.items() }
             )
         )
         menu.onChange = { [weak overlay] in overlay?.refresh() }

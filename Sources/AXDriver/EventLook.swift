@@ -14,6 +14,7 @@ public struct AXEventLook: Sendable {
     public let point: CGPoint
     /// Whether this look compared the texts around the target with those of the last rating.
     public var texts: TextsLook { last.texts }
+    public let endedAt: Moment
 
     fileprivate let driver: AccessibilityDriver
     fileprivate let kind: AXEventKind
@@ -34,7 +35,7 @@ public struct AXEventLook: Sendable {
                     let (now, point) = try driver.lookForEvent(kind, at: place, on: target, in: window, expect: expect, mustBeUnchanged, after: first)
                     guard abs(point.x - self.point.x) < 1, abs(point.y - self.point.y) < 1 else { throw Problem.stale }
                     return AXEventLook(
-                        identity: identity, point: self.point, driver: driver, kind: kind, place: place, window: window, expect: expect,
+                        identity: identity, point: self.point, endedAt: driver.clock.now, driver: driver, kind: kind, place: place, window: window, expect: expect,
                         mustBeUnchanged: mustBeUnchanged, target: target, changes: changes, first: first, last: now
                     )
                 }
@@ -71,7 +72,7 @@ extension AccessibilityDriver {
                         guard let target = references.find(ref, in: window) else { throw Problem.stale }
                         let (first, point) = try lookForEvent(kind, at: place, on: target, in: window, expect: expect, mustBeUnchanged, after: nil)
                         return AXEventLook(
-                            identity: ref.token, point: point, driver: self, kind: kind, place: place, window: window, expect: expect,
+                            identity: ref.token, point: point, endedAt: clock.now, driver: self, kind: kind, place: place, window: window, expect: expect,
                             mustBeUnchanged: mustBeUnchanged, target: target, changes: changes, first: first, last: first
                         )
                     }

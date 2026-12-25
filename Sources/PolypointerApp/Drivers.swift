@@ -18,10 +18,10 @@ struct Drivers: Sendable {
     /// Hears of every window that an agent gave up or lost, once every release of its input has returned.
     var windowVacated: @Sendable (WindowRef) -> Void = { _ in }
     var browser: AgentBrowser?
+    /// Which apps get no more clicks, why, and the way to allow them again. Nil while clicks by events are off.
+    var eventMemory: EventMemory?
     /// The gated features whose code is part of this build.
     var gated: Set<Gate> = []
-    /// Which apps get no events for now. Nil without the driver that sends them.
-    var pauses: EventMemory?
 
     /// Todo 14 adds its own. Drivers that read or watch use the services and the clock of the engine. Whether events
     /// are sent comes from `report` and from nothing else.
@@ -48,8 +48,8 @@ struct Drivers: Sendable {
             tag: tag, clock: clock
         )
         backends.append(driver)
+        eventMemory = driver.memory
         gated.insert(.otherAppFirstMouseClick)
-        pauses = driver.memory
     }
 
     private static func startOwnWatchdog(_ tag: Int64) -> (any HoldReporting)? {

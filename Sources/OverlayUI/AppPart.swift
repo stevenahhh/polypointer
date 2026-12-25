@@ -26,7 +26,7 @@ public struct AnsweredApp: Hashable, Sendable {
 /// An app in which agents may not click for now, because something changed for the person while one clicked there.
 public struct PausedApp: Hashable, Sendable {
     public let identifier: String
-    /// What the app calls itself. Nil when no window of it is known.
+    /// What the app calls itself.
     public let name: String?
 
     public init(identifier: String, name: String?) {

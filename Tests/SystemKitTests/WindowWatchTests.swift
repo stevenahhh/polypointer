@@ -16,6 +16,16 @@ struct WindowWatchTests {
         #expect(try await harness.next(of: catalog.closedWindows) == Fixture.a)
     }
 
+    @Test func aReportedCloseIsForgottenWhenTheWindowTurnsOutToBeOpen() async throws {
+        #expect(try await harness.watch(Fixture.a) == .watching)
+        #expect(!catalog.isCloseReported(Fixture.a))
+        harness.accessibility.notifyClose(Fixture.shownA)
+        #expect(catalog.isCloseReported(Fixture.a) && !catalog.isCloseReported(Fixture.b))
+        try await harness.clock.advance(through: WindowCatalog.watchRetryDelays)
+        try await within { [catalog] in while catalog.isCloseReported(Fixture.a) { await Task.yield() } }
+        #expect(!catalog.mayBeClosed(Fixture.a))
+    }
+
     @Test func onlyResizesOfAWatchedWindowAreCounted() async throws {
         harness.accessibility.notifyResize(Fixture.shownA)
         #expect(catalog.resizes(of: Fixture.a) == 0)

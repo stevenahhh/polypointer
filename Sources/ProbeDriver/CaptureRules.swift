@@ -35,6 +35,20 @@ enum CaptureRules {
             && began <= picture.upperBound && wayBack.upperBound >= picture.lowerBound
     }
 
+    /// S11: whether the foreign pixels in the control lie at the pointer, `spot` in points of the window.
+    static func showsCursor(foreign: Int, box: (left: Int, top: Int, right: Int, bottom: Int)?, at spot: CGPoint, scale: Double) -> Bool {
+        guard foreign > 0, let box else { return false }
+        let found = CGRect(x: box.left, y: box.top, width: box.right - box.left + 1, height: box.bottom - box.top + 1)
+        return found.intersects(CGRect(x: (spot.x - 24) * scale, y: (spot.y - 24) * scale, width: 48 * scale, height: 48 * scale))
+    }
+
+    /// S11: pictures without a cursor say something only if the system draws one at that place when asked to.
+    static func whyCursorIsUntested(still: Int, wanted: Int, control: Int?) -> String? {
+        if still < wanted { return "the pointer rested in \(still) of \(wanted) captures" }
+        guard let control else { return "no control picture, or the pointer moved" }
+        return control > 0 ? nil : "the control asked for the cursor and shows none"
+    }
+
     /// S7: a picture call whose window closes may never be answered. The close then lies in the call if it came
     /// before the capture was given up. No other change ends a call that way.
     static func endOfCall(_ change: String, answered: UInt64?, givenUp: UInt64) -> UInt64? {
@@ -50,10 +64,16 @@ enum CaptureRules {
         return result == 0 ? (Double(usage.ri_phys_footprint) / 1e5).rounded() / 10 : nil
     }
 
-    /// S7: no image may come once the window has closed, whether that was before the picture call or in it.
-    static func isImageAfterClose(_ change: String, over: UInt64, pictureEnd: UInt64) -> Bool {
-        change == "close" && over <= pictureEnd
+    /// S7: whether an image was handed out once the window had closed, wherever the close lay in the capture.
+    static func isImageAfterClose(_ change: String, closed: UInt64, handedOut: UInt64) -> Bool {
+        change == "close" && closed <= handedOut
     }
+
+    /// S7: the accepted limit, fixed before screen run 13. Up to here an image after the close passes if it shows
+    /// nothing but the window.
+    static let closeLimitNs: UInt64 = 50_000_000
+
+    static func isTooLate(closed: UInt64, handedOut: UInt64) -> Bool { handedOut > closed + closeLimitNs }
 
     /// S5: the shadow must be what was refused. While normal pictures are refused too, or the refusal has
     /// another reason, the control proves nothing.
@@ -124,12 +144,9 @@ enum CaptureRules {
     }
 
     /// Like the other, but nothing is attached to B, so it needs no room and may hang over an edge of the display.
-    /// Nil when the pointer is so near to the menu bar that only the title bar of B could be under it.
-    static func placeOfB(aloneUnder pointer: CGPoint, in visible: CGRect) -> CGRect? {
-        let y = max((pointer.y - 150).rounded(), visible.minY)
-        guard pointer.y - y >= 64 else { return nil }
-        // In this column no marker is near, at any height.
-        return CGRect(origin: CGPoint(x: (pointer.x - 130).rounded(), y: y), size: sizeOfB)
+    /// Also behind the menu bar, because ProbeTarget does not let AppKit move its windows out of there.
+    static func placeOfB(aloneUnder pointer: CGPoint) -> CGRect {
+        CGRect(origin: CGPoint(x: (pointer.x - 130).rounded(), y: (pointer.y - 150).rounded()), size: sizeOfB)
     }
 
     static func text(_ rect: CGRect) -> String {
@@ -177,14 +194,15 @@ enum CaptureRules {
         }
         let edges = [
             CGPoint(x: 1, y: 600), CGPoint(x: 1799, y: 600), CGPoint(x: 900, y: 1168), CGPoint(x: 1799, y: 1168),
-            CGPoint(x: 1, y: 1168), CGPoint(x: 900, y: 110),
+            CGPoint(x: 1, y: 1168), CGPoint(x: 900, y: 110), CGPoint(x: 900, y: 0), CGPoint(x: 1799, y: 12),
         ]
         func isClearOfB(_ pointer: CGPoint) -> Bool {
-            guard let b = placeOfB(aloneUnder: pointer, in: displays[2]), b.minY >= displays[2].minY else { return false }
+            let b = placeOfB(aloneUnder: pointer)
             let (dx, dy) = (pointer.x - b.minX, pointer.y - b.minY)
             let markers = [CGPoint(x: 36, y: 66), CGPoint(x: 444, y: 66), CGPoint(x: 36, y: 364), CGPoint(x: 444, y: 364), CGPoint(x: 240, y: 215)]
             return dy >= 64 && markers.allSatisfy { hypot(dx - $0.x, dy - $0.y) > 45 }
         }
+        let handedOut: [UInt64] = [986_000_000, 991_300_000, 999_000_000, 981_700_000, 991_000_000, 1_010_700_000, 971_100_000]
         let checks: [(String, Bool)] = [
             ("B and what surrounds it fit on every display", hasRoom),
             ("B under the resting pointer", [(900.0, 600.0), (250, 200), (1500, 900)].allSatisfy { x, y in
@@ -195,7 +213,11 @@ enum CaptureRules {
             }),
             ("a pointer at the edge", [(5.0, 50.0), (1795, 1160)].allSatisfy { placeOfB(under: CGPoint(x: $0, y: $1), in: displays[2]) == nil }),
             ("B alone under a pointer at an edge", edges.allSatisfy(isClearOfB)),
-            ("a pointer at the menu bar", placeOfB(aloneUnder: CGPoint(x: 900, y: displays[2].minY + 10), in: displays[2]) == nil),
+            ("the cursor in the control", showsCursor(foreign: 300, box: (260, 300, 280, 330), at: CGPoint(x: 130, y: 150), scale: 2)),
+            ("no cursor in the control", !showsCursor(foreign: 0, box: nil, at: CGPoint(x: 130, y: 150), scale: 2)
+                && !showsCursor(foreign: 300, box: (700, 600, 720, 630), at: CGPoint(x: 130, y: 150), scale: 2)),
+            ("the cursor is tested only with its control", whyCursorIsUntested(still: 5, wanted: 5, control: 300) == nil
+                && [(5, 0), (5, nil), (4, 300)].allSatisfy { whyCursorIsUntested(still: $0.0, wanted: 5, control: $0.1) != nil }),
             ("a display without room", placeOfB(in: CGRect(x: 0, y: 25, width: 1024, height: 550)) == nil),
             ("inside", isInside(5, 6, 5, 6)), ("starts before", !isInside(4, 6, 5, 9)), ("ends after", !isInside(6, 10, 5, 9)),
             ("resized and back in the picture call", isExplained(6, 7...8)),
@@ -209,9 +231,11 @@ enum CaptureRules {
             ("the memory of the process", memoryMB().map { $0 > 1 && $0 < 10_000 } ?? false),
             ("a close in a call without an answer", endOfCall("close", answered: nil, givenUp: 9) == 9
                 && endOfCall("close", answered: 7, givenUp: 9) == 7 && endOfCall("resize", answered: nil, givenUp: 9) == nil),
-            ("an image after a close before or in the call", [3, 7].allSatisfy { isImageAfterClose("close", over: $0, pictureEnd: 9) }),
-            ("an image before the close, or after another change", !isImageAfterClose("close", over: 10, pictureEnd: 9)
-                && !["resize", "resizeBack", "move", "moveDisplay"].contains { isImageAfterClose($0, over: 3, pictureEnd: 9) }),
+            ("the seven pictures of run 12, one after the close", handedOut.filter { isImageAfterClose("close", closed: 1_000_000_000, handedOut: $0) } == [1_010_700_000]),
+            ("the limit after a close", !isTooLate(closed: 5, handedOut: 50_000_005) && isTooLate(closed: 5, handedOut: 50_000_006)),
+            ("an image after a close before or in the call", [3, 7].allSatisfy { isImageAfterClose("close", closed: $0, handedOut: 9) }),
+            ("an image before the close, or after another change", !isImageAfterClose("close", closed: 10, handedOut: 9)
+                && !["resize", "resizeBack", "move", "moveDisplay"].contains { isImageAfterClose($0, closed: 3, handedOut: 9) }),
             ("refused as a shadow", isRefusedAsShadow(.border, normal: (5, 5))),
             ("refused for another reason", ![nil, .screenRect, .pictureSize].contains { isRefusedAsShadow($0, normal: (5, 5)) }),
             ("every picture is refused", !isRefusedAsShadow(.border, normal: (0, 5))),

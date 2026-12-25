@@ -10,6 +10,7 @@ import Testing
 
 private let leased = WindowRef(pid: 200, windowID: 10)
 private let persons = WindowRef(pid: 300, windowID: 1)
+private let pointer = WindowRef(pid: 1, windowID: 90), screen = WindowRef(pid: 1, windowID: 91), menu = WindowRef(pid: 300, windowID: 92)
 private let start = ProcessStart(seconds: 7, microseconds: 8)
 private let element = Target.element(ElementRef(token: "e1"))
 private let click = Intent.click(element)
@@ -66,27 +67,43 @@ private struct Holds: HoldReporting {
 private final class Desk: EventDesk {
     struct State: Sendable {
         fileprivate var log = HumanFocusLog(.window(persons))
-        var order = [persons, leased]
+        /// Above both there are the pointer, a menu and a window of macOS over the whole screen, as on every Mac.
+        var order = [pointer, screen, menu, persons, leased]
         var isOnScreen = true
         var isListed = true
         var isReadable = true
         var app: String? = "com.example.editor"
-        var personMayHaveSwitched = false
+        var hasQuit = false
+        var person = PersonTrace()
 
         mutating func bringForward(_ pid: Int32?) { log.record(pid == persons.pid ? .window(persons) : .noKeyWindow(frontApp: pid)) }
+
+        /// The person presses a button there, and their pointer stays.
+        mutating func pressed(in window: WindowRef) {
+            person.usedButton = true
+            person.pointer = window == persons ? CGPoint(x: 250, y: 50) : window == menu ? CGPoint(x: 80, y: 50) : CGPoint(x: 20, y: 50)
+        }
     }
 
     private let state = Mutex(State())
     func change(_ body: (inout State) -> Void) { state.withLock { body(&$0) } }
-    func personMayHaveSwitched(within limit: Duration) -> Bool { state.withLock { $0.personMayHaveSwitched } }
+    func person(within limit: Duration) -> PersonTrace { state.withLock { $0.person } }
+    func isRunning(_ pid: Int32) -> Bool { state.withLock { !$0.hasQuit } }
 
     func scene(since mark: HumanFocusMark?) -> EventScene? {
         state.withLock { state in
             guard state.isReadable else { return nil }
-            var windows = [WindowInfo(window: persons, frame: .zero, bundleIdentifier: "com.example.mail", processStart: start)]
+            func info(_ window: WindowRef, _ x: Double, _ width: Double, layer: Int) -> WindowInfo {
+                WindowInfo(window: window, frame: CGRect(x: x, y: 0, width: width, height: 100), layer: layer, processStart: start)
+            }
+            var windows = [
+                WindowInfo(window: persons, frame: CGRect(x: 200, y: 0, width: 100, height: 100), bundleIdentifier: "com.example.mail", processStart: start),
+                info(pointer, 0, 300, layer: Int(CGWindowLevelForKey(.cursorWindow))), info(screen, 0, 300, layer: 24), info(menu, 60, 60, layer: 101),
+            ]
             if state.isListed {
                 windows.append(WindowInfo(
-                    window: leased, frame: .zero, isOnScreen: state.isOnScreen, bundleIdentifier: state.app, processStart: start))
+                    window: leased, frame: CGRect(x: 0, y: 0, width: 100, height: 100), isOnScreen: state.isOnScreen, appName: "Editor",
+                    bundleIdentifier: state.app, processStart: start))
             }
             return EventScene(focus: state.log.trail(since: mark), windows: windows, order: state.order)
         }
@@ -106,6 +123,8 @@ private final class Targets: EventTargets {
         var lastError: ActionError?
         var proof = Proof.verified(Observation("changed"))
         var comparesTexts = true
+        /// How long ago the look ended when the engine is asked.
+        var age = Duration.zero
         var duringLast: @Sendable () async -> Void = {}
         var duringEffect: @Sendable () async -> Void = {}
     }
@@ -114,6 +133,7 @@ private final class Targets: EventTargets {
         let state: State
         let texts: TextsLook
         var identity: String { state.identity }
+        var endedAt: Moment { Moment(sinceOrigin: .zero - state.age) }
         var point: CGPoint { CGPoint(x: 5, y: 6) }
         func again(until deadline: Moment) async throws(ActionError) -> any EventLook {
             await state.duringLast()
@@ -234,6 +254,15 @@ private extension Result where Success == Delivery, Failure == ActionError {
         }
     }
 
+    @Test func aLookThatIsTooOldIsNotActedOn() async {
+        for intent in [click, .scroll(element, dx: 0, dy: 30)] {
+            let h = Harness()
+            h.targets.change { $0.age = EventTicket.life }
+            #expect(await h.perform(intent).error == .notDispatched(.surroundingsChanged))
+            #expect(h.record.all == [] && h.validity.events == 0)
+        }
+    }
+
     @Test func aLongWayIsScrolledInSmallSteps() async {
         let h = Harness()
         #expect(await h.perform(.scroll(element, dx: 0, dy: 75)).isVerified == true)
@@ -263,23 +292,27 @@ private extension Result where Success == Delivery, Failure == ActionError {
         #expect(h.record.all == [])
     }
 
-    fileprivate typealias Disturbing = (change: Change, found: Set<Disturbance>)
+    fileprivate typealias Pausing = (change: Change, found: Set<Disturbance>, pause: EventPause.Change, cause: EventPause.Cause)
 
     @Test(arguments: [
-        (Change { $0.bringForward(200) }, Set([.activation])),
+        (Change { $0.bringForward(200) }, [.activation], .appCameForward, .click),
         // For a moment only.
-        (Change { $0.bringForward(200); $0.bringForward(300) }, Set([.activation])),
-        (Change { $0.bringForward(nil); $0.bringForward(300) }, Set([.activation])),
+        (Change { $0.bringForward(200); $0.bringForward(300) }, [.activation], .appCameForward, .click),
+        (Change { $0.bringForward(nil); $0.bringForward(300) }, [.activation], .notKnown, .personOrClick),
         // A third app that a click of ours may have opened.
-        (Change { $0.bringForward(400) }, Set([.activation])),
-        // Nobody can tell whether the person went there themselves.
-        (Change { $0.bringForward(200); $0.personMayHaveSwitched = true }, Set([.activation])),
-        (Change { $0.order = [leased, persons]; $0.personMayHaveSwitched = true }, Set([.windowOrder])),
-        (Change { $0.order = [leased, persons] }, Set([.windowOrder])),
-        (Change { $0.bringForward(200); $0.order = [leased, persons] }, Set([.activation, .windowOrder])),
-        (Change { $0.isReadable = false }, Set([.activation, .windowOrder])),
-    ] as [Disturbing])
-    fileprivate func anAppThatDisturbedThePersonGetsNoMoreUntilTheyAllowIt(_ one: Disturbing) async {
+        (Change { $0.bringForward(400) }, [.activation], .otherAppCameForward, .click),
+        (Change { $0.order = [leased, persons] }, [.windowOrder], .windowCameForward, .click),
+        (Change { $0.bringForward(200); $0.order = [leased, persons] }, [.activation, .windowOrder], .appCameForward, .click),
+        (Change { $0.isReadable = false }, [.activation, .windowOrder], .notKnown, .personOrClick),
+        // They did something, but it does not show that they went there.
+        (Change { $0.bringForward(200); $0.person.usedModifier = true }, [.activation], .appCameForward, .personOrClick),
+        (Change { $0.order = [leased, persons]; $0.person.usedModifier = true }, [.windowOrder], .windowCameForward, .personOrClick),
+        (Change { $0.bringForward(200); $0.pressed(in: persons) }, [.activation], .appCameForward, .personOrClick),
+        (Change { $0.bringForward(200); $0.person.swiped = true }, [.activation], .appCameForward, .personOrClick),
+        // In a menu of their own app that lies over the clicked one.
+        (Change { $0.bringForward(200); $0.pressed(in: menu) }, [.activation], .appCameForward, .personOrClick),
+    ] as [Pausing])
+    fileprivate func anAppThatMayHaveDisturbedThePersonGetsNoMoreUntilTheyAllowIt(_ one: Pausing) async {
         let h = Harness()
         h.targets.change { $0.duringEffect = { [desk = h.desk] in desk.change(one.change.body) } }
         #expect(await h.perform().report == .violated(one.found))
@@ -289,30 +322,73 @@ private extension Result where Success == Delivery, Failure == ActionError {
             #expect(await h.perform(intent).error == .notDispatched(.clicksDisturbedPerson))
         }
         #expect(h.record.all.count == 2)
-        #expect(h.driver.memory.pausedApps == ["com.example.editor"])
+        #expect(h.driver.memory.pauses == [EventPause(app: "com.example.editor", appName: "Editor", change: one.pause, cause: one.cause)])
         h.driver.memory.allowAgain("com.example.editor")
+        #expect(h.driver.memory.pauses.isEmpty)
         #expect(await h.perform().isVerified == true)
     }
 
-    /// To another app of theirs, before the press or with a device of theirs after it.
-    @Test(arguments: [true, false]) func aSwitchOfThePersonSetsOffNoPause(isBeforeThePress: Bool) async {
+    /// The receipt names it all the same, because the driver goes by signs.
+    @Test(arguments: [
+        // She clicks in the window that the agent works in.
+        Change { $0.bringForward(200); $0.order = [leased, persons]; $0.pressed(in: leased) },
+        // She quits her app, and macOS brings the next one forward.
+        Change { $0.hasQuit = true; $0.order = [leased]; $0.bringForward(nil); $0.bringForward(200) },
+        // She swipes to another Space, where the app has a window too, and back to none of hers.
+        Change { $0.isOnScreen = false; $0.order = []; $0.bringForward(200); $0.person.swiped = true },
+        // She goes to a third app.
+        Change { $0.bringForward(400); $0.person.usedModifier = true }, Change { $0.bringForward(400); $0.pressed(in: persons) },
+        Change { $0.bringForward(400); $0.person.swiped = true },
+    ])
+    fileprivate func whatThePersonDidThemselvesSetsOffNoPause(_ change: Change) async {
         let h = Harness()
-        h.targets.change {
-            let change: @Sendable () async -> Void = { [desk = h.desk] in
-                desk.change {
-                    $0.bringForward(400)
-                    $0.personMayHaveSwitched = !isBeforeThePress
-                }
-            }
-            if isBeforeThePress { $0.duringLast = change } else { $0.duringEffect = change }
+        h.targets.change { $0.duringEffect = { [desk = h.desk] in desk.change(change.body) } }
+        guard case .violated(let found) = await h.perform().report else {
+            Issue.record("the receipt does not name it")
+            return
         }
+        #expect(found.contains(.activation))
+        #expect(h.driver.memory.pauses.isEmpty)
+        h.desk.change { $0 = Desk.State() }
+        #expect(await h.perform().error == nil)
+    }
+
+    @Test func theFirstReasonOfAPauseStays() {
+        let memory = EventMemory()
+        for cause in EventPause.Cause.allCases { memory.pause(EventPause(app: "a", appName: nil, change: .appCameForward, cause: cause)) }
+        memory.pause(EventPause(app: "b", appName: nil, change: .notKnown, cause: .personOrClick))
+        #expect(memory.pauses.map(\.app) == ["a", "b"] && memory.pauses[0].cause == .click)
+        #expect(memory.pausedApps == ["a", "b"])
+    }
+
+    @Test func aSwitchOfThePersonBeforeThePressIsNotOurs() async {
+        let h = Harness()
+        h.targets.change { $0.duringLast = { [desk = h.desk] in desk.change { $0.bringForward(400) } } }
         #expect(await h.perform().report == .clean)
         #expect(h.driver.memory.pausedApps.isEmpty && h.record.all.count == 2)
     }
 
+    /// The person used the mouse, but a browser can as well have come up behind a link that was clicked for the agent.
+    @Test func anotherAppThatThePersonMayHaveSwitchedToIsNamedAndSetsOffNoPause() async throws {
+        let h = Harness()
+        h.targets.change {
+            $0.duringEffect = { [desk = h.desk] in
+                desk.change {
+                    $0.bringForward(400)
+                    $0.person.usedButton = true
+                }
+            }
+        }
+        let delivery = try await h.perform().get()
+        #expect(delivery.guardReport == .violated([.activation]))
+        #expect(delivery.proof != .verified(Observation("changed")), "the receipt says more than what the click did")
+        #expect(h.driver.memory.pausedApps.isEmpty)
+        #expect(await h.perform().error == nil)
+    }
+
     @Test func aPauseThatAnotherAgentSetOffDuringTheLookCounts() async {
         let h = Harness()
-        h.targets.change { $0.duringLast = { [driver = h.driver] in driver.memory.pause("com.example.editor") } }
+        h.targets.change { $0.duringLast = { [driver = h.driver] in driver.memory.pause(EventPause(app: "com.example.editor", appName: nil, change: .notKnown, cause: .personOrClick)) } }
         #expect(await h.perform().error == .notDispatched(.clicksDisturbedPerson))
         #expect(h.record.all == [])
     }
@@ -377,7 +453,7 @@ private extension Result where Success == Delivery, Failure == ActionError {
         desk.change { $0.order = before }
         guard let first = desk.scene(since: nil) else { return false }
         desk.change { $0.order = after }
-        return first.disturbances(until: desk.scene(since: first.focus.mark), by: 200, personMayHaveSwitched: false).contains(.windowOrder)
+        return first.disturbances(until: desk.scene(since: first.focus.mark), by: 200).contains(.windowOrder)
     }
 
     @Test func onlyAWindowThatPassesOneOfAnotherAppCounts() {

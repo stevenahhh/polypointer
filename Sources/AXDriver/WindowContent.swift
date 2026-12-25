@@ -1,6 +1,5 @@
 import CoreGraphics
 import SeatCore
-import SystemKit
 
 /// An element of a leased window as an agent may see it.
 public struct ElementSnapshot: Hashable, Sendable {

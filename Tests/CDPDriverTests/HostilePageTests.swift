@@ -397,6 +397,18 @@ struct HostilePageTests {
         }
     }
 
+    /// The person is asked about the control as the press will meet it, so the first approval already counts.
+    @Test(arguments: ["<div role=button tabindex=0 class=below>Open</div>", "<button class=below>Open</button>"])
+    func aPressBelowTheFoldIsNotTakenForChanged(html: String) async throws {
+        try await Self.on("<style>.below{position:absolute;left:10px;top:3000px}</style>\(html)<script>document.querySelector('.below').onclick=()=>{out.textContent='opened'}</script>") { live in
+            let open = Target.element(try await live.element("Open").ref)
+            let asked = await live.driver.signals(for: open, in: live.window), approved = await live.driver.signals(for: open, in: live.window)
+            #expect(asked?.identity != nil && asked?.identity == approved?.identity && asked?.unproven == approved?.unproven)
+            #expect(try await live.perform(.click(open)).error == nil)
+            #expect(try await live.page("out.textContent") == "opened")
+        }
+    }
+
     // MARK: Keys
 
     /// A key goes to a field, and a control around it or inside of it hears it too.

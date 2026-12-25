@@ -373,7 +373,8 @@ public final class BrowserDriver: Sendable {
     }
 
     private func judgedToken(
-        of target: Target?, on page: PageSession, _ document: PageDocument, in window: WindowRef, until deadline: Moment
+        of target: Target?, on page: PageSession, _ document: PageDocument, in window: WindowRef, hasScrolled: Bool = false,
+        until deadline: Moment
     ) async throws(CDPFailure) -> (token: String, doubt: ElementSignals.Unproven?)? {
         guard let target else {
             let focus = try await page.focus(in: document, until: deadline)
@@ -382,9 +383,13 @@ public final class BrowserDriver: Sendable {
         guard let spec = try await spec(of: target, on: page, document, in: window, until: deadline), !spec.isEmpty else { return nil }
         switch try await page.point(at: spec, for: .press, host.verdicts, in: document, until: deadline) {
         case .met(let aim): return (aim.judged, aim.doubt)
-        // It is scrolled into view first, and then the press must reach exactly this element.
+        // It is scrolled into view before anybody is asked: what is told about it must be what the press meets later.
         case .offscreen:
             guard let token = spec["token"]?.string else { return nil }
+            if !hasScrolled, let handle = try await page.handle("element", [.string(token)], in: document, until: deadline) {
+                _ = try await page.call("DOM.scrollIntoViewIfNeeded", ["objectId": .string(handle)], until: deadline)
+                return try await judgedToken(of: target, on: page, document, in: window, hasScrolled: true, until: deadline)
+            }
             let hosts = try await page.read("hosts", [.string(token)], in: document, until: deadline)
             return (token, try await page.doubt(about: hosts, in: document, until: deadline))
         case .other, .unknown, .frame: return nil

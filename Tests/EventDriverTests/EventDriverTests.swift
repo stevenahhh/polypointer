@@ -71,12 +71,14 @@ private final class Desk: EventDesk {
         var isListed = true
         var isReadable = true
         var app: String? = "com.example.editor"
+        var personMayHaveSwitched = false
 
         mutating func bringForward(_ pid: Int32?) { log.record(pid == persons.pid ? .window(persons) : .noKeyWindow(frontApp: pid)) }
     }
 
     private let state = Mutex(State())
     func change(_ body: (inout State) -> Void) { state.withLock { body(&$0) } }
+    func personMayHaveSwitched(within limit: Duration) -> Bool { state.withLock { $0.personMayHaveSwitched } }
 
     func scene(since mark: HumanFocusMark?) -> EventScene? {
         state.withLock { state in
@@ -263,6 +265,11 @@ private extension Result where Success == Delivery, Failure == ActionError {
         // For a moment only.
         (Change { $0.bringForward(200); $0.bringForward(300) }, Set([.activation])),
         (Change { $0.bringForward(nil); $0.bringForward(300) }, Set([.activation])),
+        // A third app that a click of ours may have opened.
+        (Change { $0.bringForward(400) }, Set([.activation])),
+        // Nobody can tell whether the person went there themselves.
+        (Change { $0.bringForward(200); $0.personMayHaveSwitched = true }, Set([.activation])),
+        (Change { $0.order = [leased, persons]; $0.personMayHaveSwitched = true }, Set([.windowOrder])),
         (Change { $0.order = [leased, persons] }, Set([.windowOrder])),
         (Change { $0.bringForward(200); $0.order = [leased, persons] }, Set([.activation, .windowOrder])),
         (Change { $0.isReadable = false }, Set([.activation, .windowOrder])),
@@ -280,6 +287,29 @@ private extension Result where Success == Delivery, Failure == ActionError {
         #expect(h.driver.memory.pausedApps == ["com.example.editor"])
         h.driver.memory.allowAgain("com.example.editor")
         #expect(await h.perform().isVerified == true)
+    }
+
+    /// To another app of theirs, before the press or with a device of theirs after it.
+    @Test(arguments: [true, false]) func aSwitchOfThePersonSetsOffNoPause(isBeforeThePress: Bool) async {
+        let h = Harness()
+        h.targets.change {
+            let change: @Sendable () async -> Void = { [desk = h.desk] in
+                desk.change {
+                    $0.bringForward(400)
+                    $0.personMayHaveSwitched = !isBeforeThePress
+                }
+            }
+            if isBeforeThePress { $0.duringLast = change } else { $0.duringEffect = change }
+        }
+        #expect(await h.perform().report == .clean)
+        #expect(h.driver.memory.pausedApps.isEmpty && h.record.all.count == 2)
+    }
+
+    @Test func aPauseThatAnotherAgentSetOffDuringTheLookCounts() async {
+        let h = Harness()
+        h.targets.change { $0.duringLast = { [driver = h.driver] in driver.memory.pause("com.example.editor") } }
+        #expect(await h.perform().error == .notDispatched(.clicksDisturbedPerson))
+        #expect(h.record.all == [])
     }
 
     /// The view may take no clicks while its app is in the background, and nothing says so.
@@ -342,7 +372,7 @@ private extension Result where Success == Delivery, Failure == ActionError {
         desk.change { $0.order = before }
         guard let first = desk.scene(since: nil) else { return false }
         desk.change { $0.order = after }
-        return first.disturbances(until: desk.scene(since: first.focus.mark), by: 200).contains(.windowOrder)
+        return first.disturbances(until: desk.scene(since: first.focus.mark), by: 200, personMayHaveSwitched: false).contains(.windowOrder)
     }
 
     @Test func onlyAWindowThatPassesOneOfAnotherAppCounts() {

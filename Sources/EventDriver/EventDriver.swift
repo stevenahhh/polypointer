@@ -20,6 +20,8 @@ public final class EventDriver: InputBackend {
     private static let texts = TextsLook.notCompared
     /// An app can come to the front a moment after the click did what it should.
     private static let watchTime = Duration.milliseconds(300)
+    /// How long before the event the person can have begun a switch that shows only after it.
+    private static let switchTime = Duration.milliseconds(500)
 
     private let permission: EventPermission
     private let targets: any EventTargets
@@ -64,17 +66,13 @@ public final class EventDriver: InputBackend {
         let first = try await targets.look(
             at: request.target, in: permit.window, toClick: request.act == .click, expect: request.expect, until: permit.deadline
         )
-        // After the first look, which can take seconds in which the person changes something themselves.
-        guard let before = desk.scene(since: nil), before.frontApp != nil else { throw .notDispatched(.humanPresent) }
-        guard let place = before.place(of: permit.window) else { throw .notDispatched(.staleElement) }
-        guard place.isOnScreen, let start = place.start else { throw .notDispatched(.unsupported) }
-        guard !memory.isPaused(place.app) else { throw .notDispatched(.clicksDisturbedPerson) }
+        let (_, app, start) = try see(permit.window)
         let view = EventMemory.View(window: permit.window, identity: first.identity)
         if case .click = request.act, memory.ignoresClicks(view) { throw .notDispatched(.ignoresBackgroundClicks) }
 
         let flight = flights.start(for: permit.seat)
         defer { flights.finish(flight, for: permit.seat) }
-        let last: any EventLook
+        let last: any EventLook, before: EventScene
         switch request.act {
         case .click:
             let spot = WindowSpot(window: permit.window, start: start, point: first.point)
@@ -86,24 +84,39 @@ public final class EventDriver: InputBackend {
             }
             defer { stopWatch.end() }
             last = try await first.again(until: permit.deadline)
+            before = try see(permit.window).scene
             let ticket = try verify.authorize(permit, texts: Self.texts, toPress: true)
             guard flight.beginPosting() else { throw .stopped }
             try verify.click(prepared, ticket)
         case .scroll(let lines):
             last = try await first.again(until: permit.deadline)
+            before = try see(permit.window).scene
             let spot = WindowSpot(window: permit.window, start: start, point: first.point)
             try scroll(lines, at: spot, permit, flight)
         }
         // The button is up, so a release has nothing to wait for.
         flights.finish(flight, for: permit.seat)
-        let watched = clock.now + Self.watchTime
+        let posted = clock.now, watched = posted + Self.watchTime
         // Nothing below may say that nothing was dispatched, or another backend would do it again.
         let proof = await last.effect(until: min(clock.now + Self.settleTime, permit.deadline))
         try? await clock.sleep(until: watched)
-        let disturbed = before.disturbances(until: desk.scene(since: before.focus.mark), by: permit.window.pid)
-        if !disturbed.isEmpty { memory.pause(place.app) }
+        let passed = clock.now.sinceOrigin - posted.sinceOrigin
+        let disturbed = before.disturbances(
+            until: desk.scene(since: before.focus.mark), by: permit.window.pid,
+            personMayHaveSwitched: desk.personMayHaveSwitched(within: passed + Self.switchTime))
+        if !disturbed.isEmpty { memory.pause(app) }
         if case .click = request.act { memory.note(view, wasIgnored: proof.isUnverified && disturbed.isEmpty) }
         return Delivery(proof: proof, guardReport: disturbed.isEmpty ? .clean : .violated(disturbed))
+    }
+
+    /// Directly before the event once more, because the looks can take seconds in which the person changes something
+    /// themselves, or another agent disturbs them with the same app.
+    private func see(_ window: WindowRef) throws(ActionError) -> (scene: EventScene, app: String, start: ProcessStart) {
+        guard let scene = desk.scene(since: nil), scene.frontApp != nil else { throw .notDispatched(.humanPresent) }
+        guard let place = scene.place(of: window) else { throw .notDispatched(.staleElement) }
+        guard place.isOnScreen, let start = place.start else { throw .notDispatched(.unsupported) }
+        guard !memory.isPaused(place.app) else { throw .notDispatched(.clicksDisturbedPerson) }
+        return (scene, place.app, start)
     }
 
     private func scroll(

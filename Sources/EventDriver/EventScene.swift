@@ -8,6 +8,9 @@ import SystemKit
 protocol EventDesk: Sendable {
     /// With everybody who was in front since `mark`; without one, only with who is now. Nil when it cannot be read.
     func scene(since mark: HumanFocusMark?) -> EventScene?
+    /// Whether the person used something in the last moment that can switch the app: a mouse button or a modifier. Plain
+    /// typing does not count, because it goes on while a click of ours does its harm.
+    func personMayHaveSwitched(within limit: Duration) -> Bool
 }
 
 struct EventScene: Sendable {
@@ -33,12 +36,17 @@ struct EventScene: Sendable {
     }
 
     /// What changed for the person, also if it is back by now: their keys of that moment went elsewhere. What cannot be
-    /// read counts as changed. The person can have done it themselves in this second, which nobody can tell apart.
-    /// `after` was taken since the mark of this one.
-    func disturbances(until after: EventScene?, by pid: Int32) -> Set<Disturbance> {
+    /// read counts as changed.
+    /// `after` was taken since the mark of this one. An app of the person that came to the front counts as theirs if they
+    /// may have switched to it. For the app of the click, and for the order, nobody can tell, so those always count.
+    func disturbances(until after: EventScene?, by pid: Int32, personMayHaveSwitched: Bool) -> Set<Disturbance> {
         guard let after, let frontApp else { return [.activation, .windowOrder] }
         var found: Set<Disturbance> = []
-        if after.focus.focuses.contains(where: { $0.frontApp != frontApp }) { found.insert(.activation) }
+        let isDisturbed = after.focus.focuses.contains { focus in
+            guard let front = focus.frontApp, front != pid else { return true }
+            return front != frontApp && !personMayHaveSwitched
+        }
+        if isDisturbed { found.insert(.activation) }
         let known = Set(order), behindBefore = othersBehind(pid), behindAny = behindBefore.values.reduce(into: Set()) { $0.formUnion($1) }
         for (window, others) in after.othersBehind(pid) {
             // A new window of the app, such as a dialog, may lie where one of its windows was.
@@ -72,6 +80,11 @@ struct LiveEventDesk: EventDesk {
             return WindowRef(pid: pid, windowID: id)
         }
         return EventScene(focus: focus, windows: windows, order: order)
+    }
+
+    func personMayHaveSwitched(within limit: Duration) -> Bool {
+        let events: [CGEventType] = [.leftMouseDown, .rightMouseDown, .otherMouseDown, .flagsChanged]
+        return events.contains { CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: $0) <= limit / .seconds(1) }
     }
 }
 

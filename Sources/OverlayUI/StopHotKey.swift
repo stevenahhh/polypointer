@@ -73,7 +73,7 @@ final class StopHotKey {
         status = .off
     }
 
-    private var registered: KeyCombination? {
+    var registered: KeyCombination? {
         if case .registered(let combination, _) = status { combination } else { nil }
     }
 }

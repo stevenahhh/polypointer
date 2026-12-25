@@ -3,8 +3,9 @@ import Synchronization
 struct TimedOut: Error {}
 
 /// Bounds a test await even when the operation ignores cancellation. Real time is only the
-/// safety limit; no test relies on it passing.
-func within<T: Sendable>(_ seconds: Int = 10, _ operation: @escaping @Sendable () async -> T) async throws -> T {
+/// safety limit; no test relies on it passing. It is long because the tests that draw pictures can hold
+/// the main thread for a quarter of a minute.
+func within<T: Sendable>(_ seconds: Int = 60, _ operation: @escaping @Sendable () async -> T) async throws -> T {
     let (results, continuation) = AsyncStream<T?>.makeStream()
     let work = Task { continuation.yield(await operation()) }
     let timer = Task {

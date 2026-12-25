@@ -60,8 +60,10 @@ enum SeatTool: String, CaseIterable {
         window. Typing text, sliders and selecting rows still work. ignores_background_clicks \
         means that your earlier click on this control showed no effect. It probably takes no clicks while its \
         app is in the background, so clicking again does not help: ask the person. clicks_disturbed_person \
-        means that an earlier click or scroll in this app changed which app is in front or the order of the \
-        windows, so nothing more is sent to it until the person allows it again. window_too_large \
+        means that at the time of an earlier click or scroll in this app, the app in front or the order of the \
+        windows changed, as person_disturbed said in its receipt. The person may have done that themselves. \
+        Nothing more is sent to this app until Polypointer is started again, so trying again does not help. \
+        window_too_large \
         means that the window is too large to read in time, so the element cannot be checked. Nothing was \
         done, and observing or trying again does not help while the window shows this much. tab_not_selected \
         means that your window is a tab behind another one. You keep it, but only the person can select it \
@@ -127,7 +129,7 @@ enum SeatTool: String, CaseIterable {
         case .windowLease:
             return ["window_id": Self.field("integer", "A window_id from windows_list.")]
         case .observe:
-            return ["include_image": Self.field("boolean", "Also return a picture of the window. Default false. Sheets, menus and popovers of the window are not in it. If the window changes its size and back while the picture is taken, points in it can be off, so take the targets of your actions from the elements. A window without readable elements gives only a picture: take a second one right before you act, and act only if both show the target in the same place.")]
+            return ["include_image": Self.field("boolean", "Also return a picture of the window. Default false. Sheets, menus and popovers of the window are not in it. If the window changes its size and back while the picture is taken, points in it can be off, so take the targets of your actions from the elements. A window without readable elements gives only a picture: take a second one right before you act, and act only if both show the target in the same place. A picture can arrive some tens of milliseconds after the window closed, or later if the app does not report the close at once, and then shows it as it was a moment before.")]
         case .click:
             return ["target": Self.target("What to click."), "expect": expect, "risky": risky]
         case .typeText:

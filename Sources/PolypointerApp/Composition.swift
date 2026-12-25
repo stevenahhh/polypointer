@@ -9,7 +9,7 @@ import SystemKit
 /// Everything the app takes from outside. Tests replace these and nothing else.
 struct AppEdges {
     typealias MakeOverlay = @MainActor (
-        any SeatControl, any SeatDirectory, EngineLimits, Duration, @escaping @MainActor () -> [NSMenuItem]
+        any SeatControl, any SeatDirectory, EngineLimits, Duration, AppPart
     ) -> SeatOverlay
 
     var clock: any EngineClock
@@ -22,12 +22,13 @@ struct AppEdges {
     var hides: @Sendable (SeatCore.WindowRef) -> Bool = { _ in false }
     var capabilities = CapabilityReport.bundled()
     var environment = ProcessInfo.processInfo.environment
-    var permissions = Permissions()
     var drivers = Drivers()
     var text = AppText()
-    var makeOverlay: MakeOverlay = { SeatOverlay(control: $0, directory: $1, limits: $2, promptTimeout: $3, appItems: $4) }
+    var makeOverlay: MakeOverlay = { SeatOverlay(control: $0, directory: $1, limits: $2, promptTimeout: $3, app: $4) }
     var startServices: @MainActor (SystemServices) -> Void = { $0.start() }
     var startOverlay: @MainActor (SeatOverlay) -> Void = { $0.start() }
+    var firstStart = FirstStart()
+    var openPage: @MainActor (SeatOverlay) -> Void = { $0.openStartPage() }
     var startServer: @Sendable (SeatServer, SocketEndpoint) async throws(EndpointError) -> Void = { server, endpoint throws(EndpointError) in
         try await server.start(at: endpoint)
     }
@@ -85,13 +86,19 @@ final class Composition {
         // Not through the overlay, which needs the main thread. It takes this as a stop from elsewhere.
         watch = MainThreadWatch(wait: edges.waitForEnd) { _ = control.beginStop(for: .notResponding) }
 
+        let decisions = Decisions()
         let menu = AppMenu(
-            features: features, permissions: edges.permissions, canAct: !drivers.backends.isEmpty, browser: drivers.browser,
+            features: features, canAct: !drivers.backends.isEmpty, browser: drivers.browser,
             text: edges.text, quit: quit
         )
         let overlay = edges.makeOverlay(
-            control, OverlayWindows(listings: listings), engineLimits, serverLimits.promptTimeout, { menu.items() }
+            control, OverlayWindows(listings: listings), engineLimits, serverLimits.promptTimeout, AppPart(
+                problem: { menu.problem },
+                command: Bundle.main.bundleURL.appending(path: "Contents/Helpers/SeatRelay").path(percentEncoded: false),
+                pageClosed: edges.firstStart.end, takeBack: { decisions.takeBack($0) }, items: { menu.items() }
+            )
         )
+        menu.onChange = { [weak overlay] in overlay?.refresh() }
         prompts.connect(to: overlay.prompts)
 
         let keeper = LeaseKeeper(
@@ -108,9 +115,9 @@ final class Composition {
                 clock: edges.clock, awakeClock: edges.awakeClock, limits: serverLimits
             )
         }
+        if let server { decisions.follow(server, on: overlay) }
         (self.edges, self.host, self.control, self.overlay) = (edges, host, control, overlay)
         (self.menu, self.keeper, self.session) = (menu, keeper, session)
-        // This is what makes the system ask for Input Monitoring.
         if features.isOn(.mouseSeize) { overlay.permissions.setSecondMouseEnabled(true) }
     }
 
@@ -134,6 +141,12 @@ final class Composition {
             menu.connections = .failed(error)
         }
     }
+
+    /// Until the person closed the start page for the first time. The system can ask for a restart of the app while
+    /// permissions are given, and the page comes back after it.
+    var isFirstStart: Bool { edges.firstStart.isNow() }
+
+    func openPage() { edges.openPage(overlay) }
 
     /// Every stop goes through the overlay, which keeps stops and resumes in order.
     func stopAll() { overlay.stopAll() }

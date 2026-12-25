@@ -111,8 +111,9 @@ public final class WindowCapture: Sendable {
     /// capture, between its steps and, together with the window, once more after everything else.
     /// A gap remains that cannot be closed: both answers were true when they were given, up to
     /// `maxAnswerAge` before the return, and the window or the lease can end right after. The window server
-    /// can also go on listing a window that its app has just closed, and the app reports the close later still.
-    /// The image then shows the window as it was right before the close. A caller
+    /// can also go on listing a window that its app has just closed, and the report of the app takes some
+    /// milliseconds. An image can therefore arrive some tens of milliseconds after the close, or later if the
+    /// app does not report the close at once; it shows the window as it was right before. A caller
     /// that learns of a lost lease cancels its task, and drops an image it already got.
     ///
     /// `seat` is the one that holds the lease; only the screen cases have none.
@@ -138,6 +139,7 @@ public final class WindowCapture: Sendable {
             let now = clock.now
             guard !Task.isCancelled else { throw .cancelled }
             guard now < deadline else { throw .deadline }
+            guard !lookup.isCloseReported(window) else { throw .unavailable }
             if now <= asked + Self.maxAnswerAge { return image }
         }
     }
@@ -377,6 +379,8 @@ struct WindowFacts: Equatable, Sendable {
 protocol WindowLookup: Sendable {
     /// Nil when no window has this identifier in this process. Throws when there is no answer.
     func facts(of window: WindowRef) throws -> WindowFacts?
+    /// Whether the app has reported that the window closed. It returns at once.
+    func isCloseReported(_ window: WindowRef) -> Bool
 }
 
 struct LiveWindowLookup: WindowLookup {
@@ -387,4 +391,6 @@ struct LiveWindowLookup: WindowLookup {
         return WindowFacts(size: info.frame.size, isOnScreen: info.isOnScreen, process: info.processStart,
             resizes: catalog.resizes(of: window), mayBeClosed: catalog.mayBeClosed(window))
     }
+
+    func isCloseReported(_ window: WindowRef) -> Bool { catalog.isCloseReported(window) }
 }

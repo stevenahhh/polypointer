@@ -9,31 +9,36 @@ public struct OverlayActivity: Equatable, Sendable {
     public let timers: Int
 }
 
-/// The visible part of the app: cursors, menu, stop shortcut, prompts and the permission page.
+/// The visible part of the app: cursors, menu, stop shortcut, prompts and the start page.
 @MainActor
 public final class SeatOverlay {
     public let prompts: PromptCenter
     public let permissions: PermissionCenter
+    /// The apps that asked to connect, in the order of the person's answers.
+    public var answeredApps: [AnsweredApp] = [] { didSet { updateMenu() } }
 
     private let names: SeatNames
     private let deck: CursorDeck
     private let ticker: any FrameTicker
+    private let engine: any SeatControl
     private let control: StopControl
     private let hotKey: StopHotKey
     private let promptPanel: PromptPanel?
-    private var menu: StatusMenu!
-    private var permissionWindow: PermissionWindow?
+    private(set) var menu: StatusMenu!
+    private var startPage: StartPage?
+    private lazy var connectWindow = ConnectWindow(command: app.command, text: names.text)
     private var board = SeatBoard()
     private let watch: EngineWatch
+    private let announce: @MainActor (String) -> Void
+    private let app: AppPart
     private var isShutDown = false
-    private var displayObserver: (any NSObjectProtocol)?
+    private var observers: [(center: NotificationCenter, token: any NSObjectProtocol)] = []
 
     /// `control` is the app's `SeatHost`, and `limits` are the limits it was created with. Nothing
     /// here resumes except a click on the resume prompt that `HardwareInputPolicy` accepts.
-    /// `appItems` are menu items the app adds, for example "Quit".
     public convenience init(
         control: any SeatControl, directory: any SeatDirectory, limits: EngineLimits = EngineLimits(),
-        promptTimeout: Duration = .seconds(60), appItems: @escaping @MainActor () -> [NSMenuItem] = { [] }
+        promptTimeout: Duration = .seconds(60), app: AppPart = AppPart()
     ) {
         let names = SeatNames(directory: directory, text: Localizer())
         let panel = PromptPanel(names: names)
@@ -52,7 +57,7 @@ public final class SeatOverlay {
                 policy: HardwareInputPolicy(), surface: panel
             ),
             promptPanel: panel, permissions: PermissionCenter(access: SystemPermissionAccess()),
-            appItems: appItems
+            app: app, announce: PromptPanel.postAnnouncement
         )
         panel.center = prompts
     }
@@ -60,14 +65,17 @@ public final class SeatOverlay {
     init(
         control: any SeatControl, clock: any EngineClock, names: SeatNames, deck: CursorDeck, ticker: any FrameTicker,
         registrar: any HotKeyRegistrar, prompts: PromptCenter, promptPanel: PromptPanel?, permissions: PermissionCenter,
-        appItems: @escaping @MainActor () -> [NSMenuItem]
+        app: AppPart = AppPart(), announce: @escaping @MainActor (String) -> Void = { _ in }
     ) {
+        self.announce = announce
+        self.app = app
         self.names = names
         self.deck = deck
         self.ticker = ticker
         self.prompts = prompts
         self.promptPanel = promptPanel
         self.permissions = permissions
+        engine = control
         self.control = StopControl(
             stopEpoch: { await control.snapshot().stopEpoch }, beginStop: { control.beginStop(for: $0) },
             resumeAll: { await control.resume(since: $0) }
@@ -76,8 +84,15 @@ public final class SeatOverlay {
         hotKey = StopHotKey(registrar: registrar)
         menu = StatusMenu(
             text: names.text, stop: { [weak self] in self?.stopAll() }, resume: { [weak self] in self?.askToResume() },
-            openPermissions: { [weak self] in self?.openPermissions() },
-            choose: { [weak self] in self?.prompts.choose($0) }, appItems: appItems,
+            openPermissions: { [weak self] in self?.openStartPage() },
+            openConnect: { [weak self] in self?.openConnectWindow() },
+            choose: { [weak self] in self?.prompts.choose($0) },
+            takeBack: { [weak self] in
+                // Its next question is shown in spite of the pause after a denial.
+                if !$0.isAllowed { self?.prompts.choose($0.app) }
+                app.takeBack($0)
+            },
+            appItems: app.items,
             refresh: { [weak self] in
                 self?.watch.refresh()
                 self?.renewStopShortcut()
@@ -85,7 +100,12 @@ public final class SeatOverlay {
         )
         prompts.onChange = { [weak self] in
             self?.watch.refreshSoon()
-            self?.updateMenu()
+            self?.redraw()
+        }
+        prompts.beforeAnswer = { [weak self] in self?.redraw() }
+        promptPanel?.hasStopShortcut = { [weak self] in
+            self?.renewStopShortcut()
+            return self?.hotKey.status != .unavailable
         }
         updateMenu()
     }
@@ -97,10 +117,18 @@ public final class SeatOverlay {
     /// Shows the menu bar icon, registers the stop shortcut and follows the engine. Call once.
     public func start() {
         menu.install()
-        displayObserver = NotificationCenter.default.addObserver(
-            forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
-        ) { [weak self] _ in MainActor.assumeIsolated { self?.displaysChanged() } }
+        observe(.default, NSApplication.didChangeScreenParametersNotification) { $0.displaysChanged() }
+        for change in [
+            NSWorkspace.activeSpaceDidChangeNotification, NSWorkspace.didActivateApplicationNotification,
+            NSWorkspace.didHideApplicationNotification, NSWorkspace.didUnhideApplicationNotification,
+        ] { observe(NSWorkspace.shared.notificationCenter, change) { $0.windowsChanged() } }
         follow()
+    }
+
+    private func observe(_ center: NotificationCenter, _ name: Notification.Name, _ action: @escaping @MainActor (SeatOverlay) -> Void) {
+        observers.append((center, center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { if let self { action(self) } }
+        }))
     }
 
     /// Removes everything from the screen for good, denies open prompts and refuses later ones.
@@ -108,17 +136,22 @@ public final class SeatOverlay {
     public func shutDown() {
         isShutDown = true
         watch.stop()
-        if let displayObserver { NotificationCenter.default.removeObserver(displayObserver) }
-        displayObserver = nil
+        for observer in observers { observer.center.removeObserver(observer.token) }
+        observers = []
         hotKey.disable()
         prompts.close()
         deck.closeAll()
-        permissionWindow?.close()
+        startPage?.close()
+        connectWindow.close()
         menu.remove()
     }
 
-    /// Looks at the engine again. Call it after a window closed: the menu names none that is gone.
-    public func refresh() { watch.refresh() }
+    /// Draws what the app says by now and looks at the engine again. Call it also after a window closed: the menu
+    /// names none that is gone.
+    public func refresh() {
+        redraw()
+        watch.refresh()
+    }
 
     /// Registers the shortcut again, the wanted one if it is free by now. Call it when the person comes back, for
     /// example after sleep.
@@ -133,27 +166,52 @@ public final class SeatOverlay {
         watch.start { [weak self] in self?.show($0) }
     }
 
+    /// Cursors, menu and prompts are drawn together, so they show a stop at the same moment.
     func show(_ state: SeatBoard) {
         guard !isShutDown else { return }
-        let before = board.seats
+        let before = board, epoch = state.snapshot?.stopEpoch ?? 0
         board = state
-        if control.noteStops(epoch: state.snapshot?.stopEpoch ?? 0) { prompts.cancelAll() }
-        for seat in before where board[seat.id] == nil { deck.close(seat.id) }
-        for seat in board.seats where !before.contains(seat) { place(seat) }
+        board.unseenStop = engine.unseenStop(since: epoch)
+        if control.noteStops(epoch: latestEpoch(from: epoch)) { prompts.cancelAll() }
+        if let now = board.isStopped, let old = before.isStopped, now != old {
+            announce(now ? MenuModel.announcement(of: board.stopCause, names.text) : names.text(.resumeAnnounced))
+        }
+        for seat in before.seats where board[seat.id] == nil { deck.close(seat.id) }
+        placeCursors()
         updateMenu()
     }
 
+    /// Every stop counts one, also before the engine tells of it, so a second one is not taken for the first.
+    private func latestEpoch(from epoch: UInt64) -> UInt64 {
+        var epoch = epoch
+        while engine.unseenStop(since: epoch) != nil { epoch += 1 }
+        return epoch
+    }
+
+    /// Draws what is known, with a stop that the engine has not told of yet.
+    private func redraw() { show(board) }
+
     func displaysChanged() {
         deck.displaysChanged { [board, names] id in board[id].flatMap(names.spot) }
+        placeCursors()
         promptPanel?.reposition()
     }
 
+    /// Another window can cover a cursor's place now. The window server can be a moment behind the
+    /// notification, so the look at the engine that follows places the cursors once more.
+    func windowsChanged() {
+        placeCursors()
+        watch.refreshSoon()
+    }
+
     /// Stops every seat. All of the app's own ways to stop must come through here, because only
-    /// then is the order of stops and resumes certain. Open prompts are denied at once.
+    /// then is the order of stops and resumes certain. Open prompts are denied at once, and the stop is
+    /// drawn when this returns, however long the engine takes to tell of it.
     @discardableResult
     public func stopAll(for cause: StopCause = .humanStop) -> Task<Void, Never> {
         let stop = control.stop(for: cause)
         prompts.cancelAll(for: stop)
+        redraw()
         return refreshed(after: stop)
     }
 
@@ -180,18 +238,46 @@ public final class SeatOverlay {
 
     var menuItems: [NSMenuItem] { menu.menu.items }
 
-    private func place(_ seat: SeatBoard.Seat) {
-        let style = CursorStyle(slot: seat.id.slot, name: names.seat(seat.id))
-        deck.place(seat.id, style: style, at: names.spot(of: seat))
+    /// A cursor stands only where the person sees the window it acts in. The menu lists every seat.
+    private func placeCursors() {
+        guard !isShutDown, !board.seats.isEmpty else { return }
+        let stack = names.directory.windowsInView(), waiting = prompts.waitingSeats
+        for seat in board.seats {
+            let state: CursorStyle.State = switch seat.activity {
+            case _ where board.isStopped == true: .stopped
+            case _ where waiting.contains(seat.id): .waiting
+            case .acting: .acting
+            default: .idle
+            }
+            let style = CursorStyle(slot: seat.id.slot, name: names.cursor(seat.id), state: state)
+            let spot = names.spot(of: seat).flatMap { spot in seat.lease.map { stack.shows($0, at: spot) } == true ? spot : nil }
+            deck.place(seat.id, style: style, at: spot)
+        }
     }
 
     private func updateMenu() {
-        menu.show(MenuModel(board: board, waiting: prompts.waitingSeats, heldBack: prompts.heldBack, names: names, hotKey: hotKey.status))
+        menu.show(MenuModel(
+            board: board, waiting: prompts.waitingSeats, heldBack: prompts.heldBack, names: names, hotKey: hotKey.status,
+            isAsking: prompts.openRequests > 0, unanswered: prompts.unansweredSeats, missing: permissions.missing, problem: app.problem(),
+            answered: answeredApps
+        ))
+        startPage?.update()
     }
 
-    private func openPermissions() {
-        let window = permissionWindow ?? PermissionWindow(center: permissions, text: names.text)
-        permissionWindow = window
-        window.open()
+    /// The page with what the app does and needs. The person asked for it, so it takes the focus.
+    public func openStartPage() {
+        guard !isShutDown else { return }
+        let page = startPage ?? StartPage(
+            center: permissions, text: names.text, connect: { [weak self] in self?.openConnectWindow() }, onClose: app.pageClosed,
+            content: { [permissions, hotKey, app] in
+                StartPageView.Content(permissions: permissions.rows, stopShortcut: hotKey.registered?.symbols, problem: app.problem())
+            }
+        )
+        startPage = page
+        page.open()
+    }
+
+    private func openConnectWindow() {
+        if !isShutDown { connectWindow.open() }
     }
 }

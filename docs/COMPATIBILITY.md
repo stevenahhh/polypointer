@@ -8,8 +8,8 @@ This page grows with the measurements. What is not listed was not measured.
 
 - A click makes the window it goes to the main one of its app. When you return to that app, your keys may go to that window and not to the one you left.
 - Many views take no clicks while their app is in the background. Polypointer then says that it does not know whether the click worked, and refuses a second one on the same control.
-- If such a click changes the app in front or the order of the windows, that app gets no more clicks until you allow it again.
-- Never clicked this way: anything in the app you are using, controls that open a menu, and windows that are not on the screen.
+- If the app in front or the order of the windows changes at the time of such a click, that app gets no more clicks until Polypointer is started again. This also happens if you made the change yourself and Polypointer cannot tell.
+- Never clicked this way: anything in the app you are using, controls that are known to open a menu, and windows that are not on the screen. Nothing is clicked while you hold a mouse button.
 - Not possible with your pointer or in the background: dragging in native apps and in Safari, double clicks, right clicks, and long presses.
 
 ## 사용하지 않는 앱에서 클릭
@@ -18,6 +18,6 @@ This page grows with the measurements. What is not listed was not measured.
 
 - 클릭한 창은 그 앱의 주 창이 됩니다. 그 앱으로 돌아가면 키 입력이 원래 쓰던 창이 아니라 클릭한 창으로 들어갈 수 있습니다.
 - 앱이 백그라운드에 있을 때 클릭을 받지 않는 뷰가 많습니다. 이때 Polypointer는 클릭이 됐는지 알 수 없다고 알리고, 같은 항목을 다시 클릭하지 않습니다.
-- 클릭 때문에 맨 앞의 앱이나 창 순서가 바뀌면, 사용자가 다시 허용할 때까지 그 앱을 클릭하지 않습니다.
-- 사용 중인 앱, 메뉴를 여는 항목, 화면에 없는 창은 이 방식으로 클릭하지 않습니다.
+- 이런 클릭을 하는 시점에 맨 앞의 앱이나 창 순서가 바뀌면 Polypointer를 다시 시작할 때까지 그 앱을 클릭하지 않습니다. 사용자가 직접 바꿨더라도 Polypointer가 구분하지 못하면 똑같이 처리합니다.
+- 사용 중인 앱, 메뉴를 여는 것으로 확인된 항목, 화면에 없는 창은 이 방식으로 클릭하지 않습니다. 사용자가 마우스 버튼을 누르고 있는 동안에도 클릭하지 않습니다.
 - 네이티브 앱과 Safari에서 드래그, 더블 클릭, 오른쪽 클릭, 길게 누르기는 할 수 없습니다.

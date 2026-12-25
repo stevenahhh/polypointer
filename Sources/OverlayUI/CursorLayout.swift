@@ -9,7 +9,7 @@ package struct CursorPlacement: Equatable, Sendable {
     static let tagInset: CGFloat = 11
     static let rowStep: CGFloat = 22
     /// Room for the outline around both shapes.
-    static let outline: CGFloat = 2
+    static let outline: CGFloat = 3
 
     let left: Bool
     let above: Bool

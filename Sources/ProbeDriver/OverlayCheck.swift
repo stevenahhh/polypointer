@@ -122,6 +122,16 @@ enum OverlayCheck {
             && Set(spots.map(\.x)).count == 5 && spots.allSatisfy(row.insetBy(dx: 10, dy: 5).contains))
         check("10a: a submenu that did not open and one that did not report it are told apart", SubmenuStep(isOpen: true, ownMenuWindows: 2) == .open
             && SubmenuStep(isOpen: false, ownMenuWindows: 1) == .notOpened && SubmenuStep(isOpen: false, ownMenuWindows: 2) == .notSeen)
+        var tops = TopWindows()
+        let menuTop = TopWindows.Top(window: 50, isListed: true, isKnown: false), strange = TopWindows.Top(window: 57, isListed: false, isKnown: false)
+        tops.look(at: 10.1, [menuTop, strange, strange])
+        tops.look(at: 10.3, [strange, menuTop, menuTop])
+        tops.look(at: 10.5, [menuTop, menuTop, TopWindows.Top(window: 0, isListed: false, isKnown: false)])
+        let unlisted = tops.json(since: 10, menu: 50)
+        check("10c: an unlisted window is recorded with its time, its number against the menu and whether it is ours", unlisted.count == 1
+            && unlisted[0]["firstMs"] as? Double == 100 && unlisted[0]["lastMs"] as? Double == 300 && unlisted[0]["looks"] as? Int == 2
+            && unlisted[0]["numberMinusMenu"] as? Int == 7 && unlisted[0]["knownToThisProcess"] as? Bool == false
+            && unlisted[0]["points"] as? [Int] == [0, 1, 2] && unlisted[0]["thereAtTheEnd"] as? Bool == false)
         check("no shortcut in the menu", OverlayCases.shortcut(in: "Stop All Agents") == nil)
 
         checkSecureInput(check)
@@ -360,6 +370,9 @@ enum OverlayCheck {
         }
         let found = OverlayStage.promptButtons(in: content)
         check("a button of the prompt is found by its name, not by its place", found?.allow.frame.minX == 0 && found?.deny.frame.minX == 200)
+        check("a prompt is ready when both of its buttons take a press", OverlayStage.buttonsTakePresses(in: content))
+        (row.subviews[2] as? NSButton)?.isEnabled = false
+        check("a button that takes no press yet is noticed", !OverlayStage.buttonsTakePresses(in: content))
         row.subviews[0].removeFromSuperview()
         check("a missing button is noticed", OverlayStage.promptButtons(in: content) == nil)
     }

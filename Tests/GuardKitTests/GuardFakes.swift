@@ -22,7 +22,7 @@ final class FakePerson: PersonInput {
 
     func now(_ change: (inout Doing) -> Void) { doing.withLock { change(&$0) } }
 
-    var isPressing: Bool? { doing.withLock { $0.isPressing } }
+    var isPressing: Bool? { doing.withLock { now in now.isPressingKey.flatMap { key in now.isPressing.map { $0 || key } } } }
     var isPressingKey: Bool? { doing.withLock { $0.isPressingKey } }
     var isSecureInputOn: Bool { doing.withLock { $0.isSecureInputOn } }
     func holds(_ input: HeldInput) -> Bool { doing.withLock { $0.held.contains(input) } }

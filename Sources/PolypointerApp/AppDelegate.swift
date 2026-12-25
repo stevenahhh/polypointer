@@ -1,5 +1,6 @@
 import AppKit
 import MCPHost
+import SeatCore
 
 /// How AppKit ends the app. Tests replace it.
 struct AppKitEnd {
@@ -17,15 +18,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var isShuttingDown = false
     private var isShutDown = false
 
-    init(makeEdges: @escaping @MainActor () -> AppEdges = AppEdges.live, appKit: AppKitEnd = AppKitEnd()) {
+    private let arguments: [String]
+
+    init(
+        makeEdges: @escaping @MainActor () -> AppEdges = AppEdges.live, appKit: AppKitEnd = AppKitEnd(),
+        arguments: [String] = CommandLine.arguments
+    ) {
         self.makeEdges = makeEdges
         self.appKit = appKit
+        self.arguments = arguments
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         do {
             let composition = try Composition(makeEdges(), quit: { [weak self] in self?.quit() })
             self.composition = composition
+            if composition.isFirstStart, !arguments.contains(RelaySocket.startsApp) { composition.openPage() }
             signals = Self.signals(stopAll: { composition.stopAll() }, quit: quitter(composition.control))
             Task {
                 await composition.start()
@@ -36,6 +44,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             FileHandle.standardError.write(Data("Polypointer: the list of protected apps cannot be read\n".utf8))
             exit(70)
         }
+    }
+
+    /// The menu bar can have no room for the icon, so the person who opens the app again gets its page. A relay opens
+    /// a running app only while nothing listens, and does not make it active.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        if let composition, !isShuttingDown, sender.isActive || composition.menu.connections == .open { composition.openPage() }
+        return false
     }
 
     /// Every way to quit comes through here, also a logout or a restart, which begin here.

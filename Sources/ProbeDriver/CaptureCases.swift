@@ -51,6 +51,8 @@ final class CaptureCases {
         var detail: [String: Any] = [:]
         /// Events for the result of the case, added up only when nothing interfered with the trial.
         var tally: [String: Int] = [:]
+        /// Neither passed nor failed yet; the case decides at its end.
+        var isUndecided = false
     }
 
     private let name: String
@@ -276,15 +278,20 @@ final class CaptureCases {
         defer { closes.cancel() }
         try await focus("A")
         // The first picture of a process takes longer than the others, so its times do not count.
-        try await requirePicture(scene)
+        var normal = try await requirePicture(scene).image
         var times: (offset: Double, length: Double)?
         let memory = CaptureRules.memoryMB()
+        var batch = CaptureRules.CloseBatch()
+        // Also when the loop ends early.
+        defer { if change == "close" { decide(batch) } }
         for index in 0..<(limit ?? 50) {
             if change == "close", index > 0 { try await ask("restore", ["win": "B"]) }
             scene = try await place(base)
             if times == nil {
                 // As long after the capture before it as a trial, because one right after another is faster.
-                times = Self.call(in: try await requirePicture(scene))
+                let shot = try await requirePicture(scene)
+                if change == "close" { batch.addOrdinary(await difference(shot.image, from: normal)?.count) }
+                (times, normal) = (Self.call(in: shot), shot.image)
                 scene = try await place(base)
             }
             guard let call = times else { throw Failure(description: "the picture call has no times") }
@@ -310,12 +317,11 @@ final class CaptureCases {
                     return self.harnessFailure(trial, "the change did not come")
                 }
                 let changes = self.session.events(since: mark).filter { $0.kind == "changed" }
-                var isHit = false, isExplained = false, isAfterClose = false
+                var isHit = false, isExplained = false
                 if let start = shot.seen.pictureStart,
                    let end = CaptureRules.endOfCall(change, answered: shot.seen.pictureEnd, givenUp: shot.endedNs),
                    let from = changes.first?.int("beforeNs"), let to = last.int("afterNs") {
                     isHit = CaptureRules.isInside(UInt64(from), UInt64(to), start, end)
-                    isAfterClose = CaptureRules.isImageAfterClose(change, over: UInt64(to), pictureEnd: end)
                     if let before = shot.seen.lookupBeforePicture, let after = shot.seen.lookupAfterPicture,
                        let back = last.int("beforeNs") {
                         isExplained = CaptureRules.explainsWrongPoints(
@@ -339,9 +345,29 @@ final class CaptureCases {
                     // A picture from the moment of the other size can end before its lower border.
                     outcome = self.judgeError(shot, isExplained ? errorsAllowed.union([.borderEmpty]) : errorsAllowed, trial)
                 }
-                if shot.image != nil, isAfterClose {
-                    trial.fail(["imageAfterClose": 1])
-                    outcome.pass = false
+                if change == "close", shot.image != nil, let closed = last.int("afterNs").map(UInt64.init) {
+                    let difference = await self.difference(shot.image, from: normal)
+                    outcome.metrics["differentPixels"] = Double(difference?.count ?? -1)
+                    if let box = difference?.box, !box.isEmpty { outcome.detail["differentBox"] = box }
+                    // A picture of another layout was not read, so nothing shows that it holds only the window.
+                    let isOnlyB = outcome.pass && outcome.metrics["changedBefore"] == nil
+                    if CaptureRules.isImageAfterClose(change, closed: closed, handedOut: shot.endedNs) {
+                        outcome.tally["pictures after the close"] = 1
+                        let ms = Double(shot.endedNs - closed) / 1e6
+                        self.summary["latestPictureAfterCloseMs"] = max(ms, self.summary["latestPictureAfterCloseMs"] as? Double ?? 0)
+                        switch batch.judgeLate(
+                            isOnlyWindow: isOnlyB, differentPixels: difference?.count, closed: closed, handedOut: shot.endedNs) {
+                        case .passed: break
+                        case .failed:
+                            trial.fail(["imageAfterClose": 1])
+                            outcome.pass = false
+                        case .undecided:
+                            outcome.metrics["undecided"] = 1
+                            (outcome.pass, outcome.isUndecided) = (false, true)
+                        }
+                    } else if isOnlyB {
+                        batch.addOrdinary(difference?.count)
+                    }
                 }
                 if shot.seen.pictureStart == nil { outcome.tally["ended before the picture call"] = 1 }
                 if shot.seen.pictureStart != nil, shot.seen.pictureEnd == nil {
@@ -587,7 +613,6 @@ final class CaptureCases {
                     let frame = await self.session.request(["cmd": "state"])
                         .flatMap { ($0.fields["frames"] as? [String: Any])?["B"] as? [String: Any] }.flatMap(Self.rect)
                     let isOver = CGEvent(source: nil).flatMap { event in frame.map { $0.contains(event.location) } } ?? false
-                    if isOver { outcome.tally["cursorOverB"] = 1 }
                     outcome.metrics["cursorOverB"] = isOver ? 1 : 0
                     return outcome
                 }
@@ -597,18 +622,16 @@ final class CaptureCases {
             try await ask("detach", [:])
             await settle()
         }
-        if tally["cursorOverB"] == nil { try await cursorOverB() }
-        if tally["cursorOverB"] == nil { untested.append("the cursor over B: it rests at the menu bar, or it moved") }
+        try await cursorOverB()
     }
 
-    /// For a pointer too near to an edge for B with something attached.
+    /// Five normal pictures with the resting pointer over B, and then the control.
     private func cursorOverB() async throws {
         func pointer() -> CGPoint? { CGEvent(source: nil)?.location }
-        guard let at = pointer(), let display = try await displays().first(where: { $0.frame.contains(at) }),
-              let frame = CaptureRules.placeOfB(aloneUnder: at, in: display.visible) else { return }
-        let scene = try await place(frame)
+        guard let at = pointer() else { return untested.append("the cursor over B: no pointer") }
+        let scene = try await place(CaptureRules.placeOfB(aloneUnder: at)), wanted = limit ?? 5
         try await focus("B")
-        await untilValid(limit ?? 5, "cursor") {
+        await untilValid(wanted, "cursor") {
             await self.run(variant: "cursor", holds: ["cursorOverB": pointer() == at]) { trial in
                 var outcome = await self.expectImage(scene, trial)
                 let isOver = pointer() == at
@@ -616,6 +639,15 @@ final class CaptureCases {
                 outcome.metrics["cursorOverB"] = isOver ? 1 : 0
                 return outcome
             }
+        }
+        let markers = scene.markers, spot = CGPoint(x: at.x - scene.frame.minX, y: at.y - scene.frame.minY)
+        let (found, seen) = await probe.measureWithCursor(scene.window, count: { image in
+            PictureCheck.read(image.data, scale: image.scale, markers: markers, forbidden: [])?.cursor(at: spot)
+        }) { true }
+        summary["cursorControl"] = ["foreignPixels": found ?? NSNull(), "error": seen.error.map { "\($0)" } ?? "none"] as [String: Any]
+        let control = pointer() == at ? found : nil
+        if let why = CaptureRules.whyCursorIsUntested(still: tally["cursorOverB", default: 0], wanted: wanted, control: control) {
+            untested.append("the cursor over B: \(why)")
         }
     }
 
@@ -804,7 +836,7 @@ final class CaptureCases {
         previousEnd = mark
         if counts { tally.merge(outcome.tally, uniquingKeysWith: +) }
         // A miss is a miss, also when another app came forward meanwhile.
-        if !outcome.pass { failed += 1 }
+        if !outcome.pass, !outcome.isUndecided { failed += 1 }
         guard counts || !outcome.pass else { return false }
         valid += 1
         if outcome.pass { passed += 1 }
@@ -835,6 +867,19 @@ final class CaptureCases {
             }
             return seen
         }
+    }
+
+    private func difference(_ image: CapturedImage?, from normal: CapturedImage?) async -> (count: Int, box: [Int])? {
+        guard let one = image?.data, let other = normal?.data else { return nil }
+        return await Task.detached { PictureCheck.difference(one, from: other) }.value
+    }
+
+    private func decide(_ batch: CaptureRules.CloseBatch) {
+        summary["ordinaryPictures"] = ["compared": batch.compared, "different": batch.different]
+        guard batch.undecided > 0 else { return }
+        failed += batch.failures
+        if let why = batch.whyUntested { untested.append(why) }
+        log.note("late pictures that only differ", detail: ["failed": batch.failures, "untested": batch.undecided - batch.failures])
     }
 
     private func shootWhileLeased(_ scene: Scene) async -> Shot {

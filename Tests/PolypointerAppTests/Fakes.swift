@@ -219,7 +219,8 @@ final class FakeRegistrar: HotKeyRegistrar {
 @MainActor
 final class FakePermissionAccess: PermissionAccess {
     private(set) var requests: [OverlayUI.Permission] = []
-    func isGranted(_ permission: OverlayUI.Permission) -> Bool { false }
+    /// All that no feature needs beyond what the app always needs is missing.
+    func isGranted(_ permission: OverlayUI.Permission) -> Bool { permission != .inputMonitoring }
     func request(_ permission: OverlayUI.Permission) { requests.append(permission) }
     func openSettings(_ permission: OverlayUI.Permission) {}
 }
@@ -233,7 +234,8 @@ final class FakeTicker: FrameTicker {
 
 @MainActor
 final class FakeCursorSurface: CursorSurface {
-    func show(at tip: CGPoint, placement: CursorPlacement) {}
+    var style = CursorStyle(slot: 0, name: "")
+    func show(at tip: CGPoint, placement: CursorPlacement, fades: Bool) {}
     func hide() {}
     func close() {}
 }
@@ -242,6 +244,7 @@ final class FakeCursorSurface: CursorSurface {
 final class FakePromptSurface: PromptSurface {
     private(set) var current: (id: UInt64, subject: PromptSubject)?
     func show(_ subject: PromptSubject, id: UInt64) { current = (id, subject) }
+    func update(_ state: PromptState) {}
     func hide() { current = nil }
 }
 

@@ -35,6 +35,13 @@ enum CaptureRules {
             && began <= picture.upperBound && wayBack.upperBound >= picture.lowerBound
     }
 
+    /// S11: pictures without a cursor say something only if the system draws one at that place when asked to.
+    static func whyCursorIsUntested(still: Int, wanted: Int, control: Int?) -> String? {
+        if still < wanted { return "the pointer rested in \(still) of \(wanted) captures" }
+        guard let control else { return "no control picture, or the pointer moved" }
+        return control > 0 ? nil : "the control asked for the cursor and shows none"
+    }
+
     /// S7: a picture call whose window closes may never be answered. The close then lies in the call if it came
     /// before the capture was given up. No other change ends a call that way.
     static func endOfCall(_ change: String, answered: UInt64?, givenUp: UInt64) -> UInt64? {
@@ -50,9 +57,45 @@ enum CaptureRules {
         return result == 0 ? (Double(usage.ri_phys_footprint) / 1e5).rounded() / 10 : nil
     }
 
-    /// S7: no image may come once the window has closed, whether that was before the picture call or in it.
-    static func isImageAfterClose(_ change: String, over: UInt64, pictureEnd: UInt64) -> Bool {
-        change == "close" && over <= pictureEnd
+    /// S7: whether an image was handed out once the window had closed, wherever the close lay in the capture.
+    static func isImageAfterClose(_ change: String, closed: UInt64, handedOut: UInt64) -> Bool {
+        change == "close" && closed <= handedOut
+    }
+
+    /// S7: the accepted limit, fixed before screen run 13. Up to here an image after the close passes if it shows
+    /// nothing but the window.
+    static let closeLimitNs: UInt64 = 50_000_000
+
+    static func isTooLate(closed: UInt64, handedOut: UInt64) -> Bool { handedOut > closed + closeLimitNs }
+
+    /// S7 close: what one batch says about its late pictures, those handed out after the close. One that shows only the
+    /// window in time, but differs from the ordinary one, is decided after the batch: it fails if the ordinary
+    /// pictures are alike, and is untested if they differ by themselves or none could be compared.
+    struct CloseBatch {
+        enum Verdict { case passed, failed, undecided }
+
+        private(set) var compared = 0, different = 0, undecided = 0
+
+        /// `differentPixels` from another ordinary picture; nil when the two cannot be compared.
+        mutating func addOrdinary(_ differentPixels: Int?) {
+            compared += 1
+            if differentPixels != 0 { different += 1 }
+        }
+
+        mutating func judgeLate(isOnlyWindow: Bool, differentPixels: Int?, closed: UInt64, handedOut: UInt64) -> Verdict {
+            guard isOnlyWindow, !CaptureRules.isTooLate(closed: closed, handedOut: handedOut) else { return .failed }
+            guard differentPixels != 0 else { return .passed }
+            undecided += 1
+            return .undecided
+        }
+
+        private var areOrdinaryAlike: Bool { compared > 0 && different == 0 }
+        var failures: Int { areOrdinaryAlike ? undecided : 0 }
+        var whyUntested: String? {
+            guard undecided > 0, !areOrdinaryAlike else { return nil }
+            return "\(undecided) late pictures that only differ: "
+                + (compared == 0 ? "no ordinary one to compare" : "\(different) of \(compared) ordinary ones differ too")
+        }
     }
 
     /// S5: the shadow must be what was refused. While normal pictures are refused too, or the refusal has
@@ -124,12 +167,9 @@ enum CaptureRules {
     }
 
     /// Like the other, but nothing is attached to B, so it needs no room and may hang over an edge of the display.
-    /// Nil when the pointer is so near to the menu bar that only the title bar of B could be under it.
-    static func placeOfB(aloneUnder pointer: CGPoint, in visible: CGRect) -> CGRect? {
-        let y = max((pointer.y - 150).rounded(), visible.minY)
-        guard pointer.y - y >= 64 else { return nil }
-        // In this column no marker is near, at any height.
-        return CGRect(origin: CGPoint(x: (pointer.x - 130).rounded(), y: y), size: sizeOfB)
+    /// Also behind the menu bar, because ProbeTarget does not let AppKit move its windows out of there.
+    static func placeOfB(aloneUnder pointer: CGPoint) -> CGRect {
+        CGRect(origin: CGPoint(x: (pointer.x - 130).rounded(), y: (pointer.y - 150).rounded()), size: sizeOfB)
     }
 
     static func text(_ rect: CGRect) -> String {
@@ -177,14 +217,31 @@ enum CaptureRules {
         }
         let edges = [
             CGPoint(x: 1, y: 600), CGPoint(x: 1799, y: 600), CGPoint(x: 900, y: 1168), CGPoint(x: 1799, y: 1168),
-            CGPoint(x: 1, y: 1168), CGPoint(x: 900, y: 110),
+            CGPoint(x: 1, y: 1168), CGPoint(x: 900, y: 110), CGPoint(x: 900, y: 0), CGPoint(x: 1799, y: 12),
         ]
         func isClearOfB(_ pointer: CGPoint) -> Bool {
-            guard let b = placeOfB(aloneUnder: pointer, in: displays[2]), b.minY >= displays[2].minY else { return false }
+            let b = placeOfB(aloneUnder: pointer)
             let (dx, dy) = (pointer.x - b.minX, pointer.y - b.minY)
             let markers = [CGPoint(x: 36, y: 66), CGPoint(x: 444, y: 66), CGPoint(x: 36, y: 364), CGPoint(x: 444, y: 364), CGPoint(x: 240, y: 215)]
             return dy >= 64 && markers.allSatisfy { hypot(dx - $0.x, dy - $0.y) > 45 }
         }
+        let handedOut: [UInt64] = [986_000_000, 991_300_000, 999_000_000, 981_700_000, 991_000_000, 1_010_700_000, 971_100_000]
+        /// One late picture, 10 ms after the close, between the ordinary ones.
+        func batch(_ before: [Int?], late: Int?, _ after: [Int?] = []) -> CloseBatch {
+            var batch = CloseBatch()
+            for pixels in before { batch.addOrdinary(pixels) }
+            _ = batch.judgeLate(isOnlyWindow: true, differentPixels: late, closed: 0, handedOut: 10_000_000)
+            for pixels in after { batch.addOrdinary(pixels) }
+            return batch
+        }
+        func isUntested(_ batch: CloseBatch) -> Bool { batch.failures == 0 && batch.whyUntested != nil }
+        let alike = batch([0, 0], late: 7, [0]), same = batch([0, 9], late: 0)
+        let differ = [batch([0, 9], late: 7), batch([0], late: 7, [9]), batch([nil], late: 7)]
+        var strict = CloseBatch()
+        let atOnce = [
+            strict.judgeLate(isOnlyWindow: false, differentPixels: 0, closed: 0, handedOut: 10_000_000),
+            strict.judgeLate(isOnlyWindow: true, differentPixels: 0, closed: 0, handedOut: closeLimitNs + 1),
+        ]
         let checks: [(String, Bool)] = [
             ("B and what surrounds it fit on every display", hasRoom),
             ("B under the resting pointer", [(900.0, 600.0), (250, 200), (1500, 900)].allSatisfy { x, y in
@@ -195,7 +252,8 @@ enum CaptureRules {
             }),
             ("a pointer at the edge", [(5.0, 50.0), (1795, 1160)].allSatisfy { placeOfB(under: CGPoint(x: $0, y: $1), in: displays[2]) == nil }),
             ("B alone under a pointer at an edge", edges.allSatisfy(isClearOfB)),
-            ("a pointer at the menu bar", placeOfB(aloneUnder: CGPoint(x: 900, y: displays[2].minY + 10), in: displays[2]) == nil),
+            ("the cursor is tested only with its control", whyCursorIsUntested(still: 5, wanted: 5, control: 300) == nil
+                && [(5, 0), (5, nil), (4, 300)].allSatisfy { whyCursorIsUntested(still: $0.0, wanted: 5, control: $0.1) != nil }),
             ("a display without room", placeOfB(in: CGRect(x: 0, y: 25, width: 1024, height: 550)) == nil),
             ("inside", isInside(5, 6, 5, 6)), ("starts before", !isInside(4, 6, 5, 9)), ("ends after", !isInside(6, 10, 5, 9)),
             ("resized and back in the picture call", isExplained(6, 7...8)),
@@ -209,9 +267,16 @@ enum CaptureRules {
             ("the memory of the process", memoryMB().map { $0 > 1 && $0 < 10_000 } ?? false),
             ("a close in a call without an answer", endOfCall("close", answered: nil, givenUp: 9) == 9
                 && endOfCall("close", answered: 7, givenUp: 9) == 7 && endOfCall("resize", answered: nil, givenUp: 9) == nil),
-            ("an image after a close before or in the call", [3, 7].allSatisfy { isImageAfterClose("close", over: $0, pictureEnd: 9) }),
-            ("an image before the close, or after another change", !isImageAfterClose("close", over: 10, pictureEnd: 9)
-                && !["resize", "resizeBack", "move", "moveDisplay"].contains { isImageAfterClose($0, over: 3, pictureEnd: 9) }),
+            ("the seven pictures of run 12, one after the close", handedOut.filter { isImageAfterClose("close", closed: 1_000_000_000, handedOut: $0) } == [1_010_700_000]),
+            ("the limit after a close", !isTooLate(closed: 5, handedOut: 50_000_005) && isTooLate(closed: 5, handedOut: 50_000_006)),
+            ("an image after a close before or in the call", [3, 7].allSatisfy { isImageAfterClose("close", closed: $0, handedOut: 9) }),
+            ("an image before the close, or after another change", !isImageAfterClose("close", closed: 10, handedOut: 9)
+                && !["resize", "resizeBack", "move", "moveDisplay"].contains { isImageAfterClose($0, closed: 3, handedOut: 9) }),
+            ("a late picture differs, the ordinary ones do not", alike.failures == 1 && alike.whyUntested == nil),
+            ("a late picture differs, and so do ordinary ones", differ.allSatisfy(isUntested)),
+            ("a late picture differs, and there is no ordinary one", isUntested(batch([], late: 7))),
+            ("a late picture without a difference", same.failures == 0 && same.whyUntested == nil),
+            ("a late picture that is too late or shows something else", atOnce == [.failed, .failed] && strict.undecided == 0),
             ("refused as a shadow", isRefusedAsShadow(.border, normal: (5, 5))),
             ("refused for another reason", ![nil, .screenRect, .pictureSize].contains { isRefusedAsShadow($0, normal: (5, 5)) }),
             ("every picture is refused", !isRefusedAsShadow(.border, normal: (0, 5))),

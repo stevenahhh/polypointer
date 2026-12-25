@@ -18,26 +18,38 @@ struct Drivers: Sendable {
     /// Hears of every window that an agent gave up or lost, once every release of its input has returned.
     var windowVacated: @Sendable (WindowRef) -> Void = { _ in }
     var browser: AgentBrowser?
+    /// Which apps get no more clicks, why, and the way to allow them again. Nil while clicks by events are off.
+    var eventMemory: EventMemory?
     /// The gated features whose code is part of this build.
     var gated: Set<Gate> = []
 
-    /// Todo 14 adds its own. Drivers that read or watch use the services and the clock of the engine. Events are sent
-    /// only if `events` allows it and a watchdog runs that would let go of a button if this app died.
+    /// Todo 14 adds its own. Drivers that read or watch use the services and the clock of the engine. Whether events
+    /// are sent comes from `report` and from nothing else.
     static func included(
-        services: SystemServices, clock: any EngineClock, events: EventPermission = EventPermission(report: .bundled()),
+        services: SystemServices, clock: any EngineClock, report: CapabilityReport = .bundled(),
         startWatchdog: (_ tag: Int64) -> (any HoldReporting)? = { startOwnWatchdog($0) }
     ) -> Drivers {
         let accessibility = AccessibilityDriver(services: services, clock: clock)
         var drivers = Drivers(backends: [accessibility], readers: [AccessibilityReader(driver: accessibility)])
-        let tag = Int64.random(in: 1...Int64.max)
-        if events.clicks, let watchdog = startWatchdog(tag) {
-            drivers.backends.append(EventDriver(
-                permission: events, targets: AccessibilityEventTargets(driver: accessibility), services: services, holds: watchdog,
-                tag: tag, clock: clock
-            ))
-            drivers.gated.insert(.otherAppFirstMouseClick)
-        }
+        drivers.addEvents(
+            EventPermission(report: report), accessibility, services: services, clock: clock, startWatchdog: startWatchdog)
         return drivers
+    }
+
+    /// Only if `permission` allows it and a watchdog runs that would let go of a button if this app died.
+    mutating func addEvents(
+        _ permission: EventPermission, _ accessibility: AccessibilityDriver, services: SystemServices, clock: any EngineClock,
+        startWatchdog: (_ tag: Int64) -> (any HoldReporting)?
+    ) {
+        let tag = Int64.random(in: 1...Int64.max)
+        guard permission.clicks, let watchdog = startWatchdog(tag) else { return }
+        let driver = EventDriver(
+            permission: permission, targets: AccessibilityEventTargets(driver: accessibility), services: services, holds: watchdog,
+            tag: tag, clock: clock
+        )
+        backends.append(driver)
+        eventMemory = driver.memory
+        gated.insert(.otherAppFirstMouseClick)
     }
 
     private static func startOwnWatchdog(_ tag: Int64) -> (any HoldReporting)? {

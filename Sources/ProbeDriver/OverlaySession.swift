@@ -178,6 +178,7 @@ final class OverlaySession {
     private func settled(seat: Int = 0) async throws -> Question {
         let question = try await ask(seat: seat)
         try await pause(OverlayStage.settle)
+        guard await stage.waitForButtons() else { throw Broken(reason: "the buttons of the prompt take no press") }
         return question
     }
 
@@ -517,7 +518,7 @@ final class OverlaySession {
         throw NoEffect(reason: reason)
     }
 
-    /// Case 20: with less motion the cursor jumps without a display link, and afterwards it glides again.
+    /// Case 20: with less motion the cursor changes its place without a display link, and afterwards it glides again.
     private func reduceMotion() async throws -> Step {
         let corner = OverlayPoster.flip(CGPoint(x: guide.frame.maxX + 40, y: guide.frame.maxY))
         stage.directory.frames[stage.windows[0]] = CGRect(origin: corner, size: CGSize(width: 500, height: 300))
@@ -556,16 +557,6 @@ final class OverlaySession {
         return ClickRules.Focus(key: key, responder: responder)
     }
 
-    /// Makes window A of ProbeTarget the key window. macOS may ignore an app that activates itself while
-    /// the owner uses another one, so it is asked through accessibility too.
-    private func bringForward(_ session: TargetSession) async -> Bool {
-        _ = await session.request(["cmd": "focus", "win": "A"])
-        let app = AXUIElementCreateApplication(session.pid)
-        AXUIElementSetMessagingTimeout(app, 1)
-        AXUIElementSetAttributeValue(app, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
-        return await OverlayStage.wait(2) { await self.focus(of: session)?.key == "A" }
-    }
-
     /// Case 17, first half: a prompt that was open before VoiceOver is announced when it turns on.
     private func turnVoiceOverOn() async throws -> Step {
         let wasOff = !NSWorkspace.shared.isVoiceOverEnabled
@@ -585,7 +576,7 @@ final class OverlaySession {
     /// Case 17: the owner heard everything, and the text cursor of ProbeTarget is where it was.
     private func voiceOver(_ session: TargetSession) async throws -> Step {
         // The step before sent the owner to System Settings, and the welcome window of VoiceOver takes the front.
-        guard await bringForward(session) else {
+        guard await session.bringForward() else {
             return Step(result: .untested, detail: ["reason": "ProbeTarget did not come to the front"])
         }
         let before = await focus(of: session)

@@ -1,4 +1,5 @@
 import CoreGraphics
+import Darwin
 import SeatCore
 import struct SeatCore.WindowRef // QuickDraw declares a type of the same name.
 import Synchronization
@@ -6,36 +7,45 @@ import SystemKit
 
 /// Who is in front and how the windows lie, before and after an event.
 protocol EventDesk: Sendable {
-    /// Nil when it cannot be read.
-    func scene() -> EventScene?
+    /// With everybody who was in front since `mark`; without one, only with who is now. Nil when it cannot be read.
+    func scene(since mark: HumanFocusMark?) -> EventScene?
+    /// What the person used in the last moment that can switch the app. Plain typing does not count, because it goes on
+    /// while a click of ours does its harm.
+    func person(within limit: Duration) -> PersonTrace
+    func isRunning(_ pid: Int32) -> Bool
 }
 
 struct EventScene: Sendable {
     struct Place: Sendable {
         /// Names the app also after it was started again.
         let app: String
+        let appName: String?
         let start: ProcessStart?
         let isOnScreen: Bool
     }
 
-    let frontApp: Int32?
+    let focus: HumanFocusTrail
     /// On every Space, in no order that is known.
     let windows: [WindowInfo]
     /// Those on the screen, from front to back.
     let order: [WindowRef]
 
+    var frontApp: Int32? { focus.current.frontApp }
+
     func place(of window: WindowRef) -> Place? {
         windows.first { $0.window == window }.map {
-            Place(app: $0.bundleIdentifier ?? "process \($0.window.pid)", start: $0.processStart, isOnScreen: $0.isOnScreen)
+            Place(app: $0.bundleIdentifier ?? "process \($0.window.pid)", appName: $0.appName, start: $0.processStart, isOnScreen: $0.isOnScreen)
         }
     }
 
-    /// What changed for the person. What cannot be read counts as changed. The person can have done it themselves in
-    /// this second, which nobody can tell apart.
+    /// What changed for the person, also if it is back by now: their keys of that moment went elsewhere. What cannot be
+    /// read counts as changed.
+    /// `after` was taken since the mark of this one. The person can have done it themselves, so this is what the receipt
+    /// names, and `pause` decides what follows from it.
     func disturbances(until after: EventScene?, by pid: Int32) -> Set<Disturbance> {
-        guard let after, let frontApp, let frontNow = after.frontApp else { return [.activation, .windowOrder] }
+        guard let after, let frontApp else { return [.activation, .windowOrder] }
         var found: Set<Disturbance> = []
-        if frontApp != frontNow { found.insert(.activation) }
+        if after.focus.focuses.contains(where: { $0.frontApp != frontApp }) { found.insert(.activation) }
         let known = Set(order), behindBefore = othersBehind(pid), behindAny = behindBefore.values.reduce(into: Set()) { $0.formUnion($1) }
         for (window, others) in after.othersBehind(pid) {
             // A new window of the app, such as a dialog, may lie where one of its windows was.
@@ -58,7 +68,9 @@ struct EventScene: Sendable {
 struct LiveEventDesk: EventDesk {
     let services: SystemServices
 
-    func scene() -> EventScene? {
+    func scene(since mark: HumanFocusMark?) -> EventScene? {
+        // First, so that a change while the windows are read is in the history after the mark.
+        let focus = services.focus.trail(since: mark)
         guard let windows = try? services.catalog.windows(),
               let shown = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[CFString: Any]]
         else { return nil }
@@ -66,8 +78,21 @@ struct LiveEventDesk: EventDesk {
             guard let id = entry[kCGWindowNumber] as? UInt32, let pid = entry[kCGWindowOwnerPID] as? Int32 else { return nil }
             return WindowRef(pid: pid, windowID: id)
         }
-        return EventScene(frontApp: services.focus.trail(since: nil).current.frontApp, windows: windows, order: order)
+        return EventScene(focus: focus, windows: windows, order: order)
     }
+
+    func person(within limit: Duration) -> PersonTrace {
+        func used(_ events: [CGEventType]) -> Bool {
+            events.contains { CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: $0) <= limit / .seconds(1) }
+        }
+        return PersonTrace(
+            usedButton: used([.leftMouseDown, .rightMouseDown, .otherMouseDown]), usedModifier: used([.flagsChanged]),
+            // The number of a swipe between Spaces, which no header names. If it is wrong, such a swipe sets off a pause.
+            swiped: used([CGEventType(rawValue: 30)].compactMap { $0 }), pointer: CGEvent(source: nil)?.location
+        )
+    }
+
+    func isRunning(_ pid: Int32) -> Bool { kill(pid, 0) == 0 || errno == EPERM }
 }
 
 /// What the driver learned from its own events. Only for as long as the app runs.
@@ -80,20 +105,27 @@ public final class EventMemory: Sendable {
     private static let keptViews = 200
 
     private struct State {
-        var paused: Set<String> = []
+        var paused: [EventPause] = []
         var ignoring: [View] = []
     }
 
     private let state = Mutex(State())
 
-    /// Apps that get no event until the person allows it again, because an event disturbed them.
-    public var pausedApps: Set<String> { state.withLock { $0.paused } }
+    /// Apps that get no more events, because something changed for the person at the time of one. The oldest first.
+    public var pauses: [EventPause] { state.withLock { $0.paused } }
+    public var pausedApps: Set<String> { Set(pauses.map(\.app)) }
 
-    /// Only for a choice of the person.
-    public func allowAgain(_ app: String) { state.withLock { _ = $0.paused.remove(app) } }
+    /// Only for a choice of the person. Nothing offers it yet.
+    public func allowAgain(_ app: String) { state.withLock { $0.paused.removeAll { $0.app == app } } }
 
-    func isPaused(_ app: String) -> Bool { state.withLock { $0.paused.contains(app) } }
-    func pause(_ app: String) { state.withLock { _ = $0.paused.insert(app) } }
+    func isPaused(_ app: String) -> Bool { pauses.contains { $0.app == app } }
+
+    /// The first reason stays, since later ones can come from clicks that had begun by then.
+    func pause(_ pause: EventPause) {
+        state.withLock { state in
+            if !state.paused.contains(where: { $0.app == pause.app }) { state.paused.append(pause) }
+        }
+    }
 
     func ignoresClicks(_ view: View) -> Bool { state.withLock { $0.ignoring.contains(view) } }
 

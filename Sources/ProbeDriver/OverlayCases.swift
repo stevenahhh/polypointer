@@ -72,7 +72,7 @@ struct RestTries {
 /// How far the case got with opening the submenu.
 enum SubmenuStep: String {
     case menuClosed = "the menu did not open", noItem = "the item was not found", covered = "the window at the item is not of ProbeDriver"
-    case notPosted = "the click was not posted", notOpened = "clicked, but no second menu window appeared"
+    case notOpened = "clicked, but no second menu window appeared"
     case notSeen = "clicked, and a second menu window is there, but the submenu did not report that it opened", open = "open"
 
     /// After the click. The window server shows a second window of a menu whether or not the submenu reported it.
@@ -216,10 +216,15 @@ final class OverlayCases {
         guard let question else { return nil }
         let rest = question.shownAt + OverlayStage.settle - ProcessInfo.processInfo.systemUptime
         if rest > 0 { try? await Task.sleep(for: .seconds(rest)) }
+        let isAwake = await stage.waitForButtons()
         let stayed = question.receipt == nil && stage.promptPanel != nil
-        promptHolds = ["promptShown": true, "promptStayed": stayed]
-        notReady = stayed ? nil : "the prompt ended before it takes clicks; the action ended as \(question.ending)"
-        return stayed ? question : nil
+        promptHolds = ["promptShown": true, "promptStayed": stayed, "buttonsReady": isAwake]
+        notReady = if !stayed {
+            "the prompt ended before it takes clicks; the action ended as \(question.ending)"
+        } else {
+            isAwake ? nil : "the buttons of the prompt take no press"
+        }
+        return stayed && isAwake ? question : nil
     }
 
     private func dropQuestion() async {
@@ -640,32 +645,44 @@ final class OverlayCases {
         var step = SubmenuStep.menuClosed
         defer { log.note("submenu", detail: ["step": step.rawValue]) }
         guard let submenu = stage.submenu, await stage.openMenu() else { return false }
-        let (frame, spot) = await onScreen(submenu.item.title, "10a")
+        let (frame, spot) = await pressItem(submenu.item.title, "10a", .hid)
         step = frame == nil ? .noItem : .covered
-        guard let (point, window) = spot else { return false }
-        step = .notPosted
-        guard poster.half(isDown: true, at: point, on: window, .tagged, .hid) else { return false }
+        guard let spot else { return false }
         await OverlayStage.delivered()
-        _ = poster.half(isDown: false, at: point, on: window, .tagged, .hid)
+        _ = poster.half(isDown: false, at: spot.point, on: spot.window, .tagged, .hid)
         let isOpen = await OverlayStage.wait(1) { submenu.isOpen && self.stage.menuIsOpen }
-        step = SubmenuStep(isOpen: isOpen, ownMenuWindows: OverlayPoster.ownMenuWindows())
+        step = SubmenuStep(isOpen: isOpen, ownMenuWindows: OverlayPoster.ownMenuWindows().count)
         return isOpen
     }
 
-    /// Where an item of the open menu is, and the window it is in. The menu is announced and has its items before its
-    /// window, which ProbeDriver owns, is on the screen.
-    private func onScreen(_ title: String, _ sub: String) async -> (frame: CGRect?, spot: (point: CGPoint, window: Int)?) {
+    /// Presses the button of the mouse on an item of the open menu, as soon as one of the points on it belongs to a window
+    /// of ProbeDriver that is on top. Look and press are one step, and the press asks again directly before the post.
+    /// The caller releases it. Something can lie above the menu for a while, so this looks for 3 s.
+    private func pressItem(_ title: String, _ sub: String, _ way: PostWay) async -> (frame: CGRect?, spot: (point: CGPoint, window: Int)?) {
         var frame: CGRect?, spot: (point: CGPoint, window: Int)?
-        _ = await OverlayStage.wait(1) {
+        var tops = TopWindows()
+        let start = ProcessInfo.processInfo.systemUptime
+        _ = await OverlayStage.wait(3) {
             frame = self.stage.frame(ofItem: title)
-            spot = frame.flatMap { frame in
-                OverlayPoster.points(of: frame).lazy.compactMap { point in OverlayPoster.ownWindow(at: point).map { (point, $0) } }.first
+            guard let frame else { return false }
+            let points = OverlayPoster.points(of: frame)
+            for point in points {
+                guard let window = OverlayPoster.ownWindow(at: point),
+                      self.poster.half(isDown: true, at: point, on: window, .tagged, way)
+                else { continue }
+                spot = (point, window)
+                return true
             }
-            return spot != nil
+            tops.look(at: ProcessInfo.processInfo.systemUptime, OverlayPoster.tops(at: points))
+            return false
         }
         if let frame {
-            let covers = OverlayPoster.points(of: frame).map { OverlayPoster.cover(at: $0, of: frame, target: session.pid) }
-            log.note("windows at the item of the menu", detail: ["case": sub, "item": [frame.minX, frame.minY, frame.width, frame.height], "found": covers])
+            var detail: [String: Any] = [
+                "case": sub, "item": [frame.minX, frame.minY, frame.width, frame.height], "looksBeforeThePress": tops.looks,
+                "unlisted": tops.json(since: start, menu: spot?.window ?? OverlayPoster.ownMenuWindows().first),
+            ]
+            if spot == nil { detail["found"] = OverlayPoster.points(of: frame).map { OverlayPoster.cover(at: $0, of: frame, target: session.pid) } }
+            log.note("windows at the item of the menu", detail: detail)
         }
         return (frame, spot)
     }
@@ -809,19 +826,15 @@ final class OverlayCases {
             for _ in 0..<3 {
                 await stage.host.resume()
                 let isOpen = await stage.openMenu()
-                var frame: CGRect?, spot: (point: CGPoint, window: Int)?
-                if isOpen { (frame, spot) = await onScreen(stage.stopItem?.title ?? "", "10c") }
-                await trial("10c", way.rawValue, holds: ["menuOpen": isOpen, "itemFound": frame != nil, "windowIsOurs": spot != nil], &tally) {
-                    guard let frame, let spot else { return Outcome(notMeasured: ["stopped": "no item"]) }
-                    let point = spot.point, window = spot.window
+                await trial("10c", way.rawValue, holds: ["menuOpen": isOpen], &tally) {
                     let before = await stage.stopCount(), uses = stage.stopItemUses
+                    let (frame, spot) = await pressItem(stage.stopItem?.title ?? "", "10c", way)
+                    guard let frame else { return Outcome(notMeasured: ["stopped": "the item was not found"]) }
                     var place: [String: Any] = ["item": [frame.minX, frame.minY, frame.width, frame.height]]
-                    guard poster.half(isDown: true, at: point, on: window, .tagged, way) else {
-                        return Outcome(notMeasured: ["stopped": "the window at the item is not of ProbeDriver"], detail: place)
-                    }
+                    guard let spot else { return Outcome(notMeasured: ["stopped": "the window at the item is not of ProbeDriver"], detail: place) }
                     await OverlayStage.delivered()
                     let released = ProcessInfo.processInfo.systemUptime
-                    _ = poster.half(isDown: false, at: point, on: window, .tagged, way)
+                    _ = poster.half(isDown: false, at: spot.point, on: spot.window, .tagged, way)
                     let stopped = await OverlayStage.wait(1) { await self.stage.stopCount() > before }
                     let latency = (ProcessInfo.processInfo.systemUptime - released) * 1000
                     place["by"] = Self.stopWay(usedItem: stage.stopItemUses != uses)
@@ -1086,7 +1099,7 @@ final class OverlayCases {
             var prompts = 0
             for app in apps {
                 let answer = Task { await stage.overlay.prompts.askToConnect(app, within: .seconds(60)) }
-                if await OverlayStage.wait(0.3, until: { self.stage.promptPanel != nil }) { prompts += 1 }
+                if await OverlayStage.wait(Self.promptWait, until: { self.stage.promptPanel != nil }) { prompts += 1 }
                 answer.cancel()
                 if await answer.value != .onHold { prompts += 1 }
             }
@@ -1122,10 +1135,13 @@ final class OverlayCases {
         }
     }
 
+    /// Longer than the gap that the app keeps after the prompt before.
+    private static let promptWait = 0.7
+
     /// Whether a connection of this program brought up a prompt.
     private func showAndWithdraw(_ app: ConnectingApp) async -> Bool {
         let answer = Task { await stage.overlay.prompts.askToConnect(app, within: .seconds(60)) }
-        let isShown = await OverlayStage.wait(0.3) { self.stage.promptPanel != nil }
+        let isShown = await OverlayStage.wait(Self.promptWait) { self.stage.promptPanel != nil }
         answer.cancel()
         _ = await answer.value
         return isShown

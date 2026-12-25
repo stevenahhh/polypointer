@@ -61,6 +61,12 @@ public actor SeatServer {
         case stopped
     }
 
+    private struct Connection {
+        let task: Task<Void, Never>
+        /// The app behind it, once that is known.
+        var app: LaunchIdentity?
+    }
+
     private let engine: SeatEngine
     private let denyList: LeaseDenyList
     private let windows: any WindowListing
@@ -73,7 +79,7 @@ public actor SeatServer {
     private let log = os.Logger(subsystem: "local.polypointer.app", category: "mcp")
 
     private var phase = Phase.idle
-    private var connections: [UInt64: Task<Void, Never>] = [:]
+    private var connections: [UInt64: Connection] = [:]
     private var nextConnection: UInt64 = 0
 
     /// `denyList` must be the one the engine was made with. The server only asks it; nobody can
@@ -93,6 +99,19 @@ public actor SeatServer {
         self.limits = limits
         approvals = LaunchApprovals(prompt: prompt, clock: clock, timeout: limits.promptTimeout)
     }
+
+    /// What the person decided about the apps that asked, all of it after every change. For one reader.
+    public nonisolated var decisions: AsyncStream<[LaunchDecision]> { approvals.changes }
+
+    /// The app may not connect any more, until `forget`. Its seats close, and its clients hear of it as when the
+    /// server stops.
+    public func deny(_ app: LaunchIdentity) async {
+        await approvals.deny(app)
+        for connection in connections.values where connection.app == app { connection.task.cancel() }
+    }
+
+    /// The next connection of the app asks the person again.
+    public func forget(_ app: LaunchIdentity) async { await approvals.forget(app) }
 
     /// Starts listening. A server listens once: after `stop`, make a new one.
     public func start(at endpoint: SocketEndpoint = .standard) throws(EndpointError) {
@@ -114,8 +133,8 @@ public actor SeatServer {
         phase = .stopped
         await approvals.close()
         let open = Array(connections.values)
-        for connection in open { connection.cancel() }
-        for connection in open { await connection.value }
+        for connection in open { connection.task.cancel() }
+        for connection in open { await connection.task.value }
     }
 
     /// Takes over a new connection. Nothing is written to it unless SO_NOSIGPIPE is set, because
@@ -136,21 +155,30 @@ public actor SeatServer {
         }
         nextConnection += 1
         let id = nextConnection
-        connections[id] = Task {
-            if let refusal = await self.serve(descriptor) { self.refuse(descriptor, refusal) }
+        connections[id] = Connection(task: Task {
+            if let refusal = await self.serve(descriptor, id) { self.refuse(descriptor, refusal) }
             close(descriptor)
             self.connections[id] = nil
-        }
+        })
+    }
+
+    private func identify(_ id: UInt64, as app: LaunchIdentity) { connections[id]?.app = app }
+
+    /// Why a connection was cancelled.
+    private var cancellation: ConnectionRefusal {
+        if case .listening = phase { .deniedByPerson } else { .hostStopping }
     }
 
     /// Runs one connection to its end, or returns why it was refused before it got a seat.
-    private nonisolated func serve(_ descriptor: Int32) async -> ConnectionRefusal? {
+    private nonisolated func serve(_ descriptor: Int32, _ id: UInt64) async -> ConnectionRefusal? {
         guard let peer = PeerToken(socket: descriptor) else { return .peer(.notTheRelay) }
         let app: LaunchingApp
         switch await launchingApp(of: peer) {
         case .success(let found): app = found
         case .failure(let refusal): return refusal
         }
+        // Before the answer is known, so taking it back finds this connection too.
+        await identify(id, as: app.identity)
         switch await approvals.answer(for: app) {
         case .approved: break
         case .denied: return .deniedByPerson
@@ -164,7 +192,7 @@ public actor SeatServer {
         case .success: return .peer(.launcherChanged)
         case .failure(let refusal): return refusal
         }
-        guard !Task.isCancelled else { return .hostStopping }
+        guard !Task.isCancelled else { return await cancellation }
 
         let seat: SeatID
         do throws(SeatError) { seat = try await engine.openSeat() } catch { return .noFreeSeat }
@@ -211,7 +239,7 @@ public actor SeatServer {
         switch raced {
         case .value(let result): return result.mapError { .peer($0) }
         case .timedOut: return .failure(.peer(.launcherUnidentified))
-        case .cancelled: return .failure(.hostStopping)
+        case .cancelled: return .failure(await cancellation)
         }
     }
 

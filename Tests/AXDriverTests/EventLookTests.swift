@@ -15,13 +15,13 @@ import Testing
     }
 
     private func look(
-        _ kind: AXEventKind = .click, at target: Target? = nil, expect: Condition? = nil
+        _ kind: AXEventKind = .click, at target: Target? = nil, expect: Condition? = nil, mustBeUnchanged: Bool = false
     ) async throws -> Result<AXEventLook, ActionError> {
         let place = if let target { target } else { Target.element(try await harness.ref("Canvas")) }
         return try await within { [harness] in
             do throws(ActionError) {
                 return .success(try await harness.driver.look(
-                    before: kind, at: place, in: FakeApp.leased, expect: expect, until: harness.clock.now + Harness.timeout))
+                    before: kind, at: place, in: FakeApp.leased, expect: expect, mustBeUnchanged: mustBeUnchanged, until: harness.clock.now + Harness.timeout))
             } catch { return .failure(error) }
         }
     }
@@ -56,6 +56,18 @@ import Testing
         #expect(try await look(at: .point(WindowPoint(x: 12, y: 25))).get().point == CGPoint(x: 12, y: 25))
     }
 
+    /// What `ProbeDriver events --same-app` relies on: accessibility can only read the canvas, and nothing in this look
+    /// would stop an event. So only the driver for events can refuse it there, by not offering it.
+    @Test func inTheAppOfThePersonTheLookDoesNotRefuseAPlainView() async throws {
+        app.add(10, "AXStaticText", label: "Canvas", value: .text("Clicks: 0"))
+        app.change { $0.hit = 10 }
+        harness.putPersonIntoTheSameApp()
+        _ = try await harness.observe()
+        let point = Target.point(WindowPoint(x: 12, y: 25))
+        #expect(try await error(look(at: point)) == nil)
+        #expect(try await harness.perform(.click(point)).error == .notDispatched(.unsupported))
+    }
+
     @Test func onlyAChangeAtTheViewProvesTheClick() async throws {
         addCanvas()
         let first = try await look().get()
@@ -66,10 +78,33 @@ import Testing
         #expect(try await effect(last))
     }
 
+    /// As an agent names what a click should lead to, where the change itself proves nothing.
+    @Test func aCountThatWasExpectedProvesTheClickAndAnotherOneDoesNot() async throws {
+        app.add(10, "AXStaticText", label: "Canvas", value: .text("Clicks: 12"))
+        app.change { $0.hit = 10 }
+        let look = try await look(expect: Condition(.textPresent, text: "Clicks: 13")).get()
+        #expect(try await !effect(look))
+        app.change { $0.change(10) { $0.value = .text("Clicks: 14") } }
+        let wrong = try await within { [harness] in await look.effect(until: harness.clock.now + Harness.timeout) }
+        app.change { $0.change(10) { $0.value = .text("Clicks: 13") } }
+        let right = try await within { [harness] in await look.effect(until: harness.clock.now + Harness.timeout) }
+        #expect(wrong != right && right == .verified(Observation("the expected condition holds")))
+    }
+
     @Test(arguments: ["AXPopUpButton", "AXMenuButton", "AXComboBox", "AXMenuItem", "AXMenuBarItem"])
     func whatOpensAMenuIsNeverClicked(_ role: String) async throws {
         addCanvas(role)
         #expect(try await error(look()) == .notDispatched(.unsupported))
+    }
+
+    @Test(arguments: ["AXPopUpButton", "AXMenuButton", "AXComboBox", "AXMenuItem", "AXMenuBarItem"], [true, false])
+    func whatOpensAMenuIsNotClickedThroughAnotherView(_ role: String, isUnderThePoint: Bool) async throws {
+        let (outer, inner) = isUnderThePoint ? ("AXGroup", role) : (role, "AXGroup")
+        app.add(9, outer, label: isUnderThePoint ? "Canvas" : nil)
+        app.add(10, inner, label: isUnderThePoint ? nil : "Canvas", to: 9)
+        app.change { $0.hit = 10 }
+        #expect(try await error(look()) == .notDispatched(.unsupported))
+        #expect(try await error(look(.scroll)) == nil)
     }
 
     @Test func anotherControlAtThePointIsNotClicked() async throws {
@@ -127,6 +162,25 @@ import Testing
         let first = try await test.look().get()
         test.app.change { $0.hit = FakeApp.humanWindow }
         #expect(try await test.error(test.again(first)) == .notDispatched(.otherControl))
+    }
+
+    /// After an approval, also a text that does not tell the view from others.
+    @Test(arguments: [AXEventKind.click, .scroll], [true, false])
+    func theTextsAroundTheViewAreComparedWhenTheyMustBeUnchanged(_ kind: AXEventKind, mustBeUnchanged: Bool) async throws {
+        app.add(40, "AXGroup")
+        app.add(41, "AXStaticText", value: .text("Alice"), to: 40)
+        app.add(9, "AXGroup")
+        app.add(11, "AXStaticText", value: .text("Draft"), to: 9)
+        app.add(10, "AXGroup", label: "Canvas", to: 9)
+        app.change { $0.hit = 10 }
+        let ref = try await harness.ref("Canvas")
+        if mustBeUnchanged { #expect(try await error(look(kind, at: .element(ref), mustBeUnchanged: true)) != nil, "nobody has judged it yet") }
+        _ = try await harness.signals(ref)
+        let first = try await look(kind, at: .element(ref), mustBeUnchanged: mustBeUnchanged).get()
+        let same = try await again(first).get()
+        #expect([first.texts, same.texts] == (mustBeUnchanged ? [.compared, .compared] : [.notCompared, .notCompared]))
+        app.change { $0.change(41) { $0.value = .text("Bob") } }
+        #expect(try await error(again(first)) == (mustBeUnchanged ? .notDispatched(.surroundingsChanged) : nil))
     }
 
     @Test func aScrollIsProvenOnlyByThePositionOfTheBar() async throws {

@@ -20,7 +20,7 @@ struct SeatTracesTests {
         let acting = Fixture.acting(seat, target)
         #expect(board([.opened(seat), acting]).seats == [.init(id: seat, lease: Fixture.window, activity: .acting(.click), target: target)])
         let done = CursorEvent.finished(Fixture.receipt(seat, .refused(.busy)))
-        #expect(board([.opened(seat), acting, done]).seats == [.init(id: seat, lease: Fixture.window, activity: .refused, target: target)])
+        #expect(board([.opened(seat), acting, done]).seats == [.init(id: seat, lease: Fixture.window, activity: .refused(.busy), target: target)])
         #expect(board([.opened(seat), acting, done, Fixture.acting(seat, nil)])[seat]?.target == target)
     }
 

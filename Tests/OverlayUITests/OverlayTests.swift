@@ -13,7 +13,8 @@ struct OverlayTests {
         #expect(overlay.activity == OverlayActivity(displayLinks: 0, timers: 0))
         let marker = try await harness.prompt.ask()
         let waiting = try await harness.prompt.ask()
-        #expect(overlay.activity.timers == 1)
+        // Until the prompt closes, and until a click on it counts.
+        #expect(overlay.activity.timers == 2)
         let control = harness.control
         control.emit(.opened(seat))
         control.emit(.leased(seat, Fixture.window))
@@ -41,7 +42,7 @@ struct OverlayTests {
         #expect(surface.isClosed)
         #expect(harness.cursors.surface(slot: 0) == nil)
         #expect(overlay.activity.displayLinks == 0)
-        #expect(harness.titles.contains("No agents connected"))
+        #expect(!harness.overlay.menuItems.contains { $0.identifier == MenuPart.agent })
     }
 
     @Test func aRenamedSeatShowsItsNewName() {
@@ -49,7 +50,10 @@ struct OverlayTests {
         harness.apply(.leased(seat, Fixture.window))
         harness.directory.names[seat] = "Writer\u{202E}\n" + String(repeating: "x", count: 100)
         harness.apply(Fixture.acting(seat, .point(WindowPoint(x: 10, y: 20))))
-        #expect(harness.cursors.surface(slot: 0)?.style.name == "Writer " + String(repeating: "x", count: 17) + "\u{2026}")
+        #expect(harness.cursors.surface(slot: 0)?.style.name == "1 \u{2068}Writer " + String(repeating: "x", count: 17) + "\u{2026}\u{2069}")
+        harness.directory.names[seat] = nil
+        harness.apply(Fixture.acting(seat, .point(WindowPoint(x: 10, y: 30))))
+        #expect(harness.cursors.surface(slot: 0)?.style.name == "Agent 1")
     }
 
     @Test func aDisplayChangePutsCursorsBackOnTheirWindows() {
@@ -59,7 +63,49 @@ struct OverlayTests {
             appName: "Editor", title: "Notes", frame: CGRect(x: 0, y: 0, width: 200, height: 100)
         )
         overlay.displaysChanged()
-        #expect(harness.cursors.surface(slot: 0)?.tip == CGPoint(x: 100, y: 50))
+        #expect(harness.cursors.surface(slot: 0)?.tip == CGPoint(x: 188, y: 12))
+    }
+
+    @Test func aCursorShowsWhatItsAgentDoes() async throws {
+        func state() -> CursorStyle.State? { harness.cursors.surface(slot: 0)?.style.state }
+        harness.apply(.opened(seat))
+        harness.apply(.leased(seat, Fixture.window))
+        #expect(state() == .idle)
+        harness.apply(Fixture.acting(seat, nil))
+        #expect(state() == .acting)
+        let request = try await harness.prompt.ask()
+        #expect(state() == .waiting)
+        harness.prompt.settle()
+        harness.prompt.click(.approve)
+        #expect(state() == .acting)
+        harness.apply(.stopped(epoch: 1))
+        #expect(state() == .stopped)
+        harness.apply(.resumed)
+        #expect(state() == .acting)
+        _ = try await within { await request.value }
+    }
+
+    @Test func aCursorStandsOnlyWhereItsWindowIsSeen() throws {
+        let place = CGRect(x: 100, y: 100, width: 400, height: 300)
+        let own = WindowStack.Entry(window: Fixture.window, frame: place)
+        func other(_ frame: CGRect) -> WindowStack.Entry { WindowStack.Entry(window: Fixture.otherWindow, frame: frame) }
+        harness.apply(.opened(seat))
+        harness.apply(.leased(seat, Fixture.window))
+        harness.apply(Fixture.acting(seat, .point(WindowPoint(x: 10, y: 20))))
+        let covering = CGRect(x: 0, y: 0, width: 150, height: 150), beside = CGRect(x: 300, y: 100, width: 900, height: 300)
+        let cases: [(entries: [WindowStack.Entry], isSeen: Bool)] = [
+            ([own], true), ([other(covering), own], false), ([own, other(covering)], true), ([other(beside), own], true), ([other(beside)], false),
+            ([], false),
+        ]
+        for (entries, isSeen) in cases {
+            harness.directory.stack = WindowStack(entries)
+            overlay.windowsChanged()
+            #expect((harness.cursors.surface(slot: 0)?.tip != nil) == isSeen, "\(entries)")
+            #expect(harness.titles.contains("Agent 1"))
+        }
+        harness.directory.stack = .unknown
+        overlay.windowsChanged()
+        #expect(harness.cursors.surface(slot: 0)?.tip == CGPoint(x: 110, y: 120))
     }
 
     @Test func shuttingDownDeniesPromptsAndRemovesCursors() async throws {
@@ -114,7 +160,7 @@ struct OverlayTests {
         let overlay = SeatOverlay(
             control: harness.control, clock: InstantClock(), names: names, deck: harness.cursors.deck, ticker: harness.cursors.ticker,
             registrar: harness.registrar, prompts: center, promptPanel: panel,
-            permissions: PermissionCenter(access: FakePermissionAccess()), appItems: { [] }
+            permissions: PermissionCenter(access: FakePermissionAccess())
         )
         let task = Task { await center.answer(.action(Fixture.request)) }
         try await shown.wait()

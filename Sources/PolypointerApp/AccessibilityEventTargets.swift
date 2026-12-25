@@ -10,6 +10,8 @@ struct AccessibilityEventTargets: EventTargets {
         let look: AXEventLook
         var identity: String { look.identity }
         var point: CGPoint { look.point }
+        var texts: TextsLook { look.texts }
+        var endedAt: Moment { look.endedAt }
 
         func again(until deadline: Moment) async throws(ActionError) -> any EventLook { Look(look: try await look.again(until: deadline)) }
         func effect(until deadline: Moment) async -> Proof { await look.effect(until: deadline) }
@@ -18,8 +20,9 @@ struct AccessibilityEventTargets: EventTargets {
     let driver: AccessibilityDriver
 
     func look(
-        at target: Target, in window: WindowRef, toClick: Bool, expect: Condition?, until deadline: Moment
+        at target: Target, in window: WindowRef, toClick: Bool, expect: Condition?, mustBeUnchanged: Bool, until deadline: Moment
     ) async throws(ActionError) -> any EventLook {
-        Look(look: try await driver.look(before: toClick ? .click : .scroll, at: target, in: window, expect: expect, until: deadline))
+        Look(look: try await driver.look(
+            before: toClick ? .click : .scroll, at: target, in: window, expect: expect, mustBeUnchanged: mustBeUnchanged, until: deadline))
     }
 }

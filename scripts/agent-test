@@ -99,6 +99,12 @@ PROBES = os.path.join(APPS, "PolypointerProbes") + os.sep
 DRIVER = os.path.join(PROBES, "ProbeDriver.app")
 RELAY = os.path.join(APPS, "Polypointer.app", "Contents", "Helpers", "SeatRelay")
 HOST_LIMIT = 60
+# The most tokens that the first answer may have taken in, fresh and from the cache together. Written down on 2026-12-25, before any run with
+# the login since the isolation passed. The trial kept no size, so this was read and not measured. omo's instructions have 10,500 characters,
+# and all that omo, Claude Code, the five tools and the task add was taken for 5,500; with three characters for a token, which is few, both are under
+# 6,000 tokens. The product's own instructions and tools have 13,500 characters more, so 4,500 tokens. Each bound lies 3,000 above that. What is
+# smaller than the distance to the bound is not noticed. A trial now tells the size of its requests.
+FIRST_ANSWER = {"rehearsal": 9000, "scenario": 13500}
 EX_UNAVAILABLE, EX_NOT_RUN = 69, 75
 
 
@@ -489,6 +495,7 @@ class Agent:
         self.turns, self.calls, self.troubles, self.answers = 0, [], [], {}
         self.surfaces = self.settled = self.ended = self.over = False
         self.level, self.said, self.usage, self.seconds = None, "", {}, 0.0
+        self.tokens, self.most_at_first = [], None
         require_nothing_above(os.path.join(neutral, "agent"))
         # Only this user can open it. It holds the two files below and nothing else.
         self.place = place = tempfile.mkdtemp(prefix="pp-agent-", dir=neutral)
@@ -523,8 +530,9 @@ class Agent:
         if servers != [(SERVER, "connected", tools)]:
             raise Stop(1, f"agent {self.name} has other servers or tools than it should: {servers}")
 
-    def work(self, task, seconds, turns):
+    def work(self, task, seconds, turns, most_at_first=None):
         """Returns when the agent is done or over a limit. Then nothing it asked for is still open."""
+        self.most_at_first = most_at_first
         started = time.monotonic()
         self._send({"id": "task", "type": "prompt", "message": task})
         with self.changed:
@@ -558,7 +566,7 @@ class Agent:
 
     def report(self):
         return {"agent": self.name, "provider": PROVIDER, "model": MODEL, "level": self.level, "turns": self.turns,
-                "seconds": round(self.seconds, 1), "usage": self.usage, "overLimit": self.over, "said": self.said,
+                "seconds": round(self.seconds, 1), "usage": self.usage, "tokens": self.tokens, "overLimit": self.over, "said": self.said,
                 "troubles": self.troubles, "calls": self.calls}
 
     def _wait(self, holds, limit, otherwise):
@@ -627,8 +635,16 @@ class Agent:
         if message.get("stopReason") == "error":
             self.troubles.append(f"the model did not answer: {str(message.get('errorMessage'))[:300]}")
         self.level = message.get("thinkingLevel")
-        for part in ("input", "output", "cacheRead", "cacheWrite"):
-            self.usage[part] = self.usage.get(part, 0) + (message.get("usage") or {}).get(part, 0)
+        self.tokens.append({part: (message.get("usage") or {}).get(part, 0) for part in ("input", "output", "cacheRead", "cacheWrite")})
+        for part, count in self.tokens[-1].items():
+            self.usage[part] = self.usage.get(part, 0) + count
+        if len(self.tokens) == 1 and self.most_at_first:
+            taken = sum(self.tokens[0][part] for part in ("input", "cacheRead", "cacheWrite"))
+            if not taken:
+                self.troubles.append("omo does not tell the tokens of the first answer, so foreign text would not be noticed")
+            elif taken > self.most_at_first:
+                self.troubles.append(f"the first answer took in {taken} tokens, more than {self.most_at_first}, so text or tools of somebody else "
+                                     "may have been sent")
         texts = [part["text"] for part in message["content"] if part["type"] == "text"]
         self.said = "\n".join(texts) or self.said
 
@@ -1050,7 +1066,7 @@ def play(host, place, make_agent, count):
             if not host.ask({"cmd": "agent", "pid": agent.process.pid}, "expected")["ok"]:
                 raise Stop(1, "the host does not take the agent for one of this run")
         together([lambda agent=agent: agent.begin(len(TOOLS)) for agent in agents])
-        together([lambda agent=agent, one=one: agent.work(one["task"], one["seconds"], one["turns"])
+        together([lambda agent=agent, one=one: agent.work(one["task"], one["seconds"], one["turns"], FIRST_ANSWER["scenario"])
                   for agent, one in zip(agents, order["orders"])])
     except Stop:
         if host.ended:
@@ -1141,7 +1157,7 @@ def rehearse(options):
         agent = Agent("1", directory, stand_in_server(directory), omo)
         try:
             agent.begin(len(REHEARSAL_TOOLS))
-            agent.work(REHEARSAL_TASK, seconds=180, turns=15)
+            agent.work(REHEARSAL_TASK, seconds=180, turns=15, most_at_first=FIRST_ANSWER["rehearsal"])
         finally:
             agent.end()
         with open(os.path.join(directory, "calls.jsonl")) as f:
@@ -1651,6 +1667,7 @@ def trial(find=programs, person=pwd.getpwuid(os.getuid()).pw_dir):
         sent = [{**request, "headers": headers} for request, headers in zip(model.requests, model.headers)]
         problems = judge_trial(model.requests, kept, home, agent.report()) + known.foreign(sent) + faults + started.changes()
         seen = [*describe_trial(model.requests, model.others, before, home), known.describe(),
+                f"characters of the requests: {', '.join(str(len(json.dumps(request, ensure_ascii=False))) for request in model.requests) or 'none'}",
                 f"fields of the requests: {', '.join(sorted({name for request in model.requests for name in request}))}",
                 f"headers of the requests: {', '.join(sorted({name for headers in model.headers for name in headers}))}", *(
             f"sent about the person or the Mac: {name}, {count} times" for name, count in sorted(facts.sent.items())), *lines]

@@ -89,6 +89,7 @@ def invented_omo(case):
             answer([{"type": "text", "text": "Done."}], **{
                 "otherModel": {"model": "claude-other"}, "otherProvider": {"provider": "anthropic"},
                 "noAnswer": {"stopReason": "error", "errorMessage": "rate limited"},
+                "muchText": {"usage": {"input": 3000, "output": 1, "cacheRead": 3000, "cacheWrite": 3001}}, "noTokens": {"usage": None},
             }.get(case, {}))
             tell("agent_settled")
 
@@ -249,13 +250,13 @@ def install(case, place, versions=("5.1.187", "2.1.357")):
     return omo, claude
 
 
-def run_agent(case, seconds=20.0, turns=10):
+def run_agent(case, seconds=20.0, turns=10, most_at_first=None):
     # The sandbox knows only real paths, and the usual temporary directory lies behind a link.
     with tempfile.TemporaryDirectory(dir=t.SCRATCH) as directory:
         agent = t.Agent("1", directory, ["/usr/bin/true"], isolated(case, a_home(f"{directory}/home")))
         try:
             agent.begin(9)
-            agent.work("a task", seconds, turns)
+            agent.work("a task", seconds, turns, most_at_first)
         finally:
             agent.end()
         assert agent.process.poll() is not None
@@ -673,6 +674,10 @@ def the_agent():
     for case, words in [("otherServer", "mail"), ("notConnected", "degraded"), ("neverStarts", "settings cannot be read")]:
         yield f"an agent does not begin: {case}", words in why_it_did_not_begin(case)
     turns, late = run_agent("manyTurns"), run_agent("silent", seconds=0.2)
+    yield "the tokens of each answer are kept", good["tokens"] == [{"input": 1, "output": 2, "cacheRead": 0, "cacheWrite": 0}]
+    for case, words in {"good": None, "muchText": "9001 tokens, more than 9000", "noTokens": "does not tell the tokens"}.items():
+        troubles = run_agent(case, most_at_first=9000)["troubles"]
+        yield f"the first answer is held to its bound: {case}", troubles == [] if words is None else len(troubles) == 1 and words in troubles[0]
     yield "too many turns end it", turns["overLimit"] and turns["troubles"] == []
     yield "too much time ends it", late["overLimit"] and late["troubles"] == []
 

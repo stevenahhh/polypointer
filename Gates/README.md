@@ -163,6 +163,8 @@ log.finish()                                      // the run did what it set out
   the same. A `go` holds only for views that accept the first click; the name says so, because the capability is
   read by its name. Survey logs have the setting `series: survey` and never count;
   a double click and a right click are only there.
+  Measured in ProbeTarget only, on one Mac with one display. Not measured: more than three clicks in a row, clicks
+  closer together than about 0.55 s, a button in a window that is already the main one.
 - key-hold: write one trial per Korean sentence, in the negative control too. One long trial would
   exceed `maxTrialSeconds`, and in this gate that decides the verdict.
 - key-hold and key-hold-private (todo 4): a replayed key that lost its tag looks exactly like the

@@ -24,12 +24,18 @@ import Testing
     }
 
     @Test func aTitleThatCannotBeReadIsUnreadWhereTheAttributesAreRead() throws {
-        #expect(try origins(["AXTitle": failed(.failure)]) == [.init(part: "label", place: "attributes(from:)")])
+        #expect(try origins(["AXTitle": failed(.cannotComplete)]) == [.init(part: "label", place: "attributes(from:)")])
         #expect(try origins(["AXIdentifier": failed(.illegalArgument)]) == [.init(part: "identifier", place: "attributes(from:)")])
     }
 
+    @Test func aNameThatTheAppAnswersWithFailureIsNamedAsUnansweredAndNotAsUnread() throws {
+        #expect(try origins(["AXDescription": failed(.failure), "AXIdentifier": failed(.failure)])
+            == [.init(part: "identifier", place: "attributes(from:)", state: "unanswered"), .init(part: "label", place: "attributes(from:)", state: "unanswered")])
+    }
+
     @Test func aPlaceholderOrTitleElementThatCannotBeReadIsUnreadWhereAnElementIsNamed() throws {
-        #expect(try origins(["AXPlaceholderValue": failed(.failure)]) == [.init(part: "label", place: "labelled")])
+        #expect(try origins(["AXPlaceholderValue": failed(.illegalArgument)]) == [.init(part: "label", place: "labelled")])
+        #expect(try origins(["AXPlaceholderValue": failed(.failure)]) == [.init(part: "label", place: "labelled", state: "unanswered")])
         #expect(try origins(["AXTitleUIElement": failed(.cannotComplete)]) == [.init(part: "label", place: "labelled")])
     }
 
@@ -42,7 +48,7 @@ import Testing
     }
 
     @Test func eachPartIsNamedOnceAtItsFirstPlace() throws {
-        let found = try origins(["AXTitle": failed(.failure), "AXPlaceholderValue": failed(.failure)], value: .failure(AXCallFailure(.failure)))
+        let found = try origins(["AXTitle": failed(.cannotComplete), "AXPlaceholderValue": failed(.failure)], value: .failure(AXCallFailure(.failure)))
         #expect(found == [.init(part: "label", place: "attributes(from:)"), .init(part: "value", place: "value read")])
     }
 }

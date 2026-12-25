@@ -69,13 +69,17 @@ public struct ObservedElement: Hashable, Sendable {
     public let label: String?
     public let value: String?
     public let frame: WindowFrame?
+    /// The app does not answer when it is asked for the name of the element, so `label` is nil. The element can be addressed, and
+    /// the agent is told that its name cannot be read.
+    public let isNameUnanswered: Bool
 
-    public init(ref: ElementRef, role: String, label: String?, value: String?, frame: WindowFrame?) {
+    public init(ref: ElementRef, role: String, label: String?, value: String?, frame: WindowFrame?, isNameUnanswered: Bool = false) {
         self.ref = ref
         self.role = role
         self.label = label
         self.value = value
         self.frame = frame
+        self.isNameUnanswered = isNameUnanswered
     }
 }
 

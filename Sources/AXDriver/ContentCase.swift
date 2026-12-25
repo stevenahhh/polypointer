@@ -7,6 +7,10 @@ import SystemKit
     public struct Origin: Sendable, Equatable {
         public let part: String
         public let place: String
+        /// "unread" refuses, "unanswered" is the state of an app that answers kAXErrorFailure as it does every time.
+        public let state: String
+
+        public init(part: String, place: String, state: String = "unread") { (self.part, self.place, self.state) = (part, place, state) }
     }
 
     /// The attributes that the driver asks of every element with one question, and the children.
@@ -28,18 +32,22 @@ extension LiveAccessibilityCalls {
         found: [String: AnyObject], value: Result<AXContent?, AXCallFailure>
     ) throws(AXCallFailure) -> [ContentCase.Origin] {
         var origins: [ContentCase.Origin] = []
-        var known: Set<AXPart> = []
-        func add(_ parts: Set<AXPart>, _ place: String) {
-            for part in parts.subtracting(known).sorted(by: { "\($0)" < "\($1)" }) { origins.append(ContentCase.Origin(part: "\(part)", place: place)) }
-            known.formUnion(parts)
+        var known: [String: Set<AXPart>] = [:]
+        func add(_ parts: Set<AXPart>, _ place: String, _ state: String) {
+            for part in parts.subtracting(known[state] ?? []).sorted(by: { "\($0)" < "\($1)" }) {
+                origins.append(ContentCase.Origin(part: "\(part)", place: place, state: state))
+            }
+            known[state, default: []].formUnion(parts)
         }
         let read = try Self.attributes(from: found)
-        add(read.unread, "attributes(from:)")
+        add(read.unread, "attributes(from:)", "unread")
+        add(read.unanswered, "attributes(from:)", "unanswered")
         let labelled = try labelled(read, from: found)
-        add(labelled.unread, "labelled")
+        add(labelled.unread, "labelled", "unread")
+        add(labelled.unanswered, "labelled", "unanswered")
         let content = try NodeContent(labelled, value)
-        add(content.unread, "value read")
-        add(content.asProof().unread, "PassingText.asProof")
+        add(content.unread, "value read", "unread")
+        add(content.asProof().unread, "PassingText.asProof", "unread")
         return origins
     }
 }

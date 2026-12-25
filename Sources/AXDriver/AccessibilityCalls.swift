@@ -16,6 +16,12 @@ struct AXCallFailure: Error, Hashable {
     /// Not a code of the system.
     static let ownProcess = AXCallFailure(code: .min)
 
+    /// kAXErrorFailure, "A system error occurred": what AppKit answers, always, for the description and the identifier of a plain text view
+    /// in a scroll view, while it tells its role, value and the rest (screen run 19). The element did not tell; that is no more than that,
+    /// and it is the same at every look. It counts only for an attribute that names an element, and only in a read that gave the role. Every
+    /// other number, and every other attribute, stays unread.
+    var isUnanswered: Bool { code == AXError.failure.rawValue }
+
     /// Whether the element simply does not have what was asked for.
     var isAbsence: Bool {
         [AXError.noValue, .attributeUnsupported, .actionUnsupported, .notImplemented].contains { $0.rawValue == code }
@@ -53,6 +59,9 @@ struct AXAttributes: Hashable, Sendable {
     var frame: CGRect?
     /// What the element has but did not tell. It reads as nothing above, or as enabled.
     var unread: Set<AXPart> = []
+    /// The name or identifier that the app answers with kAXErrorFailure, as it does every time. Only an equal state at both looks is the same
+    /// element. It reads as nothing above, like a name that the element does not have, and it is never safer than one.
+    var unanswered: Set<AXPart> = []
 }
 
 typealias AXChildren = Result<(elements: [AXElement], isAll: Bool), AXCallFailure>
@@ -145,7 +154,8 @@ struct LiveAccessibilityCalls: AccessibilityCalls {
     /// With the name that another element or the placeholder gives, when the element has none of its own.
     func labelled(_ attributes: AXAttributes, from found: [String: AnyObject]) throws(AXCallFailure) -> AXAttributes {
         var attributes = attributes
-        guard attributes.label == nil, !attributes.unread.contains(.label) else { return attributes }
+        // A name that comes first and is not answered hides every later one: the element has no name, and nobody may take the next as its.
+        guard attributes.label == nil, !attributes.unread.contains(.label), !attributes.unanswered.contains(.label) else { return attributes }
         do {
             attributes.label = try title(from: found[kAXTitleUIElementAttribute])
         } catch {
@@ -154,7 +164,12 @@ struct LiveAccessibilityCalls: AccessibilityCalls {
             return attributes
         }
         let others = attributes.label == nil ? [kAXTitleUIElementAttribute, kAXPlaceholderValueAttribute] : []
-        if others.contains(where: { Self.isUnread($0, in: found) }) { attributes.unread.insert(.label) }
+        if others.contains(where: { Self.isUnread($0, in: found, naming: true) }) {
+            attributes.unread.insert(.label)
+        } else if others.contains(where: { Self.isUnanswered($0, in: found) }) {
+            attributes.unanswered.insert(.label)
+            return attributes
+        }
         attributes.label = attributes.label ?? Self.string(kAXPlaceholderValueAttribute, in: found)
         return attributes
     }
@@ -165,8 +180,12 @@ struct LiveAccessibilityCalls: AccessibilityCalls {
 
     /// An attribute that could not be read is an error value in its place, and so is one that the
     /// element does not have.
-    private static func isUnread(_ name: String, in found: [String: AnyObject]) -> Bool {
-        error(in: found[name]).map { !$0.isAbsence } ?? false
+    private static func isUnread(_ name: String, in found: [String: AnyObject], naming: Bool = false) -> Bool {
+        error(in: found[name]).map { !$0.isAbsence && !(naming && $0.isUnanswered) } ?? false
+    }
+
+    private static func isUnanswered(_ name: String, in found: [String: AnyObject]) -> Bool {
+        error(in: found[name])?.isUnanswered == true
     }
 
     static func attributes(from found: [String: AnyObject]) throws(AXCallFailure) -> AXAttributes {
@@ -177,6 +196,8 @@ struct LiveAccessibilityCalls: AccessibilityCalls {
         }
         let subrole = string(kAXSubroleAttribute)
         func isUnread(_ name: String) -> Bool { Self.isUnread(name, in: found) }
+        func isNamingUnread(_ name: String) -> Bool { Self.isUnread(name, in: found, naming: true) }
+        func isUnanswered(_ name: String) -> Bool { Self.isUnanswered(name, in: found) }
         var attributes = AXAttributes(role: role, subrole: subrole)
         attributes.isSecure = subrole == kAXSecureTextFieldSubrole || isUnread(kAXSubroleAttribute)
         attributes.label = string(kAXTitleAttribute) ?? string(kAXDescriptionAttribute)
@@ -185,11 +206,18 @@ struct LiveAccessibilityCalls: AccessibilityCalls {
         attributes.isSelected = found[kAXSelectedAttribute] as? Bool
         attributes.isExpanded = found[kAXExpandedAttribute] as? Bool ?? found[kAXDisclosingAttribute] as? Bool
         // The first name that an element has counts, so one that is unread hides which it would be.
-        if isUnread(kAXTitleAttribute) || attributes.label == nil && isUnread(kAXDescriptionAttribute) {
+        if isNamingUnread(kAXTitleAttribute) || attributes.label == nil && isNamingUnread(kAXDescriptionAttribute) {
             attributes.label = nil
             attributes.unread.insert(.label)
+        } else if isUnanswered(kAXTitleAttribute) || attributes.label == nil && isUnanswered(kAXDescriptionAttribute) {
+            attributes.label = nil
+            attributes.unanswered.insert(.label)
         }
-        if isUnread(kAXIdentifierAttribute) { attributes.unread.insert(.identifier) }
+        if isNamingUnread(kAXIdentifierAttribute) {
+            attributes.unread.insert(.identifier)
+        } else if isUnanswered(kAXIdentifierAttribute) {
+            attributes.unanswered.insert(.identifier)
+        }
         if isUnread(kAXEnabledAttribute) { attributes.unread.insert(.isEnabled) }
         if isUnread(kAXSelectedAttribute) { attributes.unread.insert(.isSelected) }
         if isUnread(kAXExpandedAttribute) || attributes.isExpanded == nil && isUnread(kAXDisclosingAttribute) {

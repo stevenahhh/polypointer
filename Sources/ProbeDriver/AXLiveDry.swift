@@ -13,19 +13,20 @@ import SystemKit
 /// the engine: the lease, the risk check and the permit come before it, and the ticket after.
 ///
 /// What each case has to show is fixed in `Expected`, before any run: `press` and `text` no refusal at all, `replaced` the refusal
-/// `staleElement` first and at `checkPath`, `sameApp` the refusal `commandGoesElsewhere` first and at `askPerson`. The other windows
-/// only list. The exit code is 0 when the four hold.
+/// `staleElement` first, at the tab bar or at the path, whichever of the two the product asks first (a button directly in the window is
+/// the first element of its path, so the tab bar notices it), `sameApp` the refusal `commandGoesElsewhere` first and at `askPerson`.
+/// The other windows only list. The exit code is 0 when the four hold.
 enum AXLiveDry {
     enum Expected: Equatable {
         case nothing
-        case refusal(ActionError, at: String)
+        case refusal(ActionError, at: [String])
         case listOnly
     }
 
     static func holds(_ found: [DryFinding], _ expected: Expected) -> Bool {
         switch expected {
         case .nothing: found.isEmpty
-        case .refusal(let error, let check): found.first.map { $0.refusal == error && $0.check == check } ?? false
+        case .refusal(let error, let checks): found.first.map { $0.refusal == error && checks.contains($0.check) } ?? false
         case .listOnly: true
         }
     }
@@ -55,7 +56,7 @@ enum AXLiveDry {
         Case(name: "press", expected: .nothing, pick: { $0.role == "AXButton" && $0.label == "Press" }, intent: click),
         Case(name: "text", expected: .nothing, pick: { $0.role == "AXTextField" }, intent: type),
         Case(
-            name: "replaced", expected: .refusal(.notDispatched(.staleElement), at: "checkPath"),
+            name: "replaced", expected: .refusal(.notDispatched(.staleElement), at: ["outsideOfTabBar", "checkPath"]),
             pick: { $0.role == "AXButton" && $0.label == "Press" }, intent: click, exchanges: true),
     ]
 
@@ -69,7 +70,7 @@ enum AXLiveDry {
     ]
 
     private static let sameApp = Case(
-        name: "sameApp", expected: .refusal(.notDispatched(.commandGoesElsewhere), at: "askPerson"),
+        name: "sameApp", expected: .refusal(.notDispatched(.commandGoesElsewhere), at: ["askPerson"]),
         pick: { $0.role == "AXButton" && $0.label == "Press" }, intent: click)
 
     @MainActor
@@ -152,7 +153,7 @@ enum AXLiveDry {
         }
         let state = await session.request(["cmd": "state"])
         detail["state"] = ["key": state?.string("key") ?? "none", "main": state?.string("main") ?? "none", "active": state?.bool("active") ?? false]
-        detail["findings"] = found.map { row($0, origins: { element in (ContentCase.origins(of: element.raw) ?? []).map { "\($0.part) @ \($0.place)" } }) }
+        detail["findings"] = found.map { row($0, origins: { element in (ContentCase.origins(of: element.raw) ?? []).map { "\($0.part) \($0.state) @ \($0.place)" } }) }
         let passes = isAsked && holds(found, each.expected)
         let metrics: [String: Double] = ["findings": Double(found.count), "asked": isAsked ? 1 : 0]
         if !passes && each.expected != .listOnly { trial.fail(metrics) }

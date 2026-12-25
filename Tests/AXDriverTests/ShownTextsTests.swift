@@ -190,20 +190,26 @@ import Testing
         #expect(told.texts?.contains { $0.contains("Role") } == false)
     }
 
-    /// In a window with a list the driver does not compare every text. The person saw this one, so it counts, before the
-    /// action and during its last look.
+    /// In a window with a list the driver compares only the nearest texts and some fields. An amount is shown from farther
+    /// away, so it counts as well, with the text that names it, before the action and during its last look.
     @Test(arguments: ["AXTextArea", "AXTextField", "AXPopUpButton"], [true, false])
-    func whatThePromptShowsIsCompared(role: String, isOwn: Bool) async throws {
+    func whatThePromptShowsIsCompared(role: String, changesLabel: Bool) async throws {
         for isBefore in [true, false] {
             let harness = Harness(), app = harness.app
             app.add(29, "AXTable")
             app.add(40, "AXGroup")
-            app.add(41, "AXStaticText", value: .text("Amount"), to: 40)
-            app.add(42, role, label: isOwn ? "Amount" : nil, value: .text("5"), to: 40)
-            app.addButton(43, "Send", to: 40)
+            for (id, text) in [(Int32(41), "To Kim"), (42, "Amount"), (44, "Free"), (45, "Safe"), (46, "Fast")] {
+                app.add(id, "AXStaticText", value: .text(text), to: 40)
+                if id == 42 { app.add(43, role, value: .text("5"), to: 40) }
+            }
+            app.add(47, "AXTextField", label: "Memo", value: .text("lunch"), to: 40)
+            app.add(48, "AXTextField", label: "Bank", value: .text("First"), to: 40)
+            app.addButton(49, "Send", to: 40)
             let ref = try await harness.ref("Send")
             #expect(try await harness.signals(ref).surroundingsWithValues.texts?.contains("Amount: 5") == true)
-            let change: @Sendable () -> Void = { app.change { state in state.change(42) { $0.value = .text("5000") } } }
+            let change: @Sendable () -> Void = {
+                app.change { state in state.change(changesLabel ? 42 : 43) { $0.value = .text(changesLabel ? "Fee" : "5000") } }
+            }
             if isBefore { change() } else { harness.validity.during(1, change) }
             #expect(try await harness.perform(.click(.element(ref)), mustBeUnchanged: true).error == .notDispatched(.surroundingsChanged), "\(isBefore)")
             #expect(app.pressed.isEmpty)

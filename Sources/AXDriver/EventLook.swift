@@ -12,12 +12,15 @@ public struct AXEventLook: Sendable {
     public let identity: String
     /// From the upper left corner of the window.
     public let point: CGPoint
+    /// Whether this look compared the texts around the target with those of the last rating.
+    public var texts: TextsLook { last.texts }
 
     fileprivate let driver: AccessibilityDriver
     fileprivate let kind: AXEventKind
     fileprivate let place: Target
     fileprivate let window: WindowRef
     fileprivate let expect: Condition?
+    fileprivate let mustBeUnchanged: Bool
     fileprivate let target: Referenced
     fileprivate let changes: Changes
     fileprivate let first: LookBefore
@@ -28,11 +31,11 @@ public struct AXEventLook: Sendable {
         do {
             return try await driver.lanes.withTurn(for: window.pid, until: deadline) { turn in
                 try await turn.call(until: deadline) {
-                    let (now, point) = try driver.lookForEvent(kind, at: place, on: target, in: window, expect: expect, after: first)
+                    let (now, point) = try driver.lookForEvent(kind, at: place, on: target, in: window, expect: expect, mustBeUnchanged, after: first)
                     guard abs(point.x - self.point.x) < 1, abs(point.y - self.point.y) < 1 else { throw Problem.stale }
                     return AXEventLook(
                         identity: identity, point: self.point, driver: driver, kind: kind, place: place, window: window, expect: expect,
-                        target: target, changes: changes, first: first, last: now
+                        mustBeUnchanged: mustBeUnchanged, target: target, changes: changes, first: first, last: now
                     )
                 }
             }
@@ -54,8 +57,9 @@ public struct AXEventLook: Sendable {
 }
 
 extension AccessibilityDriver {
+    /// With `mustBeUnchanged` every look compares the texts around the target, as before a press after an approval.
     public func look(
-        before kind: AXEventKind, at place: Target, in window: WindowRef, expect: Condition?, until deadline: Moment
+        before kind: AXEventKind, at place: Target, in window: WindowRef, expect: Condition?, mustBeUnchanged: Bool, until deadline: Moment
     ) async throws(ActionError) -> AXEventLook {
         let changes = Changes()
         do {
@@ -65,10 +69,10 @@ extension AccessibilityDriver {
                         try? changes.subscribe { try calls.observeChanges(pid: window.pid, $0) }
                         let ref = try reference(for: place, in: window, root: locate(window))
                         guard let target = references.find(ref, in: window) else { throw Problem.stale }
-                        let (first, point) = try lookForEvent(kind, at: place, on: target, in: window, expect: expect, after: nil)
+                        let (first, point) = try lookForEvent(kind, at: place, on: target, in: window, expect: expect, mustBeUnchanged, after: nil)
                         return AXEventLook(
                             identity: ref.token, point: point, driver: self, kind: kind, place: place, window: window, expect: expect,
-                            target: target, changes: changes, first: first, last: first
+                            mustBeUnchanged: mustBeUnchanged, target: target, changes: changes, first: first, last: first
                         )
                     }
                 }
@@ -79,9 +83,11 @@ extension AccessibilityDriver {
     }
 
     fileprivate func lookForEvent(
-        _ kind: AXEventKind, at place: Target, on target: Referenced, in window: WindowRef, expect: Condition?, after first: LookBefore?
+        _ kind: AXEventKind, at place: Target, on target: Referenced, in window: WindowRef, expect: Condition?, _ mustBeUnchanged: Bool,
+        after first: LookBefore?
     ) throws -> (LookBefore, CGPoint) {
-        guard let look = try look(kind == .click ? .clickByEvent : .scrollByEvent, on: target, in: window, expect: expect, mustBeUnchanged: false, after: first)
+        guard let look = try look(
+            kind == .click ? .clickByEvent : .scrollByEvent, on: target, in: window, expect: expect, mustBeUnchanged: mustBeUnchanged, after: first)
         else { throw Problem.stale }
         do {
             let element = try calls.attributes(of: target.element)
@@ -109,13 +115,19 @@ extension AccessibilityDriver {
         for _ in 0..<limits.depth {
             guard let element = next else { break }
             if element == target.element {
-                guard try !isClick || !target.path.dropLast().contains(where: { try calls.canPress($0) }) else { throw Problem.otherControl }
+                if isClick { for outer in target.path.dropLast() { try requireNoControl(outer) } }
                 return
             }
-            if isClick, try calls.canPress(element) { break }
+            if isClick { try requireNoControl(element) }
             next = try calls.element(.parent, of: element)
         }
         throw Problem.otherControl
+    }
+
+    /// Not every control that opens a menu has a press action.
+    private func requireNoControl(_ element: AXElement) throws {
+        if Self.menuRoles.contains(try calls.attributes(of: element).role) { throw Problem.unsupported }
+        if try calls.canPress(element) { throw Problem.otherControl }
     }
 
     /// Whether a click at the target may send a command to another window of its app. A view that is no control sends

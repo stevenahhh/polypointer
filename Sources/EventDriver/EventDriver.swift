@@ -16,10 +16,10 @@ public final class EventDriver: InputBackend {
     /// What was measured at once.
     private static let linesAtOnce = 3
     private static let settleTime = Duration.seconds(1)
-    /// No look here compares the texts around a target with the approved ones, so an approved action is refused.
-    private static let texts = TextsLook.notCompared
     /// An app can come to the front a moment after the click did what it should.
     private static let watchTime = Duration.milliseconds(300)
+    /// How long before the event the person can have begun a switch that shows only after it.
+    private static let switchTime = Duration.milliseconds(500)
 
     private let permission: EventPermission
     private let targets: any EventTargets
@@ -62,49 +62,64 @@ public final class EventDriver: InputBackend {
             throw .notDispatched(.unsupported)
         }
         let first = try await targets.look(
-            at: request.target, in: permit.window, toClick: request.act == .click, expect: request.expect, until: permit.deadline
+            at: request.target, in: permit.window, toClick: request.act == .click, expect: request.expect,
+            mustBeUnchanged: permit.textsMustBeUnchanged, until: permit.deadline
         )
-        // After the first look, which can take seconds in which the person changes something themselves.
-        guard let before = desk.scene(), before.frontApp != nil else { throw .notDispatched(.humanPresent) }
-        guard let place = before.place(of: permit.window) else { throw .notDispatched(.staleElement) }
-        guard place.isOnScreen, let start = place.start else { throw .notDispatched(.unsupported) }
-        guard !memory.isPaused(place.app) else { throw .notDispatched(.clicksDisturbedPerson) }
+        let (_, app, start) = try see(permit.window)
         let view = EventMemory.View(window: permit.window, identity: first.identity)
         if case .click = request.act, memory.ignoresClicks(view) { throw .notDispatched(.ignoresBackgroundClicks) }
 
         let flight = flights.start(for: permit.seat)
         defer { flights.finish(flight, for: permit.seat) }
-        let last: any EventLook
+        let last: any EventLook, before: EventScene
         switch request.act {
         case .click:
             let spot = WindowSpot(window: permit.window, start: start, point: first.point)
             let prepared = try await verify.prepareClick(at: spot, permit)
-            flight.onHurry(prepared.hurry)
-            let stopWatch = permit.stopCheck.whenStopped { flight.hurry() }
+            guard flight.onStop(forget: prepared.forget, hurry: prepared.hurry) else { throw .stopped }
+            let stopWatch = permit.stopCheck.whenStopped {
+                flight.drop()
+                flight.tellWatchdog()
+            }
             defer { stopWatch.end() }
             last = try await first.again(until: permit.deadline)
-            let ticket = try verify.authorize(permit, texts: Self.texts)
+            before = try see(permit.window).scene
+            let ticket = try verify.authorize(permit, texts: last.texts, toPress: true)
             guard flight.beginPosting() else { throw .stopped }
             try verify.click(prepared, ticket)
         case .scroll(let lines):
             last = try await first.again(until: permit.deadline)
+            before = try see(permit.window).scene
             let spot = WindowSpot(window: permit.window, start: start, point: first.point)
-            try scroll(lines, at: spot, permit, flight)
+            try scroll(lines, at: spot, permit, last.texts, flight)
         }
         // The button is up, so a release has nothing to wait for.
         flights.finish(flight, for: permit.seat)
-        let watched = clock.now + Self.watchTime
+        let posted = clock.now, watched = posted + Self.watchTime
         // Nothing below may say that nothing was dispatched, or another backend would do it again.
         let proof = await last.effect(until: min(clock.now + Self.settleTime, permit.deadline))
         try? await clock.sleep(until: watched)
-        let disturbed = before.disturbances(until: desk.scene(), by: permit.window.pid)
-        if !disturbed.isEmpty { memory.pause(place.app) }
+        let passed = clock.now.sinceOrigin - posted.sinceOrigin
+        let disturbed = before.disturbances(
+            until: desk.scene(since: before.focus.mark), by: permit.window.pid,
+            personMayHaveSwitched: desk.personMayHaveSwitched(within: passed + Self.switchTime))
+        if !disturbed.isEmpty { memory.pause(app) }
         if case .click = request.act { memory.note(view, wasIgnored: proof.isUnverified && disturbed.isEmpty) }
         return Delivery(proof: proof, guardReport: disturbed.isEmpty ? .clean : .violated(disturbed))
     }
 
+    /// Directly before the event once more, because the looks can take seconds in which the person changes something
+    /// themselves, or another agent disturbs them with the same app.
+    private func see(_ window: WindowRef) throws(ActionError) -> (scene: EventScene, app: String, start: ProcessStart) {
+        guard let scene = desk.scene(since: nil), scene.frontApp != nil else { throw .notDispatched(.humanPresent) }
+        guard let place = scene.place(of: window) else { throw .notDispatched(.staleElement) }
+        guard place.isOnScreen, let start = place.start else { throw .notDispatched(.unsupported) }
+        guard !memory.isPaused(place.app) else { throw .notDispatched(.clicksDisturbedPerson) }
+        return (scene, place.app, start)
+    }
+
     private func scroll(
-        _ lines: Int, at spot: WindowSpot, _ permit: borrowing ActionPermit, _ flight: Flight
+        _ lines: Int, at spot: WindowSpot, _ permit: borrowing ActionPermit, _ texts: TextsLook, _ flight: Flight
     ) throws(ActionError) {
         guard flight.beginPosting() else { throw .stopped }
         var left = lines
@@ -112,7 +127,7 @@ public final class EventDriver: InputBackend {
             let step = min(left, Self.linesAtOnce)
             do throws(ActionError) {
                 // Down is negative in an event.
-                try verify.scroll(lines: -step, at: spot, verify.authorize(permit, texts: Self.texts))
+                try verify.scroll(lines: -step, at: spot, verify.authorize(permit, texts: texts, toPress: false))
             } catch {
                 guard left < lines, case .notDispatched = error else { throw error }
                 throw .dispatchedUnverified(Observation("only a part of the way was scrolled"))
@@ -148,9 +163,10 @@ private extension Proof {
 /// What the driver has to know about a control. The app fills it, because drivers do not know each other.
 public protocol EventTargets: Sendable {
     /// Throws unless the control at the target is the one that was judged, and may be clicked in this window. One that
-    /// opens a menu may never be: the menu could come up over the windows of the person.
+    /// opens a menu may never be: the menu could come up over the windows of the person. With `mustBeUnchanged` the texts
+    /// around the control are compared with those that were judged, in this look and in the last one.
     func look(
-        at target: Target, in window: WindowRef, toClick: Bool, expect: Condition?, until deadline: Moment
+        at target: Target, in window: WindowRef, toClick: Bool, expect: Condition?, mustBeUnchanged: Bool, until deadline: Moment
     ) async throws(ActionError) -> any EventLook
 }
 
@@ -159,6 +175,8 @@ public protocol EventLook: Sendable {
     var identity: String { get }
     /// From the upper left corner of the window.
     var point: CGPoint { get }
+    /// What this look did about the texts around the control, and not what it was asked to do.
+    var texts: TextsLook { get }
     /// Directly before the event. Throws when the control, its place or the texts around it changed.
     func again(until deadline: Moment) async throws(ActionError) -> any EventLook
     /// Whether the event did something, by the rules of the contract.
@@ -177,7 +195,9 @@ public struct EventPermission: Sendable {
     /// `report` holds only what was measured on the running build of macOS.
     public init(report: CapabilityReport) { self.init(report: report, isReleaseShown: Self.isReleaseIntoProcessShown) }
 
-    init(clicks: Bool, scrolls: Bool) { (self.clicks, self.scrolls) = (clicks, scrolls) }
+    /// Only for `ProbeDriver events`, which measures the driver before anything may switch it on. A test looks into the
+    /// built files of the app for any use of it.
+    @_spi(EventCase) public init(clicks: Bool, scrolls: Bool) { (self.clicks, self.scrolls) = (clicks, scrolls) }
 
     init(report: CapabilityReport, isReleaseShown: Bool) {
         let gate = report[.otherAppFirstMouseClick]
@@ -193,15 +213,19 @@ final class Flight: Sendable {
     private struct State {
         var isDropped = false
         var isPosting = false
+        var forget: (@Sendable () -> Void)?
         var hurry: (@Sendable () -> Void)?
     }
 
     private let state = Mutex(State())
 
-    func onHurry(_ hurry: @escaping @Sendable () -> Void) { state.withLock { $0.hurry = hurry } }
-
-    /// The watchdog lets go soon if the click hangs. Waits for nothing.
-    func hurry() { state.withLock { $0.hurry }?() }
+    /// What the watchdog is told when this ends early. False when it was dropped before.
+    func onStop(forget: @escaping @Sendable () -> Void, hurry: @escaping @Sendable () -> Void) -> Bool {
+        state.withLock { state in
+            (state.forget, state.hurry) = (forget, hurry)
+            return !state.isDropped
+        }
+    }
 
     /// False when it was dropped and must not post.
     func beginPosting() -> Bool {
@@ -212,12 +236,15 @@ final class Flight: Sendable {
     }
 
     /// True when it has posted nothing and never will.
-    func drop() -> Bool {
+    @discardableResult func drop() -> Bool {
         state.withLock { state in
             state.isDropped = !state.isPosting
             return state.isDropped
         }
     }
+
+    /// After `drop`. Waits for nothing.
+    func tellWatchdog() { state.withLock { $0.isDropped ? $0.forget : $0.hurry }?() }
 }
 
 /// The actions that a release has to wait for. The engine bounds the wait.
@@ -247,12 +274,14 @@ final class Flights: Sendable {
 
     func dropAndWait(for seat: SeatID) async {
         await withCheckedContinuation { continuation in
-            let flight = state.withLock { state -> Flight? in
-                guard let flight = state.running[seat], !flight.drop() else { return nil }
+            let (flight, isWaiting) = state.withLock { state -> (Flight?, Bool) in
+                guard let flight = state.running[seat] else { return (nil, false) }
+                guard !flight.drop() else { return (flight, false) }
                 state.waiting[seat, default: []].append(continuation)
-                return flight
+                return (flight, true)
             }
-            if let flight { flight.hurry() } else { continuation.resume() }
+            flight?.tellWatchdog()
+            if !isWaiting { continuation.resume() }
         }
     }
 }

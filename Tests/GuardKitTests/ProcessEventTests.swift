@@ -59,7 +59,7 @@ extension WindowSpot {
     private func click(_ verify: VerifyOnlyGuard, at spot: WindowSpot = .leased(), between: () -> Void = {}) async -> ActionError? {
         do throws(ActionError) {
             let prepared = try await verify.prepareClick(at: spot, validity.permit(.verifyOnly))
-            let ticket = try verify.authorize(validity.permit(.verifyOnly), texts: .compared)
+            let ticket = try verify.authorize(validity.permit(.verifyOnly), texts: .compared, toPress: true)
             between()
             try verify.click(prepared, ticket)
             return nil
@@ -74,7 +74,7 @@ extension WindowSpot {
     @Test func aScrollNeedsNoWatchdog() throws {
         let verify = guarded(holds: FakeHolds(record, isAvailable: false, answers: false))
         #expect(!verify.canClick)
-        try verify.scroll(lines: 2, at: .leased(), verify.authorize(validity.permit(.verifyOnly), texts: .compared))
+        try verify.scroll(lines: 2, at: .leased(), verify.authorize(validity.permit(.verifyOnly), texts: .compared, toPress: true))
         #expect(record.all == ["scroll to 200"])
     }
 
@@ -89,12 +89,34 @@ extension WindowSpot {
         #expect(record.all == ["will hold button 0", "released 1"])
     }
 
-    /// They work in another app meanwhile.
-    @Test func theMouseOfThePersonDoesNotMatterAndTheirKeysDo() async throws {
+    /// They drag something in another app meanwhile.
+    @Test func whileThePersonHoldsAButtonNothingIsPressedAndAScrollGoesOn() async throws {
+        let verify = guarded()
         person.now {
             $0.held = [.left]
             $0.isPressing = true
         }
+        #expect(await click(verify) == .notDispatched(.humanPresent))
+        #expect(validity.events == 0, "the engine was not even asked")
+        try verify.scroll(lines: 2, at: .leased(), verify.authorize(validity.permit(.verifyOnly), texts: .compared, toPress: false))
+        person.now {
+            $0.held = []
+            $0.isPressing = false
+        }
+        #expect(await click(verify) { person.now { $0.isPressing = true } } == .notDispatched(.humanPresent))
+        #expect(record.all.filter { $0.contains("to 200") } == ["scroll to 200"])
+    }
+
+    @Test func aTicketForAScrollPressesNothing() async throws {
+        let verify = guarded(), prepared = try await verify.prepareClick(at: .leased(), validity.permit(.verifyOnly))
+        let ticket = try verify.authorize(validity.permit(.verifyOnly), texts: .compared, toPress: false)
+        var refusal: ActionError?
+        do throws(ActionError) { try verify.click(prepared, ticket) } catch { refusal = error }
+        #expect(refusal == .notDispatched(.unsupported))
+        #expect(record.all.filter { $0.contains("to 200") } == [])
+    }
+
+    @Test func whileThePersonHoldsAKeyNothingIsPosted() async throws {
         #expect(await click(guarded()) == nil)
         for isPressing in [true, nil] {
             person.now { $0.isPressingKey = isPressing }
@@ -127,18 +149,18 @@ extension WindowSpot {
 
     @Test func theBackendAnswersForTheTexts() throws {
         #expect(throws: ActionError.notDispatched(.textsNotCompared)) {
-            _ = try guarded().authorize(validity.permit(.verifyOnly, textsMustBeUnchanged: true), texts: .notCompared)
+            _ = try guarded().authorize(validity.permit(.verifyOnly, textsMustBeUnchanged: true), texts: .notCompared, toPress: true)
         }
         #expect(validity.events == 0)
-        _ = try guarded().authorize(validity.permit(.verifyOnly, textsMustBeUnchanged: true), texts: .compared)
+        _ = try guarded().authorize(validity.permit(.verifyOnly, textsMustBeUnchanged: true), texts: .compared, toPress: true)
         #expect(validity.events == 1)
     }
 
     @Test func theEngineStillDecides() {
         validity.refuse(with: .deadline)
-        #expect(throws: ActionError.deadline) { _ = try guarded().authorize(validity.permit(.verifyOnly), texts: .compared) }
+        #expect(throws: ActionError.deadline) { _ = try guarded().authorize(validity.permit(.verifyOnly), texts: .compared, toPress: true) }
         for plan in [HumanGuard.Plan.takeOverPointer, .holdKeys(budget: .seconds(1)), .borrowFocus(SeatCore.WindowRef(pid: 1, windowID: 1), budget: .seconds(1))] {
-            #expect(throws: ActionError.notDispatched(.unsupported)) { _ = try guarded().authorize(validity.permit(plan), texts: .compared) }
+            #expect(throws: ActionError.notDispatched(.unsupported)) { _ = try guarded().authorize(validity.permit(plan), texts: .compared, toPress: true) }
         }
     }
 

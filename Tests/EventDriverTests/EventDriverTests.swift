@@ -4,7 +4,7 @@ import Foundation
 import struct SeatCore.WindowRef // QuickDraw declares a type of the same name.
 import Synchronization
 import Testing
-@testable import EventDriver
+@_spi(EventCase) @testable import EventDriver
 @testable import GuardKit
 @testable import SystemKit
 
@@ -35,6 +35,7 @@ private struct IdlePerson: PersonInput {
 
 private struct Hands: ProcessHands {
     let record: Record
+    var whilePosting: @Sendable () -> Void = {}
     func processStart(_ pid: Int32) -> ProcessStart? { start }
     func post(_ event: CGEvent, to pid: Int32) {
         let name = switch event.type {
@@ -44,30 +45,57 @@ private struct Hands: ProcessHands {
         default: "other"
         }
         record.add("\(name) in \(pid)")
+        whilePosting()
     }
 }
 
 private struct Holds: HoldReporting {
     struct Watch: HoldWatch { func stop() {} }
     let isAvailable: Bool
-    func willHold(_ input: HeldInput, in sink: InputSink, for limit: Duration) async -> HoldID? { isAvailable ? HoldID(number: 1) : nil }
-    func didRelease(_ hold: HoldID) {}
-    func letGoSoon(_ hold: HoldID, within limit: Duration) {}
+    let told: Record
+    func willHold(_ input: HeldInput, in sink: InputSink, for limit: Duration) async -> HoldID? {
+        told.add("hold")
+        return isAvailable ? HoldID(number: 1) : nil
+    }
+    func didRelease(_ hold: HoldID) { told.add("forget") }
+    func letGoSoon(_ hold: HoldID, within limit: Duration) { told.add("let go soon") }
     func whenLost(_ lost: @escaping @Sendable () -> Void) -> any HoldWatch { Watch() }
 }
 
+/// Keeps the history of the front app as the real source does.
 private final class Desk: EventDesk {
-    private let state = Mutex<EventScene?>(Desk.scene())
-    func scene() -> EventScene? { state.withLock { $0 } }
-    func show(_ scene: EventScene?) { state.withLock { $0 = scene } }
+    struct State: Sendable {
+        fileprivate var log = HumanFocusLog(.window(persons))
+        var order = [persons, leased]
+        var isOnScreen = true
+        var isListed = true
+        var isReadable = true
+        var app: String? = "com.example.editor"
+        var personMayHaveSwitched = false
 
-    static func scene(front: Int32? = 300, order: [WindowRef] = [persons, leased], isOnScreen: Bool = true, app: String? = "com.example.editor") -> EventScene {
-        let windows = [
-            WindowInfo(window: persons, frame: .zero, bundleIdentifier: "com.example.mail", processStart: start),
-            WindowInfo(window: leased, frame: .zero, isOnScreen: isOnScreen, bundleIdentifier: app, processStart: start),
-        ]
-        return EventScene(frontApp: front, windows: windows, order: order)
+        mutating func bringForward(_ pid: Int32?) { log.record(pid == persons.pid ? .window(persons) : .noKeyWindow(frontApp: pid)) }
     }
+
+    private let state = Mutex(State())
+    func change(_ body: (inout State) -> Void) { state.withLock { body(&$0) } }
+    func personMayHaveSwitched(within limit: Duration) -> Bool { state.withLock { $0.personMayHaveSwitched } }
+
+    func scene(since mark: HumanFocusMark?) -> EventScene? {
+        state.withLock { state in
+            guard state.isReadable else { return nil }
+            var windows = [WindowInfo(window: persons, frame: .zero, bundleIdentifier: "com.example.mail", processStart: start)]
+            if state.isListed {
+                windows.append(WindowInfo(
+                    window: leased, frame: .zero, isOnScreen: state.isOnScreen, bundleIdentifier: state.app, processStart: start))
+            }
+            return EventScene(focus: state.log.trail(since: mark), windows: windows, order: state.order)
+        }
+    }
+}
+
+private struct Change: Sendable {
+    let body: @Sendable (inout Desk.State) -> Void
+    init(_ body: @escaping @Sendable (inout Desk.State) -> Void) { self.body = body }
 }
 
 /// The one look that every target gives.
@@ -77,12 +105,14 @@ private final class Targets: EventTargets {
         var firstError: ActionError?
         var lastError: ActionError?
         var proof = Proof.verified(Observation("changed"))
+        var comparesTexts = true
         var duringLast: @Sendable () async -> Void = {}
         var duringEffect: @Sendable () async -> Void = {}
     }
 
     struct Look: EventLook {
         let state: State
+        let texts: TextsLook
         var identity: String { state.identity }
         var point: CGPoint { CGPoint(x: 5, y: 6) }
         func again(until deadline: Moment) async throws(ActionError) -> any EventLook {
@@ -99,10 +129,10 @@ private final class Targets: EventTargets {
     private let state = Mutex(State())
     func change(_ body: (inout State) -> Void) { state.withLock { body(&$0) } }
 
-    func look(at target: Target, in window: WindowRef, toClick: Bool, expect: Condition?, until deadline: Moment) async throws(ActionError) -> any EventLook {
+    func look(at target: Target, in window: WindowRef, toClick: Bool, expect: Condition?, mustBeUnchanged: Bool, until deadline: Moment) async throws(ActionError) -> any EventLook {
         let state = state.withLock { $0 }
         if let error = state.firstError { throw error }
-        return Look(state: state)
+        return Look(state: state, texts: mustBeUnchanged && state.comparesTexts ? .compared : .notCompared)
     }
 }
 
@@ -122,15 +152,16 @@ private final class Validity: PermitValidity {
 }
 
 private struct Harness {
-    let record = Record(), desk = Desk(), targets = Targets(), validity = Validity()
+    let record = Record(), told = Record(), desk = Desk(), targets = Targets(), validity = Validity()
     let driver: EventDriver
     static let seat = SeatID(slot: 0, serial: 1)
 
-    init(clicks: Bool = true, scrolls: Bool = true, hasWatchdog: Bool = true) {
+    init(clicks: Bool = true, scrolls: Bool = true, hasWatchdog: Bool = true, stopsWhilePosting: Bool = false) {
         let clock = StillClock()
+        let hands = Hands(record: record) { [validity] in if stopsWhilePosting { validity.stop() } }
         driver = EventDriver(
             permission: EventPermission(clicks: clicks, scrolls: scrolls), targets: targets, desk: desk,
-            verify: VerifyOnlyGuard(person: IdlePerson(), hands: Hands(record: record), holds: Holds(isAvailable: hasWatchdog), clock: clock),
+            verify: VerifyOnlyGuard(person: IdlePerson(), hands: hands, holds: Holds(isAvailable: hasWatchdog, told: told), clock: clock),
             clock: clock
         )
     }
@@ -192,12 +223,15 @@ private extension Result where Success == Delivery, Failure == ActionError {
         #expect(h.record.all == [])
     }
 
-    @Test func anApprovedActionIsRefusedBecauseNobodyComparedTheTexts() async {
-        let h = Harness()
+    @Test func anApprovedActionGoesOutOnlyIfItsTextsWereCompared() async {
         for intent in [click, .scroll(element, dx: 0, dy: 30)] {
-            #expect(await h.perform(intent, isApproved: true).error == .notDispatched(.textsNotCompared))
+            let h = Harness()
+            #expect(await h.perform(intent, isApproved: true).isVerified == true)
+            let blind = Harness()
+            blind.targets.change { $0.comparesTexts = false }
+            #expect(await blind.perform(intent, isApproved: true).error == .notDispatched(.textsNotCompared))
+            #expect(blind.record.all == [] && blind.validity.events == 0)
         }
-        #expect(h.record.all == [] && h.validity.events == 0)
     }
 
     @Test func aLongWayIsScrolledInSmallSteps() async {
@@ -217,29 +251,39 @@ private extension Result where Success == Delivery, Failure == ActionError {
         }
     }
 
-    @Test func aWindowThatIsNotOnTheScreenIsNotClicked() async {
+    @Test(arguments: [
+        (Change { $0.isOnScreen = false }, .unsupported), (Change { $0.isListed = false }, .staleElement),
+        // Nobody could say afterwards what changed.
+        (Change { $0.isReadable = false }, .humanPresent), (Change { $0.bringForward(nil) }, .humanPresent),
+    ] as [(Change, NotDispatchedReason)])
+    fileprivate func whereNothingCanBeSeenNothingIsClicked(_ change: Change, _ reason: NotDispatchedReason) async {
         let h = Harness()
-        h.desk.show(Desk.scene(isOnScreen: false))
-        #expect(await h.perform().error == .notDispatched(.unsupported))
-        h.desk.show(EventScene(frontApp: 300, windows: [], order: []))
-        #expect(await h.perform().error == .notDispatched(.staleElement))
-        h.desk.show(nil)
-        #expect(await h.perform().error == .notDispatched(.humanPresent), "nobody could say afterwards what changed")
-        h.desk.show(Desk.scene(front: nil))
-        #expect(await h.perform().error == .notDispatched(.humanPresent))
+        h.desk.change(change.body)
+        #expect(await h.perform().error == .notDispatched(reason))
         #expect(h.record.all == [])
     }
 
+    fileprivate typealias Disturbing = (change: Change, found: Set<Disturbance>)
+
     @Test(arguments: [
-        (Desk.scene(front: 200), Set([Disturbance.activation])), (Desk.scene(order: [leased, persons]), Set([Disturbance.windowOrder])),
-        (Desk.scene(front: 200, order: [leased, persons]), Set([Disturbance.activation, .windowOrder])),
-        (nil, Set([Disturbance.activation, .windowOrder])),
-    ] as [(EventScene?, Set<Disturbance>)])
-    func anAppThatDisturbedThePersonGetsNoMoreUntilTheyAllowIt(_ after: EventScene?, _ found: Set<Disturbance>) async {
+        (Change { $0.bringForward(200) }, Set([.activation])),
+        // For a moment only.
+        (Change { $0.bringForward(200); $0.bringForward(300) }, Set([.activation])),
+        (Change { $0.bringForward(nil); $0.bringForward(300) }, Set([.activation])),
+        // A third app that a click of ours may have opened.
+        (Change { $0.bringForward(400) }, Set([.activation])),
+        // Nobody can tell whether the person went there themselves.
+        (Change { $0.bringForward(200); $0.personMayHaveSwitched = true }, Set([.activation])),
+        (Change { $0.order = [leased, persons]; $0.personMayHaveSwitched = true }, Set([.windowOrder])),
+        (Change { $0.order = [leased, persons] }, Set([.windowOrder])),
+        (Change { $0.bringForward(200); $0.order = [leased, persons] }, Set([.activation, .windowOrder])),
+        (Change { $0.isReadable = false }, Set([.activation, .windowOrder])),
+    ] as [Disturbing])
+    fileprivate func anAppThatDisturbedThePersonGetsNoMoreUntilTheyAllowIt(_ one: Disturbing) async {
         let h = Harness()
-        h.targets.change { $0.duringEffect = { [desk = h.desk] in desk.show(after) } }
-        #expect(await h.perform().report == .violated(found))
-        h.desk.show(Desk.scene())
+        h.targets.change { $0.duringEffect = { [desk = h.desk] in desk.change(one.change.body) } }
+        #expect(await h.perform().report == .violated(one.found))
+        h.desk.change { $0 = Desk.State() }
         h.targets.change { $0.duringEffect = {} }
         for intent in [click, .scroll(element, dx: 0, dy: 30)] {
             #expect(await h.perform(intent).error == .notDispatched(.clicksDisturbedPerson))
@@ -248,6 +292,29 @@ private extension Result where Success == Delivery, Failure == ActionError {
         #expect(h.driver.memory.pausedApps == ["com.example.editor"])
         h.driver.memory.allowAgain("com.example.editor")
         #expect(await h.perform().isVerified == true)
+    }
+
+    /// To another app of theirs, before the press or with a device of theirs after it.
+    @Test(arguments: [true, false]) func aSwitchOfThePersonSetsOffNoPause(isBeforeThePress: Bool) async {
+        let h = Harness()
+        h.targets.change {
+            let change: @Sendable () async -> Void = { [desk = h.desk] in
+                desk.change {
+                    $0.bringForward(400)
+                    $0.personMayHaveSwitched = !isBeforeThePress
+                }
+            }
+            if isBeforeThePress { $0.duringLast = change } else { $0.duringEffect = change }
+        }
+        #expect(await h.perform().report == .clean)
+        #expect(h.driver.memory.pausedApps.isEmpty && h.record.all.count == 2)
+    }
+
+    @Test func aPauseThatAnotherAgentSetOffDuringTheLookCounts() async {
+        let h = Harness()
+        h.targets.change { $0.duringLast = { [driver = h.driver] in driver.memory.pause("com.example.editor") } }
+        #expect(await h.perform().error == .notDispatched(.clicksDisturbedPerson))
+        #expect(h.record.all == [])
     }
 
     /// The view may take no clicks while its app is in the background, and nothing says so.
@@ -269,6 +336,26 @@ private extension Result where Success == Delivery, Failure == ActionError {
         #expect(h.record.all == [])
     }
 
+    /// The watchdog would let go after a moment, and in an app that hangs the last look takes longer.
+    @Test(arguments: [true, false]) func beforeThePressTheWatchdogOnlyForgets(isStop: Bool) async {
+        let h = Harness(), atOnce = Record()
+        h.targets.change {
+            $0.duringLast = { [validity = h.validity, driver = h.driver, told = h.told] in
+                if isStop { validity.stop() } else { await driver.releaseAll(seat: Harness.seat) }
+                for entry in told.all { atOnce.add(entry) }
+            }
+        }
+        #expect(await h.perform().error == .stopped)
+        #expect(atOnce.all == ["hold", "forget"])
+        #expect(!h.told.all.contains("let go soon") && h.record.all == [])
+    }
+
+    @Test func aClickThatIsBeingPostedIsLetGoOfSoon() async {
+        let h = Harness(stopsWhilePosting: true)
+        _ = await h.perform()
+        #expect(h.told.all.contains("let go soon") && h.record.all == ["down in 200", "up in 200"])
+    }
+
     @Test func aReleaseDropsWhatIsNotPostedYetAndWaitsForNothingAfterwards() async {
         let h = Harness()
         h.targets.change { $0.duringLast = { [driver = h.driver] in await driver.releaseAll(seat: Harness.seat) } }
@@ -286,7 +373,11 @@ private extension Result where Success == Delivery, Failure == ActionError {
     private let dialog = WindowRef(pid: 200, windowID: 11), behind = WindowRef(pid: 400, windowID: 4)
 
     private func disturbs(_ before: [WindowRef], _ after: [WindowRef]) -> Bool {
-        Desk.scene(order: before).disturbances(until: Desk.scene(order: after), by: 200).contains(.windowOrder)
+        let desk = Desk()
+        desk.change { $0.order = before }
+        guard let first = desk.scene(since: nil) else { return false }
+        desk.change { $0.order = after }
+        return first.disturbances(until: desk.scene(since: first.focus.mark), by: 200, personMayHaveSwitched: false).contains(.windowOrder)
     }
 
     @Test func onlyAWindowThatPassesOneOfAnotherAppCounts() {

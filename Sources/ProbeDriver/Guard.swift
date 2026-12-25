@@ -63,11 +63,7 @@ enum Guard {
             return ExitCode.failure
         }
         let (used, leased) = (WindowRef(pid: session.pid, windowID: UInt32(a)), WindowRef(pid: session.pid, windowID: UInt32(b)))
-        let limit = clock.now + .seconds(5)
-        while services.focus.trail(since: nil).current != .window(used), clock.now < limit {
-            try? await clock.sleep(until: clock.now + .milliseconds(50))
-        }
-        guard services.focus.trail(since: nil).current == .window(used) else {
+        guard await services.personIsIn(used) else {
             Run.say("window A of ProbeTarget is not seen as the key window")
             return ExitCode.failure
         }
@@ -157,8 +153,33 @@ enum Guard {
         }
     }
 
-    private struct SafeRisk: RiskClassifier {
+    struct SafeRisk: RiskClassifier {
         func classify(_ intent: Intent, context: OfferContext) async -> RiskAssessment { RiskAssessment(level: .safe) }
+    }
+
+    // MARK: The installed Polypointer
+
+    /// Names the builds and grants that a result depends on, and returns the build of the watchdog.
+    @MainActor
+    @discardableResult
+    static func noteInstalled(_ log: GateLog) -> String {
+        let watchdog = GateLog.build(of: watchdogProgram.path)
+        // Which grants Polypointer has, no other program can ask.
+        log.note("installed", detail: [
+            "polypointer": Bundle(url: polypointer)?.executablePath.map(GateLog.build(of:)) ?? "unknown", "focusWatchdog": watchdog,
+            "isSignedByThisTeam": AppSignature.ownTeam(identifier: "local.polypointer.app").map { AppSignature.matches(polypointer, $0) } ?? false,
+            "probeDriverGrants": Dictionary(uniqueKeysWithValues: Grant.allCases.map { ($0.rawValue, $0.isGranted) }),
+            "polypointerGrants": "not known here, note them by hand",
+        ])
+        return watchdog
+    }
+
+    /// Nil when it does not say within three seconds that it can let go.
+    static func startWatchdog(tag: Int64, clock: SystemEngineClock) async -> WatchdogLink? {
+        guard let link = try? WatchdogLink.start(watchdogProgram, tag: tag, clock: clock) else { return nil }
+        let limit = clock.now + .seconds(3)
+        while !link.isAvailable, clock.now < limit { try? await clock.sleep(until: clock.now + .milliseconds(10)) }
+        return link.isAvailable ? link : nil
     }
 
     // MARK: A host that is killed while it holds a button
@@ -225,14 +246,7 @@ enum Guard {
         defer { if let start { OverlayPoster.warp(to: start) } }
         let order = Order(x: area.midX, y: area.midY, window: window, owner: session.pid, tag: Int64(bitPattern: tag))
         let net = SafetyNet()
-        let watchdog = GateLog.build(of: watchdogProgram.path)
-        // Which grants Polypointer has, no other program can ask.
-        log.note("installed", detail: [
-            "polypointer": Bundle(url: polypointer)?.executablePath.map(GateLog.build(of:)) ?? "unknown", "focusWatchdog": watchdog,
-            "isSignedByThisTeam": AppSignature.ownTeam(identifier: "local.polypointer.app").map { AppSignature.matches(polypointer, $0) } ?? false,
-            "probeDriverGrants": Dictionary(uniqueKeysWithValues: Grant.allCases.map { ($0.rawValue, $0.isGranted) }),
-            "polypointerGrants": "not known here, note them by hand",
-        ])
+        let watchdog = noteInstalled(log)
         var passed = 0
         for number in 0..<count {
             guard order.isOnTop else {
@@ -355,9 +369,7 @@ enum Guard {
               let order = try? JSONDecoder().decode(Order.self, from: data)
         else { return ExitCode.usage }
         let clock = SystemEngineClock()
-        guard let link = try? WatchdogLink.start(watchdogProgram, tag: order.tag, clock: clock) else { return ExitCode.failure }
-        let limit = clock.now + .seconds(3)
-        while !link.isAvailable, clock.now < limit { try? await clock.sleep(until: clock.now + .milliseconds(10)) }
+        guard let link = await startWatchdog(tag: order.tag, clock: clock) else { return ExitCode.failure }
         let asked = clock.now
         let button = HeldInput.button(0)
         guard let id = await link.willHold(button, in: .session, for: .seconds(6)) else { return ExitCode.failure }
@@ -393,5 +405,16 @@ enum Guard {
             }
         }
         return result == 0 ? descriptor : nil
+    }
+}
+
+extension SystemServices {
+    /// Waits up to five seconds until this is seen as the window of the person.
+    func personIsIn(_ window: SeatCore.WindowRef) async -> Bool {
+        let clock = SystemEngineClock(), limit = clock.now + .seconds(5)
+        while focus.trail(since: nil).current != .window(window), clock.now < limit {
+            try? await clock.sleep(until: clock.now + .milliseconds(50))
+        }
+        return focus.trail(since: nil).current == .window(window)
     }
 }

@@ -4,7 +4,7 @@ import Foundation
 import struct SeatCore.WindowRef // QuickDraw declares a type of the same name.
 import Synchronization
 import Testing
-@testable import EventDriver
+@_spi(EventCase) @testable import EventDriver
 @testable import GuardKit
 @testable import SystemKit
 

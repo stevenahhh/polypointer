@@ -1,10 +1,12 @@
+import Foundation
 import SeatCore
 import Testing
 @testable import AXDriver
-@testable import EventDriver
+@_spi(EventCase) @testable import EventDriver
 @testable import GuardKit
 @testable import OverlayUI
 @testable import PolypointerApp
+@testable import SystemKit
 
 /// An agent works in a window through the server, the engine and the real accessibility driver.
 @MainActor
@@ -165,8 +167,11 @@ import Testing
     @Test func eventsAreConnectedOnlyWithTheirPermissionAndAWatchdog() throws {
         let app = try TestApp()
         func kinds(_ clicks: Bool, _ watchdog: (any HoldReporting)?) -> [BackendKind] {
-            let drivers = Drivers.included(
-                services: app.services, clock: app.clock, events: EventPermission(clicks: clicks, scrolls: clicks), startWatchdog: { _ in watchdog })
+            let accessibility = AccessibilityDriver(services: app.services, clock: app.clock)
+            var drivers = Drivers(backends: [accessibility])
+            drivers.addEvents(
+                EventPermission(clicks: clicks, scrolls: clicks), accessibility, services: app.services, clock: app.clock,
+                startWatchdog: { _ in watchdog })
             #expect(drivers.gated == (drivers.backends.count == 2 ? [.otherAppFirstMouseClick] : []))
             return drivers.backends.map(\.kind)
         }
@@ -175,13 +180,20 @@ import Testing
         #expect(kinds(false, Watchdog()) == [.accessibility])
     }
 
-    @Test func noWatchdogStartsWhileEventsAreOff() throws {
+    /// However good the report is, because no screen run has shown a release into another process yet.
+    @Test func theCompositionOfTheAppTurnsNoEventsOn() throws {
         let app = try TestApp()
-        var isStarted = false
-        _ = Drivers.included(services: app.services, clock: app.clock, startWatchdog: { _ in
-            isStarted = true
-            return nil
-        })
-        #expect(!isStarted)
+        let parts = ["click", "repeatClick", "clickPlaces", "scroll"].map { "\"\($0)\": \"go\"" }.joined(separator: ",")
+        let best = CapabilityReport(
+            json: Data("{\"X\": {\"other-app-first-mouse-click\": {\"verdict\": \"go\", \"subVerdicts\": {\(parts)}}}}".utf8), osBuild: "X")
+        #expect(best[.otherAppFirstMouseClick].sub("clickPlaces") == .go)
+        for report in [.bundled(), best] {
+            var isStarted = false
+            let drivers = Drivers.included(services: app.services, clock: app.clock, report: report, startWatchdog: { _ in
+                isStarted = true
+                return Watchdog()
+            })
+            #expect(drivers.backends.map(\.kind) == [.accessibility] && drivers.gated.isEmpty && !isStarted)
+        }
     }
 }

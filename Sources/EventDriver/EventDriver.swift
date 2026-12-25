@@ -177,7 +177,9 @@ public struct EventPermission: Sendable {
     /// `report` holds only what was measured on the running build of macOS.
     public init(report: CapabilityReport) { self.init(report: report, isReleaseShown: Self.isReleaseIntoProcessShown) }
 
-    init(clicks: Bool, scrolls: Bool) { (self.clicks, self.scrolls) = (clicks, scrolls) }
+    /// Only for `ProbeDriver events`, which measures the driver before anything may switch it on. A test looks into the
+    /// built files of the app for any use of it.
+    @_spi(EventCase) public init(clicks: Bool, scrolls: Bool) { (self.clicks, self.scrolls) = (clicks, scrolls) }
 
     init(report: CapabilityReport, isReleaseShown: Bool) {
         let gate = report[.otherAppFirstMouseClick]

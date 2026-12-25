@@ -5,8 +5,8 @@ final class LiveAction {
     let intent: IntentKind
     let validity: ActionValidity
     var interrupted: StopCause? { validity.cause }
-    /// Its window closed while it ran, so its input there is released only after the window left the seat.
-    var lostWindow = false
+    /// Set when its window closed while it ran: its input there is released only after the window left the seat.
+    var departure: UInt64?
     var onInterrupt: (@Sendable (StopCause) -> Void)?
     /// Settled when the action has released its input and left the seat; it has one waiter at most.
     let ended = Arbiter<Void>()

@@ -90,6 +90,30 @@ final class ScriptedDirectory: SeatDirectory {
 }
 
 /// The action behind one prompt.
+/// The item "Features on This Mac" as the app has it, with a submenu that says whether it is open.
+@MainActor
+final class OpenSubmenu: NSObject, NSMenuDelegate {
+    let item = NSMenuItem(title: "Features on This Mac", action: nil, keyEquivalent: "")
+    private(set) var isOpen = false
+    private(set) var closedAt: Double?
+
+    override init() {
+        super.init()
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        for title in ["Test 1", "Test 2"] {
+            let row = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+            row.isEnabled = false
+            menu.addItem(row)
+        }
+        menu.delegate = self
+        item.submenu = menu
+    }
+
+    func menuWillOpen(_ menu: NSMenu) { (isOpen, closedAt) = (true, nil) }
+    func menuDidClose(_ menu: NSMenu) { (isOpen, closedAt) = (false, ProcessInfo.processInfo.systemUptime) }
+}
+
 struct MenuItemPlace {
     let title: String
     let frame: CGRect
@@ -136,25 +160,40 @@ final class OverlayStage {
     /// Leads to the menu, which the overlay does not offer.
     private let ownItem = NSMenuItem(title: "ProbeDriver", action: nil, keyEquivalent: "")
     private(set) var menuIsOpen = false
+    private(set) var menuClosedAt: Double?
+    /// How often the item for the stop was used, by a click or by its key.
+    private(set) var stopItemUses = 0
+    private(set) var stopItemUsedAt: Double?
     private var observers: [any NSObjectProtocol] = []
 
-    init(pid: pid_t, promptTimeout: Duration = .seconds(60), onMenuOpened: @escaping @MainActor () -> Void = {}) throws {
+    /// Only for the cases: the app adds such an item to the menu, the overlay has none.
+    let submenu: OpenSubmenu?
+
+    init(pid: pid_t, promptTimeout: Duration = .seconds(60), hasSubmenu: Bool = false, onMenuOpened: @escaping @MainActor () -> Void = {}) throws {
         let limits = EngineLimits(confirmationTimeout: promptTimeout, releaseTimeout: .seconds(1))
+        submenu = hasSubmenu ? OpenSubmenu() : nil
         host = try Self.makeHost(backend, ScriptedRisk(), gate, limits)
         windows = (1...4).map { SeatCore.WindowRef(pid: pid, windowID: UInt32($0)) }
         overlay = SeatOverlay(
             control: host, directory: directory, limits: limits, promptTimeout: promptTimeout,
-            app: AppPart(items: { [ownItem] in [ownItem] })
+            app: AppPart(items: { [ownItem, submenu] in [ownItem] + (submenu.map { [$0.item] } ?? []) })
         )
         gate.prompt.withLock { [prompts = overlay.prompts] in $0 = prompts }
         for (name, opened) in [(NSMenu.didBeginTrackingNotification, true), (NSMenu.didEndTrackingNotification, false)] {
-            observers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+            observers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: nil) { [weak self] _ in
                 MainActor.assumeIsolated {
                     self?.menuIsOpen = opened
+                    self?.menuClosedAt = opened ? nil : ProcessInfo.processInfo.systemUptime
                     if opened { onMenuOpened() }
                 }
             })
         }
+        observers.append(Self.observeUses { [weak self] item in
+            if let self, let stopItem, item == ObjectIdentifier(stopItem) {
+                stopItemUses += 1
+                stopItemUsedAt = ProcessInfo.processInfo.systemUptime
+            }
+        })
         Run.atExit { [weak self] in self?.end() }
     }
 
@@ -322,7 +361,15 @@ final class OverlayStage {
     /// With the shortcut, which the menu draws at the end of the line.
     var stopTitle: String { stopItem.map(Self.line) ?? "" }
 
-    private var stopItem: NSMenuItem? { menu.flatMap { $0.items.count > 1 ? $0.items[1] : nil } }
+    var stopItem: NSMenuItem? { menu.flatMap { $0.items.count > 1 ? $0.items[1] : nil } }
+
+    /// Calls back right before the action of any menu item.
+    static func observeUses(_ onUse: @escaping @MainActor (ObjectIdentifier) -> Void) -> any NSObjectProtocol {
+        NotificationCenter.default.addObserver(forName: NSMenu.willSendActionNotification, object: nil, queue: nil) { notification in
+            guard let item = (notification.userInfo?["MenuItem"] as? NSMenuItem).map({ ObjectIdentifier($0) }) else { return }
+            MainActor.assumeIsolated { onUse(item) }
+        }
+    }
 
     static func line(of item: NSMenuItem) -> String {
         let flags = item.keyEquivalentModifierMask
@@ -346,10 +393,10 @@ final class OverlayStage {
         return await Self.wait(1) { self.menuIsOpen }
     }
 
-    /// Where the open menu shows its item for the stop, global with the origin at the top left, as macOS tells
+    /// Where the open menu shows the item with this title, global with the origin at the top left, as macOS tells
     /// assistive software. Nil when that is not certain. Must be called on the main thread, like every such question
     /// to the own process.
-    func stopItemFrame() -> CGRect? {
+    func frame(ofItem title: String) -> CGRect? {
         let app = AXUIElementCreateApplication(getpid())
         func read(_ name: String, of element: AXUIElement) -> CFTypeRef? {
             var value: CFTypeRef?
@@ -370,7 +417,7 @@ final class OverlayStage {
             level = level.flatMap { read(kAXChildrenAttribute, of: $0) as? [AXUIElement] ?? [] }
         }
         // Accessibility gives the title without the shortcut.
-        guard let title = stopItem?.title, let frame = MenuItemPlace.only(title, in: items) else { return nil }
+        guard let frame = MenuItemPlace.only(title, in: items) else { return nil }
         // The same question from the other side: what is at that point?
         var found: AXUIElement?
         guard AXUIElementCopyElementAtPosition(app, Float(frame.midX), Float(frame.midY), &found) == .success, let found,

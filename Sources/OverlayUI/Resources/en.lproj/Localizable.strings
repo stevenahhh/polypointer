@@ -1,5 +1,5 @@
 "status.stuck" = "A button or key may be stuck";
-"status.stuck.detail" = "Close the window named below.";
+"status.stuck.detail" = "Quit and reopen the app named below.";
 "status.cannotAct" = "Agents cannot act";
 "status.cannotAct.detail" = "A permission is missing. See below.";
 "status.unknown" = "Checking whether agents can act";
@@ -41,8 +41,8 @@
 "warning.accessibility" = "Agents cannot act without it. Open Permissions to allow it.";
 "warning.screenRecording" = "Agents get no pictures and no window titles. Open Permissions to allow it.";
 "warning.inputMonitoring" = "The second mouse does not work without it. Open Permissions to allow it.";
-"stuck.title" = "Close this window";
-"stuck.detail" = "%1$@. Agents cannot use it until it is closed.";
+"stuck.title" = "Quit and reopen this app";
+"stuck.detail" = "%1$@. Agents cannot use this window now.";
 "activity.idle" = "Idle";
 "activity.approval" = "Waiting for your answer";
 "activity.click" = "Clicking";

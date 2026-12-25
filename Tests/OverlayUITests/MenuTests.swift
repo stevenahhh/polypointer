@@ -211,12 +211,12 @@ struct MenuTests {
 
     @Test func stuckInputNamesItsWindowUntilTheWindowIsGone() {
         harness.apply(.inputStuck(Fixture.window, unreleased: [.cdp]))
-        #expect(harness.titles.contains("Close this window"))
+        #expect(harness.titles.contains("Quit and reopen this app"))
         #expect(harness.details.contains { $0.contains("Editor") && $0.contains("Notes") })
         harness.directory.windows = [:]
         overlay.menuItems[0].menu?.update()
         harness.apply(.opened(seat))
-        #expect(!harness.titles.contains("Close this window"))
+        #expect(!harness.titles.contains("Quit and reopen this app"))
     }
 
     @Test func aTakenShortcutIsReplacedAndReported() {

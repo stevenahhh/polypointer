@@ -32,8 +32,8 @@ struct MenuModel: Equatable {
 
     /// Something the person has to put right.
     struct Warning: Equatable {
-        /// The menu leads to the permissions. A window the person closes without it.
-        enum Cure: Equatable { case openPermissions, closeWindow }
+        /// The menu leads to the permissions. The person quits and reopens an app without it.
+        enum Cure: Equatable { case openPermissions, reopenApp }
         let title: String
         let detail: String
         let cure: Cure
@@ -88,7 +88,7 @@ struct MenuModel: Equatable {
         let text = names.text
         let stuck: [Warning] = (board.snapshot?.stuckInput ?? [:]).keys.sorted { ($0.pid, $0.windowID) < ($1.pid, $1.windowID) }.compactMap { window in
             guard let description = names.directory.describe(window) else { return nil }
-            return Warning(title: text(.stuckTitle), detail: text(.stuckDetail, names.menuPlace(description)), cure: .closeWindow)
+            return Warning(title: text(.stuckTitle), detail: text(.stuckDetail, names.menuPlace(description)), cure: .reopenApp)
         }
         warnings = stuck + missing.map { permission in
             Warning(title: text(.warningMissing, text(permission.name)), detail: text(permission.warning), cure: .openPermissions)

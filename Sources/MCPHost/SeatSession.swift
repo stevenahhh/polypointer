@@ -206,7 +206,7 @@ actor SeatSession {
         guard let entry = try await catalog().first(where: { $0.window.windowID == id }) else { throw .windowGone }
         let candidate = LeaseCandidate(
             window: entry.window, bundleIdentifier: entry.bundleIdentifier,
-            otherTabs: await engine.tabs?.otherTabs(of: entry.window) ?? []
+            otherTabs: await engine.tabs?.otherTabs(of: entry.window) ?? [], identity: entry.identity
         )
         do throws(LeaseError) {
             try await engine.lease(candidate, for: seat)

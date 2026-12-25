@@ -34,6 +34,7 @@ private final class OneWindow: AccessibilitySystem {
     static let shown = AXWindow(
         element: AXElement(AXUIElementCreateApplication(1)), title: "A", frame: CGRect(x: 0, y: 25, width: 640, height: 480))
     let resized = Mutex<(@Sendable () -> Void)?>(nil)
+    let closed = Mutex<(@Sendable () -> Void)?>(nil)
 
     func windows(pid: Int32) throws -> [AXWindow] { [Self.shown] }
     func focusedWindow(pid: Int32) throws -> AXWindow? { Self.shown }
@@ -42,7 +43,8 @@ private final class OneWindow: AccessibilitySystem {
     func observeFocus(pid: Int32, _ onChange: @escaping @Sendable () -> Void) throws -> any AXObservation { Observation() }
     func observeLayout(pid: Int32, _ onChange: @escaping @Sendable () -> Void) throws -> any AXObservation { Observation() }
     func observeClose(of window: AXWindow, pid: Int32, _ onClose: @escaping @Sendable () -> Void) throws -> any AXObservation {
-        Observation()
+        closed.withLock { $0 = onClose }
+        return Observation()
     }
     func observeResize(of window: AXWindow, pid: Int32, _ onResize: @escaping @Sendable () -> Void) throws -> any AXObservation {
         resized.withLock { $0 = onResize }
@@ -62,6 +64,19 @@ struct WindowLookupTests {
         report()
         let after = try #require(try lookup.facts(of: own))
         #expect(after.size == before.size && after.resizes != before.resizes)
+    }
+
+    @Test func aReportedCloseShowsInTheFactsWhileTheWindowIsStillListed() async throws {
+        let accessibility = OneWindow()
+        let listed = WindowInfo(window: own, frame: OneWindow.shown.frame, title: "A")
+        let catalog = SystemServices(clock: FakeClock(), server: ListedWindows(listed: [listed]), accessibility: accessibility).catalog
+        #expect(try await within { try await catalog.watch(own) } == .watching)
+        let lookup = LiveWindowLookup(catalog: catalog)
+        #expect(try lookup.facts(of: own)?.mayBeClosed == false)
+        let report = try #require(accessibility.closed.withLock { $0 })
+        report()
+        let after = try #require(try lookup.facts(of: own))
+        #expect(after.mayBeClosed && after.isOnScreen)
     }
 
     private let own = WindowRef(pid: getpid(), windowID: 7)

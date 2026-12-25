@@ -146,8 +146,8 @@ public final class SeatOverlay {
         menu.remove()
     }
 
-    /// Draws what the app says by now and looks at the engine again. Call it also after a window closed: the end of
-    /// its stuck input has no event.
+    /// Draws what the app says by now and looks at the engine again. Call it also after a window closed: the menu
+    /// names none that is gone.
     public func refresh() {
         redraw()
         watch.refresh()

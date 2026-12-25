@@ -7,8 +7,8 @@ public enum CursorEvent: Hashable, Sendable {
     case finished(ActionReceipt)
     case stopped(epoch: UInt64)
     case resumed
-    /// Input in this window was not confirmed released when the window left its seat; it cannot be
-    /// leased again until it closes.
+    /// Input in this window was not confirmed released when the window left its seat, or after it closed under an
+    /// action. It cannot be leased again until the release returns, which `vacated` tells.
     case inputStuck(WindowRef, unreleased: Set<BackendKind>)
     /// The window left this seat, and every release of the seat's input has returned, however long that took.
     /// Told once for each lease, and never when a release hangs.

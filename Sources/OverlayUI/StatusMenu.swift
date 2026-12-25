@@ -197,7 +197,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         configure(item, title: warning.title, action: warning.cure == .openPermissions ? #selector(permissionsPressed) : nil)
         item.subtitle = warning.detail
         item.image = NSImage(systemSymbolName: "exclamationmark.triangle.fill", accessibilityDescription: nil)
-        if warning.cure == .closeWindow { item.identifier = MenuPart.stuckInput }
+        if warning.cure == .reopenApp { item.identifier = MenuPart.stuckInput }
         return item
     }
 

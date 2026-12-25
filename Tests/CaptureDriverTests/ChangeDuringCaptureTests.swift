@@ -57,6 +57,13 @@ struct ChangeDuringCaptureTests {
         #expect(try await rig.error() == .unavailable)
     }
 
+    /// The last look at the window has just found nothing.
+    @Test func aCloseReportedAfterTheLastLookStillCounts() async throws {
+        let rig = Rig()
+        rig.desk.during(.leaseQuestion(4)) { [desk = rig.desk] in desk.set { $0.isCloseReported = true } }
+        #expect(try await rig.error() == .unavailable)
+    }
+
     @Test func aResizeBeforeTheCaptureDoesNotMatter() async throws {
         let rig = Rig()
         rig.desk.set { $0.facts[Desk.window]?.resizes = 3 }

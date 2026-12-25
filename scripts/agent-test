@@ -313,6 +313,9 @@ def environment(claude, home=None):
         # Claude Code would also send events about its use, apart from the requests to the model.
         "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1", "DISABLE_TELEMETRY": "1",
         "SENPI_CONTEXT_FILES_AGENT_DIR_ONLY": "1",
+        # Without it, every part of omo that looks for settings.json decides by itself, and with that file hidden (`hidden_settings`) it takes
+        # ~/.senpi/agent. The first of the three names that resolveAgentHome knows is OMO_, which nothing here sets.
+        "SENPI_CODING_AGENT_DIR": f"{home or person.pw_dir}/.omo/agent",
     }
 
 

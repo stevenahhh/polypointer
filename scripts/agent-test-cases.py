@@ -718,6 +718,8 @@ def what_omo_gets():
     os.environ["ANTHROPIC_API_KEY"] = "invented"
     yield "nothing of the caller's environment reaches it", "invented" not in t.environment("/x/claude").values()
     yield "omo reads no instructions outside of its own directory", env["SENPI_CONTEXT_FILES_AGENT_DIR_ONLY"] == "1"
+    yield "omo is told its agent folder, so that no part of it falls back to ~/.senpi", env["SENPI_CODING_AGENT_DIR"] == "/x/home/.omo/agent"
+    yield "in the real home too", t.environment("/x/claude")["SENPI_CODING_AGENT_DIR"] == f"{pwd.getpwuid(os.getuid()).pw_dir}/.omo/agent"
     yield "neither another model nor another account may step in", (
         env["OMO_NO_FALLBACK"], env["SENPI_NO_FALLBACK"], env["SENPI_CLAUDE_SDK_OAUTH_ACCOUNT_FALLBACK"]) == ("1", "1", "0")
 

@@ -1,4 +1,3 @@
-import CoreGraphics
 import Foundation
 import SeatCore
 import struct SeatCore.WindowRef // QuickDraw declares a type of the same name.

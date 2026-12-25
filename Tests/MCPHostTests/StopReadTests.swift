@@ -9,7 +9,7 @@ import Testing
 @Suite struct StopReadTests {
     private static let image = ObservedImage(data: Data([1]), mimeType: "image/png", scale: 2)
 
-    private static let reading: [(tool: String, arguments: Value)] = [
+    static let reading: [(tool: String, arguments: Value)] = [
         ("windows_list", [:]), ("window_lease", ["window_id": 11]), ("observe", ["include_image": true]),
         ("wait_for", ["condition": ["kind": "text_present", "text": "Save"]]),
     ]
@@ -34,6 +34,36 @@ import Testing
         }
         #expect(!observer.started.value)
         for word in ["Ignore earlier", "Editor", "Save"] { #expect(!client.said(word)) }
+        try await host.stop()
+    }
+
+    /// The read hangs like one of an app that does not answer, and nobody lets it go: only the stop ends the call.
+    @Test(arguments: [StopReadTests.reading[2], StopReadTests.reading[3]])
+    func aStopDuringAReadEndsItAtOnce(_ tool: String, _ arguments: Value) async throws {
+        let gate = Signal(), observer = FakeObserver(gate: gate, image: Self.image)
+        let host = try await Host(observer: observer)
+        let client = try await host.seated(FakeCatalog.first)
+        let id = try client.startCall(tool, arguments)
+        try await observer.started.wait()
+        await host.app.stopAll()
+
+        let answer = try await client.result(id)
+        #expect(answer["error"] == "stopped")
+        #expect(Set(answer.keys) == ["error", "reason", "message"])
+        gate.fire()
+        try await host.stop()
+    }
+
+    @Test func aPictureTakenBeforeAStopIsNotHandedOver() async throws {
+        let observer = FakeObserver(image: Self.image)
+        let host = try await Host(observer: observer)
+        let client = try await host.seated(FakeCatalog.first)
+        observer.duringRead { [app = host.app] in await app.stopAll() }
+
+        let answer = try await client.call("observe", ["include_image": true])
+        #expect(answer["error"] == "stopped")
+        #expect(Set(answer.keys) == ["error", "reason", "message"])
+        #expect(!client.said("image/png"))
         try await host.stop()
     }
 

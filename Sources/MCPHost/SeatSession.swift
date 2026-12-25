@@ -259,8 +259,8 @@ actor SeatSession {
         return Outcome(fields: ["met": true, "observed": .string(try Self.value(raced).summary)])
     }
 
-    /// Reads `window` for at most `duration`, and only while the seat holds it: a lease
-    /// that ends or moves ends the read, and nothing read from the window is returned. The same
+    /// Reads `window` for at most `duration`, and only while the seat holds it and agents are not stopped: a lease
+    /// that ends or moves, or a stop, ends the read, and nothing read from the window is returned. The same
     /// holds when the agent may no longer know of the window after the read.
     private func whileLeased<T: Sendable>(
         _ window: WindowRef?, for duration: Duration, _ read: @escaping @Sendable (WindowRef) async -> Result<T, PerceptionError>
@@ -275,7 +275,7 @@ actor SeatSession {
                 for await update in events {
                     switch update.event {
                     case .leased(seat, let now) where now != window: return nil
-                    case .closed(seat): return nil
+                    case .closed(seat), .stopped: return nil
                     default: continue
                     }
                 }
@@ -283,6 +283,8 @@ actor SeatSession {
             },
             { await read(window) }
         )
+        // A stop ends the read, and what it read is dropped.
+        try await requireRunning()
         // Asked first, so that nothing slow comes after the last look at the lease and the app.
         let isTabLeft = await isUnselectedTab(window)
         guard await engine.leasedWindow(for: seat) == window else { throw .noLease }

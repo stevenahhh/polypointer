@@ -14,26 +14,26 @@
     },
     "other-app-first-mouse-click": {
       "subVerdicts": {
-        "click": "untested",
-        "clickPlaces": "untested",
+        "click": "go",
+        "clickPlaces": "go",
         "command": "untested",
         "commandMainB": "untested",
-        "repeatClick": "untested",
+        "repeatClick": "go",
         "scroll": "go",
         "variants": "untested"
       },
-      "verdict": "untested"
+      "verdict": "go"
     },
     "same-app-focus": {
       "subVerdicts": {
-        "hover": "no-go",
-        "inactiveApp": "no-go",
-        "recipe": "untested",
-        "scroll": "no-go",
-        "untargetedCommand": "no-go",
+        "hover": "untested",
+        "inactiveApp": "untested",
+        "recipe": "no-go",
+        "scroll": "untested",
+        "untargetedCommand": "untested",
         "variants": "go"
       },
-      "verdict": "untested"
+      "verdict": "no-go"
     }
   }
 }

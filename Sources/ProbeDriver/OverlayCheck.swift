@@ -103,6 +103,13 @@ enum OverlayCheck {
         check("10c: a window that is not on the screen yet is no target",
             OverlayPoster.ownWindow(at: OverlayPoster.flip(CGPoint(x: panel.frame.midX, y: panel.frame.midY))) == nil)
         panel.close()
+        check("10c: the owner of a window is told without a name", OverlayPoster.ownerKind(nil, target: 7, path: nil) == "not on the window list"
+            && OverlayPoster.ownerKind(getpid(), target: 7, path: nil) == "ProbeDriver" && OverlayPoster.ownerKind(7, target: 7, path: "/x") == "ProbeTarget"
+            && OverlayPoster.ownerKind(8, target: 7, path: "/System/Library/Secret.app/Secret") == "a process of macOS"
+            && OverlayPoster.ownerKind(8, target: 7, path: "/Applications/Secret.app/Secret") == "another application")
+        let row = CGRect(x: 1220, y: 69, width: 251, height: 24), spots = OverlayPoster.points(of: row)
+        check("10c: every point that is tried lies on the item, the middle first", spots.first == CGPoint(x: row.midX, y: row.midY)
+            && Set(spots.map(\.x)).count == 5 && spots.allSatisfy(row.insetBy(dx: 10, dy: 5).contains))
         check("no shortcut in the menu", OverlayCases.shortcut(in: "Stop All Agents") == nil)
 
         checkSecureInput(check)

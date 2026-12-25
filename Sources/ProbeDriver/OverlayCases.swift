@@ -583,9 +583,7 @@ final class OverlayCases {
     /// Opens the own menu and clicks the item with the submenu.
     private func openSubmenu() async -> Bool {
         guard let submenu = stage.submenu, await stage.openMenu() else { return false }
-        let (frame, window) = await onScreen(submenu.item.title)
-        guard let frame, let window else { return false }
-        let point = CGPoint(x: frame.midX, y: frame.midY)
+        guard let (point, window) = await onScreen(submenu.item.title, "10a").spot else { return false }
         guard poster.half(isDown: true, at: point, on: window, .tagged, .hid) else { return false }
         await OverlayStage.delivered()
         _ = poster.half(isDown: false, at: point, on: window, .tagged, .hid)
@@ -594,14 +592,20 @@ final class OverlayCases {
 
     /// Where an item of the open menu is, and the window it is in. The menu is announced and has its items before its
     /// window, which ProbeDriver owns, is on the screen.
-    private func onScreen(_ title: String) async -> (frame: CGRect?, window: Int?) {
-        var frame: CGRect?, window: Int?
+    private func onScreen(_ title: String, _ sub: String) async -> (frame: CGRect?, spot: (point: CGPoint, window: Int)?) {
+        var frame: CGRect?, spot: (point: CGPoint, window: Int)?
         _ = await OverlayStage.wait(1) {
             frame = self.stage.frame(ofItem: title)
-            window = frame.flatMap { OverlayPoster.ownWindow(at: CGPoint(x: $0.midX, y: $0.midY)) }
-            return window != nil
+            spot = frame.flatMap { frame in
+                OverlayPoster.points(of: frame).lazy.compactMap { point in OverlayPoster.ownWindow(at: point).map { (point, $0) } }.first
+            }
+            return spot != nil
         }
-        return (frame, window)
+        if let frame {
+            let covers = OverlayPoster.points(of: frame).map { OverlayPoster.cover(at: $0, of: frame, target: session.pid) }
+            log.note("windows at the item of the menu", detail: ["case": sub, "item": [frame.minX, frame.minY, frame.width, frame.height], "found": covers])
+        }
+        return (frame, spot)
     }
 
     private func leave(_ situation: StopSituation) async {
@@ -743,10 +747,12 @@ final class OverlayCases {
             for _ in 0..<3 {
                 await stage.host.resume()
                 let isOpen = await stage.openMenu()
-                let (frame, window) = isOpen ? await onScreen(stage.stopItem?.title ?? "") : (nil, nil)
-                await trial("10c", way.rawValue, holds: ["menuOpen": isOpen, "itemFound": frame != nil, "windowIsOurs": window != nil], &tally) {
-                    guard let frame, let window else { return Outcome(notMeasured: ["stopped": "no item"]) }
-                    let point = CGPoint(x: frame.midX, y: frame.midY), before = await stage.stopCount(), uses = stage.stopItemUses
+                var frame: CGRect?, spot: (point: CGPoint, window: Int)?
+                if isOpen { (frame, spot) = await onScreen(stage.stopItem?.title ?? "", "10c") }
+                await trial("10c", way.rawValue, holds: ["menuOpen": isOpen, "itemFound": frame != nil, "windowIsOurs": spot != nil], &tally) {
+                    guard let frame, let spot else { return Outcome(notMeasured: ["stopped": "no item"]) }
+                    let point = spot.point, window = spot.window
+                    let before = await stage.stopCount(), uses = stage.stopItemUses
                     var place: [String: Any] = ["item": [frame.minX, frame.minY, frame.width, frame.height]]
                     guard poster.half(isDown: true, at: point, on: window, .tagged, way) else {
                         return Outcome(notMeasured: ["stopped": "the window at the item is not of ProbeDriver"], detail: place)

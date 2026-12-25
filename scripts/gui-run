@@ -38,8 +38,10 @@ Rules ("Verification strategy" in the plan):
     when that was noticed stays, because it may be the person's choice. "frontSteps" in the result
     line says who was in front when;
   - leave nothing behind: if gui-run itself is killed, ProbeDriver notices that its runner is gone.
-    A guardian process kills a driver and a ProbeTarget that are still there 2 s later, because
-    they hang or are frozen, and a child command's process group. It then gives the front back too.
+    A guardian process kills a driver and every ProbeTarget that are still there 2 s later, because
+    they hang or are frozen, and before that a child command's process group. It then gives the front back too.
+    A child command that starts a ProbeDriver with a run directory of its own adds that directory as a line to the
+    file POLY_RUNS_FILE, so that the guardian finds those processes as well.
 
 Bounds:
   - human input to abort: the tap's 1 s grace (the tap thread exits the driver itself if its main
@@ -360,6 +362,14 @@ def signal_group(group, sig):
         return False
 
 
+def probe_pids(run_dir, probe_dir=PROBE_DIR):
+    """The driver and every ProbeTarget named in a run directory that still run, the driver first. A number that belongs to
+    another program by now is left out."""
+    names = ["pid", *sorted(os.path.basename(path) for path in glob.glob(os.path.join(glob.escape(run_dir), "target*.pid")))]
+    pids = [read_int(os.path.join(run_dir, name)) for name in names]
+    return [pid for pid in pids if pid and executable_of(pid).startswith(probe_dir + os.sep)]
+
+
 def start_guardian(run, group=0):
     return subprocess.Popen(
         ["/usr/bin/python3", "-I", os.path.abspath(__file__), "--guardian", str(os.getpid()), str(group), PROBE_DIR,
@@ -369,27 +379,32 @@ def start_guardian(run, group=0):
 
 def guard(runner, group, probe_dir, run_dir):
     """The guardian process. It waits for gui-run to end, which normally terminates it first. Then it stops
-    a child command's process group, or, without one, the harness processes named in the run directory
-    that did not end by themselves in time, and closes their log."""
+    a child command's process group and the harness processes named in the directories of the run that did not
+    end by themselves in time, and closes their logs."""
     signal.signal(signal.SIGTERM, lambda *_: os._exit(0))
     wait_exit(runner, None)
     if group:
         if signal_group(group, signal.SIGTERM):
             wait_exit(group, KILL_GRACE)
             signal_group(group, signal.SIGKILL)
-        return 0
-    driver = read_int(os.path.join(run_dir, "pid"))
-    if driver:
-        wait_exit(driver, GUARDIAN_GRACE)
-    for pid in (driver, read_int(os.path.join(run_dir, "target.pid"))):
-        if pid and executable_of(pid).startswith(probe_dir + os.sep):
-            os.kill(pid, signal.SIGKILL)
+    directories = [run_dir, *(read_text(os.path.join(run_dir, "runs")) or "").splitlines()]
+    until = time.monotonic() + GUARDIAN_GRACE
+    for directory in directories:
+        for pid in probe_pids(directory, probe_dir)[:1]:
+            wait_exit(pid, max(0, until - time.monotonic()))
+    for directory in directories:
+        for pid in probe_pids(directory, probe_dir):
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except ProcessLookupError:
+                continue
             wait_exit(pid, GUARDIAN_GRACE)
     ended = time.monotonic()
-    left = secure_input_left(run_dir)
-    if left:
-        say(left)
-    close_log(read_text(os.path.join(run_dir, "log")), "runnerGone", origin=log_origin(run_dir))
+    for directory in directories:
+        left = secure_input_left(directory)
+        if left:
+            say(left)
+        close_log(read_text(os.path.join(directory, "log")), "runnerGone", origin=log_origin(directory))
     human = read_human(run_dir)
     unseen = human is not None and human[1] in BLIND_CAUSES  # nobody noted who was in front then
     restore_front(read_int(os.path.join(run_dir, "front")), unseen or person_acted(run_dir, ended))
@@ -762,9 +777,8 @@ class DriverApp:
             self.launcher.send_signal(sig)
 
     def kill(self):
-        """SIGKILLs ProbeTarget, which may hold the front, and the driver, and waits until they are gone."""
-        pids = [pid for pid in (read_int(self.run.file("target.pid")), self.pid) if pid]
-        pids = [pid for pid in pids if executable_of(pid).startswith(PROBE_DIR + os.sep)]
+        """SIGKILLs every ProbeTarget, which may hold the front, and the driver, and waits until they are gone."""
+        pids = probe_pids(self.run.run_dir)[::-1]
         for pid in pids:
             try:
                 os.kill(pid, signal.SIGKILL)
@@ -831,8 +845,7 @@ def run_driver(arguments, run):
         run.ended_at = ended["t"]
         run.cause = run.cause or human[1]
     close_log(read_text(run.file("log")), run.cause or "driverDied", ended, log_origin(run.run_dir))
-    target = read_int(run.file("target.pid"))
-    if target and alive(target):
+    for target in probe_pids(run.run_dir):
         say(f"ProbeTarget {target} outlived the driver; stopping it")
         stop_harness_process(target)
     left = secure_input_left(run.run_dir)
@@ -867,7 +880,7 @@ def run_child(command, run):
         say(f"the sentinel did not start (exit {code}); the command was not run")
         return code if code == 77 else EX_UNAVAILABLE
 
-    env = dict(os.environ, POLY_EVENT_TAG=str(tag))
+    env = dict(os.environ, POLY_EVENT_TAG=str(tag), POLY_RUNS_FILE=run.file("runs"))
     if run.previous_pid is not None:
         env["POLY_RESTORE_PID"] = str(run.previous_pid)
     # The command starts only once the guardian exists and the run is not aborted: until then a

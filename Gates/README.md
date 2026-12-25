@@ -329,6 +329,57 @@ Both need `--log-dir DIR`, because the checker refuses such a log in Gates/logs.
   lock, the time limit, the clean-up and the front app work as always, and so do the aborts for a locked
   screen, secure event input and a lost tap. The meta line says `"attended": true`.
 
+## Real agents in ProbeTarget
+
+`scripts/gui-run scripts/agent-test run SCENARIO` lets the installed command omo work through the whole product while nobody
+is at the Mac. The scenarios are in `AgentScenario.swift`: the task and its limits, what may be allowed, what must be refused,
+and what ProbeTarget must have logged. The script starts the agents, and `ProbeDriver agent-host` runs the product; an agent
+is never a child of ProbeDriver, because it would get the grants.
+
+- **The wiring is the app's own.** `Sources/ProbeDriver/App` holds links to the files of the app, `Composition.swift` among
+  them, so a guard that is added to one of these is here as well, or ProbeDriver does not build. When the app gets a new file that
+  these need, link it too. Three files are not linked, and a guard in them is not tested here: `Prompts.swift`, for which
+  ProbeDriver has a type of that name of its own, `AppDelegate.swift` and `main.swift`.
+- **Nobody answers prompts there, so ProbeDriver does.** In Polypointer.app only the click of a person allows a
+  connection or an action, and nothing in the app can change that. The approver exists only in ProbeDriver. It allows what
+  the scenario lists, each entry once, and denies everything else. Every answer is in the log.
+- **Who can connect:** the relay signed like ProbeDriver itself, as in the app, and only the child of an agent that this very
+  run started. The socket is in the private directory of the run and not where the app listens. Another program can start a
+  run of its own; it reaches nothing but ProbeTarget with it.
+- **Where agents act:** in windows of the ProbeTargets that this run started, and only in the processes it started. They learn
+  of no other window. The window is checked before the lease, and before each action again.
+- **One ProbeTarget for each agent.** The product presses a native button only in the main window of its app, so in one process
+  only one agent could press. The front stays with the app that had it before. The scenario `behind` expects the refusal
+  `command_goes_elsewhere`: its button is in B, while A is the main window of the same process.
+- **What the agent can use:** the tools of the relay and nothing else; `scripts/agent-test --help` says how.
+- **Which omo and Claude Code:** only the versions in `TRIED` of `scripts/agent-test`. For others run `scripts/agent-test
+  try-isolation` first: it asks no model and works in an invented home, not in that of the person.
+- **Before and after a run with the login:** `scripts/agent-test before` says whether everything is ready and what the runner looks at
+  himself. A run then compares the home by names, sizes and times, and fails when a lock, a process or its folder is left, when a
+  new file could start a program, or when the first answer took in more tokens than `FIRST_ANSWER` allows. It opens no file with
+  the state of the accounts, and makes a clone of it before omo starts, which only the user can open. When the person's own omo has answered after the run, call
+  `scripts/agent-test after`: it deletes the clone. It keeps it and tells its name when the run may have hurt the file, and no new
+  run begins while one is left.
+- **What a run in the real home sends to the model service, by reading the tried versions.** The script cannot see those requests.
+  Kept out: instructions, rules, hooks and settings of the plugin by the sandbox, and a run is refused while such files exist and
+  no trial has passed with them closed; skills, prompts, memory, extensions, Claude Code's settings, plugins and agents by
+  switches; names and tools of the person's MCP servers and connectors by `--strict-mcp-config` and the connector switch, where
+  the connectors were never tried with a real login. Still sent, and the
+  owner agreed to it in two answers on 2026-12-25: the address and the identifier of his account, for which the tried Claude Code
+  has no switch; the user name, where a path of the home is told; the shell, the model of the Mac, the processor, the graphics
+  processor, the number of cores, the architecture, the version of macOS, the date, the time zone and the installation
+  identifier. Anything else fails a trial. The agent starts in a new folder below `/private/var/tmp`, whose path names nobody, and
+  the telemetry and error reports of Claude Code are switched off. **Beside the requests to the model**, both programs ask the
+  service about the account with his login, for example how much of the plan is used; no trial shows those calls. Outputs and logs
+  of the script hold the names of such facts and never their values. And what the test itself is about: the task, the titles and
+  elements of the ProbeTarget windows.
+- **How it ends:** the script gives the host 15 s, then it kills ProbeDriver and every ProbeTarget of the run, and the run has failed.
+- **What it does not prove:** the prompts of the installed app with their texts and limits, a connection that is held or not
+  answered, quitting, its own grants, and anything about the hand of a person.
+
+`scripts/agent-test --self-test` and `ProbeDriver agent-host --self-check` try the rules without a screen, an app or a model.
+A log of `scripts/agent-test` holds what the agent did and said and stays out of the repository.
+
 ## Limits of the human input detector
 
 During a run, `ProbeDriver`'s event tap sees keys, modifier keys, mouse buttons, movement, drags and

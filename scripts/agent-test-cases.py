@@ -1274,6 +1274,7 @@ def the_known_text():
             f.write(b"\x00\x01x=`You are ${app}, a coding agent.\\nPrefer them for locating symbols \\u2014 never mention a tool`;\x00\x02")
             f.write(b"\x00see per-turn-control-2026-07-01thinking-token-count-2026-05-13dangerous-tool now\x00\x02")
             f.write(b"\x00tools name description messages content text\x00\x02")
+            f.write(b"\x00what a tool answered comes behind [tool output] here\x00\x02")
             f.write("\x00Read the notes – before you answer the person\x00".encode("utf-16-le"))
         known = t.KnownText([program], ["senpi", directory], t.Facts("/x/home"))
         for line in ["You are senpi, a coding agent.", "Prefer them for locating symbols — never mention a tool", "you are", "2020-01-01", "thinking-token-count-2026-05-13",
@@ -1290,6 +1291,13 @@ def the_known_text():
         told = known.foreign([{"messages": {"customer_birthday": "you are"}, "x-owner": 1}])
         yield "the names are looked at too", [one.partition(", in ")[2] for one in told] == [
             "a name in messages: customer_birthday", "a name in the request: x-owner"]
+        known.facts = t.Facts("/x/home")
+        for name, text, places in [
+                ("the answer of a tool behind its mark is read as json", '[tool output] {"content": "you are"}', []),
+                ("and its names are looked at", '[tool output] {"customer_birthday": "you are"}', ["a name in messages.content.text: customer_birthday"]),
+                ("and so is its text", "[tool output] Someone", ["messages.content.text: Someone"])]:
+            told = known.foreign([{"messages": [{"content": [{"text": text}]}]}])
+            yield name, [one.partition(", in ")[2] for one in told] == places
 
 
 def the_reports():
@@ -1504,6 +1512,13 @@ def the_stand_in():
             said = json.loads(ask(model, len(t.SCENARIO)))
             yield "when the scenario is done it ends with one word", (said["content"][0]["type"], said["stop_reason"]) == ("text", "end_turn")
             said = json.loads(ask(model, 0, tools[1:]))
+            for done in range(len(t.SCENARIO)):
+                # What Claude Code is given by omo: the earlier answers as text, and no tool_use block.
+                told = json.dumps({"model": t.MODEL, "tools": tools, "messages": [{"role": "user", "content": [
+                    {"type": "text", "text": "a task"}, *({"type": "text", "text": f"{t.TOOL_OUTPUT} {{}}"} for _ in range(done))]}]}).encode()
+                with urllib.request.urlopen(f"http://127.0.0.1:{model.server_address[1]}/v1/messages", told) as response:
+                    call = json.loads(response.read())["content"][0]
+                yield f"as text the history gives call {done + 1} too", call["name"].rpartition("__")[2] == f"mcp_{t.SERVER}_{t.SCENARIO[done][0]}"
             yield "without the tool offered it says one word", said["content"][0]["type"] == "text"
             events = [json.loads(line[6:]) for line in ask(model, 3, stream=True).splitlines() if line.startswith("data: ")]
             start = next(event for event in events if event["type"] == "content_block_start")["content_block"]

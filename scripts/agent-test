@@ -1445,9 +1445,12 @@ NO_RESULT = "no request with tools reached the stand-in, so nothing is shown"
 
 def next_call(body):
     """The call of SCENARIO that comes after those that the request already holds, as (name offered, arguments, number); none when the
-    scenario is done or the request does not offer the tool."""
-    done = sum(part.get("type") == "tool_use" for message in body.get("messages") or [] if isinstance(message["content"], list)
-               for part in message["content"])
+    scenario is done or the request does not offer the tool. Claude Code gets the calls of earlier turns from omo as text, each answer
+    behind TOOL_OUTPUT, and the API form has tool_use blocks; whichever counts more."""
+    parts = [part for message in body.get("messages") or [] for part in (
+        message["content"] if isinstance(message["content"], list) else [{"type": "text", "text": message["content"]}])]
+    done = max(sum(part.get("type") == "tool_use" for part in parts),
+               sum(len(re.findall(rf"^{re.escape(TOOL_OUTPUT)}", part.get("text", ""), re.MULTILINE)) for part in parts))
     if done >= len(SCENARIO):
         return None
     tool, arguments = SCENARIO[done]
@@ -1828,6 +1831,10 @@ class Facts:
         return [f"{name} was sent, and the person was not asked about it" for name in sorted(set(self.sent) - self.ALLOWED)]
 
 
+# omo gives the answer of a tool to Claude Code behind this, as text.
+TOOL_OUTPUT = "[tool output]"
+
+
 class KnownText:
     """All text that the tried programs hold themselves, as one row of words, and the values that a run puts into it. Whatever else
     is in a request came from somewhere else, whether or not anybody knows the place. Not noticed: a text of three words or fewer
@@ -1916,6 +1923,9 @@ class KnownText:
             elif isinstance(part, list):
                 for value in part:
                     look(value, number, place)
+            elif isinstance(part, str) and part.startswith(TOOL_OUTPUT):
+                compare(TOOL_OUTPUT, number, place)
+                look(part[len(TOOL_OUTPUT):].strip(), number, place)
             elif isinstance(part, str) and part.startswith("{"):
                 try:
                     look(json.loads(part), number, place)

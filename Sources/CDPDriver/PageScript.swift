@@ -661,13 +661,19 @@ enum PageScript {
         if (item) return { inItem: 'yes', ...(textsAround(el, item, budget) ?? UNKNOWN) };
         const named = around(el, DIALOGS + ', form, fieldset, details');
         const first = named && (call(named, 'matches', DIALOGS) || !wrapsPage(named)) ? named : parentOf(el);
+        // What a dialog or form holds is kept, even when it shows no text. One that shows nothing at all can still
+        // have its heading beside it.
+        let kept = NOTHING;
         for (let at = first; at; at = parentOf(at)) {
           if (!isElement(at)) continue;
           if (at !== named && wrapsPage(at)) break;
           const found = textsAround(el, at, budget);
-          if (!found || found.texts.length) return { inItem: 'no', ...(found ?? UNKNOWN) };
+          if (!found) return { inItem: 'no', ...UNKNOWN };
+          const isScope = at === named, isDialog = isScope && call(at, 'matches', DIALOGS);
+          if (found.texts.length || isDialog || (isScope && found.rest.length)) return { inItem: 'no', ...found };
+          if (isScope) kept = found;
         }
-        return { inItem: 'no', ...NOTHING };
+        return { inItem: 'no', ...kept };
       };
 
       // Whether the element stands in something that lies over the page and that the page cannot merely claim: an

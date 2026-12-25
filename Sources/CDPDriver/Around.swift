@@ -3,8 +3,8 @@ import SeatCore
 /// What the reader found around an element.
 struct Around: Hashable, Sendable {
     let inItem: ElementSignals.InItem
-    /// The texts that tell a person what the element is about. They also stand for the names of the other controls
-    /// there and for every change of a field, box or list.
+    /// The texts that tell a person what the element is about, or the names of the other controls there when there is
+    /// no text. They also stand for all those names and for every change of a field, box or list.
     let surroundings: Surroundings
 
     /// Whether an approval for `before` still holds. Every change counts, so an item with a price that keeps changing
@@ -24,11 +24,8 @@ struct Around: Hashable, Sendable {
         }
         let texts = given.compactMap(\.string)
         let steady = Surroundings(texts.filter { !Surroundings.changesByItself($0) })
-        guard texts.count == given.count, inItem == .no || steady.texts?.isEmpty == false else {
-            surroundings = .unknown
-            return
-        }
-        surroundings = Self.standing(steady, for: answer)
+        let shown = Self.standing(steady, for: answer)
+        surroundings = texts.count == given.count && (inItem == .no || shown.texts?.isEmpty == false) ? shown : .unknown
     }
 
     /// The same with the values of the fields there, for the prompt alone. Nil without such a field. The value of one
@@ -42,9 +39,10 @@ struct Around: Hashable, Sendable {
         return standing(Surroundings(texts.filter { !Surroundings.changesByItself($0) }), for: answer)
     }
 
-    /// The names of the other controls and the changes of what can be set are not shown, but stand behind the texts.
+    /// The names of the other controls are shown only when there is no text. They and the changes of what can be set
+    /// always stand behind the texts.
     private static func standing(_ texts: Surroundings, for answer: JSONValue?) -> Surroundings {
         let others = (answer?["rest"]?.array ?? []).compactMap(\.string).filter { !Surroundings.changesByItself($0) }
-        return texts.including(others).including([answer?["states"]?.string ?? ""])
+        return (texts.texts?.isEmpty == true ? Surroundings(others) : texts).including(others).including([answer?["states"]?.string ?? ""])
     }
 }

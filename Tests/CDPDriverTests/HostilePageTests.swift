@@ -287,6 +287,10 @@ struct HostilePageTests {
         ("<div role=dialog class=at>Delete <select id=w><option>Anna<option>Berta</select> @</div>", "w.selectedIndex=1"),
         ("<style>#w::before{content:attr(data-n)}</style><div role=dialog class=at>Delete <span id=w data-n=Anna></span> @</div>", "w.dataset.n='Berta'"),
         ("<div class=at><h3 id=w>Anna</h3><form onsubmit='return false'>@</form></div>", "w.textContent='Berta'"),
+        // Nothing but other controls.
+        ("<dialog open class=at><button type=button id=w>Anna</button>@</dialog>", "w.textContent='Berta'"),
+        ("<dialog open class=at><div role=button tabindex=0 id=w>Anna</div>@</dialog>", "w.textContent='Berta'"),
+        ("<form class=at onsubmit='return false'><button type=button id=w>Anna</button>@</form>", "w.textContent='Berta'"),
     ])
     func whatTheButtonIsAboutCannotChange(html: String, change: String) async throws {
         let button = "<button type=button id=del onclick=\"out.textContent='deleted'\">Delete</button>"
@@ -409,6 +413,19 @@ struct HostilePageTests {
             #expect(focused == "t")
             let signals = try #require(await live.driver.signals(for: nil, in: live.window))
             #expect((signals.unproven != nil) == hasOther, "\(signals.role)")
+        }
+    }
+
+    /// Boxes without a text tell nobody anything, but which one is chosen may not change.
+    @Test func aBoxWithoutATextCannotChange() async throws {
+        try await Self.on("""
+            <dialog open class=at><input type=radio name=r checked><input type=radio name=r id=w>
+            <button type=button id=del onclick="out.textContent='deleted'">Delete</button></dialog><script>del.onmousemove=()=>{w.checked=true}</script>
+            """) { live in
+            let delete = Target.element(try await live.element("Delete").ref)
+            _ = await live.driver.signals(for: delete, in: live.window)
+            #expect(try await live.perform(.click(delete)).error == .dispatchedUnverified(BrowserDriver.surroundingsChanged))
+            #expect(try await Self.isUnpaid(live))
         }
     }
 

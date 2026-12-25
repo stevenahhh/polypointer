@@ -1,5 +1,6 @@
 import AppKit
 import Darwin
+import SystemKit
 
 struct ProbeEvent: @unchecked Sendable {
     let index: Int
@@ -34,7 +35,8 @@ enum ProbeError: Error, CustomStringConvertible {
 /// target exit, without polling.
 @MainActor
 final class TargetSession {
-    let pid: pid_t
+    var pid: pid_t { process.pid }
+    private let process: KnownProcess
     private(set) var events: [ProbeEvent] = []
     private(set) var exited = false
     private let log: GateLog
@@ -78,9 +80,9 @@ final class TargetSession {
         guard FileManager.default.fileExists(atPath: url.path) else { throw ProbeError.targetMissing(url.lastPathComponent) }
         let path = controlPath(suffix)
         let listenFD = try listen(at: path)
-        let app: NSRunningApplication
+        let process: KnownProcess
         do {
-            app = try await AppLaunch.open(
+            process = try await AppLaunch.open(
                 url, as: AppLaunch.probeTarget, arguments: ["--control", path, "--tag", String(tag)] + extraArguments,
                 activates: true)
         } catch {
@@ -88,8 +90,8 @@ final class TargetSession {
             unlink(path)
             throw ProbeError.launch("\(error)")
         }
-        log.process(app.processIdentifier, role: .target)
-        let session = TargetSession(pid: app.processIdentifier, log: log, socketPath: path, listenFD: listenFD)
+        log.process(process.pid, role: .target)
+        let session = TargetSession(process, log: log, socketPath: path, listenFD: listenFD)
         Run.writeRunFile("target\(suffix).pid", "\(session.pid)")
         Run.atExit { session.shutdown(restorePid: Run.restorePid) }
         guard let ready = await session.waitFor(from: 0, timeout: readyTimeout, { $0.kind == "ready" }) else {
@@ -99,15 +101,15 @@ final class TargetSession {
         return session
     }
 
-    private init(pid: pid_t, log: GateLog, socketPath: String, listenFD: Int32) {
-        self.pid = pid
+    private init(_ process: KnownProcess, log: GateLog, socketPath: String, listenFD: Int32) {
+        self.process = process
         self.log = log
         self.socketPath = socketPath
         self.listenFD = listenFD
         let accept = DispatchSource.makeReadSource(fileDescriptor: listenFD, queue: .main)
         accept.setEventHandler { [weak self] in MainActor.assumeIsolated { self?.acceptConnection() } }
         accept.resume()
-        let exit = DispatchSource.makeProcessSource(identifier: pid, eventMask: .exit, queue: .main)
+        let exit = DispatchSource.makeProcessSource(identifier: process.pid, eventMask: .exit, queue: .main)
         exit.setEventHandler { [weak self] in MainActor.assumeIsolated { self?.targetExited() } }
         exit.resume()
         sources = [accept, exit]
@@ -174,7 +176,7 @@ final class TargetSession {
             // sentinel's grace after an abort.
             if !send(command) || !Self.waitForExit(pid, seconds: 3) {
                 Run.say("ProbeTarget did not quit; killing it")
-                kill(pid, SIGKILL)
+                ProcessSignal.send(SIGKILL, to: .known(process))
                 _ = Self.waitForExit(pid, seconds: 2)
             }
         }
@@ -314,7 +316,7 @@ final class TargetSession {
         var timeout = timespec(tv_sec: Int(seconds), tv_nsec: Int((seconds - Double(Int(seconds))) * 1e9))
         let n = kevent(kq, &change, 1, &result, 1, &timeout)
         if n < 0 || (n > 0 && result.flags & UInt16(EV_ERROR) != 0) {
-            return kill(pid, 0) != 0 && errno == ESRCH
+            return ProcessSignal.isRunning(pid) == false
         }
         return n > 0
     }

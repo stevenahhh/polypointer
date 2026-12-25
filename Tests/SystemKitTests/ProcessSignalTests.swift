@@ -1,0 +1,146 @@
+import Darwin
+import Foundation
+import Synchronization
+import Testing
+@testable import SystemKit
+
+/// Processes that exist only here. It writes down what would be sent, and nothing is ever sent.
+private final class InventedProcesses: Sendable {
+    static let own: Int32 = 500
+    private let state = Mutex<(facts: [Int32: ProcessFacts], sent: [[Int32]])>(([:], []))
+
+    var sent: [[Int32]] { state.withLock { $0.sent } }
+
+    func run(_ pid: Int32, parent: Int32 = 1, start: UInt64 = 10, executable: String? = "/x/probe") {
+        let facts = ProcessFacts(parent: parent, start: ProcessStart(seconds: start, microseconds: 0), executable: executable)
+        state.withLock { $0.facts[pid] = facts }
+    }
+
+    func end(_ pid: Int32) { state.withLock { $0.facts[pid] = nil } }
+
+    var calls: ProcessCalls {
+        ProcessCalls(
+            ownIdentifier: Self.own, facts: { [self] pid in state.withLock { $0.facts[pid] } },
+            send: { [self] pid, signal in
+                state.withLock { $0.sent.append([pid, signal]) }
+                return 0
+            })
+    }
+}
+
+/// On 2026-12-25 a signal to -1 ended every program of the person.
+@Suite struct ProcessSignalTests {
+    private let processes = InventedProcesses()
+
+    /// Even if the system told something about them, and even if they looked like the expected process.
+    @Test(arguments: [Int32.min, -500, -1, 0, 1, InventedProcesses.own]) func whatNamesNoOtherSingleProcessGetsNoSignal(pid: Int32) {
+        processes.run(pid, parent: InventedProcesses.own)
+        #expect(KnownProcess(pid, processes.calls) == nil)
+        #expect(!ProcessSignal.send(SIGTERM, to: .ownChild(pid), processes.calls))
+        #expect(processes.sent == [])
+    }
+
+    @Test func aQuestionAboutAllProcessesHasNoAnswer() {
+        for pid in [Int32.min, -1, 0, 1] {
+            processes.run(pid)
+            #expect(ProcessSignal.isRunning(pid, processes.calls) == nil)
+        }
+        processes.run(7, executable: nil)
+        #expect(ProcessSignal.isRunning(7, processes.calls) == true, "it ended and was not reaped")
+        #expect(ProcessSignal.isRunning(8, processes.calls) == false)
+        #expect(processes.sent == [], "a question sends nothing")
+    }
+
+    @Test func onlyAnOwnChildIsSignalledAsOne() {
+        processes.run(7, parent: InventedProcesses.own)
+        processes.run(8, parent: 1)
+        #expect(ProcessSignal.send(SIGKILL, to: .ownChild(7), processes.calls))
+        #expect(!ProcessSignal.send(SIGKILL, to: .ownChild(8), processes.calls))
+        #expect(!ProcessSignal.send(SIGKILL, to: .ownChild(9), processes.calls))
+        #expect(processes.sent == [[7, SIGKILL]])
+    }
+
+    @Test func anIdentifierThatWasGivenOutAgainGetsNoSignal() throws {
+        processes.run(7)
+        let known = try #require(KnownProcess(7, processes.calls))
+        #expect(ProcessSignal.send(SIGTERM, to: .known(known), processes.calls))
+        processes.run(7, start: 11)
+        #expect(!ProcessSignal.send(SIGTERM, to: .known(known), processes.calls), "started later")
+        processes.run(7, executable: "/Applications/Other.app/Other")
+        #expect(!ProcessSignal.send(SIGTERM, to: .known(known), processes.calls), "another program")
+        processes.run(7, executable: nil)
+        #expect(!ProcessSignal.send(SIGTERM, to: .known(known), processes.calls), "it has ended")
+        processes.end(7)
+        #expect(!ProcessSignal.send(SIGTERM, to: .known(known), processes.calls))
+        #expect(processes.sent == [[7, SIGTERM]])
+    }
+
+    /// Reads only. The tests run in a process of their own, whose parent is alive.
+    @Test func theSystemTellsWhoAProcessIs() throws {
+        let facts = try #require(ProcessCalls.live.facts(getpid()))
+        #expect(facts.parent == getppid() && facts.start == ProcessStart(of: getpid()) && facts.executable != nil)
+        #expect(KnownProcess(getpid()) == nil && KnownProcess(-1) == nil)
+        #expect(ProcessSignal.isRunning(getppid()) == true && ProcessSignal.isRunning(Int32.max) == false)
+    }
+}
+
+/// Finds every other place that could send a signal, by its text. A name that is put together at run time hides from it.
+private enum SignalScan {
+    /// An empty call such as `process.kill()` takes no identifier, so it is a method of something that knows its process.
+    /// A call that spans two lines is found as well.
+    private static var patterns: [Regex<Substring>] {
+        [
+            #/\b(?:kill|killpg|sigqueue|pthread_kill)\s*\(\s*[^)\s]/#, #/\b(?:Darwin|os|signal)\s*\.\s*(?:kill|killpg|pidfd_send_signal)\b/#,
+            #/\b(?:pkill|killall|killpg|forceTerminate)\b/#, #/\bkill\s+(?:-|\$|["'])/#, #/["']kill["']\s*,|\/kill["']/#,
+        ]
+    }
+
+    /// The function of each language.
+    static let functions: Set = ["Sources/SystemKit/ProcessSignal.swift", "scripts/process_signal.py"]
+    /// A shell that outlives ProbeDriver cannot call either. It signals only a number above 1 whose arguments name the
+    /// folder that this run made for its browser, asked directly before.
+    static let shell = ["Sources/ProbeDriver/GateBrowser.swift": ["kill -", "kill -"]]
+    /// A test that signals itself. A dispatch source hears no other signal.
+    static let itself = "kill(getpid(), "
+
+    static func finds(in text: String) -> [String] {
+        // The second one declares a method of Python.
+        let text = text.replacing(itself, with: "").replacing("def kill(", with: "")
+        // Otherwise `app.forceTerminate` is one word.
+        return patterns.flatMap { text.matches(of: $0.wordBoundaryKind(.simple)).map { String($0.output) } }.sorted()
+    }
+}
+
+@Suite struct SignalScanTests {
+    /// Lines as they stood here on the day of the incident, and other spellings.
+    @Test(arguments: [
+        "kill(pid, SIGTERM)", "kill(holder.app.processIdentifier, SIGKILL)", "Darwin.kill(pid, SIGCONT)", "return kill(pid, 0) != 0",
+        "let send = Darwin.kill", "kill(\n    pid, 9)", "app.forceTerminate()", "os.kill(pid, sig)", "os.killpg(group, sig)", "send = os.kill",
+        "killpg(group, 9)", "/usr/bin/killall Finder", "pkill -x Polypointer", "kill -9 $pid", "kill $pid", "[\"/bin/kill\", str(pid)]",
+        "[\"kill\", \"-9\", \"1\"]", "kill(getpid(), 0); kill(-1, 15)",
+    ])
+    func everySpellingIsFound(_ line: String) { #expect(!SignalScan.finds(in: line).isEmpty) }
+
+    @Test(arguments: ["self.process.kill()", "def kill(self):", "kill(getpid(), SIGTERM)", "a release after the kill", "the kills (100)", "skill(x)"])
+    func whatSendsNothingElsewhereIsNot(_ line: String) { #expect(SignalScan.finds(in: line).isEmpty) }
+
+    @Test func nothingElseSendsASignal() throws {
+        let root = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        var seen: Set<String> = [], found: [String: [String]] = [:]
+        for folder in ["Sources", "Tests", "scripts"] {
+            let base = root.appending(path: folder)
+            for case let name as String in try #require(FileManager.default.enumerator(atPath: base.path)) {
+                let path = "\(folder)/\(name)", file = base.appending(path: name)
+                guard path != "Tests/SystemKitTests/ProcessSignalTests.swift", !name.contains("__pycache__"),
+                      try file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true,
+                      let text = String(data: try Data(contentsOf: file), encoding: .utf8)
+                else { continue }
+                seen.insert(path)
+                let finds = SignalScan.finds(in: text)
+                if !finds.isEmpty, !SignalScan.functions.contains(path) { found[path] = finds }
+            }
+        }
+        #expect(SignalScan.functions.isSubset(of: seen) && seen.contains("scripts/gui-run") && seen.contains("Tests/GuardKitTests/WatchdogTests.swift"))
+        #expect(found == SignalScan.shell)
+    }
+}

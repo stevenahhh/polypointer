@@ -1,6 +1,7 @@
 import AppKit
 import Darwin
 import MCPHost
+import SystemKit
 
 /// Google Chrome with a temporary profile of its own, started by one of the methods under test.
 ///
@@ -104,7 +105,7 @@ final class GateBrowser {
         do {
             // The other methods must not take the front; this one takes it and gives it back.
             return try await AppLaunch.open(
-                app, as: AppLaunch.chrome, arguments: arguments, activates: method == .restoreFront).processIdentifier
+                app, as: AppLaunch.chrome, arguments: arguments, activates: method == .restoreFront).pid
         } catch let error as ProbeError {
             throw BrowserProbeError.launch("\(error)")
         } catch {
@@ -330,6 +331,8 @@ enum ProcessExit {
     /// Whether the process, which need not be a child, ended within `timeout`.
     @MainActor
     static func wait(_ pid: pid_t, timeout: Double) async -> Bool {
+        guard let isRunning = ProcessSignal.isRunning(pid) else { return false }
+        guard isRunning else { return true }
         let source = DispatchSource.makeProcessSource(identifier: pid, eventMask: .exit, queue: .main)
         defer { source.cancel() }
         return await withCheckedContinuation { continuation in
@@ -341,7 +344,7 @@ enum ProcessExit {
             }
             source.setEventHandler { MainActor.assumeIsolated { settle(true) } }
             source.activate()
-            if kill(pid, 0) != 0, errno == ESRCH { return settle(true) }
+            if ProcessSignal.isRunning(pid) == false { return settle(true) }
             DispatchQueue.main.asyncAfter(deadline: .now() + timeout) { MainActor.assumeIsolated { settle(false) } }
         }
     }

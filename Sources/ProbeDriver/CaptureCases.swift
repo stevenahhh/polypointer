@@ -536,14 +536,14 @@ final class CaptureCases {
                 "capture", "--without-grant", "--pid", "\(scene.window.pid)", "--window", "\(scene.window.windowID)",
                 "--output", output,
             ]
-            guard let app = try? await AppLaunch.open(
+            guard let copy = try? await AppLaunch.open(
                 url, as: AppLaunch.driverWithoutGrant, arguments: arguments, activates: false)
             else {
                 return self.harnessFailure(trial, "the copy did not start")
             }
-            self.log.process(app.processIdentifier, role: .app)
-            Run.atExit { app.forceTerminate() }
-            guard await Self.exit(of: app.processIdentifier, within: 12) else {
+            self.log.process(copy.pid, role: .app)
+            Run.atExit { ProcessSignal.send(SIGKILL, to: .known(copy)) }
+            guard await Self.exit(of: copy.pid, within: 12) else {
                 return self.harnessFailure(trial, "the copy did not end")
             }
             // A prompt would come up a moment after the call.
@@ -1045,7 +1045,7 @@ final class CaptureCases {
             timer.schedule(deadline: .now() + seconds)
             process.resume()
             timer.resume()
-            if kill(pid, 0) != 0 && errno == ESRCH { settle(true) }
+            if ProcessSignal.isRunning(pid) == false { settle(true) }
         }
     }
 }

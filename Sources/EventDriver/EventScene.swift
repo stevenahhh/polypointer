@@ -1,5 +1,4 @@
 import CoreGraphics
-import Darwin
 import SeatCore
 import struct SeatCore.WindowRef // QuickDraw declares a type of the same name.
 import Synchronization
@@ -92,7 +91,7 @@ struct LiveEventDesk: EventDesk {
         )
     }
 
-    func isRunning(_ pid: Int32) -> Bool { kill(pid, 0) == 0 || errno == EPERM }
+    func isRunning(_ pid: Int32) -> Bool { ProcessSignal.isRunning(pid) ?? true }
 }
 
 /// What the driver learned from its own events. Only for as long as the app runs.

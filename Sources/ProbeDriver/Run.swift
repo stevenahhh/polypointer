@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import SystemKit
 
 enum ExitCode {
     static let ok: Int32 = 0
@@ -52,6 +53,7 @@ enum Run {
             sources.append(source)
         }
         if let runner = ProcessInfo.processInfo.environment["POLY_RUNNER_PID"].flatMap({ pid_t($0) }) {
+            guard ProcessSignal.isRunning(runner) == true else { finish(ExitCode.notRun) }
             let source = DispatchSource.makeProcessSource(identifier: runner, eventMask: .exit, queue: .main)
             source.setEventHandler {
                 MainActor.assumeIsolated {
@@ -62,7 +64,8 @@ enum Run {
             }
             source.resume()
             sources.append(source)
-            if kill(runner, 0) != 0 && errno == ESRCH { finish(ExitCode.notRun) }
+            // It can have ended before the source watched it.
+            if ProcessSignal.isRunning(runner) != true { finish(ExitCode.notRun) }
         }
     }
 

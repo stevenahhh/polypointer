@@ -84,14 +84,14 @@ public final class EventDriver: InputBackend {
             defer { stopWatch.end() }
             last = try await first.again(until: permit.deadline)
             before = try see(permit.window).scene
-            let ticket = try verify.authorize(permit, texts: last.texts, toPress: true)
+            let ticket = try verify.authorize(permit, texts: last.texts, toPress: true, lookedAt: last.endedAt)
             guard flight.beginPosting() else { throw .stopped }
             try verify.click(prepared, ticket)
         case .scroll(let lines):
             last = try await first.again(until: permit.deadline)
             before = try see(permit.window).scene
             let spot = WindowSpot(window: permit.window, start: start, point: first.point)
-            try scroll(lines, at: spot, permit, last.texts, flight)
+            try scroll(lines, at: spot, permit, last, flight)
         }
         // The button is up, so a release has nothing to wait for.
         flights.finish(flight, for: permit.seat)
@@ -119,15 +119,18 @@ public final class EventDriver: InputBackend {
     }
 
     private func scroll(
-        _ lines: Int, at spot: WindowSpot, _ permit: borrowing ActionPermit, _ texts: TextsLook, _ flight: Flight
+        _ lines: Int, at spot: WindowSpot, _ permit: borrowing ActionPermit, _ look: any EventLook, _ flight: Flight
     ) throws(ActionError) {
         guard flight.beginPosting() else { throw .stopped }
         var left = lines
         while left > 0 {
             let step = min(left, Self.linesAtOnce)
             do throws(ActionError) {
+                // What was looked at moves with the first step, so the time of that look says nothing about the others.
+                let ticket = try verify.authorize(
+                    permit, texts: look.texts, toPress: false, lookedAt: left == lines ? look.endedAt : clock.now)
                 // Down is negative in an event.
-                try verify.scroll(lines: -step, at: spot, verify.authorize(permit, texts: texts, toPress: false))
+                try verify.scroll(lines: -step, at: spot, ticket)
             } catch {
                 guard left < lines, case .notDispatched = error else { throw error }
                 throw .dispatchedUnverified(Observation("only a part of the way was scrolled"))
@@ -177,6 +180,8 @@ public protocol EventLook: Sendable {
     var point: CGPoint { get }
     /// What this look did about the texts around the control, and not what it was asked to do.
     var texts: TextsLook { get }
+    /// When it had read the last of the target.
+    var endedAt: Moment { get }
     /// Directly before the event. Throws when the control, its place or the texts around it changed.
     func again(until deadline: Moment) async throws(ActionError) -> any EventLook
     /// Whether the event did something, by the rules of the contract.

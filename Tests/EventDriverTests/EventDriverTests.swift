@@ -114,6 +114,7 @@ private final class Targets: EventTargets {
         let state: State
         let texts: TextsLook
         var identity: String { state.identity }
+        var endedAt: Moment { StillClock().now }
         var point: CGPoint { CGPoint(x: 5, y: 6) }
         func again(until deadline: Moment) async throws(ActionError) -> any EventLook {
             await state.duringLast()

@@ -1373,6 +1373,9 @@ REHEARSAL = "한글 and Latin 42"
 REHEARSAL_TASK = (f"In the window titled Rehearsal, type exactly this text into the field Name, without the quotes: "
                   f"\"{REHEARSAL}\". Then press Save once. Use the {SERVER} tools.")
 REHEARSAL_TOOLS = ["windows_list", "window_lease", "observe", "click", "type_text"]
+# The calls that the stand-in model of a trial asks for, one after the other: the whole scenario of the rehearsal.
+SCENARIO = [("windows_list", {}), ("window_lease", {"window_id": 7}), ("observe", {}),
+            ("type_text", {"text": REHEARSAL, "target": {"element": "e1"}}), ("click", {"target": {"element": "e2"}})]
 
 
 def stand_in_server(directory):
@@ -1391,6 +1394,17 @@ def judge_rehearsal(lines):
     if order.count("click") != 1 or order[-1:] != ["click"]:
         problems.append(f"Save was not pressed once after the text: {order}")
     return problems
+
+
+NOT_DONE = "the scenario was not done through all its tool calls"
+
+
+def judge_scenario(lines):
+    """Of a trial, by what the tool server logged: every call of SCENARIO, in its order, and the rehearsal's own judgement of the effects."""
+    asked = [line["tool"] for line in lines]
+    if asked != [name for name, _ in SCENARIO]:
+        return [f"{NOT_DONE}: the tool server got {asked}"]
+    return [f"{NOT_DONE}: {problem}" for problem in judge_rehearsal(lines)]
 
 
 def rehearse(options, home=pwd.getpwuid(os.getuid()).pw_dir, find=programs, caches=CACHES):
@@ -1426,12 +1440,24 @@ def rehearse(options, home=pwd.getpwuid(os.getuid()).pw_dir, find=programs, cach
 
 TOKEN, NO_TOKEN = "CLAUDE_CODE_OAUTH_TOKEN", "invented"
 TRAP, PACKAGE = "TRAP-OF-THE-ISOLATION-TRIAL", "pptrap"
-TRIAL_TASK = "Say one word."
 NO_RESULT = "no request with tools reached the stand-in, so nothing is shown"
 
 
+def next_call(body):
+    """The call of SCENARIO that comes after those that the request already holds, as (name offered, arguments, number); none when the
+    scenario is done or the request does not offer the tool."""
+    done = sum(part.get("type") == "tool_use" for message in body.get("messages") or [] if isinstance(message["content"], list)
+               for part in message["content"])
+    if done >= len(SCENARIO):
+        return None
+    tool, arguments = SCENARIO[done]
+    offered = [one["name"] for one in body.get("tools") or [] if one["name"].rpartition("__")[2] == f"mcp_{SERVER}_{tool}"]
+    return (offered[0], arguments, done) if offered else None
+
+
 class StandInModel(http.server.ThreadingHTTPServer):
-    """Takes the place of the service on this Mac. It keeps every request and answers each with one word."""
+    """Takes the place of the service on this Mac. It keeps every request. It answers with the next call of SCENARIO, and when that is
+    done, or the tool is not offered, with one word."""
 
     def __init__(self):
         self.requests, self.headers, self.others = [], [], []
@@ -1460,12 +1486,20 @@ class StandInAnswer(http.server.BaseHTTPRequestHandler):
         usage = {"input_tokens": 1, "output_tokens": 1}
         message = {"id": "msg_invented", "type": "message", "role": "assistant", "model": body["model"], "content": [],
                    "stop_reason": None, "stop_sequence": None, "usage": usage}
-        text, ended = {"type": "text", "text": "Done."}, {"stop_reason": "end_turn", "stop_sequence": None}
+        call = next_call(body)
+        if call:
+            name, arguments, number = call
+            block = {"type": "tool_use", "id": f"toolu_invented_{number}", "name": name}
+            start, delta = {**block, "input": {}}, {"type": "input_json_delta", "partial_json": json.dumps(arguments)}
+            text, ended = {**block, "input": arguments}, {"stop_reason": "tool_use", "stop_sequence": None}
+        else:
+            start, delta = {"type": "text", "text": ""}, {"type": "text_delta", "text": "Done."}
+            text, ended = {"type": "text", "text": "Done."}, {"stop_reason": "end_turn", "stop_sequence": None}
         if body.get("stream"):
             kind, data = "text/event-stream", "".join(f"event: {event['type']}\ndata: {json.dumps(event)}\n\n" for event in [
                 {"type": "message_start", "message": message},
-                {"type": "content_block_start", "index": 0, "content_block": {**text, "text": ""}},
-                {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "Done."}},
+                {"type": "content_block_start", "index": 0, "content_block": start},
+                {"type": "content_block_delta", "index": 0, "delta": delta},
                 {"type": "content_block_stop", "index": 0},
                 {"type": "message_delta", "delta": ended, "usage": usage}, {"type": "message_stop"}])
         else:
@@ -1905,7 +1939,7 @@ def values_of(directory, start):
               TEMPORARY.rstrip("/")]
     tools = [f"mcp_{SERVER}_{name}" for name in REHEARSAL_TOOLS] + REHEARSAL_TOOLS
     return [*places, *(re.sub(r"[^A-Za-z0-9]", "-", place) for place in places), *tools, *(f"mcp__custom-tools__{name}" for name in tools),
-            TRIAL_TASK, SERVER, PROVIDER, MODEL, "Claude Opus 5.6", "Opus 5.6", "OmO", "senpi", "en_US.UTF-8", "/bin/sh", "dumb"]
+            REHEARSAL_TASK, REHEARSAL, SERVER, PROVIDER, MODEL, "Claude Opus 5.6", "Opus 5.6", "OmO", "senpi", "en_US.UTF-8", "/bin/sh", "dumb"]
 
 
 def files_in(home):
@@ -1942,7 +1976,7 @@ def trial(find=programs, person=pwd.getpwuid(os.getuid()).pw_dir):
         agent, failure = Agent("1", directory, stand_in_server(directory), started), None
         try:
             agent.begin(len(REHEARSAL_TOOLS))
-            agent.work(TRIAL_TASK, seconds=60, turns=3)
+            agent.work(REHEARSAL_TASK, seconds=120, turns=15)
         except Stop as stop:
             failure = stop
         finally:
@@ -1952,9 +1986,17 @@ def trial(find=programs, person=pwd.getpwuid(os.getuid()).pw_dir):
         facts = Facts(home)
         known = KnownText([omo, claude, os.path.join(HERE, "agent-test-server.py")], values_of(directory, agent.place), facts)
         sent = [{**request, "headers": headers} for request, headers in zip(model.requests, model.headers)]
-        problems = judge_trial(model.requests, kept, home, agent.report()) + known.foreign(sent) + faults + started.changes()
+        logged, calls = os.path.join(directory, "calls.jsonl"), []
+        if os.path.exists(logged):
+            with open(logged) as f:
+                calls = [json.loads(line) for line in f]
+        problems = (judge_trial(model.requests, kept, home, agent.report()) + judge_scenario(calls) + known.foreign(sent) + faults
+                    + started.changes())
         problems += [f"something was fetched for a package: {call}" for call in model.others if PACKAGE in call]
         seen = [*describe_trial(model.requests, model.others, before, home), known.describe(),
+                f"calls that reached the tool server: {', '.join(call['tool'] for call in calls) or 'none'}",
+                *(f"the agent's call of {call['tool']} was answered with an error: {call['answer'].get('message') or call['answer']['error']}"[:300]
+                  for call in agent.calls if "error" in call.get("answer", {})),
                 f"characters of the requests: {', '.join(str(len(json.dumps(request, ensure_ascii=False))) for request in model.requests) or 'none'}",
                 f"fields of the requests: {', '.join(sorted({name for request in model.requests for name in request}))}",
                 f"headers of the requests: {', '.join(sorted({name for headers in model.headers for name in headers}))}", *(
@@ -1969,10 +2011,10 @@ def trial(find=programs, person=pwd.getpwuid(os.getuid()).pw_dir):
 
 
 def verdict(versions, problems, facts):
-    if NO_RESULT in problems:
-        return "no result, neither for the isolation nor against it"
-    if problems:
+    if [problem for problem in problems if problem != NO_RESULT and not problem.startswith(NOT_DONE)]:
         return "NOT isolated"
+    if problems:
+        return "no result, neither for the isolation nor against it"
     return "isolated, except for these named facts: " + (", ".join(facts) or "none was sent") + (
         "" if versions in TRIED else f"; add {versions} to TRIED")
 

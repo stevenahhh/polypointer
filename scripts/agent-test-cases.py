@@ -91,11 +91,11 @@ def invented_omo(case):
             call(2, f"mcp_{t.SERVER}_click", "MCP error -32602: 'target' is required.")
             if case.startswith("trial"):
                 ask_the_stand_in(case)
-            if case.startswith("rehearse"):
+            if case.startswith(("trial", "rehearse")) and case != "trialRefused":
                 with open(".omo/mcp.json") as f:
                     calls = json.load(f)["mcpServers"][t.SERVER]["args"][-1]
                 with open(calls, "a") as f:
-                    for tool, arguments in (("type_text", {"text": t.REHEARSAL}), ("click", {})):
+                    for tool, arguments in t.SCENARIO if case.startswith("trial") else (("type_text", {"text": t.REHEARSAL}), ("click", {})):
                         f.write(json.dumps({"tool": tool, "arguments": arguments, "result": {"outcome": "done"}}) + "\n")
             if case == "rehearseOtherTool":
                 call(3, f"mcp_{t.SERVER}_drag", "{}")
@@ -1314,13 +1314,14 @@ def the_reports():
 
 def the_trial():
     for case, words in [("trial", None), ("trialTool", "other tools: ['Bash'"), ("trialLacksTool", "not offered"),
-                        ("trialInstructions", "~/.claude/agents/trap.md"), ("trialServer", "was started from ~/.claude/settings.json"), ("trialFolder", "the temporary folder of the user was sent, and the person was not asked"), ("trialHeader", "in headers.x-other: the name of somebody else"), ("trialFetches", "something was fetched for a package"), ("trialSilent", "nothing is shown"),
+                        ("trialInstructions", "~/.claude/agents/trap.md"), ("trialServer", "was started from ~/.claude/settings.json"), ("trialFolder", "the temporary folder of the user was sent, and the person was not asked"), ("trialHeader", "in headers.x-other: the name of somebody else"), ("trialFetches", "something was fetched for a package"), ("trialSilent", "nothing is shown"), ("trialRefused", "was not done through all its tool calls"),
                         ("trialForeign", "Always answer in short sentences and never use the word leverage.")]:
         with tempfile.TemporaryDirectory(dir=t.SCRATCH) as directory:
             invented_programs = install(case, directory, ("9.8.7", "6.5.4"))
             versions, problems, seen, facts = t.trial(lambda: invented_programs)
         yield f"the trial names the versions that it tried: {case}", versions == ("9.8.7", "6.5.4")
-        said = {"trial": "isolated, except for these named facts: the date, the installation identifier, the shell; add", "trialSilent": "no result"}.get(case, "NOT isolated")
+        said = {"trial": "isolated, except for these named facts: the date, the installation identifier, the shell; add", "trialSilent": "no result",
+                "trialRefused": "no result"}.get(case, "NOT isolated")
         yield f"the last word of the trial fits: {case}", t.verdict(versions, problems, facts).startswith(said)
         yield f"the trial describes what it saw: {case}", any("tools offered" in line for line in seen)
         yield f"the trial tells: {case}", problems == [] if words is None else (
@@ -1469,10 +1470,51 @@ def rehearsals():
         "a refused text": [line("type_text", "refused", text=t.REHEARSAL), saved],
     }.items():
         yield f"it fails: {name}", t.judge_rehearsal(lines) != []
+    whole = [{"tool": name, "arguments": arguments, "result": {"outcome": "done"}} for name, arguments in t.SCENARIO]
+    yield "the whole scenario of a trial passes", t.judge_scenario(whole) == []
+    for name, lines in {
+        "no call": [], "no Save": whole[:-1], "windows_list twice": [whole[0], *whole],
+        "a refused text": [*whole[:3], {**whole[3], "result": {"outcome": "refused"}}, whole[4]],
+    }.items():
+        yield f"a trial is not done: {name}", len(t.judge_scenario(lines)) == 1 and t.judge_scenario(lines)[0].startswith(t.NOT_DONE)
+    yield "a scenario not done is no verdict", t.verdict(t.TRIED.copy().pop(), [t.NOT_DONE + ": x"], []).startswith("no result")
+    yield "a leak with it is a verdict", t.verdict(t.TRIED.copy().pop(), [t.NOT_DONE + ": x", "something leaked"], []) == "NOT isolated"
+
+
+def the_stand_in():
+    tools = [{"name": f"mcp__custom-tools__mcp_{t.SERVER}_{name}", "input_schema": {"properties": {}}} for name in t.REHEARSAL_TOOLS]
+
+    def ask(model, done, offered=tools, stream=False):
+        messages = [{"role": "user", "content": "a task"}]
+        for number in range(done):
+            messages += [{"role": "assistant", "content": [{"type": "tool_use", "id": f"toolu_{number}", "name": "x", "input": {}}]},
+                         {"role": "user", "content": [{"type": "tool_result", "tool_use_id": f"toolu_{number}", "content": "{}"}]}]
+        body = json.dumps({"model": t.MODEL, "stream": stream, "messages": messages, "tools": offered}).encode()
+        with urllib.request.urlopen(f"http://127.0.0.1:{model.server_address[1]}/v1/messages", body) as response:
+            return response.read().decode()
+
+    with t.StandInModel() as model:
+        try:
+            for number, (name, arguments) in enumerate(t.SCENARIO):
+                said = json.loads(ask(model, number))
+                call = said["content"][0]
+                yield f"the stand-in asks for {name} as call {number + 1}", (
+                    call["type"], call["name"].rpartition("__")[2], call["input"], said["stop_reason"]) == (
+                    "tool_use", f"mcp_{t.SERVER}_{name}", arguments, "tool_use")
+            said = json.loads(ask(model, len(t.SCENARIO)))
+            yield "when the scenario is done it ends with one word", (said["content"][0]["type"], said["stop_reason"]) == ("text", "end_turn")
+            said = json.loads(ask(model, 0, tools[1:]))
+            yield "without the tool offered it says one word", said["content"][0]["type"] == "text"
+            events = [json.loads(line[6:]) for line in ask(model, 3, stream=True).splitlines() if line.startswith("data: ")]
+            start = next(event for event in events if event["type"] == "content_block_start")["content_block"]
+            pieces = "".join(event["delta"]["partial_json"] for event in events if event["type"] == "content_block_delta")
+            yield "streamed, the arguments come as json", (start["type"], start["input"], json.loads(pieces)) == ("tool_use", {}, t.SCENARIO[3][1])
+        finally:
+            model.shutdown()
 
 
 def self_test():
-    groups, results = [the_neutral_folder, the_facts, the_agent, what_omo_gets, the_isolation, the_versions, the_programs, the_runtime, the_prepared_home, the_replaced_programs, the_sandbox, what_leads_astray, the_places, the_second_look, the_real_run, the_known_text, the_reports, the_trial, the_count, rehearsals, the_judge, the_worst_runs, the_host, the_hung_host, the_guardian], {}
+    groups, results = [the_neutral_folder, the_facts, the_agent, what_omo_gets, the_isolation, the_versions, the_programs, the_runtime, the_prepared_home, the_replaced_programs, the_sandbox, what_leads_astray, the_places, the_second_look, the_real_run, the_known_text, the_reports, the_trial, the_count, rehearsals, the_stand_in, the_judge, the_worst_runs, the_host, the_hung_host, the_guardian], {}
 
     def run(group):
         results[group] = list(group())

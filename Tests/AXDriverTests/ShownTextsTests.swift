@@ -156,6 +156,18 @@ import Testing
         #expect(Set(told.texts ?? []) == Set(["\(labels[0]): Savings", "\(labels[1]): Alice", "\(labels[2]): 50000"]) && told.leftOut == 1)
     }
 
+    /// Only a field whose value is shown takes the place of an amount, or the person reads 10 and approves 50000.
+    @Test func aSecondAmountNeverGivesWayToAFieldThatShowsNoValue() async throws {
+        let told = try await shown([.field("To", "Kim"), .field("Price", "10"), .field("Total", "50000"), .field("Memo", "")], by: "Transfer").surroundingsWithValues
+        #expect(Set(told.texts ?? []) == ["To: Kim", "Price: 10", "Total: 50000"] && told.leftOut == 1)
+    }
+
+    /// A field that stands after the amount is no recipient of it: the amount is not cut down for it.
+    @Test func aSecondAmountGivesWayOnlyToAFieldBeforeIt() async throws {
+        let told = try await shown([.field("Price", "10"), .field("Total", "50000"), .field("To", "Kim"), .field("Memo", "lunch")], by: "Transfer").surroundingsWithValues
+        #expect(Set(told.texts ?? []) == ["Price: 10", "Total: 50000", "To: Kim"] && told.leftOut == 1)
+    }
+
     @Test func anAmountTakesThePlaceOfTheLastFieldInTheWindow() async throws {
         let told = try await shown([.field("From", "110-1"), .field("To", "Alice"), .field("Date", "today"), .popUp("Amount", "50000")]).surroundingsWithValues
         #expect(Set(told.texts ?? []) == ["From: 110-1", "To: Alice", "Amount: 50000"] && told.leftOut == 1)

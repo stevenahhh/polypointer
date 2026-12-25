@@ -7,7 +7,7 @@ extension ActionReceipt {
     var succeeded: Bool {
         switch outcome {
         case .done, .uncertain: true
-        case .refused, .denied, .stopped: false
+        case .refused, .denied, .deniedBefore, .stopped: false
         }
     }
 
@@ -28,9 +28,10 @@ extension ActionReceipt {
             // the person is. That is not the same as knowing that the person is in the window.
             let focusUnknown = refusal == .wouldDivertHumanInput && proximity == nil
             fields["reason"] = .string(focusUnknown ? StopCause.humanFocusUnknown.toolName : refusal.toolName)
-        case .denied(let reason):
+        case .denied(let reason), .deniedBefore(let reason):
             fields["outcome"] = "denied"
             fields["reason"] = .string(reason.toolName)
+            if case .deniedBefore = outcome { fields["person_asked"] = false }
         case .stopped(let cause, let eventsPosted):
             fields["outcome"] = "stopped"
             fields["reason"] = .string(cause.toolName)
@@ -92,6 +93,7 @@ private extension Refusal {
         case .commandGoesElsewhere: "command_goes_elsewhere"
         case .ignoresBackgroundClicks: "ignores_background_clicks"
         case .clicksDisturbedPerson: "clicks_disturbed_person"
+        case .lookTooOld: "look_too_old"
         case .windowTooLarge: "window_too_large"
         case .noAnswer: "app_not_responding"
         }

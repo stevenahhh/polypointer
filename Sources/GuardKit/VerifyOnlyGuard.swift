@@ -79,7 +79,7 @@ public struct VerifyOnlyGuard: Sendable {
     ) throws(ActionError) -> EventTicket {
         guard permit.guardPlan == .verifyOnly else { throw .notDispatched(.unsupported) }
         let end = lookedAt + EventTicket.life
-        guard clock.now < end else { throw .notDispatched(.surroundingsChanged) }
+        guard clock.now < end else { throw .notDispatched(.lookTooOld) }
         guard isIdle(toPress: toPress) else { throw .notDispatched(.humanPresent) }
         try permit.authorize(texts: texts)
         return EventTicket(window: permit.window, canPress: toPress, stop: permit.stopCheck, end: end)
@@ -105,7 +105,7 @@ public struct VerifyOnlyGuard: Sendable {
     private func post(_ events: [CGEvent], at spot: WindowSpot, _ ticket: consuming EventTicket) throws(ActionError) {
         guard spot.window == ticket.window else { throw .notDispatched(.leaseLost) }
         guard hands.processStart(spot.window.pid) == spot.start else { throw .notDispatched(.staleElement) }
-        guard clock.now < ticket.end else { throw .notDispatched(.surroundingsChanged) }
+        guard clock.now < ticket.end else { throw .notDispatched(.lookTooOld) }
         guard isIdle(toPress: ticket.canPress) else { throw .notDispatched(.humanPresent) }
         // Directly before the event, with nothing between them that can wait.
         guard !ticket.stop.isStopped else { throw .stopped }

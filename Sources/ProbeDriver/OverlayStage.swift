@@ -54,9 +54,8 @@ private struct ScriptedRisk: RiskClassifier {
     var surroundings = Surroundings.none
 
     func classify(_ intent: Intent, context: OfferContext) async -> RiskAssessment {
-        intent.kind == .click
-            ? RiskAssessment(level: .risky, label: "Test", identity: "test-button", surroundings: surroundings)
-            : RiskAssessment(level: .safe)
+        guard case .click(.point(let point), _) = intent else { return RiskAssessment(level: .safe) }
+        return RiskAssessment(level: .risky, label: "Test \(point.x)", identity: "test-button", surroundings: surroundings)
     }
 }
 
@@ -204,7 +203,10 @@ final class OverlayStage {
         )
     }
 
-    private static let click = Intent.click(.point(WindowPoint(x: 40, y: 40)))
+    /// Each question is about a target of its own, because the overlay does not show again what the owner just denied. The
+    /// next one is a hundredth of a point further, so no cursor moves visibly.
+    private static func click(_ question: Int = 0) -> Intent { .click(.point(WindowPoint(x: 40 + Double(question) / 100, y: 40))) }
+    private var questions = 0
     private static let bundle = "local.polypointer.probe-target"
 
     /// What the real engine does with the scripted click, without an overlay: whether it wants to ask the human,
@@ -214,7 +216,7 @@ final class OverlayStage {
         let host = try makeHost(ScriptedBackend(), surroundings.map { ScriptedRisk(surroundings: $0) } ?? ScriptedRisk(), gate, EngineLimits())
         let seat = try await host.engine.openSeat()
         try await host.engine.lease(LeaseCandidate(window: SeatCore.WindowRef(pid: 1, windowID: 1), bundleIdentifier: bundle), for: seat)
-        let receipt = await host.engine.perform(click, seat: seat)
+        let receipt = await host.engine.perform(click(), seat: seat)
         return (gate.asked, receipt.outcome)
     }
 
@@ -306,7 +308,8 @@ final class OverlayStage {
     /// after a second.
     func ask(seat: Int = 0) async throws(NoPrompt) -> Question {
         let before = promptPanel?.contentView, asked = gate.asked
-        let question = Question(Task { [host, id = seats[seat]] in await host.engine.perform(Self.click, seat: id) })
+        questions += 1
+        let question = Question(Task { [host, id = seats[seat], click = Self.click(questions)] in await host.engine.perform(click, seat: id) })
         func isShown() -> Bool { promptPanel?.contentView.map { $0 !== before } ?? false }
         _ = await Self.wait(1) { isShown() || question.receipt != nil }
         if isShown(), question.receipt == nil {

@@ -128,17 +128,19 @@ public final class AccessibilityDriver: Sendable {
     let makesWindowMain: Bool
     let references = References()
     let steps = StepsInFlight()
+    let trail: EventTrail?
 
     /// `focus` and the services must be the ones the engine uses.
-    public convenience init(services: SystemServices, clock: any EngineClock) {
+    public convenience init(services: SystemServices, clock: any EngineClock, trail: EventTrail? = nil) {
         self.init(
-            calls: LiveAccessibilityCalls(), windows: services.catalog, focus: services.focus, lanes: services.lanes, clock: clock)
+            calls: LiveAccessibilityCalls(), windows: services.catalog, focus: services.focus, lanes: services.lanes, clock: clock, trail: trail)
     }
 
     init(
         calls: any AccessibilityCalls, windows: any WindowLocating, focus: any HumanFocusSource, lanes: ProcessLanes,
-        clock: any EngineClock, limits: WindowTree.Limits = WindowTree.Limits(), makesWindowMain: Bool = false
+        clock: any EngineClock, limits: WindowTree.Limits = WindowTree.Limits(), makesWindowMain: Bool = false, trail: EventTrail? = nil
     ) {
+        self.trail = trail
         self.makesWindowMain = makesWindowMain
         self.calls = calls
         self.windows = windows

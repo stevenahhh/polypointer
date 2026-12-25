@@ -40,7 +40,7 @@ struct PromptButtonTests {
     @Test func thePartsOfAPromptHaveNamesThatFitTheirAnswer() throws {
         let names = SeatNames(directory: FakeDirectory(), text: Localizer(preferences: ["en"]))
         #expect(PromptPanel(names: names).panel.identifier == PromptPart.panel)
-        for subject in [PromptSubject.action(Fixture.request), .newApp(Fixture.app(.unproven)), .resume] {
+        for subject in Fixture.prompts {
             var pressed: [PromptChoice] = []
             let view = PromptView(PromptContent(subject, names: names), onDown: { choice, _ in pressed.append(choice) }, onUp: { _, _ in })
             view.update(PromptState(isSettled: true))

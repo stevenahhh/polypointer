@@ -115,7 +115,7 @@ public final class EventMemory: Sendable {
     public var pauses: [EventPause] { state.withLock { $0.paused } }
     public var pausedApps: Set<String> { Set(pauses.map(\.app)) }
 
-    /// Only for a choice of the person. Nothing offers it yet.
+    /// Only for a choice of the person.
     public func allowAgain(_ app: String) { state.withLock { $0.paused.removeAll { $0.app == app } } }
 
     func isPaused(_ app: String) -> Bool { pauses.contains { $0.app == app } }

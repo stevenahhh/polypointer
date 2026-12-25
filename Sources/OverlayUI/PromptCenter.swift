@@ -2,62 +2,6 @@ import Foundation
 import SeatCore
 import SeatEngine
 
-/// Who signed a program, as the caller verified on its running code.
-public enum ProgramSigner: Hashable, Sendable {
-    /// Part of macOS. Apple chose the identifier.
-    case apple(identifier: String)
-    /// A developer team that Apple issued a certificate to. The team chose the identifier, which can
-    /// be that of a program of somebody else.
-    case team(identifier: String, team: String)
-    /// Nobody known. Every other build is another program.
-    case unproven
-}
-
-/// A program that wants to connect agents, as found from its process.
-public struct ConnectingApp: Hashable, Sendable {
-    public let signer: ProgramSigner
-    /// What the program calls itself. Anyone can choose any name.
-    public let claimedName: String?
-    public let path: String?
-
-    public init(signer: ProgramSigner, claimedName: String?, path: String?) {
-        self.signer = signer
-        self.claimedName = claimedName
-        self.path = path
-    }
-}
-
-public enum PromptAnswer: Hashable, Sendable {
-    case approved
-    /// A click on "Don't Allow" that `HardwareInputPolicy` accepted.
-    case denied
-    /// Nobody answered: timeout, cancellation, "stop all", or shutdown.
-    /// Treat it as a denial, but do not remember it as the human's decision.
-    case unanswered
-    /// The human was not asked: this program or others asked recently, or too many questions are
-    /// open. Do not remember it either.
-    case onHold
-}
-
-enum PromptSubject: Hashable, Sendable {
-    case action(ConfirmationRequest)
-    case newApp(ConnectingApp)
-    case resume
-
-    /// Each kind has its own places in the queue, so connecting apps cannot crowd out seats.
-    enum Kind: Hashable { case action, newApp, resume }
-
-    var kind: Kind {
-        switch self {
-        case .action: .action
-        case .newApp: .newApp
-        case .resume: .resume
-        }
-    }
-}
-
-enum PromptChoice: Hashable, Sendable { case approve, deny }
-
 /// What changes about a prompt while it is on screen.
 struct PromptState: Equatable {
     /// By now a click counts; see `PromptCenter.settleTime`.
@@ -81,7 +25,7 @@ protocol PromptSurface: AnyObject {
 /// button of the prompt that is on screen, answer; everything else that ends a prompt denies.
 @MainActor
 public final class PromptCenter: ConfirmationPrompt {
-    static let limits: [PromptSubject.Kind: Int] = [.action: EngineLimits.maxSeats, .newApp: 4, .resume: 1]
+    static let limits: [PromptSubject.Kind: Int] = [.action: EngineLimits.maxSeats, .newApp: 4, .resume: 1, .pausedApp: 1]
     /// A click this soon after a prompt appears or moves was aimed at what was there before.
     static let settleTime: TimeInterval = 0.5
     /// Nothing is on screen for this long between two prompts, so nobody takes the second for the first.
@@ -129,6 +73,7 @@ public final class PromptCenter: ConfirmationPrompt {
     private var nextID: UInt64 = 0
     private var isClosed = false
     private var pace = ConnectionPace()
+    private var denials = RecentDenials()
     /// The last stop that ended the open requests.
     private var stop: Task<Void, Never>?
     /// The engine hears only that an action was not approved, so whether anybody answered is kept here, by slot.
@@ -156,7 +101,12 @@ public final class PromptCenter: ConfirmationPrompt {
     }
 
     public func ask(_ request: ConfirmationRequest) async -> ConfirmationAnswer {
+        if denials.covers(request, at: clock.now) {
+            onChange?()
+            return .deniedBefore
+        }
         let answer = await answer(.action(request))
+        if answer == .denied { denials.add(request, at: clock.now) }
         unanswered[request.seat.slot] = answer == .unanswered ? request.seat : nil
         // A stop ends the prompt before it arrives at the engine. An answer that overtook it would be
         // told to the agent as a denial.
@@ -187,6 +137,16 @@ public final class PromptCenter: ConfirmationPrompt {
     /// Seats with an action that waits for an answer, on screen or queued.
     var waitingSeats: Set<SeatID> {
         Set(pending.compactMap { if case .action(let request) = $0.subject { request.seat } else { nil } })
+    }
+
+    /// Seats that asked again for what the person had just denied.
+    var repeatingSeats: Set<SeatID> { denials.repeated(at: clock.now) }
+
+    /// The person changed their mind and wants to see what this agent asks for, whatever they denied. Any program can press
+    /// that item of the menu, and all it gets is a prompt.
+    func showDenied(of seat: SeatID) {
+        denials.forget(seat)
+        onChange?()
     }
 
     /// Seats whose last question nobody answered.

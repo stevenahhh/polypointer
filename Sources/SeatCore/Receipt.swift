@@ -35,8 +35,11 @@ public enum Refusal: Hashable, Sendable {
     /// An earlier click on the same control showed no effect. Many views take no clicks while their app is in the
     /// background, so another one would not help.
     case ignoresBackgroundClicks
+    /// Too much time passed between the last look at the target and the event. Nobody is asked again to approve it on
+    /// this control while that stays the same.
+    case lookTooOld
     /// At the time of an earlier event into this app, the app in front or the order of the windows changed. It gets no
-    /// more as long as Polypointer runs.
+    /// more until the human allows it again or Polypointer is started again.
     case clicksDisturbedPerson
     /// The app needs too long to tell all elements of the window, so nothing in it can be checked before an
     /// action. Observing again does not help.
@@ -90,6 +93,8 @@ public struct ActionReceipt: Hashable, Sendable {
         case uncertain(Observation)
         case refused(Refusal)
         case denied(ConfirmationReason)
+        /// The human was not asked, because they denied the same a short time ago.
+        case deniedBefore(ConfirmationReason)
         /// Interrupted. `eventsPosted` counts the events the permit authorized before the
         /// interruption; when it is not zero the action may have taken effect.
         case stopped(StopCause, eventsPosted: Int)

@@ -104,7 +104,9 @@ extension AccessibilityDriver {
         case .element(let ref): return ref
         case .point(let point):
             guard let origin = try calls.attributes(of: root).frame?.origin else { throw Problem.stale }
+            trail?.reach(.askPoint)
             element = try calls.element(at: CGPoint(x: origin.x + point.x, y: origin.y + point.y), pid: window.pid)
+            if let trail { trail.reach(.whatIsThere, role: element.map { (try? calls.attributes(of: $0).role) ?? "no answer" } ?? "nothing") }
         case nil: element = try calls.focusedElement(pid: window.pid)
         }
         guard let element, let ref = references.reference(to: element, in: window), let found = references.find(ref, in: window) else {

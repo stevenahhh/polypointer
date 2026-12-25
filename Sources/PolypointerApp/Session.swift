@@ -23,6 +23,9 @@ final class Session: Sendable {
         return edge.timeAsleep() - knownSleep.withLock { $0 } > Self.shortestSleep ? .macSlept : nil
     }
 
+    /// Whether the person can see the screen, as far as the system says.
+    var isOpen: Bool { edge.stopCause() == nil }
+
     func personResumes() { knownSleep.withLock { $0 = edge.timeAsleep() } }
 }
 

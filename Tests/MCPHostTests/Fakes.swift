@@ -327,6 +327,11 @@ final class Scratch: Sendable {
 }
 
 /// A listening server over a real engine with fake edges.
+struct FixedGate: ConfirmationGate {
+    let answer: ConfirmationAnswer
+    func decide(_ request: ConfirmationRequest) async -> ConfirmationAnswer { answer }
+}
+
 struct Host: Sendable {
     let app: SeatHost
     let server: SeatServer
@@ -340,6 +345,7 @@ struct Host: Sendable {
 
     init(
         backend: FakeBackend = FakeBackend(), observer: FakeObserver = FakeObserver(), risk: RiskLevel = .safe,
+        answer: ConfirmationAnswer = .denied,
         peers: any PeerVerifying = FakePeers(.success(FakePeers.app)), prompt: FakePrompt = FakePrompt(),
         limits: SeatServerLimits = SeatServerLimits(), tabs: (any TabSource)? = nil,
         connectionsChanged: @escaping @Sendable (Int) -> Void = { _ in }
@@ -347,7 +353,7 @@ struct Host: Sendable {
         scratch = try Scratch()
         app = SeatHost(
             backends: [backend], humanFocus: focus, denyList: try LeaseDenyList.bundled(), clock: clock,
-            classifier: FixedRisk(level: risk), tabs: tabs
+            classifier: FixedRisk(level: risk), gate: FixedGate(answer: answer), tabs: tabs
         )
         server = SeatServer(
             engine: app.engine, denyList: try LeaseDenyList.bundled(), windows: catalog, observer: observer, peers: peers,

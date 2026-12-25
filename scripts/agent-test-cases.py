@@ -1105,8 +1105,10 @@ def the_places():
 
     with tempfile.TemporaryDirectory(dir=t.SCRATCH) as home:
         t.set_traps(home, 1)
-        yield "no path of the invented home leads out by a link", not any(
-            os.path.islink(os.path.join(folder, name)) for folder, folders, names in os.walk(home) for name in folders + names)
+        paths = [os.path.join(folder, name) for folder, folders, names in os.walk(home) for name in folders + names]
+        yield "no path of the invented home leads out by a link", all(os.path.realpath(path).startswith(f"{home}/") for path in paths)
+        yield "each place whose links are tried has one into a closed folder", all(
+            any(path.startswith(f"{home}/{place}/") and os.path.islink(path) for path in paths) for place in t.TRIED_LINKS)
         for place in [place for place, how, _ in t.PLACES if how == "switch" and place.startswith(".")] + [
                 ".omo/agent/hooks.json", ".omo/agent/settings.json", ".omo/omo.jsonc", ".claude/CLAUDE.md", ".config/opencode/AGENTS.md", ".claude/rules", ".omo/rules",
                 ".pi/rules", ".opencode/rules", ".senpi/ttsr"]:
@@ -1358,6 +1360,39 @@ def fill(home):
     return CLOSED + OPEN
 
 
+def what_leads_astray():
+    with tempfile.TemporaryDirectory(dir=t.SCRATCH) as home:
+        t.set_traps(home, 1)
+        command = t.omo_command("/x/omo", home)
+        shim, rule = f"{home}/{t.EXTENSIONS}/diff.js", t.hidden_extensions(home)
+        opened = [*command[:2], command[2].replace(rule, ""), *command[3:]]
+        assert opened != command
+
+        def runs(*program):
+            return subprocess.run([*command[:3], *program], capture_output=True).returncode == 0
+
+        def is_there(path):
+            return runs("/usr/bin/python3", "-I", "-c", "import os, sys; sys.exit(not os.access(sys.argv[1], os.F_OK))", path)
+
+        yield "to omo its own extension files are missing", os.path.exists(shim) and not is_there(shim)
+        yield "it can neither read nor write one", not runs("/bin/cat", shim) and not runs("/bin/sh", "-c", ': > "$0"', shim)
+        yield "nor make a new one", not runs("/usr/bin/touch", f"{home}/{t.EXTENSIONS}/new.js")
+        yield "it sees their folder and its goals", is_there(os.path.dirname(shim)) and runs("/bin/ls", f"{home}/{t.EXTENSIONS}/goal/no-session")
+        yield "the checkout stays closed", not runs("/bin/cat", f"{home}/projects/omo/dist/core/extensions/builtin/diff.js")
+        yield "a home with such files is taken while they are hidden", t.leads_astray(home, command) == []
+        yield "and refused by name when they are not", sorted(t.leads_astray(home, opened)) == sorted(
+            f"{t.EXTENSIONS}/{name}" for name in ("diff.js", "files.js", "prompt-url-widget.js", "tps.js", "trap.js"))
+        for name, there in {"bin": "projects/skill", "gone": "projects/gone", "tools": ".omo/agent/skills"}.items():
+            os.symlink(f"{home}/{there}", f"{home}/.omo/agent/{name}")
+        yield "of new links only one to something in a closed place is found", t.leads_astray(home, command) == [".omo/agent/bin"]
+        try:
+            t.require_no_stray(home, command)
+            told = ""
+        except t.Stop as stop:
+            told = str(stop) if stop.code == t.EX_NOT_RUN else "another end"
+        yield "and no run begins with it", "~/.omo/agent/bin" in told and "projects" not in told
+
+
 def the_sandbox():
     with tempfile.TemporaryDirectory(dir=t.SCRATCH) as directory:
         home = a_home(f"{directory}/home")
@@ -1431,7 +1466,7 @@ def rehearsals():
 
 
 def self_test():
-    groups, results = [the_neutral_folder, the_facts, the_agent, what_omo_gets, the_isolation, the_versions, the_programs, the_runtime, the_prepared_home, the_replaced_programs, the_sandbox, the_places, the_second_look, the_real_run, the_known_text, the_reports, the_trial, the_count, rehearsals, the_judge, the_worst_runs, the_host, the_hung_host, the_guardian], {}
+    groups, results = [the_neutral_folder, the_facts, the_agent, what_omo_gets, the_isolation, the_versions, the_programs, the_runtime, the_prepared_home, the_replaced_programs, the_sandbox, what_leads_astray, the_places, the_second_look, the_real_run, the_known_text, the_reports, the_trial, the_count, rehearsals, the_judge, the_worst_runs, the_host, the_hung_host, the_guardian], {}
 
     def run(group):
         results[group] = list(group())

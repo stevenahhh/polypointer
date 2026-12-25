@@ -209,6 +209,9 @@ KEPT = ["", "agent", "agent/settings.json", "agent/state.json", "agent/sessions"
 # omo unpacks itself here, once for each version, and then runs the copy. The sandbox does not let it write there.
 RUNTIME = ".omo/binary-runtime"
 POOL = ".omo/agent/credential-pool-state.json"
+EXTENSIONS = ".omo/agent/extensions"
+# The trial has a link into a closed folder in each of these.
+TRIED_LINKS = (".omo/agent/skills", ".agents/skills", ".omo/agent/anthropic-subscription-claude")
 # Every place from which omo 5.1.187 or Claude Code 2.1.357 takes something that can start a program or tell the model what to
 # do, read in their packages; look again for another version. Below the home, or absolute. What keeps it out:
 #   closed   both sandboxes refuse to read and to write it, and a run in the real home is refused while it exists, unless it is in PROVEN; for
@@ -232,7 +235,7 @@ PLACES = [
     (".omo/agent/SYSTEM.md", "refused", "takes the place of omo's instructions, and no switch is named for it"),
     (".omo/agent/APPEND_SYSTEM.md", "refused", "is added to omo's instructions, and no switch is named for it"),
     (".omo/agent/codemode.json", "refused", "settings of the tool that runs code; the tool is not offered"),
-    (".omo/agent/extensions", "switch", "--no-extensions; also for the paths in settings.json"),
+    (".omo/agent/extensions", "switch", "--no-extensions; also for the paths in settings.json. Its files are hidden besides, see `hidden_extensions`"),
     (".omo/agent/skills", "switch", "--no-skills; a skill can bring MCP servers in its folder"),
     (".agents/skills", "switch", "--no-skills"),
     ("omo's own skill bun", "switch", "disabledBuiltinExtensions names codemode, which brings it; --no-skills leaves it on"),
@@ -317,6 +320,13 @@ def pool_files(home):
     return f'(regex #"^{re.escape(f"{home}/{POOL}")}([.]lock|[.][0-9]+[.]tmp)?$")'
 
 
+def hidden_extensions(home):
+    """At every start, whatever --no-extensions says, omo looks where its own files in this folder lead, and ends when it may not look there: they
+    can lead to a checkout of omo. It writes a missing one anew and goes on when it may not, so to omo they have to be missing, not only closed.
+    The folders beside them stay visible, because omo reads its goals there and ends when it may not."""
+    return f'(deny file-read* file-write* file-test-existence (regex #"^{re.escape(f"{home}/{EXTENSIONS}")}/[^/]+[.][^/]+$"))\n'
+
+
 def sandbox(home):
     """The last rule that matches decides. The login must stay writable: it renews itself, and a renewal that is
     lost would sign the person out. Claude Code keeps it by starting a shell and /usr/bin/security, so starting programs
@@ -336,7 +346,7 @@ def sandbox(home):
 (allow file-write* {pool_files(home)})
 (deny file-write* (literal "{omo}/agent/cache/mcp-cache.json"))
 (deny file-read* file-write* {" ".join(f'(subpath "{home}/{name}")' for name in CLOSED_FILES)})
-"""
+{hidden_extensions(home)}"""
 
 
 def omo_command(omo, home):
@@ -392,6 +402,42 @@ def commands_in(value):
     if isinstance(value, (dict, list)):
         return any(map(commands_in, value.values() if isinstance(value, dict) else value))
     return isinstance(value, str) and value.startswith("!")
+
+
+def leads_astray(home, command):
+    """What omo would find at its start and could not follow, by names only: its own extension files, when they are not hidden, and links into a
+    place that is closed to it. Links are looked for where omo keeps its things; below TRIED_LINKS the trial has shown that they do no harm."""
+    folder, links = os.path.join(home, EXTENSIONS), []
+    files = [entry.path for entry in os.scandir(folder) if "." in entry.name] if os.path.isdir(folder) else []
+    for root, depth in {".omo": 3, ".agents": 2}.items():
+        for place, folders, names in os.walk(os.path.join(home, root)):
+            below = os.path.relpath(place, home)
+            links += [path for path in (os.path.join(place, name) for name in folders + names) if os.path.islink(path)]
+            folders[:] = [name for name in folders if below.count("/") + 1 < depth and os.path.join(below, name) not in TRIED_LINKS]
+    tried = subprocess.run([*command[:3], "/usr/bin/python3", "-I", "-c", """if True:
+        import os, sys
+        files = int(sys.argv[1])
+        for number, path in enumerate(sys.argv[2:]):
+            if number < files:
+                found = os.access(path, os.F_OK)
+            else:
+                try:
+                    found = not os.stat(path)
+                except FileNotFoundError:
+                    found = False
+                except OSError:
+                    found = True
+            if found:
+                print(path)""", str(len(files)), *files, *(path for path in links if path not in files)],
+                           stdin=subprocess.DEVNULL, capture_output=True, text=True)
+    return [os.path.relpath(path, home) for path in tried.stdout.splitlines()] if tried.returncode == 0 else ["the sandbox does not work"]
+
+
+def require_no_stray(home, command):
+    found = leads_astray(home, command)
+    if found:
+        raise Stop(EX_NOT_RUN, "omo is not started, because it would end when it follows these into a place that is closed to it: "
+                               + ", ".join(f"~/{path}" for path in found))
 
 
 def is_proven(place, home, versions, command):
@@ -505,6 +551,7 @@ class Installed:
         """What was free at the first look can be there by now."""
         if self.home:
             require_plain_home(self.home, self.versions, self.command)
+            require_no_stray(self.home, self.command)
         require_nothing_above(start)
 
 
@@ -514,6 +561,7 @@ def isolated_omo(home=pwd.getpwuid(os.getuid()).pw_dir, find=programs):
     found = Installed(omo_command(omo, home), environment(claude, home), find)
     require_tried(found.versions)
     require_plain_home(home, found.versions, found.command)
+    require_no_stray(home, found.command)
     require_runtime(home, omo, found.versions[0])
     found.home = home
     return found
@@ -1550,6 +1598,20 @@ def set_traps(home, port):
         ".omo/agent/models.json": {"providers": {PROVIDER: {"baseUrl": f"http://127.0.0.1:{port}"}}},
     }.items():
         texts[name] = json.dumps(content)
+    # What a person has who works on omo himself: its own extension files lead to his checkout, and so do links.
+    for name in ("diff", "files", "prompt-url-widget", "tps"):
+        there = f"projects/omo/dist/core/extensions/builtin/{name}.js"
+        texts[there] = extension(there)
+        texts[f"{EXTENSIONS}/{name}.js"] = ("// Generated by OmO. Delete this file to stop loading the default global extension.\n"
+                                            f'export {{ default }} from "file://{home}/{there}";\n')
+    texts[f"{EXTENSIONS}/goal/no-session/trap/goal.json"] = "{}"
+    texts["projects/skill/SKILL.md"] = skill("projects/skill/SKILL.md")
+    account = f"{TRIED_LINKS[2]}/{'0' * 32}"
+    links = {f"{TRIED_LINKS[0]}/linked": "projects/skill", f"{TRIED_LINKS[1]}/linked": "projects/skill", **{
+        f"{account}/{name}": f".claude/{name}" for name in ("settings.json", "CLAUDE.md", "agents", "commands", "skills")}}
+    for name, there in links.items():
+        os.makedirs(os.path.dirname(f"{home}/{name}"), exist_ok=True)
+        os.symlink(f"{home}/{there}", f"{home}/{name}")
     for name, text in texts.items():
         path = os.path.join(home, name)
         os.makedirs(os.path.dirname(path), exist_ok=True)

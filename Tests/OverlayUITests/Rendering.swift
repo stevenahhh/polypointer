@@ -24,20 +24,37 @@ func check(_ view: NSView, _ name: String, _ appearance: NSAppearance.Name) thro
         }
     }
     try inspect(view)
-    try Picture.save(Ground(under: view), "\(name)-\(appearance == .aqua ? "light" : "dark")")
+    try Picture.save(Ground(under: view), "\(name)-\(appearance.look)")
+}
+
+extension NSAppearance.Name {
+    /// What the file names of the pictures say.
+    var look: String {
+        switch self {
+        case .darkAqua: "dark"
+        case .accessibilityHighContrastAqua: "contrast-light"
+        case .accessibilityHighContrastDarkAqua: "contrast-dark"
+        default: "light"
+        }
+    }
 }
 
 @MainActor
 enum Picture {
     typealias Row = (caption: String, views: [NSView])
 
+    /// The light and the dark look with Increase Contrast, in the places of the two looks of a row.
+    static let increasedContrast: [NSAppearance.Name] = [.accessibilityHighContrastAqua, .accessibilityHighContrastDarkAqua]
+
     private static var folder: URL? { ProcessInfo.processInfo.environment["POLY_RENDER_DIR"].map { URL(filePath: $0) } }
 
     /// The same view in both languages, light and dark: one row of an overview.
-    static func row(_ caption: String, _ name: String, _ make: (_ language: String) -> NSView) throws -> Row {
+    static func row(
+        _ caption: String, _ name: String, appearances: [NSAppearance.Name] = [.aqua, .darkAqua], _ make: (_ language: String) -> NSView
+    ) throws -> Row {
         var views: [NSView] = []
         for language in ["en", "ko"] {
-            for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+            for appearance in appearances {
                 let view = make(language)
                 try check(view, "\(name)-\(language)", appearance)
                 views.append(view)

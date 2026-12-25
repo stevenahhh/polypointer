@@ -25,6 +25,16 @@ import Testing
         try await host.stop()
     }
 
+    @Test func theNumberOfOpenConnectionsIsToldAfterEveryChange() async throws {
+        let counts = Watched<[Int]>([])
+        let host = try await Host(connectionsChanged: { number in counts.update { $0.append(number) } })
+        let client = try await host.seated()
+        try await counts.wait { $0 == [1] }
+        try await client.leave()
+        try await counts.wait { $0 == [1, 0] }
+        try await host.stop()
+    }
+
     @Test func disconnectReleasesTheLease() async throws {
         let host = try await Host()
         let first = try await host.seated(FakeCatalog.first)

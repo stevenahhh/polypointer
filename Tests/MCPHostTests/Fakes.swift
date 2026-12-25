@@ -341,7 +341,8 @@ struct Host: Sendable {
     init(
         backend: FakeBackend = FakeBackend(), observer: FakeObserver = FakeObserver(), risk: RiskLevel = .safe,
         peers: any PeerVerifying = FakePeers(.success(FakePeers.app)), prompt: FakePrompt = FakePrompt(),
-        limits: SeatServerLimits = SeatServerLimits(), tabs: (any TabSource)? = nil
+        limits: SeatServerLimits = SeatServerLimits(), tabs: (any TabSource)? = nil,
+        connectionsChanged: @escaping @Sendable (Int) -> Void = { _ in }
     ) async throws {
         scratch = try Scratch()
         app = SeatHost(
@@ -351,7 +352,7 @@ struct Host: Sendable {
         server = SeatServer(
             engine: app.engine, denyList: try LeaseDenyList.bundled(), windows: catalog, observer: observer, peers: peers,
             prompt: prompt, clock: clock, awakeClock: awake,
-            limits: limits
+            limits: limits, connectionsChanged: connectionsChanged
         )
         let stream = app.engine.cursorEvents()
         Task { [events] in for await update in stream { events.update { $0.append(update.event) } } }

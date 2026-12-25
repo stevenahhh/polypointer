@@ -84,7 +84,7 @@ final class Composition {
         let control = EngineControl(host: host, session: session, wait: edges.waitForEnd, endProcess: edges.endProcess)
 
         // Not through the overlay, which needs the main thread. It takes this as a stop from elsewhere.
-        watch = MainThreadWatch(wait: edges.waitForEnd) { _ = control.beginStop(for: .notResponding) }
+        let watch = MainThreadWatch(wait: edges.waitForEnd) { _ = control.beginStop(for: .notResponding) }
 
         let decisions = Decisions()
         let menu = AppMenu(
@@ -112,12 +112,13 @@ final class Composition {
                 engine: host.engine, denyList: denyList,
                 windows: AgentWindows(listings: listings, keeper: keeper, hides: edges.hides),
                 observer: Observer(drivers: drivers, capture: edges.capture, host: host), peers: peers, prompt: prompts,
-                clock: edges.clock, awakeClock: edges.awakeClock, limits: serverLimits
+                clock: edges.clock, awakeClock: edges.awakeClock, limits: serverLimits,
+                connectionsChanged: { watch.agents(areConnected: $0 > 0) }
             )
         }
         if let server { decisions.follow(server, on: overlay) }
         (self.edges, self.host, self.control, self.overlay) = (edges, host, control, overlay)
-        (self.menu, self.keeper, self.session) = (menu, keeper, session)
+        (self.menu, self.keeper, self.session, self.watch) = (menu, keeper, session, watch)
         if features.isOn(.mouseSeize) { overlay.permissions.setSecondMouseEnabled(true) }
     }
 

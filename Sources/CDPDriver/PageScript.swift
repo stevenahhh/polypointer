@@ -587,7 +587,7 @@ enum PageScript {
       // one without a part of its own, or null. Undefined when there is too much to compare.
       // A list ends with one item. What was once seen as an item stays one, and so does the same control in the
       // same kind of part of the same list, when the page draws it anew.
-      const itemsSeen = new WeakSet(), listsSeen = new WeakMap();
+      const itemsSeen = new WeakSet(), listsSeen = new WeakMap(), MAX_ALIKE = 10000;
       const repeatedPart = (el) => {
         const role = roleOf(el), name = role && nameOf(el, role), path = [];
         if (!role) return null;
@@ -603,7 +603,7 @@ enum PageScript {
         let closest = known > 0 ? known : path.length;
         for (const other of [...followed].flatMap((root) => list(call(root, 'querySelectorAll', get(el, 'localName'))))) {
           if (contains(el, other) || contains(other, el)) continue;
-          if (++asked > MAX_ELEMENTS) return undefined;
+          if (++asked > MAX_ALIKE) return undefined;
           if (roleOf(other) !== role || nameOf(other, role) !== name || !get(call(other, 'getClientRects'), 'length')) continue;
           let part = null, shared = other;
           for (; shared && !path.includes(shared); shared = parentOf(shared)) part = shared;
@@ -677,7 +677,7 @@ enum PageScript {
         };
         visit(scope, true);
         flush();
-        if (!isWhole || budget.nodes < 0 || length > 20000) return null;
+        if (!isWhole || budget.nodes < 0 || length > budget.length) return null;
         const told = (isRest) => found.filter((item) => item.inControl === isRest).sort((a, b) => a.rank - b.rank);
         const plain = (items) => items.map(({ text }) => text).filter(Boolean), texts = told(false);
         // With the values of fields, for the person alone. Outside, those that may be secret are left out.
@@ -689,16 +689,16 @@ enum PageScript {
       const NOTHING = { texts: [], rest: [], states: '' }, UNKNOWN = { texts: null, rest: [], states: '' };
       const surroundingsOf = (el) => {
         beside = new Set();
-        // For all levels together: each one is read anew.
-        const budget = { nodes: MAX_NODES / 5 };
+        // For all levels together: each one is read anew. An item is read once, and it can be a whole article.
+        const budget = { nodes: MAX_NODES / 5, length: 20000 }, whole = { nodes: MAX_NODES, length: 200000 };
         const item = around(el, LISTED) || repeatedPart(el);
         if (item === undefined || item === el) return { inItem: 'unknown', ...UNKNOWN };
         if (item) {
-          let found = textsAround(el, item, budget);
+          let found = textsAround(el, item, whole);
           // Alone in its item, the control names the item, and the list around it tells the rest. A box or field without
           // a name is something that nobody can be told about.
           const isAlone = found && !found.texts.length && !found.rest.length;
-          if (isAlone) found = found.states === '' && isElement(parentOf(item)) ? textsAround(el, parentOf(item), budget) : null;
+          if (isAlone) found = found.states === '' && isElement(parentOf(item)) ? textsAround(el, parentOf(item), whole) : null;
           return { inItem: 'yes', ...(found ?? UNKNOWN) };
         }
         const named = around(el, NAMED);

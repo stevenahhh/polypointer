@@ -339,6 +339,18 @@ struct PageScriptTests {
         }
     }
 
+    /// The texts around a control on a long page are read all the same: unknown ones would mean that it is refused.
+    @Test(arguments: [
+        "for (let i = 0; i < 1600; i++) box.insertAdjacentHTML('beforeend', '<a href=https://a.test/' + i + '>Link ' + i + '</a> ')",
+        "const a = document.createElement('article'); a.innerHTML = '<p>' + 'word '.repeat(6000) + '</p>'; box.before(a); a.append(box)",
+    ])
+    func aLongPageDoesNotMakeTheTextsUnknown(build: String) async throws {
+        let page = try await ScriptPage("<div id=box><p>Near <a href=https://a.test/x>T</a></p></div>")
+        try await page.page(build)
+        let around = try await page.read("return r.signals('\(try await page.token("T"))')")
+        #expect(around["texts"]?.array?.first == "Near" && around["inItem"] != "unknown")
+    }
+
     /// A link that leads nowhere is a button for a script, so one answer about links must not cover it.
     @Test(arguments: [
         ("<a href=https://a.test/x>T</a>", true), ("<a href='#'>T</a>", false), ("<a href='#gone'>T</a>", false), ("<a href=''>T</a>", false),

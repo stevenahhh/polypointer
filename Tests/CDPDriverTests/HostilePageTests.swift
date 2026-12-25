@@ -529,6 +529,16 @@ struct HostilePageTests {
         }
     }
 
+    @Test(arguments: ["<button><slot></slot></button>", "<details><summary><slot></slot></summary></details>", "<slot></slot>"])
+    func aFieldInAClosedRootIsNotProvenForKeys(inside: String) async throws {
+        try await Self.on("""
+            <div id=h class=at><input id=t aria-label=Note></div><script>h.attachShadow({mode:'closed'}).innerHTML='\(inside)'</script>
+            """) { live in
+            _ = try await live.page("(t.focus(),1)")
+            #expect(await live.driver.signals(for: nil, in: live.window)?.unproven != nil)
+        }
+    }
+
     // MARK: Passwords
 
     @Test func aFormerPasswordInAShadowRootStaysSecret() async throws {

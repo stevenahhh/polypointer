@@ -1134,7 +1134,8 @@ enum PageScript {
         },
         focused() {
           const active = deepActive(), el = active && !isBody(active) ? hostOf(active) : null;
-          hosts = el ? hostsFor(el) : [];
+          // A field can be shown by a component whose button hears the key.
+          hosts = !el ? [] : isField(el) ? wayFrom(el).filter(canHost) : hostsFor(el);
           return { token: el ? tokenFor(itemOf(el)) : null, hosts: hosts.length };
         },
         around(token) {

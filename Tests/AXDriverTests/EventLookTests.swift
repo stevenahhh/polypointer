@@ -56,6 +56,18 @@ import Testing
         #expect(try await look(at: .point(WindowPoint(x: 12, y: 25))).get().point == CGPoint(x: 12, y: 25))
     }
 
+    /// What `ProbeDriver events --same-app` relies on: accessibility can only read the canvas, and nothing in this look
+    /// would stop an event. So only the driver for events can refuse it there, by not offering it.
+    @Test func inTheAppOfThePersonTheLookDoesNotRefuseAPlainView() async throws {
+        app.add(10, "AXStaticText", label: "Canvas", value: .text("Clicks: 0"))
+        app.change { $0.hit = 10 }
+        harness.putPersonIntoTheSameApp()
+        _ = try await harness.observe()
+        let point = Target.point(WindowPoint(x: 12, y: 25))
+        #expect(try await error(look(at: point)) == nil)
+        #expect(try await harness.perform(.click(point)).error == .notDispatched(.unsupported))
+    }
+
     @Test func onlyAChangeAtTheViewProvesTheClick() async throws {
         addCanvas()
         let first = try await look().get()

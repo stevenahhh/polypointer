@@ -212,6 +212,7 @@ extension ObservedElement {
     var fields: Value {
         var fields: [String: Value] = ["ref": .string(ref.token), "role": .string(role)]
         if let label { fields["label"] = .string(label) }
+        if isNameUnanswered { fields["name_unreadable"] = .bool(true) }
         if let value { fields["value"] = .string(value) }
         if let frame {
             fields["frame"] = [

@@ -87,10 +87,13 @@ final class FakeAccessibleApp: AccessibilityCalls {
 
     func attributes(of element: AXElement) throws(AXCallFailure) -> AXAttributes {
         let found = try find(element)
-        return AXAttributes(
+        var attributes = AXAttributes(
             role: found.role, subrole: found.subrole, isSecure: found.subrole == "AXSecureTextField", label: found.label,
             frame: found.frame
         )
+        // A plain text view answers kAXErrorFailure for its description and identifier, always (screen run 19).
+        if found.role == "AXTextArea", found.label == nil { attributes.unanswered = [.label, .identifier] }
+        return attributes
     }
 
     func value(of element: AXElement) throws(AXCallFailure) -> AXContent? { try find(element).value }

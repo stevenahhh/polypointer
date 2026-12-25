@@ -17,7 +17,7 @@ struct AccessibilityReader: WindowReader {
             let elements = content.elements.map { element in
                 ObservedElement(
                     ref: element.ref, role: element.role, label: element.label, value: element.value,
-                    frame: element.frame.map(WindowFrame.init)
+                    frame: element.frame.map(WindowFrame.init), isNameUnanswered: element.isNameUnanswered
                 )
             }
             return (elements, content.blockedBy)

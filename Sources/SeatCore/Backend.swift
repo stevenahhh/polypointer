@@ -85,7 +85,7 @@ public enum NotDispatchedReason: Hashable, Sendable {
     case otherControl
     /// An earlier click there showed no effect, as when a view takes no clicks while its app is in the background.
     case ignoresBackgroundClicks
-    /// An earlier event into this app changed the app in front or the order of the windows.
+    /// At the time of an earlier event into this app, the app in front or the order of the windows changed.
     case clicksDisturbedPerson
     /// The app needs too long to tell all elements of the window, so the element could not be checked.
     case windowTooLarge

@@ -60,8 +60,10 @@ enum SeatTool: String, CaseIterable {
         window. Typing text, sliders and selecting rows still work. ignores_background_clicks \
         means that your earlier click on this control showed no effect. It probably takes no clicks while its \
         app is in the background, so clicking again does not help: ask the person. clicks_disturbed_person \
-        means that an earlier click or scroll in this app changed which app is in front or the order of the \
-        windows, so nothing more is sent to it until the person allows it again. window_too_large \
+        means that at the time of an earlier click or scroll in this app, the app in front or the order of the \
+        windows changed, as person_disturbed said in its receipt. The person may have done that themselves. \
+        Nothing more is sent to this app until Polypointer is started again, so trying again does not help. \
+        window_too_large \
         means that the window is too large to read in time, so the element cannot be checked. Nothing was \
         done, and observing or trying again does not help while the window shows this much. tab_not_selected \
         means that your window is a tab behind another one. You keep it, but only the person can select it \

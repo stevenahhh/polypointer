@@ -23,6 +23,7 @@ enum AppLaunch {
         _ app: URL, as identity: LaunchIdentity?, arguments: [String], activates: Bool
     ) async throws -> KnownProcess {
         try check(app, identity)
+        guard let program = Bundle(url: app)?.executablePath else { throw ProbeError.launch("\(app.lastPathComponent) has no program") }
         let configuration = NSWorkspace.OpenConfiguration()
         configuration.arguments = arguments
         configuration.environment = ChildProcess.environment
@@ -30,7 +31,7 @@ enum AppLaunch {
         configuration.createsNewApplicationInstance = true
         configuration.addsToRecentItems = false
         let opened = try await NSWorkspace.shared.openApplication(at: app, configuration: configuration)
-        guard let process = await named(within: namingTime, by: { opened.processIdentifier }, { KnownProcess($0) }) else {
+        guard let process = await named(within: namingTime, by: { opened.processIdentifier }, { KnownProcess($0, running: program) }) else {
             throw ProbeError.launch("macOS names no running process for \(app.lastPathComponent); nothing was signalled")
         }
         return process

@@ -3,7 +3,7 @@
 
 os.kill(-1, ...) reaches every process of the person, and os.kill(0, ...) the own group. On 2026-12-25 a signal to -1 ended
 every program of the person. So nothing is sent to 1 and below, to this process, or to a process that is not the one that
-was noted before. The methods of subprocess.Popen are fine: they send only to an own child that was not reaped.
+was noted before, by the full path of its program and its start. The methods of subprocess.Popen are fine: they send only to an own child that was not reaped.
 """
 import collections
 import os
@@ -47,15 +47,21 @@ def _members(group):
 
 def names_one(pid):
     """Whether the number names a single process that is not this one."""
-    return isinstance(pid, int) and not isinstance(pid, bool) and pid > 1 and pid != os.getpid()
+    return isinstance(pid, int) and not isinstance(pid, bool) and 1 < pid < 2 ** 31 and pid != os.getpid()
 
 
-def known(pid, programs):
-    """The process with this number, if its program is `programs` or lies in that folder. Otherwise None."""
-    facts = _look(pid) if names_one(pid) else None
-    if facts is None or facts[1] != programs and not facts[1].startswith(programs.rstrip("/") + "/"):
+def _names_program(path):
+    """Whether it is the full path of one program. A folder would let every program in it pass, and "/" every one."""
+    return isinstance(path, str) and path.startswith("/") and not path.startswith("//") and os.path.normpath(path) == path \
+        and not os.path.isdir(path)
+
+
+def known(pid, *programs):
+    """The process with this number, if it runs one of these programs, each named by its full path. Otherwise None."""
+    if not programs or not all(map(_names_program, programs)) or not names_one(pid):
         return None
-    return Known(pid, *facts)
+    facts = _look(pid)
+    return Known(pid, *facts) if facts and facts[1] in programs else None
 
 
 def send(sig, process):
@@ -94,7 +100,7 @@ def send_to_group(sig, group):
 
 def is_running(pid):
     """Whether any process has this number. None for a number that names no single process. It sends nothing."""
-    if not isinstance(pid, int) or pid <= 1:
+    if not isinstance(pid, int) or not 1 < pid < 2 ** 31:
         return None
     try:
         _kill(pid, 0)

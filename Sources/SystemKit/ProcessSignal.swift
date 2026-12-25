@@ -7,12 +7,19 @@ public struct KnownProcess: Hashable, Sendable {
     let start: ProcessStart
     let executable: String
 
-    /// Nil when no such process runs, for this process, and for 1 and below, which name no single process.
-    public init?(_ pid: Int32) { self.init(pid, .live) }
+    /// Nil unless the process runs `program`, a full path; for this process, and for 1 and below, which name no single
+    /// process.
+    public init?(_ pid: Int32, running program: String) {
+        // The system names a program without the links that lead to it.
+        guard let resolved = realpath(program, nil) else { return nil }
+        defer { free(resolved) }
+        self.init(pid, running: String(cString: resolved), .live)
+    }
 
-    init?(_ pid: Int32, _ calls: ProcessCalls) {
-        guard pid > 1, pid != calls.ownIdentifier, let facts = calls.facts(pid), let executable = facts.executable else { return nil }
-        (self.pid, start, self.executable) = (pid, facts.start, executable)
+    init?(_ pid: Int32, running program: String, _ calls: ProcessCalls) {
+        guard pid > 1, pid != calls.ownIdentifier, program.hasPrefix("/"), let facts = calls.facts(pid), facts.executable == program
+        else { return nil }
+        (self.pid, start, executable) = (pid, facts.start, program)
     }
 }
 

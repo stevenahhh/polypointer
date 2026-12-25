@@ -35,9 +35,18 @@ private final class InventedProcesses: Sendable {
     /// Even if the system told something about them, and even if they looked like the expected process.
     @Test(arguments: [Int32.min, -500, -1, 0, 1, InventedProcesses.own]) func whatNamesNoOtherSingleProcessGetsNoSignal(pid: Int32) {
         processes.run(pid, parent: InventedProcesses.own)
-        #expect(KnownProcess(pid, processes.calls) == nil)
+        #expect(KnownProcess(pid, running: "/x/probe", processes.calls) == nil)
         #expect(!ProcessSignal.send(SIGTERM, to: .ownChild(pid), processes.calls))
         #expect(processes.sent == [])
+    }
+
+    /// A number from the system or from a file says nothing about who has it.
+    @Test(arguments: ["/", "", "//", "/x", "/x/", "x/probe", "probe", "/x/other"]) func onlyTheFullPathOfTheProgramNamesAProcess(path: String) throws {
+        processes.run(7)
+        if let wrong = KnownProcess(7, running: path, processes.calls) { _ = ProcessSignal.send(SIGKILL, to: .known(wrong), processes.calls) }
+        #expect(processes.sent == [])
+        let known = try #require(KnownProcess(7, running: "/x/probe", processes.calls))
+        #expect(ProcessSignal.send(SIGKILL, to: .known(known), processes.calls))
     }
 
     @Test func aQuestionAboutAllProcessesHasNoAnswer() {
@@ -62,7 +71,7 @@ private final class InventedProcesses: Sendable {
 
     @Test func anIdentifierThatWasGivenOutAgainGetsNoSignal() throws {
         processes.run(7)
-        let known = try #require(KnownProcess(7, processes.calls))
+        let known = try #require(KnownProcess(7, running: "/x/probe", processes.calls))
         #expect(ProcessSignal.send(SIGTERM, to: .known(known), processes.calls))
         processes.run(7, start: 11)
         #expect(!ProcessSignal.send(SIGTERM, to: .known(known), processes.calls), "started later")
@@ -79,7 +88,8 @@ private final class InventedProcesses: Sendable {
     @Test func theSystemTellsWhoAProcessIs() throws {
         let facts = try #require(ProcessCalls.live.facts(getpid()))
         #expect(facts.parent == getppid() && facts.start == ProcessStart(of: getpid()) && facts.executable != nil)
-        #expect(KnownProcess(getpid()) == nil && KnownProcess(-1) == nil)
+        let own = try #require(facts.executable)
+        #expect(KnownProcess(getpid(), running: own) == nil && KnownProcess(-1, running: own) == nil && KnownProcess(getppid(), running: "/") == nil)
         #expect(ProcessSignal.isRunning(getppid()) == true && ProcessSignal.isRunning(Int32.max) == false)
     }
 }

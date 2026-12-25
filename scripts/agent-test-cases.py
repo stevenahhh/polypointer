@@ -600,12 +600,14 @@ def with_a_host(case, omo="good"):
             assert host.log() == [{"text": "answer"}]
 
 
-def ended_by_force(case, probes="/"):
+def ended_by_force(case, programs=None):
     """What the script does with a host that does not end: whether that was noticed, and which of its processes are left."""
+    # What the invented host is: this Python, and the two sleeps that it starts.
+    own = t.executable_of(os.getpid()), "/bin/sleep"
     with tempfile.TemporaryDirectory(dir=t.SCRATCH) as place:
         host, noticed = None, False
         try:
-            host = t.Host(invented("--host", case, place), place, limit=2, probes=probes)
+            host = t.Host(invented("--host", case, place), place, limit=2, programs=programs or own)
             host.wait("ready")
         except t.Stop as stop:
             noticed = "in time" in str(stop)
@@ -618,14 +620,14 @@ def ended_by_force(case, probes="/"):
                 pid = int(f.read())
             if t.executable_of(pid):
                 left.append(name)
-                t.process_signal.send(signal.SIGKILL, t.process_signal.known(pid, "/"))
+                t.process_signal.send(signal.SIGKILL, t.process_signal.known(pid, *own))
         return noticed, left
 
 
 def the_hung_host():
     yield "a host that hangs at its end is ended, and every ProbeTarget of it", ended_by_force("hangs") == (True, [])
     yield "a host that hangs at its start is ended as well", ended_by_force("hangsAtOnce") == (True, [])
-    yield "a process that is no probe is left alone", ended_by_force("hangs", t.PROBES) == (True, ["target.pid", "target-2.pid"])
+    yield "a process that is no probe is left alone", ended_by_force("hangs", t.PROGRAMS) == (True, ["target.pid", "target-2.pid"])
 
 
 def after_a_crash(group_ends):
@@ -633,12 +635,15 @@ def after_a_crash(group_ends):
     directory that the script made, next to a sentinel, and one process that is none of the probes."""
     with tempfile.TemporaryDirectory(dir=t.SCRATCH) as directory:
         probes, run_dir, place = (f"{directory}/{name}" for name in ("probes", "run", "pp-run-agents"))
-        for one in (probes, run_dir, place):
+        for one in (run_dir, place):
             os.mkdir(one)
-        os.symlink("/bin/sleep", f"{probes}/probe")
+        driver, target = (f"{probes}/{name}.app/Contents/MacOS/{name}" for name in ("ProbeDriver", "ProbeTarget"))
+        for one in (driver, target):
+            os.makedirs(os.path.dirname(one))
+            os.symlink("/bin/sleep", one)
         started = {}
-        for path, program in {f"{run_dir}/pid": f"{probes}/probe", f"{place}/pid": f"{probes}/probe", f"{place}/target.pid": f"{probes}/probe",
-                              f"{place}/target-2.pid": f"{probes}/probe", f"{place}/target-3.pid": "/bin/sleep"}.items():
+        for path, program in {f"{run_dir}/pid": driver, f"{place}/pid": driver, f"{place}/target.pid": target,
+                              f"{place}/target-2.pid": target, f"{place}/target-3.pid": "/bin/sleep"}.items():
             started[path] = subprocess.Popen([program, "600"])
             with open(path, "w") as f:
                 f.write(f"{started[path].pid}\n")

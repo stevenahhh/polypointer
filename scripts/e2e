@@ -40,6 +40,7 @@ import process_signal
 
 APPS = os.path.expanduser("~/Applications")
 APP = f"{APPS}/Polypointer.app"
+PROGRAM = f"{APP}/Contents/MacOS/Polypointer"
 RELAY = f"{APP}/Contents/Helpers/SeatRelay"
 TARGET = f"{APPS}/PolypointerProbes/ProbeTarget.app"
 # The user's own temporary directory whatever TMPDIR says, so that both steps find it.
@@ -197,7 +198,7 @@ def connect(options):
         shutil.rmtree(MEETING, ignore_errors=True)
         pid = pid or app_pid()
         if pid:
-            process_signal.send(signal.SIGTERM, process_signal.known(pid, APP))
+            process_signal.send(signal.SIGTERM, process_signal.known(pid, PROGRAM))
             limit = time.monotonic() + QUIT_LIMIT
             while app_pid() == pid:
                 if time.monotonic() > limit:
@@ -402,7 +403,7 @@ def stop(targets, clients, pid, problems):
     def press_stop():
         acting.wait(CALL_LIMIT)
         # Any other program would end by it.
-        check(problems, process_signal.send(signal.SIGUSR1, process_signal.known(pid, APP)), "Polypointer is not at the number that it had")
+        check(problems, process_signal.send(signal.SIGUSR1, process_signal.known(pid, PROGRAM)), "Polypointer is not at the number that it had")
 
     *receipts, _ = together([lambda c=c: until_stopped(c) for c in clients] + [press_stop])
     stopped_at = [target.position() for target in targets]

@@ -108,7 +108,15 @@ DEFAULT_TIMEOUT = 1800.0
 EX_UNAVAILABLE, EX_SOFTWARE, EX_NOT_RUN, EX_TIMEOUT = 69, 70, 75, 124
 PROBE_DIR = os.path.expanduser("~/Applications/PolypointerProbes")
 DRIVER_APP = os.path.join(PROBE_DIR, "ProbeDriver.app")
-DRIVER_EXECUTABLE = os.path.join(DRIVER_APP, "Contents/MacOS/ProbeDriver")
+
+
+def programs_in(probe_dir):
+    """The programs of the harness. Nothing else is ever signalled by its number."""
+    return tuple(f"{probe_dir}/{name}.app/Contents/MacOS/{name}" for name in ("ProbeDriver", "ProbeTarget"))
+
+
+PROGRAMS = programs_in(PROBE_DIR)
+DRIVER_EXECUTABLE = PROGRAMS[0]
 DRIVER_ID = "local.polypointer.probe-driver"
 HARNESS_PREFIX = "local.polypointer."
 PERSON_CAUSES = ("humanInput", "pointerMoved", "otherPointer")  # aborts by ProbeDriver that show input of a person
@@ -346,7 +354,7 @@ def wait_exit(pid, timeout):
 
 def stop_harness_process(pid, sig=signal.SIGTERM):
     """Signals pid only if it is a harness executable, and the second time only if it is still the same process."""
-    process = process_signal.known(pid, PROBE_DIR)
+    process = process_signal.known(pid, *PROGRAMS)
     if not process_signal.send(sig, process):
         return
     if not wait_exit(pid, KILL_GRACE):
@@ -354,12 +362,12 @@ def stop_harness_process(pid, sig=signal.SIGTERM):
         wait_exit(pid, 2)
 
 
-def probe_pids(run_dir, probe_dir=PROBE_DIR):
+def probe_pids(run_dir, programs=PROGRAMS):
     """The driver and every ProbeTarget named in a run directory that still run, the driver first. A number that belongs to
     another program by now is left out."""
     names = ["pid", *sorted(os.path.basename(path) for path in glob.glob(os.path.join(glob.escape(run_dir), "target*.pid")))]
     pids = [read_int(os.path.join(run_dir, name)) for name in names]
-    return [pid for pid in pids if process_signal.known(pid, probe_dir)]
+    return [pid for pid in pids if process_signal.known(pid, *programs)]
 
 
 def start_guardian(run, group=0):
@@ -376,6 +384,7 @@ def guard(runner, group, probe_dir, run_dir):
     signal.signal(signal.SIGTERM, lambda *_: os._exit(0))
     # Noted now, while the command waits for this process to exist.
     noted = process_signal.group_of(group)
+    programs = programs_in(probe_dir)
     wait_exit(runner, None)
     if process_signal.send_to_group(signal.SIGTERM, noted):
         wait_exit(group, KILL_GRACE)
@@ -383,11 +392,11 @@ def guard(runner, group, probe_dir, run_dir):
     directories = [run_dir, *(read_text(os.path.join(run_dir, "runs")) or "").splitlines()]
     until = time.monotonic() + GUARDIAN_GRACE
     for directory in directories:
-        for pid in probe_pids(directory, probe_dir)[:1]:
+        for pid in probe_pids(directory, programs)[:1]:
             wait_exit(pid, max(0, until - time.monotonic()))
     for directory in directories:
-        for pid in probe_pids(directory, probe_dir):
-            if process_signal.send(signal.SIGKILL, process_signal.known(pid, probe_dir)):
+        for pid in probe_pids(directory, programs):
+            if process_signal.send(signal.SIGKILL, process_signal.known(pid, *programs)):
                 wait_exit(pid, GUARDIAN_GRACE)
     ended = time.monotonic()
     for directory in directories:
@@ -406,7 +415,7 @@ def harness_processes():
     found = []
     for line in out.splitlines():
         pid, _, command = line.strip().partition(" ")
-        if command.strip().startswith(PROBE_DIR + os.sep) and int(pid) != os.getpid():
+        if command.strip() in PROGRAMS and int(pid) != os.getpid():
             found.append(int(pid))
     return found
 
@@ -770,7 +779,7 @@ class DriverApp:
         """SIGKILLs every ProbeTarget, which may hold the front, and the driver, and waits until they are gone."""
         pids = probe_pids(self.run.run_dir)[::-1]
         for pid in pids:
-            process_signal.send(signal.SIGKILL, process_signal.known(pid, PROBE_DIR))
+            process_signal.send(signal.SIGKILL, process_signal.known(pid, *PROGRAMS))
         for pid in pids:
             wait_exit(pid, 2)
 

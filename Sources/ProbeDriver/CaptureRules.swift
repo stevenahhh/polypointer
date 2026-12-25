@@ -68,6 +68,36 @@ enum CaptureRules {
 
     static func isTooLate(closed: UInt64, handedOut: UInt64) -> Bool { handedOut > closed + closeLimitNs }
 
+    /// S7 close: what one batch says about its late pictures, those handed out after the close. One that shows only the
+    /// window in time, but differs from the ordinary one, is decided after the batch: it fails if the ordinary
+    /// pictures are alike, and is untested if they differ by themselves or none could be compared.
+    struct CloseBatch {
+        enum Verdict { case passed, failed, undecided }
+
+        private(set) var compared = 0, different = 0, undecided = 0
+
+        /// `differentPixels` from another ordinary picture; nil when the two cannot be compared.
+        mutating func addOrdinary(_ differentPixels: Int?) {
+            compared += 1
+            if differentPixels != 0 { different += 1 }
+        }
+
+        mutating func judgeLate(isOnlyWindow: Bool, differentPixels: Int?, closed: UInt64, handedOut: UInt64) -> Verdict {
+            guard isOnlyWindow, !CaptureRules.isTooLate(closed: closed, handedOut: handedOut) else { return .failed }
+            guard differentPixels != 0 else { return .passed }
+            undecided += 1
+            return .undecided
+        }
+
+        private var areOrdinaryAlike: Bool { compared > 0 && different == 0 }
+        var failures: Int { areOrdinaryAlike ? undecided : 0 }
+        var whyUntested: String? {
+            guard undecided > 0, !areOrdinaryAlike else { return nil }
+            return "\(undecided) late pictures that only differ: "
+                + (compared == 0 ? "no ordinary one to compare" : "\(different) of \(compared) ordinary ones differ too")
+        }
+    }
+
     /// S5: the shadow must be what was refused. While normal pictures are refused too, or the refusal has
     /// another reason, the control proves nothing.
     static func isRefusedAsShadow(_ refusal: CaptureMeasurement.Refusal?, normal: (pictures: Int, trials: Int)) -> Bool {
@@ -196,6 +226,22 @@ enum CaptureRules {
             return dy >= 64 && markers.allSatisfy { hypot(dx - $0.x, dy - $0.y) > 45 }
         }
         let handedOut: [UInt64] = [986_000_000, 991_300_000, 999_000_000, 981_700_000, 991_000_000, 1_010_700_000, 971_100_000]
+        /// One late picture, 10 ms after the close, between the ordinary ones.
+        func batch(_ before: [Int?], late: Int?, _ after: [Int?] = []) -> CloseBatch {
+            var batch = CloseBatch()
+            for pixels in before { batch.addOrdinary(pixels) }
+            _ = batch.judgeLate(isOnlyWindow: true, differentPixels: late, closed: 0, handedOut: 10_000_000)
+            for pixels in after { batch.addOrdinary(pixels) }
+            return batch
+        }
+        func isUntested(_ batch: CloseBatch) -> Bool { batch.failures == 0 && batch.whyUntested != nil }
+        let alike = batch([0, 0], late: 7, [0]), same = batch([0, 9], late: 0)
+        let differ = [batch([0, 9], late: 7), batch([0], late: 7, [9]), batch([nil], late: 7)]
+        var strict = CloseBatch()
+        let atOnce = [
+            strict.judgeLate(isOnlyWindow: false, differentPixels: 0, closed: 0, handedOut: 10_000_000),
+            strict.judgeLate(isOnlyWindow: true, differentPixels: 0, closed: 0, handedOut: closeLimitNs + 1),
+        ]
         let checks: [(String, Bool)] = [
             ("B and what surrounds it fit on every display", hasRoom),
             ("B under the resting pointer", [(900.0, 600.0), (250, 200), (1500, 900)].allSatisfy { x, y in
@@ -226,6 +272,11 @@ enum CaptureRules {
             ("an image after a close before or in the call", [3, 7].allSatisfy { isImageAfterClose("close", closed: $0, handedOut: 9) }),
             ("an image before the close, or after another change", !isImageAfterClose("close", closed: 10, handedOut: 9)
                 && !["resize", "resizeBack", "move", "moveDisplay"].contains { isImageAfterClose($0, closed: 3, handedOut: 9) }),
+            ("a late picture differs, the ordinary ones do not", alike.failures == 1 && alike.whyUntested == nil),
+            ("a late picture differs, and so do ordinary ones", differ.allSatisfy(isUntested)),
+            ("a late picture differs, and there is no ordinary one", isUntested(batch([], late: 7))),
+            ("a late picture without a difference", same.failures == 0 && same.whyUntested == nil),
+            ("a late picture that is too late or shows something else", atOnce == [.failed, .failed] && strict.undecided == 0),
             ("refused as a shadow", isRefusedAsShadow(.border, normal: (5, 5))),
             ("refused for another reason", ![nil, .screenRect, .pictureSize].contains { isRefusedAsShadow($0, normal: (5, 5)) }),
             ("every picture is refused", !isRefusedAsShadow(.border, normal: (0, 5))),

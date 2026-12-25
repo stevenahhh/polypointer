@@ -105,7 +105,7 @@ final class TestApp {
 
     init(
         drivers: Drivers = Drivers(), connect: ((SystemServices, any EngineClock) -> Drivers)? = nil, refusal: HostRefusal? = nil, capabilities: CapabilityReport = CapabilityReport(json: nil, osBuild: "X"),
-        environment: [String: String] = [:], delegated: Bool = false, beside first: TestApp? = nil,
+        environment: [String: String] = [:], hiding hidden: Set<WindowRef> = [], delegated: Bool = false, beside first: TestApp? = nil,
         onProcessEnd: @escaping @Sendable () -> Void = {}
     ) throws {
         self.first = first
@@ -124,6 +124,7 @@ final class TestApp {
             peers: refusal.map { .failure($0) } ?? .success(peers)
         )
         edges.endpoint = SocketEndpoint(path: (first?.directory ?? directory) + "/run/s")
+        edges.hides = { hidden.contains($0) }
         edges.capabilities = capabilities
         edges.environment = environment
         edges.permissions = Permissions(check: { [granted] in granted.value.contains($0) }, prompt: { _ in false })

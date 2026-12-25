@@ -18,6 +18,8 @@ struct AppEdges {
     /// Without it nobody can connect.
     var peers: Result<any PeerVerifying, HostRefusal>
     var endpoint = SocketEndpoint.standard
+    /// Windows that agents must not learn of, on top of those that are always hidden. It can only take windows away.
+    var hides: @Sendable (SeatCore.WindowRef) -> Bool = { _ in false }
     var capabilities = CapabilityReport.bundled()
     var environment = ProcessInfo.processInfo.environment
     var permissions = Permissions()
@@ -100,7 +102,8 @@ final class Composition {
 
         server = (try? edges.peers.get()).map { peers in
             SeatServer(
-                engine: host.engine, denyList: denyList, windows: AgentWindows(listings: listings, keeper: keeper),
+                engine: host.engine, denyList: denyList,
+                windows: AgentWindows(listings: listings, keeper: keeper, hides: edges.hides),
                 observer: Observer(drivers: drivers, capture: edges.capture, host: host), peers: peers, prompt: prompts,
                 clock: edges.clock, awakeClock: edges.awakeClock, limits: serverLimits
             )

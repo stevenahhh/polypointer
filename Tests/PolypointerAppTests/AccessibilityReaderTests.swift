@@ -37,6 +37,18 @@ import Testing
         return await classifier.classify(intent(try await ref(label, reader)), context: context, by: .accessibility).level
     }
 
+    @Test func anElementWhoseNameCannotBeReadIsListedWithoutAName() async throws {
+        let app = FakeAccessibleApp()
+        app.add(70, .init(role: "AXTextArea", value: .text("abc"), isField: true))
+        app.addButton(71, "Save")
+        let (reader, desk) = try Self.reader(app)
+        defer { withExtendedLifetime(desk) {} }
+        let all = try await reader.elements(of: Desk.first).all
+        let area = try #require(all.first { $0.role == "AXTextArea" })
+        #expect(area.label == nil && area.isNameUnanswered)
+        #expect(all.first { $0.label == "Save" }?.isNameUnanswered == false)
+    }
+
     /// A button in a toolbar beside one that is not.
     private static func app() -> FakeAccessibleApp {
         let app = FakeAccessibleApp()

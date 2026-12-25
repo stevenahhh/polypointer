@@ -28,9 +28,11 @@ import Testing
         let role = "AXButton" as NSString, name = "Send" as NSString
         #expect(try parse(["AXRole": role, "AXTitle": failed(.noValue), "AXDescription": name]).label == "Send")
         #expect(try parse(["AXRole": role, "AXTitle": failed(.noValue), "AXEnabled": failed(.attributeUnsupported)]).unread.isEmpty)
-        let found = try parse(["AXRole": role, "AXTitle": failed(.failure), "AXDescription": name, "AXEnabled": failed(.cannotComplete)])
+        let found = try parse(["AXRole": role, "AXTitle": failed(.cannotComplete), "AXDescription": name, "AXEnabled": failed(.cannotComplete)])
         #expect(found.label == nil)
         #expect(found.unread == [.label, .isEnabled])
+        let unanswered = try parse(["AXRole": role, "AXTitle": failed(.failure), "AXDescription": name, "AXEnabled": failed(.cannotComplete)])
+        #expect(unanswered.label == nil && unanswered.unread == [.isEnabled] && unanswered.unanswered == [.label])
     }
 
     @Test func readsStatesAndFrames() throws {

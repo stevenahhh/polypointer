@@ -169,7 +169,7 @@ extension AccessibilityDriver {
 
     private func shownName(of button: AXElement) throws -> String? {
         let content = try calls.describe(button).content
-        guard !content.unread.contains(.label) else { throw Problem.noAnswer }
+        guard !content.unread.contains(.label), !content.unanswered.contains(.label) else { throw Problem.noAnswer }
         guard let shown = try visibleText(of: button, content) else { return nil }
         let names = [shown, content.label ?? ""].filter { !$0.allSatisfy(\.isWhitespace) }
         return names.isEmpty ? nil : names[0] == names.last ? names[0] : names.joined(separator: " / ")
@@ -186,7 +186,8 @@ extension AccessibilityDriver {
     private func visibleText(of element: AXElement, _ content: NodeContent) throws -> String? {
         guard !content.isSecure, !Self.textRoles.contains(content.role) else { return "" }
         let tree = try readTree(element, limits: WindowTree.Limits(elements: 50))
-        guard tree.end == .complete, tree.contents.allSatisfy({ $0.unread.isDisjoint(with: [.label, .value]) }) else { return nil }
+        // A name that the app does not answer may hold what the element shows, so it is not known either.
+        guard tree.end == .complete, tree.contents.allSatisfy({ $0.unread.union($0.unanswered).isDisjoint(with: [.label, .value]) }) else { return nil }
         let texts = tree.readingOrder.map { tree.nodes[$0].content }.filter { $0.role == "AXStaticText" }
             .compactMap { $0.value?.string ?? $0.label }.filter { !$0.isEmpty }
         return texts.joined(separator: " ")

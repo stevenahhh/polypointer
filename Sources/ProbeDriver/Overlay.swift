@@ -1,6 +1,6 @@
 import AppKit
 
-/// The screen cases of todo 10: cursors, prompts, menu and stop shortcut on the real screen.
+/// The screen cases of the overlay: cursors, prompts, menu and stop shortcut on the real screen.
 ///   overlay --cases 2 | 3,3w | ...    cases a program can run, at most 50 trials
 ///   overlay --seats 4                 case 12, four cursors on every display
 ///   overlay --guide clicks|screen     cases by the hand of the owner, only with gui-run --attended

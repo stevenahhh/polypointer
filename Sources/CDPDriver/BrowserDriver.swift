@@ -148,7 +148,7 @@ public final class BrowserDriver: Sendable {
     private let emulatesFocus: Bool
     private let state = Mutex(State())
 
-    /// `emulatesFocus` lets a page behave as if it were in front, as todo 5 measured it.
+    /// `emulatesFocus` lets a page behave as if it were in front, as the background-launch gate measured it.
     public convenience init(host: BrowserHost, catalog: WindowCatalog, emulatesFocus: Bool = true) {
         self.init(host: host, windows: catalog, emulatesFocus: emulatesFocus)
     }

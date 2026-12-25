@@ -1,6 +1,6 @@
 import AppKit
 import ApplicationServices
-import AXDriver
+@_spi(ContentCase) import AXDriver
 import SeatCore
 import struct SeatCore.WindowRef // QuickDraw declares a type of the same name.
 import SeatEngine
@@ -25,6 +25,49 @@ enum AXLiveWindows {
         var button: String?
 
         var isReady: Bool { titles.contains("A") && titles.contains("B") && button != nil }
+        /// Of window B, its button and its field, by name.
+        var answers: [String: Answers] = [:]
+    }
+
+    /// What AppKit answers for each attribute of an element, by the single call and by the multiple one that the driver uses, and what
+    /// the rule of the driver makes of it. No value is ever in it, only whether there was one.
+    struct Answers {
+        static let names = ContentCase.attributeNames
+
+        var rows: [String] = []
+        /// The attributes that the multiple call answered with an error that is not absence: the driver counts them as unread.
+        var unread: [String] = []
+
+        init(_ element: AXUIElement) {
+            AXUIElementSetMessagingTimeout(element, 0.5)
+            var copied: CFArray?
+            let call = AXUIElementCopyMultipleAttributeValues(element, Self.names as CFArray, [], &copied)
+            let multiple = copied as? [AnyObject] ?? []
+            for (index, name) in Self.names.enumerated() {
+                var value: CFTypeRef?
+                let single = Self.kind(AXUIElementCopyAttributeValue(element, name as CFString, &value), value)
+                let together = index < multiple.count ? Self.kind(.success, multiple[index]) : "call \(call.rawValue)"
+                var isAbsence = true
+                if together.hasPrefix("error "), let code = Int32(together.dropFirst(6)) {
+                    isAbsence = AccessibilityDriver.isAbsence(code: code)
+                    if !isAbsence { unread.append(name) }
+                }
+                rows.append("\(name) single=\(single) multiple=\(together)\(isAbsence ? "" : " UNREAD")")
+            }
+        }
+
+        /// "value", "null" or "error N".
+        static func kind(_ error: AXError, _ value: AnyObject?) -> String {
+            if error != .success { return "error \(error.rawValue)" }
+            guard let value else { return "null" }
+            if value is NSNull { return "null" }
+            var failure = AXError.success
+            if CFGetTypeID(value) == AXValueGetTypeID(), AXValueGetType(value as! AXValue) == .axError,
+               AXValueGetValue(value as! AXValue, .axError, &failure) {
+                return "error \(failure.rawValue)"
+            }
+            return "value"
+        }
     }
 
     struct Sample {
@@ -90,7 +133,13 @@ enum AXLiveWindows {
             if let rawMs { metrics["rawReadyAtMs"] = rawMs.rounded() }
             if let driverMs { metrics["driverReadyAtMs"] = driverMs.rounded() }
             if !found.isFine { trial.fail(metrics) }
-            _ = trial.end(pass: found.isFine, metrics: metrics, detail: ["finding": found.rawValue, "series": samples.map(\.detail)])
+            // The windows as ProbeTarget shows them at the start, and with the controls that an ordinary window has besides.
+            var elements: [String: Any] = ["start": await AXLiveElements.dump(pid)]
+            for extra in ["controls", "checkBox", "toolbar"] { _ = try await FocusRig.answer(["cmd": extra, "win": "B", "on": true], session) }
+            _ = await OverlayStage.wait(2) { await AXLiveElements.roles(pid).contains("AXPopUpButton") }
+            elements["withControls"] = await AXLiveElements.dump(pid)
+            _ = trial.end(
+                pass: found.isFine, metrics: metrics, detail: ["finding": found.rawValue, "series": samples.map(\.detail), "elements": elements])
             log.finish(detail: ["finding": found.rawValue])
             Run.say("ax-live windows: \(found.rawValue); accessibility ready at \(rawMs.map { "\(Int($0.rounded())) ms" } ?? "never"), "
                 + "the driver at \(driverMs.map { "\(Int($0.rounded())) ms" } ?? "never")")
@@ -119,6 +168,7 @@ enum AXLiveWindows {
         return Sample(ms: ms, isRawReady: raw.isReady, isDriverReady: driverReady, detail: [
             "ms": Int(ms.rounded()), "windows": raw.titles, "windowsError": Int(raw.windowsError), "main": raw.main ?? "none",
             "mainError": Int(raw.mainError), "childrenError": Int(raw.childrenError), "button": raw.button ?? "none",
+            "answers": raw.answers.mapValues(\.rows), "unread": raw.answers.mapValues(\.unread),
             "rawTookMs": Int(rawMs.rounded()), "driver": seen, "driverTookMs": Int(tookMs.rounded()),
         ])
     }
@@ -143,8 +193,13 @@ enum AXLiveWindows {
         if let b = windows["B"] {
             let content = LiveFocusHands.elements(b, kAXChildrenAttribute)
             raw.childrenError = content.error
-            raw.button = content.found.first { LiveFocusHands.string($0, kAXRoleAttribute) == kAXButtonRole }
-                .map { LiveFocusHands.string($0, kAXTitleAttribute) ?? "" }
+            let button = content.found.first { LiveFocusHands.string($0, kAXRoleAttribute) == kAXButtonRole }
+            raw.button = button.map { LiveFocusHands.string($0, kAXTitleAttribute) ?? "" }
+            raw.answers["window B"] = Answers(b)
+            if let button { raw.answers["button"] = Answers(button) }
+            if let field = content.found.first(where: { LiveFocusHands.string($0, kAXRoleAttribute) == kAXTextFieldRole }) {
+                raw.answers["field"] = Answers(field)
+            }
         }
         return raw
     }

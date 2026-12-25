@@ -39,7 +39,14 @@ extension AccessibilityDriver {
             trail?.reach(.checkTarget)
             // An element that is another one by now is stale, whatever else was wrong with it.
             let content = try check(target, root: root, evidence: (try? gathered.get())?.basis.evidence ?? [], mustBeUnchanged: mustBeUnchanged)
-            guard let facts = try gathered.get() else { return nil }
+            let facts: Facts?
+            do {
+                facts = try gathered.get()
+            } catch {
+                trail?.reach(.firstLookFailed, part: trail?.steps.last { $0.check == .checkItem }?.part)
+                throw error
+            }
+            guard let facts else { return nil }
             guard content.isEnabled, !content.isSecure else { throw Problem.unsupported }
             let seen = try facts.seen(content)
             var needsMain = false
@@ -65,7 +72,7 @@ extension AccessibilityDriver {
         }
     }
 
-    private struct Facts {
+    struct Facts {
         let act: Act
         let element: AXElement
         let basis: LookBefore.Basis
@@ -76,7 +83,7 @@ extension AccessibilityDriver {
     /// Only the first look reads the whole window. The last one, with a `basis`, reads again what the first
     /// one found to matter: all that tells the item, and all that an effect is looked for in. Of the rest of
     /// the window it does not see that another item has become equal to this one meanwhile.
-    private func facts(
+    func facts(
         _ operation: Operation, _ target: Referenced, _ expect: Condition?, in window: WindowRef, _ mustBeUnchanged: Bool,
         after earlier: LookBefore.Basis?
     ) throws -> Facts? {
@@ -142,7 +149,7 @@ extension AccessibilityDriver {
         }
     }
 
-    private func basis(of target: Referenced, in tree: WindowTree, _ mustBeUnchanged: Bool) throws -> LookBefore.Basis {
+    func basis(of target: Referenced, in tree: WindowTree, _ mustBeUnchanged: Bool) throws -> LookBefore.Basis {
         let (outline, index, section, shown) = try checkItem(target, in: tree, mustBeUnchanged: mustBeUnchanged)
         return LookBefore.Basis(
             evidence: outline.evidence(of: index, withTold: target.told != nil, shown: shown), vicinity: outline.vicinity(of: index), section: section)
@@ -222,7 +229,7 @@ extension AccessibilityDriver {
     }
 
     /// Presses the target, or selects it or the row it is in when it cannot be pressed.
-    private func clickAct(_ target: Referenced, _ content: NodeContent) throws -> (Act, AXElement) {
+    func clickAct(_ target: Referenced, _ content: NodeContent) throws -> (Act, AXElement) {
         if try calls.canPress(target.element) { return (.press, target.element) }
         if try calls.canSet(.selected, of: target.element) { return (.set(.selected, .number(1)), target.element) }
         guard ["AXCell", "AXStaticText", "AXImage"].contains(content.role) else { throw Problem.unsupported }
@@ -240,7 +247,7 @@ extension AccessibilityDriver {
     }
 
     /// At the caret, or in place of the selection. A field without a caret gets the text at its end.
-    private func insertion(of text: String, into element: AXElement, content: NodeContent) throws -> Insertion {
+    func insertion(of text: String, into element: AXElement, content: NodeContent) throws -> Insertion {
         let before: String
         switch content.value {
         case .text(let value): before = value

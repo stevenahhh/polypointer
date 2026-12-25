@@ -24,7 +24,7 @@ struct Drivers: Sendable {
     /// The gated features whose code is part of this build.
     var gated: Set<Gate> = []
 
-    /// Todo 14 adds its own. Drivers that read or watch use the services and the clock of the engine. Whether events
+    /// The browser driver adds its own. Drivers that read or watch use the services and the clock of the engine. Whether events
     /// are sent comes from `report` and from nothing else.
     static func included(
         services: SystemServices, clock: any EngineClock, report: CapabilityReport = .bundled(),

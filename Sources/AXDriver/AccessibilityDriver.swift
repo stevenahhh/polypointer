@@ -13,6 +13,8 @@ public struct ElementSnapshot: Hashable, Sendable {
     public let label: String?
     public let value: String?
     public let isEnabled: Bool
+    /// The app answers with an error when asked for the name of the element, as it does every time, so `label` is nil. It can be addressed.
+    public let isNameUnanswered: Bool
     /// Nil when the element cannot be selected.
     public let isSelected: Bool?
     /// Nil when the element cannot be expanded.
@@ -168,13 +170,14 @@ public final class AccessibilityDriver: Sendable {
             let content = tree.nodes[index].content
             return ElementSnapshot(
                 ref: references[index].ref, role: content.role, label: clip(content.label), value: clip(content.value?.string),
-                isEnabled: content.isEnabled, isSelected: content.isSelected, isExpanded: content.isExpanded,
+                isEnabled: content.isEnabled, isNameUnanswered: content.unanswered.contains(.label), isSelected: content.isSelected,
+                isExpanded: content.isExpanded,
                 frame: tree.nodes[index].frame?.offsetBy(dx: -origin.x, dy: -origin.y),
                 isDistinct: references[index].isDistinct
             )
         }
         return WindowContent(
-            elements: elements, isComplete: tree.end == .complete && !isClipped && tree.contents.allSatisfy(\.unread.isEmpty),
+            elements: elements, isComplete: tree.end == .complete && !isClipped && tree.contents.allSatisfy { $0.unread.isEmpty && $0.unanswered.isEmpty },
             blockedBy: blocker)
     }
 
@@ -238,11 +241,19 @@ public final class AccessibilityDriver: Sendable {
         }
         trail?.reach(.checkContent)
         let content = try unlessGone { () throws(AXCallFailure) in try calls.describe(target.element).content }
-        guard content.isSameThing(as: target.content), TreeOutline.isSameText(content, target.content) else { throw Problem.stale }
+        if let part = Self.mismatch(content, target.content) {
+            trail?.reach(.checkContent, part: part)
+            throw Problem.stale
+        }
         return content
     }
 
-    private func checkEvidence(_ evidence: [Reading], of target: Referenced) throws {
+    /// The part that makes an element read now another one than the target was, by name.
+    static func mismatch(_ content: NodeContent, _ target: NodeContent) -> EventTrail.Part? {
+        content.unmatched(by: target) ?? (TreeOutline.isSameText(content, target) ? nil : .textDiffers)
+    }
+
+    func checkEvidence(_ evidence: [Reading], of target: Referenced) throws {
         let end = clock.now + Self.treeTimeout
         for before in evidence {
             let (now, children) = try unlessGone { () throws(AXCallFailure) in
@@ -255,7 +266,8 @@ public final class AccessibilityDriver: Sendable {
             guard children == before.children else { throw Problem.stale }
             trail?.reach(.checkTexts, role: now.role)
             guard TreeOutline.texts(of: now, isInPane: before.isInPane) == before.texts,
-                  !now.unread.contains(.label), before.isInPane || !now.unread.contains(.value),
+                  !now.unread.contains(.label), now.unanswered.contains(.label) == before.isNameUnanswered,
+                  before.isInPane || !now.unread.contains(.value),
                   before.setting == nil || before.setting == now.value
             else { throw target.told == nil ? Problem.stale : .textsChanged }
         }
@@ -273,7 +285,14 @@ public final class AccessibilityDriver: Sendable {
 
     private func checkFingerprint(_ target: Referenced, at index: Int, in outline: TreeOutline) throws {
         let now = outline.fingerprint(of: index)
-        guard now == target.fingerprint, now.certainty != .unread else { throw Problem.stale }
+        guard now.certainty != .unread else {
+            trail?.reach(.checkItem, part: outline.unreadPart(of: index) ?? .itemUnread)
+            throw Problem.stale
+        }
+        guard now == target.fingerprint else {
+            trail?.reach(.checkItem, part: .fingerprintDiffers)
+            throw Problem.stale
+        }
         guard now.certainty == .known else { throw Problem.indistinct }
     }
 
@@ -311,7 +330,7 @@ public final class AccessibilityDriver: Sendable {
         }
     }
 
-    private func checkPath(_ target: Referenced, root: AXElement) throws {
+    func checkPath(_ target: Referenced, root: AXElement) throws {
         guard root == target.window else { throw Problem.stale }
         for (parent, child) in zip(target.path, target.path.dropFirst()) {
             let children = try unlessGone { () throws(AXCallFailure) in
@@ -321,7 +340,7 @@ public final class AccessibilityDriver: Sendable {
         }
     }
 
-    private func unlessGone<T>(_ read: () throws(AXCallFailure) -> T) throws -> T {
+    func unlessGone<T>(_ read: () throws(AXCallFailure) -> T) throws -> T {
         do {
             return try read()
         } catch {

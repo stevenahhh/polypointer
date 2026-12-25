@@ -84,7 +84,7 @@ final class HumanSentinel: @unchecked Sendable {
         return sentinel
     }
 
-    /// Allows one event without the harness tag, for cases that must post one (todo 10). Call it directly
+    /// Allows one event without the harness tag, for cases that must post one (the overlay screen cases). Call it directly
     /// before posting exactly this event, and do not post when it returns false. Only a left click or key,
     /// down or up, can be announced, and only one at a time. The tap must see the same type, timestamp and
     /// key or point within `announcementLifetime`; the first match uses the allowance up. Everything else

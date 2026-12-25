@@ -49,12 +49,20 @@ extension AccessibilityDriver: InputBackend {
         disturbances.isEmpty ? .clean : .violated(disturbances)
     }
 
+    /// An element that is gone is stale for an action wherever it is noticed, because observing again helps. Whoever only reads, observe and
+    /// wait_for, looks again or says that the window is gone, and never tells of an element that nobody named. Without trust every failure
+    /// is the missing permission.
+    static func problem(ofAction error: any Error, isTrusted: Bool) -> Problem {
+        if let failure = error as? AXCallFailure, failure == .invalidElement, isTrusted { return .stale }
+        return Problem(error, isTrusted: isTrusted)
+    }
+
     func actionError(_ error: any Error, in window: WindowRef, afterEarlierStep: Bool) async -> ActionError {
         let found: ActionError
         if let error = error as? ActionError {
             found = error
         } else {
-            found = switch await explain(Problem(error, isTrusted: calls.isTrusted), window) {
+            found = switch await explain(Self.problem(ofAction: error, isTrusted: calls.isTrusted), window) {
             case .permissionMissing: .notDispatched(.permissionMissing)
             case .gone, .notShown, .changing, .stale: .notDispatched(.staleElement)
             case .tabNotSelected: .notDispatched(.tabNotSelected)
@@ -117,7 +125,7 @@ extension AccessibilityDriver: InputBackend {
 }
 
 /// An intent this backend can carry out, taken apart.
-private struct Request {
+struct Request {
     let reference: ElementRef
     let operations: [Operation]
     var expect: Condition?

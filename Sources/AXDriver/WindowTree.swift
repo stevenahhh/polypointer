@@ -14,6 +14,8 @@ struct NodeContent: Hashable, Sendable {
     let isExpanded: Bool?
     /// What is not known. It is neither the same as anything nor different from it.
     var unread: Set<AXPart>
+    /// The name or identifier that the app answers with kAXErrorFailure: the same as itself and as nothing else. See `AXAttributes`.
+    var unanswered: Set<AXPart>
 
     init(_ attributes: AXAttributes, value: AXContent?) {
         role = attributes.isSecure ? kAXSecureTextFieldSubrole : attributes.role
@@ -24,6 +26,7 @@ struct NodeContent: Hashable, Sendable {
         isSelected = attributes.isSelected
         isExpanded = attributes.isExpanded
         unread = attributes.unread
+        unanswered = attributes.unanswered
     }
 
     /// A value that the element did not tell is unknown. Throws when the element or the app is gone.
@@ -42,14 +45,24 @@ struct NodeContent: Hashable, Sendable {
     var isSecure: Bool { role == kAXSecureTextFieldSubrole }
 
     /// A reference names an element only as long as this is known to stay the same.
-    func isSameThing(as other: NodeContent) -> Bool {
-        unread.union(other.unread).isDisjoint(with: [.label, .identifier])
-            && role == other.role && label == other.label && identifier == other.identifier
+    func isSameThing(as other: NodeContent) -> Bool { unmatched(by: other) == nil }
+
+    /// The first part that keeps this from being known as the same thing as `other`: one that is unread on either side, or one that
+    /// differs. Its name only.
+    func unmatched(by other: NodeContent) -> EventTrail.Part? {
+        let unread = unread.union(other.unread)
+        if unread.contains(.label) { return .unreadLabel }
+        if unread.contains(.identifier) { return .unreadIdentifier }
+        if role != other.role { return .roleDiffers }
+        if label != other.label || unanswered.contains(.label) != other.unanswered.contains(.label) { return .labelDiffers }
+        if identifier != other.identifier || unanswered.contains(.identifier) != other.unanswered.contains(.identifier) { return .identifierDiffers }
+        return nil
     }
 
     /// Whether something that is known on both sides differs.
     func differs(from other: NodeContent) -> Bool {
-        let unread = unread.union(other.unread)
+        // A name that the app does not answer is no more known than one that could not be read: it proves no effect.
+        let unread = unread.union(other.unread).union(unanswered).union(other.unanswered)
         func differs<Value: Equatable>(_ part: AXPart, _ path: KeyPath<NodeContent, Value>) -> Bool {
             !unread.contains(part) && self[keyPath: path] != other[keyPath: path]
         }

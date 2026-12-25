@@ -65,5 +65,5 @@ final class ClickField: NSObject {
         return panel
     }
 
-    @objc private func pressed() { presses += 1 }
+    @objc func pressed() { presses += 1 }
 }

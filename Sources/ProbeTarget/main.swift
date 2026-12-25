@@ -4,8 +4,8 @@
 //   --tag N         harness tag; only key events whose source user data equals N are
 //                   logged with their identity. Every other key event is only counted.
 //   --self-check    compares every frame that a command answers with the frame after the next
-//                   layout, on windows that are never shown, and that the password field keeps no key;
-//                   exits with 0 or 1
+//                   layout, on windows that are never shown, that the password field keeps no key and
+//                   that a menu opens after another; exits with 0 or 1
 import AppKit
 
 struct LaunchOptions {
@@ -42,8 +42,8 @@ let probe = ProbeApp(recorder: Recorder(channel: channel, tag: options.tag))
 let application = NSApplication.shared
 if CommandLine.arguments.contains("--self-check") {
     application.setActivationPolicy(.prohibited)
-    let framesHold = probe.checkFrames(), nothingKept = SecureEntry.check()
-    exit(framesHold && nothingKept ? 0 : 1)
+    let results = [probe.checkFrames(), SecureEntry.check(), Attachment.check()]
+    exit(results.contains(false) ? 1 : 0)
 }
 application.setActivationPolicy(.regular)
 application.delegate = probe

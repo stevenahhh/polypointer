@@ -1,6 +1,7 @@
 import Darwin
 import Foundation
 import Synchronization
+import SystemKit
 
 /// This program again, as a child process that gets its grants. The file at the path of this program can be
 /// exchanged while it runs, so the child starts suspended and goes on only when its running code is the same
@@ -35,15 +36,18 @@ public final class OwnChild: Sendable {
         let child = OwnChild(pid: pid)
         child.watch(onExit)
         guard let token = PeerToken(process: pid), isExpected(token) else {
-            child.kill()
+            child.forceEnd()
             throw .otherProgram
         }
-        Darwin.kill(pid, SIGCONT)
+        guard ProcessSignal.send(SIGCONT, to: .ownChild(pid)) else {
+            child.forceEnd()
+            throw .notStarted
+        }
         return child
     }
 
-    public func kill() {
-        isReaped.withLock { if !$0 { Darwin.kill(pid, SIGKILL) } }
+    public func forceEnd() {
+        isReaped.withLock { if !$0 { ProcessSignal.send(SIGKILL, to: .ownChild(pid)) } }
     }
 
     private func watch(_ onExit: @escaping @Sendable () -> Void) {

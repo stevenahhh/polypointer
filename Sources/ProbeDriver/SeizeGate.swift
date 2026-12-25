@@ -540,7 +540,7 @@ enum SeizeGate {
             return await end(false, moved > 0 ? "the child ended early" : "no movement was observed")
         }
         excuse.setHeld(false)  // from here on the mouse may rightly move the cursor
-        holder.kill()
+        holder.forceEnd()
         let released = await holder.hasExited(within: answerTime) ? await isReleased(pair, log) : false
         if released == false { trial.fail(["releasedAfterSigkill": 0]) }
         metrics["releasedAfterSigkill"] = released.map { $0 ? 1 : 0 }
@@ -804,7 +804,7 @@ final class SeizeHolder {
             close(own)
         }
         log?.process(child.pid, role: .app)
-        Run.atExit { self.kill() }
+        Run.atExit { self.forceEnd() }
     }
 
     func next(within seconds: Double) async -> Event? { await events.next(within: seconds) }
@@ -812,8 +812,8 @@ final class SeizeHolder {
     /// Asks the child to give the device back and exit.
     func letGo() { shutdown(link, SHUT_RDWR) }
 
-    func kill() {
-        if !exited { child?.kill() }
+    func forceEnd() {
+        if !exited { child?.forceEnd() }
     }
 
     /// Gives the device back, if need be by force.
@@ -824,7 +824,7 @@ final class SeizeHolder {
 
     /// Without this, a child that answers too late would still take the mouse.
     func dismiss() async {
-        kill()
+        forceEnd()
         _ = await hasExited(within: 5)
     }
 

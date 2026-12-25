@@ -110,6 +110,18 @@ struct KillFacts {
         }
         let own = Guard.whatIsAbove(["owner": OverlayPoster.ownerKind(-8, target: -8, path: nil)], cameForward: false)
         check("the log says when it is a window of the harness", own["belongsToHarness"] as? Bool == true && own["targetCameForward"] as? Bool == false)
+
+        for arguments in [["--kill-host-during", "hold"], ["--kill-host-during", "hold", "--times", "100"], ["--hold-button", "/x"]] {
+            check("switched off: \(arguments.joined(separator: " "))", Guard.refusal(arguments) != nil)
+        }
+        check("the refusals of the focus still run", Guard.refusal([]) == nil && Guard.refusal(["--round-trips", "1000"]) == nil)
+        func named(_ told: [pid_t], within limit: Double = 0.05) async -> pid_t? {
+            var told = told
+            return await AppLaunch.named(within: limit, by: { told.count > 1 ? told.removeFirst() : told[0] }, { $0 > 1 ? $0 : nil })
+        }
+        let late = await named([-1, -1, 4711], within: 1), never = await named([-1]), none = await named([0])
+        check("an app whose process is named later is waited for", late == 4711)
+        check("an app without a process is no process", never == nil && none == nil)
         Run.say(failures == 0 ? "self-check passed" : "\(failures) checks failed")
         return failures == 0 ? ExitCode.ok : ExitCode.failure
     }

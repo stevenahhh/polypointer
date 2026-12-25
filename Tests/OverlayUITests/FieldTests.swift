@@ -42,6 +42,23 @@ struct FieldTests {
         }
     }
 
+    /// The sign, the currency and all its words, at every width and wherever it stands. With one of them alone it is another amount.
+    @Test(arguments: ["- 1,250,000 won", "\u{2212}1,250,000", "USD 1,250.50", "KRW 1,250,000", "$ 1,250.50", "US$1,250.50", "1 250 000 €", "5 hundred thousand won",
+                      "1억 5000만 원", "1,250,000 USD", "12.5 %"])
+    func anAmountKeepsItsSignItsCurrencyAndItsWords(amount: String) {
+        let font = NSFont.systemFont(ofSize: 13), parts = amount.split { $0 == " " }.map(String.init)
+        for raw in ["\(amount) go to the seller of the house by the end of this month", "Pay the seller of the house by the end of this month \(amount)",
+                    "Pay the seller \(amount) for the house by the end of this month", "Balance after the payment: \(amount)"] {
+            for width in stride(from: CGFloat(40), through: 330, by: 5) {
+                let field = UntrustedText.quotedField(raw, width: width, font: font).inner
+                let name = UntrustedText.quotedName(raw, width: width, lines: 2, font: font)
+                for shown in [field, name] where !shown.contains(amount) {
+                    #expect(!parts.contains { shown.contains($0) } && !shown.contains { $0.isNumber }, "\(width): \(shown)")
+                }
+            }
+        }
+    }
+
     /// What follows the first colon is the value or holds it, so nothing of it goes while any of the label is there to go.
     @Test(arguments: texts.filter { $0.contains(": ") })
     func theLabelGivesWayBeforeTheValue(raw: String) throws {
@@ -54,10 +71,10 @@ struct FieldTests {
         }
     }
 
-    /// The end that the prompt gets of a long text is not the real one: here it is "Fee: 12,500".
+    /// The end that the prompt gets of a long text is not the real one.
     @Test func aTextThatWasCutBeforeGoesOnAndEndsWithNoAmount() throws {
         let around = Surroundings([String(repeating: "Transfers are final. ", count: 9) + "Fee: 12,500,000 won"])
-        try #require(around.texts?.first?.hasSuffix("Fee: 12,500") == true)
+        try #require(around.texts?.first?.hasSuffix("Fee:\u{2026}") == true)
         let content = PromptContent(
             .action(Fixture.request(label: "Transfer", surroundings: around)),
             names: SeatNames(directory: FakeDirectory(), text: Localizer(preferences: ["en"])), styles: TextStyles()

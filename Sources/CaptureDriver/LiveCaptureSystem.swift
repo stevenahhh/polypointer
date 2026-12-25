@@ -37,8 +37,9 @@ struct CapturedFrame: Sendable {
 }
 
 struct LiveCaptureSystem: CaptureSystem {
-    /// Both are set only by `CaptureProbe`.
+    /// All are set only by `CaptureProbe`.
     var includesShadow = false
+    var includesCursor = false
     var onBuffer: (@Sendable (CMSampleBuffer) -> Void)?
 
     func isPermitted() -> Bool { Permissions().isGranted(.screenRecording) }
@@ -126,6 +127,7 @@ private struct LiveFilter: CaptureFilter, @unchecked Sendable {
     func frame(width: Int, height: Int, _ done: @escaping @Sendable (Result<CapturedFrame, CaptureError>) -> Void) {
         let configuration = LiveCaptureSystem.configuration(width: width, height: height)
         if system.includesShadow { configuration.ignoreShadowsSingleWindow = false }
+        if system.includesCursor { configuration.showsCursor = true }
         SCScreenshotManager.captureSampleBuffer(contentFilter: filter, configuration: configuration) { [system] buffer, error in
             if let buffer { system.onBuffer?(buffer) }
             done(buffer.flatMap(LiveCaptureSystem.frame).map { .success($0) } ?? .failure(LiveCaptureSystem.translate(error)))

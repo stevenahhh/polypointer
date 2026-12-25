@@ -594,7 +594,6 @@ final class CaptureCases {
                     let frame = await self.session.request(["cmd": "state"])
                         .flatMap { ($0.fields["frames"] as? [String: Any])?["B"] as? [String: Any] }.flatMap(Self.rect)
                     let isOver = CGEvent(source: nil).flatMap { event in frame.map { $0.contains(event.location) } } ?? false
-                    if isOver { outcome.tally["cursorOverB"] = 1 }
                     outcome.metrics["cursorOverB"] = isOver ? 1 : 0
                     return outcome
                 }
@@ -604,17 +603,16 @@ final class CaptureCases {
             try await ask("detach", [:])
             await settle()
         }
-        if tally["cursorOverB"] == nil { try await cursorOverB() }
-        if tally["cursorOverB"] == nil { untested.append("the cursor over B: it moved") }
+        try await cursorOverB()
     }
 
-    /// For a pointer too near to an edge for B with something attached.
+    /// Five normal pictures with the resting pointer over B, and then the control.
     private func cursorOverB() async throws {
         func pointer() -> CGPoint? { CGEvent(source: nil)?.location }
-        guard let at = pointer() else { return }
-        let scene = try await place(CaptureRules.placeOfB(aloneUnder: at))
+        guard let at = pointer() else { return untested.append("the cursor over B: no pointer") }
+        let scene = try await place(CaptureRules.placeOfB(aloneUnder: at)), wanted = limit ?? 5
         try await focus("B")
-        await untilValid(limit ?? 5, "cursor") {
+        await untilValid(wanted, "cursor") {
             await self.run(variant: "cursor", holds: ["cursorOverB": pointer() == at]) { trial in
                 var outcome = await self.expectImage(scene, trial)
                 let isOver = pointer() == at
@@ -622,6 +620,17 @@ final class CaptureCases {
                 outcome.metrics["cursorOverB"] = isOver ? 1 : 0
                 return outcome
             }
+        }
+        let markers = scene.markers, spot = CGPoint(x: at.x - scene.frame.minX, y: at.y - scene.frame.minY)
+        let (found, seen) = await probe.measureWithCursor(scene.window, count: { image in
+            PictureCheck.read(image.data, scale: image.scale, markers: markers, forbidden: []).map { reading in
+                CaptureRules.showsCursor(foreign: reading.foreign, box: reading.foreignBox, at: spot, scale: image.scale) ? reading.foreign : 0
+            }
+        }) { true }
+        summary["cursorControl"] = ["foreignPixels": found ?? NSNull(), "error": seen.error.map { "\($0)" } ?? "none"] as [String: Any]
+        let control = pointer() == at ? found : nil
+        if let why = CaptureRules.whyCursorIsUntested(still: tally["cursorOverB", default: 0], wanted: wanted, control: control) {
+            untested.append("the cursor over B: \(why)")
         }
     }
 

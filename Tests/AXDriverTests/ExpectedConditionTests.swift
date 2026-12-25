@@ -1,3 +1,4 @@
+import ApplicationServices
 import SeatCore
 import Testing
 @testable import AXDriver
@@ -29,5 +30,30 @@ import Testing
 
     @Test func aTextThatDoesNotAppearIsNotProvenBesideATextView() async throws {
         #expect(try await press(Condition(.textPresent, text: "never")!, nameless: false).isUnverified)
+    }
+
+    /// A view with a name whose identifier is not answered: the identifier is no text, so it hides none. A name that is not answered does.
+    private func absence(_ answers: [String: AXError], named: Bool) async throws -> (judged: Judgement, delivery: Result<Delivery, ActionError>) {
+        let harness = Harness(), app = harness.app
+        app.addButton(10, "Light")
+        app.add(20, "AXStaticText", value: .text("off"))
+        app.add(30, "AXTextArea", value: .text("notes")) { $0.answers = answers; if named { $0.attributes.label = "Notes" } }
+        app.change { $0.onPress = { _, state in state.change(20) { $0.value = .text("on") } } }
+        let ref = try await harness.ref("Light")
+        let gone = Condition(.textAbsent, text: "never there")!
+        let judged = try await within { try harness.driver.judge(gone, in: FakeApp.leased, root: FakeApp.element(FakeApp.root)) }
+        return (judged, try await harness.perform(.click(.element(ref), expect: Condition(.textAbsent, text: "off"))))
+    }
+
+    @Test func aTextThatIsGoneIsToldGoneBesideAViewWhoseIdentifierIsNotAnswered() async throws {
+        let found = try await absence(["AXIdentifier": .failure], named: true)
+        #expect(found.judged == .holds)
+        #expect(found.delivery.isVerified)
+    }
+
+    @Test func aTextThatIsGoneStaysUnknownBesideAViewWhoseNameIsNotAnswered() async throws {
+        let found = try await absence(FakeApp.textView, named: false)
+        #expect(found.judged == .unknown)
+        #expect(found.delivery.isUnverified)
     }
 }

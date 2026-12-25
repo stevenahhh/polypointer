@@ -185,6 +185,8 @@
 "page.stop.title" = "언제든 정지하는 방법";
 "page.stop" = "%1$@를 누르세요. 메뉴 막대의 Polypointer 아이콘을 클릭하고 “%2$@”를 선택해도 됩니다.";
 "page.stop.noShortcut" = "메뉴 막대의 Polypointer 아이콘을 클릭하고 “%1$@”를 선택하세요.";
+"page.stop.works" = "단축키가 작동합니다. 에이전트를 정지했습니다.";
+"page.stop.worksNoAgent" = "단축키가 작동합니다. 연결된 에이전트는 없었습니다.";
 "page.ready" = "Polypointer를 사용할 준비가 되었습니다.";
 "page.done" = "완료";
 "permission.accessibility" = "손쉬운 사용";

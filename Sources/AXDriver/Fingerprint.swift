@@ -250,7 +250,10 @@ final class TreeOutline {
             guard isInWebContent == false || isRead || isRow[scope.path[whole]] else { return .unknown }
             let parts = parts(of: scope)
             guard !parts.contains(where: { isUnread($0, target: target) }) else { return .unknown }
-            item = parts.flatMap { texts(of: $0, target: target) }.filter { $0.kind != .control }.map(\.text)
+            item = parts.flatMap { part in
+                texts(of: part, target: target).filter { $0.kind != .control }.map(\.text)
+                    + (nodes[part.index].content.unanswered.contains(.label) ? [Section.unansweredName] : [])
+            }
             settings = parts.map(\.index).filter { Section.settingRoles.contains(role($0)) }
             guard isInWebContent == false else { return .parts(item: item, window: nil, lists: [], settings: elements(settings)) }
         }

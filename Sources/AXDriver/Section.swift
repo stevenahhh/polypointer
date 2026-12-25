@@ -58,6 +58,10 @@ struct Section: Sendable {
     /// What a person sets with them does not change by itself.
     static let settingRoles: Set<String> = ["AXPopUpButton", "AXCheckBox", "AXRadioButton", "AXSwitch", "AXIncrementor"]
     static let boxRoles: Set<String> = ["AXCheckBox", "AXSwitch"]
+
+    /// Stands in a compared text for a name that the app answers with kAXErrorFailure. It is no name and not the lack of one, so a flip
+    /// between the two ends an approval. A visible text cannot hold it: it starts with a character that no one can see.
+    static let unansweredName = "\u{0}name not answered"
     /// Of one line, unlike a text area, in which logs and chats write.
     static let lineRoles: Set<String> = ["AXTextField", "AXComboBox"]
 
@@ -175,7 +179,7 @@ extension AccessibilityDriver {
             guard title?.unread.contains(.label) != true, let set = try set(settings), let rows = try rows(of: lists),
                   let ticks = try ticks(in: section.boxed)
             else { return nil }
-            return SectionTexts(fixed: item + [Section.title(title?.label ?? "")] + rows + ticks + set)
+            return SectionTexts(fixed: item + [Section.title(title?.name ?? "")] + rows + ticks + set)
         }
     }
 
@@ -207,7 +211,9 @@ extension AccessibilityDriver {
 private extension [NodeContent] {
     /// What names a row: its texts without dates and numbers, unless it has nothing else.
     func rowTexts(onlyFirst: Bool) -> [String] {
-        let all = flatMap { TreeOutline.texts(of: $0) }.filter { $0.kind != .control }.map(\.text)
+        let all = flatMap { content in
+            TreeOutline.texts(of: content).filter { $0.kind != .control }.map(\.text) + (content.unanswered.contains(.label) ? [Section.unansweredName] : [])
+        }
         let names = all.filter { !PassingText.isDateOrNumber($0) }
         return names.isEmpty ? all : onlyFirst ? Array<String>(names.prefix(1)) : names
     }
@@ -270,9 +276,9 @@ private extension WindowTree {
             let isLeftOut = isField && node.element == target
             guard node.isWhole, !content.unread.contains(.label), isLeftOut || !content.unread.contains(.value) else { return nil }
             if isSetting || isField || isSecure {
-                found.append([content.label ?? "", isLeftOut || isSecure ? "" : content.value?.string ?? ""].joined(separator: "\n"))
+                found.append([content.name, isLeftOut || isSecure ? "" : content.value?.string ?? ""].joined(separator: "\n"))
             } else {
-                found += TreeOutline.texts(of: content).map(\.text)
+                found += TreeOutline.texts(of: content).map(\.text) + (content.unanswered.contains(.label) ? [Section.unansweredName] : [])
             }
             if !isField, !isSecure { open += children[index].reversed() }
         }
@@ -282,5 +288,8 @@ private extension WindowTree {
 
 private extension NodeContent {
     /// The name and what it is set to. Nil when one of them was not read.
-    var setting: String? { unread.isDisjoint(with: [.label, .value]) ? [label ?? "", value?.string ?? ""].joined(separator: "\n") : nil }
+    var setting: String? { unread.isDisjoint(with: [.label, .value]) ? [name, value?.string ?? ""].joined(separator: "\n") : nil }
+
+    /// The name, or the mark of a name that the app does not answer, which is not the same as none.
+    var name: String { label ?? (unanswered.contains(.label) ? Section.unansweredName : "") }
 }

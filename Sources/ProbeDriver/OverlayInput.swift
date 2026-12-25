@@ -441,8 +441,10 @@ final class OverlayPoster {
         [0.5, 0.25, 0.75, 0.1, 0.9].map { CGPoint(x: item.minX + item.width * $0, y: item.midY) }
     }
 
+    /// 0 when there is none. AppKit answers 0 everywhere until its app object exists; its event loop need not run.
     static func windowOnTop(at point: CGPoint) -> Int {
-        NSWindow.windowNumber(at: flip(point), belowWindowWithWindowNumber: 0)
+        _ = NSApplication.shared
+        return NSWindow.windowNumber(at: flip(point), belowWindowWithWindowNumber: 0)
     }
 
     /// Between AppKit's coordinates and those of events; the same both ways.

@@ -22,7 +22,7 @@ import SystemKit
 enum Guard {
     @MainActor
     static func run(_ arguments: [String]) async -> Int32 {
-        if arguments == ["--self-check"] { return KillFacts.check() }
+        if arguments == ["--self-check"] { return await KillFacts.check() }
         if arguments.count == 2, arguments[0] == holdArgument { return await hold(arguments[1]) }
         func number(_ flag: String, or standard: Int) -> Int? {
             guard let place = arguments.firstIndex(of: flag) else { return standard }
@@ -235,12 +235,16 @@ enum Guard {
         ])
         var passed = 0
         for number in 0..<count {
-            guard order.isOnTop else {
-                Run.say("the window of ProbeTarget is not on top, so nothing was pressed")
-                break
-            }
             // The first one decides whether there are others.
             let sub = number == 0 ? "single" : "kill"
+            var cameForward = false
+            guard await comesOnTop(bringing: { cameForward = await session.bringForward() }, isOnTop: { order.isOnTop }) else {
+                let cover = OverlayPoster.cover(at: CGPoint(x: order.x, y: order.y), of: area, target: session.pid)
+                log.note("not on top", detail: whatIsAbove(cover, cameForward: cameForward))
+                log.skip(sub: sub, preconditions: ["targetOnTop": false])
+                Run.say("the window of ProbeTarget is not on top, so nothing was pressed; the log says what is above it")
+                break
+            }
             let trial = log.start(sub: sub, preconditions: ["targetOnTop": true])
             let facts = await killOne(order, session, net, watchdog, log)
             let missing = facts.missing
@@ -259,6 +263,21 @@ enum Guard {
         log.finish()
         Run.say("guard: the watchdog let go after \(passed)/\(count) kills")
         return passed == count ? ExitCode.ok : ExitCode.failure
+    }
+
+    /// ProbeTarget is still on its way to the front when it says that it is ready. Whoever presses asks once more.
+    @MainActor
+    static func comesOnTop(
+        within limit: Double = 1, bringing bring: @MainActor () async -> Void, isOnTop: @MainActor () -> Bool
+    ) async -> Bool {
+        await bring()
+        return await OverlayStage.wait(limit) { isOnTop() }
+    }
+
+    /// For the log: the kind and the layer of what lies above, never a name or a title.
+    static func whatIsAbove(_ cover: [String: Any], cameForward: Bool) -> [String: Any] {
+        let isOfHarness = ["ProbeDriver", "ProbeTarget"].contains(cover["owner"] as? String)
+        return cover.merging(["belongsToHarness": isOfHarness, "targetCameForward": cameForward]) { $1 }
     }
 
     @MainActor

@@ -556,16 +556,6 @@ final class OverlaySession {
         return ClickRules.Focus(key: key, responder: responder)
     }
 
-    /// Makes window A of ProbeTarget the key window. macOS may ignore an app that activates itself while
-    /// the owner uses another one, so it is asked through accessibility too.
-    private func bringForward(_ session: TargetSession) async -> Bool {
-        _ = await session.request(["cmd": "focus", "win": "A"])
-        let app = AXUIElementCreateApplication(session.pid)
-        AXUIElementSetMessagingTimeout(app, 1)
-        AXUIElementSetAttributeValue(app, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
-        return await OverlayStage.wait(2) { await self.focus(of: session)?.key == "A" }
-    }
-
     /// Case 17, first half: a prompt that was open before VoiceOver is announced when it turns on.
     private func turnVoiceOverOn() async throws -> Step {
         let wasOff = !NSWorkspace.shared.isVoiceOverEnabled
@@ -585,7 +575,7 @@ final class OverlaySession {
     /// Case 17: the owner heard everything, and the text cursor of ProbeTarget is where it was.
     private func voiceOver(_ session: TargetSession) async throws -> Step {
         // The step before sent the owner to System Settings, and the welcome window of VoiceOver takes the front.
-        guard await bringForward(session) else {
+        guard await session.bringForward() else {
             return Step(result: .untested, detail: ["reason": "ProbeTarget did not come to the front"])
         }
         let before = await focus(of: session)

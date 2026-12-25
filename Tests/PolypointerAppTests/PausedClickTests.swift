@@ -18,8 +18,17 @@ import Testing
 
         let row = try #require(rows.first)
         _ = row.target?.perform(row.action, with: row)
-        #expect(try await app.answer(.approve) == .pausedApp(PausedApp(identifier: "com.example.editor", name: "Editor")))
+        #expect(try await app.answer(.approve) == .pausedApp(
+            PausedApp(identifier: "com.example.editor", name: "Editor", change: .windowCameForward, mayBePerson: false)))
         try await eventually("agents may click there again") { memory.pausedApps == ["com.example.other"] }
         await app.stop()
+    }
+
+    @Test func whatTheDriverKnowsOfAPauseReachesTheMenu() {
+        func shown(_ change: EventPause.Change, _ cause: EventPause.Cause) -> PausedApp {
+            PausedApp(EventPause(app: "com.example.editor", appName: "Editor", change: change, cause: cause))
+        }
+        #expect(EventPause.Change.allCases.map { shown($0, .click).change } == [.appCameForward, .otherAppCameForward, .windowCameForward, .notKnown])
+        #expect(EventPause.Cause.allCases.map { shown(.appCameForward, $0).mayBePerson } == [false, true])
     }
 }

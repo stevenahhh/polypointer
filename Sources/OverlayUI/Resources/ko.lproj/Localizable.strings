@@ -45,7 +45,14 @@
 "stuck.title" = "이 앱을 종료했다가 다시 여세요";
 "stuck.detail" = "%1$@. 지금은 에이전트가 이 창을 사용하지 못합니다.";
 "paused.title" = "앱 클릭 다시 허용…";
-"paused.detail" = "%1$@. 에이전트가 클릭할 때 맨 앞의 앱이나 창 순서가 바뀌었습니다.";
+"paused.detail" = "%1$@. %2$@";
+"paused.app" = "에이전트가 작업할 때 이 앱이 맨 앞으로 나왔습니다.";
+"paused.app.byEither" = "사용자나 에이전트가 이 앱을 맨 앞으로 가져왔습니다.";
+"paused.otherApp" = "에이전트가 작업할 때 다른 앱이 맨 앞으로 나왔습니다.";
+"paused.otherApp.byEither" = "사용자나 에이전트가 다른 앱을 맨 앞으로 가져왔습니다.";
+"paused.window" = "에이전트가 작업할 때 이 앱의 창이 다른 앱의 창 앞으로 나왔습니다.";
+"paused.window.byEither" = "사용자나 에이전트가 이 앱의 창을 다른 앱의 창 앞으로 가져왔습니다.";
+"paused.notKnown" = "맨 앞에 어떤 앱이 있었는지 확인하지 못했습니다.";
 "activity.idle" = "대기 중";
 "activity.approval" = "응답을 기다리는 중";
 "activity.click" = "클릭하는 중";
@@ -132,7 +139,6 @@
 "signer.team" = "개발자 팀 %1$@";
 "signer.unproven" = "확인된 개발자 없음";
 "prompt.resume.note" = "재개하면 에이전트가 사용하던 창에서 다시 작업합니다.";
-"prompt.paused.note" = "클릭 중에 맨 앞의 앱이나 창 순서가 바뀌어 중단했습니다.";
 "prompt.noStopShortcut" = "지금은 정지 단축키가 작동하지 않습니다.\n정지하려면 메뉴 막대에서 “%1$@”를 선택하세요.";
 "prompt.voiceOver" = "마우스나 트랙패드로 직접 클릭해 응답하세요. VoiceOver로 누른 버튼은 응답으로 받지 않습니다. VoiceOver를 버튼으로 옮기고 Fn, Control, Option, Command, F5를 함께 누르면 포인터가 버튼으로 옮겨집니다. 그다음 클릭하세요. 키보드에 Fn 키가 없거나 기능 키를 Fn 없이 쓰신다면 Fn은 빼고 누르세요.";
 "prompt.allowOnce" = "한 번 허용";

@@ -3,6 +3,7 @@ import EventDriver
 import Foundation
 import GuardKit
 import MCPHost
+import OverlayUI
 import SeatCore
 import SeatEngine
 import Synchronization
@@ -58,6 +59,18 @@ struct Drivers: Sendable {
     }
 
     func reader(of window: WindowRef) -> (any WindowReader)? { readers.first { $0.reads(window) } }
+}
+
+extension PausedApp {
+    init(_ pause: EventPause) {
+        let change: Change = switch pause.change {
+        case .appCameForward: .appCameForward
+        case .otherAppCameForward: .otherAppCameForward
+        case .windowCameForward: .windowCameForward
+        case .notKnown: .notKnown
+        }
+        self.init(identifier: pause.app, name: pause.appName, change: change, mayBePerson: pause.cause == .personOrClick)
+    }
 }
 
 /// What the app needs from a driver besides acting.

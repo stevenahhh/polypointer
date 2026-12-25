@@ -93,7 +93,10 @@ struct MenuRenderTests {
             State(caption: "This version cannot act", canAct: false),
             State(
                 caption: "Clicks in an app are paused", snapshot: engine([EngineSnapshot.Seat(id: agents[0], lease: editor, runningAction: nil)]),
-                outcomes: [.refused(.clicksDisturbedPerson)], paused: [PausedApp(identifier: "com.example.editor", name: "Editor")]
+                outcomes: [.refused(.clicksDisturbedPerson)], paused: [
+                    PausedApp(identifier: "com.example.editor", name: "Editor", change: .windowCameForward, mayBePerson: false),
+                    PausedApp(identifier: "com.example.mail", name: "Mail", change: .appCameForward, mayBePerson: true),
+                ]
             ),
             State(
                 caption: "An agent asks again for what was denied", snapshot: engine([idle, typing]), outcomes: [.deniedBefore(.risk(.risky))],

@@ -42,7 +42,7 @@ struct AppBoxTests {
         case .teamApp: .newApp(Fixture.app(.team(identifier: raw, team: "ABCDE12345"), name: raw, path: raw))
         case .appleApp: .newApp(Fixture.app(.apple(identifier: raw), name: raw, path: raw))
         case .unsignedApp: .newApp(Fixture.app(.unproven, name: raw, path: raw))
-        case .pausedApp: .pausedApp(PausedApp(identifier: raw, name: raw))
+        case .pausedApp: .pausedApp(Fixture.paused(raw, identifier: raw))
         }
         let content = PromptContent(subject, names: SeatNames(directory: directory, text: Localizer(preferences: [language])))
         let view = PromptView(content, onDown: { _, _ in }, onUp: { _, _ in })

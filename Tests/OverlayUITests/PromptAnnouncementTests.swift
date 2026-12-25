@@ -68,7 +68,7 @@ struct PromptAnnouncementTests {
         directory.windows[Fixture.window] = WindowDescription(appName: hostile, title: hostile, frame: .zero)
         let names = SeatNames(directory: directory, text: Localizer(preferences: [language]))
         let app = Fixture.app(.team(identifier: hostile, team: hostile), name: hostile, path: "/" + hostile)
-        let paused = PausedApp(identifier: hostile, name: hostile)
+        let paused = Fixture.paused(hostile, identifier: hostile)
         for subject in [PromptSubject.action(Fixture.request(label: hostile)), .newApp(app), .resume(after: nil), .pausedApp(paused)] {
             let content = PromptContent(subject, names: names)
             #expect(content.announcement == content.title + " " + names.text(.promptNeedsClick))

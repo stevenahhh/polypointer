@@ -80,8 +80,12 @@ struct RenderTests {
                 prompt(.resume(after: .macSlept), $0, hasStopShortcut: false)
             },
             Picture.row("Clicks again in a paused app", "prompt-paused") { prompt(.pausedApp(Fixture.pausedApp), $0) },
+            Picture.row("The same, if the person may have done it", "prompt-paused-either") {
+                prompt(.pausedApp(Fixture.paused("Editor", .windowCameForward, mayBePerson: true)), $0)
+            },
+            Picture.row("The same, if nobody could tell", "prompt-paused-unknown") { prompt(.pausedApp(Fixture.paused("Editor", .notKnown)), $0) },
             Picture.row("The same, with a name that poses as the prompt", "prompt-paused-pose") {
-                prompt(.pausedApp(PausedApp(identifier: "com.example.editor", name: AppTextsTests.posing(in: $0)[1])), $0)
+                prompt(.pausedApp(Fixture.paused(AppTextsTests.posing(in: $0)[1])), $0)
             },
         ])
     }

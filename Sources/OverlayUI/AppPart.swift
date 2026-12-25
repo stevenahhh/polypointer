@@ -23,15 +23,38 @@ public struct AnsweredApp: Hashable, Sendable {
     }
 }
 
-/// An app in which agents may not click for now, because something changed for the person while one clicked there.
+/// An app in which agents may not click for now, because something changed for the person while one acted there.
 public struct PausedApp: Hashable, Sendable {
+    public enum Change: Hashable, Sendable, CaseIterable {
+        case appCameForward, otherAppCameForward
+        /// A window of the app, in front of one of another app.
+        case windowCameForward
+        /// Nobody could read which app was in front.
+        case notKnown
+    }
+
     public let identifier: String
     /// What the app calls itself.
     public let name: String?
+    public let change: Change
+    /// It cannot be told whether the person made the change or an agent.
+    public let mayBePerson: Bool
 
-    public init(identifier: String, name: String?) {
+    public init(identifier: String, name: String?, change: Change, mayBePerson: Bool) {
         self.identifier = identifier
         self.name = name
+        self.change = change
+        self.mayBePerson = mayBePerson
+    }
+
+    /// Without the person it names only the time and blames no agent, because an app can come forward by itself.
+    var reason: Message {
+        switch change {
+        case .appCameForward: mayBePerson ? .pausedAppByEither : .pausedApp
+        case .otherAppCameForward: mayBePerson ? .pausedOtherAppByEither : .pausedOtherApp
+        case .windowCameForward: mayBePerson ? .pausedWindowByEither : .pausedWindow
+        case .notKnown: .pausedNotKnown
+        }
     }
 
     /// Both come from the app. The identifier stands in for a name that nobody can read.

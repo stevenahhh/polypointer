@@ -97,7 +97,7 @@ struct MenuModel: Equatable {
             Warning(title: text(.warningMissing, text(permission.name)), detail: text(permission.warning), cure: .openPermissions)
         } + paused.map { app in
             let name = UntrustedText.fit(UntrustedText.clean(app.label) ?? text(.appUnknown), width: 140)
-            return Warning(title: text(.pausedTitle), detail: text(.pausedDetail, UntrustedText.isolated(name)), cure: .allowClicks(app))
+            return Warning(title: text(.pausedTitle), detail: text(.pausedDetail, UntrustedText.isolated(name), text(app.reason)), cure: .allowClicks(app))
         }
         seats = board.seats.map { seat in
             let slot = seat.id.slot, title = names.menuSeat(seat.id), hushed = repeating.contains(seat.id) ? seat.id : nil

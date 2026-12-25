@@ -45,7 +45,14 @@
 "stuck.title" = "Quit and reopen this app";
 "stuck.detail" = "%1$@. Agents cannot use this window now.";
 "paused.title" = "Allow Clicks in an App Again…";
-"paused.detail" = "%1$@. The front app or the window order changed during a click.";
+"paused.detail" = "%1$@. %2$@";
+"paused.app" = "It came to the front when an agent acted there.";
+"paused.app.byEither" = "You or an agent brought it to the front.";
+"paused.otherApp" = "Another app came to the front when an agent acted there.";
+"paused.otherApp.byEither" = "You or an agent brought another app to the front.";
+"paused.window" = "One of its windows came forward when an agent acted there.";
+"paused.window.byEither" = "You or an agent brought one of its windows forward.";
+"paused.notKnown" = "Polypointer could not tell which app was in front.";
 "activity.idle" = "Idle";
 "activity.approval" = "Waiting for your answer";
 "activity.click" = "Clicking";
@@ -132,7 +139,6 @@
 "signer.team" = "Developer team %1$@";
 "signer.unproven" = "No known developer";
 "prompt.resume.note" = "When you resume, agents act in their windows again.";
-"prompt.paused.note" = "Clicks there are paused, because the front app or the window order changed during one.";
 "prompt.noStopShortcut" = "No shortcut stops agents right now.\nTo stop them, choose “%1$@” in the menu bar.";
 "prompt.voiceOver" = "Answer by clicking with a real mouse or trackpad. Pressing a button with VoiceOver does not answer. Move VoiceOver to a button and press Fn-Control-Option-Command-F5 to bring the pointer to it, then click. Leave out Fn if your keyboard has none or its function keys work without it.";
 "prompt.allowOnce" = "Allow Once";

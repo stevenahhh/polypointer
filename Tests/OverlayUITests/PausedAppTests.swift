@@ -2,7 +2,7 @@ import AppKit
 import Testing
 @testable import OverlayUI
 
-/// Agents may not click in an app for now, because something changed for the person while one clicked there.
+/// Agents may not click in an app for now, because something changed for the person while one acted there.
 @MainActor
 struct PausedAppTests {
     private let harness = OverlayHarness()
@@ -18,11 +18,10 @@ struct PausedAppTests {
     @Test func theMenuHasARowForEachPausedAppAndOnlyThen() throws {
         #expect(try rows().isEmpty)
         // Without a name that can be read the person still learns which app it is.
-        harness.paused = [Fixture.pausedApp, PausedApp(identifier: "com.example.mail", name: "\u{200B}")]
+        harness.paused = [Fixture.pausedApp, Fixture.paused("\u{200B}", identifier: "com.example.mail")]
         let found = try rows().map { overlay.menuItems[$0] }
         #expect(found.count == 2 && found.allSatisfy { $0.title == "Allow Clicks in an App Again\u{2026}" && $0.isEnabled })
-        let reason = "The front app or the window order changed during a click."
-        #expect(found.map(\.subtitle) == ["Editor", "com.example.mail"].map { "\u{2068}\($0)\u{2069}. \(reason)" })
+        #expect(zip(found, ["Editor", "com.example.mail"]).allSatisfy { $0.subtitle?.hasPrefix("\u{2068}\($1)\u{2069}. ") == true })
         harness.paused = []
         #expect(try rows().isEmpty)
     }
@@ -47,11 +46,22 @@ struct PausedAppTests {
         #expect(!overlay.menuItems.contains { $0.identifier == MenuPart.pausedApp })
     }
 
-    @Test func theQuestionSaysWhyTheAppWasPaused() {
-        let content = PromptContent(.pausedApp(Fixture.pausedApp), names: SeatNames(directory: harness.directory, text: Localizer(preferences: ["en"])))
-        #expect(content.reasons.map(\.text) == [
-            "Clicks there are paused, because the front app or the window order changed during one.",
-        ])
-        #expect(content.box?.rows.map(\.label) == ["App"] && content.box?.rows.first?.texts.map(\.shown) == ["\u{201C}\u{2068}Editor\u{2069}\u{201D}"])
+    @Test func rowAndQuestionSayWhyAndNameThePersonWhereItMayHaveBeenThem() throws {
+        let names = SeatNames(directory: harness.directory, text: Localizer(preferences: ["en"]))
+        var reasons: Set<String> = []
+        for change in PausedApp.Change.allCases {
+            for mayBePerson in [false, true] {
+                let app = Fixture.paused("Editor", change, mayBePerson: mayBePerson), content = PromptContent(.pausedApp(app), names: names)
+                let reason = try #require(content.reasons.first?.text)
+                harness.paused = [app]
+                let row = try #require(try rows().first)
+                #expect(overlay.menuItems[row].subtitle == "\u{2068}Editor\u{2069}. \(reason)")
+                #expect(content.reasons.count == 1 && reason.contains("You or an agent") == (mayBePerson && change != .notKnown), "\(reason)")
+                #expect(content.box?.rows.map(\.label) == ["App"] && content.box?.rows.first?.texts.map(\.shown) == ["\u{201C}\u{2068}Editor\u{2069}\u{201D}"])
+                reasons.insert(reason)
+            }
+        }
+        // Whoever cannot tell what changed cannot tell who did it either.
+        #expect(reasons.count == 2 * PausedApp.Change.allCases.count - 1)
     }
 }

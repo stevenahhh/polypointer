@@ -96,7 +96,7 @@ struct PromptContent: Equatable {
             (deny, approve) = (text(.promptCancel), text(.promptResume))
         case .pausedApp(let app):
             title = text(.promptPausedTitle)
-            reasons = [Reason(text: text(.promptPausedNote))]
+            reasons = [Reason(text: text(app.reason))]
             box = AppBox([.init(label: .fieldApp, raws: [app.label])], width: width, styles: styles, text: text)
             (deny, approve) = (text(.promptCancel), text(.promptAllowAgain))
         }

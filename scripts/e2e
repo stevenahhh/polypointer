@@ -6,7 +6,7 @@ run without a person. So one process connects first and stays, and the measured 
 
   1. The person starts this in a terminal of its own and leaves it open:
 
-         scripts/e2e connect [--clients 2] [--public-only]
+         scripts/e2e connect [--clients 2] [--public-only | --relay-starts] [--log FILE]
 
      It starts the app and connects the clients. The person clicks "Allow" in the prompt. The answer
      belongs to the program that started the relays and lasts until the app quits, so one click is enough.
@@ -26,6 +26,10 @@ run without a person. So one process connects first and stays, and the measured 
   30 minutes, because until then every program of this user could act through the allowed connection.
 
   --public-only  start the app with every private feature forced off
+  --relay-starts leave the app closed and let the first relay start it, as an agent's client does, and write down whether
+                 the application in front stayed the same until the app listened. The relay cannot pass the switch
+                 of --public-only on, so the two do not go together; this build has no private feature in it anyway.
+  --log FILE     the evidence of this step as JSON lines
 
   scripts/e2e --self-test   run the cases of e2e-cases.py: invented relays and targets, no screen, no app
 
@@ -48,6 +52,8 @@ RELAY = f"{APP}/Contents/Helpers/SeatRelay"
 TARGET = f"{APPS}/PolypointerProbes/ProbeTarget.app"
 # The user's own temporary directory whatever TMPDIR says, so that both steps find it.
 MEETING = os.path.join(os.confstr(65537), "polypointer-e2e")
+# Where the app listens once it runs, as in Sources/SeatCore/RelaySocket.swift.
+SOCKET = os.path.expanduser("~/Library/Application Support/Polypointer/run/relay.sock")
 AGENTS = ["agent 1", "agent 2"]
 # The main window of a ProbeTarget that was just started, and the one for the keys of the person.
 LEASED, TYPED = "A", "C"
@@ -112,6 +118,50 @@ def app_pid():
     return int(found[0]) if found else None
 
 
+def front_app():
+    """The application in front as Launch Services names it, or None when it cannot be told."""
+    shown = subprocess.run(["/usr/bin/lsappinfo", "front"], capture_output=True, text=True)
+    return shown.stdout.strip() or None
+
+
+class Front:
+    """Which application is in front, from before the relay starts the app until the app listens. After that its prompt
+    may take the front, so a change then says nothing about the start."""
+
+    def __init__(self, look, listening):
+        self.look, self.listening = look, listening
+        self.before, self.samples, self.moves = look(), 0, 0
+        self.ended = threading.Event()
+        self.thread = threading.Thread(target=self._watch, daemon=True)
+
+    def sample(self):
+        """One look. False once the app listens: that look is not judged."""
+        now = self.look()
+        if self.listening():
+            return False
+        if now is not None:
+            self.samples += 1
+            self.moves += now != self.before
+        return True
+
+    def _watch(self):
+        while self.sample() and not self.ended.wait(0.2):  # The pace of the looks, not a wait for anything.
+            pass
+
+    def start(self):
+        if self.sample():
+            self.thread.start()
+
+    def stop(self):
+        self.ended.set()
+        if self.thread.ident:
+            self.thread.join()
+
+    def result(self):
+        judged = self.before is not None and self.samples > 0
+        return {"samples": self.samples, "stayed": self.moves == 0 if judged else None}
+
+
 class Relay:
     """One MCP client: a relay process and what it answered."""
 
@@ -169,17 +219,27 @@ def connect(options):
         raise Stop(75, "Polypointer runs already; quit it, because its switches are set when it starts")
     shutil.rmtree(MEETING, ignore_errors=True)
     os.mkdir(MEETING, 0o700)
-    relays, pid, ended = [], None, threading.Event()
+    log, relays, pid, ended, moved = Log(options.log), [], None, threading.Event(), False
+    front = Front(front_app, lambda: os.path.exists(SOCKET)) if options.relay_starts else None
     for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
         signal.signal(number, lambda *_: ended.set())
     try:
-        environment = ["--env", "POLY_PUBLIC_ONLY=1"] if options.public_only else []
-        # As the relay does it, so the page of the first start does not come up and take the focus.
-        subprocess.run(["/usr/bin/open", "-g", *environment, APP, "--args", "--started-by-relay"], check=True)
+        if front:
+            front.start()
+        else:
+            environment = ["--env", "POLY_PUBLIC_ONLY=1"] if options.public_only else []
+            # As the relay does it, so the page of the first start does not come up and take the focus.
+            subprocess.run(["/usr/bin/open", "-g", *environment, APP, "--args", "--started-by-relay"], check=True)
         print("e2e: click \"Allow\" when Polypointer asks", file=sys.stderr, flush=True)
         for name in AGENTS[: options.clients]:
             relays.append(Relay(name))
         pid = app_pid()
+        if front:
+            front.stop()
+            seen = front.result()
+            moved = seen["stayed"] is False
+            log.write("relay_start", app_started=bool(pid), **seen)
+            print(f"e2e: the application in front {'CHANGED' if moved else 'did not change' if seen['stayed'] else 'was not judged'} while the relay started the app", file=sys.stderr, flush=True)
         with socket.socket(socket.AF_UNIX) as server:
             server.bind(f"{MEETING}/calls")
             server.listen(len(AGENTS) + 1)
@@ -193,9 +253,12 @@ def connect(options):
                     threading.Thread(target=serve, args=(connection, relays, pid, ended), daemon=True).start()
 
             threading.Thread(target=accept, daemon=True).start()
+            log.write("connected", clients=len(relays))
             print("e2e: connected; leave this open and run: scripts/gui-run scripts/e2e run", file=sys.stderr, flush=True)
             ended.wait(OPEN_LIMIT)
     finally:
+        if front:
+            front.stop()
         for relay in relays:
             relay.leave()
         shutil.rmtree(MEETING, ignore_errors=True)
@@ -207,7 +270,7 @@ def connect(options):
                 if time.monotonic() > limit:
                     raise Stop(1, "Polypointer did not quit")
                 time.sleep(0.1)
-    return 0
+    return 1 if moved else 0
 
 
 # --- step 2: the measured part ----------------------------------------------------------------
@@ -492,6 +555,8 @@ def main():
     first = steps.add_parser("connect")
     first.add_argument("--clients", type=int, default=2, choices=range(1, len(AGENTS) + 1))
     first.add_argument("--public-only", action="store_true")
+    first.add_argument("--relay-starts", action="store_true")
+    first.add_argument("--log")
     first.set_defaults(action=connect)
     second = steps.add_parser("run")
     second.add_argument("--stop", action="store_true")
@@ -501,6 +566,8 @@ def main():
     for each in (parser, first, second):
         each.error = lambda message: (print(f"e2e: {message}", file=sys.stderr), sys.exit(64))
     options = parser.parse_args()
+    if options.step == "connect" and options.relay_starts and options.public_only:
+        first.error("--relay-starts cannot pass --public-only on to the app")
     try:
         for path in (RELAY, TARGET):
             if not os.path.exists(path):

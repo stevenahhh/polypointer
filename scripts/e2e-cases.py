@@ -8,9 +8,11 @@ import io
 import os
 import signal
 import socket
+import subprocess
 import sys
 import tempfile
 import threading
+import types
 
 _loader = importlib.machinery.SourceFileLoader("e2e", sys.argv[1])
 e = importlib.util.module_from_spec(importlib.util.spec_from_loader("e2e", _loader))
@@ -123,16 +125,20 @@ def the_command_line():
         finally:
             sys.argv = real
 
-    real, tag = (e.RELAY, e.TARGET), os.environ.pop("POLY_EVENT_TAG", None)
+    real, tag, seen = (e.RELAY, e.TARGET, e.connect), os.environ.pop("POLY_EVENT_TAG", None), []
     try:
-        e.RELAY, e.TARGET = os.devnull, os.devnull
+        e.RELAY, e.TARGET, e.connect = os.devnull, os.devnull, (lambda options: seen.append(options) or 0)
+        yield "the relay may start the app", code_of("connect", "--relay-starts") == 0 and seen[-1].relay_starts and seen[-1].log is None
+        yield "a log file is named for the first step", code_of("connect", "--log", "x.jsonl") == 0 and seen[-1].log == "x.jsonl"
+        yield "the relay cannot pass the switch of the app, so both are a usage error", (
+            code_of("connect", "--relay-starts", "--public-only") == 64 and code_of("connect", "--public-only") == 0)
         yield "a third client is a usage error", code_of("connect", "--clients", "3") == 64
         yield "an unknown option is a usage error", code_of("run", "--bogus") == 64
         yield "the measured part outside of gui-run is not run", code_of("run") == 75
         e.RELAY = "/nonexistent/SeatRelay"
         yield "an app that is not installed is told as such", code_of("run") == 69
     finally:
-        e.RELAY, e.TARGET = real
+        e.RELAY, e.TARGET, e.connect = real
         if tag is not None:
             os.environ["POLY_EVENT_TAG"] = tag
 
@@ -254,8 +260,93 @@ def the_stop():
         marked._kill, marked._look = real
 
 
+def the_front():
+    def watch(looks, listening):
+        looks, listening = iter(looks), iter(listening)
+        front = e.Front(lambda: next(looks), lambda: next(listening))
+        while front.sample():
+            pass
+        return front.result()
+
+    yield "a front that stays until the app listens is told as staying", watch("aaaa", [False, False, True]) == {"samples": 2, "stayed": True}
+    yield "a front that changes before the app listens is told", watch("aba", [False, True]) == {"samples": 1, "stayed": False}
+    yield "a change after the app listens is not judged, its prompt may take the front", watch("aab", [False, True]) == {"samples": 1, "stayed": True}
+    yield "an app that listens at the first look was not seen starting", watch("ab", [True]) == {"samples": 0, "stayed": None}
+    yield "no front known at the start judges nothing", watch([None, "a", "a"], [False, True]) == {"samples": 1, "stayed": None}
+    yield "a look that failed is no change", watch(["a", None, "a", "a"], [False, False, True]) == {"samples": 1, "stayed": True}
+
+
+class Recorded:
+    """A log that keeps what was written and tells when the first step is connected."""
+
+    def __init__(self):
+        self.lines, self.connected = [], threading.Event()
+
+    def write(self, kind, **fields):
+        self.lines.append({"kind": kind, **fields})
+        if kind == "connected":
+            self.connected.set()
+
+
+def the_first_step():
+    """The first step itself, with an invented relay, an invented app and `open` that only writes down what it was asked."""
+    marked, start = e.process_signal, "Fri Dec 25 11:16:16 2026"
+
+    def connect(fronts="x", **options):
+        app, opened, sent, log, looks = {"pid": None}, [], [], Recorded(), list(fronts)
+        real_relay = e.Relay
+
+        def run(command, **arguments):
+            opened.append(command)
+            app["pid"] = 4242
+
+        def relay(name):
+            app["pid"] = 4242
+            return real_relay(name)
+
+        def record(pid, number):
+            sent.append((pid, number))
+            app["pid"] = None
+
+        def front():
+            return looks.pop(0) if len(looks) > 1 else looks[0]
+
+        real = e.app_pid, e.Relay, e.Log, e.subprocess, e.front_app, e.SOCKET, marked._kill, marked._look
+        handlers = [signal.getsignal(number) for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)]
+        with stand_in("ok") as folder, contextlib.redirect_stderr(io.StringIO()):
+            e.app_pid, e.Relay, e.Log, e.front_app, e.SOCKET = (lambda: app["pid"]), relay, (lambda path: log), front, f"{folder}/relay.sock"
+            e.subprocess = types.SimpleNamespace(run=run, Popen=subprocess.Popen, PIPE=subprocess.PIPE, TimeoutExpired=subprocess.TimeoutExpired)
+            marked._kill, marked._look = record, (lambda pid: (start, e.PROGRAM))
+            threading.Thread(target=lambda: log.connected.wait(20) and e.Meeting().send({"quit": True}), daemon=True).start()
+            try:
+                code = e.connect(types.SimpleNamespace(**{"clients": 2, "public_only": False, "relay_starts": False, "log": "x", **options}))
+            finally:
+                e.app_pid, e.Relay, e.Log, e.subprocess, e.front_app, e.SOCKET, marked._kill, marked._look = real
+                for number, handler in zip((signal.SIGINT, signal.SIGTERM, signal.SIGHUP), handlers):
+                    signal.signal(number, handler)
+        return code, opened, log.lines, sent
+
+    def line(lines, kind):
+        return next((found for found in lines if found["kind"] == kind), None)
+
+    code, opened, lines, sent = connect(relay_starts=True)
+    yield "the relay starts the closed app: nothing opens it before", opened == []
+    yield "the front that stayed is written down, with the app that the relay started", (
+        code == 0 and (line(lines, "relay_start") or {}).get("stayed") is True and line(lines, "relay_start")["app_started"] is True)
+    yield "the first step ends the app with the signal of quitting, to its own number", sent == [(4242, signal.SIGTERM)]
+    yield "the connection of both clients is written down", (line(lines, "connected") or {}).get("clients") == 2
+    code, _, lines, _ = connect("ab", relay_starts=True)
+    yield "a front that moved ends the first step as failed", code == 1 and line(lines, "relay_start")["stayed"] is False
+    code, opened, lines, _ = connect()
+    yield "without the switch the app is opened in the background by the first step", (
+        code == 0 and len(opened) == 1 and opened[0][:2] == ["/usr/bin/open", "-g"] and opened[0][-1] == "--started-by-relay")
+    yield "and then nobody watches the front", line(lines, "relay_start") is None and "POLY_PUBLIC_ONLY=1" not in opened[0]
+    _, opened, _, _ = connect(public_only=True)
+    yield "the switch for public features only goes to the app by open", "POLY_PUBLIC_ONLY=1" in opened[0]
+
+
 def main():
-    results = [result for group in (the_relay, the_connections, the_command_line, the_happy_part, the_stop) for result in group()]
+    results = [result for group in (the_relay, the_connections, the_command_line, the_front, the_first_step, the_happy_part, the_stop) for result in group()]
     for name, holds in results:
         print(f"{'PASS' if holds else 'FAIL'}  {name}")
     passed = sum(bool(holds) for _, holds in results)

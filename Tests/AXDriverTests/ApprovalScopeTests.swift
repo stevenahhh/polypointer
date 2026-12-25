@@ -388,7 +388,7 @@ private extension Windows {
     }
 
     @Test(arguments: [("Send", true), ("Send…", true), ("보내기", true), ("Reply", true), ("Send and delete", false), ("Delete", false),
-                      ("Unsubscribe", false), ("Pay", false), ("Save", false), ("Send 2", true), ("", false)])
+                      ("Unsubscribe", false), ("Pay", false), ("Save", false), ("", false), ("Send $500", false), ("₩5,000 전송", false), ("Send 500", false), ("Send €", false), ("Send 2", false)])
     func onlyAKnownNameSends(name: String, isSending: Bool) { #expect(Section.onlySends(name) == isSending) }
 
     @Test(arguments: [("Inbox (1,234 messages, 3 unread)", "Inbox"), ("(3) Inbox", " Inbox"), ("Report.txt — Edited", "Report.txt"), ("보고서 — 편집됨", "보고서"),

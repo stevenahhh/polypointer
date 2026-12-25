@@ -67,8 +67,11 @@ struct Section: Sendable {
         "보내기", "전송", "전송하기", "메시지 보내기", "답장", "답장 보내기", "게시", "게시하기", "발행", "공유", "공유하기", "제출", "제출하기",
     ]
 
+    /// Not with a number either: "Send 500" can be an amount of money whose currency stands elsewhere.
     static func onlySends(_ name: String) -> Bool {
-        sending.contains(name.precomposedStringWithCanonicalMapping.lowercased().filter { $0.isLetter || $0 == " " }.trimmingCharacters(in: .whitespaces))
+        let amounts: Set<Unicode.GeneralCategory> = [.currencySymbol, .decimalNumber, .letterNumber, .otherNumber]
+        guard !name.unicodeScalars.contains(where: { amounts.contains($0.properties.generalCategory) }) else { return false }
+        return sending.contains(name.precomposedStringWithCanonicalMapping.lowercased().filter { $0.isLetter || $0 == " " }.trimmingCharacters(in: .whitespaces))
     }
 
     static func title(_ title: String) -> String {

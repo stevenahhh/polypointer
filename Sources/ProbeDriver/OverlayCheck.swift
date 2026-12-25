@@ -388,6 +388,9 @@ enum OverlayCheck {
         let quiet = moment.map { wakes.count(from: begin, to: $0) }
         let never = await QuietWait.first(until: begin) { false }
         check("10a: the wait tells the moment, or nil at its end", moment.map { $0 > begin } == true && never == nil)
+        let rest = await QuietWait.first(until: ProcessInfo.processInfo.systemUptime + 30) { wakes.hasRested(for: 0.05) }
+        check("10a: a main thread at rest is recognized, and one that just woke up is not at rest", rest != nil
+            && WakeCounter.hasRested(for: 0.2, since: 5, now: 5.25) && !WakeCounter.hasRested(for: 0.2, since: 5, now: 5.1))
         let before = wakes.moments.count
         let isCounted = await OverlayStage.wait(30) { wakes.moments.count >= before + 5 }
         wakes.end()

@@ -530,6 +530,10 @@ final class OverlayCases {
         defer { session.resumeReading() }
         let wakes = WakeCounter()
         defer { wakes.end() }
+        // The menu is announced before it is drawn, and drawing wakes the main thread. A person presses later.
+        let opened = ProcessInfo.processInfo.systemUptime
+        let rested = await QuietWait.first(until: opened + 2) { wakes.hasRested(for: Self.restBeforePress) }
+        guard isOpen(situation) else { return Outcome(notMeasured: ["stopped": "the menu had closed before the press"]) }
         let pressed = ProcessInfo.processInfo.systemUptime
         guard pressShortcut(index, tap) else { return Outcome(notMeasured: ["stopped": "ProbeTarget was not in front"]) }
         let stopped = await QuietWait.first(until: pressed + Self.latestStop) { [host = stage.host] in host.unseenStop(since: before) != nil }
@@ -540,6 +544,10 @@ final class OverlayCases {
         let miss = Self.miss(pressed: pressed, stopped: stopped, closed: closed, used: used)
         // The harness wakes the main thread only after the stop or at the end of the wait.
         var detail: [String: Any] = ["menuOpenAtStop": stopped.map { $0 <= closed ?? .infinity } ?? false, "mainThreadWakeups": wakeups]
+        // Between a menu at rest and the stop only the press and what follows from it can wake the main thread.
+        detail["menuAtRest"] = rested != nil
+        detail["restAfterMs"] = rested.map { ($0 - opened) * 1000 }
+        detail["wakeupsMs"] = wakes.moments.filter { $0 >= pressed && $0 <= stopped ?? .infinity }.prefix(20).map { (($0 - pressed) * 10_000).rounded() / 10 }
         detail["menuClosedMs"] = closed.map { ($0 - pressed) * 1000 }
         if let stopped { detail["by"] = Self.stopWay(usedItem: used.map { $0 <= stopped } ?? false) }
         let latency = stopped.map { ["stopMs": ($0 - pressed) * 1000] } ?? [:]
@@ -558,6 +566,9 @@ final class OverlayCases {
         outcome.detail = detail
         return outcome
     }
+
+    /// So long nothing may have woken the main thread before the press.
+    nonisolated static let restBeforePress = 0.2
 
     /// Decided before the first run that uses it: a stop that comes later after the press is a miss.
     static let latestStop = 1.0

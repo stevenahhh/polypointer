@@ -189,6 +189,8 @@ enum Message: String, CaseIterable, Sendable {
     case pageStopTitle = "page.stop.title"
     case pageStop = "page.stop"
     case pageStopNoShortcut = "page.stop.noShortcut"
+    case pageStopWorks = "page.stop.works"
+    case pageStopWorksNoAgent = "page.stop.worksNoAgent"
     case pageReady = "page.ready"
     case pageDone = "page.done"
     case permissionAccessibility = "permission.accessibility"

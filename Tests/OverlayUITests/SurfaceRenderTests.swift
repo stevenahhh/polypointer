@@ -15,20 +15,25 @@ struct SurfaceRenderTests {
         return WindowPicture(page.prepared())
     }
 
-    private static func content(_ rows: [PermissionCenter.Row], problem: AppProblem? = nil) -> StartPageView.Content {
-        StartPageView.Content(permissions: rows, stopShortcut: KeyCombination.stopCandidates[0].symbols, problem: problem)
+    private static func content(
+        _ rows: [PermissionCenter.Row], problem: AppProblem? = nil, proof: ShortcutProof? = nil
+    ) -> StartPageView.Content {
+        StartPageView.Content(
+            permissions: rows, stopShortcut: KeyCombination.stopCandidates[0].symbols, problem: problem, shortcutProof: proof, isStopped: proof != nil
+        )
     }
 
     @Test func theStartPageInEveryState() throws {
         let names: [Permission: String] = [.accessibility: "accessibility", .screenRecording: "recording", .inputMonitoring: "input"]
         func page(
-            _ granted: [Permission], secondMouse: Bool = false, _ language: String, problem: AppProblem? = nil, scale: CGFloat = 1
+            _ granted: [Permission], secondMouse: Bool = false, _ language: String, problem: AppProblem? = nil, scale: CGFloat = 1,
+            proof: ShortcutProof? = nil
         ) -> NSView {
             let access = FakePermissionAccess(), center = PermissionCenter(access: access)
             access.granted = Set(granted)
             center.setSecondMouseEnabled(secondMouse)
             return StartPageView(
-                Self.content(center.rows, problem: problem), text: Localizer(preferences: [language]), styles: TextStyles(scale: scale)
+                Self.content(center.rows, problem: problem, proof: proof), text: Localizer(preferences: [language]), styles: TextStyles(scale: scale)
             )
         }
         var rows: [Picture.Row] = []
@@ -48,6 +53,20 @@ struct SurfaceRenderTests {
                 : AppProblem(title: "Agents cannot connect", detail: "This copy has no developer signature. Install a signed one."))
         })
         rows.append(try Picture.row("Nothing allowed, larger text", "permissions-larger") { page([], $0, scale: 1.3) })
+        rows.append(try Picture.row("Nothing allowed, Increase Contrast", "permissions-contrast", appearances: Picture.increasedContrast) {
+            page([], $0)
+        })
+        let all: [Permission] = [.accessibility, .screenRecording]
+        rows.append(try Picture.row("The stop shortcut stopped agents", "permissions-shortcut") { page(all, $0, proof: .agentsStopped) })
+        rows.append(try Picture.row("The stop shortcut stopped, no agent was connected", "permissions-shortcut-no-agent") {
+            page(all, $0, proof: .noAgent)
+        })
+        rows.append(try Picture.row("The stop shortcut stopped agents, larger text", "permissions-shortcut-larger") {
+            page(all, $0, scale: 1.3, proof: .agentsStopped)
+        })
+        rows.append(try Picture.row("The stop shortcut stopped agents, Increase Contrast", "permissions-shortcut-contrast", appearances: Picture.increasedContrast) {
+            page(all, $0, proof: .agentsStopped)
+        })
         rows.append(try Picture.row("The whole window, not in front", "permissions-window", window))
         try Picture.sheet("permissions", rows: rows)
     }

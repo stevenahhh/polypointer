@@ -62,9 +62,11 @@ struct Section: Sendable {
     static let lineRoles: Set<String> = ["AXTextField", "AXComboBox"]
 
     /// The rating asks about both, but it does not tell what deletes from what sends. So only these whole names count.
+    /// Left out are 등록, which in a form can register a card, an account or an order, and Comment, which is also the
+    /// name of a tool.
     private static let sending: Set<String> = [
-        "send", "send now", "send message", "send reply", "reply", "post", "post comment", "publish", "submit", "share",
-        "보내기", "전송", "전송하기", "메시지 보내기", "답장", "답장 보내기", "게시", "게시하기", "발행", "공유", "공유하기", "제출", "제출하기",
+        "send", "send now", "send message", "send email", "send reply", "reply", "reply all", "forward", "post", "post comment", "publish", "submit", "share",
+        "보내기", "지금 보내기", "전송", "전송하기", "메시지 보내기", "메일 보내기", "답장", "답장하기", "답장 보내기", "전체 답장", "댓글 등록", "게시", "게시하기", "발행", "공유", "공유하기", "제출", "제출하기",
     ]
 
     /// Not with a number either: "Send 500" can be an amount of money whose currency stands elsewhere.

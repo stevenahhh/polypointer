@@ -72,6 +72,16 @@ import Testing
         #expect(try await error(look()) == .notDispatched(.unsupported))
     }
 
+    @Test(arguments: ["AXPopUpButton", "AXMenuButton", "AXComboBox", "AXMenuItem", "AXMenuBarItem"], [true, false])
+    func whatOpensAMenuIsNotClickedThroughAnotherView(_ role: String, isUnderThePoint: Bool) async throws {
+        let (outer, inner) = isUnderThePoint ? ("AXGroup", role) : (role, "AXGroup")
+        app.add(9, outer, label: isUnderThePoint ? "Canvas" : nil)
+        app.add(10, inner, label: isUnderThePoint ? nil : "Canvas", to: 9)
+        app.change { $0.hit = 10 }
+        #expect(try await error(look()) == .notDispatched(.unsupported))
+        #expect(try await error(look(.scroll)) == nil)
+    }
+
     @Test func anotherControlAtThePointIsNotClicked() async throws {
         addCanvas()
         app.addButton(11, "Delete", to: 10)

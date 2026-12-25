@@ -109,13 +109,19 @@ extension AccessibilityDriver {
         for _ in 0..<limits.depth {
             guard let element = next else { break }
             if element == target.element {
-                guard try !isClick || !target.path.dropLast().contains(where: { try calls.canPress($0) }) else { throw Problem.otherControl }
+                if isClick { for outer in target.path.dropLast() { try requireNoControl(outer) } }
                 return
             }
-            if isClick, try calls.canPress(element) { break }
+            if isClick { try requireNoControl(element) }
             next = try calls.element(.parent, of: element)
         }
         throw Problem.otherControl
+    }
+
+    /// Not every control that opens a menu has a press action.
+    private func requireNoControl(_ element: AXElement) throws {
+        if Self.menuRoles.contains(try calls.attributes(of: element).role) { throw Problem.unsupported }
+        if try calls.canPress(element) { throw Problem.otherControl }
     }
 
     /// Whether a click at the target may send a command to another window of its app. A view that is no control sends

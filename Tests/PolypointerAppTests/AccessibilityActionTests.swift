@@ -1,6 +1,8 @@
 import SeatCore
 import Testing
 @testable import AXDriver
+@testable import EventDriver
+@testable import GuardKit
 @testable import OverlayUI
 @testable import PolypointerApp
 
@@ -148,5 +150,38 @@ import Testing
         #expect(drivers.backends.map(\.kind) == [.accessibility])
         #expect(drivers.reader(of: Desk.first) is AccessibilityReader)
         #expect(!app.menuTitles.contains("Agents can only look"))
+    }
+
+    private struct Watchdog: HoldReporting {
+        struct Watch: HoldWatch { func stop() {} }
+        let isAvailable = true
+        func willHold(_ input: HeldInput, in sink: InputSink, for limit: Duration) async -> HoldID? { nil }
+        func didRelease(_ hold: HoldID) {}
+        func letGoSoon(_ hold: HoldID, within limit: Duration) {}
+        func whenLost(_ lost: @escaping @Sendable () -> Void) -> any HoldWatch { Watch() }
+    }
+
+    /// Accessibility comes first, and its own gate says why the other one is off.
+    @Test func eventsAreConnectedOnlyWithTheirPermissionAndAWatchdog() throws {
+        let app = try TestApp()
+        func kinds(_ clicks: Bool, _ watchdog: (any HoldReporting)?) -> [BackendKind] {
+            let drivers = Drivers.included(
+                services: app.services, clock: app.clock, events: EventPermission(clicks: clicks, scrolls: clicks), startWatchdog: { _ in watchdog })
+            #expect(drivers.gated == (drivers.backends.count == 2 ? [.otherAppFirstMouseClick] : []))
+            return drivers.backends.map(\.kind)
+        }
+        #expect(kinds(true, Watchdog()) == [.accessibility, .processEvents])
+        #expect(kinds(true, nil) == [.accessibility])
+        #expect(kinds(false, Watchdog()) == [.accessibility])
+    }
+
+    @Test func noWatchdogStartsWhileEventsAreOff() throws {
+        let app = try TestApp()
+        var isStarted = false
+        _ = Drivers.included(services: app.services, clock: app.clock, startWatchdog: { _ in
+            isStarted = true
+            return nil
+        })
+        #expect(!isStarted)
     }
 }

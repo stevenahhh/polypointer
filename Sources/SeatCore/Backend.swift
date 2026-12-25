@@ -81,6 +81,12 @@ public enum NotDispatchedReason: Hashable, Sendable {
     case textsNotCompared
     /// The app would carry out the command in another of its windows, its key or main one, or it may.
     case commandGoesElsewhere
+    /// An event at the place of the target would reach another control, or that cannot be told.
+    case otherControl
+    /// An earlier click there showed no effect, as when a view takes no clicks while its app is in the background.
+    case ignoresBackgroundClicks
+    /// An earlier event into this app changed the app in front or the order of the windows.
+    case clicksDisturbedPerson
     /// The app needs too long to tell all elements of the window, so the element could not be checked.
     case windowTooLarge
     /// The app gave no usable answer in time, so the element could not be checked. It can later.

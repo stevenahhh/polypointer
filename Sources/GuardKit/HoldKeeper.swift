@@ -28,7 +28,8 @@ struct HoldKeeper {
 
     var nextEnd: Moment? { holds.map(\.end).min() }
 
-    /// What the person holds is not accepted, because nobody could tell later whose it is.
+    /// What the person holds in the session is not accepted, because nobody could tell later whose it is. What goes
+    /// into one process is never theirs.
     mutating func handle(_ message: HoldMessage, now: Moment) -> HoldAnswer? {
         switch message {
         case .released(let id):
@@ -40,7 +41,7 @@ struct HoldKeeper {
             for index in holds.indices where holds[index].id == id { holds[index].end = min(holds[index].end, now + limit) }
             return nil
         case .hold(let id, let input, let sink, let limit, let tag):
-            let isKnown = holds.count < Self.maxHolds && !holds.contains { $0.id == id } && !hands.personHolds(input)
+            let isKnown = holds.count < Self.maxHolds && !holds.contains { $0.id == id } && !(sink == .session && hands.personHolds(input))
             if isKnown { holds.append(Hold(id: id, input: input, sink: sink, tag: tag, end: now + limit)) }
             return HoldAnswer(number: id.number, isKnown: isKnown)
         }
@@ -57,9 +58,9 @@ struct HoldKeeper {
         holds.removeAll(where: isDue)
         for hold in due.reversed() {
             // The person pressed it meanwhile. Their own letting go ends it.
-            if hands.personHolds(hold.input) { continue }
+            if hold.sink == .session, hands.personHolds(hold.input) { continue }
             // The identifier may belong to another process by now.
-            if case .process(let pid, let start, _) = hold.sink, hands.processStart(pid) != start { continue }
+            if case .process(let spot) = hold.sink, hands.processStart(spot.window.pid) != spot.start { continue }
             hands.letGo(hold.input, in: hold.sink, tag: hold.tag)
         }
     }

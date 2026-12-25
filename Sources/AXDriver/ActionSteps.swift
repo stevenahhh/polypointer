@@ -30,6 +30,7 @@ extension AccessibilityDriver {
             // Before the last read of the element, so that nothing is asked between that and the person.
             var needsCommands = false
             if case .press? = (try? gathered.get())?.act { needsCommands = maySendCommand(target) }
+            if case .clickByEvent = operation { needsCommands = clickMaySendCommand(target) }
             if let section = first?.basis.section { try checkSection(section, of: target) }
             // An element that is another one by now is stale, whatever else was wrong with it.
             let content = try check(target, root: root, evidence: (try? gathered.get())?.basis.evidence ?? [], mustBeUnchanged: mustBeUnchanged)
@@ -40,7 +41,7 @@ extension AccessibilityDriver {
             let human: HumanState
             do {
                 human = try requireHumanElsewhere(root, pid: window.pid, needsCommands: needsCommands)
-            } catch Problem.commandGoesElsewhere where makesWindowMain && first == nil {
+            } catch Problem.commandGoesElsewhere where makesWindowMain && first == nil && !operation.isByEvent {
                 human = try requireHumanElsewhere(root, pid: window.pid, needsCommands: false)
                 guard !human.mayBeInFront else { throw Problem.commandGoesElsewhere }
                 needsMain = true
@@ -68,13 +69,13 @@ extension AccessibilityDriver {
         after earlier: LookBefore.Basis?
     ) throws -> Facts? {
         switch operation {
-        case .click:
+        case .click, .clickByEvent:
             let isWholeAsked = expect.map { $0.within == nil } ?? false
             let tree = earlier == nil || isWholeAsked ? try readTree(target.window) : nil
             let basis = try earlier ?? basis(of: target, in: tree!, mustBeUnchanged)
             let content = try calls.describe(target.element).content
             guard !MenuReference.opensMenu(content) else { throw Problem.unsupported }
-            let (act, element) = try clickAct(target, content)
+            let (act, element) = operation.isByEvent ? (.event, target.element) : try clickAct(target, content)
             let other = element == target.element ? nil : try calls.describe(element).content
             let judged = try expect.map { isWholeAsked ? $0.judge(tree!) : try judge($0, in: window, root: target.window) }
             let around = try basis.vicinity.flatMap { try read($0) }
@@ -118,6 +119,14 @@ extension AccessibilityDriver {
                 }
             }
             throw Problem.unsupported
+
+        case .scrollByEvent:
+            let basis = try earlier ?? basis(of: target, in: readTree(target.window), mustBeUnchanged)
+            for element in target.path.reversed() {
+                guard let bar = try calls.element(.verticalScrollBar, of: element), let position = try calls.value(of: bar)?.number else { continue }
+                return Facts(act: .event, element: bar, basis: basis) { _ in .position(position, forward: true) }
+            }
+            return Facts(act: .event, element: target.element, basis: basis) { _ in .unreadable }
         }
     }
 
@@ -189,6 +198,7 @@ extension AccessibilityDriver {
             switch last.act {
             case .press: try calls.press(last.element)
             case .set(let attribute, let content): try calls.set(attribute, to: content, of: last.element)
+            case .event: preconditionFailure("another driver posts the event")
             }
         } catch {
             failure = error
@@ -249,6 +259,8 @@ extension AccessibilityDriver {
 enum Act: Sendable {
     case press
     case set(AXSettable, AXContent)
+    /// Not done through accessibility.
+    case event
 }
 
 struct Openings: Hashable, Sendable {
@@ -263,6 +275,8 @@ struct LookBefore: Sendable {
         case click(element: NodeContent, vicinity: [NodeContent]?, openings: Openings?, judged: Judgement?)
         case text(AccessibilityDriver.Insertion)
         case position(Double, forward: Bool)
+        /// Nothing can show the effect.
+        case unreadable
     }
 
     /// What the last look reads again.
@@ -301,6 +315,7 @@ extension LookBefore.Seen {
             .text(insertion.expected, isNew: !insertion.expected.isSameText(as: insertion.before))
         case (.position(let earlier, _), .position(let position, let forward)):
             .position(from: position, forward: forward, isSteady: earlier == position)
+        case (_, .unreadable): .unreadable
         case (_, .click), (_, .position):
             preconditionFailure("both looks are taken for the same operation")
         }
@@ -312,6 +327,7 @@ enum Effect: Sendable {
     case change(element: NodeContent?, vicinity: [NodeContent]?, openings: Openings?, expectFailed: Bool)
     case text(String, isNew: Bool)
     case position(from: Double, forward: Bool, isSteady: Bool)
+    case unreadable
 }
 
 /// A step that may have taken effect, whatever the app answered.

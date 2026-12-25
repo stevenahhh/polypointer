@@ -5,6 +5,8 @@ import Carbon
 public protocol PersonInput: Sendable {
     /// Any button, key or modifier. Nil when it is not known, which is the case during secure input.
     var isPressing: Bool? { get }
+    /// The same without the buttons.
+    var isPressingKey: Bool? { get }
     /// While it is on, no key of the person is seen.
     var isSecureInputOn: Bool { get }
     func holds(_ input: HeldInput) -> Bool
@@ -19,11 +21,12 @@ public struct SystemPersonInput: PersonInput {
 
     public var isSecureInputOn: Bool { IsSecureEventInputEnabled() }
 
-    public var isPressing: Bool? {
+    public var isPressing: Bool? { isPressingKey.map { $0 || (0..<UInt32(32)).contains { holds(.button($0)) } } }
+
+    public var isPressingKey: Bool? {
         guard !isSecureInputOn else { return nil }
         let modifiers: CGEventFlags = [.maskCommand, .maskAlternate, .maskControl, .maskShift, .maskSecondaryFn]
         return !CGEventSource.flagsState(.hidSystemState).isDisjoint(with: modifiers)
-            || (0..<UInt32(32)).contains { holds(.button($0)) }
             || (0..<UInt16(128)).contains { $0 != UInt16(kVK_CapsLock) && holds(.key(code: $0, flags: 0)) }
     }
 

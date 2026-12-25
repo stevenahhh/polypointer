@@ -757,4 +757,62 @@ private extension RiskControl {
         #expect(assessed.label == "삭제")
         #expect(assessed.identity != nil)
     }
+
+    /// The answer about links may spare a question only where an unknown name is all that speaks against a link. Every
+    /// other rating stays what it is without the rule.
+    @Test func theRuleForLinksLowersNoOtherRating() async {
+        func link(_ name: String, _ change: (inout Place) -> Void = { _ in }) -> Place {
+            var place = Place(name: name)
+            change(&place)
+            return place
+        }
+        let payment = RiskTarget.Form(asksPassword: false, asksPayment: true, defaultButtonLabel: nil, opensAddress: true)
+        let search = RiskTarget.Form(asksPassword: false, asksPayment: false, defaultButtonLabel: nil, opensAddress: true)
+        var places = Set(RiskControl.all.compactMap(\.label)).flatMap { name in
+            [link(name), link(name) { $0.inItem = .yes }, link(name) { $0.inDialog = .yes }, link(name) { $0.form = payment }]
+        }
+        for name in ["World news", "뉴스", "Home", "Search", "Cancel", "취소", "Close", "Save", "Yes", "Delete", "Log out", ""] {
+            for role in ["link", "button"] { for origin in [RiskTarget.RoleOrigin.native, .page, .unknown] { for form in [nil, search, payment] {
+                for inItem in [RiskTarget.InItem.yes, .no, .unknown] { for inDialog in [RiskTarget.InDialogOrBar.yes, .no, .unknown] {
+                    for (submits, isDefault) in [(false, false), (true, false), (false, true)] {
+                        places.append(Place(
+                            name: name, role: role, origin: origin, inItem: inItem, inDialog: inDialog, form: form, submits: submits, isDefault: isDefault
+                        ))
+                    }
+                } }
+            } } }
+        }
+        var lowered: Set<String> = [], wrong: Set<String> = []
+        for place in places {
+            let without = await place.level(isLink: false), with = await place.level(isLink: true)
+            guard with != without else { continue }
+            let isUnknown = !RiskWords.isRisky(place.name) && !RiskWords.isSafe(place.name)
+            if place.isAlone, isUnknown, with == .unclassified, without == .risky { lowered.insert(place.name) } else { wrong.insert("\(place)") }
+        }
+        #expect(wrong.isEmpty, "\(wrong.count), such as \(wrong.min() ?? "")")
+        #expect(lowered.contains("World news") && lowered.contains("뉴스"))
+    }
+}
+
+/// Where a link stands that could be covered by the answer about links.
+private struct Place {
+    var name: String
+    var role = "link"
+    var origin = RiskTarget.RoleOrigin.native
+    var inItem = RiskTarget.InItem.no
+    var inDialog = RiskTarget.InDialogOrBar.no
+    var form: RiskTarget.Form?
+    var submits = false
+    var isDefault = false
+
+    var isAlone: Bool { role == "link" && origin == .native && form == nil && inItem == .no && inDialog == .no && !submits && !isDefault }
+
+    func level(isLink: Bool) async -> RiskLevel {
+        let target = RiskTarget(
+            identity: "l", role: role, roleOrigin: origin, takesInsertedText: false, label: name, visibleText: name, surroundings: .none,
+            inItem: inItem, inDialogOrBar: inDialog, isSecure: false, isDefaultButton: isDefault, submitsForm: submits, form: form, alsoActs: [],
+            site: "https://a.test", onlyOpensLink: isLink
+        )
+        return await ElementRiskClassifier(resolver: FakeElements([place: target])).classify(.click(place), context: context).level
+    }
 }

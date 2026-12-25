@@ -351,14 +351,18 @@ struct PageScriptTests {
         #expect(around["texts"]?.array?.first == "Near" && around["inItem"] != "unknown")
     }
 
-    /// A link that leads nowhere is a button for a script, so one answer about links must not cover it.
+    /// Only a plain link of the same site that stands alone. One that leads nowhere is a button for a script.
     @Test(arguments: [
-        ("<a href=https://a.test/x>T</a>", true), ("<a href='#'>T</a>", false), ("<a href='#gone'>T</a>", false), ("<a href=''>T</a>", false),
-        ("<a href=https://a.test/x ping=/y>T</a>", false), ("<button>T</button>", false),
-        ("<a href='#k'>T</a><p id=k>x</p>", true), ("<a href='#%E0%A4%A'>T</a>", false),
+        ("<a href=/x>T</a>", true), ("<p>See <a href=https://page.test/y?a=1>T</a></p>", true), ("<a href='#k'>T</a><p id=k>x</p>", true),
+        ("<a href=https://a.test/x>T</a>", false), ("<a href=http://page.test/x>T</a>", false), ("<a href=/x role=button>T</a>", false),
+        ("<a href=/x role=link>T</a>", false), ("<ul><li><a href=/x>T</a></li></ul>", false), ("<table><tr><td><a href=/x>T</a></table>", false),
+        ("<div role=dialog>Sure? <a href=/x>T</a></div>", false), ("<dialog open><a href=/x>T</a></dialog>", false),
+        ("<form><a href=/x>T</a></form>", false), ("<details open><a href=/x>T</a></details>", false),
+        ("<a href='#'>T</a>", false), ("<a href='#gone'>T</a>", false), ("<a href=''>T</a>", false), ("<a href='#%E0%A4%A'>T</a>", false),
+        ("<a href=/x ping=/y>T</a>", false), ("<button>T</button>", false),
     ])
-    func onlyALinkThatLeadsSomewhereIsFollowed(html: String, isLink: Bool) async throws {
-        let page = try await ScriptPage(html, at: URL(string: "https://page.test/x"))
+    func onlyAPlainLinkOfTheSiteIsFollowed(html: String, isLink: Bool) async throws {
+        let page = try await ScriptPage(html, at: URL(string: "https://page.test/x0"))
         #expect(try await page.read("return r.signals('\(try await page.token("T"))')")["isLink"] == .bool(isLink))
     }
 

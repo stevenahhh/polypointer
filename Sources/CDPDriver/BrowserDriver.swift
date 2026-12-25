@@ -105,8 +105,8 @@ public struct ElementSignals: Hashable, Sendable {
     public let form: Form?
     /// The site of the page, such as "https://example.com", or "null" for a page without one. Nil when it is not known.
     public let site: String?
-    /// A press is proven to reach this link on a page with a site, and all that the link does by itself is to open an
-    /// address. A script of the page can still do anything.
+    /// A press is proven to reach this plain link, which stands in no item, dialog, form or other control, and all that it
+    /// does by itself is to open an address of the same site. A script of the page can still do anything.
     public let onlyOpensLink: Bool
 }
 

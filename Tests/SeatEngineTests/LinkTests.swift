@@ -17,12 +17,13 @@ private final class Page: RiskTargetResolving {
 
 private func link(
     _ label: String = "World news", site: String? = "https://a.test", isLink: Bool = true, identity: String = "l",
-    surroundings: Surroundings = .none, unproven: RiskTarget.Unproven? = nil, inItem: RiskTarget.InItem = .yes
+    surroundings: Surroundings = .none, unproven: RiskTarget.Unproven? = nil, inItem: RiskTarget.InItem = .no,
+    inDialog: RiskTarget.InDialogOrBar = .no, form: RiskTarget.Form? = nil, role: String = "link", origin: RiskTarget.RoleOrigin = .native
 ) -> RiskTarget {
     RiskTarget(
-        identity: identity, role: "link", roleOrigin: .native, takesInsertedText: false, label: label, visibleText: label,
-        surroundings: surroundings, inItem: inItem, inDialogOrBar: .no, isSecure: false, isDefaultButton: false, submitsForm: false,
-        form: nil, alsoActs: [], unproven: unproven, site: site, onlyOpensLink: isLink
+        identity: identity, role: role, roleOrigin: origin, takesInsertedText: false, label: label, visibleText: label,
+        surroundings: surroundings, inItem: inItem, inDialogOrBar: inDialog, isSecure: false, isDefaultButton: false, submitsForm: false,
+        form: form, alsoActs: [], unproven: unproven, site: site, onlyOpensLink: isLink
     )
 }
 
@@ -49,6 +50,9 @@ private func link(
     /// Everything else asks every time, before and after an answer about links.
     @Test(arguments: [
         link("Delete account"), link("Log out", unproven: .otherAddress), link(isLink: false), link(site: nil), link("Subscribe"),
+        link("Cancel"), link("Cancel", inItem: .yes), link("취소", inItem: .yes), link("Close", inItem: .yes), link("Yes", inDialog: .yes), link(inItem: .unknown),
+        link("Continue", form: .init(asksPassword: false, asksPayment: true, defaultButtonLabel: nil)), link("Stop server", role: "button", origin: .page),
+        link(inDialog: .unknown), link(origin: .page),
     ])
     func theAnswerCoversNothingElse(other: RiskTarget) async throws {
         let page = Page(link()), gate = RecordingGate(), (h, _) = try Self.harness(page, gate), seat = try await h.seat()

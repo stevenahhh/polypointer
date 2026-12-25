@@ -194,13 +194,15 @@ private extension RiskTarget {
 
     var clickLevel: RiskLevel { unproven == nil ? provenLevel : max(provenLevel, .unclassified) }
 
-    /// Its name is no risky word, and all that is around it is known. A risky word asks every time.
+    /// A plain link that stands alone, and nothing speaks against it but a name that nobody knows. What makes it risky by
+    /// its place, its role, its form or a known word keeps its level and asks every time.
     var followsLink: Bool {
-        onlyOpensLink && site != nil && unproven == nil && alsoActs == [] && visibleText != nil && !texts.isEmpty && !saysRisky
+        onlyOpensLink && site != nil && role == "link" && roleOrigin == .native && unproven == nil && alsoActs == []
+            && inItem == .no && inDialogOrBar == .no && form == nil && !submitsForm && !isDefaultButton
+            && visibleText != nil && !texts.isEmpty && !texts.contains { RiskWords.isRisky($0) || RiskWords.closesOrSaves($0) }
             && surroundings.texts != nil
     }
 
-    /// A link sends no form, so what makes a button risky there does not count for it.
     private var provenLevel: RiskLevel { followsLink ? min(levelByName, .unclassified) : levelByName }
 
     private var levelByName: RiskLevel {

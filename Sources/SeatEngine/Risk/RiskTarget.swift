@@ -90,8 +90,9 @@ public struct RiskTarget: Hashable, Sendable {
     public let unproven: Unproven?
     /// The site of the page it is in, such as "https://example.com". Nil outside of a page.
     public let site: String?
-    /// A press is proven to reach this link, and all that the link does by itself is to open its http or https address,
-    /// here or in a new window. That can still act, such as logging out, and so can a script of the page.
+    /// A press is proven to reach this plain link, which stands in no item, dialog, form or other control, and all that it
+    /// does by itself is to open a http or https address of the same site. That can still act, such as logging out, and so
+    /// can a script of the page.
     public let onlyOpensLink: Bool
 
     public init(

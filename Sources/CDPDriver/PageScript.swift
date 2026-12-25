@@ -455,6 +455,9 @@ enum PageScript {
       };
       const onlyOpens = (link) => ['http:', 'https:'].includes(get(link, 'protocol')) && !has(link, 'download') && get(link, 'ping') === ''
         && !goesSomewhere(get(link, 'target'));
+      // The only kind of link that one answer of the person covers: it stands alone and opens an address of this site.
+      const isPlainLink = (el) => tagOf(el) === 'a' && isLink(el) && !has(el, 'role') && onlyOpens(el) && get(el, 'origin') === location.origin
+        && leadsSomewhere(el) && !around(el, LISTED + ', ' + NAMED);
       // Whether the link opens another address, or a part of this page that is there. One that leads nowhere is how pages
       // write a button for a script.
       const leadsSomewhere = (link) => {
@@ -1095,7 +1098,7 @@ enum PageScript {
           if (told.size > MAX_TOKENS) told.delete(told.keys().next().value);
           hosts = [...beside];
           return { ...facts, token, ...near, beside: hosts.length, words: wordsOf(item.el), wasSecret: everSecure.has(item.el),
-            address: addressOf(item.el), isLink: tagOf(item.el) === 'a' && isLink(item.el) && onlyOpens(item.el) && leadsSomewhere(item.el),
+            address: addressOf(item.el), isLink: isPlainLink(item.el),
             site: location.origin };
         },
         size: () => ({ width: innerWidth, height: innerHeight }),

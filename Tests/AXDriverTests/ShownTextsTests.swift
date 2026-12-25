@@ -8,7 +8,7 @@ import Testing
     private var app: FakeApp { harness.app }
 
     private enum Part {
-        case text(String), field(String?, String), secure(String?), button(String)
+        case text(String), field(String?, String), secure(String?), button(String), popUp(String?, String)
     }
 
     /// The parts stand in one group in this order, and the target is the last of them.
@@ -34,6 +34,7 @@ import Testing
                     field.attributes.isSecure = true
                 }
             case .button(let name): app.addButton(id, name, to: 9)
+            case .popUp(let label, let value): app.add(id, "AXPopUpButton", label: label, value: .text(value), to: 9)
             }
         }
         return try await harness.signals(harness.ref(target))
@@ -144,6 +145,49 @@ import Testing
         app.add(30, "AXGroup")
         app.add(31, "AXTextField", label: "Amount", value: .text("50000"), to: 30)
         #expect(try await shown([.text("Kim")]).surroundingsWithValues.texts == ["Kim"])
+    }
+
+    @Test(arguments: [true, false]) func aPopUpButtonInTheGroupIsShownWhereAPlaceIsLeft(isOwn: Bool) async throws {
+        let popUp: [Part] = isOwn ? [.popUp("Account", "Savings")] : [.text("Account"), .popUp(nil, "Savings")]
+        let told = try await shown([.text("Kim")] + popUp)
+        #expect(told.surroundingsWithValues.texts?.contains("Kim") == true && told.surroundingsWithValues.texts?.last == "Account: Savings")
+        #expect(told.surroundingsWithValues.leftOut == 0)
+        // Beside another button its value stays out.
+        #expect(told.surroundings.texts?.contains { $0.contains("Savings") } == false && told.surroundings.leftOut == 1)
+    }
+
+    @Test func aPopUpButtonTakesNoPlaceButCounts() async throws {
+        let told = try await shown([.field("To", "Kim"), .field("Bank", "First"), .popUp("Account", "Savings"), .field("Memo", "lunch")]).surroundingsWithValues
+        #expect(told.texts == ["Memo: lunch", "Bank: First", "To: Kim"] && told.leftOut == 1)
+        let texts = try await shown([.text("Alice"), .text("open"), .popUp("Amount", "50000"), .text("today")]).surroundingsWithValues
+        #expect(texts.texts == ["today", "open", "Alice"] && texts.leftOut == 1)
+    }
+
+    @Test func aPopUpButtonWithAnAmountGoesBeforeOtherFields() async throws {
+        let told = try await shown([.field("To", "Kim"), .field("Bank", "First"), .popUp("Amount", "50000"), .field("Memo", "lunch")]).surroundingsWithValues
+        #expect(told.texts?.contains("Amount: 50000") == true && told.texts?.contains("To: Kim") == true && told.leftOut == 1)
+    }
+
+    /// Nobody can tell what one without a label holds.
+    @Test(arguments: [nil, "PIN", "Password", "Card number", "Recovery phrase", "인증번호"], [true, false])
+    func aSecretInTheGroupIsHiddenOrCounted(label: String?, isInPage: Bool) async throws {
+        let told = try await shown([.text("Pay Kim"), .field(label ?? "PIN", "4821 7733"), .popUp(label, "4821 7733")], page: isInPage)
+        for told in [told.surroundings, told.surroundingsWithValues] {
+            #expect(told.texts == [label ?? "PIN", "Pay Kim"] && told.hiddenValues == [0] && told.leftOut == 1)
+        }
+    }
+
+    /// It belongs to something else.
+    @Test func aPopUpButtonInAnotherGroupIsNotShown() async throws {
+        app.add(8, "AXGroup")
+        for (item, name) in [(Int32(100), "Carol"), (200, "Alice")] {
+            app.add(item, "AXGroup", to: 8)
+            app.add(item + 1, "AXStaticText", value: .text(name), to: item)
+            app.add(item + 2, "AXPopUpButton", label: "Role", value: .text("Role of \(name)"), to: item)
+        }
+        app.addButton(300, "Send", to: 8)
+        let told = try await harness.signals(harness.ref("Send")).surroundingsWithValues
+        #expect(told.texts?.contains { $0.contains("Role") } == false)
     }
 
     @Test func onlyAWindowWithoutAnyOtherTextHasNoFurtherText() async throws {

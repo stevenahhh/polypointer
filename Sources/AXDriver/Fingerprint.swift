@@ -213,40 +213,52 @@ final class TreeOutline {
         return nil
     }
 
-    /// Whether `index` lies below a window button that is not the target and does not hold it. What lies there is no part of the item
-    /// of the target and no evidence for it: that is what the system changes by itself.
-    private func isBelowOtherWindowButton(_ index: Int, target: Int) -> Bool {
-        guard let button = windowButton(containing: index), button != index else { return false }
-        return button != windowButton(containing: target)
+    /// Whether `index` is a window button or lies below one, and the target is not that button and does not lie below it.
+    private func isInOtherWindowButton(_ index: Int, target: Int) -> Bool {
+        windowButton(containing: index).map { $0 != windowButton(containing: target) } ?? false
     }
 
-    /// All that the fingerprint of the target comes from, except the target itself, and the elements of `shown`. A window button
-    /// is read again by its own content and not by its children, unless it is the target or holds it.
+    /// Whether `index` lies below a window button that does not hold the target, and says nothing. The system adds and removes such parts
+    /// by itself, so they are no part of the item of the target. What says something is shown, counted and compared as anywhere else.
+    private func isBelowOtherWindowButton(_ index: Int, target: Int) -> Bool {
+        windowButton(containing: index) != index && isInOtherWindowButton(index, target: target) && saysNothing(index)
+    }
+
+    /// No name, no value, no control and no identifier, and nothing that was not read or not answered.
+    private func saysNothing(_ index: Int) -> Bool {
+        let content = nodes[index].content
+        return Self.allTexts(of: content).isEmpty && !isControl[index] && !content.isSecure && content.unread.isEmpty
+            && content.unanswered.isEmpty && (content.identifier ?? "").isEmpty
+    }
+
+    /// All that the fingerprint of the target comes from, except the target itself, and the elements of `shown`. A window button and
+    /// what lies below it is read again by its own content and not by its children, unless the target is that button or lies below it.
+    /// What says nothing there is read again too, so that it is a change when it begins to say something.
     func evidence(of target: Int, withTold: Bool, shown: [Shown] = []) -> [Reading] {
-        let scope = scope(of: target), own = windowButton(containing: target)
+        let scope = scope(of: target)
         func reading(_ part: Part) -> Reading {
-            let isOtherWindowButton = isWindowButton(part.index) && part.index != own
-            return Reading(
+            Reading(
                 element: nodes[part.index].element, texts: texts(of: part, target: target), isInPane: part.isInPane,
-                children: isField[part.index] || isOtherWindowButton ? nil : children[part.index].map { nodes[$0].element },
+                children: isField[part.index] || isInOtherWindowButton(part.index, target: target)
+                    ? nil : children[part.index].map { nodes[$0].element },
                 isNameUnanswered: nodes[part.index].content.unanswered.contains(.label))
         }
-        func isBelowButton(_ index: Int) -> Bool { isBelowOtherWindowButton(index, target: target) }
         let twins = twins(of: scope).flatMap { twins in
             let parent = scope.path[twins.level - 1]
-            let others = twins.places.filter { $0 != twins.place }.flatMap { subtree(of: children[parent][$0]) }.filter { !isBelowButton($0) }
+            let others = twins.places.filter { $0 != twins.place }.flatMap { subtree(of: children[parent][$0]) }
             return [reading(Part(index: parent, isInPane: true))] + others.map { reading(Part(index: $0, isInPane: false)) }
         }
-        let parts = parts(of: scope).filter { $0.index != target && !isBelowButton($0.index) }
+        let silent = itemParts(of: scope).filter { $0.index != target && isBelowOtherWindowButton($0.index, target: target) }
+        let parts = parts(of: scope).filter { $0.index != target }
         let counted = Set(parts.filter { !$0.isInPane }.map(\.index) + [target])
         let told = (withTold ? telling(target) ?? [] : []) + shown.flatMap(\.elements)
-        let toldElsewhere = Set(told).subtracting([target]).filter { (!counted.contains($0) || isPopUp($0)) && !isBelowButton($0) }.sorted().map { index in
+        let toldElsewhere = Set(told).subtracting([target]).filter { !counted.contains($0) || isPopUp($0) }.sorted().map { index in
             Reading(
                 element: nodes[index].element, texts: ownTexts[index], isInPane: false, children: nil,
                 setting: isPopUp(index) ? nodes[index].content.value : nil,
                 isNameUnanswered: nodes[index].content.unanswered.contains(.label))
         }
-        return twins + toldElsewhere + parts.map(reading)
+        return twins + toldElsewhere + parts.map(reading) + silent.map(reading)
     }
 
     // MARK: - What must stay the same after an approval

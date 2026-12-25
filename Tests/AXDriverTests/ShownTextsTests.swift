@@ -1,0 +1,129 @@
+import SeatCore
+import Testing
+@testable import AXDriver
+
+/// What the person sees of the texts and fields around a target.
+@Suite struct ShownTextsTests {
+    private let harness = Harness()
+    private var app: FakeApp { harness.app }
+
+    private enum Part {
+        case text(String), field(String?, String), secure(String?), button(String)
+    }
+
+    /// The parts stand in one group in this order, and the target is the last of them.
+    private func shown(_ parts: [Part], in role: String = "AXGroup", list: String? = nil, page: Bool = false, by target: String = "Send") async throws -> TargetSignals {
+        var parent = FakeApp.root
+        if page {
+            app.add(7, "AXWebArea", to: parent)
+            parent = 7
+        }
+        if let list {
+            app.add(8, list, to: parent)
+            parent = 8
+        }
+        app.add(9, role, to: parent)
+        for (place, part) in (parts + [.button(target)]).enumerated() {
+            let id = Int32(10 + place)
+            switch part {
+            case .text(let text): app.add(id, "AXStaticText", value: .text(text), to: 9)
+            case .field(let label, let value): app.add(id, "AXTextField", label: label, value: value.isEmpty ? nil : .text(value), to: 9)
+            case .secure(let label):
+                app.add(id, "AXTextField", label: label, value: .text("hunter2"), to: 9) { field in
+                    field.attributes.subrole = "AXSecureTextField"
+                    field.attributes.isSecure = true
+                }
+            case .button(let name): app.addButton(id, name, to: 9)
+            }
+        }
+        return try await harness.signals(harness.ref(target))
+    }
+
+    @Test func aFieldTakesTheTextDirectlyBeforeItAsItsLabel() async throws {
+        let told = try await shown([.text("To:"), .field(nil, "Kim 110-234"), .text("Amount"), .field(nil, "50000"), .field(nil, "lunch")])
+        #expect(told.surroundingsWithValues.texts == ["lunch", "Amount: 50000", "To: Kim 110-234"])
+        #expect(told.surroundingsWithValues.leftOut == 0)
+        // Beside another button the values stay out, and what has no name at all is counted.
+        #expect(told.surroundings.texts == ["Amount", "To"] && told.surroundings.leftOut == 1)
+    }
+
+    @Test func aTextInAnotherGroupIsNoLabel() async throws {
+        app.add(5, "AXGroup")
+        app.add(6, "AXStaticText", value: .text("Password"), to: 5)
+        #expect(try await shown([.field(nil, "50000")]).surroundingsWithValues.texts == ["50000"])
+    }
+
+    /// The label must not push the value out of the line, and a sentence is not lost by being a label.
+    @Test func aLongLabelLeavesThePlaceToTheValue() async throws {
+        let sentence = "How much do you want to transfer to Kim"
+        #expect(try await shown([.text(sentence), .field(nil, "50000")]).surroundingsWithValues.texts == ["How much do you\u{2026}: 50000", sentence])
+    }
+
+    @Test func whatHasNoPlaceIsCountedAndNumbersComeFirst() async throws {
+        let told = try await shown([
+            .field("To", "Kim"), .field("Copy", ""), .field("Bank", "First"), .field("Memo", "lunch"), .field("Amount", "50000"), .text("Transfers are final."),
+        ]).surroundingsWithValues
+        #expect(told.texts == ["Amount: 50000", "To: Kim", "Bank: First"])
+        #expect(told.leftOut == 3)
+    }
+
+    /// The total of an order often is a text and no field.
+    @Test func anotherTextThatHasNoPlaceIsCountedToo() async throws {
+        let told = try await shown([.field("Name", "Kim"), .text("Total 50000"), .text("Free delivery"), .text("See the terms")]).surroundingsWithValues
+        #expect(told.texts == ["Name: Kim", "Total 50000", "See the terms"] && told.leftOut == 1)
+    }
+
+    @Test(arguments: ["Code", "Token", "API key", "Card number", "Recovery phrase", "PIN", "카드번호", "복구 코드"], [true, false])
+    func ofASecretFieldOnlyTheLabelIsShown(label: String, isOwn: Bool) async throws {
+        let field: [Part] = isOwn ? [.field(label, "4321987")] : [.text(label), .field(nil, "4321987")]
+        for told in [try await shown(field)].flatMap({ [$0.surroundings, $0.surroundingsWithValues] }) {
+            #expect(told.texts == [label] && told.hiddenValues == [0] && told.leftOut == 0)
+        }
+    }
+
+    @Test func anEmptySecretFieldLooksLikeAFilledOne() async throws {
+        let empty = try await shown([.field("PIN", "")]).surroundingsWithValues
+        #expect(empty.texts == ["PIN"] && empty.hiddenValues == [0])
+    }
+
+    @Test(arguments: ["AXTable", "AXList"], [true, false])
+    func aFieldInARowBesideASecretWordIsNotShown(list: String, page: Bool) async throws {
+        let told = try await shown([.field(nil, "4321987"), .text("Bank"), .text("PIN")], in: list == "AXTable" ? "AXRow" : "AXGroup", list: list, page: page)
+        for told in [told.surroundings, told.surroundingsWithValues] {
+            #expect(told.texts?.contains { $0.contains("4321987") } == false)
+            #expect(told.texts?.contains("PIN") == true && told.leftOut == 1)
+        }
+    }
+
+    @Test func theNameOfARowKeepsAPlaceBesideItsFields() async throws {
+        let told = try await shown([.text("Order 1"), .text("open"), .field("Name", "Kim"), .field("City", "Seoul"), .field("Total", "50000")], in: "AXRow", list: "AXTable")
+        #expect(told.surroundingsWithValues.texts == ["Total: 50000", "Name: Kim", "Order 1"])
+        #expect(told.surroundingsWithValues.leftOut == 2)
+    }
+
+    /// Some fields have what is typed as a text inside.
+    @Test func aTextInsideAFieldTellsNothing() async throws {
+        app.add(9, "AXGroup")
+        app.add(10, "AXTextArea", label: "PIN", value: .text("4321987"), to: 9)
+        app.add(11, "AXStaticText", value: .text("4321987"), to: 10)
+        app.addButton(12, "Send", to: 9)
+        #expect(try await harness.signals(harness.ref("Send")).surroundingsWithValues.texts == ["PIN"])
+    }
+
+    @Test func onlyAWindowWithoutAnyOtherTextHasNoFurtherText() async throws {
+        app.addButton(20, "OK")
+        app.addButton(21, "Cancel")
+        #expect(try await harness.signals(harness.ref("OK")).surroundings.leftOut == 0)
+        app.add(9, "AXToolbar")
+        app.addButton(10, "Delete", to: 9)
+        app.add(11, "AXGroup")
+        app.add(12, "AXStaticText", value: .text("5 min ago"), to: 11)
+        let told = try await harness.signals(harness.ref("Delete")).surroundings
+        #expect(told.texts == [] && told.leftOut == 1)
+    }
+
+    @Test func aSecureFieldWithoutALabelIsCounted() async throws {
+        let told = try await shown([.secure(nil)]).surroundings
+        #expect(told.texts == [] && told.leftOut == 1)
+    }
+}

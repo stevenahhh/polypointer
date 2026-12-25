@@ -300,7 +300,8 @@ import Testing
         let namesItem = container == "AXTable" && !isSecret
         let whole = [label.map { "\($0): alice 20" } ?? "alice 20"]
         #expect(signals.surroundings.texts == (namesItem ? whole : names))
-        #expect(signals.surroundingsWithValues.texts == (namesItem || !isSecret && label != nil ? whole : names))
+        #expect(signals.surroundingsWithValues.texts == (isSecret ? names : whole))
+        #expect(signals.surroundings.hiddenValues == (isSecret ? [0] : []) && signals.surroundingsWithValues.hiddenValues == (isSecret ? [0] : []))
     }
 
     /// The name of a link is not around it, also when a text in the link has it.
@@ -339,7 +340,8 @@ import Testing
         app.add(9, "AXGroup")
         app.addSecureField(10, "secret", to: 9)
         app.addButton(11, "Delete", to: 9)
-        #expect(try await harness.signals(harness.ref("Delete")).surroundings.texts == [])
+        let told = try await harness.signals(harness.ref("Delete")).surroundings
+        #expect(told.texts == ["Password"] && told.hiddenValues == [0])
         #expect(app.change { $0.secretReads } == 0)
         app.add(12, "AXStaticText", value: .text("Alice"), to: 9) { $0.attributes.unread = [.value] }
         #expect(try await harness.signals(harness.ref("Delete")).surroundings == .unknown)

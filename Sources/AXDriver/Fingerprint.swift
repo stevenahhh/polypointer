@@ -99,12 +99,12 @@ final class TreeOutline {
     }
 
     let tree: WindowTree
-    private let nodes: [Node]
-    private let children: [[Int]]
+    let nodes: [Node]
+    let children: [[Int]]
     private let isControl: [Bool]
-    private let isField: [Bool]
+    let isField: [Bool]
     /// Rows, cells and what is directly in a list.
-    private let isRow: [Bool]
+    let isRow: [Bool]
     /// Of each element alone, without what changes by itself.
     private let ownTexts: [[Fingerprint.Text]]
     /// Of each element with everything inside it.
@@ -198,7 +198,7 @@ final class TreeOutline {
         }
         let parts = parts(of: scope).filter { $0.index != target }
         let counted = Set(parts.filter { !$0.isInPane }.map(\.index) + [target])
-        let told = (withTold ? telling(target, told) ?? [] : []).filter { !counted.contains($0) }.map { index in
+        let told = (withTold ? telling(target) ?? [] : []).filter { !counted.contains($0) }.map { index in
             Reading(element: nodes[index].element, texts: ownTexts[index], isInPane: false, children: nil)
         }
         return twins + told + parts.map(reading)
@@ -257,31 +257,10 @@ final class TreeOutline {
 
     // MARK: - What the person is told
 
-    /// The texts that tell a person which item the target belongs to. With `withTold`, `evidence` has all of them.
-    func surroundings(of target: Int) -> Surroundings { surroundings(of: target, told) }
-
-    /// What the prompt shows of them. The value of a field is the name of an item in a list outside of web content.
-    /// Anywhere else a field is told by its label, and only with `values` by its value too, for a target that sends
-    /// something. Never the value of a field that may be secret, and none at all beside a field without a label,
-    /// because then nobody can tell.
-    func shown(around target: Int, isOutsideOfWeb: Bool, values: Bool) -> Surroundings {
-        let scope = scope(of: target)
-        // Groups that only look alike count as items elsewhere, but two parts of a form do too.
-        let row = isOutsideOfWeb ? scope.whole.flatMap { scope.path[$0...].first { isRow[$0] } } : nil
-        let item = Set(row.map(subtree) ?? [])
-        return surroundings(of: target) { [self] index in
-            guard isField[index] else { return told(index) }
-            let label = nodes[index].content.label.flatMap { $0.allSatisfy(\.isWhitespace) ? nil : $0 }
-            let value = label.map(SecretWords.areIn) == true ? [] : told(index)
-            guard let shown = value.first, item.contains(index) || values && label != nil else { return label.map { [$0] } ?? [] }
-            return [label.map { "\($0): \(shown)" } ?? shown]
-        }
-    }
-
-    private func told(_ index: Int) -> [String] { ownTexts[index].filter { $0.kind != .control }.map(\.text) }
-
-    private func surroundings(of target: Int, _ told: (Int) -> [String]) -> Surroundings {
-        guard let found = telling(target, told) else { return .unknown }
+    /// The texts that tell a person which item the target belongs to. With `withTold`, `evidence` has all of them. They
+    /// are compared, also the values that the person does not see.
+    func surroundings(of target: Int) -> Surroundings {
+        guard let found = telling(target) else { return .unknown }
         var texts = found.map(told)
         // The last element can be the first of the item, whose text must not be cut off.
         if texts.joined().count > Surroundings.maxTexts, let last = texts.popLast()?.last {
@@ -290,12 +269,24 @@ final class TreeOutline {
         return Surroundings(Array(texts.joined()))
     }
 
-    /// The nearest elements with a text, but as the last one the first in the item, which often is its
-    /// name: in the items of the target, and without an item in the closest element around it that shows
-    /// one. Of a window or a list only what is directly beside the target counts then. The label of the
-    /// target is not among them. Nil when something so near was not read.
-    private func telling(_ target: Int, _ told: (Int) -> [String]) -> [Int]? {
-        func tells(_ index: Int) -> Bool { told(index).contains { !$0.allSatisfy(\.isWhitespace) } }
+    func told(_ index: Int) -> [String] {
+        ownTexts[index].filter { $0.kind != .control && !$0.text.allSatisfy(\.isWhitespace) }.map(\.text)
+    }
+
+    /// The nearest elements with a text, but as the last one the first in the item, which often is its name.
+    private func telling(_ target: Int) -> [Int]? {
+        let most = Surroundings.maxTexts
+        guard let found = near(target, where: { !told($0).isEmpty }) else { return nil }
+        guard found.count > most, let first = subtree(of: 0).first(where: Set(found).contains), !found.prefix(most).contains(first) else {
+            return Array(found.prefix(most))
+        }
+        return found.prefix(most - 1) + [first]
+    }
+
+    /// All elements that tell something, nearest first: in the items of the target, and without an item in the closest
+    /// element around it that has one. Of a window or a list only what is directly beside the target counts then. The
+    /// label of the target is not among them. Nil when something so near was not read.
+    func near(_ target: Int, where tells: (Int) -> Bool, including isWanted: (Int) -> Bool = { _ in false }) -> [Int]? {
         let scope = scope(of: target), path = scope.path
         let counted = Set(parts(of: scope).map(\.index))
         let own = isControl[target] || nodes[target].content.label != nil ? [] : subtree(of: target).dropFirst().filter(tells)
@@ -304,20 +295,22 @@ final class TreeOutline {
             let siblings = children[path[level]], place = siblings.firstIndex(of: path[level + 1])!
             let isCounted = scope.start.map { level >= $0 } ?? false
             let isContainer = Self.containerRoles.contains(nodes[path[level]].content.role)
-            guard isCounted || around.isEmpty && (own.isEmpty || scope.whole == nil) && (!isContainer || level == path.count - 2) else { break }
+            let isLast = !around.contains(where: tells) && (own.isEmpty || scope.whole == nil) && (!isContainer || level == path.count - 2)
+            guard isCounted || isLast else { break }
             let near = siblings.indices.filter { $0 != place }.sorted { (abs($0 - place), $0) < (abs($1 - place), $1) }
                 .flatMap { subtree(of: siblings[$0]) } + (isContainer ? [] : [path[level]])
             let candidates = near.filter { isCounted ? counted.contains($0) : !isContainer || children[$0].isEmpty }
             guard tree.end != .time, candidates.allSatisfy({ index in
                 (nodes[index].isWhole || index == path[level]) && nodes[index].content.unread.isDisjoint(with: [.label, .value])
             }) else { return nil }
-            around += candidates.filter(tells)
+            around += candidates.filter { tells($0) || isWanted($0) }
         }
-        let found = own + around, most = Surroundings.maxTexts
-        guard found.count > most, let first = subtree(of: 0).first(where: Set(found).contains), !found.prefix(most).contains(first) else {
-            return Array(found.prefix(most))
-        }
-        return found.prefix(most - 1) + [first]
+        return own + around
+    }
+
+    /// Also one that changes by itself.
+    func hasText(_ index: Int) -> Bool {
+        Self.allTexts(of: nodes[index].content).contains { $0.kind != .control && !$0.text.allSatisfy(\.isWhitespace) }
     }
 
     // MARK: - Effects
@@ -531,7 +524,7 @@ final class TreeOutline {
     private func fields(in index: Int) -> Set<Look> { controls[index].filter { AccessibilityDriver.textRoles.contains($0.role) } }
 
     /// In reading order.
-    private func subtree(of index: Int) -> [Int] {
+    func subtree(of index: Int) -> [Int] {
         var order: [Int] = []
         var stack = [index]
         while let next = stack.popLast() {

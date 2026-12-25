@@ -190,6 +190,19 @@ enum ClickStyle: String, Sendable {
     case tagged
 }
 
+/// Nothing changes the events after they are made but the thread that posts them.
+struct PreparedKey: @unchecked Sendable {
+    fileprivate let events: [CGEvent]
+    fileprivate let tap: CGEventTapLocation
+
+    func post() {
+        for event in events {
+            event.timestamp = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
+            event.post(tap: tap)
+        }
+    }
+}
+
 /// Posts left clicks, one half at a time, and keys. A click goes only to a window of ProbeDriver or
 /// ProbeTarget that is on top at that point, checked directly before posting. Only the run itself posts: a
 /// second process that posts on request would lend the permission of ProbeDriver to whoever starts it.
@@ -316,12 +329,30 @@ final class OverlayPoster {
 
     /// Presses and releases a key with the harness tag, at a tap or directly to a process.
     func key(_ code: CGKeyCode, flags: CGEventFlags = [], tap: CGEventTapLocation? = nil, pid: pid_t = getpid()) {
-        for isDown in [true, false] {
-            guard let event = CGEvent(keyboardEventSource: keySource, virtualKey: code, keyDown: isDown) else { return }
-            event.flags = flags
-            event.setIntegerValueField(.eventSourceUserData, value: tag)
+        for event in keyEvents(code, flags) {
             if let tap { event.post(tap: tap) } else { event.postToPid(pid) }
         }
+    }
+
+    private func keyEvents(_ code: CGKeyCode, _ flags: CGEventFlags) -> [CGEvent] {
+        let events = [true, false].compactMap { CGEvent(keyboardEventSource: keySource, virtualKey: code, keyDown: $0) }
+        for event in events {
+            event.flags = flags
+            event.setIntegerValueField(.eventSourceUserData, value: tag)
+        }
+        return events.count == 2 ? events : []
+    }
+
+    /// The same press at a tap, made now and posted later, on any thread.
+    func preparedKey(_ code: CGKeyCode, flags: CGEventFlags, tap: CGEventTapLocation) -> PreparedKey {
+        PreparedKey(events: keyEvents(code, flags), tap: tap)
+    }
+
+    /// Whether the frontmost ordinary window is one of `pid`. The window server answers on any thread, at that moment.
+    nonisolated static func ownsFrontWindow(_ pid: pid_t) -> Bool {
+        let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+        let front = list.first { ($0[kCGWindowLayer as String] as? NSNumber)?.intValue == 0 }
+        return (front?[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == pid
     }
 
     /// A pointer move with the tag to where the pointer is, so nothing moves.

@@ -390,26 +390,33 @@ enum OverlayCheck {
         return isSeen.withLock { $0 }
     }
 
-    /// The thing that is waited for happens at the 100th look, so no time decides.
+    /// Nothing is posted. The stop is seen at the 100th look after the press, so no time decides.
     private static func checkQuietWait(_ check: (String, Bool) -> Void) async {
-        let looks = Mutex(0), wakes = WakeCounter()
-        let begin = ProcessInfo.processInfo.systemUptime
-        let moment = await QuietWait.first(until: begin + 30) {
-            looks.withLock {
-                $0 += 1
-                return $0 == 100
-            }
+        let wakes = WakeCounter(), looks = Mutex(0), wasWaiting = Mutex<Double?>(nil)
+        func press(rest: Double, latest: Double, mayPost: Bool = true) async -> RestedPress {
+            looks.withLock { $0 = 0 }
+            return await RestedPress.run(
+                rest: rest, earliest: 0, latest: ProcessInfo.processInfo.systemUptime + latest, stopWithin: 30,
+                waitingSince: { wakes.waitingSince }, mayPost: { mayPost }, post: { wasWaiting.withLock { $0 = wakes.waitingSince } },
+                hasStopped: {
+                    looks.withLock {
+                        $0 += 1
+                        return $0 == 100
+                    }
+                })
         }
-        let quiet = moment.map { wakes.count(from: begin, to: $0) }
-        let never = await QuietWait.first(until: begin) { false }
-        check("10a: the wait tells the moment, or nil at its end", moment.map { $0 > begin } == true && never == nil)
-        let rest = await QuietWait.first(until: ProcessInfo.processInfo.systemUptime + 30) { wakes.hasRested(for: 0.05) }
-        check("10a: a main thread that waits is at rest", rest != nil)
+        let done = await press(rest: 0.05, latest: 30)
+        let since = done.restingSince ?? .infinity, end = done.stopped ?? 0
+        check("10a: the press goes out while the main thread waits, and tells the moment of the stop",
+            done.pressed.map { $0 - since >= 0.05 && end > $0 } == true && wasWaiting.withLock { $0 } == since)
+        check("10a: from the rest to the stop nothing of the harness wakes the main thread", done.stopped != nil && wakes.count(from: since, to: end) == 0)
+        let never = await press(rest: 1000, latest: 0.05), held = await press(rest: 0, latest: 30, mayPost: false)
+        check("10a: no press without rest, or when another application is in front", never.pressed == nil && never.mayPost && held.pressed == nil && !held.mayPost)
         check("10a: a busy main thread is not at rest", !restsWhileBusy(wakes) && !wakes.hasRested(for: 0))
         let before = wakes.moments.count
         let isCounted = await OverlayStage.wait(30) { wakes.moments.count >= before + 5 }
         wakes.end()
-        check("10a: the wait leaves the main thread alone, and one that polls on it is counted", quiet.map { $0 <= 2 } == true && isCounted)
+        check("10a: a wait that polls on the main thread is counted", isCounted)
     }
 
     private static func checkInbox(_ check: (String, Bool) -> Void) async {

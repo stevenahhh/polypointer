@@ -530,23 +530,30 @@ final class OverlayCases {
         defer { session.resumeReading() }
         let wakes = WakeCounter()
         defer { wakes.end() }
+        guard targetIsFront else { return Outcome(notMeasured: ["stopped": "ProbeTarget was not in front"]) }
+        let shortcut = Self.shortcuts[index], key = poster.preparedKey(CGKeyCode(shortcut.code), flags: shortcut.flags, tap: tap)
         // The menu is announced before it is drawn, and drawing wakes the main thread. A person presses later.
         let opened = ProcessInfo.processInfo.systemUptime
-        let rested = await QuietWait.first(until: opened + 2) { wakes.hasRested(for: Self.restBeforePress) }
-        guard isOpen(situation) else { return Outcome(notMeasured: ["stopped": "the menu had closed before the press"]) }
-        let pressed = ProcessInfo.processInfo.systemUptime
-        guard pressShortcut(index, tap) else { return Outcome(notMeasured: ["stopped": "ProbeTarget was not in front"]) }
-        let stopped = await QuietWait.first(until: pressed + Self.latestStop) { [host = stage.host] in host.unseenStop(since: before) != nil }
+        let press = await RestedPress.run(
+            rest: Self.restBeforePress, earliest: opened + 0.5, latest: opened + 2.5, stopWithin: Self.latestStop,
+            waitingSince: { wakes.waitingSince }, mayPost: { [pid = session.pid] in OverlayPoster.ownsFrontWindow(pid) },
+            post: { key.post() }, hasStopped: { [host = stage.host] in host.unseenStop(since: before) != nil })
+        let stopped = press.stopped
+        guard press.mayPost else { return Outcome(notMeasured: ["stopped": "ProbeTarget was not in front"]) }
+        guard let pressed = press.pressed, let restingSince = press.restingSince else {
+            return Outcome(notMeasured: ["stopped": "the menu did not come to rest"], detail: ["menuAtRest": false, "longestRestMs": press.longestRest * 1000])
+        }
         let wakeups = wakes.count(from: pressed, to: stopped ?? pressed + Self.latestStop)
         session.resumeReading()
         let used = stage.stopItemUsedAt.flatMap { $0 >= pressed ? $0 : nil }
         let closed = [stage.menuClosedAt, situation == .ownSubmenu ? stage.submenu?.closedAt : nil].compactMap(\.self).min()
+        if let closed, closed < pressed { return Outcome(notMeasured: ["stopped": "the menu had closed before the press"]) }
         let miss = Self.miss(pressed: pressed, stopped: stopped, closed: closed, used: used)
         // The harness wakes the main thread only after the stop or at the end of the wait.
         var detail: [String: Any] = ["menuOpenAtStop": stopped.map { $0 <= closed ?? .infinity } ?? false, "mainThreadWakeups": wakeups]
         // Between a menu at rest and the stop only the press and what follows from it can wake the main thread.
-        detail["menuAtRest"] = rested != nil
-        detail["restAfterMs"] = rested.map { ($0 - opened) * 1000 }
+        (detail["menuAtRest"], detail["pressPostedOn"]) = (true, "a thread of its own")
+        (detail["openBeforePressMs"], detail["waitingBeforePressMs"]) = ((pressed - opened) * 1000, (pressed - restingSince) * 1000)
         detail["wakeupsMs"] = wakes.moments.filter { $0 >= pressed && $0 <= stopped ?? .infinity }.prefix(20).map { (($0 - pressed) * 10_000).rounded() / 10 }
         detail["menuClosedMs"] = closed.map { ($0 - pressed) * 1000 }
         if let stopped { detail["by"] = Self.stopWay(usedItem: used.map { $0 <= stopped } ?? false) }

@@ -5,7 +5,7 @@ import SeatEngine
 import SystemKit
 @_spi(CaptureProbe) import CaptureDriver
 
-/// The screen cases of todo 13. B is captured; A covers it or has the keys.
+/// The screen cases of the capture driver. B is captured; A covers it or has the keys.
 ///   capture --case S1...S12 [--trials N]   one batch; without N as many as the case needs
 ///     S5, the first to run: the shadow, with B inactive and active, and the control that must be refused
 ///     S7 --change close|resize|resizeBack|move|moveDisplay   counts changes inside the picture call;

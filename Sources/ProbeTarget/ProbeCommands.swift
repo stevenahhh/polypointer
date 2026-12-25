@@ -1,6 +1,6 @@
 import AppKit
 
-/// Commands for the screen cases of todos 10, 11 and 13. Frames are global points with the origin at the
+/// Commands for the screen cases of the overlay, the accessibility driver and the capture driver. Frames are global points with the origin at the
 /// top left of the main display, like those of the window server; points in a window have their origin
 /// at the top left of its whole frame, title bar included. "ns" is CLOCK_MONOTONIC_RAW, which is
 /// mach_continuous_time in nanoseconds; never log it as it is, because it shows when this Mac was started.

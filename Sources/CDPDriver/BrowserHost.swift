@@ -4,7 +4,7 @@ import SeatCore
 import Synchronization
 import SystemKit
 
-/// Starts the browser. Plan todo 5 decides how, so that it does not take the front.
+/// Starts the browser. The background-launch gate for the browser decides how, so that it does not take the front.
 public protocol BrowserLaunching: Sendable {
     /// Starts a new instance of Google Chrome with exactly these arguments, without activating it, and returns
     /// its process.
@@ -86,7 +86,7 @@ public final class BrowserHost: Sendable {
     private let opener: any CDPSocketOpening
     private let state = Mutex(State())
 
-    /// `launcher` starts the browser as todo 5 measured it; without one nobody can start it.
+    /// `launcher` starts the browser as the background-launch gate measured it; without one nobody can start it.
     public convenience init(
         profile: BrowserProfile = .standard, capabilities: CapabilityReport, launcher: (any BrowserLaunching)?,
         clock: any EngineClock

@@ -4,7 +4,7 @@ enum GuideButton: String, CaseIterable, Sendable {
     case start = "시작", skip = "건너뛰기", goOn = "계속", heard = "모두 들렸음", notHeard = "안 들린 것이 있음", close = "닫기"
 }
 
-/// One page of the guide. The words are those of the script for the owner in the evidence of todo 10.
+/// One page of the guide. The words are those of the owner's script for the overlay screen cases.
 struct GuidePage: Sendable {
     let title: String
     let text: String

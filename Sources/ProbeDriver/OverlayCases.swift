@@ -4,8 +4,8 @@ import Carbon.HIToolbox
 import OverlayUI
 import SeatCore
 
-/// The screen cases of todo 10 that a program can run. The numbers are those of the final list in the
-/// evidence of todo 10.
+/// The screen cases of the overlay that a program can run. The numbers are those of the final list in the
+/// evidence of the overlay screen cases.
 enum OverlayCase: String, CaseIterable {
     /// 3w is case 3, on both buttons, with clicks that name the window of the prompt and the point in it.
     case plainClick = "2", forgedClick = "3", forgedInWindow = "3w", forgedAfterMove = "4a", forgedWhileTyping = "4b", keysAndPress = "5"

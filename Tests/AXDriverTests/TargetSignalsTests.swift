@@ -272,6 +272,19 @@ import Testing
         #expect(try await surroundings() == ["Alice"])
     }
 
+    /// The person approves a transfer by its amount, so no field may push another one out.
+    @Test(arguments: [("Transfer", [("To", "Kim 110-234"), ("Amount", "50000"), ("Memo", "lunch")]),
+                      ("Send", [("To", "alice@example.com"), ("Subject", "Hello"), ("Message", "Dear Alice")])])
+    func aFormTellsEachFieldInOneText(button: String, fields: [(String, String)]) async throws {
+        app.add(9, "AXGroup")
+        for (place, field) in fields.enumerated() {
+            app.add(Int32(10 + place), "AXTextField", label: field.0, value: .text(field.1), to: 9)
+        }
+        app.addButton(20, button, to: 9)
+        let told = try #require(try await harness.signals(harness.ref(button)).surroundingsWithValues.texts)
+        #expect(Set(told) == Set(fields.map { "\($0.0): \($0.1)" }))
+    }
+
     /// In a list a field names the item. Anywhere else, and in every page, it is told by its label.
     @Test(arguments: [("AXTable", nil), ("AXTable", "Name"), ("AXTable", "PIN"), ("AXGroup", nil), ("AXGroup", "To"), ("AXGroup", "Verification code"),
                       ("AXWebArea", "To"), ("AXWebArea", nil)] as [(String, String?)])
@@ -285,8 +298,9 @@ import Testing
         let isSecret = label == "PIN" || label == "Verification code", signals = try await harness.signals(harness.ref("Send 20"))
         let names: [String] = label.map { [$0] } ?? []
         let namesItem = container == "AXTable" && !isSecret
-        #expect(signals.surroundings.texts == (namesItem ? ["alice 20"] : names))
-        #expect(signals.surroundingsWithValues.texts == (namesItem ? ["alice 20"] : isSecret || label == nil ? names : names + ["alice 20"]))
+        let whole = [label.map { "\($0): alice 20" } ?? "alice 20"]
+        #expect(signals.surroundings.texts == (namesItem ? whole : names))
+        #expect(signals.surroundingsWithValues.texts == (namesItem || !isSecret && label != nil ? whole : names))
     }
 
     /// The name of a link is not around it, also when a text in the link has it.
@@ -338,13 +352,13 @@ import Testing
         app.add(10, "AXTextField", label: "Name", value: .text("Alice"), to: 9)
         app.addButton(11, "Delete", to: 9)
         let ref = try await harness.ref("Delete")
-        #expect(try await harness.signals(ref).surroundingsWithValues.texts == ["Name", "Alice"])
+        #expect(try await harness.signals(ref).surroundingsWithValues.texts == ["Name: Alice"])
         let change: @Sendable () -> Void = { [app] in app.change { state in state.change(10) { $0.value = .text("Bob") } } }
         if isLate { harness.validity.during(1, change) } else { change() }
         #expect(try await harness.perform(.click(.element(ref))).error == .notDispatched(.surroundingsChanged))
         #expect(app.pressed.isEmpty)
         // Asked again, the person sees the other name.
-        #expect(try await harness.signals(ref).surroundingsWithValues.texts == ["Name", "Bob"])
+        #expect(try await harness.signals(ref).surroundingsWithValues.texts == ["Name: Bob"])
         #expect(try await harness.perform(.click(.element(ref))).error == nil)
         #expect(app.pressed == [11])
     }

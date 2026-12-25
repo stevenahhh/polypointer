@@ -70,7 +70,7 @@ import Testing
     }
 
     /// Send is rated by the words of the rating. OK asks as well, but nobody knows what it does.
-    @Test(arguments: [("Send", "To", ["To", "alice@example.com"]), ("OK", "To", ["To"]), ("Send", "PIN", ["PIN"])])
+    @Test(arguments: [("Send", "To", ["To: alice@example.com"]), ("OK", "To", ["To"]), ("Send", "PIN", ["PIN"])])
     func theValueOfAFieldIsShownOnlyBesideAButtonThatSends(button: String, label: String, expected: [String]) async throws {
         let window = FakeAccessibleApp()
         window.add(30, .init(role: "AXGroup"))

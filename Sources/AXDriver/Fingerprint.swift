@@ -273,8 +273,8 @@ final class TreeOutline {
             guard isField[index] else { return told(index) }
             let label = nodes[index].content.label.flatMap { $0.allSatisfy(\.isWhitespace) ? nil : $0 }
             let value = label.map(SecretWords.areIn) == true ? [] : told(index)
-            if item.contains(index), !value.isEmpty { return value }
-            return label.map { [$0] + (values ? value : []) } ?? []
+            guard let shown = value.first, item.contains(index) || values && label != nil else { return label.map { [$0] } ?? [] }
+            return [label.map { "\($0): \(shown)" } ?? shown]
         }
     }
 

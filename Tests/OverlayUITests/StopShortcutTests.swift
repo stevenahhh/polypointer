@@ -26,6 +26,44 @@ struct StopShortcutTests {
         #expect(harness.control.calls == ["stop"])
     }
 
+    /// What the start page may tell: only a press of the shortcut proves that it works, and only once the engine has stopped.
+    @Test(arguments: [true, false]) func thePageVouchesForTheShortcutAfterAPressReachedTheEngine(_ hasAgent: Bool) async throws {
+        if hasAgent { harness.apply(.opened(Fixture.seat(0))) }
+        overlay.follow()
+        // The engine watch must not report to the harness after the test.
+        defer { overlay.shutDown() }
+        #expect(overlay.startPageContent.shortcutProof == nil)
+        registrar.press()
+        try await within { [overlay] in while await overlay.shortcutProof == nil { await Task.yield() } }
+        #expect(overlay.startPageContent.shortcutProof == (hasAgent ? .agentsStopped : .noAgent))
+        #expect(overlay.startPageContent.isStopped)
+        #expect(harness.control.calls == ["stop"])
+    }
+
+    /// It is registered again when the person comes back, and another app can have taken it by then.
+    @Test(arguments: [1, 3]) func thePageVouchesNoMoreForAShortcutThatIsGone(_ taken: Int) async throws {
+        overlay.follow()
+        defer { overlay.shutDown() }
+        registrar.press()
+        try await within { [overlay] in while await overlay.shortcutProof == nil { await Task.yield() } }
+        overlay.renewStopShortcut()
+        #expect(overlay.startPageContent.shortcutProof == .noAgent)
+        registrar.taken = Set(Self.candidates.prefix(taken))
+        overlay.renewStopShortcut()
+        #expect(overlay.startPageContent.shortcutProof == nil)
+    }
+
+    @Test func aStopFromTheMenuTheLockOrAnAgentProvesNothing() async throws {
+        harness.apply(.opened(Fixture.seat(0)))
+        overlay.follow()
+        defer { overlay.shutDown() }
+        harness.press(1)
+        try await harness.control.stopped.wait()
+        for cause in [StopCause.screenLocked, .macSlept, .notResponding] { try await within { await overlay.stopAll(for: cause).value } }
+        #expect(overlay.startPageContent.shortcutProof == nil)
+        #expect(overlay.startPageContent.isStopped)
+    }
+
     @Test func theMenuShowsNoShortcutThatIsNotRegistered() {
         registrar.taken = Set(Self.candidates)
         overlay.follow()

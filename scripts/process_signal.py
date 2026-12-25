@@ -46,6 +46,11 @@ def _members(group):
     return found
 
 
+def _arguments(pid):
+    """The command line of a process, as one line, or an empty text."""
+    return " ".join(_ps("-p", str(pid), "-o", "command=")).strip()
+
+
 def names_one(pid):
     """Whether the number names a single process that is not this one."""
     return isinstance(pid, int) and not isinstance(pid, bool) and 1 < pid < 2 ** 31 and pid != os.getpid()
@@ -65,13 +70,17 @@ def known(pid, *programs):
     return Known(pid, *facts) if facts and facts[1] in programs else None
 
 
-def noted(pid, seconds, program):
-    """The process that somebody noted when it started, with the second of its start. The path alone would also fit the
-    Chrome of the person."""
+def noted(pid, seconds, program, profile):
+    """The process that somebody noted when it started, with the second of its start and the profile that it was given. The
+    path and the start alone would also fit the Chrome of the person, if macOS names the wrong instance."""
     process = known(pid, program)
     if process is None or not isinstance(seconds, int) or isinstance(seconds, bool) or not 0 < seconds < 2 ** 33:
         return None
-    return process if process.start == " ".join(time.asctime(time.localtime(seconds)).split()) else None
+    if process.start != " ".join(time.asctime(time.localtime(seconds)).split()):
+        return None
+    given = f" --user-data-dir={profile}"
+    line = _arguments(pid) + " "
+    return process if isinstance(profile, str) and profile and given + " " in line else None
 
 
 def send(sig, process):

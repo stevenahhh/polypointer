@@ -47,7 +47,7 @@ struct RenderTests {
             Picture.row("Risky click, Increase Contrast", "prompt-contrast") { prompt(action($0), $0, isStrong: true) },
             Picture.row("In the first half second", "prompt-unsettled") { prompt(action($0), $0, state: PromptState()) },
             Picture.row("After a click that does not count, two more wait", "prompt-refused") {
-                prompt(action($0), $0, state: PromptState(isSettled: true, isClickRefused: true, waiting: 2))
+                prompt(action($0), $0, state: PromptState(isSettled: true, refusedClicks: 1, waiting: 2))
             },
             Picture.row("Click with an unknown effect", "prompt-unclassified") { prompt(action($0, reason: .risk(.unclassified)), $0) },
             Picture.row("Not proven what the target does", "prompt-not-proven") {
@@ -87,6 +87,14 @@ struct RenderTests {
             Picture.row("The same, with a name that poses as the prompt", "prompt-paused-pose") {
                 prompt(.pausedApp(Fixture.paused(AppTextsTests.posing(in: $0)[1])), $0)
             },
+            Picture.row("Resume after a stop, larger text", "prompt-resume-larger") { prompt(.resume(after: .humanStop), $0, scale: 1.3) },
+            Picture.row("Resume after a stop, Increase Contrast", "prompt-resume-contrast", appearances: Picture.increasedContrast) {
+                prompt(.resume(after: .humanStop), $0, isStrong: true)
+            },
+            Picture.row("Clicks again in a paused app, larger text", "prompt-paused-larger") { prompt(.pausedApp(Fixture.pausedApp), $0, scale: 1.3) },
+            Picture.row("Clicks again in a paused app, Increase Contrast", "prompt-paused-contrast", appearances: Picture.increasedContrast) {
+                prompt(.pausedApp(Fixture.pausedApp), $0, isStrong: true)
+            },
         ])
     }
 
@@ -111,6 +119,12 @@ struct RenderTests {
             Picture.row("Long texts", "prompt-long") { prompt(action($0, long), $0) },
             Picture.row("Long names", "prompt-names") { prompt(.action(takeover), $0, long: true) },
             Picture.row("Nothing has a name", "prompt-unnamed") { prompt(.action(Fixture.request(label: nil)), $0, isUnnamed: true) },
+            Picture.row("Nothing has a name, larger text", "prompt-unnamed-larger") {
+                prompt(.action(Fixture.request(label: nil)), $0, isUnnamed: true, scale: 1.3)
+            },
+            Picture.row("Nothing has a name, Increase Contrast", "prompt-unnamed-contrast", appearances: Picture.increasedContrast) {
+                prompt(.action(Fixture.request(label: nil)), $0, isUnnamed: true, isStrong: true)
+            },
             Picture.row("A label without a space", "prompt-unbroken") {
                 prompt(.action(Fixture.request(label: String(repeating: "W", count: 500))), $0)
             },
@@ -210,6 +224,10 @@ struct RenderTests {
             Picture.row("Narrow: beside three controls", "amount-narrow") { prompt(transfer($0, names: 3), $0) },
             Picture.row("Tall: every reason, smallest display", "amount-tall") { small(transfer($0, isTall: true), $0) },
             Picture.row("Narrow and tall", "amount-narrow-tall") { small(transfer($0, names: 3, isTall: true), $0) },
+            Picture.row("Narrow, larger text", "amount-narrow-larger") { prompt(transfer($0, names: 3), $0, scale: 1.3) },
+            Picture.row("Narrow, Increase Contrast", "amount-narrow-contrast", appearances: Picture.increasedContrast) {
+                prompt(transfer($0, names: 3), $0, isStrong: true)
+            },
         ])
     }
 

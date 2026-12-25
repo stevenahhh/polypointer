@@ -13,6 +13,11 @@ struct AppText: Equatable {
     /// Words of ours about it. They have a place of their own, so no text of an app reaches or moves them.
     let remark: String?
 
+    /// Words of ours in a place that an app text would have: the app gave nothing to read.
+    init(ours words: String) {
+        (shown, lines, spoken, whole, remark) = (words, 1, words, nil, nil)
+    }
+
     /// Nil when there is nothing to read.
     @MainActor
     init?(_ raw: String?, style: AppBox.Style, remark: String? = nil, width: CGFloat, styles: TextStyles, text: Localizer) {
@@ -81,6 +86,8 @@ struct AppBox: Equatable {
         let label: Message
         var style = Style.plain
         let raws: [String?]
+        /// Words of ours for the row when nothing in `raws` could be read, so the row stands in its place.
+        var ifUnread: Message?
         /// The places in `raws` that only name a field, because its value is or may be secret.
         var hiddenValues: Set<Int> = []
     }
@@ -117,8 +124,9 @@ struct AppBox: Equatable {
         }
         var gaps: Set<Message> = []
         rows = fields.compactMap { field in
-            let texts = field.raws.indices.compactMap { appText(field, $0) }
+            var texts = field.raws.indices.compactMap { appText(field, $0) }
             if texts.count < field.raws.count { gaps.insert(field.label) }
+            if texts.isEmpty, let words = field.ifUnread { texts = [AppText(ours: text(words))] }
             return texts.isEmpty ? nil : Row(label: text(field.label), style: field.style, texts: texts)
         }
         (self.labelWidth, self.valueWidth, self.remarkWidth, self.gaps) = (labelWidth, valueWidth, remarkWidth, gaps)

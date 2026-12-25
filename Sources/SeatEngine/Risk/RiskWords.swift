@@ -35,11 +35,11 @@ enum RiskWords {
 
     private static let riskyKorean = [
         "삭제", "비우", "지우", "제거", "폐기", "휴지통", "초기화", "탈퇴", "해지", "결제", "구매", "주문", "송금", "이체",
-        "보내", "전송", "발송", "게시", "등록", "발행", "공유", "제출", "승인", "동의",
+        "출금", "보내", "전송", "발송", "게시", "등록", "발행", "공유", "제출", "승인", "동의",
     ]
     private static let riskyLatin = [
         "delet", "remov", "eras", "empty", "discard", "trash", "destroy", "wipe", "clear", "reset", "uninstall",
-        "send", "pay", "buy", "purchas", "order", "checkout", "transfer", "donat", "subscri", "unsubscri",
+        "send", "pay", "buy", "purchas", "order", "checkout", "transfer", "withdraw", "donat", "subscri", "unsubscri",
         "publish", "post", "submit", "share", "approv", "confirm", "authori", "accept", "agree",
     ]
 

@@ -1,5 +1,14 @@
 import AppKit
 
+/// What the person has seen of the stop shortcut: it stopped, and the engine knew of it.
+enum ShortcutProof: Equatable, Sendable {
+    case agentsStopped
+    /// The stop is in force, and it holds for agents that connect later, but none was there to be stopped.
+    case noAgent
+
+    var message: Message { self == .agentsStopped ? .pageStopWorks : .pageStopWorksNoAgent }
+}
+
 /// The one page of the app: what it does, what it needs, what agents see and how to stop them.
 final class StartPageView: NSView {
     struct Content: Equatable {
@@ -7,6 +16,9 @@ final class StartPageView: NSView {
         /// Nil while no shortcut works.
         var stopShortcut: String?
         var problem: AppProblem?
+        /// Set once a stop by the shortcut has reached the engine.
+        var shortcutProof: ShortcutProof?
+        var isStopped = false
 
         var isReady: Bool { problem == nil && permissions.allSatisfy(\.isGranted) }
     }
@@ -14,6 +26,7 @@ final class StartPageView: NSView {
     struct Actions {
         var request: @MainActor (Permission) -> Void = { _ in }
         var connect: @MainActor () -> Void = {}
+        var resume: @MainActor () -> Void = {}
         var done: @MainActor () -> Void = {}
     }
 
@@ -46,6 +59,7 @@ final class StartPageView: NSView {
         add(section(text(.pageDataTitle), text(.pageData)))
         let stop = content.stopShortcut.map { text(.pageStop, $0, text(.menuStopAll)) } ?? text(.pageStopNoShortcut, text(.menuStopAll))
         add(section(text(.pageStopTitle), stop), below: 14)
+        if let proof = content.shortcutProof { add(shortcutProof(proof, canResume: content.isStopped, actions), below: 8) }
         add(footer(isReady: content.isReady, actions), below: 18)
         column.translatesAutoresizingMaskIntoConstraints = false
         addSubview(column)
@@ -105,6 +119,17 @@ final class StartPageView: NSView {
         return styles.stack([line, styles.paragraph(text(use), .quietLabelColor, width: width)], spacing: 3)
     }
 
+    /// The way to go on stands beside the line, so the page does not grow by a row for it.
+    private func shortcutProof(_ proof: ShortcutProof, canResume: Bool, _ actions: Actions) -> NSView {
+        let resume = canResume ? PageButton(text(.menuResume), styles, onPress: actions.resume) : nil
+        let beside = resume.map { $0.fittingSize.width + 12 * styles.unit } ?? 0
+        let words = styles.paragraph(text(proof.message), width: innerWidth - 22 * styles.unit - beside)
+        let line = NSStackView(views: [styles.marked("checkmark.circle.fill", .systemGreen, words)] + [resume].compactMap { $0 })
+        line.alignment = .centerY
+        line.spacing = 12 * styles.unit
+        return line
+    }
+
     private func footer(isReady: Bool, _ actions: Actions) -> NSView {
         let connect = PageButton(text(.menuConnect), styles, onPress: actions.connect), space = NSView()
         let done = PageButton.done(text, styles, onPress: actions.done)
@@ -132,6 +157,7 @@ final class StartPage: NSObject, NSWindowDelegate {
     private let center: PermissionCenter
     private let text: Localizer
     private let connect: @MainActor () -> Void
+    private let resume: @MainActor () -> Void
     private let onClose: @MainActor () -> Void
     private let content: @MainActor () -> StartPageView.Content
     private var shown: StartPageView.Content?
@@ -139,12 +165,14 @@ final class StartPage: NSObject, NSWindowDelegate {
 
     /// `onClose` runs when the person closes the page.
     init(
-        center: PermissionCenter, text: Localizer, connect: @escaping @MainActor () -> Void = {}, onClose: @escaping @MainActor () -> Void = {},
+        center: PermissionCenter, text: Localizer, connect: @escaping @MainActor () -> Void = {},
+        resume: @escaping @MainActor () -> Void = {}, onClose: @escaping @MainActor () -> Void = {},
         content: @escaping @MainActor () -> StartPageView.Content
     ) {
         self.center = center
         self.text = text
         self.connect = connect
+        self.resume = resume
         self.onClose = onClose
         self.content = content
         super.init()
@@ -153,9 +181,11 @@ final class StartPage: NSObject, NSWindowDelegate {
 
     func open() { prepared().openAsPage() }
 
+    var isOpen: Bool { window?.isVisible == true }
+
     /// Something outside of the page may have changed what it says.
     func update() {
-        if window?.isVisible == true, content() != shown { reload() }
+        if isOpen, content() != shown { reload() }
     }
 
     /// The window with the page as it is now, not on the screen yet.
@@ -186,7 +216,7 @@ final class StartPage: NSObject, NSWindowDelegate {
                 self?.center.request(permission)
                 self?.reload()
             },
-            connect: connect, done: { [weak self] in self?.window?.performClose(nil) }
+            connect: connect, resume: resume, done: { [weak self] in self?.window?.performClose(nil) }
         )
         let view = TextStyles.largest(within: room) { StartPageView(content, text: text, styles: $0, actions: actions) }
         window.setPage(view)

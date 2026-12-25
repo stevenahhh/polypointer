@@ -110,7 +110,7 @@ final class PromptPanel: NSObject, PromptSurface, NSWindowDelegate {
 
     func update(_ state: PromptState) {
         guard let view else { return }
-        if state.isClickRefused, !self.state.isClickRefused { announce(view.content.refusal) }
+        if state.refusedClicks > self.state.refusedClicks { announce(view.content.refusal) }
         self.state = state
         view.update(state)
     }

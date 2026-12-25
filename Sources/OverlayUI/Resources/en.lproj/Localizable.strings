@@ -104,6 +104,8 @@
 "prompt.title.drag" = "%1$@ wants to drag and drop";
 "target.unnamed" = "The target has no name.";
 "target.oneUnnamed" = "One of the controls has no readable name.";
+"target.firstUnnamed" = "The control it wants to use has no readable name.";
+"target.noName" = "No readable name";
 "prompt.boxNote" = "Text in the box comes from the app and can be misleading.";
 "gap.app" = "The app has no known name.";
 "gap.window" = "The window is not known.";
@@ -183,6 +185,8 @@
 "page.stop.title" = "Stop at any time";
 "page.stop" = "Press %1$@. You can also click the Polypointer icon in the menu bar and choose “%2$@”.";
 "page.stop.noShortcut" = "Click the Polypointer icon in the menu bar and choose “%1$@”.";
+"page.stop.works" = "The shortcut works. Agents were stopped.";
+"page.stop.worksNoAgent" = "The shortcut works. No agent was connected.";
 "page.ready" = "Polypointer is ready.";
 "page.done" = "Done";
 "permission.accessibility" = "Accessibility";

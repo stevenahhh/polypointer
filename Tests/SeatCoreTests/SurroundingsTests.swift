@@ -13,7 +13,8 @@ import Testing
     }
 
     /// At every place where the cut can fall. Chinese, Japanese and many Korean texts have no spaces.
-    @Test(arguments: ["1,250,000원", "1250000", "USD 1,250.50", "- 1,250,000 won", "5 hundred thousand won", "1억 5000만원", "¥1,250,000", "1 250 000 €", "110-234-567890"])
+    @Test(arguments: ["1,250,000원", "1250000", "USD 1,250.50", "- 1,250,000 won", "5 hundred thousand won", "1억 5000만원", "¥1,250,000", "1 250 000 €", "110-234-567890",
+                      "1.5 bn", "5 M", "10 k", "minus 1,250,000", "마이너스 1,250,000", "(1,250,000)", "(1,250.50 USD)"])
     func aLongTextEndsWithNoPartOfANumber(number: String) throws {
         for filler in ["가", "字", "word "] {
             for length in 150...210 {
@@ -21,7 +22,7 @@ import Testing
                 let told = try #require(Surroundings([start + number + "을보냅니다 and more" + start]).texts?.first)
                 #expect(told.unicodeScalars.count <= Surroundings.maxLength && told.hasSuffix("\u{2026}"))
                 #expect(told.contains(number) || !told.contains { $0.isNumber || "$€¥-".contains($0) }, "\(length): \(told.suffix(40))")
-                #expect(told.contains(number) || !told.contains("USD") && !told.contains("hundred") && !told.contains("won"), "\(length): \(told.suffix(40))")
+                #expect(told.contains(number) || !told.contains("USD") && !told.contains("hundred") && !told.contains("won") && !told.contains("minus") && !told.contains("마이너스"), "\(length): \(told.suffix(40))")
             }
         }
     }

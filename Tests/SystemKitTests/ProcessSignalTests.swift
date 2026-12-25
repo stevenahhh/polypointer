@@ -135,9 +135,9 @@ private enum SignalScan {
         ],
         "scripts/agent-test-cases.py": ["one.kill()", "parent.kill()"],
         "scripts/gui-run": ["app.kill()", "self.launcher.send_signal(sig)", "def kill(self):", "self.guardian.terminate()", "guardian.terminate()"],
-        // A recorder in place of the call, and an own child.
+        // A recorder in place of the call.
         "scripts/gui-run-cases.py": [
-            "def kill(pid, sig):", "p._kill, p._look, g.wait_exit = kill, running.get, (lambda pid, limit: pid not in running)", "child.kill()",
+            "def kill(pid, sig):", "p._kill, p._look, g.wait_exit = kill, running.get, (lambda pid, limit: pid not in running)",
         ],
     ]
 

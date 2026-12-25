@@ -43,7 +43,7 @@ extension TreeOutline {
             return told(index).map { Candidate(index: index, text: $0, rank: values && Self.hasNumber($0) ? 0 : 1) }
         }
         let texts = all.filter { $0.text != nil }
-        let chosen = choose(texts, row: row, showsValues: texts.contains { $0.isField && (values || item.contains($0.index)) })
+        let chosen = choose(texts, around: target, row: row, showsValues: texts.contains { $0.isField && (values || item.contains($0.index)) })
         func missing(_ isCounted: (Candidate) -> Bool) -> Int { texts.filter(isCounted).count - chosen.filter(isCounted).count }
         var leftOut = all.count - texts.count + missing(\.isField) + (values ? missing { !$0.isField } : 0)
         if chosen.isEmpty, leftOut == 0 { leftOut = countOfOthers(than: target) }
@@ -52,8 +52,9 @@ extension TreeOutline {
 
     /// Nearest first when there is a place for each. Otherwise fields with a value come before other texts, and the name
     /// of the item, which often is its first text, keeps the last place. A field with an amount that has no place then takes
-    /// that of the last other field, but not of the first field, which can be the name, and never of a text.
-    private func choose(_ texts: [Candidate], row: Int?, showsValues: Bool) -> [Candidate] {
+    /// that of the last other field, and never that of a text.
+    /// The first field of the dialog, of the item and of whatever else is around the target stays, since it can be the name.
+    private func choose(_ texts: [Candidate], around target: Int, row: Int?, showsValues: Bool) -> [Candidate] {
         let most = Surroundings.maxTexts
         guard texts.count > most else { return texts }
         let order = Dictionary(uniqueKeysWithValues: subtree(of: 0).enumerated().map { ($1, $0) })
@@ -71,8 +72,14 @@ extension TreeOutline {
         if let name, !chosen.contains(name) { chosen[most - 1] = name }
 
         let fields = texts.indices.filter { texts[$0].isField }.sorted { order[texts[$0].index]! < order[texts[$1].index]! }
+        var names: Set<Int> = [], next = nodes[target].parent
+        while let group = next {
+            let inside = Set(subtree(of: group))
+            if let first = fields.first(where: { inside.contains(texts[$0].index) }) { names.insert(first) }
+            next = nodes[group].parent
+        }
         for amount in fields where texts[amount].isAmount && !chosen.contains(amount) {
-            guard let last = chosen.lastIndex(where: { texts[$0].isField && !texts[$0].isAmount && $0 != fields.first }) else { break }
+            guard let last = chosen.lastIndex(where: { texts[$0].isField && !texts[$0].isAmount && !names.contains($0) }) else { break }
             chosen[last] = amount
         }
         return chosen.map { texts[$0] }

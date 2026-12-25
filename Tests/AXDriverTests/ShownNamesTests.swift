@@ -5,7 +5,7 @@ import Testing
 /// Whatever names the item and was shown by the old choice is still shown, and no neighbour that it did not show. Only a
 /// field with an amount may take the place of another field.
 @Suite struct ShownNamesTests {
-    enum Container: CaseIterable { case window, table, list, groups, pageTable, pageList, pageGroups }
+    enum Container: CaseIterable { case window, table, list, groups, unlikeGroups, pageTable, pageList, pageGroups }
     enum Name: CaseIterable { case text, field, title }
     enum Hanging: CaseIterable { case nothing, popover, sheet, dialogOfAPage }
 
@@ -80,6 +80,7 @@ import Testing
             if name == .field { app.add(item + 1, "AXTextField", label: "Name", value: .text(who), to: item) }
             app.add(item + 2, "AXStaticText", value: .text("open since \(who == "Alice" ? "May" : "June")"), to: item)
             app.addButton(item + 3, "More", to: item)
+            if who == "Carol", container == .unlikeGroups { app.addButton(item + 5, "Invite", to: item) }
             place = item
         }
         if hanging != .nothing {

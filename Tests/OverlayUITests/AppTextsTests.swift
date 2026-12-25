@@ -115,6 +115,8 @@ struct AppTextsTests {
         #expect(text.spoken == "From the app: \(text.shown.filter { !"\u{201C}\u{201D}\u{2068}\u{2069}".contains($0) })")
         let field = try #require(all(view).compactMap { $0 as? NSTextField }.first { $0.stringValue == text.shown })
         #expect(field.cell?.accessibilityValue() as? String == text.spoken)
+        // Whoever points at a cut text sees more of it, and nobody hears it.
+        #expect((field.toolTip != nil) == (text.whole != nil) && field.cell?.accessibilityHelp()?.isEmpty != false)
     }
 
     /// Behind the quotation, in a place that no text of the app reaches or moves.

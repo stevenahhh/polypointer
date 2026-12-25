@@ -194,6 +194,8 @@ final class AppBoxView: NSView {
         // The accessibility tree has the cell and not the field.
         field.cell?.setAccessibilityValue(text.spoken)
         field.toolTip = text.whole
+        // AppKit gives VoiceOver the tooltip as help, and it holds more than is drawn.
+        if style == .nearby { field.cell?.setAccessibilityHelp("") }
         return field
     }
 

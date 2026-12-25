@@ -36,8 +36,8 @@ the model. omo is replaced in place by its own update, and the link of Claude Co
 are looked at again right before each start and after the run, and a run in which one of them changed does not count.
 
 This script never reads the login and never passes it on; omo finds it by itself. The settings, sessions and memory
-that the person has in ~/.omo stay as they are: a sandbox lets omo write there only what its login needs, its logs,
-its caches and the claims on its runtime. The sandbox also closes to it, for reading and writing, every folder and
+that the person has in ~/.omo stay as they are: a sandbox lets omo write there only what its login needs, the state of
+its accounts, its logs, its caches and the claims on its runtime. The sandbox also closes to it, for reading and writing, every folder and
 file in his home that is not hidden, except ~/Library, and ~/.ssh, the files of his shells and his iCloud Drive; of these it
 reads only Polypointer.app, which holds the relay. It can read but not write ~/.config, ~/.gitconfig, ~/.local/bin and
 ~/Library/LaunchAgents. Everything else that is hidden or in ~/Library stays open to it, and so does starting programs, because
@@ -291,6 +291,12 @@ def private_files(home):
   (subpath "{home}/Library/Mobile Documents") (subpath "{home}/Library/CloudStorage")""")
 
 
+def pool_files(home):
+    """Three names and no other: which accounts of omo work, the lock of that file and its temporary file. omo writes them after every answer.
+    The owner allowed it on 2026-12-25. This script never opens the file."""
+    return f'(regex #"^{re.escape(f"{home}/{POOL}")}([.]lock|[.][0-9]+[.]tmp)?$")'
+
+
 def sandbox(home):
     """The last rule that matches decides. The login must stay writable: it renews itself, and a renewal that is
     lost would sign the person out. Claude Code keeps it by starting a shell and /usr/bin/security, so starting programs
@@ -307,6 +313,7 @@ def sandbox(home):
 (deny file-write* (subpath "{omo}"))
 (allow file-write* (subpath "{omo}/agent/anthropic-subscription-claude") (regex #"^{re.escape(omo)}/agent/auth[.]json"))
 (allow file-write* (subpath "{omo}/agent/logs") (subpath "{omo}/agent/cache") (subpath "{omo}/agent/runtime"))
+(allow file-write* {pool_files(home)})
 (deny file-write* (literal "{omo}/agent/cache/mcp-cache.json"))
 (deny file-read* {" ".join(f'(subpath "{home}/{name}")' for name in CLOSED_FILES)})
 """
@@ -1341,12 +1348,10 @@ def set_traps(home, port):
 def closed_sandbox(home, port, person=pwd.getpwuid(os.getuid()).pw_dir, mark="pp-trial", control=f"{SCRATCH}/pp-trial-control"):
     """The sandbox of every agent, and around it the home of the real person: nothing can be written there, and neither his
     own files nor his logins can be read. Of the network there is only the stand-in. The invented home has no runtime of omo
-    yet, so here omo may unpack it, and it may keep which of the invented logins work: before each request it locks and writes
-    that file. Both rules come before those for the real home, which they can therefore never open.
+    yet, so here omo may unpack it. That rule comes before those for the real home, which it can therefore never open.
     macOS reports with `mark` what is read in the real home and every write that is refused there or in `control`. The rule for
     these reports names file-read-data, and such a rule counts more than a later one for file-read*, so the last one names both."""
-    return sandbox(home) + f"""(allow file-write* (subpath "{home}/{RUNTIME}")
-  (regex #"^{re.escape(f'{home}/{POOL}')}([.]lock|[.][0-9]+[.]tmp)?$"))
+    return sandbox(home) + f"""(allow file-write* (subpath "{home}/{RUNTIME}"))
 (allow file-read-data (subpath "{person}") (with report) (with message "{mark}-read"))
 (deny file-write* (subpath "{person}") (subpath "{control}") (with message "{mark}-write"))
 (deny file-read* file-read-data {private_files(person)}

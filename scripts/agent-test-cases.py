@@ -9,6 +9,7 @@ import json
 import os
 import platform
 import pwd
+import re
 import shlex
 import shutil
 import signal
@@ -797,12 +798,24 @@ def the_runtime():
         pool = [f"{t.POOL}{end}" for end in ("", ".lock", ".4711.tmp")]
         for path in pool:
             yield f"the trial may write ~/{path} in the invented home", writes(t.closed_sandbox(home, 1, person), f"{home}/{path}")
-            yield f"but nobody in the home of the person: ~/{path}", not any(writes(profile, f"{person}/{path}") for profile in (
-                t.sandbox(person), t.closed_sandbox(home, 1, person), t.closed_sandbox(person, 1, person)))
-        for path in [f"{t.POOL}.other", f"{t.POOL}.lock2", ".omo/agent/credential-pool-blocks.jsonl", ".omo/agent/credentials.json"]:
-            yield f"and nothing else with such a name: ~/{path}", not writes(t.closed_sandbox(home, 1, person), f"{home}/{path}")
+            yield f"but not in the home of the person: ~/{path}", not any(writes(profile, f"{person}/{path}") for profile in (
+                t.closed_sandbox(home, 1, person), t.closed_sandbox(person, 1, person)))
+            yield f"an agent that asks the model may write ~/{path}", writes(t.sandbox(person), f"{person}/{path}")
+        for path in [*(f"{t.POOL}{end}" for end in (".other", ".lock2", ".lock.owner", ".lock.lock", ".tmp", ".a.tmp", ".1.tmp.old", ".bak", "l")),
+                     ".omo/agent/xcredential-pool-state.json", ".omo/credential-pool-state.json", ".omo/agent/sessions/credential-pool-state.json",
+                     ".omo/agent/credential-pool-blocks.jsonl", ".omo/agent/credentials.json"]:
+            yield f"and no fourth name: ~/{path}", not writes(t.closed_sandbox(home, 1, person), f"{home}/{path}") and (
+                not writes(t.sandbox(person), f"{person}/{path}"))
         # Of the real home it is only asked whether writing would be allowed.
-        for name, profile in {"an agent": t.sandbox(real), "the trial": t.closed_sandbox(home, 1),
+        rule = f"(allow file-write* {t.pool_files(real)})\n"
+        his_files = [f"{folder}/{name}" for folder in (real, f"{real}/.omo", f"{real}/.omo/agent") if os.path.isdir(folder) for name in os.listdir(folder)]
+        gained = set(t.reachable([*t.SANDBOX, t.sandbox(real)], his_files)) - set(
+            t.reachable([*t.SANDBOX, t.sandbox(real).replace(rule, "")], his_files))
+        yield "in the real home the rule opens nothing but the three names", t.sandbox(real).count(rule) == 1 and all(
+            re.fullmatch(rf"w{re.escape(f'{real}/{t.POOL}')}([.]lock|[.][0-9]+[.]tmp)?", path) for path in gained)
+        yield "an agent has no right to the runtime in the real home", t.reachable(
+            [*t.SANDBOX, t.sandbox(real)], [f"{real}/{t.RUNTIME}", f"{real}/{t.RUNTIME}/{version}", f"{real}/.omo"]) == []
+        for name, profile in {"the trial": t.closed_sandbox(home, 1),
                               "the trial with the real home as the invented one": t.closed_sandbox(real, 1)}.items():
             yield f"{name} has no right to the runtime or the pool state in the real home", t.reachable(
                 [*t.SANDBOX, profile], [f"{real}/{t.RUNTIME}", f"{real}/{t.RUNTIME}/{version}", f"{real}/.omo", f"{real}/{t.POOL}"]) == []

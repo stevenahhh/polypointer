@@ -104,6 +104,8 @@
 "prompt.title.drag" = "%1$@ wants to drag and drop";
 "target.unnamed" = "The target has no name.";
 "target.oneUnnamed" = "One of the controls has no readable name.";
+"target.firstUnnamed" = "The control it wants to use has no readable name.";
+"target.noName" = "No readable name";
 "prompt.boxNote" = "Text in the box comes from the app and can be misleading.";
 "gap.app" = "The app has no known name.";
 "gap.window" = "The window is not known.";

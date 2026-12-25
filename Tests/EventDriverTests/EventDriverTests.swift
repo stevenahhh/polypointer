@@ -1,5 +1,323 @@
+import CoreGraphics
+import Foundation
+@_spi(PermitMint) import SeatCore
+import struct SeatCore.WindowRef // QuickDraw declares a type of the same name.
+import Synchronization
 import Testing
 @testable import EventDriver
+@testable import GuardKit
+@testable import SystemKit
 
-@Test(.disabled("EventDriver has no behavior until plan todo 15"))
-func behaviorArrivesWithItsTodo() {}
+private let leased = WindowRef(pid: 200, windowID: 10)
+private let persons = WindowRef(pid: 300, windowID: 1)
+private let start = ProcessStart(seconds: 7, microseconds: 8)
+private let element = Target.element(ElementRef(token: "e1"))
+private let click = Intent.click(element)
+
+private final class Record: Sendable {
+    private let entries = Mutex<[String]>([])
+    var all: [String] { entries.withLock { $0 } }
+    func add(_ entry: String) { entries.withLock { $0.append(entry) } }
+}
+
+private struct StillClock: EngineClock {
+    var now: Moment { Moment(sinceOrigin: .zero) }
+    func sleep(until deadline: Moment) async throws {}
+}
+
+private struct IdlePerson: PersonInput {
+    var isPressing: Bool? { false }
+    var isPressingKey: Bool? { false }
+    var isSecureInputOn: Bool { false }
+    func holds(_ input: HeldInput) -> Bool { false }
+    func isComposing() async -> Bool? { false }
+}
+
+private struct Hands: ProcessHands {
+    let record: Record
+    func processStart(_ pid: Int32) -> ProcessStart? { start }
+    func post(_ event: CGEvent, to pid: Int32) {
+        let name = switch event.type {
+        case .leftMouseDown: "down"
+        case .leftMouseUp: "up"
+        case .scrollWheel: "scroll \(Int(event.getDoubleValueField(.scrollWheelEventDeltaAxis1)))"
+        default: "other"
+        }
+        record.add("\(name) in \(pid)")
+    }
+}
+
+private struct Holds: HoldReporting {
+    struct Watch: HoldWatch { func stop() {} }
+    let isAvailable: Bool
+    func willHold(_ input: HeldInput, in sink: InputSink, for limit: Duration) async -> HoldID? { isAvailable ? HoldID(number: 1) : nil }
+    func didRelease(_ hold: HoldID) {}
+    func letGoSoon(_ hold: HoldID, within limit: Duration) {}
+    func whenLost(_ lost: @escaping @Sendable () -> Void) -> any HoldWatch { Watch() }
+}
+
+private final class Desk: EventDesk {
+    private let state = Mutex<EventScene?>(Desk.scene())
+    func scene() -> EventScene? { state.withLock { $0 } }
+    func show(_ scene: EventScene?) { state.withLock { $0 = scene } }
+
+    static func scene(front: Int32? = 300, order: [WindowRef] = [persons, leased], isOnScreen: Bool = true, app: String? = "com.example.editor") -> EventScene {
+        let windows = [
+            WindowInfo(window: persons, frame: .zero, bundleIdentifier: "com.example.mail", processStart: start),
+            WindowInfo(window: leased, frame: .zero, isOnScreen: isOnScreen, bundleIdentifier: app, processStart: start),
+        ]
+        return EventScene(frontApp: front, windows: windows, order: order)
+    }
+}
+
+/// The one look that every target gives.
+private final class Targets: EventTargets {
+    struct State: Sendable {
+        var identity = "canvas"
+        var firstError: ActionError?
+        var lastError: ActionError?
+        var proof = Proof.verified(Observation("changed"))
+        var duringLast: @Sendable () async -> Void = {}
+        var duringEffect: @Sendable () async -> Void = {}
+    }
+
+    struct Look: EventLook {
+        let state: State
+        var identity: String { state.identity }
+        var point: CGPoint { CGPoint(x: 5, y: 6) }
+        func again(until deadline: Moment) async throws(ActionError) -> any EventLook {
+            await state.duringLast()
+            if let error = state.lastError { throw error }
+            return self
+        }
+        func effect(until deadline: Moment) async -> Proof {
+            await state.duringEffect()
+            return state.proof
+        }
+    }
+
+    private let state = Mutex(State())
+    func change(_ body: (inout State) -> Void) { state.withLock { body(&$0) } }
+
+    func look(at target: Target, in window: WindowRef, toClick: Bool, expect: Condition?, until deadline: Moment) async throws(ActionError) -> any EventLook {
+        let state = state.withLock { $0 }
+        if let error = state.firstError { throw error }
+        return Look(state: state)
+    }
+}
+
+private final class Validity: PermitValidity {
+    private let state = Mutex<(epoch: UInt64, events: Int)>((1, 0))
+    let stopSignal = StopSignal()
+    var currentEpoch: UInt64 { state.withLock { $0.epoch } }
+    var events: Int { state.withLock { $0.events } }
+    func stop() {
+        state.withLock { $0.epoch += 1 }
+        stopSignal.raise()
+    }
+    func authorizeEvent(deadline: Moment) throws(ActionError) { state.withLock { $0.events += 1 } }
+}
+
+private struct Harness {
+    let record = Record(), desk = Desk(), targets = Targets(), validity = Validity()
+    let driver: EventDriver
+    static let seat = SeatID(slot: 0, serial: 1)
+
+    init(clicks: Bool = true, scrolls: Bool = true, hasWatchdog: Bool = true) {
+        let clock = StillClock()
+        driver = EventDriver(
+            permission: EventPermission(clicks: clicks, scrolls: scrolls), targets: targets, desk: desk,
+            verify: VerifyOnlyGuard(person: IdlePerson(), hands: Hands(record: record), holds: Holds(isAvailable: hasWatchdog), clock: clock),
+            clock: clock
+        )
+    }
+
+    func perform(_ intent: Intent = click) async -> Result<Delivery, ActionError> {
+        let permit = ActionPermit(
+            seat: Self.seat, window: leased, guardPlan: .verifyOnly, epoch: 1, deadline: Moment(sinceOrigin: .seconds(10)),
+            textsMustBeUnchanged: false, validity: validity
+        )
+        do throws(ActionError) { return .success(try await driver.perform(intent, permit: permit)) } catch { return .failure(error) }
+    }
+
+    func offer(_ intent: Intent, _ proximity: Proximity = .otherApp) -> Offer? {
+        driver.offer(intent, context: OfferContext(seat: Self.seat, window: leased, proximity: proximity))
+    }
+}
+
+private extension Result where Success == Delivery, Failure == ActionError {
+    var error: ActionError? { if case .failure(let error) = self { error } else { nil } }
+    var report: HumanGuard.Report? { try? get().guardReport }
+    var isVerified: Bool? { (try? get()).map { if case .verified = $0.proof { true } else { false } } }
+}
+
+@Suite(.timeLimit(.minutes(1))) struct EventDriverTests {
+    @Test func aClickIsOnePressAndOneReleaseInTheLeasedApp() async {
+        let h = Harness()
+        let result = await h.perform()
+        #expect(result.isVerified == true && result.report == .clean)
+        #expect(h.record.all == ["down in 200", "up in 200"])
+        #expect(h.validity.events == 1)
+    }
+
+    @Test func onlySingleClicksAndScrollsDownIntoOtherAppsAreOffered() {
+        let h = Harness()
+        #expect(h.offer(click) == Offer())
+        #expect(h.offer(.click(.point(WindowPoint(x: 1, y: 1)))) == Offer())
+        #expect(h.offer(.scroll(element, dx: 0, dy: 30)) == Offer())
+        for proximity in [Proximity.sameApp, .sameWindow] { #expect(h.offer(click, proximity) == nil) }
+        let others: [Intent] = [
+            .hover(element), .typeText("a", into: element), .pressKey(KeyPress(key: "a")), .drag(from: element, to: element, kind: .pointer),
+            .drag(from: element, to: element, kind: .html5), .scroll(element, dx: 0, dy: -30), .scroll(element, dx: 30, dy: 0),
+            .scroll(element, dx: 0, dy: 9), .scroll(element, dx: 0, dy: .infinity),
+        ]
+        for intent in others { #expect(h.offer(intent) == nil, "\(intent)") }
+    }
+
+    @Test func withoutTheWatchdogNoClickIsOffered() {
+        let h = Harness(hasWatchdog: false)
+        #expect(h.offer(click) == nil)
+        #expect(h.offer(.scroll(element, dx: 0, dy: 30)) != nil)
+    }
+
+    @Test func aDriverThatIsOffDoesNothingWhoeverAsks() async {
+        let h = Harness(clicks: false, scrolls: false)
+        for intent in [click, .scroll(element, dx: 0, dy: 30)] {
+            #expect(h.offer(intent) == nil)
+            #expect(await h.perform(intent).error == .notDispatched(.unsupported))
+        }
+        #expect(h.record.all == [])
+    }
+
+    @Test func aLongWayIsScrolledInSmallSteps() async {
+        let h = Harness()
+        #expect(await h.perform(.scroll(element, dx: 0, dy: 75)).isVerified == true)
+        #expect(h.record.all == ["scroll -3 in 200", "scroll -3 in 200", "scroll -1 in 200"])
+        #expect(h.validity.events == 3)
+    }
+
+    @Test(arguments: [ActionError.notDispatched(.otherControl), .notDispatched(.surroundingsChanged), .notDispatched(.commandGoesElsewhere)])
+    func whatALookRefusesIsNotClicked(_ error: ActionError) async {
+        for isLast in [false, true] {
+            let h = Harness()
+            h.targets.change { if isLast { $0.lastError = error } else { $0.firstError = error } }
+            #expect(await h.perform().error == error)
+            #expect(h.record.all == [] && h.validity.events == 0)
+        }
+    }
+
+    @Test func aWindowThatIsNotOnTheScreenIsNotClicked() async {
+        let h = Harness()
+        h.desk.show(Desk.scene(isOnScreen: false))
+        #expect(await h.perform().error == .notDispatched(.unsupported))
+        h.desk.show(EventScene(frontApp: 300, windows: [], order: []))
+        #expect(await h.perform().error == .notDispatched(.staleElement))
+        h.desk.show(nil)
+        #expect(await h.perform().error == .notDispatched(.humanPresent), "nobody could say afterwards what changed")
+        h.desk.show(Desk.scene(front: nil))
+        #expect(await h.perform().error == .notDispatched(.humanPresent))
+        #expect(h.record.all == [])
+    }
+
+    @Test(arguments: [
+        (Desk.scene(front: 200), Set([Disturbance.activation])), (Desk.scene(order: [leased, persons]), Set([Disturbance.windowOrder])),
+        (Desk.scene(front: 200, order: [leased, persons]), Set([Disturbance.activation, .windowOrder])),
+        (nil, Set([Disturbance.activation, .windowOrder])),
+    ] as [(EventScene?, Set<Disturbance>)])
+    func anAppThatDisturbedThePersonGetsNoMoreUntilTheyAllowIt(_ after: EventScene?, _ found: Set<Disturbance>) async {
+        let h = Harness()
+        h.targets.change { $0.duringEffect = { [desk = h.desk] in desk.show(after) } }
+        #expect(await h.perform().report == .violated(found))
+        h.desk.show(Desk.scene())
+        h.targets.change { $0.duringEffect = {} }
+        for intent in [click, .scroll(element, dx: 0, dy: 30)] {
+            #expect(await h.perform(intent).error == .notDispatched(.clicksDisturbedPerson))
+        }
+        #expect(h.record.all.count == 2)
+        #expect(h.driver.memory.pausedApps == ["com.example.editor"])
+        h.driver.memory.allowAgain("com.example.editor")
+        #expect(await h.perform().isVerified == true)
+    }
+
+    /// The view may take no clicks while its app is in the background, and nothing says so.
+    @Test func aClickWithoutAnEffectIsUncertainAndNotRepeatedOnTheSameView() async {
+        let h = Harness()
+        h.targets.change { $0.proof = .unverified(Observation("no change")) }
+        #expect(await h.perform().isVerified == false)
+        #expect(await h.perform().error == .notDispatched(.ignoresBackgroundClicks))
+        #expect(h.record.all.count == 2)
+        h.targets.change { ($0.identity, $0.proof) = ("other", .verified(Observation("changed"))) }
+        #expect(await h.perform().isVerified == true)
+        #expect(await h.perform().isVerified == true)
+    }
+
+    @Test func aStopBeforeTheEventMeansNothingIsPosted() async {
+        let h = Harness()
+        h.targets.change { $0.duringLast = { [validity = h.validity] in validity.stop() } }
+        #expect(await h.perform().error == .stopped)
+        #expect(h.record.all == [])
+    }
+
+    @Test func aReleaseDropsWhatIsNotPostedYetAndWaitsForNothingAfterwards() async {
+        let h = Harness()
+        h.targets.change { $0.duringLast = { [driver = h.driver] in await driver.releaseAll(seat: Harness.seat) } }
+        #expect(await h.perform().error == .stopped)
+        #expect(h.record.all == [])
+        h.targets.change {
+            $0.duringLast = {}
+            $0.duringEffect = { [driver = h.driver] in await driver.releaseAll(seat: Harness.seat) }
+        }
+        #expect(await h.perform().isVerified == true, "the button is up, so nobody waits for the effect")
+    }
+}
+
+@Suite struct EventSceneTests {
+    private let dialog = WindowRef(pid: 200, windowID: 11), behind = WindowRef(pid: 400, windowID: 4)
+
+    private func disturbs(_ before: [WindowRef], _ after: [WindowRef]) -> Bool {
+        Desk.scene(order: before).disturbances(until: Desk.scene(order: after), by: 200).contains(.windowOrder)
+    }
+
+    @Test func onlyAWindowThatPassesOneOfAnotherAppCounts() {
+        #expect(!disturbs([persons, leased, behind], [persons, leased, behind]))
+        #expect(!disturbs([persons, leased, behind], [persons, dialog, leased, behind]), "a dialog over its own window")
+        #expect(!disturbs([persons, leased, behind], [persons, behind]), "it closed")
+        #expect(!disturbs([persons, leased], [persons, leased, behind]), "another app opened a window behind")
+        #expect(!disturbs([persons, dialog, leased, behind], [persons, leased, dialog, behind]), "its own order")
+        #expect(disturbs([persons, leased, behind], [dialog, persons, leased, behind]), "a dialog over the window of the person")
+        #expect(disturbs([persons, leased, behind], [leased, persons, behind]))
+        #expect(disturbs([persons, leased, behind, dialog], [persons, leased, dialog, behind]))
+    }
+}
+
+@Suite struct EventPermissionTests {
+    private static let parts = ["click", "repeatClick", "clickPlaces", "scroll"]
+
+    private func report(_ changed: [String: String] = [:], verdict: String = "go", build: String = "X") -> CapabilityReport {
+        let parts = Self.parts.map { #""\#($0)": "\#(changed[$0] ?? "go")""# }.joined(separator: ",")
+        let json = #"{"\#(build)": {"other-app-first-mouse-click": {"verdict": "\#(verdict)", "subVerdicts": {\#(parts)}}}}"#
+        return CapabilityReport(json: Data(json.utf8), osBuild: "X")
+    }
+
+    private func isOn(_ report: CapabilityReport, isReleaseShown: Bool = true) -> [Bool] {
+        let permission = EventPermission(report: report, isReleaseShown: isReleaseShown)
+        return [permission.clicks, permission.scrolls]
+    }
+
+    @Test func everyConditionIsNeeded() {
+        #expect(isOn(report()) == [true, true])
+        for part in ["click", "repeatClick", "clickPlaces"] {
+            for verdict in ["untested", "no-go"] { #expect(isOn(report([part: verdict])) == [false, false], "\(part) \(verdict)") }
+        }
+        #expect(isOn(report(["scroll": "untested"])) == [true, false])
+        #expect(isOn(report(verdict: "untested")) == [false, false])
+        #expect(isOn(report(build: "Y")) == [false, false], "another build of macOS")
+        #expect(isOn(report(), isReleaseShown: false) == [false, false])
+    }
+
+    /// Whoever turns this on has the log of a screen run that shows it.
+    @Test func theProductIsOffHoweverGoodTheReport() {
+        #expect(!EventPermission(report: report()).clicks)
+        #expect(!EventPermission(report: report()).scrolls)
+    }
+}

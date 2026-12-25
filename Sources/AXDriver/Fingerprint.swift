@@ -447,11 +447,19 @@ final class TreeOutline {
         return found
     }
 
-    private func isUnread(_ part: Part, target: Int) -> Bool {
+    private func isUnread(_ part: Part, target: Int) -> Bool { unreadPart(part, target: target) != nil }
+
+    private func unreadPart(_ part: Part, target: Int) -> EventTrail.Part? {
         let node = nodes[part.index]
         let isValueLeftOut = isField[part.index] && (part.isInPane || part.index == target)
-        return node.content.unread.contains(.label) || node.content.unread.contains(.value) && !isValueLeftOut
-            || !node.isWhole && !(part.isInPane && part.isOnPath)
+        if node.content.unread.contains(.label) { return .unreadLabel }
+        if node.content.unread.contains(.value) && !isValueLeftOut { return .unreadValue }
+        return !node.isWhole && !(part.isInPane && part.isOnPath) ? .itemNotWhole : nil
+    }
+
+    /// Which part of the item of `target` made its fingerprint unread, by name.
+    func unreadPart(of target: Int) -> EventTrail.Part? {
+        parts(of: scope(of: target)).lazy.compactMap { self.unreadPart($0, target: target) }.first
     }
 
     /// The value of a field that is the target does not count, because typing changes it.

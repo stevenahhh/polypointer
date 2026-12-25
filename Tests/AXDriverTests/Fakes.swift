@@ -590,6 +590,19 @@ struct Harness: Sendable {
         try await end(start(intent, plan: plan, mustBeUnchanged: mustBeUnchanged))
     }
 
+    /// How `intent` ends through `other`, a driver over the same fake app, for example one with a trail. Nil when it was delivered.
+    func attempt(_ intent: Intent, with other: AccessibilityDriver) async throws -> ActionError? {
+        try await within { [self] in
+            let permit = ActionPermit(
+                seat: Self.seat, window: FakeApp.leased, guardPlan: .verifyOnly, epoch: 1, deadline: clock.now + Self.timeout,
+                textsMustBeUnchanged: false, validity: validity)
+            do throws(ActionError) {
+                _ = try await other.perform(intent, permit: permit)
+                return nil as ActionError?
+            } catch { return error }
+        }
+    }
+
     func end(_ task: Task<Result<Delivery, ActionError>, Never>) async throws -> Result<Delivery, ActionError> {
         try await within { await task.value }
     }

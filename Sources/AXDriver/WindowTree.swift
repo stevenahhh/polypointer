@@ -42,9 +42,18 @@ struct NodeContent: Hashable, Sendable {
     var isSecure: Bool { role == kAXSecureTextFieldSubrole }
 
     /// A reference names an element only as long as this is known to stay the same.
-    func isSameThing(as other: NodeContent) -> Bool {
-        unread.union(other.unread).isDisjoint(with: [.label, .identifier])
-            && role == other.role && label == other.label && identifier == other.identifier
+    func isSameThing(as other: NodeContent) -> Bool { unmatched(by: other) == nil }
+
+    /// The first part that keeps this from being known as the same thing as `other`: one that is unread on either side, or one that
+    /// differs. Its name only.
+    func unmatched(by other: NodeContent) -> EventTrail.Part? {
+        let unread = unread.union(other.unread)
+        if unread.contains(.label) { return .unreadLabel }
+        if unread.contains(.identifier) { return .unreadIdentifier }
+        if role != other.role { return .roleDiffers }
+        if label != other.label { return .labelDiffers }
+        if identifier != other.identifier { return .identifierDiffers }
+        return nil
     }
 
     /// Whether something that is known on both sides differs.

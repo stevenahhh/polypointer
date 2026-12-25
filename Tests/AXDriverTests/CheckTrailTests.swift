@@ -1,4 +1,4 @@
-@_spi(PermitMint) import SeatCore
+import SeatCore
 import struct SeatCore.WindowRef // QuickDraw declares a type of the same name.
 import SystemKit
 import Testing
@@ -20,24 +20,18 @@ import Testing
     }
 
     /// Presses "Delete" of the first row while `change` happens between the first look and the last one, and returns how it ended.
-    private func press(whileThis change: @escaping @Sendable (FakeApp) -> Void) async throws -> (error: ActionError?, last: EventTrail.Step?) {
+    private func press(
+        early isEarly: Bool = false, whileThis change: @escaping @Sendable (FakeApp) -> Void
+    ) async throws -> (error: ActionError?, last: EventTrail.Step?) {
         addRow(10, "Alice")
         addRow(20, "Carol")
         let trail = EventTrail(clock: harness.clock)
         let driver = AccessibilityDriver(
             calls: app, windows: app, focus: harness.focus, lanes: harness.lanes, clock: harness.clock, trail: trail)
         let ref = try await within { try await driver.observe(FakeApp.leased) }.elements.first { $0.label == "Delete" }!.ref
-        harness.validity.during(1) { [app] in change(app) }
+        if isEarly { change(app) } else { harness.validity.during(1) { [app] in change(app) } }
         trail.begin()
-        let error = try await within { [harness] in
-            let permit = ActionPermit(
-                seat: Harness.seat, window: FakeApp.leased, guardPlan: .verifyOnly, epoch: 1, deadline: harness.clock.now + Harness.timeout,
-                textsMustBeUnchanged: false, validity: harness.validity)
-            do throws(ActionError) {
-                _ = try await driver.perform(.click(.element(ref)), permit: permit)
-                return nil as ActionError?
-            } catch { return error }
-        }
+        let error = try await harness.attempt(.click(.element(ref)), with: driver)
         return (error, trail.steps.last)
     }
 
@@ -62,6 +56,24 @@ import Testing
     @Test func aLabelThatChangedEndsAtTheElementItself() async throws {
         let ended = try await press { app in app.change { $0.change(14) { $0.attributes.label = "Remove" } } }
         #expect(ended.error == .notDispatched(.staleElement))
-        #expect(ended.last?.check == .checkContent, "\(String(describing: ended.last))")
+        #expect(ended.last?.check == .checkContent && ended.last?.part == .labelDiffers, "\(String(describing: ended.last))")
+    }
+
+    @Test func aTextOfItsItemThatChangedBeforeTheFirstLookEndsAtTheItem() async throws {
+        let ended = try await press(early: true) { app in app.change { $0.change(12) { $0.value = .text("Bob") } } }
+        #expect(ended.error == .notDispatched(.staleElement))
+        #expect(ended.last?.check == .firstLookFailed && ended.last?.part == .fingerprintDiffers, "\(String(describing: ended.last))")
+    }
+
+    @Test func aTextOfItsItemThatCouldNotBeReadEndsAtTheItemAndNamesWhatWasUnread() async throws {
+        let ended = try await press(early: true) { app in app.change { $0.change(12) { $0.attributes.unread = [.label] } } }
+        #expect(ended.error == .notDispatched(.staleElement))
+        #expect(ended.last?.check == .firstLookFailed && ended.last?.part == .unreadLabel, "\(String(describing: ended.last))")
+    }
+
+    @Test func aRoleThatChangedEndsAtTheElementItselfAndNamesIt() async throws {
+        let ended = try await press { app in app.change { $0.change(14) { $0.attributes = AXAttributes(role: "AXCheckBox", label: "Delete") } } }
+        #expect(ended.error == .notDispatched(.staleElement))
+        #expect(ended.last?.check == .checkContent && ended.last?.part == .roleDiffers, "\(String(describing: ended.last))")
     }
 }

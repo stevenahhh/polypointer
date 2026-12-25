@@ -18,8 +18,8 @@ import SystemKit
 ///
 /// The title counts without brackets that have a digit in them and without " — Edited". A selected row is the
 /// element itself with all of its texts, without dates and numbers unless it has nothing else. For a button that
-/// only sends, its first text is enough, because the list of a chat shows the last message, and ticked rows do not
-/// count. No other button is known to do nothing that cannot be undone. A ticked row is its check box with the texts
+/// only sends, its first text is enough, because the list of a chat shows the last message. Ticked rows count for it as
+/// for any button, because Send, Share and Forward act on them too. No other button is known to do nothing that cannot be undone. A ticked row is its check box with the texts
 /// that a selected row has.
 ///
 /// Names of buttons, texts that change by themselves and the value of a field that is the target never count, and a
@@ -164,7 +164,7 @@ extension AccessibilityDriver {
         case .unknown: return nil
         case .whole(let element):
             guard let (texts, lists, whole) = try all(below: element, inDialog: true), let rows = try rows(of: lists),
-                  let ticks = try ticks(in: section.isSending ? [] : lists.filter { try holdsBoxes($0, in: whole) })
+                  let ticks = try ticks(in: lists.filter { try holdsBoxes($0, in: whole) })
             else { return nil }
             return SectionTexts(fixed: texts + rows + ticks)
         case .page(let element, let lists):

@@ -42,6 +42,7 @@ struct MenuTests {
         (.stopped(.humanTookFocus, eventsPosted: 1), "Stopped: you began to use this window", true),
         (.stopped(.humanStop, eventsPosted: 1), "Stopped: \u{2068}Editor\u{2069}, \u{2068}Notes\u{2069}", false),
         (.denied(.risk(.risky)), "You did not allow it: \u{2068}Editor\u{2069}, \u{2068}Notes\u{2069}", false),
+        (.deniedBefore(.risk(.risky)), "Asked again, not shown: you did not allow it before", true),
     ] as [(ActionReceipt.Outcome, String, Bool)])
     func anAgentRowSaysWhyNothingHappened(_ outcome: ActionReceipt.Outcome, _ detail: String, _ hasPlaceApart: Bool) throws {
         harness.apply(.opened(seat))

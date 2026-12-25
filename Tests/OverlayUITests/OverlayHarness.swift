@@ -13,6 +13,9 @@ final class OverlayHarness {
     let access = FakePermissionAccess()
     private(set) var overlay: SeatOverlay!
     private(set) var spoken: [String] = []
+    var paused: [PausedApp] = []
+    private(set) var allowed: [PausedApp] = []
+    let allowances = Counter()
     private var traces = SeatTraces()
 
     /// `engine` replaces the fake engine. `panel` is one that shows nothing.
@@ -24,7 +27,15 @@ final class OverlayHarness {
             control: engine ?? control, clock: InstantClock(), names: SeatNames(directory: directory, text: Localizer(preferences: [language])),
             deck: cursors.deck, ticker: cursors.ticker, registrar: registrar, prompts: prompt.center, promptPanel: panel,
             permissions: PermissionCenter(access: access),
-            app: AppPart(items: { [NSMenuItem(title: "Quit", action: nil, keyEquivalent: "")] }),
+            app: AppPart(
+                pausedApps: { [unowned self] in paused },
+                allowAgain: { [unowned self] app in
+                    allowed.append(app)
+                    paused.removeAll { $0 == app }
+                    allowances.add()
+                },
+                items: { [NSMenuItem(title: "Quit", action: nil, keyEquivalent: "")] }
+            ),
             announce: { [unowned self] in spoken.append($0) }
         )
     }

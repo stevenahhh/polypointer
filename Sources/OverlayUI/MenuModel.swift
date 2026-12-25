@@ -23,6 +23,8 @@ struct MenuModel: Equatable {
         let detail: String
         /// Its window, where the detail is about something else.
         var place: String?
+        /// Set while questions of it are not shown because the person denied the same before.
+        var hushed: SeatID?
     }
 
     struct AnsweredRow: Equatable {
@@ -30,10 +32,11 @@ struct MenuModel: Equatable {
         let lines: AppLines
     }
 
-    /// Something the person has to put right.
+    /// Something that keeps agents from acting, and what the person can do about it.
     struct Warning: Equatable {
-        /// The menu leads to the permissions. The person quits and reopens an app without it.
-        enum Cure: Equatable { case openPermissions, reopenApp }
+        /// The menu leads to the permissions, and to the question about a paused app. The person quits and reopens an app
+        /// without it.
+        enum Cure: Equatable { case openPermissions, reopenApp, allowClicks(PausedApp) }
         let title: String
         let detail: String
         let cure: Cure
@@ -83,7 +86,7 @@ struct MenuModel: Equatable {
     init(
         board: SeatBoard, waiting: Set<SeatID>, heldBack: [ConnectionPace.Held], names: SeatNames, hotKey: StopHotKey.Status,
         isAsking: Bool = false, unanswered: Set<SeatID> = [], missing: [Permission] = [], problem: AppProblem? = nil,
-        answered: [AnsweredApp] = []
+        answered: [AnsweredApp] = [], paused: [PausedApp] = [], repeating: Set<SeatID> = []
     ) {
         let text = names.text
         let stuck: [Warning] = (board.snapshot?.stuckInput ?? [:]).keys.sorted { ($0.pid, $0.windowID) < ($1.pid, $1.windowID) }.compactMap { window in
@@ -92,10 +95,13 @@ struct MenuModel: Equatable {
         }
         warnings = stuck + missing.map { permission in
             Warning(title: text(.warningMissing, text(permission.name)), detail: text(permission.warning), cure: .openPermissions)
+        } + paused.map { app in
+            let name = UntrustedText.fit(UntrustedText.clean(app.label) ?? text(.appUnknown), width: 140)
+            return Warning(title: text(.pausedTitle), detail: text(.pausedDetail, UntrustedText.isolated(name), text(app.reason)), cure: .allowClicks(app))
         }
         seats = board.seats.map { seat in
-            let slot = seat.id.slot, title = names.menuSeat(seat.id)
-            guard let window = seat.lease else { return Row(slot: slot, title: title, detail: text(.seatNoWindow)) }
+            let slot = seat.id.slot, title = names.menuSeat(seat.id), hushed = repeating.contains(seat.id) ? seat.id : nil
+            guard let window = seat.lease else { return Row(slot: slot, title: title, detail: text(.seatNoWindow), hushed: hushed) }
             let place = names.menuPlace(names.directory.describe(window))
             // The engine reports an action as running while it still waits for the human.
             let activity: Message = switch seat.activity {
@@ -104,9 +110,9 @@ struct MenuModel: Equatable {
             default: seat.activity.message
             }
             guard let reason = seat.activity.reason else {
-                return Row(slot: slot, title: title, detail: text(.seatDetail, text(activity), place))
+                return Row(slot: slot, title: title, detail: text(.seatDetail, text(activity), place), hushed: hushed)
             }
-            return Row(slot: slot, title: title, detail: text(.seatDetail, text(activity), text(reason)), place: place)
+            return Row(slot: slot, title: title, detail: text(.seatDetail, text(activity), text(reason)), place: place, hushed: hushed)
         }
         held = heldBack.prefix(Self.maxHeldRows).map { HeldRow(app: $0.app, lines: AppLines($0.app, names: names), isChosen: $0.isChosen) }
         self.answered = answered.map { AnsweredRow(answered: $0, lines: AppLines($0.app, names: names)) }
@@ -151,7 +157,7 @@ extension MenuModel {
         return text(.stopAnnounced) + (reason == .statusStoppedByPerson ? "" : " " + text(reason))
     }
 
-    private static func reason(_ cause: StopCause?) -> Message {
+    static func reason(_ cause: StopCause?) -> Message {
         switch cause {
         case .macSlept: .statusStoppedSleep
         case .screenLocked: .statusStoppedLocked

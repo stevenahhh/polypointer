@@ -102,6 +102,7 @@ extension SeatEngine {
                 switch await confirm(.risk(assessed.level), target: assessed, context: context, intent: intent, action: action) {
                 case .approved: approvedRisk = assessed
                 case .denied: return finish(.denied(.risk(assessed.level)))
+                case .deniedBefore: return finish(.deniedBefore(.risk(assessed.level)))
                 case .interrupted(let cause): return stopped(cause)
                 }
                 continue
@@ -119,7 +120,7 @@ extension SeatEngine {
                 prompts += 1
                 switch await confirm(.pointerTakeover, target: assessed, context: context, intent: intent, action: action) {
                 case .approved: approvedTakeover = assessed
-                case .denied:
+                case .denied, .deniedBefore:
                     skipped.insert(choice.kind)
                     refusal = refusal ?? .needsPointerTakeover
                 case .interrupted(let cause): return stopped(cause)
@@ -242,7 +243,7 @@ extension SeatEngine {
         }
     }
 
-    private enum Confirmation { case approved, denied, interrupted(StopCause) }
+    private enum Confirmation { case approved, denied, deniedBefore, interrupted(StopCause) }
 
     private func confirm(
         _ reason: ConfirmationReason, target: RiskAssessment, context: OfferContext, intent: Intent, action: LiveAction
@@ -259,6 +260,7 @@ extension SeatEngine {
         }
         switch answer {
         case .value(.approved): return .approved
+        case .value(.deniedBefore): return .deniedBefore
         case .value(.denied), .deadline: return .denied
         case .interrupted(let cause): return .interrupted(cause)
         }

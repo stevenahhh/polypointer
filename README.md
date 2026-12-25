@@ -80,10 +80,8 @@ Agents use these tools: `windows_list`, `window_lease`, `observe`, `click`, `typ
 
 ## Screen test harness
 
-<!-- Remove this whole section when the branch polypointer/safe-kill has landed. -->
-
-One run of the screen test harness once sent a signal to every process of the user's session and ended all of that user's programs. The fix, which signals only a proven process, is on the branch `polypointer/safe-kill` and has not landed.
-Until it has, nobody should run `scripts/gui-run`, `scripts/e2e`, `scripts/agent-test run`, `scripts/capture-without-grant`, or the ProbeDriver and ProbeTarget apps.
+An earlier version of the screen test harness once ended every program of the person at the Mac. It is repaired since the merge of the guarded signals, and nobody should run the harness of an earlier version.
+The harness moves windows of its own test apps and posts input, so read `scripts/gui-run` before you run it.
 The commands under Build and test do not use the harness.
 
 ## License

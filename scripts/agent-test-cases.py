@@ -100,7 +100,7 @@ def invented_omo(case):
                 "otherModel": {"model": "claude-other"}, "otherProvider": {"provider": "anthropic"},
                 "noAnswer": {"stopReason": "error", "errorMessage": "rate limited"},
                 "rehearseNoAnswer": {"stopReason": "error", "errorMessage": "rate limited", "usage": {"input": 5000, "output": 1}},
-                "rehearseMuchText": {"usage": {"input": 9001, "output": 1}},
+                "rehearseMuchText": {"usage": {"input": t.FIRST_ANSWER["rehearsal"] + 1, "output": 1}},
                 "muchText": {"usage": {"input": 3000, "output": 1, "cacheRead": 3000, "cacheWrite": 3001}}, "noTokens": {"usage": None},
             }.get(case, {}))
             tell("agent_settled")
@@ -1218,7 +1218,7 @@ def the_real_run():
         except t.Stop as stop:
             yield "without the state of the accounts there is no run", stop.code == t.EX_NOT_RUN
 
-    for case, words in {"rehearse": None, "rehearseMuchText": "9001 tokens", "rehearseOtherTool": "drag, which was not offered",
+    for case, words in {"rehearse": None, "rehearseMuchText": f"{t.FIRST_ANSWER['rehearsal'] + 1} tokens", "rehearseOtherTool": "drag, which was not offered",
                         "rehearseNoAnswer": "rate limited"}.items():
         with tempfile.TemporaryDirectory(dir=t.SCRATCH) as directory:
             home, found = ready(directory, case)

@@ -106,12 +106,17 @@ PROBES = os.path.join(APPS, "PolypointerProbes") + os.sep
 DRIVER = os.path.join(PROBES, "ProbeDriver.app")
 RELAY = os.path.join(APPS, "Polypointer.app", "Contents", "Helpers", "SeatRelay")
 HOST_LIMIT = 60
-# The most tokens that the first answer may have taken in, fresh and from the cache together. Written down on 2026-12-25, before any run with
-# the login since the isolation passed. The trial kept no size, so this was read and not measured. omo's instructions have 10,500 characters,
-# and all that omo, Claude Code, the five tools and the task add was taken for 5,500; with three characters for a token, which is few, both are under
-# 6,000 tokens. The product's own instructions and tools have 13,500 characters more, so 4,500 tokens. Each bound lies 3,000 above that. What is
-# smaller than the distance to the bound is not noticed. A trial now tells the size of its requests.
-FIRST_ANSWER = {"rehearsal": 9000, "scenario": 13500}
+# The most tokens that the first answer may have taken in, fresh and from the cache together; more stops the run. The rule was fixed on
+# 2026-12-25 before the size was measured: the characters of the request in the trial, as tokens, and 1,500 more. How the service counts is not
+# known here. For such text 2.5 to 4.5 characters make a token, so the estimate can be off by almost half. The bound takes 2, which a good run
+# does not reach. What it misses for that: foreign text of fewer tokens than lie between a good run and the bound.
+CHARACTERS_PER_TOKEN, ALLOWANCE = 2, 1500
+# Not measured yet: the instructions of omo and a guess for the rest.
+TRIAL_CHARACTERS = 16000
+# The instructions and tools of the product as JSON, counted. The five tools of the rehearsal are not taken off.
+PRODUCT_CHARACTERS = 14112
+FIRST_ANSWER = {"rehearsal": TRIAL_CHARACTERS // CHARACTERS_PER_TOKEN + ALLOWANCE,
+                "scenario": (TRIAL_CHARACTERS + PRODUCT_CHARACTERS) // CHARACTERS_PER_TOKEN + ALLOWANCE}
 EX_UNAVAILABLE, EX_NOT_RUN = 69, 75
 
 

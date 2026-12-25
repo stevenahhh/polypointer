@@ -197,24 +197,35 @@ enum PageScript {
       // The text a person sees in the element, without anything from a secure field.
       const visibleText = (root) => shownIn(root).text;
       // The same, and whether all of it could be read: not a part that is secret, in a frame or too long.
+      // Elements can lie in each other by the hundred, and each of them shows what is inside. So every part is read once
+      // for one answer, during which the page cannot change.
+      let shownParts = new Map();
+      const partOf = (node) => {
+        if (!isElement(node) || SKIPPED.has(tagOf(node))) return { text: '', isWhole: true };
+        const known = shownParts.get(node);
+        if (known) return known;
+        const style = styleOf(node), button = buttonText(node), part = { text: '', isWhole: true };
+        if (style.display === 'none') part.text = '';
+        else if (isFrame(node) || hides(node)) part.isWhole = false;
+        else if (button !== null) part.text = ' ' + button + ' ';
+        else if (tagOf(node) === 'img') part.text = ' ' + textFrom(node, 'alt') + ' ';
+        else if (!['input', 'textarea', 'select'].includes(tagOf(node))) {
+          const space = !style.display.startsWith('inline') && style.display !== 'contents' ? ' ' : '';
+          part.text = space;
+          for (const child of childrenOf(node)) {
+            if (part.text.length > 20000) { part.isWhole = false; break; }
+            const inner = isText(child) ? { text: style.visibility === 'visible' ? get(child, 'data') : '', isWhole: true } : partOf(child);
+            part.text += inner.text;
+            part.isWhole &&= inner.isWhole;
+          }
+          part.text += space;
+        }
+        shownParts.set(node, part);
+        return part;
+      };
       const shownIn = (root) => {
-        let text = '', nodes = 0, isWhole = true;
-        const visit = (node, shown) => {
-          if (++nodes > MAX_NODES || text.length > 20000) { isWhole = false; return; }
-          if (isText(node)) { if (shown) text += textFrom(node, 'data'); return; }
-          if (!isElement(node) || SKIPPED.has(tagOf(node))) return;
-          const style = styleOf(node), button = buttonText(node);
-          if (style.display === 'none') return;
-          if (isFrame(node) || hides(node)) { isWhole = false; return; }
-          if (button !== null) { text += ' ' + button + ' '; return; }
-          if (['input', 'textarea', 'select'].includes(tagOf(node))) return;
-          if (tagOf(node) === 'img') { text += ' ' + textFrom(node, 'alt') + ' '; return; }
-          const block = !style.display.startsWith('inline') && style.display !== 'contents';
-          if (block) text += ' ';
-          for (const child of childrenOf(node)) visit(child, style.visibility === 'visible');
-          if (block) text += ' ';
-        };
-        visit(root, true);
+        for (let at = parentOf(root); at; at = parentOf(at)) if (isElement(at) && everSecure.has(at)) return { text: '', isWhole: false };
+        const { text, isWhole } = partOf(root);
         return { text: squash(text), isWhole };
       };
 
@@ -728,6 +739,7 @@ enum PageScript {
         const run = () => {
           timer = null;
           last = performance.now();
+          shownParts = new Map();
           const result = check();
           if (result) return finish(result);
           for (const root of followed) observer.observe(root, options);
@@ -1021,7 +1033,7 @@ enum PageScript {
         };
       };
 
-      return {
+      const reader = {
         observe() {
           const { items, truncated } = scan(get(document, 'documentElement'));
           const elements = [];
@@ -1085,6 +1097,11 @@ enum PageScript {
         }),
         cancel: (id) => { waiting.get(id)?.(); },
       };
+      // Every call is an answer of its own.
+      return Object.fromEntries(Object.entries(reader).map(([name, method]) => [name, (...given) => {
+        shownParts = new Map();
+        return method(...given);
+      }]));
     }
     """#
 }

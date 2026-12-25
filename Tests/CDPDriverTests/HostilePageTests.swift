@@ -459,6 +459,17 @@ struct HostilePageTests {
         }
     }
 
+    /// Each of them shows the text of all inside it. A look may take five seconds.
+    @Test func hundredsOfNestedControlsAreListed() async throws {
+        try await Self.on("""
+            <div id=box style="position:absolute;top:200px"></div><script>for(let i=0,n=box;i<700;i++){const d=document.createElement('div');d.tabIndex=0;
+            d.setAttribute('role','button');d.append('t'+i);n.append(d);n=d}</script>
+            """) { live in
+            let seen = try await live.driver.observe(live.window).elements.filter { $0.role == "button" }
+            #expect(seen.count == 700 && seen.last?.label == "t699")
+        }
+    }
+
     // MARK: Passwords
 
     @Test func aFormerPasswordInAShadowRootStaysSecret() async throws {

@@ -1,6 +1,8 @@
 import SeatCore
 import Testing
 @testable import AXDriver
+@testable import EventDriver
+@testable import GuardKit
 @testable import OverlayUI
 @testable import PolypointerApp
 
@@ -60,12 +62,31 @@ import Testing
             Issue.record("another prompt was shown")
             return
         }
-        #expect(request.label == "Delete" && request.surroundings == Surroundings(["Photos"]))
+        #expect(request.label == "Delete" && request.surroundings.texts == ["Photos"])
         if changes { window.change(61) { $0.value = .text("Taxes") } }
         _ = try await app.answer(.approve)
         let receipt = try await answer
         #expect(receipt["outcome"] as? String == (changes ? "refused" : "done"), "\(receipt)")
         #expect(window.pressed == (changes ? [] : [62]))
+        await app.stop()
+    }
+
+    /// Send is rated by the words of the rating. OK asks as well, but nobody knows what it does.
+    @Test(arguments: [("Send", "To", ["To: alice@example.com"]), ("OK", "To", ["To"]), ("Send", "PIN", ["PIN"])])
+    func theValueOfAFieldIsShownOnlyBesideAButtonThatSends(button: String, label: String, expected: [String]) async throws {
+        let window = FakeAccessibleApp()
+        window.add(30, .init(role: "AXGroup"))
+        window.add(31, .init(role: "AXTextField", label: label, value: .text("alice@example.com"), isField: true), to: 30)
+        window.addButton(32, button, to: 30)
+        let (app, agent) = try await Self.start(window)
+        let ref = try #require(try await Self.refs(button, agent).first)
+        async let answer = agent.call("click", ["target": ["element": ref]]) as [String: Any]
+        guard case .action(let request) = try await app.answer(.deny) else {
+            Issue.record("another prompt was shown")
+            return
+        }
+        #expect(request.surroundings.texts == expected)
+        #expect(try await answer["outcome"] as? String == "denied")
         await app.stop()
     }
 
@@ -129,5 +150,38 @@ import Testing
         #expect(drivers.backends.map(\.kind) == [.accessibility])
         #expect(drivers.reader(of: Desk.first) is AccessibilityReader)
         #expect(app.composition.menu.problem == nil)
+    }
+
+    private struct Watchdog: HoldReporting {
+        struct Watch: HoldWatch { func stop() {} }
+        let isAvailable = true
+        func willHold(_ input: HeldInput, in sink: InputSink, for limit: Duration) async -> HoldID? { nil }
+        func didRelease(_ hold: HoldID) {}
+        func letGoSoon(_ hold: HoldID, within limit: Duration) {}
+        func whenLost(_ lost: @escaping @Sendable () -> Void) -> any HoldWatch { Watch() }
+    }
+
+    /// Accessibility comes first, and its own gate says why the other one is off.
+    @Test func eventsAreConnectedOnlyWithTheirPermissionAndAWatchdog() throws {
+        let app = try TestApp()
+        func kinds(_ clicks: Bool, _ watchdog: (any HoldReporting)?) -> [BackendKind] {
+            let drivers = Drivers.included(
+                services: app.services, clock: app.clock, events: EventPermission(clicks: clicks, scrolls: clicks), startWatchdog: { _ in watchdog })
+            #expect(drivers.gated == (drivers.backends.count == 2 ? [.otherAppFirstMouseClick] : []))
+            return drivers.backends.map(\.kind)
+        }
+        #expect(kinds(true, Watchdog()) == [.accessibility, .processEvents])
+        #expect(kinds(true, nil) == [.accessibility])
+        #expect(kinds(false, Watchdog()) == [.accessibility])
+    }
+
+    @Test func noWatchdogStartsWhileEventsAreOff() throws {
+        let app = try TestApp()
+        var isStarted = false
+        _ = Drivers.included(services: app.services, clock: app.clock, startWatchdog: { _ in
+            isStarted = true
+            return nil
+        })
+        #expect(!isStarted)
     }
 }

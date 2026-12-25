@@ -88,7 +88,10 @@ private extension Refusal {
         case .tabNotSelected: ToolProblem.tabNotSelected.code
         case .approvalVoid: "approval_void"
         case .surroundingsUnknown: "surroundings_unknown"
+        case .textsNotCompared: "texts_not_compared"
         case .commandGoesElsewhere: "command_goes_elsewhere"
+        case .ignoresBackgroundClicks: "ignores_background_clicks"
+        case .clicksDisturbedPerson: "clicks_disturbed_person"
         case .windowTooLarge: "window_too_large"
         case .noAnswer: "app_not_responding"
         }

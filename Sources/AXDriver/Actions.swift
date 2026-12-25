@@ -49,7 +49,7 @@ extension AccessibilityDriver: InputBackend {
         disturbances.isEmpty ? .clean : .violated(disturbances)
     }
 
-    private func actionError(_ error: any Error, in window: WindowRef, afterEarlierStep: Bool) async -> ActionError {
+    func actionError(_ error: any Error, in window: WindowRef, afterEarlierStep: Bool) async -> ActionError {
         let found: ActionError
         if let error = error as? ActionError {
             found = error
@@ -64,6 +64,7 @@ extension AccessibilityDriver: InputBackend {
             case .tooLarge: .notDispatched(.windowTooLarge)
             case .humanPresent: .notDispatched(.humanPresent)
             case .commandGoesElsewhere: .notDispatched(.commandGoesElsewhere)
+            case .otherControl: .notDispatched(.otherControl)
             // For an element that nothing tells apart too: `staleElement` would ask to observe again.
             case .unsupported, .indistinct: .notDispatched(.unsupported)
             case .noAnswer: .notDispatched(.noAnswer)
@@ -82,23 +83,25 @@ extension AccessibilityDriver: InputBackend {
         let window = permit.window
         let seat = permit.seat
         let stop = permit.stopCheck
+        let mustBeUnchanged = permit.textsMustBeUnchanged
         return try await whileChanging(until: permit.deadline) { deadline in
             try await lanes.withTurn(for: window.pid, until: deadline) { turn in
                 let changes = Changes()
                 let first = try await turn.call(until: deadline) { [self] in
                     // An app that reports no changes is still operated; its effect is looked for at the end.
                     try? changes.subscribe { try calls.observeChanges(pid: window.pid, $0) }
-                    return try look(operation, on: target, in: window, expect: expect)
+                    return try look(operation, on: target, in: window, expect: expect, mustBeUnchanged: mustBeUnchanged)
                 }
                 guard let first else { return nil }
                 // Registered before the authorization, so a release that starts right after it waits.
                 let step = steps.start(for: seat)
                 do {
-                    try permit.authorize()
+                    try permit.authorize(texts: first.texts)
                     return try await turn.call(until: deadline) { [self] in
                         defer { steps.finish(step, for: seat) }
                         return try carryOut(
-                            operation, on: target, in: window, expect: expect, after: first, as: step, unless: stop, changes: changes)
+                            operation, on: target, in: window, expect: expect, mustBeUnchanged: mustBeUnchanged, after: first,
+                            as: step, unless: stop, changes: changes)
                     }
                 } catch LaneError.abandoned(let reason) {
                     // The call finishes the step when it returns.
@@ -140,6 +143,15 @@ enum Operation: Sendable {
     case click
     case insert(String)
     case scroll(AXLink, points: Double)
+    /// Only looked at here; another driver posts the event.
+    case clickByEvent, scrollByEvent
+
+    var isByEvent: Bool {
+        switch self {
+        case .clickByEvent, .scrollByEvent: true
+        case .click, .insert, .scroll: false
+        }
+    }
 }
 
 private extension Proof {

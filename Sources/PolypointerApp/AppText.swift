@@ -65,7 +65,13 @@ struct AppText: Sendable {
         }
     }
 
-    func feature(_ gate: Gate, _ off: Features.Off?) -> Line { Line(title: name(gate), detail: state(off)) }
+    func feature(_ gate: Gate, _ off: Features.Off?) -> Line {
+        guard gate == .otherAppFirstMouseClick, off == nil else { return Line(title: name(gate), detail: state(off)) }
+        return Line(title: name(gate), detail: pick(
+            "On. A click makes its window the main one of that app, so your keys may go there when you return.",
+            "켜짐. 클릭한 창이 그 앱의 주 창이 되므로 돌아갔을 때 키 입력이 그 창으로 들어갈 수 있습니다."
+        ))
+    }
 
     private func name(_ gate: Gate) -> String {
         switch gate {

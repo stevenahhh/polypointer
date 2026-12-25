@@ -75,6 +75,9 @@
 "refusal.otherWindow" = "it could have gone to another window";
 "refusal.tooLarge" = "the window has too much in it to check";
 "refusal.noAnswer" = "the app did not answer in time";
+"refusal.notCompared" = "the texts around the target could not be checked again";
+"refusal.ignoredClick" = "an earlier click there showed no effect";
+"refusal.movedWindows" = "an earlier action in this app changed the order of your windows";
 "stop.humanTookFocus" = "you began to use this window";
 "stop.focusUnknown" = "you may have been using this window";
 "stop.windowClosed" = "the window closed";
@@ -146,6 +149,10 @@
 "field.app" = "App";
 "field.window" = "Window";
 "nearby.none" = "The app gives no further text.";
+"nearby.leftOut" = "The app has more text that is not shown here.";
+"nearby.hidden" = "(value hidden)";
+"nearby.more.one" = "1 more text from the app is not shown.";
+"nearby.more" = "%1$@ more texts from the app are not shown.";
 "nearby.unknown" = "The texts nearby could not be read.";
 "nearby.unreadable" = "Some text nearby could not be read.";
 "nearby.spoken" = "From the app: %1$@";

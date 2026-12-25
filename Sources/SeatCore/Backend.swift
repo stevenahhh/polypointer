@@ -77,8 +77,16 @@ public enum NotDispatchedReason: Hashable, Sendable {
     /// The element is there, but the texts that tell which item it is about are not the ones the driver
     /// last gave for it, or could not be read.
     case surroundingsChanged
+    /// The permit asks for unchanged texts, and the driver did not compare them. The permit says this.
+    case textsNotCompared
     /// The app would carry out the command in another of its windows, its key or main one, or it may.
     case commandGoesElsewhere
+    /// An event at the place of the target would reach another control, or that cannot be told.
+    case otherControl
+    /// An earlier click there showed no effect, as when a view takes no clicks while its app is in the background.
+    case ignoresBackgroundClicks
+    /// An earlier event into this app changed the app in front or the order of the windows.
+    case clicksDisturbedPerson
     /// The app needs too long to tell all elements of the window, so the element could not be checked.
     case windowTooLarge
     /// The app gave no usable answer in time, so the element could not be checked. It can later.
@@ -98,13 +106,13 @@ public enum ActionError: Error, Hashable, Sendable {
 public protocol InputBackend: Sendable {
     var kind: BackendKind { get }
     /// A cheap, synchronous capability check; nil means "cannot try this". The engine also calls
-    /// it from inside `permit.authorize()`, on the thread that called `authorize()`, while this
+    /// it from inside `permit.authorize(texts:)`, on the thread that called it, while this
     /// backend's own `perform` is running and the human's focus has moved. So it must be safe to
-    /// reenter then: hold no lock across `authorize()` that `offer` takes, and never wait here for
+    /// reenter then: hold no lock across `authorize(texts:)` that `offer` takes, and never wait here for
     /// `perform`, for `releaseAll` or for the executor they run on. The engine also asks on its own
     /// executor, where such a wait would hold up a stop.
     func offer(_ intent: Intent, context: OfferContext) -> Offer?
-    /// Call `permit.authorize()` before every posted event. Throw `notDispatched` only
+    /// Call `permit.authorize(texts:)` before every posted event. Throw `notDispatched` only
     /// when nothing reached the target.
     func perform(_ intent: Intent, permit: borrowing ActionPermit) async throws(ActionError) -> Delivery
     /// Releases every button, key or gesture this backend still holds for the seat. Must be

@@ -108,6 +108,48 @@ struct AppTextsTests {
         #expect(content.reasons.map(\.text) == ["This may delete, pay for or send something."])
     }
 
+    /// The value of a field can stand around the target, and somebody else can listen.
+    @Test(arguments: ["Alice", String(repeating: "wide ", count: 30), "say \"yes\" now"])
+    func noMoreOfATextAroundTheTargetIsReadAloudThanIsDrawn(raw: String) throws {
+        let view = view(Surroundings([raw])), text = try #require(view.content.box).rows[1].texts[0]
+        #expect(text.spoken == "From the app: \(text.shown.filter { !"\u{201C}\u{201D}\u{2068}\u{2069}".contains($0) })")
+        let field = try #require(all(view).compactMap { $0 as? NSTextField }.first { $0.stringValue == text.shown })
+        #expect(field.cell?.accessibilityValue() as? String == text.spoken)
+    }
+
+    /// Behind the quotation, in a place that no text of the app reaches or moves.
+    @Test(arguments: [("en", "(value hidden)"), ("ko", "(값 비공개)")])
+    func aHiddenValueIsToldBesideItsField(language: String, remark: String) throws {
+        let long = String(repeating: "wide ", count: 30)
+        let request = Fixture.request(label: "Send", surroundings: Surroundings(["PIN", "Amount: 50000", long], hiddenValues: [0, 2]))
+        let content = PromptContent(.action(request), names: SeatNames(directory: FakeDirectory(), text: Localizer(preferences: [language])))
+        let texts = try #require(content.box).rows[1].texts, view = PromptView(content, onDown: { _, _ in }, onUp: { _, _ in })
+        #expect(texts.map(\.remark) == [remark, nil, remark] && texts[1].shown == quoted("Amount: 50000"))
+        view.layoutSubtreeIfNeeded()
+        func frame(_ field: NSTextField) -> CGRect { field.convert(field.bounds, to: view) }
+        let fields = all(view).compactMap { $0 as? NSTextField }, remarks = fields.filter { $0.stringValue == remark }.map(frame)
+        #expect(remarks.count == 2 && remarks[0].minX == remarks[1].minX)
+        for (text, place) in zip([texts[0], texts[2]], remarks) {
+            let shown = frame(try #require(fields.first { $0.stringValue == text.shown }))
+            #expect(shown.maxX <= place.minX && shown.minY < place.midY && place.midY < shown.maxY)
+        }
+    }
+
+    @Test func thePromptSaysThereIsNoFurtherTextOnlyWhenThatIsTrue() {
+        let states: [(Surroundings, String?, [String])] = [
+            (.none, nil, ["The app gives no further text."]), (.unknown, nil, ["The texts nearby could not be read."]),
+            (Surroundings([], leftOut: 7), "The app has more text that is not shown here.", []), (Surroundings(["Alice"]), nil, []),
+            (Surroundings(["Alice"], leftOut: 1), "1 more text from the app is not shown.", []),
+            (Surroundings(["Alice"], leftOut: 12), "12 more texts from the app are not shown.", []),
+        ]
+        for (surroundings, line, gaps) in states {
+            let view = view(surroundings)
+            #expect(view.content.leftOut == line && view.content.gaps == gaps)
+            // On a line of its own.
+            if let line { #expect(all(view).contains { ($0 as? NSTextField)?.stringValue == line }) }
+        }
+    }
+
     @Test func thereIsNoBoxWithoutATextOfTheApp() {
         #expect(!all(PromptView(PromptContent(.resume, names: SeatNames(directory: FakeDirectory(), text: Localizer(preferences: ["en"]))),
                                 onDown: { _, _ in }, onUp: { _, _ in })).contains { $0 is AppBoxView })
@@ -130,7 +172,7 @@ struct AppTextsTests {
 
     /// VoiceOver finds the cells of the fields, not the fields.
     @Test func voiceOverReadsThePromptInTheOrderInWhichItIsSeen() throws {
-        let view = view(Surroundings(["Alice Kim", "Design team"]), again: true)
+        let view = view(Surroundings(["Alice Kim", "PIN"], hiddenValues: [1], leftOut: 4), again: true)
         // Never shown. Without a window the fields have no place on the screen, by which AppKit orders them.
         let panel = OverlayPanel(level: .statusBar, clickThrough: false)
         panel.contentView = view
@@ -139,10 +181,10 @@ struct AppTextsTests {
         let cells = try #require(view.accessibilityChildrenInNavigationOrder()).compactMap { $0 as? NSCell }
         let read = cells.compactMap { $0.accessibilityValue() as? String }
         let text = Localizer(preferences: ["en"])
-        #expect(Array(read.prefix(15)) == [
+        #expect(Array(read.prefix(17)) == [
             "Polypointer", "Agent 1 wants to click", text(.promptTextsChanged), text(.promptRisky), "Target", "From the app: Delete",
-            "Around it", "From the app: Alice Kim", "From the app: Design team", "App", "From the app: Editor",
-            "Window", "From the app: Notes", text(.promptBoxNote), text(.promptHint),
+            "Around it", "From the app: Alice Kim", "From the app: PIN", "(value hidden)", "App", "From the app: Editor",
+            "Window", "From the app: Notes", text(.promptBoxNote), "4 more texts from the app are not shown.", text(.promptHint),
         ])
         // The warning belongs to the box, so what is missing in it comes after.
         let missing = self.view(.none), labels = all(missing).compactMap { $0 as? NSTextField }

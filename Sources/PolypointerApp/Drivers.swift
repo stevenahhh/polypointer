@@ -1,4 +1,7 @@
 import AXDriver
+import EventDriver
+import Foundation
+import GuardKit
 import MCPHost
 import SeatCore
 import SeatEngine
@@ -18,10 +21,28 @@ struct Drivers: Sendable {
     /// The gated features whose code is part of this build.
     var gated: Set<Gate> = []
 
-    /// Todos 12, 14 and 15 add theirs. Drivers that read or watch use the services and the clock of the engine.
-    static func included(services: SystemServices, clock: any EngineClock) -> Drivers {
+    /// Todo 14 adds its own. Drivers that read or watch use the services and the clock of the engine. Events are sent
+    /// only if `events` allows it and a watchdog runs that would let go of a button if this app died.
+    static func included(
+        services: SystemServices, clock: any EngineClock, events: EventPermission = EventPermission(report: .bundled()),
+        startWatchdog: (_ tag: Int64) -> (any HoldReporting)? = { startOwnWatchdog($0) }
+    ) -> Drivers {
         let accessibility = AccessibilityDriver(services: services, clock: clock)
-        return Drivers(backends: [accessibility], readers: [AccessibilityReader(driver: accessibility)])
+        var drivers = Drivers(backends: [accessibility], readers: [AccessibilityReader(driver: accessibility)])
+        let tag = Int64.random(in: 1...Int64.max)
+        if events.clicks, let watchdog = startWatchdog(tag) {
+            drivers.backends.append(EventDriver(
+                permission: events, targets: AccessibilityEventTargets(driver: accessibility), services: services, holds: watchdog,
+                tag: tag, clock: clock
+            ))
+            drivers.gated.insert(.otherAppFirstMouseClick)
+        }
+        return drivers
+    }
+
+    private static func startOwnWatchdog(_ tag: Int64) -> (any HoldReporting)? {
+        let program = Bundle.main.bundleURL.appending(path: "Contents/Helpers/FocusWatchdog")
+        return try? WatchdogLink.start(program, tag: tag, clock: SystemEngineClock())
     }
 
     func reader(of window: WindowRef) -> (any WindowReader)? { readers.first { $0.reads(window) } }
@@ -30,7 +51,8 @@ struct Drivers: Sendable {
 /// What the app needs from a driver besides acting.
 protocol WindowReader: Sendable {
     func reads(_ window: WindowRef) -> Bool
-    func elements(of window: WindowRef) async throws(PerceptionError) -> [ObservedElement]
+    /// With what keeps the window from being used, as far as that is known.
+    func elements(of window: WindowRef) async throws(PerceptionError) -> (all: [ObservedElement], blockedBy: WindowBlocker?)
     func waitFor(_ condition: Condition, in window: WindowRef) async throws(PerceptionError) -> Observation
     /// The focused element when `target` is nil.
     func facts(about target: Target?, in window: WindowRef) async -> TargetAnswer
@@ -68,6 +90,8 @@ struct TargetFacts: Sendable {
     var label: String?
     var visibleText: String?
     var surroundings = Surroundings.unknown
+    /// Nil when no value of a field was left out of `surroundings`.
+    var surroundingsWithValues: Surroundings?
     /// Whether it belongs to an item of a list.
     var inItem: Bool?
     /// Whether it stands in a dialog, sheet, popover or toolbar, or closes the window.
@@ -119,7 +143,7 @@ extension RiskTarget {
             inDialogOrBar: facts.inDialogOrBar.map { $0 ? .yes : .no } ?? .unknown,
             isSecure: facts.isSecure ?? true, isDefaultButton: facts.isDefaultButton ?? true, submitsForm: facts.submitsForm ?? true,
             form: form, alsoActs: facts.alsoActs?.map { RiskTarget($0) }, unproven: facts.unproven,
-            mayBeSecret: facts.mayBeSecret
+            mayBeSecret: facts.mayBeSecret, surroundingsWithValues: facts.surroundingsWithValues
         )
     }
 }

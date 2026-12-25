@@ -30,6 +30,8 @@ struct PromptContent: Equatable {
     private(set) var box: AppBox?
     /// Right below the box, if there is one.
     private(set) var note: String?
+    /// That the app has more texts than the box. One of them can be the one that matters, so this has a line of its own.
+    private(set) var leftOut: String?
     /// What the box does not say, because the app gives nothing for it or nobody can read it.
     private(set) var gaps: [String] = []
     /// The one thing the answer depends on.
@@ -69,6 +71,7 @@ struct PromptContent: Equatable {
             reasons = Self.reasons(request, isNameMissing: !box.gaps.isDisjoint(with: [.fieldTarget, .fieldAlso])).map {
                 Reason(text: text($0), isCaution: $0 == .promptRisky)
             }
+            leftOut = Self.leftOut(request.surroundings, text)
             gaps = Self.gaps(request, window, box.gaps).map { text($0) }
             (deny, approve) = (text(.promptDeny), text(.promptAllowOnce))
         case .newApp(let app):
@@ -109,8 +112,10 @@ struct PromptContent: Equatable {
         case .pointerTakeover: reasons.append(.promptTakeoverNote)
         }
         let isUnnamed = isNameMissing && request.names.isEmpty
-        // Of a target that is not proven even the name can be wrong, if it has one. One sentence says both.
-        if isEffectUnknown { reasons.append(request.isNotProven && !isUnnamed ? .promptNotProven : .promptUnclassified) }
+        // Of a target that is not proven even the name can be wrong, if it has one. One sentence says both. The key that
+        // stands in the box for a target without a name is none.
+        let isNameInDoubt = request.isNotProven && !isUnnamed && !request.isUnnamed
+        if isEffectUnknown { reasons.append(isNameInDoubt ? .promptNotProven : .promptUnclassified) }
         if isNameMissing { reasons.append(isUnnamed ? .targetUnnamed : .targetOneUnnamed) }
         return reasons
     }
@@ -123,10 +128,10 @@ struct PromptContent: Equatable {
             .init(label: .fieldTarget, style: .control, raws: Array(request.names.prefix(1))),
             .init(label: .fieldAlso, style: .control, raws: Array(request.names.dropFirst())),
         ]
-        let nearby: Message = isDrag ? .fieldDragEnds : isOne ? .fieldNearby : .fieldNearbySeveral
+        let nearby: Message = isDrag ? .fieldDragEnds : isOne ? .fieldNearby : .fieldNearbySeveral, around = request.surroundings
         return targets + [
-            .init(label: nearby, raws: request.surroundings.texts ?? []), .init(label: .fieldApp, raws: [window?.appName]),
-            .init(label: .fieldWindow, style: .window, raws: [window?.title]),
+            .init(label: nearby, style: .nearby, raws: around.texts ?? [], hiddenValues: around.hiddenValues),
+            .init(label: .fieldApp, raws: [window?.appName]), .init(label: .fieldWindow, style: .window, raws: [window?.title]),
         ]
     }
 
@@ -143,13 +148,20 @@ struct PromptContent: Equatable {
     private static func gaps(_ request: ConfirmationRequest, _ window: WindowDescription?, _ unread: Set<Message>) -> [Message] {
         var gaps: [Message] = switch request.surroundings.texts?.isEmpty {
         case nil: [.nearbyUnknown]
-        case true?: [.nearbyNone]
+        case true?: request.surroundings.leftOut == 0 ? [.nearbyNone] : []
         case false?: unread.isDisjoint(with: [.fieldNearby, .fieldNearbySeveral, .fieldDragEnds]) ? [] : [.nearbyUnreadable]
         }
         guard window != nil else { return gaps + [.gapWindow] }
         if unread.contains(.fieldApp) { gaps.append(.gapApp) }
         if unread.contains(.fieldWindow) { gaps.append(.gapTitle) }
         return gaps
+    }
+
+    private static func leftOut(_ surroundings: Surroundings, _ text: Localizer) -> String? {
+        guard let texts = surroundings.texts, surroundings.leftOut > 0 else { return nil }
+        // Those farther away count too when the box has none, and nobody may have counted them all.
+        if texts.isEmpty { return text(.nearbyLeftOut) }
+        return surroundings.leftOut == 1 ? text(.nearbyMoreOne) : text(.nearbyMore, String(surroundings.leftOut))
     }
 
     /// Top right of the display, below the menu bar.

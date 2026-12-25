@@ -28,14 +28,3 @@ final class Prompts: ConfirmationGate, LaunchPrompt {
         }
     }
 }
-
-extension ConnectingApp {
-    init(_ app: LaunchingApp) {
-        let signer: ProgramSigner = switch app.identity {
-        case .apple(let identifier): .apple(identifier: identifier)
-        case .team(let identifier, let team): .team(identifier: identifier, team: team)
-        case .program: .unproven
-        }
-        self.init(signer: signer, claimedName: app.claimedName, path: app.path)
-    }
-}

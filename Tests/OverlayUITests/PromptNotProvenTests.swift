@@ -6,10 +6,13 @@ import Testing
     @Test(arguments: ["en", "ko"])
     func promptSaysOnceThatTheTargetIsNotProven(language: String) {
         let text = Localizer(preferences: [language])
-        func reasons(_ reason: ConfirmationReason, isNotProven: Bool, label: String? = "Open", names: [String] = []) -> [String] {
+        func reasons(
+            _ reason: ConfirmationReason, isNotProven: Bool, intent: IntentKind = .click, label: String? = "Open", names: [String] = [],
+            isUnnamed: Bool = false
+        ) -> [String] {
             let request = ConfirmationRequest(
-                seat: Fixture.seat(0), window: Fixture.window, intent: .click, reason: reason, label: label, names: names, surroundings: .none,
-                isNotProven: isNotProven
+                seat: Fixture.seat(0), window: Fixture.window, intent: intent, reason: reason, label: label, names: names, surroundings: .none,
+                isNotProven: isNotProven, isUnnamed: isUnnamed
             )
             let content = PromptContent(.action(request), names: SeatNames(directory: FakeDirectory(), text: text))
             // Above the box, and never among the small grey lines.
@@ -28,6 +31,9 @@ import Testing
             }
             #expect(reasons(.risk(.risky), isNotProven: true, label: label) == [text(.promptRisky), text(.promptUnclassified), text(.targetUnnamed)])
         }
+        // The label is the key then, and not a name that could be wrong.
+        #expect(reasons(.risk(.unclassified), isNotProven: true, intent: .pressKey, label: "Return", isUnnamed: true) == [text(.promptUnclassified)])
+        #expect(reasons(.risk(.unclassified), isNotProven: true, intent: .pressKey, label: "Return · Open") == [text(.promptNotProven)])
         let several = reasons(.risk(.risky), isNotProven: true, names: ["Open", " ", "Send"])
         #expect(several == [text(.promptRisky), text(.promptNotProven), text(.targetOneUnnamed)])
     }

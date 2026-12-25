@@ -20,7 +20,7 @@ private struct WorkingBackend: InputBackend {
 
     func offer(_ intent: Intent, context: OfferContext) -> Offer? { Offer() }
     func perform(_ intent: Intent, permit: borrowing ActionPermit) async throws(ActionError) -> Delivery {
-        try permit.authorize()
+        try permit.authorize(texts: .compared)
         performed.add()
         return Delivery(proof: .verified(Observation("clicked")), guardReport: .clean)
     }

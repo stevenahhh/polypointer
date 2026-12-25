@@ -5,6 +5,8 @@ import Synchronization
 /// What the classifier was last told about a target, and so what an approval is for.
 struct Told: Hashable, Sendable {
     let surroundings: Surroundings
+    /// Of the texts of its `Section`. Nil when not all of them were read.
+    let section: Surroundings?
     let isInWebContent: Bool?
 }
 

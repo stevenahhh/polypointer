@@ -134,6 +134,8 @@ final class PromptView: NSView {
         if let signer = content.signer { add(line(signer), below: 14) }
         if let box = content.box, !box.rows.isEmpty { add(AppBoxView(box, styles: styles, isStrong: isStrong), below: 12) }
         if let note = content.note { add(note, small, .quietLabelColor, below: 6) }
+        // Darker than the others, which people know after a while.
+        if let leftOut = content.leftOut { add(leftOut, small, below: 6) }
         if !content.gaps.isEmpty { add(content.gaps.joined(separator: " "), small, .quietLabelColor, below: 6) }
         if let lead = content.lead { add(lead, styles.font(.body, .semibold), below: 14) }
         for line in content.lines { add(line, styles.font(.callout), below: 4) }

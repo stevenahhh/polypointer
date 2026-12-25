@@ -15,11 +15,14 @@ extension AccessibilityDriver {
     /// last read: the person only between the last answer of the app and the arrival of the call, the
     /// element also during the few reads about the person, and a text of its item also during the reads
     /// of the rest of the item. Nil when there is nothing to do.
+    ///
+    /// With `mustBeUnchanged` both looks also compare the texts of the `Section` of the target with those of the
+    /// last rating, and without a rating nothing begins.
     func look(
-        _ operation: Operation, on target: Referenced, in window: WindowRef, expect: Condition?, after first: LookBefore? = nil
+        _ operation: Operation, on target: Referenced, in window: WindowRef, expect: Condition?, mustBeUnchanged: Bool, after first: LookBefore? = nil
     ) throws -> LookBefore? {
         do {
-            let gathered = Result { try facts(operation, target, expect, in: window, after: first?.basis) }
+            let gathered = Result { try facts(operation, target, expect, in: window, mustBeUnchanged, after: first?.basis) }
             if case .failure(let failure as AXCallFailure) = gathered, failure != .invalidElement { throw failure }
             let root = try locate(window)
             if let told = target.told, told.isInWebContent != isInWebContent(target) { throw Problem.stale }
@@ -27,8 +30,10 @@ extension AccessibilityDriver {
             // Before the last read of the element, so that nothing is asked between that and the person.
             var needsCommands = false
             if case .press? = (try? gathered.get())?.act { needsCommands = maySendCommand(target) }
+            if case .clickByEvent = operation { needsCommands = clickMaySendCommand(target) }
+            if let section = first?.basis.section { try checkSection(section, of: target) }
             // An element that is another one by now is stale, whatever else was wrong with it.
-            let content = try check(target, root: root, evidence: (try? gathered.get())?.basis.evidence ?? [])
+            let content = try check(target, root: root, evidence: (try? gathered.get())?.basis.evidence ?? [], mustBeUnchanged: mustBeUnchanged)
             guard let facts = try gathered.get() else { return nil }
             guard content.isEnabled, !content.isSecure else { throw Problem.unsupported }
             let seen = try facts.seen(content)
@@ -36,7 +41,7 @@ extension AccessibilityDriver {
             let human: HumanState
             do {
                 human = try requireHumanElsewhere(root, pid: window.pid, needsCommands: needsCommands)
-            } catch Problem.commandGoesElsewhere where makesWindowMain && first == nil {
+            } catch Problem.commandGoesElsewhere where makesWindowMain && first == nil && !operation.isByEvent {
                 human = try requireHumanElsewhere(root, pid: window.pid, needsCommands: false)
                 guard !human.mayBeInFront else { throw Problem.commandGoesElsewhere }
                 needsMain = true
@@ -60,16 +65,17 @@ extension AccessibilityDriver {
     /// one found to matter: all that tells the item, and all that an effect is looked for in. Of the rest of
     /// the window it does not see that another item has become equal to this one meanwhile.
     private func facts(
-        _ operation: Operation, _ target: Referenced, _ expect: Condition?, in window: WindowRef, after earlier: LookBefore.Basis?
+        _ operation: Operation, _ target: Referenced, _ expect: Condition?, in window: WindowRef, _ mustBeUnchanged: Bool,
+        after earlier: LookBefore.Basis?
     ) throws -> Facts? {
         switch operation {
-        case .click:
+        case .click, .clickByEvent:
             let isWholeAsked = expect.map { $0.within == nil } ?? false
             let tree = earlier == nil || isWholeAsked ? try readTree(target.window) : nil
-            let basis = try earlier ?? basis(of: target, in: tree!)
+            let basis = try earlier ?? basis(of: target, in: tree!, mustBeUnchanged)
             let content = try calls.describe(target.element).content
             guard !MenuReference.opensMenu(content) else { throw Problem.unsupported }
-            let (act, element) = try clickAct(target, content)
+            let (act, element) = operation.isByEvent ? (.event, target.element) : try clickAct(target, content)
             let other = element == target.element ? nil : try calls.describe(element).content
             let judged = try expect.map { isWholeAsked ? $0.judge(tree!) : try judge($0, in: window, root: target.window) }
             let around = try basis.vicinity.flatMap { try read($0) }
@@ -88,7 +94,7 @@ extension AccessibilityDriver {
             }
 
         case .insert(let text):
-            let basis = try earlier ?? basis(of: target, in: readTree(target.window))
+            let basis = try earlier ?? basis(of: target, in: readTree(target.window), mustBeUnchanged)
             let content = try calls.describe(target.element).content
             let insertion = try insertion(of: text, into: target.element, content: content)
             let act = insertion.atCaret ? Act.set(.selectedText, .text(text)) : .set(.value, .text(insertion.expected))
@@ -98,7 +104,9 @@ extension AccessibilityDriver {
             }
 
         case .scroll(let link, let points):
-            // Scrolling moves the rows of a list and does no harm to them.
+            // Scrolling moves the rows of a list and does no harm to them, so it is asked only when it must be.
+            let basis = try mustBeUnchanged
+                ? earlier ?? basis(of: target, in: readTree(target.window), true) : LookBefore.Basis(evidence: [], vicinity: nil)
             for element in target.path.reversed() {
                 guard let bar = try calls.element(link, of: element) else { continue }
                 guard let position = try calls.value(of: bar)?.number, try calls.canSet(.value, of: bar),
@@ -106,17 +114,26 @@ extension AccessibilityDriver {
                 else { throw Problem.unsupported }
                 let goal = min(max(position + points / hidden, 0), 1)
                 guard goal != position else { return nil }
-                return Facts(act: .set(.value, .number(goal)), element: bar, basis: LookBefore.Basis(evidence: [], vicinity: nil)) { _ in
+                return Facts(act: .set(.value, .number(goal)), element: bar, basis: basis) { _ in
                     .position(position, forward: goal > position)
                 }
             }
             throw Problem.unsupported
+
+        case .scrollByEvent:
+            let basis = try earlier ?? basis(of: target, in: readTree(target.window), mustBeUnchanged)
+            for element in target.path.reversed() {
+                guard let bar = try calls.element(.verticalScrollBar, of: element), let position = try calls.value(of: bar)?.number else { continue }
+                return Facts(act: .event, element: bar, basis: basis) { _ in .position(position, forward: true) }
+            }
+            return Facts(act: .event, element: target.element, basis: basis) { _ in .unreadable }
         }
     }
 
-    private func basis(of target: Referenced, in tree: WindowTree) throws -> LookBefore.Basis {
-        let (outline, index) = try checkItem(target, in: tree)
-        return LookBefore.Basis(evidence: outline.evidence(of: index, withTold: target.told != nil), vicinity: outline.vicinity(of: index))
+    private func basis(of target: Referenced, in tree: WindowTree, _ mustBeUnchanged: Bool) throws -> LookBefore.Basis {
+        let (outline, index, section) = try checkItem(target, in: tree, mustBeUnchanged: mustBeUnchanged)
+        return LookBefore.Basis(
+            evidence: outline.evidence(of: index, withTold: target.told != nil), vicinity: outline.vicinity(of: index), section: section)
     }
 
     /// What is around an element now, as far as it can prove an action. Something that is gone has no content.
@@ -155,7 +172,7 @@ extension AccessibilityDriver {
     /// Looks again and acts. It throws only while nothing was done; what the app answers to the action
     /// itself is part of the result.
     func carryOut(
-        _ operation: Operation, on target: Referenced, in window: WindowRef, expect: Condition?,
+        _ operation: Operation, on target: Referenced, in window: WindowRef, expect: Condition?, mustBeUnchanged: Bool,
         after first: LookBefore, as step: Step, unless stop: StopCheck, changes: Changes
     ) throws -> Acted {
         if first.needsMain {
@@ -165,7 +182,7 @@ extension AccessibilityDriver {
         }
         let last: LookBefore?
         do {
-            last = try look(operation, on: target, in: window, expect: expect, after: first)
+            last = try look(operation, on: target, in: window, expect: expect, mustBeUnchanged: mustBeUnchanged, after: first)
         } catch Problem.changing {
             // Asking again would need another authorization.
             throw Problem.stale
@@ -181,6 +198,7 @@ extension AccessibilityDriver {
             switch last.act {
             case .press: try calls.press(last.element)
             case .set(let attribute, let content): try calls.set(attribute, to: content, of: last.element)
+            case .event: preconditionFailure("another driver posts the event")
             }
         } catch {
             failure = error
@@ -241,6 +259,8 @@ extension AccessibilityDriver {
 enum Act: Sendable {
     case press
     case set(AXSettable, AXContent)
+    /// Not done through accessibility.
+    case event
 }
 
 struct Openings: Hashable, Sendable {
@@ -255,12 +275,16 @@ struct LookBefore: Sendable {
         case click(element: NodeContent, vicinity: [NodeContent]?, openings: Openings?, judged: Judgement?)
         case text(AccessibilityDriver.Insertion)
         case position(Double, forward: Bool)
+        /// Nothing can show the effect.
+        case unreadable
     }
 
     /// What the last look reads again.
     struct Basis: Sendable {
         let evidence: [Reading]
         let vicinity: Vicinity?
+        /// Whose texts must be the ones of the rating.
+        var section: Section?
     }
 
     let act: Act
@@ -270,6 +294,9 @@ struct LookBefore: Sendable {
     let human: AccessibilityDriver.HumanState
     /// The window has to become the main one of its app before the press.
     let needsMain: Bool
+
+    /// What this look did, and not what it was asked to do: there is a section only when its texts were compared.
+    var texts: TextsLook { basis.section == nil ? .notCompared : .compared }
 }
 
 extension LookBefore.Seen {
@@ -288,6 +315,7 @@ extension LookBefore.Seen {
             .text(insertion.expected, isNew: !insertion.expected.isSameText(as: insertion.before))
         case (.position(let earlier, _), .position(let position, let forward)):
             .position(from: position, forward: forward, isSteady: earlier == position)
+        case (_, .unreadable): .unreadable
         case (_, .click), (_, .position):
             preconditionFailure("both looks are taken for the same operation")
         }
@@ -299,6 +327,7 @@ enum Effect: Sendable {
     case change(element: NodeContent?, vicinity: [NodeContent]?, openings: Openings?, expectFailed: Bool)
     case text(String, isNew: Bool)
     case position(from: Double, forward: Bool, isSteady: Bool)
+    case unreadable
 }
 
 /// A step that may have taken effect, whatever the app answered.

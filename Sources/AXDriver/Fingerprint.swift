@@ -69,11 +69,11 @@ struct Vicinity: Hashable, Sendable {
 
 /// A tree with its elements by parent.
 final class TreeOutline {
-    private static let controlRoles = AccessibilityDriver.textRoles.union([
+    static let controlRoles = AccessibilityDriver.textRoles.union([
         "AXSecureTextField", "AXButton", "AXCheckBox", "AXRadioButton", "AXSwitch", "AXPopUpButton", "AXMenuButton",
         "AXSlider", "AXIncrementor", "AXDisclosureTriangle", "AXColorWell", "AXScrollBar", "AXMenu", "AXMenuItem",
     ])
-    private static let listRoles: Set<String> = ["AXList", "AXTable", "AXOutline", "AXGrid", "AXBrowser"]
+    static let listRoles: Set<String> = ["AXList", "AXTable", "AXOutline", "AXGrid", "AXBrowser"]
     private static let containerRoles = listRoles.union(["AXWindow", "AXSheet", "AXWebArea", "AXScrollArea", "AXSplitGroup", "AXTabGroup"])
 
     /// What makes elements look alike: of a control its name, of anything else the texts that can name it.
@@ -88,6 +88,8 @@ final class TreeOutline {
         /// The outermost level that counts, and the one from which on everything counts.
         let start: Int?
         let whole: Int?
+        /// False when `whole` is only a row of buttons or links with the target in it.
+        let isInItem: Bool
     }
 
     private struct Part {
@@ -97,12 +99,12 @@ final class TreeOutline {
     }
 
     let tree: WindowTree
-    private let nodes: [Node]
-    private let children: [[Int]]
+    let nodes: [Node]
+    let children: [[Int]]
     private let isControl: [Bool]
-    private let isField: [Bool]
+    let isField: [Bool]
     /// Rows, cells and what is directly in a list.
-    private let isRow: [Bool]
+    let isRow: [Bool]
     /// Of each element alone, without what changes by itself.
     private let ownTexts: [[Fingerprint.Text]]
     /// Of each element with everything inside it.
@@ -202,12 +204,67 @@ final class TreeOutline {
         return twins + told + parts.map(reading)
     }
 
+    // MARK: - What must stay the same after an approval
+
+    /// See `Section`. A row of buttons or links beside the target is no item here, or it would hide the rest of a dialog.
+    func section(of target: Int, isInWebContent: Bool?, isInDialogWindow: Bool) -> Section {
+        let scope = scope(of: target)
+        let names = [nodes[target].content.label ?? ""] + subtree(of: target).dropFirst().flatMap { ownTexts[$0].map(\.text) }
+        let given = names.filter { !$0.allSatisfy(\.isWhitespace) }
+        let isSending = !isField[target] && !given.isEmpty && given.allSatisfy(Section.onlySends)
+        let place = place(of: target, scope, isInWebContent: isInWebContent, isInDialogWindow: isInDialogWindow)
+        // A button in an item is about that item, and not about all that is ticked.
+        var boxed: [AXElement] = []
+        if case .parts(_, _, let lists, _) = place, !scope.isInItem, !isSending { boxed = lists }
+        return Section(place: place, isSending: isSending, boxed: boxed)
+    }
+
+    private func place(of target: Int, _ scope: Scope, isInWebContent: Bool?, isInDialogWindow: Bool) -> Section.Place {
+        let around = scope.path.dropLast()
+        func role(_ index: Int) -> String { nodes[index].content.role }
+        func elements(_ indices: [Int]) -> [AXElement] { indices.map { nodes[$0].element } }
+
+        if isInWebContent == false {
+            if let dialog = around.last(where: { ["AXSheet", "AXPopover", "AXDrawer"].contains(role($0)) }) { return .whole(nodes[dialog].element) }
+            if isInDialogWindow { return .whole(nodes[0].element) }
+        }
+        let isRead = nodes.allSatisfy(\.isWhole)
+        let lists = nodes.indices.filter { Self.listRoles.contains(role($0)) }
+        var item: [String] = [], settings: [Int] = []
+        if scope.isInItem, let whole = scope.whole {
+            // A group beside one that was not read whole only seems to be an item.
+            guard isInWebContent == false || isRead || isRow[scope.path[whole]] else { return .unknown }
+            let parts = parts(of: scope)
+            guard !parts.contains(where: { isUnread($0, target: target) }) else { return .unknown }
+            item = parts.flatMap { texts(of: $0, target: target) }.filter { $0.kind != .control }.map(\.text)
+            settings = parts.map(\.index).filter { Section.settingRoles.contains(role($0)) }
+            guard isInWebContent == false else { return .parts(item: item, window: nil, lists: [], settings: elements(settings)) }
+        }
+        guard isInWebContent == false else {
+            let page = around.first { role($0) == "AXWebArea" } ?? 0, inside = Set(subtree(of: page))
+            return .page(nodes[page].element, lists: elements(lists.filter(inside.contains)))
+        }
+
+        let containers = Self.listRoles.union(["AXSplitGroup", "AXScrollArea", "AXWebArea"])
+        guard nodes.contains(where: { containers.contains($0.content.role) }) else { return .whole(nodes[0].element) }
+        // What is missing in a list are more rows. Anywhere else it can be a list that nobody knows of.
+        let inLists = Set(lists.flatMap(subtree))
+        guard isRead || nodes.indices.allSatisfy({ nodes[$0].isWhole || inLists.contains($0) }) else { return .unknown }
+        guard !scope.isInItem else {
+            return .parts(item: item, window: nodes[0].element, lists: elements(lists.filter { !around.contains($0) }), settings: elements(settings))
+        }
+        let roles = Section.settingRoles.union(Section.lineRoles)
+        settings = nodes.indices.filter { roles.contains(role($0)) && !inLists.contains($0) && !(isField[$0] && $0 == target) }
+        return .parts(item: [], window: nodes[0].element, lists: elements(lists), settings: elements(settings))
+    }
+
     // MARK: - What the person is told
 
-    /// The texts that tell a person which item the target belongs to. With `withTold`, `evidence` has all of them.
+    /// The texts that tell a person which item the target belongs to. With `withTold`, `evidence` has all of them. They
+    /// are compared, also the values that the person does not see.
     func surroundings(of target: Int) -> Surroundings {
         guard let found = telling(target) else { return .unknown }
-        var texts = found.map { ownTexts[$0].filter { $0.kind != .control }.map(\.text) }
+        var texts = found.map(told)
         // The last element can be the first of the item, whose text must not be cut off.
         if texts.joined().count > Surroundings.maxTexts, let last = texts.popLast()?.last {
             texts = [Array(texts.joined().prefix(Surroundings.maxTexts - 1)), [last]] + texts
@@ -215,11 +272,24 @@ final class TreeOutline {
         return Surroundings(Array(texts.joined()))
     }
 
-    /// The nearest elements with a text, but as the last one the first in the item, which often is its
-    /// name: in the items of the target, and without an item in the closest element around it that shows
-    /// one. Of a window or a list only what is directly beside the target counts then. The label of the
-    /// target is not among them. Nil when something so near was not read.
+    func told(_ index: Int) -> [String] {
+        ownTexts[index].filter { $0.kind != .control && !$0.text.allSatisfy(\.isWhitespace) }.map(\.text)
+    }
+
+    /// The nearest elements with a text, but as the last one the first in the item, which often is its name.
     private func telling(_ target: Int) -> [Int]? {
+        let most = Surroundings.maxTexts
+        guard let found = near(target, where: { !told($0).isEmpty }) else { return nil }
+        guard found.count > most, let first = subtree(of: 0).first(where: Set(found).contains), !found.prefix(most).contains(first) else {
+            return Array(found.prefix(most))
+        }
+        return found.prefix(most - 1) + [first]
+    }
+
+    /// All elements that tell something, nearest first: in the items of the target, and without an item in the closest
+    /// element around it that has one. Of a window or a list only what is directly beside the target counts then. The
+    /// label of the target is not among them. Nil when something so near was not read.
+    func near(_ target: Int, where tells: (Int) -> Bool, including isWanted: (Int) -> Bool = { _ in false }) -> [Int]? {
         let scope = scope(of: target), path = scope.path
         let counted = Set(parts(of: scope).map(\.index))
         let own = isControl[target] || nodes[target].content.label != nil ? [] : subtree(of: target).dropFirst().filter(tells)
@@ -228,24 +298,22 @@ final class TreeOutline {
             let siblings = children[path[level]], place = siblings.firstIndex(of: path[level + 1])!
             let isCounted = scope.start.map { level >= $0 } ?? false
             let isContainer = Self.containerRoles.contains(nodes[path[level]].content.role)
-            guard isCounted || around.isEmpty && (own.isEmpty || scope.whole == nil) && (!isContainer || level == path.count - 2) else { break }
+            let isLast = !around.contains(where: tells) && (own.isEmpty || scope.whole == nil) && (!isContainer || level == path.count - 2)
+            guard isCounted || isLast else { break }
             let near = siblings.indices.filter { $0 != place }.sorted { (abs($0 - place), $0) < (abs($1 - place), $1) }
                 .flatMap { subtree(of: siblings[$0]) } + (isContainer ? [] : [path[level]])
             let candidates = near.filter { isCounted ? counted.contains($0) : !isContainer || children[$0].isEmpty }
             guard tree.end != .time, candidates.allSatisfy({ index in
                 (nodes[index].isWhole || index == path[level]) && nodes[index].content.unread.isDisjoint(with: [.label, .value])
             }) else { return nil }
-            around += candidates.filter(tells)
+            around += candidates.filter { tells($0) || isWanted($0) }
         }
-        let found = own + around, most = Surroundings.maxTexts
-        guard found.count > most, let first = subtree(of: 0).first(where: Set(found).contains), !found.prefix(most).contains(first) else {
-            return Array(found.prefix(most))
-        }
-        return found.prefix(most - 1) + [first]
+        return own + around
     }
 
-    private func tells(_ index: Int) -> Bool {
-        ownTexts[index].contains { $0.kind != .control && !$0.text.allSatisfy(\.isWhitespace) }
+    /// Also one that changes by itself.
+    func hasText(_ index: Int) -> Bool {
+        Self.allTexts(of: nodes[index].content).contains { $0.kind != .control && !$0.text.allSatisfy(\.isWhitespace) }
     }
 
     // MARK: - Effects
@@ -272,6 +340,7 @@ final class TreeOutline {
         // Buttons with their texts beside them: which text belongs to which button is not said.
         var start = last > 0 && hasAlike(path[last - 1]) ? last - 1 : nil
         var whole = start
+        var isInItem = false
         for level in path.indices.dropFirst() where !(level == last && isControl[target]) {
             let index = path[level]
             let isListed = isRow[index] || isBesideLike(target, path[level...])
@@ -279,9 +348,10 @@ final class TreeOutline {
             start = min(start ?? level, level)
             guard isListed || alike(index).contains(where: { !isWhole[$0] || !fields(in: $0).isDisjoint(with: fields(in: index)) }) else { continue }
             whole = min(whole ?? level, level)
+            isInItem = true
             break
         }
-        return Scope(path: path, start: start, whole: whole)
+        return Scope(path: path, start: start, whole: whole, isInItem: isInItem)
     }
 
     /// Whether the target is, or belongs to, an item of a list. Nil when that cannot be told: not all around
@@ -372,6 +442,13 @@ final class TreeOutline {
         return found
     }
 
+    private func isUnread(_ part: Part, target: Int) -> Bool {
+        let node = nodes[part.index]
+        let isValueLeftOut = isField[part.index] && (part.isInPane || part.index == target)
+        return node.content.unread.contains(.label) || node.content.unread.contains(.value) && !isValueLeftOut
+            || !node.isWhole && !(part.isInPane && part.isOnPath)
+    }
+
     /// The value of a field that is the target does not count, because typing changes it.
     private func texts(of part: Part, target: Int) -> [Fingerprint.Text] {
         part.isInPane || part.index == target ? ownTexts[part.index].filter { $0.kind != .field } : ownTexts[part.index]
@@ -400,13 +477,7 @@ final class TreeOutline {
         of scope: Scope, _ parts: [Part], _ found: [Fingerprint.Text], _ twins: [Fingerprint.Twins]
     ) -> Fingerprint.Certainty {
         let target = scope.path.last!
-        let isUnread = parts.contains { part in
-            let node = nodes[part.index]
-            let isValueLeftOut = isField[part.index] && (part.isInPane || part.index == target)
-            return node.content.unread.contains(.label) || node.content.unread.contains(.value) && !isValueLeftOut
-                || !node.isWhole && !(part.isInPane && part.isOnPath)
-        }
-        guard tree.end != .time, !isUnread else { return .unread }
+        guard tree.end != .time, !parts.contains(where: { isUnread($0, target: target) }) else { return .unread }
         // Observing again would not read a secure field either.
         if parts.contains(where: { !$0.isInPane && $0.index != target && nodes[$0.index].content.isSecure }) { return .indistinct }
         if isToldOnlyByPassingTexts(scope, twins) { return .indistinct }
@@ -456,7 +527,7 @@ final class TreeOutline {
     private func fields(in index: Int) -> Set<Look> { controls[index].filter { AccessibilityDriver.textRoles.contains($0.role) } }
 
     /// In reading order.
-    private func subtree(of index: Int) -> [Int] {
+    func subtree(of index: Int) -> [Int] {
         var order: [Int] = []
         var stack = [index]
         while let next = stack.popLast() {

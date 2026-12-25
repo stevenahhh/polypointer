@@ -46,7 +46,7 @@ struct TextStyles: Equatable {
         // Margins and buttons do not shrink with the text, so one step is not enough. Small steps leave the text as
         // large as it can be.
         while view.frame.height > room, styles.scale > 0.5 {
-            styles.scale *= min(room / view.frame.height, 0.99)
+            styles.scale *= min(room / view.frame.height, 0.995)
             view = make(styles)
         }
         return view

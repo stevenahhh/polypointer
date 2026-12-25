@@ -21,7 +21,7 @@ struct AppBoxTests {
         + AppTextsTests.posing(in: "en") + LongClusterTests.hostile
 
     /// Every way in which an app gets a text into a prompt.
-    enum Kind: CaseIterable { case click, several, drag, again, teamApp, appleApp, unsignedApp }
+    enum Kind: CaseIterable { case click, several, drag, again, partly, teamApp, appleApp, unsignedApp }
 
     private static func view(_ kind: Kind, saying raw: String, _ language: String = "en") -> PromptView {
         let directory = FakeDirectory()
@@ -38,6 +38,7 @@ struct AppBoxTests {
         case .several: action(.click, names: [raw, raw, raw])
         case .drag: action(.html5Drag)
         case .again: action(.click, names: [raw, raw, raw], again: true)
+        case .partly: .action(Fixture.request(label: raw, surroundings: Surroundings([raw, raw, raw], hiddenValues: [1], leftOut: 4)))
         case .teamApp: .newApp(Fixture.app(.team(identifier: raw, team: "ABCDE12345"), name: raw, path: raw))
         case .appleApp: .newApp(Fixture.app(.apple(identifier: raw), name: raw, path: raw))
         case .unsignedApp: .newApp(Fixture.app(.unproven, name: raw, path: raw))
@@ -104,7 +105,7 @@ struct AppBoxTests {
             let pairs = zip(harmless, hostile).map { ($0, $1) }
             let texts = pairs.filter { $0.stringValue != $1.stringValue }, labels = pairs.filter { $0.stringValue == $1.stringValue }
             let count = switch kind {
-            case .click, .drag: 6
+            case .click, .drag, .partly: 6
             case .several, .again: 8
             case .teamApp, .appleApp: 3
             case .unsignedApp: 2
@@ -112,12 +113,15 @@ struct AppBoxTests {
             #expect(texts.count == count && harmless.count == hostile.count, "\(kind)")
             #expect(Set(labels.map(\.0.stringValue)).isSubset(of: [
                 "Target", "Also sets off", "Around it", "Around them", "Start or end", "App", "Window", "Claimed name", "Claimed ID",
-                "Identifier", "Location",
+                "Identifier", "Location", "(value hidden)",
             ]))
             for (harmless, text) in texts {
                 #expect(text.frame == harmless.frame && text.attributedStringValue.size().width > 0)
-                // Labels stand left of every text, so none can seem to be one.
-                for (label, _) in labels { #expect(label.convert(label.bounds, to: plain).maxX <= harmless.convert(harmless.bounds, to: plain).minX) }
+                // Labels stand left of every text, and what we say about one behind it, so none can seem to be one.
+                for (label, _) in labels {
+                    let place = label.convert(label.bounds, to: plain), text = harmless.convert(harmless.bounds, to: plain)
+                    #expect(label.stringValue == "(value hidden)" ? !place.intersects(text) : place.maxX <= text.minX)
+                }
             }
         }
     }

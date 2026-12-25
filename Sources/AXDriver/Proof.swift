@@ -73,6 +73,9 @@ extension AccessibilityDriver {
             }
             return .proven("the scroll position changed")
 
+        case .unreadable:
+            return .hopeless("the scroll position cannot be read")
+
         case .change(let elementBefore, let vicinityBefore, let openingsBefore, let expectFailed):
             func change() throws -> String? {
                 try self.change(after: acted, elementBefore, vicinityBefore, openingsBefore, in: window)

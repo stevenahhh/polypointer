@@ -53,6 +53,10 @@ struct RenderTests {
             Picture.row("Not proven what the target does", "prompt-not-proven") {
                 prompt(action($0, reason: .risk(.unclassified), isNotProven: true), $0)
             },
+            Picture.row("A hidden value, four texts left out", "prompt-left-out") {
+                let texts = $0 == "ko" ? ["금액: 50,000원", "비밀번호", "받는 사람: 홍길동"] : ["Amount: 50,000", "PIN", "To: Alice Kim"]
+                return prompt(action($0, Surroundings(texts, hiddenValues: [1], leftOut: 4), label: $0 == "ko" ? "이체" : "Transfer"), $0)
+            },
             Picture.row("One press sets off three controls", "prompt-several") {
                 prompt(action($0, names: $0 == "ko" ? ["저장", "계정 삭제", "모두에게 전송"] : ["Save", "Delete account", "Send to everyone"]), $0)
             },
@@ -171,8 +175,8 @@ struct RenderTests {
         /// Asked again it has every reason that can stand above the box.
         func takeover(again: Bool, names: [String] = []) -> PromptSubject {
             .action(Fixture.request(
-                label: raw, names: names, reason: .pointerTakeover, surroundings: Surroundings([raw, raw, raw]), textsChanged: again,
-                isNotProven: again
+                label: raw, names: names, reason: .pointerTakeover,
+                surroundings: Surroundings([raw, raw, raw], hiddenValues: [2], leftOut: 12), textsChanged: again, isNotProven: again
             ))
         }
         let app = PromptSubject.newApp(Fixture.app(.team(identifier: raw, team: raw), name: raw, path: raw))

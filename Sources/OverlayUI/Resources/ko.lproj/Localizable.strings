@@ -75,6 +75,9 @@
 "refusal.otherWindow" = "다른 창에 전달될 수 있는 작업입니다";
 "refusal.tooLarge" = "창에 항목이 너무 많아 확인하지 못했습니다";
 "refusal.noAnswer" = "앱이 제때 응답하지 않았습니다";
+"refusal.notCompared" = "대상 주변의 텍스트를 다시 확인하지 못했습니다";
+"refusal.ignoredClick" = "앞서 같은 항목을 클릭했지만 반응이 없었습니다";
+"refusal.movedWindows" = "이 앱에서 앞서 실행한 작업 때문에 창 순서가 바뀌었습니다";
 "stop.humanTookFocus" = "사용자가 이 창을 사용하기 시작했습니다";
 "stop.focusUnknown" = "사용자가 이 창을 사용했을 수 있습니다";
 "stop.windowClosed" = "창이 닫혔습니다";
@@ -146,6 +149,10 @@
 "field.app" = "앱";
 "field.window" = "창";
 "nearby.none" = "앱이 추가로 제공한 텍스트가 없습니다.";
+"nearby.leftOut" = "앱에 텍스트가 더 있지만 여기에는 표시하지 않았습니다.";
+"nearby.hidden" = "(값 비공개)";
+"nearby.more.one" = "표시하지 않은 앱 텍스트가 1개 더 있습니다.";
+"nearby.more" = "표시하지 않은 앱 텍스트가 %1$@개 더 있습니다.";
 "nearby.unknown" = "주변 텍스트를 읽지 못했습니다.";
 "nearby.unreadable" = "주변 텍스트 중 읽지 못한 것이 있습니다.";
 "nearby.spoken" = "앱 텍스트: %1$@";

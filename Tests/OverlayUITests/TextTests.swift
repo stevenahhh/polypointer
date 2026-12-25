@@ -36,7 +36,7 @@ struct UntrustedTextTests {
     func aQuotedTextCannotEndItsQuote(text: String, inner: String) {
         let quoted = UntrustedText.quoted(text, width: 120, font: .systemFont(ofSize: 13))
         #expect(quoted.text == "\u{201C}\u{2068}\(inner)\u{2069}\u{201D}")
-        #expect(quoted.isCut == inner.hasSuffix("\u{2026}"))
+        #expect(quoted.inner == inner)
     }
 
     @Test(arguments: AppBoxTests.marks) func aMarkThatLooksLikeAQuotationMarkIsReplaced(mark: String) {

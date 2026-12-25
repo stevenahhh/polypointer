@@ -33,14 +33,14 @@ final class FakeBackend: InputBackend {
     var releases: [SeatID] { calls.withLock { $0.releases } }
 
     static let verified: Script = { _, permit throws(ActionError) in
-        try permit.authorize()
+        try permit.authorize(texts: .compared)
         return Delivery(proof: .verified(Observation("element state changed")), guardReport: .clean)
     }
 
     /// Posts one event, then fails with `error`.
     static func failingAfterDispatch(_ error: ActionError) -> Script {
         { _, permit throws(ActionError) in
-            try permit.authorize()
+            try permit.authorize(texts: .compared)
             throw error
         }
     }
@@ -88,17 +88,17 @@ final class GestureBackend: InputBackend {
             log.withLock { $0.inFlight = false }
             finished.fire()
         }
-        try permit.authorize()
+        try permit.authorize(texts: .compared)
         log.withLock { $0.events.append("down") }
         if pause == .afterLastEvent {
-            try permit.authorize()
+            try permit.authorize(texts: .compared)
             log.withLock { $0.events.append("up") }
         }
         started.fire()
         await resume.wait()
         if pause == .midGesture {
             do throws(ActionError) {
-                try permit.authorize()
+                try permit.authorize(texts: .compared)
                 log.withLock { $0.events.append("up") }
             } catch {
                 log.withLock { $0.lateError = error }

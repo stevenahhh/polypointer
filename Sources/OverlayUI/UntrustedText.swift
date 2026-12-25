@@ -150,10 +150,10 @@ enum UntrustedText {
     }
 
     /// Puts cleaned text in quotation marks and cuts it so that all of it, with both marks, takes no more than
-    /// `lines` lines of a label of this width.
-    static func quoted(_ text: String, width: CGFloat, lines: Int = 1, font: NSFont) -> (text: String, isCut: Bool) {
+    /// `lines` lines of a label of this width. `inner` is what stands between the marks.
+    static func quoted(_ text: String, width: CGFloat, lines: Int = 1, font: NSFont) -> (text: String, inner: String) {
         let kept = cut(text) { isDrawn(quote($0), width: width, lines: lines, font: font) }
-        return (quote(kept), kept.hasSuffix(ellipsis))
+        return (quote(kept), withApostrophes(kept))
     }
 
     /// The same for a `raw` path, without its middle where it is too long.
@@ -173,14 +173,16 @@ enum UntrustedText {
         0x3003, 0xA78B, 0xA78C,
     ]).union(0x2B9...0x2BD).union(0x2F4...0x2F6).union(0x2032...0x2037).union(0x275B...0x2760).union(0x276E...0x276F).union(0x1F676...0x1F678)
 
-    /// Marks of the text itself become apostrophes, so it does not seem to end its quote.
-    static func quote(_ text: String) -> String {
+    static func quote(_ text: String) -> String { "\u{201C}\(isolated(withApostrophes(text)))\u{201D}" }
+
+    /// In the place of its own quotation marks, so a text does not seem to end its quote.
+    private static func withApostrophes(_ text: String) -> String {
         var inner = String.UnicodeScalarView()
         for scalar in text.unicodeScalars {
             let isMark = scalar.properties.isQuotationMark || lookAlikes.contains(scalar.value)
             if !isMark || inner.last != "'" { inner.append(isMark ? "'" : scalar) }
         }
-        return "\u{201C}\(isolated(String(inner)))\u{201D}"
+        return String(inner)
     }
 
     /// Whether a label of this width shows all of `text` on so many lines.

@@ -46,7 +46,7 @@ enum SeatTool: String, CaseIterable {
         the person approved, but right before the action the target or the texts around it were not the \
         approved ones any more, or could not be read. Nothing was done and the approval is used up. Observe \
         again; if the action is still right, repeat it, and the person is asked again. surroundings_unknown \
-        means that the person would have to approve the action, but not everything it may be about can be read, \
+        means that not everything the action may be about can be read, \
         for example because the page or a list with check boxes is too long or more than 50 rows are selected. Nothing was done. \
         Repeating it does not help while the window shows this much; select fewer rows or make the window show \
         less. \

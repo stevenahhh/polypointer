@@ -25,7 +25,8 @@ enum SeatTool: String, CaseIterable {
         was sent too, whatever the reason. In both cases look at the window with observe before you do \
         anything else, and do not simply repeat the action. "refused" and "denied" mean that nothing was \
         done, and so does an error without a receipt. "denied" means that the person refused or did not \
-        answer. Every receipt has a number. earlier_receipts \
+        answer. With person_asked false they were not asked, because they refused the same action a few minutes \
+        ago. Do not repeat it: do something else, or tell them what you need. Every receipt has a number. earlier_receipts \
         lists actions whose own result may not have reached you, for example because you cancelled the \
         call: each ended as it says, and the same number is the same action.
         Some reasons in receipts: person_focus_unknown means that the person may be in your window and it \

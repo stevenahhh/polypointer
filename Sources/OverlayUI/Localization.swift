@@ -65,6 +65,8 @@ enum Message: String, CaseIterable, Sendable {
     case outcomeUncertain = "outcome.uncertain"
     case outcomeRefused = "outcome.refused"
     case outcomeDenied = "outcome.denied"
+    case outcomeNotShown = "outcome.notShown"
+    case reasonDeniedBefore = "outcome.notShown.reason"
     case outcomeUnanswered = "outcome.unanswered"
     case outcomeStopped = "outcome.stopped"
     case refusalHumanPresent = "refusal.humanPresent"

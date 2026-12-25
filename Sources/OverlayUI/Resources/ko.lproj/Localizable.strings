@@ -57,6 +57,8 @@
 "outcome.uncertain" = "결과를 확인하지 못함";
 "outcome.refused" = "실행하지 않음";
 "outcome.denied" = "사용자가 허용하지 않음";
+"outcome.notShown" = "다시 요청했지만 표시하지 않음";
+"outcome.notShown.reason" = "조금 전에 허용하지 않은 작업입니다";
 "outcome.unanswered" = "제한 시간 안에 응답 없음";
 "outcome.stopped" = "정지됨";
 "refusal.humanPresent" = "사용자가 이 창을 사용하고 있었습니다";

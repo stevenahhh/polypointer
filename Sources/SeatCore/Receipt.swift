@@ -90,6 +90,8 @@ public struct ActionReceipt: Hashable, Sendable {
         case uncertain(Observation)
         case refused(Refusal)
         case denied(ConfirmationReason)
+        /// The human was not asked, because they denied the same a short time ago.
+        case deniedBefore(ConfirmationReason)
         /// Interrupted. `eventsPosted` counts the events the permit authorized before the
         /// interruption; when it is not zero the action may have taken effect.
         case stopped(StopCause, eventsPosted: Int)

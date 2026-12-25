@@ -474,6 +474,15 @@ import Testing
         try await host.stop()
     }
 
+    @Test func anAgentLearnsWhenThePersonWasNotAskedAgain() async throws {
+        for (answer, asked) in [(ConfirmationAnswer.denied, Value?.none), (.deniedBefore, false)] {
+            let host = try await Host(risk: .risky, answer: answer), client = try await host.seated(FakeCatalog.first)
+            let receipt = try await client.click()
+            #expect(receipt["outcome"] == "denied" && receipt["reason"] == "risky_action" && receipt["person_asked"] == asked)
+            try await host.stop()
+        }
+    }
+
     @Test func anAgentCanRaiseTheRiskButNeverLowerIt() async throws {
         let backend = FakeBackend()
         let safe = try await Host(backend: backend)

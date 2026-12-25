@@ -57,6 +57,8 @@
 "outcome.uncertain" = "Result not confirmed";
 "outcome.refused" = "Not carried out";
 "outcome.denied" = "You did not allow it";
+"outcome.notShown" = "Asked again, not shown";
+"outcome.notShown.reason" = "you did not allow it before";
 "outcome.unanswered" = "Not answered in time";
 "outcome.stopped" = "Stopped";
 "refusal.humanPresent" = "you were using this window";

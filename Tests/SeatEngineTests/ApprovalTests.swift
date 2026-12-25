@@ -29,6 +29,16 @@ private let pointerDrag = Fixture.pointerDrag
         #expect(try await within { await host.engine.perform(scroll, seat: seat) }.outcome == verifiedClick)
     }
 
+    /// The prompt can answer for a human who denied the same a short time ago.
+    @Test func aDenialWithoutAQuestionIsToldApart() async throws {
+        let backend = FakeBackend(.accessibility)
+        for (answer, outcome) in [(ConfirmationAnswer.denied, ActionReceipt.Outcome.denied(.risk(.risky))), (.deniedBefore, .deniedBefore(.risk(.risky)))] {
+            let h = try Harness([backend], classifier: FixedRisk(level: .risky), gate: RecordingGate(answer))
+            #expect(try await h.perform(click, try await h.seat()).outcome == outcome)
+        }
+        #expect(backend.performCount == 0)
+    }
+
     @Test func declaredRiskCanOnlyRaiseTheLevel() async throws {
         let backend = FakeBackend(.accessibility)
         let risky = try Harness([backend], classifier: FixedRisk(level: .risky))

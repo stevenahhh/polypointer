@@ -123,6 +123,8 @@ private final class Targets: EventTargets {
         var lastError: ActionError?
         var proof = Proof.verified(Observation("changed"))
         var comparesTexts = true
+        /// How long ago the look ended when the engine is asked.
+        var age = Duration.zero
         var duringLast: @Sendable () async -> Void = {}
         var duringEffect: @Sendable () async -> Void = {}
     }
@@ -131,7 +133,7 @@ private final class Targets: EventTargets {
         let state: State
         let texts: TextsLook
         var identity: String { state.identity }
-        var endedAt: Moment { StillClock().now }
+        var endedAt: Moment { Moment(sinceOrigin: .zero - state.age) }
         var point: CGPoint { CGPoint(x: 5, y: 6) }
         func again(until deadline: Moment) async throws(ActionError) -> any EventLook {
             await state.duringLast()
@@ -249,6 +251,15 @@ private extension Result where Success == Delivery, Failure == ActionError {
             blind.targets.change { $0.comparesTexts = false }
             #expect(await blind.perform(intent, isApproved: true).error == .notDispatched(.textsNotCompared))
             #expect(blind.record.all == [] && blind.validity.events == 0)
+        }
+    }
+
+    @Test func aLookThatIsTooOldIsNotActedOn() async {
+        for intent in [click, .scroll(element, dx: 0, dy: 30)] {
+            let h = Harness()
+            h.targets.change { $0.age = EventTicket.life }
+            #expect(await h.perform(intent).error == .notDispatched(.surroundingsChanged))
+            #expect(h.record.all == [] && h.validity.events == 0)
         }
     }
 

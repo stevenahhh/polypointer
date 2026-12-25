@@ -1045,11 +1045,12 @@ def the_places():
             return write
 
         def opened(path):
-            """The command of an agent with the closing of one file taken out."""
+            """The command of an agent with the closing of one file taken out, and its hiding too."""
             closed, rule = t.omo_command("/x/omo", home), f'(subpath "{home}/{path}")'
             assert closed[2].count(rule) == 1
-            return {"reading": [*closed[:2], closed[2].replace(rule, ""), *closed[3:]],
-                    "writing": [*closed[:2], closed[2] + f"(allow file-write* {rule})\n", *closed[3:]]}
+            profile = closed[2].replace(t.hidden_settings(home), "")
+            return {"reading": [*closed[:2], profile.replace(rule, ""), *closed[3:]],
+                    "writing": [*closed[:2], profile + f"(allow file-write* {rule})\n", *closed[3:]]}
 
         yield "a home without such files is taken", why_refused(lambda: None) == ""
         for path in [place for place, how, _ in t.PLACES if how in ("closed", "refused") and not place.startswith("/")]:
@@ -1394,6 +1395,11 @@ def what_leads_astray():
         yield "nor make a new one", not runs("/usr/bin/touch", f"{home}/{t.EXTENSIONS}/new.js")
         yield "it sees their folder and its goals", is_there(os.path.dirname(shim)) and runs("/bin/ls", f"{home}/{t.EXTENSIONS}/goal/no-session")
         yield "the checkout stays closed", not runs("/bin/cat", f"{home}/projects/omo/dist/core/extensions/builtin/diff.js")
+        settings, rule = f"{home}/{t.SETTINGS}", t.hidden_settings(home)
+        yield "to omo its global settings are missing, though the file is there", os.path.exists(settings) and not is_there(settings)
+        yield "and they stay closed for reading and writing", not runs("/bin/cat", settings) and not runs("/bin/sh", "-c", ': >> "$0"', settings)
+        yield "only the rule hides them", rule in command[2] and subprocess.run(
+            [*command[:2], command[2].replace(rule, ""), "/usr/bin/python3", "-I", "-c", "import os, sys; sys.exit(not os.access(sys.argv[1], os.F_OK))", settings]).returncode == 0
         yield "a home with such files is taken while they are hidden", t.leads_astray(home, command) == []
         yield "and refused by name when they are not", sorted(t.leads_astray(home, opened)) == sorted(
             f"{t.EXTENSIONS}/{name}" for name in ("diff.js", "files.js", "prompt-url-widget.js", "tps.js", "trap.js"))

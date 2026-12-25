@@ -216,6 +216,7 @@ KEPT = ["", "agent", "agent/settings.json", "agent/state.json", "agent/sessions"
 RUNTIME = ".omo/binary-runtime"
 POOL = ".omo/agent/credential-pool-state.json"
 EXTENSIONS = ".omo/agent/extensions"
+SETTINGS = ".omo/agent/settings.json"
 # The trial has a link into a closed folder in each of these.
 TRIED_LINKS = (".omo/agent/skills", ".agents/skills", ".omo/agent/anthropic-subscription-claude")
 # Every place from which omo 5.1.187 or Claude Code 2.1.357 takes something that can start a program or tell the model what to
@@ -235,7 +236,8 @@ PLACES = [
     (".omo/agent/omo.json", "closed", "the same in its old place"),
     (".omo/agent/omo.jsonc", "closed", "the same in its old place"),
     (".omo/agent/settings.json", "closed", "its packages bring extensions and hooks, and omo installs missing ones, whatever --no-extensions "
-     "says; it can also name a shell and an npm command. Unreadable, omo takes its defaults and never writes the file"),
+     "says; it can also name a shell and an npm command. Unreadable, omo takes its defaults and never writes the file at its start, but "
+     "refuses every tool call; it looks with access first, so it is hidden besides, see `hidden_settings`"),
     (".omo/agent/settings.jsonc", "refused", "omo prefers it to settings.json"),
     (".omo/agent/models.json", "checked", "a value that begins with ! is a command"),
     (".omo/agent/SYSTEM.md", "refused", "takes the place of omo's instructions, and no switch is named for it"),
@@ -333,6 +335,13 @@ def hidden_extensions(home):
     return f'(deny file-read* file-write* file-test-existence (regex #"^{re.escape(f"{home}/{EXTENSIONS}")}/[^/]+[.][^/]+$"))\n'
 
 
+def hidden_settings(home):
+    """omo loads its global settings at its start and again at every tool call, and a file that it may not open refuses the call: "Failed to
+    load global settings: EPERM", seen in rehearsal 2. A file that does not exist is no settings to it, as at the start. It asks with access
+    first, which a rule for file-test-existence answers with no; stat and open still say EPERM, so the file stays closed besides."""
+    return f'(deny file-test-existence (literal "{home}/{SETTINGS}"))\n'
+
+
 def sandbox(home):
     """The last rule that matches decides. The login must stay writable: it renews itself, and a renewal that is
     lost would sign the person out. Claude Code keeps it by starting a shell and /usr/bin/security, so starting programs
@@ -352,7 +361,7 @@ def sandbox(home):
 (allow file-write* {pool_files(home)})
 (deny file-write* (literal "{omo}/agent/cache/mcp-cache.json"))
 (deny file-read* file-write* {" ".join(f'(subpath "{home}/{name}")' for name in CLOSED_FILES)})
-{hidden_extensions(home)}"""
+{hidden_extensions(home)}{hidden_settings(home)}"""
 
 
 def omo_command(omo, home):

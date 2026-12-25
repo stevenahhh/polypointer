@@ -110,6 +110,8 @@ enum OverlayCheck {
         let row = CGRect(x: 1220, y: 69, width: 251, height: 24), spots = OverlayPoster.points(of: row)
         check("10c: every point that is tried lies on the item, the middle first", spots.first == CGPoint(x: row.midX, y: row.midY)
             && Set(spots.map(\.x)).count == 5 && spots.allSatisfy(row.insetBy(dx: 10, dy: 5).contains))
+        check("10a: a submenu that did not open and one that did not report it are told apart", SubmenuStep(isOpen: true, ownMenuWindows: 2) == .open
+            && SubmenuStep(isOpen: false, ownMenuWindows: 1) == .notOpened && SubmenuStep(isOpen: false, ownMenuWindows: 2) == .notSeen)
         check("no shortcut in the menu", OverlayCases.shortcut(in: "Stop All Agents") == nil)
 
         checkSecureInput(check)

@@ -396,6 +396,15 @@ final class OverlayPoster {
         return length > 0 ? String(decoding: buffer.prefix(Int(length)), as: UTF8.self) : nil
     }
 
+    /// Windows of ProbeDriver on the screen at the level of menus.
+    static func ownMenuWindows() -> Int {
+        let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
+        return list.count {
+            ($0[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == getpid()
+                && ($0[kCGWindowLayer as String] as? NSNumber)?.intValue == NSWindow.Level.popUpMenu.rawValue
+        }
+    }
+
     /// Points of a menu item to try, the middle first. Something that covers one part of it need not cover another.
     static func points(of item: CGRect) -> [CGPoint] {
         [0.5, 0.25, 0.75, 0.1, 0.9].map { CGPoint(x: item.minX + item.width * $0, y: item.midY) }

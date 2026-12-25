@@ -55,6 +55,16 @@ enum StopSituation: String, CaseIterable {
     var isOwnMenu: Bool { self == .ownMenu || self == .ownSubmenu }
 }
 
+/// How far the case got with opening the submenu.
+enum SubmenuStep: String {
+    case menuClosed = "the menu did not open", noItem = "the item was not found", covered = "the window at the item is not of ProbeDriver"
+    case notPosted = "the click was not posted", notOpened = "clicked, but no second menu window appeared"
+    case notSeen = "clicked, and a second menu window is there, but the submenu did not report that it opened", open = "open"
+
+    /// After the click. The window server shows a second window of a menu whether or not the submenu reported it.
+    init(isOpen: Bool, ownMenuWindows: Int) { self = isOpen ? .open : ownMenuWindows > 1 ? .notSeen : .notOpened }
+}
+
 /// What a trial showed. A bound that was missed makes it a failure. Something that could not be
 /// measured, above all an event that never arrived, makes it invalid: it proves nothing.
 struct Outcome {
@@ -582,12 +592,19 @@ final class OverlayCases {
 
     /// Opens the own menu and clicks the item with the submenu.
     private func openSubmenu() async -> Bool {
+        var step = SubmenuStep.menuClosed
+        defer { log.note("submenu", detail: ["step": step.rawValue]) }
         guard let submenu = stage.submenu, await stage.openMenu() else { return false }
-        guard let (point, window) = await onScreen(submenu.item.title, "10a").spot else { return false }
+        let (frame, spot) = await onScreen(submenu.item.title, "10a")
+        step = frame == nil ? .noItem : .covered
+        guard let (point, window) = spot else { return false }
+        step = .notPosted
         guard poster.half(isDown: true, at: point, on: window, .tagged, .hid) else { return false }
         await OverlayStage.delivered()
         _ = poster.half(isDown: false, at: point, on: window, .tagged, .hid)
-        return await OverlayStage.wait(1) { submenu.isOpen && self.stage.menuIsOpen }
+        let isOpen = await OverlayStage.wait(1) { submenu.isOpen && self.stage.menuIsOpen }
+        step = SubmenuStep(isOpen: isOpen, ownMenuWindows: OverlayPoster.ownMenuWindows())
+        return isOpen
     }
 
     /// Where an item of the open menu is, and the window it is in. The menu is announced and has its items before its

@@ -364,6 +364,35 @@ struct HostilePageTests {
         }
     }
 
+    /// The person's own words beside those of the agent stay theirs, however the text got in.
+    @Test(arguments: [
+        ("<input class=at aria-label=Note value=hunter2>", "", nil), ("<textarea class=at aria-label=Note>hunter2</textarea>", "", nil),
+        ("<input class=at aria-label=Note value=hunter2>", "this.setSelectionRange(0,3)", nil),
+        ("<input class=at aria-label=Note value=hunter2>", "this.select()", "x"), ("<input class=at aria-label=Note>", "", "x"),
+    ] as [(String, String, String?)])
+    func typingTellsNothingThatWasThereBefore(html: String, onFocus: String, told: String?) async throws {
+        try await Self.on(html + "<script>document.querySelector('.at').onfocus=function(){\(onFocus)}</script>") { live in
+            let result = try await live.perform(.typeText("x", into: .element(try await live.element("Note").ref)))
+            #expect(!result.text.contains("hunter"))
+            let after = try await live.element("Note")
+            #expect(after.value == told && after.hasValue)
+            _ = try await live.perform(.typeText("y", into: nil))
+            #expect(try await live.element("Note").value?.contains("h") != true)
+        }
+    }
+
+    @Test(arguments: [
+        ("<input id=t aria-label=Note value=hunter2>", "t.type='button'"), ("<div contenteditable aria-label=Note><textarea>hunter2</textarea></div>", "0"),
+    ])
+    func aValueDoesNotComeOutAsSomethingElse(html: String, change: String) async throws {
+        try await Self.on(html) { live in
+            _ = try await live.driver.observe(live.window)
+            _ = try await live.page("(\(change),1)")
+            let seen = try await live.driver.observe(live.window).elements
+            #expect(!seen.contains { "\($0.label ?? "") \($0.value ?? "")".contains("hunter2") })
+        }
+    }
+
     // MARK: Passwords
 
     @Test func aFormerPasswordInAShadowRootStaysSecret() async throws {

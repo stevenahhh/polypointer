@@ -105,11 +105,13 @@ enum PageScript {
         if (!['data', 'value', 'text'].includes(name)) return attribute(node, name) || '';
         for (let at = isElement(node) ? node : parentOf(node); at; at = parentOf(at)) if (isElement(at) && everSecure.has(at)) return '';
         const closest = isElement(node) ? node : parentOf(node);
+        // Nor what a field held that is a button by now, or the text that a text area began with.
+        if (wereFields.has(closest) || (closest !== node && tagOf(closest) === 'textarea')) return '';
         return closest && isElement(closest) && hides(closest) ? '' : get(node, name) || '';
       };
-      // What the agent itself typed into a field, as the field took it. Every other value stays here: outside, a field
-      // has a value or none. The number of its changes is enough to compare it.
-      const typed = new WeakMap(), versions = new WeakMap();
+      // The value of a field that came from the agent as a whole. Every other value stays here: outside, a field has a
+      // value or none. The number of its changes is enough to compare it.
+      const typed = new WeakMap(), versions = new WeakMap(), wereFields = new WeakSet();
       const versionOf = (el) => {
         const now = JSON.stringify([get(el, 'value'), get(el, 'checked'), get(el, 'selectedIndex')]), last = versions.get(el);
         if (last?.now !== now) versions.set(el, { now, count: (last?.count ?? 0) + 1 });
@@ -256,6 +258,7 @@ enum PageScript {
       const describe = (el) => {
         const role = roleOf(el);
         if (!role) return null;
+        if (isTextField(el)) wereFields.add(el);
         return { el, role, label: nameOf(el, role), value: hides(el) ? null : valueOf(el, role), secure: isMasked(el), filled: isTextField(el) && get(el, 'value') !== '' };
       };
 
@@ -930,12 +933,14 @@ enum PageScript {
           before = get(el, 'value').slice(0, get(el, 'selectionStart'));
           after = get(el, 'value').slice(get(el, 'selectionEnd'));
         }
-        expected = { el, text: before === null ? null : plain(before + text + after) };
+        // Whether nothing stays in the field but what the agent typed.
+        const isOwn = before + after === '' || (typed.has(el) && typed.get(el) === get(el, 'value'));
+        expected = { el, isOwn, text: before === null ? null : plain(before + text + after) };
         return {};
       };
       const textArrived = () => {
-        const { el, text } = expected, isThere = text !== null && !hides(el) && plain(held(el)) === text;
-        if (isThere && isTextField(el)) typed.set(el, get(el, 'value'));
+        const { el, text, isOwn } = expected, isThere = text !== null && !hides(el) && plain(held(el)) === text;
+        if (isThere && isOwn && isTextField(el)) typed.set(el, get(el, 'value'));
         return isThere;
       };
 

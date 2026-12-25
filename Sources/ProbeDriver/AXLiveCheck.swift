@@ -254,6 +254,23 @@ enum AXLiveCheck {
         check("no text of an app is in a logged finding", !"\(row)".contains("ax-live-dry"))
         check("the case is asked for by --dry only", AXLive.parse(["--dry"]) == nil)
 
+        // Before round 1 the window has to look the same twice in a row.
+        func settle(_ looks: [[String]?], over: Int = 100) async -> (looks: Int, isSettled: Bool) {
+            var next = looks[...], asked = 0
+            return await AXLiveSettle.wait(
+                look: { next.popFirst() ?? nil }, pause: {}, isOver: { asked += 1; return asked >= over })
+        }
+        let fifteen = ["AXWindow ", "AXButton Press", "AXGroup "], sixteen = fifteen + ["AXGroup "]
+        let settledTwice = await settle([fifteen, fifteen])
+        check("two equal looks settle the window at once", settledTwice.isSettled && settledTwice.looks == 2)
+        let late = await settle([fifteen, sixteen, sixteen])
+        check("a part that comes between two looks does not settle the window until it is there", late.isSettled && late.looks == 3)
+        let grows = await settle([fifteen, sixteen, fifteen, sixteen, fifteen, sixteen], over: 5)
+        check("a window that keeps changing never settles, and the wait ends", !grows.isSettled && grows.looks == 5)
+        let unreadLooks = await settle([nil, nil, fifteen, nil, fifteen, fifteen])
+        check("a look that could not read is equal to nothing", unreadLooks.isSettled && unreadLooks.looks == 6)
+        check("a window that could not be read at all never settles", !(await settle([nil, nil, nil], over: 3)).isSettled)
+
         Run.say("ax-live self-check: \(count - failed) of \(count) checks passed")
         return failed == 0 ? ExitCode.ok : ExitCode.failure
     }

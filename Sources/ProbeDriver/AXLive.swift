@@ -265,6 +265,17 @@ enum AXLive {
         look: (Int) async throws -> (state: ProbeEvent, holds: [String: Bool])
     ) async throws -> Int32 {
         let session = rig.session
+        let began = ProcessInfo.processInfo.systemUptime
+        let settled = await AXLiveSettle.wait(
+            look: { await agent.signature() }, pause: { try? await Task.sleep(for: AXLiveSettle.pause) },
+            isOver: { ProcessInfo.processInfo.systemUptime - began > AXLiveSettle.seconds })
+        let waited = ((ProcessInfo.processInfo.systemUptime - began) * 1000).rounded()
+        log.note("settled", detail: ["looks": settled.looks, "waitedMs": waited, "isSettled": settled.isSettled])
+        guard settled.isSettled else {
+            Run.say("ax-live: window B kept changing for \(AXLiveSettle.seconds) s, so no round began")
+            log.finish(detail: ["passedBatches": 0, "rounds": 0])
+            return ExitCode.failure
+        }
         var passed = 0, rounds = 0, mark = session.mark
         for (number, size) in sizes.enumerated() {
             let (before, holds) = try await look(mark), mainBefore = await rig.hands.mainWindow()
@@ -350,6 +361,12 @@ enum AXLive {
         }
 
         func leave() async { _ = await host.engine.closeSeat(seat) }
+
+        /// What the driver shows of window B, without the values that a round changes. Nil when it cannot be read.
+        func signature() async -> [String]? {
+            guard let content = try? await accessibility.observe(window) else { return nil }
+            return content.elements.map { "\($0.role) \($0.label ?? "")" }
+        }
 
         /// Observes B and returns the first element of that role, and name if given.
         func element(_ role: String, named name: String? = nil) async throws(FocusMissing) -> ElementRef {

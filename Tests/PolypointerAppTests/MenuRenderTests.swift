@@ -27,6 +27,7 @@ struct MenuRenderTests {
         var waiting: Set<SeatID> = []
         var held: [ConnectionPace.Held] = []
         var answered: [AnsweredApp] = []
+        var paused: [PausedApp] = []
         var hotKey = StopHotKey.Status.registered(KeyCombination.stopCandidates[0], wanted: KeyCombination.stopCandidates[0])
         var connections = AppMenu.Connections.open
         var missing: [OverlayUI.Permission] = []
@@ -89,6 +90,10 @@ struct MenuRenderTests {
             State(caption: "No stop shortcut is free", hotKey: .unavailable),
             State(caption: "Agents cannot connect", connections: .refused(.notSigned)),
             State(caption: "This version cannot act", canAct: false),
+            State(
+                caption: "Clicks in an app are paused", snapshot: engine([EngineSnapshot.Seat(id: agents[0], lease: editor, runningAction: nil)]),
+                outcomes: [.refused(.clicksDisturbedPerson)], paused: [PausedApp(identifier: "com.example.editor", name: "Editor")]
+            ),
         ]
     }()
 
@@ -111,7 +116,7 @@ struct MenuRenderTests {
         let model = MenuModel(
             board: SeatBoard(snapshot: state.snapshot, traces: traces), waiting: state.waiting, heldBack: state.held, names: names, hotKey: state.hotKey,
             isAsking: !state.waiting.isEmpty, unanswered: state.unanswered, missing: state.missing, problem: app.problem,
-            answered: state.answered
+            answered: state.answered, paused: state.paused
         )
         menu.show(model)
         let button = NSButton()
@@ -123,7 +128,12 @@ struct MenuRenderTests {
     private func tree(_ menu: NSMenu, _ indent: String = "", known: inout [String]) -> [String] {
         menu.items.flatMap { item -> [String] in
             if item.isSeparatorItem { return [indent + "----"] }
-            let image = item.image == nil ? "" : item.identifier == MenuPart.agent ? "(cursor) " : "(!) "
+            let image = switch item.identifier {
+            case _ where item.image == nil: ""
+            case MenuPart.agent: "(cursor) "
+            case MenuPart.pausedApp: "(pause) "
+            default: "(!) "
+            }
             let marks = (item.state == .on ? "[x] " : "") + image
             let key = item.shortcut.map { "  {\($0)}" } ?? ""
             let tip = item.toolTip.map { "  {tooltip: \($0)}" } ?? ""
@@ -146,6 +156,7 @@ struct MenuRenderTests {
         [disabled]  the system draws the item dimmed, and it cannot be chosen
         [x]         a checkmark
         (!)         a warning triangle
+        (pause)     a pause symbol
         (cursor)    the mark of the agent's cursor in its color
         {...}       a shortcut in the menu's own column. A shortcut inside a title is only text.
         >           an item of the submenu above

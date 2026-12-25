@@ -24,7 +24,7 @@ protocol PromptSurface: AnyObject {
 /// button of the prompt that is on screen, answer; everything else that ends a prompt denies.
 @MainActor
 public final class PromptCenter: ConfirmationPrompt {
-    static let limits: [PromptSubject.Kind: Int] = [.action: EngineLimits.maxSeats, .newApp: 4, .resume: 1]
+    static let limits: [PromptSubject.Kind: Int] = [.action: EngineLimits.maxSeats, .newApp: 4, .resume: 1, .pausedApp: 1]
     /// A click this soon after a prompt appears or moves was aimed at what was there before.
     static let settleTime: TimeInterval = 0.5
     /// Nothing is on screen for this long between two prompts, so nobody takes the second for the first.

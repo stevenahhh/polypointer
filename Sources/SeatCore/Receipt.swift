@@ -36,7 +36,7 @@ public enum Refusal: Hashable, Sendable {
     /// background, so another one would not help.
     case ignoresBackgroundClicks
     /// At the time of an earlier event into this app, the app in front or the order of the windows changed. It gets no
-    /// more as long as Polypointer runs.
+    /// more until the human allows it again or Polypointer is started again.
     case clicksDisturbedPerson
     /// The app needs too long to tell all elements of the window, so nothing in it can be checked before an
     /// action. Observing again does not help.

@@ -218,7 +218,7 @@ struct PromptContentTests {
         let again = content(.action(Fixture.request(label: "Delete", textsChanged: true)))
         let reason = PromptContent.Reason(text: Localizer(preferences: ["en"])(.promptTextsChanged))
         #expect(again.reasons.first == reason && again.reasons.count == 2)
-        for subject in [PromptSubject.action(Fixture.request(label: "Delete")), .newApp(Fixture.app(.unproven)), .resume] {
+        for subject in Fixture.prompts {
             #expect(!content(subject).reasons.contains(reason))
         }
     }

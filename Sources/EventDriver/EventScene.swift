@@ -107,7 +107,7 @@ public final class EventMemory: Sendable {
     /// Apps that get no more events, because something changed for the person at the time of one.
     public var pausedApps: Set<String> { state.withLock { $0.paused } }
 
-    /// Only for a choice of the person. Nothing offers it yet.
+    /// Only for a choice of the person.
     public func allowAgain(_ app: String) { state.withLock { _ = $0.paused.remove(app) } }
 
     func isPaused(_ app: String) -> Bool { state.withLock { $0.paused.contains(app) } }

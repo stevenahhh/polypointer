@@ -95,7 +95,11 @@ final class Composition {
             control, OverlayWindows(listings: listings), engineLimits, serverLimits.promptTimeout, AppPart(
                 problem: { menu.problem },
                 command: Bundle.main.bundleURL.appending(path: "Contents/Helpers/SeatRelay").path(percentEncoded: false),
-                pageClosed: edges.firstStart.end, takeBack: { decisions.takeBack($0) }, items: { menu.items() }
+                pageClosed: edges.firstStart.end, takeBack: { decisions.takeBack($0) },
+                pausedApps: {
+                    (drivers.pauses?.pausedApps ?? []).sorted().map { PausedApp(identifier: $0, name: listings.name(ofApp: $0)) }
+                },
+                allowAgain: { drivers.pauses?.allowAgain($0.identifier) }, items: { menu.items() }
             )
         )
         menu.onChange = { [weak overlay] in overlay?.refresh() }

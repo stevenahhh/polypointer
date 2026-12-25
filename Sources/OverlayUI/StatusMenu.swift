@@ -4,6 +4,7 @@ import AppKit
 package enum MenuPart {
     package static let stuckInput = NSUserInterfaceItemIdentifier("menu.stuckInput")
     package static let agent = NSUserInterfaceItemIdentifier("menu.agent")
+    package static let pausedApp = NSUserInterfaceItemIdentifier("menu.pausedApp")
 }
 
 /// The menu bar menu. The status, stop and resume items never change place, so a click aimed at
@@ -17,6 +18,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     private let resume: @MainActor () -> Void
     private let openPermissions: @MainActor () -> Void
     private let openConnect: @MainActor () -> Void
+    private let allowClicks: @MainActor (PausedApp) -> Void
     private let takeBack: @MainActor (AnsweredApp) -> Void
     private let choose: @MainActor (ConnectingApp) -> Void
     /// Items the app adds at the end, for example "Quit".
@@ -35,6 +37,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     init(
         text: Localizer, stop: @escaping @MainActor () -> Void = {}, resume: @escaping @MainActor () -> Void = {},
         openPermissions: @escaping @MainActor () -> Void = {}, openConnect: @escaping @MainActor () -> Void = {},
+        allowClicks: @escaping @MainActor (PausedApp) -> Void = { _ in },
         choose: @escaping @MainActor (ConnectingApp) -> Void = { _ in }, takeBack: @escaping @MainActor (AnsweredApp) -> Void = { _ in },
         appItems: @escaping @MainActor () -> [NSMenuItem] = { [] },
         refresh: @escaping @MainActor () -> Void = {}
@@ -44,6 +47,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         self.resume = resume
         self.openPermissions = openPermissions
         self.openConnect = openConnect
+        self.allowClicks = allowClicks
         self.takeBack = takeBack
         self.choose = choose
         self.appItems = appItems
@@ -194,10 +198,18 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     /// Never dimmed, also when all it can do is say what to do.
     private func warningItem(_ warning: MenuModel.Warning) -> NSMenuItem {
         let item = NSMenuItem()
-        configure(item, title: warning.title, action: warning.cure == .openPermissions ? #selector(permissionsPressed) : nil)
+        configure(item, title: warning.title, action: nil)
         item.subtitle = warning.detail
         item.image = NSImage(systemSymbolName: "exclamationmark.triangle.fill", accessibilityDescription: nil)
-        if warning.cure == .reopenApp { item.identifier = MenuPart.stuckInput }
+        switch warning.cure {
+        case .openPermissions: item.action = #selector(permissionsPressed)
+        case .reopenApp: item.identifier = MenuPart.stuckInput
+        case .allowClicks(let app):
+            item.action = #selector(pausedPressed)
+            // Nothing is wrong here that the person must put right.
+            item.image = NSImage(systemSymbolName: "pause.circle.fill", accessibilityDescription: nil)
+            (item.identifier, item.representedObject) = (MenuPart.pausedApp, app)
+        }
         return item
     }
 
@@ -227,6 +239,10 @@ final class StatusMenu: NSObject, NSMenuDelegate {
 
     @objc private func takeBackPressed(_ item: NSMenuItem) {
         if let answered = item.representedObject as? AnsweredApp { takeBack(answered) }
+    }
+
+    @objc private func pausedPressed(_ item: NSMenuItem) {
+        if let app = item.representedObject as? PausedApp { allowClicks(app) }
     }
 
     @objc private func permissionsPressed() { openPermissions() }

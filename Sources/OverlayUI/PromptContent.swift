@@ -91,6 +91,11 @@ struct PromptContent: Equatable {
             title = text(.promptResumeTitle)
             note = text(.promptResumeNote)
             (deny, approve) = (text(.promptCancel), text(.promptResume))
+        case .pausedApp(let app):
+            title = text(.promptPausedTitle)
+            reasons = [Reason(text: text(.promptPausedNote))]
+            box = AppBox([.init(label: .fieldApp, raws: [app.label])], width: width, styles: styles, text: text)
+            (deny, approve) = (text(.promptCancel), text(.promptAllowAgain))
         }
         if !hasStopShortcut, subject.kind != .action { lines.append(text(.promptNoStopShortcut, text(.menuStopAll))) }
         if box?.rows.isEmpty == false { note = text(.promptBoxNote) }

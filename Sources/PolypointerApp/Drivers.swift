@@ -20,6 +20,8 @@ struct Drivers: Sendable {
     var browser: AgentBrowser?
     /// The gated features whose code is part of this build.
     var gated: Set<Gate> = []
+    /// Which apps get no events for now. Nil without the driver that sends them.
+    var pauses: EventMemory?
 
     /// Todo 14 adds its own. Drivers that read or watch use the services and the clock of the engine. Whether events
     /// are sent comes from `report` and from nothing else.
@@ -41,11 +43,13 @@ struct Drivers: Sendable {
     ) {
         let tag = Int64.random(in: 1...Int64.max)
         guard permission.clicks, let watchdog = startWatchdog(tag) else { return }
-        backends.append(EventDriver(
+        let driver = EventDriver(
             permission: permission, targets: AccessibilityEventTargets(driver: accessibility), services: services, holds: watchdog,
             tag: tag, clock: clock
-        ))
+        )
+        backends.append(driver)
         gated.insert(.otherAppFirstMouseClick)
+        pauses = driver.memory
     }
 
     private static func startOwnWatchdog(_ tag: Int64) -> (any HoldReporting)? {

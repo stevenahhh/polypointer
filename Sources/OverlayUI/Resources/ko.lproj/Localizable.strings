@@ -43,6 +43,8 @@
 "warning.inputMonitoring" = "두 번째 마우스가 작동하지 않습니다. 권한 창에서 허용하세요.";
 "stuck.title" = "이 앱을 종료했다가 다시 여세요";
 "stuck.detail" = "%1$@. 지금은 에이전트가 이 창을 사용하지 못합니다.";
+"paused.title" = "앱 클릭 다시 허용…";
+"paused.detail" = "%1$@. 에이전트가 클릭할 때 맨 앞의 앱이나 창 순서가 바뀌었습니다.";
 "activity.idle" = "대기 중";
 "activity.approval" = "응답을 기다리는 중";
 "activity.click" = "클릭하는 중";
@@ -77,7 +79,7 @@
 "refusal.noAnswer" = "앱이 제때 응답하지 않았습니다";
 "refusal.notCompared" = "대상 주변의 텍스트를 다시 확인하지 못했습니다";
 "refusal.ignoredClick" = "앞서 같은 항목을 클릭했지만 반응이 없었습니다";
-"refusal.movedWindows" = "이 앱에서 앞서 실행한 작업 때문에 창 순서가 바뀌었습니다";
+"refusal.pausedApp" = "이 앱에서는 클릭을 중단했습니다";
 "stop.humanTookFocus" = "사용자가 이 창을 사용하기 시작했습니다";
 "stop.focusUnknown" = "사용자가 이 창을 사용했을 수 있습니다";
 "stop.windowClosed" = "창이 닫혔습니다";
@@ -110,6 +112,7 @@
 "announce.resumed" = "에이전트가 다시 작업할 수 있습니다.";
 "prompt.newApp.title" = "이 앱의 에이전트 연결을 허용할까요?";
 "prompt.resume.title" = "모든 에이전트의 작업을 재개할까요?";
+"prompt.paused.title" = "이 앱에서 에이전트의 클릭을 다시 허용할까요?";
 "prompt.risky" = "삭제, 결제, 전송으로 이어질 수 있는 작업입니다.";
 "prompt.unclassified" = "이 작업의 결과를 예측할 수 없습니다.";
 "prompt.notProven" = "이 작업의 결과를 예측할 수 없습니다.\n표시된 이름과 다른 작업일 수 있습니다.";
@@ -126,10 +129,12 @@
 "signer.team" = "개발자 팀 %1$@";
 "signer.unproven" = "확인된 개발자 없음";
 "prompt.resume.note" = "에이전트가 배정된 창에서 다시 작업합니다.";
+"prompt.paused.note" = "클릭 중에 맨 앞의 앱이나 창 순서가 바뀌어 중단했습니다.";
 "prompt.noStopShortcut" = "지금은 정지 단축키가 작동하지 않습니다.\n정지하려면 메뉴 막대에서 “%1$@”를 선택하세요.";
 "prompt.voiceOver" = "마우스나 트랙패드로 직접 클릭해 응답하세요. VoiceOver로 누른 버튼은 응답으로 받지 않습니다. VoiceOver를 버튼으로 옮기고 Fn, Control, Option, Command, F5를 함께 누르면 포인터가 버튼으로 옮겨집니다. 그다음 클릭하세요. 키보드에 Fn 키가 없거나 기능 키를 Fn 없이 쓰신다면 Fn은 빼고 누르세요.";
 "prompt.allowOnce" = "한 번 허용";
 "prompt.allowApp" = "허용";
+"prompt.allowAgain" = "다시 허용";
 "prompt.resume" = "재개";
 "prompt.deny" = "허용 안 함";
 "field.signer" = "서명자";

@@ -30,10 +30,11 @@ struct MenuModel: Equatable {
         let lines: AppLines
     }
 
-    /// Something the person has to put right.
+    /// Something that keeps agents from acting, and what the person can do about it.
     struct Warning: Equatable {
-        /// The menu leads to the permissions. The person quits and reopens an app without it.
-        enum Cure: Equatable { case openPermissions, reopenApp }
+        /// The menu leads to the permissions, and to the question about a paused app. The person quits and reopens an app
+        /// without it.
+        enum Cure: Equatable { case openPermissions, reopenApp, allowClicks(PausedApp) }
         let title: String
         let detail: String
         let cure: Cure
@@ -83,7 +84,7 @@ struct MenuModel: Equatable {
     init(
         board: SeatBoard, waiting: Set<SeatID>, heldBack: [ConnectionPace.Held], names: SeatNames, hotKey: StopHotKey.Status,
         isAsking: Bool = false, unanswered: Set<SeatID> = [], missing: [Permission] = [], problem: AppProblem? = nil,
-        answered: [AnsweredApp] = []
+        answered: [AnsweredApp] = [], paused: [PausedApp] = []
     ) {
         let text = names.text
         let stuck: [Warning] = (board.snapshot?.stuckInput ?? [:]).keys.sorted { ($0.pid, $0.windowID) < ($1.pid, $1.windowID) }.compactMap { window in
@@ -92,6 +93,9 @@ struct MenuModel: Equatable {
         }
         warnings = stuck + missing.map { permission in
             Warning(title: text(.warningMissing, text(permission.name)), detail: text(permission.warning), cure: .openPermissions)
+        } + paused.map { app in
+            let name = UntrustedText.fit(UntrustedText.clean(app.label) ?? text(.appUnknown), width: 140)
+            return Warning(title: text(.pausedTitle), detail: text(.pausedDetail, UntrustedText.isolated(name)), cure: .allowClicks(app))
         }
         seats = board.seats.map { seat in
             let slot = seat.id.slot, title = names.menuSeat(seat.id)

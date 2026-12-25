@@ -16,6 +16,9 @@ enum Fixture {
         id: 3, frame: CGRect(x: 0, y: 0, width: 1024, height: 640), visibleFrame: CGRect(x: 0, y: 38, width: 1024, height: 512)
     )
     static let request = request(label: "Send")
+    static let pausedApp = PausedApp(identifier: "com.example.editor", name: "Editor")
+    /// One prompt of each kind.
+    static let prompts: [PromptSubject] = [.action(request), .newApp(app(.unproven)), .resume, .pausedApp(pausedApp)]
 
     static func app(_ signer: ProgramSigner, name: String? = "Tool", path: String? = nil) -> ConnectingApp {
         ConnectingApp(signer: signer, claimedName: name, path: path)

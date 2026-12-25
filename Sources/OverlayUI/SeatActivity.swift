@@ -53,7 +53,7 @@ private extension Refusal {
         case .noAnswer: .refusalNoAnswer
         case .textsNotCompared: .refusalNotCompared
         case .ignoresBackgroundClicks: .refusalIgnoredClick
-        case .clicksDisturbedPerson: .refusalMovedWindows
+        case .clicksDisturbedPerson: .refusalPausedApp
         }
     }
 }

@@ -21,6 +21,11 @@ final class Listings: Sendable {
     func identity(of window: WindowRef) -> UInt64? { catalog.identity(of: window) }
 
     func remembered(_ window: WindowRef) -> WindowInfo? { last.withLock { $0[window] } }
+
+    /// What an app calls itself, as its windows said last.
+    func name(ofApp identifier: String) -> String? {
+        last.withLock { $0.values.filter { $0.bundleIdentifier == identifier }.compactMap(\.appName).min() }
+    }
 }
 
 /// The windows for the server, which hides those that an agent may not know of.

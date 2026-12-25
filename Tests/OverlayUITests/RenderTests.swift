@@ -69,8 +69,17 @@ struct RenderTests {
                 let label = $0 == "ko" ? "\u{2022} · 암호" : "\u{2022} · Password"
                 return prompt(.action(Fixture.request(label: label, intent: .pressKey, reason: .risk(.unclassified))), $0)
             },
+        ])
+    }
+
+    @Test func thePromptsThatLetAgentsGoOnFitTheirText() throws {
+        try Picture.sheet("prompts-go-on", rows: [
             Picture.row("Resume after a stop", "prompt-resume") { prompt(.resume, $0) },
             Picture.row("Resume without a stop shortcut", "prompt-resume-no-shortcut") { prompt(.resume, $0, hasStopShortcut: false) },
+            Picture.row("Clicks again in a paused app", "prompt-paused") { prompt(.pausedApp(Fixture.pausedApp), $0) },
+            Picture.row("The same, with a name that poses as the prompt", "prompt-paused-pose") {
+                prompt(.pausedApp(PausedApp(identifier: "com.example.editor", name: AppTextsTests.posing(in: $0)[1])), $0)
+            },
         ])
     }
 

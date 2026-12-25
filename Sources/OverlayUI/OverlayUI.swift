@@ -86,6 +86,7 @@ public final class SeatOverlay {
             text: names.text, stop: { [weak self] in self?.stopAll() }, resume: { [weak self] in self?.askToResume() },
             openPermissions: { [weak self] in self?.openStartPage() },
             openConnect: { [weak self] in self?.openConnectWindow() },
+            allowClicks: { [weak self] in self?.askToAllowClicks(in: $0) },
             choose: { [weak self] in self?.prompts.choose($0) },
             takeBack: { [weak self] in
                 // Its next question is shown in spite of the pause after a denial.
@@ -228,6 +229,15 @@ public final class SeatOverlay {
         }
     }
 
+    /// Through the prompt for the same reason.
+    private func askToAllowClicks(in paused: PausedApp) {
+        Task {
+            guard await prompts.answer(.pausedApp(paused)) == .approved else { return }
+            app.allowAgain(paused)
+            updateMenu()
+        }
+    }
+
     /// The engine sends no event for a stop or resume that changes nothing.
     private func refreshed(after task: Task<Void, Never>) -> Task<Void, Never> {
         Task { [watch] in
@@ -259,7 +269,7 @@ public final class SeatOverlay {
         menu.show(MenuModel(
             board: board, waiting: prompts.waitingSeats, heldBack: prompts.heldBack, names: names, hotKey: hotKey.status,
             isAsking: prompts.openRequests > 0, unanswered: prompts.unansweredSeats, missing: permissions.missing, problem: app.problem(),
-            answered: answeredApps
+            answered: answeredApps, paused: app.pausedApps()
         ))
         startPage?.update()
     }

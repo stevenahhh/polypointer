@@ -41,15 +41,18 @@ enum PromptSubject: Hashable, Sendable {
     case action(ConfirmationRequest)
     case newApp(ConnectingApp)
     case resume
+    /// Whether agents may click there again.
+    case pausedApp(PausedApp)
 
     /// Each kind has its own places in the queue, so connecting apps cannot crowd out seats.
-    enum Kind: Hashable { case action, newApp, resume }
+    enum Kind: Hashable { case action, newApp, resume, pausedApp }
 
     var kind: Kind {
         switch self {
         case .action: .action
         case .newApp: .newApp
         case .resume: .resume
+        case .pausedApp: .pausedApp
         }
     }
 }

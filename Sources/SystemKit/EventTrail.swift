@@ -7,6 +7,8 @@ public final class EventTrail: Sendable {
     public enum Check: String, Sendable {
         case findWindow, askPoint, whatIsThere, findTarget, askControls, readTarget, findWindowAgain, checkTarget, askPerson
         case compareTexts, comparePlace, seeWindow, startWatch, ticket, post, posted
+        /// Inside `checkTarget`: the path to the element, the children and the texts of what tells its item, the element itself.
+        case checkPath, checkChildren, checkTexts, checkContent
     }
 
     public struct Step: Hashable, Sendable {

@@ -4,8 +4,6 @@ import SeatCore
 /// from the app or the page: it is data, and none of it approves anything.
 public struct RiskTarget: Hashable, Sendable {
     public struct Form: Hashable, Sendable {
-        /// Sends its fields to be stored, unlike a search.
-        public let posts: Bool
         public let asksPassword: Bool
         public let asksPayment: Bool
         /// The label of the button that Return presses in this form.
@@ -13,8 +11,7 @@ public struct RiskTarget: Hashable, Sendable {
         /// It has a written http or https address, and both the form and the button that sends it use GET.
         public let opensAddress: Bool
 
-        public init(posts: Bool, asksPassword: Bool, asksPayment: Bool, defaultButtonLabel: String?, opensAddress: Bool = false) {
-            self.posts = posts
+        public init(asksPassword: Bool, asksPayment: Bool, defaultButtonLabel: String?, opensAddress: Bool = false) {
             self.asksPassword = asksPassword
             self.asksPayment = asksPayment
             self.defaultButtonLabel = defaultButtonLabel
@@ -28,11 +25,6 @@ public struct RiskTarget: Hashable, Sendable {
         case native
         case page
         case unknown
-    }
-
-    /// Scripts that hear a click on the element.
-    public enum ClickHandlers: Hashable, Sendable {
-        case none, onElement, onAncestor, unknown
     }
 
     /// Whether the element belongs to an item of a list, such as a row or a card. There a harmless name
@@ -69,7 +61,6 @@ public struct RiskTarget: Hashable, Sendable {
     /// As the driver names it: an accessibility role such as `AXButton`, or a page role such as `button`.
     public let role: String
     public let roleOrigin: RoleOrigin
-    public let clickHandlers: ClickHandlers
     /// The driver vouches that text can be inserted without a key press. It says nothing about keys,
     /// clicks and drops: a terminal and an embedded web page look like a text field too.
     public let takesInsertedText: Bool
@@ -97,18 +88,30 @@ public struct RiskTarget: Hashable, Sendable {
     /// Nil when it is proven which control a press reaches, or when the driver does not work by proof. With a
     /// reason the person is asked, and `alsoActs` may be nil without a refusal. It never tells what the control does.
     public let unproven: Unproven?
+    /// The site of the page it is in, such as "https://example.com". Nil outside of a page.
+    public let site: String?
+    /// Stands for this one load of the page. Another load of the same address has another one, also after going back.
+    public let pageLoad: String?
+    /// A press is proven to reach this plain link, which stands in no dialog, form or other control, and all that it
+    /// does by itself is to open a http or https address of the same site. That can still act, such as logging out, and so
+    /// can a script of the page.
+    public let onlyOpensLink: Bool
+    /// Path, query and fragment of the address that a link opens. Nil for anything else.
+    public let linkAddress: String?
+    /// What a link says besides its text, such as its title. Nil when it says nothing more, and for anything else.
+    public let linkTitle: String?
 
     public init(
-        identity: String, role: String, roleOrigin: RoleOrigin, clickHandlers: ClickHandlers, takesInsertedText: Bool,
+        identity: String, role: String, roleOrigin: RoleOrigin, takesInsertedText: Bool,
         label: String?, visibleText: String?, surroundings: Surroundings, inItem: InItem,
         inDialogOrBar: InDialogOrBar, isSecure: Bool,
         isDefaultButton: Bool, submitsForm: Bool, form: Form?, alsoActs: [RiskTarget]? = nil,
-        unproven: Unproven? = nil, mayBeSecret: Bool = false, surroundingsWithValues: Surroundings? = nil
+        unproven: Unproven? = nil, mayBeSecret: Bool = false, surroundingsWithValues: Surroundings? = nil,
+        site: String? = nil, onlyOpensLink: Bool = false, linkAddress: String? = nil, linkTitle: String? = nil, pageLoad: String? = nil
     ) {
         self.identity = identity
         self.role = role
         self.roleOrigin = roleOrigin
-        self.clickHandlers = clickHandlers
         self.takesInsertedText = takesInsertedText
         self.label = label
         self.visibleText = visibleText
@@ -123,6 +126,11 @@ public struct RiskTarget: Hashable, Sendable {
         self.form = form
         self.alsoActs = alsoActs
         self.unproven = unproven
+        self.site = site
+        self.onlyOpensLink = onlyOpensLink
+        self.linkAddress = linkAddress
+        self.linkTitle = linkTitle
+        self.pageLoad = pageLoad
     }
 }
 

@@ -80,7 +80,7 @@ import Testing
         #expect(plain.inItem == false && plain.inDialogOrBar == false && plain.isSecure == false)
         #expect(plain.isDefaultButton == false && plain.submitsForm == false && plain.takesInsertedText == false)
         if case .none = plain.form {} else { Issue.record("a form is reported") }
-        #expect(plain.roleOrigin == nil && plain.clickHandlers == nil)
+        #expect(plain.roleOrigin == nil)
         #expect(try await Self.facts("Save", in: Self.app()).inDialogOrBar == true)
 
         let app = Self.app()
@@ -112,8 +112,8 @@ import Testing
             isInForm: false, asksPassword: nil, identity: "a1"
         )))
         #expect(target.surroundings == .unknown && target.inItem == .unknown && target.inDialogOrBar == .unknown)
-        #expect(target.roleOrigin == .page && target.clickHandlers == .unknown && target.submitsForm && target.isSecure)
-        #expect(target.form == RiskTarget.Form(posts: true, asksPassword: true, asksPayment: true, defaultButtonLabel: nil))
+        #expect(target.roleOrigin == .page && target.submitsForm && target.isSecure)
+        #expect(target.form == RiskTarget.Form(asksPassword: true, asksPayment: true, defaultButtonLabel: nil))
     }
 
     enum Trouble: CaseIterable { case tooLarge, ambiguousWindow, tabNotSelected, tabBar }

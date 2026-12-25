@@ -25,8 +25,22 @@ public struct ElementRiskClassifier: RiskClassifier {
     /// dialog or a row is about, not what the control does: Cancel stands beside "Delete account?" too.
     /// Continue and OK beside it ask anyway, because their names are not known as safe.
     public func classify(_ intent: Intent, context: OfferContext, by backend: BackendKind?) async -> RiskAssessment {
-        func resolve(_ target: Target?) async -> RiskTarget? { await resolver.resolve(target, in: context.window) }
+        var site: String?, pageLoad: String?
+        let rated = await rate(intent, by: backend) { target in
+            let found = await resolver.resolve(target, in: context.window)
+            if let found, found.site != nil { (site, pageLoad) = (found.site, found.pageLoad) }
+            return found
+        }
+        return RiskAssessment(
+            level: rated.level, label: rated.label, names: rated.names, identity: rated.identity, surroundings: rated.surroundings,
+            isNotProven: rated.isNotProven, isUnnamed: rated.isUnnamed, saves: rated.saves, refusal: rated.refusal, site: site,
+            pageLoad: pageLoad, followsLink: rated.followsLink
+        )
+    }
 
+    private func rate(
+        _ intent: Intent, by backend: BackendKind?, resolve: (Target?) async -> RiskTarget?
+    ) async -> RiskAssessment {
         switch intent {
         case .hover(let target), .scroll(let target, _, _):
             let found = await resolve(target)
@@ -38,7 +52,7 @@ public struct ElementRiskClassifier: RiskClassifier {
                 level: found.pressed.map(\.clickLevel).max() ?? .risky, label: Self.join(found.pressed.map(\.shownName), " + "),
                 names: found.others.isEmpty ? [] : found.pressed.compactMap(\.shownName),
                 identity: found.pressedIdentity, surroundings: found.pressedSurroundings,
-                isNotProven: found.pressed.contains { $0.unproven != nil }, isUnnamed: found.pressed.allSatisfy { $0.shownName == nil }, saves: found.pressed.contains(where: \.saves)
+                isNotProven: found.pressed.contains { $0.unproven != nil }, isUnnamed: found.pressed.allSatisfy { $0.shownName == nil }, saves: found.pressed.contains(where: \.saves), followsLink: found.followsLink
             )
         case .typeText(let text, let target):
             let found = await resolve(target)
@@ -107,10 +121,10 @@ private extension RiskTarget {
 
     var hasTextRole: Bool { Self.textRoles.contains(role) }
 
-    /// An approval counts for the element in this role and this form, with these scripts, only.
+    /// An approval counts for the element in this role and this form only.
     var approvedIdentity: String {
-        let asks = form.map { "\($0.posts) \($0.asksPassword) \($0.asksPayment)" } ?? "no form"
-        return "\(role.utf8.count):\(role) \(roleOrigin) \(clickHandlers) \(submitsForm) \(isDefaultButton) \(asks) \(identity)"
+        let asks = form.map { "\($0.opensAddress) \($0.asksPassword) \($0.asksPayment)" } ?? "no form"
+        return "\(role.utf8.count):\(role) \(roleOrigin) \(submitsForm) \(isDefaultButton) \(asks) \(identity)"
     }
 
     /// Everything a press sets off, the target first.
@@ -178,11 +192,33 @@ private extension RiskTarget {
             && visibleText != nil && !texts.isEmpty && texts.allSatisfy(RiskWords.onlyCloses)
     }
 
-    var clickLevel: RiskLevel { unproven == nil ? provenLevel : max(provenLevel, .unclassified) }
+    /// Whether the address or the title of the link says that opening it does something, whatever its name is.
+    private var actsWhenOpened: Bool { linkAddress.map(RiskWords.isRiskyAddress) == true || linkTitle.map(RiskWords.actsWhenOpened) == true }
 
-    private var provenLevel: RiskLevel {
+    /// What the address says counts like a risky word, also behind a harmless name.
+    var clickLevel: RiskLevel {
+        guard !actsWhenOpened else { return .risky }
+        return unproven == nil ? provenLevel : max(provenLevel, .unclassified)
+    }
+
+    /// A plain link, also in an item, and nothing speaks against it but a name that nobody knows. What makes it risky by its
+    /// role, its form or a word that is known, also one that is only risky in an item, keeps its level and asks every time.
+    var followsLink: Bool {
+        onlyOpensLink && site != nil && pageLoad != nil && role == "link" && roleOrigin == .native && unproven == nil && alsoActs == []
+            && inItem != .unknown && inDialogOrBar == .no && form == nil && !submitsForm && !isDefaultButton
+            && visibleText != nil && !texts.isEmpty && texts.allSatisfy(isUnknownOrHarmless)
+            && surroundings.texts != nil && !actsWhenOpened
+    }
+
+    private func isUnknownOrHarmless(_ name: String) -> Bool {
+        isHarmlessHere(name) || !(RiskWords.isSafe(name) || RiskWords.isRisky(name) || RiskWords.actsWhenOpened(name) || RiskWords.isAnswer(name))
+    }
+
+    private var provenLevel: RiskLevel { followsLink ? min(levelByName, .unclassified) : levelByName }
+
+    private var levelByName: RiskLevel {
         // The click only places the caret. The name tells what to write there, not what the click does.
-        if isText, clickHandlers == .none, !submitsForm, !isDefaultButton { return .safe }
+        if isText, !submitsForm, !isDefaultButton { return .safe }
         if saysRisky { return .risky }
         if onlyLeavesDialog { return .safe }
         if let form, form.asksPayment || form.asksPassword { return .risky }
@@ -190,7 +226,7 @@ private extension RiskTarget {
         guard Self.actionRoles.contains(role), visibleText != nil, !texts.isEmpty, texts.allSatisfy(isHarmlessHere) else { return .risky }
         if submitsForm {
             // Then it is no more than a link, and still only these words tell what the address does.
-            let onlyOpensAddress = form.map { $0.opensAddress && !$0.posts } ?? false
+            let onlyOpensAddress = form?.opensAddress ?? false
             return onlyOpensAddress && texts.allSatisfy(RiskWords.maySendForm) ? .safe : .unclassified
         }
         // What a default button agrees to stands in the dialog, not on the button.
@@ -208,7 +244,7 @@ private extension RiskTarget {
     var returnLevel: RiskLevel {
         guard isText, let form else { return .risky }
         return RiskTarget(
-            identity: identity, role: "button", roleOrigin: .unknown, clickHandlers: .unknown, takesInsertedText: false,
+            identity: identity, role: "button", roleOrigin: .unknown, takesInsertedText: false,
             label: form.defaultButtonLabel, visibleText: "", surroundings: .none, inItem: inItem,
             inDialogOrBar: inDialogOrBar, isSecure: false,
             isDefaultButton: true, submitsForm: true, form: form, unproven: unproven

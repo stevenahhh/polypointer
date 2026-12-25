@@ -106,6 +106,7 @@ private extension ConfirmationReason {
         case .risk(.risky): "risky_action"
         case .risk(.safe), .risk(.unclassified): "unclassified_action"
         case .pointerTakeover: "pointer_takeover"
+        case .followLinks: "follow_links"
         }
     }
 }

@@ -18,8 +18,13 @@ struct FocusRig {
     let frameOfB: CGRect
     let server = LiveServerWatch()
 
-    /// Starts the input sentinel and ProbeTarget and finds its windows. Whatever is missing is named in the log.
-    static func start(_ log: GateLog, showing extras: [String] = []) async -> Start {
+    enum Launch {
+        case launched(tag: UInt64, session: TargetSession)
+        case over(Int32)
+    }
+
+    /// Starts the input sentinel and ProbeTarget, and nothing else: it does not wait for the app or look at its windows.
+    static func launch(_ log: GateLog) async -> Launch {
         let tag = UInt64.random(in: 1...UInt64.max)
         guard let sentinel = await HumanSentinel.guardRun(tag: tag) else { return .over(ExitCode.notRun) }
         guard SyntheticInput(tag: tag).sessionTapProbe(), await sentinel.waitForTaggedEvents(atLeast: 1, timeout: 2) else {
@@ -27,7 +32,20 @@ struct FocusRig {
             return .over(ExitCode.failure)
         }
         do {
-            let session = try await TargetSession.launch(tag: tag, log: log)
+            return .launched(tag: tag, session: try await TargetSession.launch(tag: tag, log: log))
+        } catch {
+            return .over(stop(error, log))
+        }
+    }
+
+    /// Starts the input sentinel and ProbeTarget and finds its windows. Whatever is missing is named in the log.
+    static func start(_ log: GateLog, showing extras: [String] = []) async -> Start {
+        let tag: UInt64, session: TargetSession
+        switch await launch(log) {
+        case .over(let code): return .over(code)
+        case .launched(let launchedTag, let launched): (tag, session) = (launchedTag, launched)
+        }
+        do {
             // The app is still coming to the front when it says that it is ready.
             _ = await session.waitFor(from: 0, timeout: 2) { $0.kind == "active" && $0.bool("isActive") == true }
             for extra in extras { _ = try await answer(["cmd": extra, "win": "B", "on": true], session) }

@@ -57,7 +57,7 @@ private func control(
     mayBeSecret: Bool = false, surroundingsWithValues: Surroundings? = nil
 ) -> RiskTarget {
     RiskTarget(
-        identity: identity, role: role, roleOrigin: .native, clickHandlers: .none, takesInsertedText: false, label: label, visibleText: label ?? "",
+        identity: identity, role: role, roleOrigin: .native, takesInsertedText: false, label: label, visibleText: label ?? "",
         surroundings: .none, inItem: inItem, inDialogOrBar: .yes, isSecure: isSecure, isDefaultButton: false, submitsForm: submits, form: form,
         alsoActs: alsoActs, unproven: unproven, mayBeSecret: mayBeSecret, surroundingsWithValues: surroundingsWithValues
     )
@@ -117,7 +117,7 @@ private func control(
 
     @Test(arguments: ["a\n", "\r", "a\tb"])
     func typedTextThatPressesSomethingSaysThatItIsNotProven(text: String) async throws {
-        let form = RiskTarget.Form(posts: true, asksPassword: false, asksPayment: false, defaultButtonLabel: "Go")
+        let form = RiskTarget.Form(asksPassword: false, asksPayment: false, defaultButtonLabel: "Go")
         let proven = control("Name", role: "textfield", form: form)
         let unproven = control("Name", role: "textfield", form: form, alsoActs: nil, unproven: .otherFocus)
         #expect(await rate(.typeText(text, into: place), unproven).isNotProven)
@@ -285,7 +285,7 @@ private func control(
         #expect(await Self.shows(.pressKey(KeyPress(key: "Tab")), button) == false)
         #expect(await Self.shows(.hover(place), button) == false)
 
-        let form = RiskTarget.Form(posts: true, asksPassword: false, asksPayment: false, defaultButtonLabel: word)
+        let form = RiskTarget.Form(asksPassword: false, asksPayment: false, defaultButtonLabel: word)
         let field = control("Order note", role: "textfield", form: form, surroundingsWithValues: Self.values)
         #expect(await Self.shows(enter, field) == isShown)
         #expect(await Self.shows(.typeText("a\n", into: place), field) == isShown)
@@ -312,14 +312,14 @@ private func control(
             #expect(try await request(intent, control("Copy", alsoActs: nil, unproven: .otherFocus)).isUnnamed == false, "\(intent)")
         }
         #expect(try await request(enter, unnamed).label == "Return")
-        let form = RiskTarget.Form(posts: true, asksPassword: false, asksPayment: false, defaultButtonLabel: "Go")
+        let form = RiskTarget.Form(asksPassword: false, asksPayment: false, defaultButtonLabel: "Go")
         #expect(try await request(enter, control(nil, role: "textfield", form: form)).isUnnamed == false)
     }
 }
 
 @Suite struct FormWordsTests {
-    private static func form(_ word: String, posts: Bool = false, opensAddress: Bool = true) -> RiskTarget.Form {
-        RiskTarget.Form(posts: posts, asksPassword: false, asksPayment: false, defaultButtonLabel: word, opensAddress: opensAddress)
+    private static func form(_ word: String, opensAddress: Bool = true) -> RiskTarget.Form {
+        RiskTarget.Form(asksPassword: false, asksPayment: false, defaultButtonLabel: word, opensAddress: opensAddress)
     }
 
     /// Of the button that sends the form and of Return in one of its fields.
@@ -334,7 +334,6 @@ private func control(
     func formThatOpensAnAddressMayBeSentByTheseWords(word: String) async {
         #expect(await Self.levels(word, Self.form(word)) == [.safe, .safe])
         #expect(await Self.levels(word, Self.form(word, opensAddress: false)).allSatisfy { $0 > .safe })
-        #expect(await Self.levels(word, Self.form(word, posts: true)).allSatisfy { $0 > .safe })
         #expect(await Self.levels(word, Self.form(word), inItem: .yes).allSatisfy { $0 > .safe })
     }
 

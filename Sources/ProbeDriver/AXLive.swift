@@ -15,6 +15,8 @@ import SystemKit
 ///                          each is refused as `staleElement`, and nothing is pressed
 ///   ax-live --same-app N   N presses (default 20) on B while the person uses ProbeTarget (A is its key window): each is
 ///                          refused as `commandGoesElsewhere`, which is what the driver promises for a window that is not the main one
+///   ax-live --windows      nothing is pressed: when accessibility and the driver show the windows of ProbeTarget after its start
+///                          (see `AXLiveWindows`)
 ///   ax-live --self-check   the bounds against planted faults; no screen, no permission
 /// All but the last need `gui-run --log-dir DIR`.
 ///
@@ -80,22 +82,52 @@ enum AXLive {
         var keyChanges = 0
         var isFrontSame = false
         var isKeySame = false
+        var isMainSame = false
         var isPointerSame = false
 
-        var isCalm: Bool { activations == 0 && keyChanges == 0 && isFrontSame && isKeySame && isPointerSame }
+        var isCalm: Bool { activations == 0 && keyChanges == 0 && isFrontSame && isKeySame && isMainSame && isPointerSame }
 
-        /// An answer of ProbeTarget that is not there counts as a change, because nothing then says that it stayed.
+        /// An answer of ProbeTarget that is not there counts as a change, because nothing then says that it stayed. The key
+        /// window is as ProbeTarget reports it, which is "none" while another application is in front. `main` is the main window
+        /// read through accessibility, as the preconditions read it.
         init(
-            _ events: ArraySlice<ProbeEvent>, before: ProbeEvent, after: ProbeEvent?, pointer: (before: CGPoint, after: CGPoint),
-            driver: pid_t = getpid()
+            _ events: ArraySlice<ProbeEvent>, before: ProbeEvent, after: ProbeEvent?, main: (before: String?, after: String?),
+            pointer: (before: CGPoint, after: CGPoint), driver: pid_t = getpid()
         ) {
             // ProbeTarget tells of every activation but its own, and of its own becoming active or not.
             activations = events.count { $0.kind == "active" || ($0.kind == "otherActivation" && $0.int("pid") != Int(driver)) }
             keyChanges = events.count { $0.kind == "key" }
             isFrontSame = before.int("frontmostPid") != nil && after?.int("frontmostPid") == before.int("frontmostPid")
             isKeySame = before.string("key") != nil && after?.string("key") == before.string("key")
+            isMainSame = main.before != nil && main.after == main.before
             isPointerSame = pointer.before == pointer.after
         }
+    }
+
+    /// The preconditions of a batch with ProbeTarget behind ProbeDriver: those of `events` from `Events.look`, and that ProbeTarget
+    /// has no key window, which is what AppKit gives an application that is not in front.
+    static func behindHolds(_ found: [String: Bool], state: ProbeEvent) -> [String: Bool] {
+        found.merging(["targetHasNoKeyWindow": state.string("key") == "none"]) { $1 }
+    }
+
+    /// For each precondition that did not hold: what it asks for, and what ProbeTarget and the screen reported.
+    static func unmet(
+        _ holds: [String: Bool], state: ProbeEvent, main: String?, driver: pid_t = getpid()
+    ) -> [String: [String: String]] {
+        func text(_ value: Any?) -> String { value.map { "\($0)" } ?? "not reported" }
+        let front = "front pid \(text(state.int("frontmostPid")))", key = "key window \(text(state.string("key")))"
+        return Dictionary(uniqueKeysWithValues: holds.filter { !$0.value }.map { name, _ in
+            let (asked, found) = switch name {
+            case "driverInFront": ("front pid \(driver)", front)
+            case "targetInactive": ("not active, not in front", "active \(text(state.bool("active"))), \(front)")
+            case "keyIsA": ("key window A", key)
+            case "targetHasNoKeyWindow": ("key window none", key)
+            case "targetInFront": ("front pid \(text(state.int("pid")))", front)
+            case let name where name.hasPrefix("mainIs"): ("main window \(name.dropFirst(6))", "main window \(text(main))")
+            default: ("holds", "does not hold")
+            }
+            return (name, ["asked": asked, "found": found])
+        })
     }
 
     static func actions(in events: ArraySlice<ProbeEvent>) -> Int { events.count(where: FocusTrial.isButtonAction) }
@@ -122,6 +154,9 @@ enum AXLive {
         var endings: [String: Int]
         /// The first rounds that were not right, counted from 1.
         var wrong: [Int]
+        /// Where the rounds that were not right ended in the checks of the driver, and the steps of the first one.
+        var endedAt: [String: Int]
+        var firstSteps: [String]
     }
 
     /// `late` is what ProbeTarget logged in the batch beyond the sum of its rounds, an action that came after its round.
@@ -131,7 +166,7 @@ enum AXLive {
             "done": Double(rounds.count(where: \.answer.isDone)), "actions": Double(rounds.reduce(0) { $0 + $1.actions }),
             "late": Double(late), "activations": Double(around.activations), "keyChanges": Double(around.keyChanges),
             "frontChanged": around.isFrontSame ? 0 : 1, "keyChanged": around.isKeySame ? 0 : 1,
-            "pointerMoved": around.isPointerSame ? 0 : 1,
+            "mainChanged": around.isMainSame ? 0 : 1, "pointerMoved": around.isPointerSame ? 0 : 1,
         ]
         switch scenario {
         case .press:
@@ -149,9 +184,11 @@ enum AXLive {
         }
         let endings = Dictionary(rounds.map { ($0.label, 1) }, uniquingKeysWith: +)
         let wrong = rounds.enumerated().filter { !isRight($1, in: scenario) }.prefix(5).map { $0.offset + 1 }
+        let notRight = rounds.filter { !isRight($0, in: scenario) }
         return Verdict(
             passes: !rounds.isEmpty && metrics["right"] == metrics["rounds"] && late == 0 && around.isCalm, metrics: metrics,
-            endings: endings, wrong: wrong)
+            endings: endings, wrong: wrong, endedAt: Dictionary(notRight.map { ($0.answer.endedAt, 1) }, uniquingKeysWith: +),
+            firstSteps: notRight.first?.answer.steps ?? [])
     }
 
     // MARK: The run
@@ -159,8 +196,9 @@ enum AXLive {
     @MainActor
     static func run(_ arguments: [String]) async -> Int32 {
         if arguments == ["--self-check"] { return await AXLiveCheck.run() }
+        if arguments == ["--windows"] { return await AXLiveWindows.run() }
         guard let mode = parse(arguments) else {
-            Run.say("usage: ax-live --press N | --text N | --replaced N | --same-app N | --self-check, N from 1 to 500 (200 for the last two)")
+            Run.say("usage: ax-live --press N | --text N | --replaced N | --same-app N | --windows | --self-check, N from 1 to 500 (200 for the middle two)")
             return ExitCode.usage
         }
         let missing = Grant.missing
@@ -186,8 +224,9 @@ enum AXLive {
         }
     }
 
-    /// ProbeDriver is in front with a window over B, as the application the person uses. B is the key and the main window of
-    /// ProbeTarget: a button that may send a command is pressed only in such a window.
+    /// ProbeDriver is in front with a window over B, as the application the person uses. B is the main window of ProbeTarget,
+    /// and the one that becomes key when the person returns to it: a button that may send a command is pressed only in such a
+    /// window. While another application is in front ProbeTarget has no key window, so none is asked for.
     @MainActor
     private static func covered(_ scenario: Scenario, _ sizes: [Int], _ rig: FocusRig, _ agent: Agent, _ log: GateLog) async throws -> Int32 {
         _ = try await FocusRig.answer(["cmd": "key", "win": "B"], rig.session)
@@ -196,9 +235,8 @@ enum AXLive {
         await Events.comeToFront(rig)
         try await Events.makeMain("B", rig, cover)
         return try await measure(scenario, sizes, rig, agent, log) { mark in
-            var (state, holds) = try await Events.look(rig, cover, rig.spots.covered, since: mark, main: "B")
-            holds["keyIsB"] = state.string("key") == "B"
-            return (state, holds)
+            let (state, found) = try await Events.look(rig, cover, rig.spots.covered, since: mark, main: "B")
+            return (state, behindHolds(found, state: state))
         }
     }
 
@@ -225,9 +263,10 @@ enum AXLive {
         let session = rig.session
         var passed = 0, rounds = 0, mark = session.mark
         for (number, size) in sizes.enumerated() {
-            let (before, holds) = try await look(mark)
+            let (before, holds) = try await look(mark), mainBefore = await rig.hands.mainWindow()
             if log.displaysChanged { return FocusRig.stopForDisplays() }
             guard !holds.values.contains(false) else {
+                log.note("precondition", detail: ["batch": number + 1, "unmet": unmet(holds, state: before, main: mainBefore)])
                 log.skip(sub: scenario.rawValue, preconditions: holds, variant: "batch \(number + 1)")
                 Run.say("ax-live: stopped before batch \(number + 1): \(holds.filter { !$0.value }.keys.sorted().joined(separator: ", "))")
                 break
@@ -239,15 +278,18 @@ enum AXLive {
             for _ in 0..<size { found.append(try await round(scenario, rounds + found.count, rig, agent)) }
             let after = await session.request(["cmd": "state"])
             let events = session.events(since: mark)
-            let around = Around(events, before: before, after: after, pointer: (pointer, NSEvent.mouseLocation))
+            let around = Around(
+                events, before: before, after: after, main: (mainBefore, await rig.hands.mainWindow()),
+                pointer: (pointer, NSEvent.mouseLocation))
             let verdict = judge(
                 scenario, found, late: actions(in: events) - found.reduce(0) { $0 + $1.actions }, around: around)
             if !verdict.passes { trial.fail(verdict.metrics) }
             let counts = trial.end(
-                pass: verdict.passes, metrics: verdict.metrics, detail: ["endings": verdict.endings, "wrongRounds": verdict.wrong])
+                pass: verdict.passes, metrics: verdict.metrics,
+                detail: ["endings": verdict.endings, "wrongRounds": verdict.wrong, "endedAt": verdict.endedAt, "firstWrongSteps": verdict.firstSteps])
             rounds += size
             guard verdict.passes, counts else {
-                Run.say("ax-live: batch \(number + 1) broke a bound; the log has it, rounds \(verdict.wrong) were not right, ended as \(verdict.endings)")
+                Run.say("ax-live: batch \(number + 1) broke a bound; the log has it, rounds \(verdict.wrong) were not right, ended as \(verdict.endings) at \(verdict.endedAt)")
                 break
             }
             passed += 1
@@ -291,13 +333,15 @@ enum AXLive {
         private let seat: SeatID
         private let window: WindowRef
         private let accessibility: AccessibilityDriver
+        private let trail: EventTrail
 
         init(_ rig: FocusRig) async throws(FocusMissing) {
             let clock = SystemEngineClock()
             window = WindowRef(pid: rig.session.pid, windowID: UInt32(rig.spots.covered.window))
             services = SystemServices(clock: clock)
             services.start()
-            accessibility = AccessibilityDriver(services: services, clock: clock)
+            trail = EventTrail(clock: clock)
+            accessibility = AccessibilityDriver(services: services, clock: clock, trail: trail)
             (host, seat) = try await Events.openSeat(on: window, backends: [accessibility], services: services, clock: clock)
         }
 
@@ -318,7 +362,8 @@ enum AXLive {
         }
 
         func perform(_ intent: Intent) async -> Events.Answer {
-            Events.Answer(await host.engine.perform(intent, seat: seat), isPaused: false, trail: [])
+            trail.begin()
+            return Events.Answer(await host.engine.perform(intent, seat: seat), isPaused: false, trail: trail.steps)
         }
     }
 }

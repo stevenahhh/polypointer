@@ -66,6 +66,11 @@ struct Reading: Sendable {
     var setting: AXContent?
     /// Its name was answered with kAXErrorFailure.
     var isNameUnanswered = false
+    /// Another title bar button than the target, or below one. Parts that say nothing come and go there, so its children are not
+    /// compared; a new one that says something is a change.
+    var isOfWindowButton = false
+    /// Below such a button and says nothing, so it may be gone.
+    var maybeGone = false
 }
 
 /// The item around an element, or else what directly contains it, as far as it is not a whole window,
@@ -221,13 +226,12 @@ final class TreeOutline {
     /// Whether `index` lies below a window button that does not hold the target, and says nothing. The system adds and removes such parts
     /// by itself, so they are no part of the item of the target. What says something is shown, counted and compared as anywhere else.
     private func isBelowOtherWindowButton(_ index: Int, target: Int) -> Bool {
-        windowButton(containing: index) != index && isInOtherWindowButton(index, target: target) && saysNothing(index)
+        windowButton(containing: index) != index && isInOtherWindowButton(index, target: target) && Self.saysNothing(nodes[index].content)
     }
 
     /// No name, no value, no control and no identifier, and nothing that was not read or not answered.
-    private func saysNothing(_ index: Int) -> Bool {
-        let content = nodes[index].content
-        return Self.allTexts(of: content).isEmpty && !isControl[index] && !content.isSecure && content.unread.isEmpty
+    static func saysNothing(_ content: NodeContent) -> Bool {
+        allTexts(of: content).isEmpty && !controlRoles.contains(content.role) && !content.isSecure && content.unread.isEmpty
             && content.unanswered.isEmpty && (content.identifier ?? "").isEmpty
     }
 
@@ -241,7 +245,9 @@ final class TreeOutline {
                 element: nodes[part.index].element, texts: texts(of: part, target: target), isInPane: part.isInPane,
                 children: isField[part.index] || isInOtherWindowButton(part.index, target: target)
                     ? nil : children[part.index].map { nodes[$0].element },
-                isNameUnanswered: nodes[part.index].content.unanswered.contains(.label))
+                isNameUnanswered: nodes[part.index].content.unanswered.contains(.label),
+                isOfWindowButton: !isField[part.index] && isInOtherWindowButton(part.index, target: target),
+                maybeGone: isBelowOtherWindowButton(part.index, target: target))
         }
         let twins = twins(of: scope).flatMap { twins in
             let parent = scope.path[twins.level - 1]

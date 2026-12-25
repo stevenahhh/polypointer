@@ -73,7 +73,10 @@ import Testing
     private func apply(_ change: Change) {
         switch change {
         case .comes: app.add(124, "AXGroup", to: 120)
-        case .goes: app.change { $0.change(120) { $0.children.removeAll { $0 == 123 } } }
+        case .goes: app.change { state in
+            state.change(120) { $0.children.removeAll { $0 == 123 } }
+            state.elements[123] = nil
+        }
         case .changes: app.change { $0.change(123) { $0.attributes.label = "Other" } }
         }
     }
@@ -120,6 +123,14 @@ import Testing
         window(subrole: "AXCloseButton", written: written)
         let found = try await type(after: { [app] in app.change { $0.change(150) { $0.value = written.then } } }, isLate: isLate).error
         #expect(found != nil && app.sets.isEmpty, "\(written) \(isLate ? "late" : "early")")
+    }
+
+    /// Below the button itself, and in a part that said nothing.
+    @Test(arguments: [Int32(120), 123], [false, true])
+    func aTextThatComesBelowAWindowButtonEndsTyping(parent: Int32, isLate: Bool) async throws {
+        window(subrole: "AXCloseButton")
+        let found = try await type(after: { [app] in app.add(151, "AXStaticText", value: .text("Delete all files"), to: parent) }, isLate: isLate).error
+        #expect(found != nil && app.sets.isEmpty, "below \(parent) \(isLate ? "late" : "early")")
     }
 
     @Test func aCheckBoxBelowAWindowButtonChangesAsAnywhereElse() async throws {

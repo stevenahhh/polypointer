@@ -276,7 +276,7 @@ final class CaptureCases {
         defer { closes.cancel() }
         try await focus("A")
         // The first picture of a process takes longer than the others, so its times do not count.
-        try await requirePicture(scene)
+        var normal = try await requirePicture(scene).image
         var times: (offset: Double, length: Double)?
         let memory = CaptureRules.memoryMB()
         for index in 0..<(limit ?? 50) {
@@ -284,7 +284,8 @@ final class CaptureCases {
             scene = try await place(base)
             if times == nil {
                 // As long after the capture before it as a trial, because one right after another is faster.
-                times = Self.call(in: try await requirePicture(scene))
+                let shot = try await requirePicture(scene)
+                (times, normal) = (Self.call(in: shot), shot.image)
                 scene = try await place(base)
             }
             guard let call = times else { throw Failure(description: "the picture call has no times") }
@@ -338,13 +339,20 @@ final class CaptureCases {
                     // A picture from the moment of the other size can end before its lower border.
                     outcome = self.judgeError(shot, isExplained ? errorsAllowed.union([.borderEmpty]) : errorsAllowed, trial)
                 }
+                var isAsBefore = false
+                if change == "close", let late = shot.image?.data, let before = normal?.data {
+                    let difference = await Task.detached { PictureCheck.difference(late, from: before) }.value
+                    isAsBefore = difference?.count == 0
+                    outcome.metrics["differentPixels"] = Double(difference?.count ?? -1)
+                    if let box = difference?.box, !box.isEmpty { outcome.detail["differentBox"] = box }
+                }
                 if shot.image != nil, let closed = last.int("afterNs").map(UInt64.init),
                    CaptureRules.isImageAfterClose(change, closed: closed, handedOut: shot.endedNs) {
                     outcome.tally["pictures after the close"] = 1
                     let ms = Double(shot.endedNs - closed) / 1e6
                     self.summary["latestPictureAfterCloseMs"] = max(ms, self.summary["latestPictureAfterCloseMs"] as? Double ?? 0)
                     // A picture of another layout was not read, so nothing shows that it holds only the window.
-                    let isOnlyB = outcome.pass && outcome.metrics["changedBefore"] == nil
+                    let isOnlyB = outcome.pass && isAsBefore && outcome.metrics["changedBefore"] == nil
                     if !isOnlyB || CaptureRules.isTooLate(closed: closed, handedOut: shot.endedNs) {
                         trial.fail(["imageAfterClose": 1])
                         outcome.pass = false

@@ -25,6 +25,8 @@ public enum SeatError: Error, Hashable, Sendable {
 
 public enum LeaseError: Error, Hashable, Sendable {
     case unknownSeat, seatBusy, denied, heldByAnotherSeat, cancelled
+    /// Agents are stopped, or were since the call began.
+    case stopped
     /// Another seat holds another tab of the same window.
     case otherTabHeld
     /// The window has no bundle identifier, so it cannot be checked against the deny list.

@@ -79,7 +79,9 @@ enum SeatTool: String, CaseIterable {
         (mac_went_to_sleep), when its screen is locked (screen_locked), when Polypointer cannot tell whether \
         it is locked (screen_lock_unknown), when another user takes over (other_user_active) and when Polypointer itself \
         did not respond, so that the person could not have stopped you (polypointer_not_responding). They stay stopped until the person resumes them; trying again or reconnecting \
-        does not change that.
+        does not change that. While agents are stopped, windows_list, window_lease, observe and wait_for \
+        answer only stopped, with that reason, and give nothing of the Mac. The person decides when agents go \
+        on, so ask again later and not at once.
         Cancelling a call acts at once, also while many calls are open, and a call that has not started \
         then never starts. Only when about a megabyte of your calls waits to start must a cancellation \
         wait as well, until you have read answers and earlier calls could start. When your input ends, \
@@ -93,6 +95,16 @@ enum SeatTool: String, CaseIterable {
     }
 
     var allowedArguments: Set<String> { Set(properties.keys) }
+
+    /// Whether the answer carries something read from the Mac. Such a tool gives nothing while agents are stopped.
+    /// An action answers with a receipt, which the engine makes and which says `stopped`. A new tool has to be
+    /// put on one side here.
+    var readsTheMac: Bool {
+        switch self {
+        case .windowsList, .windowLease, .observe, .waitFor: true
+        case .click, .typeText, .pressKey, .scroll, .drag: false
+        }
+    }
 
     private var summary: String {
         switch self {

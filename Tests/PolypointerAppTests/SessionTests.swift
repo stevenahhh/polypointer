@@ -50,7 +50,8 @@ import Testing
         app.sessionStop.set(cause)
         app.beforeServer = { [host = app.host] in #expect(await host.snapshot().stopCause == cause) }
         try await app.start()
-        let agent = try await app.agent(leasing: Desk.first)
+        let agent = try await app.agent()
+        #expect(try await agent.call("window_lease", ["window_id": Int(Desk.first.windowID)])["reason"] as? String == reason)
         #expect(try await agent.click().reason == reason)
         #expect(app.overlay.menuItems[0].subtitle?.hasPrefix(why) == true)
         #expect(backend.performed.isEmpty)

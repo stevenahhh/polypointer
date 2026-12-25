@@ -476,10 +476,12 @@ import Testing
         #expect(try await before.click()["reason"] == "stopped_by_person")
         try await before.leave()
 
-        let after = try await host.seated(FakeCatalog.first)
+        let after = try await host.seated()
+        #expect(try await after.lease(FakeCatalog.first)["error"] == "stopped")
         #expect(try await after.click()["reason"] == "stopped_by_person")
         #expect(backend.seen.value.isEmpty)
         try await within { await host.app.resume() }
+        #expect(try await after.lease(FakeCatalog.first)["leased_window_id"] == .int(Int(FakeCatalog.first.windowID)))
         #expect(try await after.click()["outcome"] == "done")
         try await host.stop()
     }

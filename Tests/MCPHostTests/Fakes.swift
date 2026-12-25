@@ -348,12 +348,12 @@ struct Host: Sendable {
         answer: ConfirmationAnswer = .denied,
         peers: any PeerVerifying = FakePeers(.success(FakePeers.app)), prompt: FakePrompt = FakePrompt(),
         limits: SeatServerLimits = SeatServerLimits(), tabs: (any TabSource)? = nil,
-        connectionsChanged: @escaping @Sendable (Int) -> Void = { _ in }
+        session: @escaping @Sendable () -> StopCause? = { nil }, connectionsChanged: @escaping @Sendable (Int) -> Void = { _ in }
     ) async throws {
         scratch = try Scratch()
         app = SeatHost(
             backends: [backend], humanFocus: focus, denyList: try LeaseDenyList.bundled(), clock: clock,
-            classifier: FixedRisk(level: risk), gate: FixedGate(answer: answer), tabs: tabs
+            classifier: FixedRisk(level: risk), gate: FixedGate(answer: answer), tabs: tabs, session: session
         )
         server = SeatServer(
             engine: app.engine, denyList: try LeaseDenyList.bundled(), windows: catalog, observer: observer, peers: peers,

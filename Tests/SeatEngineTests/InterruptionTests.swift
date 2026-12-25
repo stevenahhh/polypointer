@@ -103,6 +103,24 @@ private let verifiedClick = Fixture.verifiedClick
         #expect(try await h.perform(click, seat).outcome == .stopped(.screenLocked, eventsPosted: 0))
     }
 
+    /// What the tools that only read ask before they give anything.
+    @Test func theCurrentStopIsFoundWithoutAnyoneTellingIt() async throws {
+        let locked = Signal()
+        let h = try Harness([FakeBackend(.accessibility)], session: { locked.hasFired ? .screenLocked : nil })
+        #expect(try await within { await h.engine.currentStop() } == nil)
+        locked.fire()
+        #expect(try await within { await h.engine.currentStop() } == .screenLocked)
+        #expect(try await within { await h.engine.isStopped })
+    }
+
+    @Test func theCurrentStopEndsWithTheResume() async throws {
+        let h = try Harness([FakeBackend(.accessibility)])
+        try await h.stop()
+        #expect(try await within { await h.engine.currentStop() } == .humanStop)
+        try await h.resume()
+        #expect(try await within { await h.engine.currentStop() } == nil)
+    }
+
     @Test func completedGestureInterruptedBeforeReturnSaysItPosted() async throws {
         let backend = GestureBackend(pause: .afterLastEvent)
         let h = try Harness([backend])

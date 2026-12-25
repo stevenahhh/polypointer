@@ -14,7 +14,7 @@
     },
     "other-app-first-mouse-click": {
       "subVerdicts": {
-        "click": "go",
+        "click": "untested",
         "clickPlaces": "untested",
         "command": "untested",
         "commandMainB": "untested",
@@ -22,7 +22,7 @@
         "scroll": "go",
         "variants": "untested"
       },
-      "verdict": "go"
+      "verdict": "untested"
     },
     "same-app-focus": {
       "subVerdicts": {

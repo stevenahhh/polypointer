@@ -1058,8 +1058,9 @@ def the_places():
         for path in [place for place, how, _ in t.PLACES if how in ("closed", "refused") and not place.startswith("/")]:
             told = why_refused(with_file(path, "a secret"))
             yield f"a run is refused while there is ~/{path}, and only its name is told", (path in told and "a secret" not in told) != (
-                path in (".omo/omo.jsonc", ".claude/CLAUDE.md", ".omo/agent/settings.json"))
-        yield "exactly three files are proven", set(t.PROVEN) == {".omo/omo.jsonc", ".claude/CLAUDE.md", ".omo/agent/settings.json"}
+                path in (".omo/omo.jsonc", ".claude/CLAUDE.md", ".omo/agent/settings.json", ".senpi", ".pi"))
+        yield "exactly these three files and two folders are proven", set(t.PROVEN) == {
+            ".omo/omo.jsonc", ".claude/CLAUDE.md", ".omo/agent/settings.json", ".senpi", ".pi"}
         others = {"omo": ("99.0.0", tried[1]), "Claude Code": (tried[0], "99.0.0")}
         packages = '{"packages": ["npm:something"]}'
         for path in t.PROVEN:

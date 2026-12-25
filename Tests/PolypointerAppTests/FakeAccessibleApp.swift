@@ -31,6 +31,7 @@ final class FakeAccessibleApp: AccessibilityCalls {
     private struct State {
         var elements: [Int32: Element] = [FakeAccessibleApp.window: Element(role: "AXWindow", subrole: "AXStandardWindow", label: "A")]
         var defaultButton: Int32?
+        var hit: Int32?
         var main = FakeAccessibleApp.window
         var saysWhoIsInFront = true
         var pressed: [Int32] = []
@@ -40,6 +41,9 @@ final class FakeAccessibleApp: AccessibilityCalls {
     private let state = Mutex(State())
 
     var pressed: [Int32] { state.withLock { $0.pressed } }
+    /// What lies at every point.
+    func setHit(_ id: Int32) { state.withLock { $0.hit = id } }
+    func hasValue(_ id: Int32) -> Bool { state.withLock { $0.elements[id]?.value != nil } }
     var hasActed: Bool { state.withLock { !$0.pressed.isEmpty || $0.sets > 0 } }
 
     func add(_ id: Int32, _ element: Element, to parent: Int32 = window) {
@@ -127,7 +131,7 @@ final class FakeAccessibleApp: AccessibilityCalls {
     func focusedWindow(pid: Int32) throws(AXCallFailure) -> AXElement? { nil }
     func mainWindow(pid: Int32) throws(AXCallFailure) -> AXElement? { Self.reference(state.withLock { $0.main }) }
     func focusedElement(pid: Int32) throws(AXCallFailure) -> AXElement? { nil }
-    func element(at point: CGPoint, pid: Int32) throws(AXCallFailure) -> AXElement? { nil }
+    func element(at point: CGPoint, pid: Int32) throws(AXCallFailure) -> AXElement? { state.withLock { $0.hit }.map(Self.reference) }
     /// The person is in another app.
     func selectedRows(of list: AXElement, limit: Int) throws(AXCallFailure) -> [AXElement] { [] }
     func isModal(_ window: AXElement) throws(AXCallFailure) -> Bool { false }

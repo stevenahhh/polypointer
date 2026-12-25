@@ -65,7 +65,7 @@ public final class EventDriver: InputBackend {
             at: request.target, in: permit.window, toClick: request.act == .click, expect: request.expect,
             mustBeUnchanged: permit.textsMustBeUnchanged, until: permit.deadline
         )
-        let (_, app, start) = try see(permit.window)
+        let (_, place, start) = try see(permit.window)
         let view = EventMemory.View(window: permit.window, identity: first.identity)
         if case .click = request.act, memory.ignoresClicks(view) { throw .notDispatched(.ignoresBackgroundClicks) }
 
@@ -84,14 +84,14 @@ public final class EventDriver: InputBackend {
             defer { stopWatch.end() }
             last = try await first.again(until: permit.deadline)
             before = try see(permit.window).scene
-            let ticket = try verify.authorize(permit, texts: last.texts, toPress: true)
+            let ticket = try verify.authorize(permit, texts: last.texts, toPress: true, lookedAt: last.endedAt)
             guard flight.beginPosting() else { throw .stopped }
             try verify.click(prepared, ticket)
         case .scroll(let lines):
             last = try await first.again(until: permit.deadline)
             before = try see(permit.window).scene
             let spot = WindowSpot(window: permit.window, start: start, point: first.point)
-            try scroll(lines, at: spot, permit, last.texts, flight)
+            try scroll(lines, at: spot, permit, last, flight)
         }
         // The button is up, so a release has nothing to wait for.
         flights.finish(flight, for: permit.seat)
@@ -100,34 +100,42 @@ public final class EventDriver: InputBackend {
         let proof = await last.effect(until: min(clock.now + Self.settleTime, permit.deadline))
         try? await clock.sleep(until: watched)
         let passed = clock.now.sinceOrigin - posted.sinceOrigin
-        let disturbed = before.disturbances(
-            until: desk.scene(since: before.focus.mark), by: permit.window.pid,
-            personMayHaveSwitched: desk.personMayHaveSwitched(within: passed + Self.switchTime))
-        if !disturbed.isEmpty { memory.pause(app) }
+        let after = desk.scene(since: before.focus.mark), pid = permit.window.pid
+        let person = desk.person(within: passed + Self.switchTime)
+        let disturbed = before.disturbances(until: after, by: pid)
+        let pause = before.pause(
+            until: after, by: permit.window, person, isFrontAppRunning: before.frontApp.map(desk.isRunning) ?? true)
+        if let pause { memory.pause(EventPause(app: place.app, appName: place.appName, change: pause.change, cause: pause.cause)) }
         if case .click = request.act { memory.note(view, wasIgnored: proof.isUnverified && disturbed.isEmpty) }
-        return Delivery(proof: proof, guardReport: disturbed.isEmpty ? .clean : .violated(disturbed))
+        guard !disturbed.isEmpty else { return Delivery(proof: proof, guardReport: .clean) }
+        return Delivery(
+            proof: proof.adding("the app in front or the order of the windows changed at that time" + (pause?.cause == .click ? "" : ", perhaps by the person")),
+            guardReport: .violated(disturbed))
     }
 
     /// Directly before the event once more, because the looks can take seconds in which the person changes something
     /// themselves, or another agent disturbs them with the same app.
-    private func see(_ window: WindowRef) throws(ActionError) -> (scene: EventScene, app: String, start: ProcessStart) {
+    private func see(_ window: WindowRef) throws(ActionError) -> (scene: EventScene, place: EventScene.Place, start: ProcessStart) {
         guard let scene = desk.scene(since: nil), scene.frontApp != nil else { throw .notDispatched(.humanPresent) }
         guard let place = scene.place(of: window) else { throw .notDispatched(.staleElement) }
         guard place.isOnScreen, let start = place.start else { throw .notDispatched(.unsupported) }
         guard !memory.isPaused(place.app) else { throw .notDispatched(.clicksDisturbedPerson) }
-        return (scene, place.app, start)
+        return (scene, place, start)
     }
 
     private func scroll(
-        _ lines: Int, at spot: WindowSpot, _ permit: borrowing ActionPermit, _ texts: TextsLook, _ flight: Flight
+        _ lines: Int, at spot: WindowSpot, _ permit: borrowing ActionPermit, _ look: any EventLook, _ flight: Flight
     ) throws(ActionError) {
         guard flight.beginPosting() else { throw .stopped }
         var left = lines
         while left > 0 {
             let step = min(left, Self.linesAtOnce)
             do throws(ActionError) {
+                // What was looked at moves with the first step, so the time of that look says nothing about the others.
+                let ticket = try verify.authorize(
+                    permit, texts: look.texts, toPress: false, lookedAt: left == lines ? look.endedAt : clock.now)
                 // Down is negative in an event.
-                try verify.scroll(lines: -step, at: spot, verify.authorize(permit, texts: texts, toPress: false))
+                try verify.scroll(lines: -step, at: spot, ticket)
             } catch {
                 guard left < lines, case .notDispatched = error else { throw error }
                 throw .dispatchedUnverified(Observation("only a part of the way was scrolled"))
@@ -157,6 +165,13 @@ public final class EventDriver: InputBackend {
 }
 
 private extension Proof {
+    func adding(_ text: String) -> Proof {
+        switch self {
+        case .verified(let seen): .verified(Observation(seen.summary + "; " + text))
+        case .unverified(let seen): .unverified(Observation(seen.summary + "; " + text))
+        }
+    }
+
     var isUnverified: Bool { if case .unverified = self { true } else { false } }
 }
 
@@ -177,6 +192,8 @@ public protocol EventLook: Sendable {
     var point: CGPoint { get }
     /// What this look did about the texts around the control, and not what it was asked to do.
     var texts: TextsLook { get }
+    /// When it had read the last of the target.
+    var endedAt: Moment { get }
     /// Directly before the event. Throws when the control, its place or the texts around it changed.
     func again(until deadline: Moment) async throws(ActionError) -> any EventLook
     /// Whether the event did something, by the rules of the contract.

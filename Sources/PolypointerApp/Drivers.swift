@@ -18,6 +18,8 @@ struct Drivers: Sendable {
     /// Hears of every window that an agent gave up or lost, once every release of its input has returned.
     var windowVacated: @Sendable (WindowRef) -> Void = { _ in }
     var browser: AgentBrowser?
+    /// Which apps get no more clicks, why, and the way to allow them again. Nil while clicks by events are off.
+    var eventMemory: EventMemory?
     /// The gated features whose code is part of this build.
     var gated: Set<Gate> = []
 
@@ -41,10 +43,12 @@ struct Drivers: Sendable {
     ) {
         let tag = Int64.random(in: 1...Int64.max)
         guard permission.clicks, let watchdog = startWatchdog(tag) else { return }
-        backends.append(EventDriver(
+        let driver = EventDriver(
             permission: permission, targets: AccessibilityEventTargets(driver: accessibility), services: services, holds: watchdog,
             tag: tag, clock: clock
-        ))
+        )
+        backends.append(driver)
+        eventMemory = driver.memory
         gated.insert(.otherAppFirstMouseClick)
     }
 

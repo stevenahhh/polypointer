@@ -94,42 +94,85 @@ private final class InventedProcesses: Sendable {
     }
 }
 
-/// Finds every other place that could send a signal, by its text. A name that is put together at run time hides from it.
+/// Finds every place that could end another program, by its text. A name that is put together at run time hides from it.
 private enum SignalScan {
-    /// An empty call such as `process.kill()` takes no identifier, so it is a method of something that knows its process.
     /// A call that spans two lines is found as well.
     private static var patterns: [Regex<Substring>] {
         [
             #/\b(?:kill|killpg|sigqueue|pthread_kill)\s*\(\s*[^)\s]/#, #/\b(?:Darwin|os|signal)\s*\.\s*(?:kill|killpg|pidfd_send_signal)\b/#,
-            #/\b(?:pkill|killall|killpg|forceTerminate)\b/#, #/\bkill\s+(?:-|\$|["'])/#, #/["']kill["']\s*,|\/kill["']/#,
+            #/\b(?:pkill|killall|killpg|forceTerminate|task_terminate|osascript|NSAppleScript|launchctl)\b/#, #/\btell\s+app/#,
+            #/\.\s*(?:kill|terminate|send_signal)\s*\(/#, #/\bkill\s+(?:-|\$|["']|\d|[A-Z]{3})/#, #/\bxargs\b[^\n]*\bkill/#,
+            #/["']kill["']\s*[,)\]]|\/kill["']/#, #/\bimport\b[^\n]*\bkill\b/#, #/=\s*kill\b(?!\s*\()/#, #/\bsyscall\s*\(/#,
+            #/\bprocess_signal\s*\.\s*_[a-z]/#,
+            // A folder, an empty or a relative path in place of the program.
+            #/\bknown\s*\([^)\n]*,\s*["'](?:[^"'\/\n][^"'\n]*|[^"'\n]*\/)?["']/#,
         ]
     }
 
     /// The function of each language.
     static let functions: Set = ["Sources/SystemKit/ProcessSignal.swift", "scripts/process_signal.py"]
-    /// A test that signals itself. A dispatch source hears no other signal.
-    static let itself = "kill(getpid(), "
 
+    /// Each line that may stay, word for word. A new or changed one fails the test until somebody has looked at it.
+    static let allowed = [
+        // The app ends itself.
+        "Sources/PolypointerApp/AppDelegate.swift": [
+            "var terminate: @MainActor () -> Void = { NSApp.terminate(nil) }", "MainActor.assumeIsolated { self?.terminate() }", "appKit.terminate()",
+        ],
+        "Sources/ProbeTarget/ProbeApp.swift": ["channel?.onClose = { NSApp.terminate(nil) }", "NSApp.terminate(nil)"],
+        // The tests signal themselves, because a dispatch source hears nothing else.
+        "Tests/PolypointerAppTests/QuitTests.swift": [
+            "MainActor.assumeIsolated { app.appKit.terminate() }", "case .terminated: kill(getpid(), SIGTERM)",
+            "case .interrupted: kill(getpid(), SIGINT)", "case .hungUp: kill(getpid(), SIGHUP)",
+            "#expect(Self.stopsWhileTheMainThreadIsHeld(app.host) { kill(getpid(), SIGTERM) })", "kill(getpid(), SIGUSR1)",
+        ],
+        // The object of an own child, which sends nothing once the child was waited for.
+        "Sources/ProbeDriver/Guard.swift": ["DispatchQueue.global().asyncAfter(deadline: .now() + 60) { if show.isRunning { show.terminate() } }"],
+        "scripts/e2e": ["self.process.kill()"],
+        // The same, and methods named kill that go through the function.
+        "scripts/agent-test": [
+            "self.kill()", "def kill(self):", "self.process.kill()", "self.kill()", "self.kill()", "def kill(self):", "self.launcher.terminate()",
+            "host.at_end.append(lambda: [agent.process.terminate() for agent in agents])",
+        ],
+        "scripts/agent-test-cases.py": ["one.kill()", "parent.kill()"],
+        "scripts/gui-run": ["app.kill()", "self.launcher.send_signal(sig)", "def kill(self):", "self.guardian.terminate()", "guardian.terminate()"],
+        // A recorder in place of the call, and an own child.
+        "scripts/gui-run-cases.py": [
+            "def kill(pid, sig):", "p._kill, p._look, g.wait_exit = kill, running.get, (lambda pid, limit: pid not in running)", "child.kill()",
+        ],
+    ]
+
+    /// The lines, from the first to the last.
     static func finds(in text: String) -> [String] {
-        // The second one declares a method of Python.
-        let text = text.replacing(itself, with: "").replacing("def kill(", with: "")
-        // Otherwise `app.forceTerminate` is one word.
-        return patterns.flatMap { text.matches(of: $0.wordBoundaryKind(.simple)).map { String($0.output) } }.sorted()
+        // Otherwise "app.forceTerminate" is one word.
+        let starts = Set(patterns.flatMap { text.matches(of: $0.wordBoundaryKind(.simple)) }.map { match in
+            text[..<match.range.lowerBound].lastIndex(of: "\n").map(text.index(after:)) ?? text.startIndex
+        })
+        return starts.sorted().map { text[$0...].prefix { $0 != "\n" }.trimmingCharacters(in: .whitespaces) }
     }
 }
 
 @Suite struct SignalScanTests {
-    /// Lines as they stood here on the day of the incident, and other spellings.
+    /// Lines as they stood here on the day of the incident, and other ways to end a program.
     @Test(arguments: [
         "kill(pid, SIGTERM)", "kill(holder.app.processIdentifier, SIGKILL)", "Darwin.kill(pid, SIGCONT)", "return kill(pid, 0) != 0",
-        "let send = Darwin.kill", "kill(\n    pid, 9)", "app.forceTerminate()", "os.kill(pid, sig)", "os.killpg(group, sig)", "send = os.kill",
-        "killpg(group, 9)", "/usr/bin/killall Finder", "pkill -x Polypointer", "kill -9 $pid", "kill $pid", "[\"/bin/kill\", str(pid)]",
-        "[\"kill\", \"-9\", \"1\"]", "kill(getpid(), 0); kill(-1, 15)",
+        "let send = Darwin.kill", "let end = kill", "kill(\n    pid, 9)", "os.kill(pid, sig)", "os.killpg(group, sig)", "send = os.kill",
+        "killpg(group, 9)", "/usr/bin/killall Finder", "pkill -x Polypointer", "kill -9 $pid", "kill $pid", "kill TERM \"$pid\"", "kill 4711",
+        "[\"/bin/kill\", str(pid)]", "[\"kill\", \"-9\", \"1\"]", "kill(getpid(), 0); kill(-1, 15)", "self.process.kill()",
+        "NSRunningApplication(processIdentifier: pid)?.terminate()", "app.forceTerminate()", "let end = app.forceTerminate",
+        "NSRunningApplication.runningApplications(withBundleIdentifier: id).forEach { $0.terminate() }", "app\n    .terminate()",
+        "osascript -e 'tell application \"Finder\" to quit'", "[\"/usr/bin/osascript\", \"-e\", text]", "NSAppleScript(source: text)",
+        "tell app \"Finder\" to quit", "launchctl kill TERM gui/501/x", "[\"launchctl\", \"bootout\", name]", "pgrep Finder | xargs kill",
+        "pgrep Finder | xargs -n1 /bin/kill -9", "known(pid, \"/\")", "known(pid, \"\")", "known(pid, \"/bin/\")", "known(pid, 'sleep')",
+        "from os import kill as end", "getattr(os, \"kill\")", "dlsym(handle, \"kill\")", "syscall(37, pid, 9)", "task_terminate(task)",
+        "process_signal._kill(pid, 9)",
     ])
     func everySpellingIsFound(_ line: String) { #expect(!SignalScan.finds(in: line).isEmpty) }
 
-    @Test(arguments: ["self.process.kill()", "def kill(self):", "kill(getpid(), SIGTERM)", "a release after the kill", "the kills (100)", "skill(x)"])
-    func whatSendsNothingElsewhereIsNot(_ line: String) { #expect(SignalScan.finds(in: line).isEmpty) }
+    @Test(arguments: [
+        "a release after the kill", "the kills (100)", "skill(x)", "the app terminates (soon)", "known(pid, \"/bin/sleep\")", "known(pid, *PROGRAMS)",
+        "process_signal.send(sig, process)",
+    ])
+    func whatEndsNothingIsNot(_ line: String) { #expect(SignalScan.finds(in: line).isEmpty) }
 
     @Test func nothingElseSendsASignal() throws {
         let root = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
@@ -148,6 +191,6 @@ private enum SignalScan {
             }
         }
         #expect(SignalScan.functions.isSubset(of: seen) && seen.contains("scripts/gui-run") && seen.contains("Tests/GuardKitTests/WatchdogTests.swift"))
-        #expect(found == [:])
+        #expect(found == SignalScan.allowed)
     }
 }

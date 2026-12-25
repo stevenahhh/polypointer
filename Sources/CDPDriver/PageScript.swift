@@ -399,8 +399,8 @@ enum PageScript {
       // A press goes out without a question only when this proves which control it reaches, that the control is a
       // plain button or link which stands alone, and that a person sees the very words that are judged. It never
       // proves what a script of the control does. Whatever is not listed here is not proven, and a person is asked.
-      const PLAIN = new Set(['span', 'b', 'i', 'em', 'strong', 'small', 'br', 'div', 'p']);
-      const isPlain = (el) => PLAIN.has(tagOf(el)) && !has(el, 'role') && !has(el, 'tabindex') && !get(el, 'shadowRoot')
+      const PLAIN = new Set(['span', 'b', 'i', 'em', 'strong', 'small', 'br', 'div', 'p', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'bdi', 'abbr', 'code', 'kbd']);
+      const isPlain = (el) => PLAIN.has(tagOf(el)) && ['', 'none', 'presentation'].includes(attribute(el, 'role') || '') && !has(el, 'tabindex') && !get(el, 'shadowRoot')
         && !get(el, 'isContentEditable');
       // A picture beside the words takes no part in a press on the words.
       const isPicture = (el) => ['img', 'picture', 'source'].includes(tagOf(el))
@@ -475,7 +475,8 @@ enum PageScript {
           || list(get(el, 'labels')).length || get(el, 'popoverTargetElement') || get(el, 'commandForElement')) return 'otherParts';
         if (!isButton && !onlyOpens(el)) return 'otherAddress';
         const words = bare(wordsIn(el).map(({ text }) => text).join(''));
-        if (!words || words !== bare(nameOf(el, roleOf(el)) || '') || [el, ...inside].some(drawsLetters)) return 'notReadable';
+        // A name may say more than the words: both are rated.
+        if (!words || !bare(nameOf(el, roleOf(el)) || '').includes(words) || [el, ...inside].some(drawsLetters)) return 'notReadable';
         return null;
       };
       // Elements that can have a shadow root. A closed one cannot be seen from here, and something can wait in it.

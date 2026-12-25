@@ -457,7 +457,7 @@ struct PageScriptTests {
 
     /// Each control fills the same place; the pointer is in its middle. T is the one that is reached.
     @Test(arguments: [
-        ("<button>T</button>", nil), ("<button><b>T</b></button>", nil), ("<div role=dialog tabindex=-1><button class=in>T</button></div>", nil),
+        ("<button>T</button>", nil), ("<button><b>T</b></button>", nil), ("<button><h3 role=presentation>T</h3></button>", nil), ("<button aria-label='T now'>T</button>", nil), ("<div role=dialog tabindex=-1><button class=in>T</button></div>", nil),
         ("<a href=https://a.test/x>T</a>", nil), ("<a href=https://a.test/x target=_blank>T</a>", nil), ("<input aria-label=T>", nil),
         // A picture beside the words, an empty pseudo element and upper case by style change nothing.
         ("<button style='text-transform:uppercase'><svg width=20 height=20><circle r=9 /></svg>T</button>", nil),
@@ -494,7 +494,7 @@ struct PageScriptTests {
             """)
         let seen = try await page.read("const a = r.aim({x: 100, y: 50}, 'press'); return a.problem ? a : r.signals(a.judged)")
         #expect(seen["unproven"] == unproven.map { .string($0) } ?? .null, "\(seen)")
-        if unproven == nil { #expect(seen["label"] == "T") }
+        if unproven == nil { #expect(seen["label"]?.string?.hasPrefix("T") == true) }
     }
 
     /// Every fact that a rating used is compared once more, also where the pointer reaches the same control.

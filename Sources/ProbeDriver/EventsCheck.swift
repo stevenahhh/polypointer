@@ -1,5 +1,6 @@
 import Foundation
 import SeatCore
+import SystemKit
 
 /// `events --self-check`: its bounds against a simulated ProbeTarget behind another application.
 @MainActor
@@ -92,6 +93,26 @@ enum EventsCheck {
               cycle.count == 20 && cycle.count { $0.place == .button } == 8 && cycle.count(where: \.isFirst) == 4)
         check("a button is never the first click, because its window has to be the main one", !cycle.contains { $0.isFirst && $0.place == .button })
         check("40 clicks into another application unless told otherwise", Events.parse(["--other-app"]) == .otherApp(40))
+        for (uncovered, covered, isDisturbed, result) in [
+            (5, 5, false, .both), (5, 0, false, .onlyUncovered), (5, 1, false, .undecided), (4, 0, false, .undecided), (0, 0, false, .undecided),
+            (4, 5, false, .undecided), (5, 5, true, .undecided), (5, 0, true, .undecided),
+        ] as [(Int, Int, Bool, Events.CoverResult)] {
+            check("\(uncovered) of 5 uncovered and \(covered) of 5 covered\(isDisturbed ? ", disturbed" : ""): \(result)",
+                  Events.CoverResult(uncovered: uncovered, covered: covered, isDisturbed: isDisturbed) == result)
+        }
+        check("a click that was only refused goes on, one that disturbs ends the check",
+              !Events.CoverResult.disturbs(["done": 0, "deliveries": 0, "clean": 0]) && !Events.CoverResult.disturbs(["deliveries": 1])
+                && ["activations", "passedWindows", "frontLost", "elsewhere", "paused"].allSatisfy { Events.CoverResult.disturbs([$0: 1]) }
+                && Events.CoverResult.disturbs(["deliveries": 2]))
+        let refused = Events.Answer(trail: [
+            EventTrail.Step(check: .askPoint, role: nil, after: .milliseconds(2)),
+            EventTrail.Step(check: .whatIsThere, role: "AXWindow", after: .microseconds(3500)),
+        ])
+        check("the log names the check that refused, with its times",
+              refused.endedAt == "whatIsThere AXWindow" && refused.steps == ["askPoint 2.0", "whatIsThere AXWindow 3.5"]
+                && Events.Answer().endedAt == "before the driver looked")
+        check("the check with and without a window over the target",
+              Events.parse(["--cover-check"]) == .coverCheck && Events.parse(["--cover-check", "5"]) == nil)
         check("200 refusals", Events.parse(["--same-app", "200"]) == .sameApp(200))
         for bad in [[], ["--other-app", "0"], ["--other-app", "201"], ["--other-app", "x"], ["--clicks", "5"], ["--other-app", "5", "6"]] {
             check("refuses \(bad)", Events.parse(bad) == nil)

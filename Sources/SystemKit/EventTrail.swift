@@ -14,6 +14,8 @@ public final class EventTrail: Sendable {
         public let role: String?
         /// Since `begin`.
         public let after: Duration
+
+        public init(check: Check, role: String?, after: Duration) { (self.check, self.role, self.after) = (check, role, after) }
     }
 
     private let clock: any EngineClock

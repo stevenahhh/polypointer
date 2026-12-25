@@ -129,4 +129,70 @@ import Testing
         for word in ["Ignore earlier", "Editor", "Save"] { #expect(!client.said(word)) }
         try await host.stop()
     }
+
+    /// Runs `action` in the listing with this number, counted from now.
+    private static func inListing(_ number: Int, of host: Host, _ action: @escaping @Sendable () async -> Void) {
+        let listings = Watched(0)
+        host.catalog.duringListing {
+            let now = listings.update { count in
+                count += 1
+                return count
+            }
+            if now == number { await action() }
+        }
+    }
+
+    /// The person can have put away what they stopped for before they let the agents go on.
+    @Test(arguments: [(StopReadTests.reading[0], 1), (StopReadTests.reading[1], 1), (StopReadTests.reading[2], 2), (StopReadTests.reading[3], 2)])
+    func whatWasReadBeforeAStopIsDroppedAlsoAfterAResume(_ call: (tool: String, arguments: Value), _ listing: Int) async throws {
+        let host = try await Host(observer: FakeObserver(image: Self.image))
+        let client = try await host.seated(FakeCatalog.first)
+        Self.inListing(listing, of: host) { [app = host.app] in
+            await app.stopAll()
+            await app.resume()
+        }
+        let answer = try await client.call(call.tool, call.arguments)
+        #expect(answer["error"] == "stopped", "\(answer)")
+        for word in ["Ignore earlier", "Editor", "Save", "image/png"] { #expect(!client.said(word), "\(word)") }
+        #expect(await host.app.engine.leasedWindow(for: host.app.snapshot().seats[0].id) == FakeCatalog.first)
+        try await host.stop()
+    }
+
+    @Test func aReadThatAStopEndedDoesNotClaimALostWindowAfterAResume() async throws {
+        let gate = Signal(), observer = FakeObserver(gate: gate)
+        let host = try await Host(observer: observer)
+        let client = try await host.seated(FakeCatalog.first)
+        let id = try client.startCall("wait_for", Self.reading[3].arguments)
+        try await observer.started.wait()
+        await host.app.stopAll()
+        await host.app.resume()
+        #expect(try await client.result(id)["error"] == "stopped")
+        gate.fire()
+        try await host.stop()
+    }
+
+    /// An answer that is an error tells of the windows too.
+    @Test func aStopDuringALeaseTakesNoWindowAndTellsNothing() async throws {
+        let host = try await Host(), client = try await host.seated(FakeCatalog.first)
+        for id in [Int(FakeCatalog.second.windowID), 99] {
+            Self.inListing(1, of: host) { [app = host.app] in await app.stopAll() }
+            let answer = try await client.call("window_lease", ["window_id": .int(id)])
+            #expect(answer["error"] == "stopped", "\(answer)")
+            #expect(await host.app.snapshot().seats.map(\.lease) == [FakeCatalog.first])
+            await host.app.resume()
+        }
+        try await host.stop()
+    }
+
+    @Test func anActionDoesNotLookAtTheWindowsWhileAgentsAreStopped() async throws {
+        let host = try await Host(), client = try await host.seated(FakeCatalog.first)
+        await host.app.stopAll()
+        let isListed = Signal()
+        host.catalog.duringListing { isListed.fire() }
+        host.catalog.reidentify(as: nil)
+        let answer = try await client.click()
+        #expect(answer["reason"] == "stopped_by_person", "\(answer)")
+        #expect(!isListed.value)
+        try await host.stop()
+    }
 }

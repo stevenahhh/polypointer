@@ -69,6 +69,10 @@ public actor SeatEngine: CursorStream {
         return stopCause
     }
 
+    /// How many stops there were so far. A resume does not lower it, so a call that began with another number was stopped
+    /// meanwhile.
+    public nonisolated var stopCount: UInt64 { stopEpoch.current }
+
     /// Offered by `SeatHost` only: the MCP host has no use for the seats of other clients.
     /// A stop that is on its way counts, because no permit is valid any more.
     func snapshot() -> EngineSnapshot {
@@ -121,8 +125,11 @@ public actor SeatEngine: CursorStream {
         return .closed(unreleased: unreleased.union(stuck))
     }
 
-    public func lease(_ candidate: LeaseCandidate, for id: SeatID) throws(LeaseError) {
+    /// With `stops`, the `stopCount` at the start of the call, no window is taken during a stop or after one that came
+    /// since then.
+    public func lease(_ candidate: LeaseCandidate, for id: SeatID, unlessStoppedSince stops: UInt64? = nil) throws(LeaseError) {
         if Task.isCancelled { throw .cancelled }
+        if let stops { guard currentStop() == nil, stopCount == stops else { throw .stopped } }
         guard let seat = seats[id] else { throw .unknownSeat }
         guard seat.action == nil, !seat.isLosingLease else { throw .seatBusy }
         guard !denyList.denies(candidate.bundleIdentifier) else {

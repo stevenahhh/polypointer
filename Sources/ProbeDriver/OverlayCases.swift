@@ -646,7 +646,7 @@ final class OverlayCases {
         await OverlayStage.delivered()
         _ = poster.half(isDown: false, at: spot.point, on: spot.window, .tagged, .hid)
         let isOpen = await OverlayStage.wait(1) { submenu.isOpen && self.stage.menuIsOpen }
-        step = SubmenuStep(isOpen: isOpen, ownMenuWindows: OverlayPoster.ownMenuWindows())
+        step = SubmenuStep(isOpen: isOpen, ownMenuWindows: OverlayPoster.ownMenuWindows().count)
         return isOpen
     }
 
@@ -655,20 +655,27 @@ final class OverlayCases {
     /// The caller releases it. Something can lie above the menu for a while, so this looks for 3 s.
     private func pressItem(_ title: String, _ sub: String, _ way: PostWay) async -> (frame: CGRect?, spot: (point: CGPoint, window: Int)?) {
         var frame: CGRect?, spot: (point: CGPoint, window: Int)?
+        var tops = TopWindows()
+        let start = ProcessInfo.processInfo.systemUptime
         _ = await OverlayStage.wait(3) {
             frame = self.stage.frame(ofItem: title)
             guard let frame else { return false }
-            for point in OverlayPoster.points(of: frame) {
+            let points = OverlayPoster.points(of: frame)
+            for point in points {
                 guard let window = OverlayPoster.ownWindow(at: point),
                       self.poster.half(isDown: true, at: point, on: window, .tagged, way)
                 else { continue }
                 spot = (point, window)
                 return true
             }
+            tops.look(at: ProcessInfo.processInfo.systemUptime, OverlayPoster.tops(at: points))
             return false
         }
         if let frame {
-            var detail: [String: Any] = ["case": sub, "item": [frame.minX, frame.minY, frame.width, frame.height]]
+            var detail: [String: Any] = [
+                "case": sub, "item": [frame.minX, frame.minY, frame.width, frame.height], "looksBeforeThePress": tops.looks,
+                "unlisted": tops.json(since: start, menu: spot?.window ?? OverlayPoster.ownMenuWindows().first),
+            ]
             if spot == nil { detail["found"] = OverlayPoster.points(of: frame).map { OverlayPoster.cover(at: $0, of: frame, target: session.pid) } }
             log.note("windows at the item of the menu", detail: detail)
         }

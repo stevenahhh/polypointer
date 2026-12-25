@@ -79,6 +79,9 @@ final class ActionValidity: PermitValidity {
         /// Why the first event since the admission was refused. Every later event is refused too.
         var refusal: ActionError?
         var events = 0
+        /// How many events were authorized, and the last of them that was given back. Only an event that was not given back yet can be.
+        var authorized = 0
+        var lastReturned = 0
     }
 
     let epoch: UInt64
@@ -134,6 +137,16 @@ final class ActionValidity: PermitValidity {
                 throw refusal
             }
             state.events += 1
+            state.authorized += 1
+        }
+    }
+
+    /// Once for each authorized event: a second call before another event was authorized does nothing, so no posted event is hidden.
+    func returnUnusedEvent() {
+        state.withLock { state in
+            guard state.authorized > state.lastReturned, state.events > 0 else { return }
+            state.lastReturned = state.authorized
+            state.events -= 1
         }
     }
 

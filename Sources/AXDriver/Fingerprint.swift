@@ -66,6 +66,11 @@ struct Reading: Sendable {
     var setting: AXContent?
     /// Its name was answered with kAXErrorFailure.
     var isNameUnanswered = false
+    /// Another title bar button than the target, or below one. Parts that say nothing come and go there, so its children are not
+    /// compared; a new one that says something is a change.
+    var isOfWindowButton = false
+    /// Below such a button and says nothing, so it may be gone.
+    var maybeGone = false
 }
 
 /// The item around an element, or else what directly contains it, as far as it is not a whole window,
@@ -193,20 +198,63 @@ final class TreeOutline {
             unanswered: parts.filter { nodes[$0.index].content.unanswered.contains(.label) }.map { nodes[$0.index].element })
     }
 
-    /// All that the fingerprint of the target comes from, except the target itself, and the elements of `shown`.
+    /// The subroles of the buttons that the system puts in the title bar of a window.
+    private static let windowButtonSubroles: Set<String> = ["AXCloseButton", "AXMinimizeButton", "AXZoomButton", "AXFullScreenButton"]
+
+    /// A close, minimize, zoom or full screen button that is a direct child of the window. The system adds and removes parts of it
+    /// by itself, some time after the window opens and when its state changes. A button with such a subrole anywhere else is none.
+    private func isWindowButton(_ index: Int) -> Bool {
+        nodes[index].parent == 0 && nodes[index].content.role == "AXButton"
+            && Self.windowButtonSubroles.contains(nodes[index].content.subrole ?? "")
+    }
+
+    /// The window button that `index` is or lies below.
+    private func windowButton(containing index: Int) -> Int? {
+        var next: Int? = index
+        while let current = next {
+            if isWindowButton(current) { return current }
+            next = nodes[current].parent
+        }
+        return nil
+    }
+
+    /// Whether `index` is a window button or lies below one, and the target is not that button and does not lie below it.
+    private func isInOtherWindowButton(_ index: Int, target: Int) -> Bool {
+        windowButton(containing: index).map { $0 != windowButton(containing: target) } ?? false
+    }
+
+    /// Whether `index` lies below a window button that does not hold the target, and says nothing. The system adds and removes such parts
+    /// by itself, so they are no part of the item of the target. What says something is shown, counted and compared as anywhere else.
+    private func isBelowOtherWindowButton(_ index: Int, target: Int) -> Bool {
+        windowButton(containing: index) != index && isInOtherWindowButton(index, target: target) && Self.saysNothing(nodes[index].content)
+    }
+
+    /// No name, no value, no control and no identifier, and nothing that was not read or not answered.
+    static func saysNothing(_ content: NodeContent) -> Bool {
+        allTexts(of: content).isEmpty && !controlRoles.contains(content.role) && !content.isSecure && content.unread.isEmpty
+            && content.unanswered.isEmpty && (content.identifier ?? "").isEmpty
+    }
+
+    /// All that the fingerprint of the target comes from, except the target itself, and the elements of `shown`. A window button and
+    /// what lies below it is read again by its own content and not by its children, unless the target is that button or lies below it.
+    /// What says nothing there is read again too, so that it is a change when it begins to say something.
     func evidence(of target: Int, withTold: Bool, shown: [Shown] = []) -> [Reading] {
         let scope = scope(of: target)
         func reading(_ part: Part) -> Reading {
             Reading(
                 element: nodes[part.index].element, texts: texts(of: part, target: target), isInPane: part.isInPane,
-                children: isField[part.index] ? nil : children[part.index].map { nodes[$0].element },
-                isNameUnanswered: nodes[part.index].content.unanswered.contains(.label))
+                children: isField[part.index] || isInOtherWindowButton(part.index, target: target)
+                    ? nil : children[part.index].map { nodes[$0].element },
+                isNameUnanswered: nodes[part.index].content.unanswered.contains(.label),
+                isOfWindowButton: !isField[part.index] && isInOtherWindowButton(part.index, target: target),
+                maybeGone: isBelowOtherWindowButton(part.index, target: target))
         }
         let twins = twins(of: scope).flatMap { twins in
             let parent = scope.path[twins.level - 1]
             let others = twins.places.filter { $0 != twins.place }.flatMap { subtree(of: children[parent][$0]) }
             return [reading(Part(index: parent, isInPane: true))] + others.map { reading(Part(index: $0, isInPane: false)) }
         }
+        let silent = itemParts(of: scope).filter { $0.index != target && isBelowOtherWindowButton($0.index, target: target) }
         let parts = parts(of: scope).filter { $0.index != target }
         let counted = Set(parts.filter { !$0.isInPane }.map(\.index) + [target])
         let told = (withTold ? telling(target) ?? [] : []) + shown.flatMap(\.elements)
@@ -216,7 +264,7 @@ final class TreeOutline {
                 setting: isPopUp(index) ? nodes[index].content.value : nil,
                 isNameUnanswered: nodes[index].content.unanswered.contains(.label))
         }
-        return twins + toldElsewhere + parts.map(reading)
+        return twins + toldElsewhere + parts.map(reading) + silent.map(reading)
     }
 
     // MARK: - What must stay the same after an approval
@@ -436,6 +484,11 @@ final class TreeOutline {
     }
 
     private func parts(of scope: Scope) -> [Part] {
+        let target = scope.path.last!
+        return itemParts(of: scope).filter { !isBelowOtherWindowButton($0.index, target: target) }
+    }
+
+    private func itemParts(of scope: Scope) -> [Part] {
         let target = scope.path.last!
         guard let start = scope.start else {
             return (isControl[target] && !isField[target] ? subtree(of: target) : [target]).map { Part(index: $0, isInPane: false) }

@@ -164,6 +164,8 @@ final class FakeValidity: PermitValidity {
     let stopSignal = StopSignal()
     var currentEpoch: UInt64 { state.withLock { $0.epoch } }
 
+    func returnUnusedEvent() { state.withLock { $0.events = max(0, $0.events - 1) } }
+
     /// A stop, quit, sleep or lock, while the engine is stuck and releases nothing.
     func stop() { state.withLock { $0.epoch += 1 } }
 

@@ -1,0 +1,185 @@
+{
+  "gate": "ax-live-press-50",
+  "osBuild": "26C62",
+  "build": "395bcd3d5ea87ff7",
+  "settings": {
+    "case": "press"
+  },
+  "trials": 1,
+  "passes": 1,
+  "metrics": {
+    "press": {
+      "actions": {
+        "count": 1,
+        "sum": 50,
+        "min": 50,
+        "max": 50,
+        "mean": 50.0,
+        "p50": 50,
+        "p95": 50,
+        "p99": 50
+      },
+      "activations": {
+        "count": 1,
+        "sum": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0.0,
+        "p50": 0,
+        "p95": 0,
+        "p99": 0
+      },
+      "done": {
+        "count": 1,
+        "sum": 50,
+        "min": 50,
+        "max": 50,
+        "mean": 50.0,
+        "p50": 50,
+        "p95": 50,
+        "p99": 50
+      },
+      "doubled": {
+        "count": 1,
+        "sum": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0.0,
+        "p50": 0,
+        "p95": 0,
+        "p99": 0
+      },
+      "frontChanged": {
+        "count": 1,
+        "sum": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0.0,
+        "p50": 0,
+        "p95": 0,
+        "p99": 0
+      },
+      "keyChanged": {
+        "count": 1,
+        "sum": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0.0,
+        "p50": 0,
+        "p95": 0,
+        "p99": 0
+      },
+      "keyChanges": {
+        "count": 1,
+        "sum": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0.0,
+        "p50": 0,
+        "p95": 0,
+        "p99": 0
+      },
+      "late": {
+        "count": 1,
+        "sum": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0.0,
+        "p50": 0,
+        "p95": 0,
+        "p99": 0
+      },
+      "lost": {
+        "count": 1,
+        "sum": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0.0,
+        "p50": 0,
+        "p95": 0,
+        "p99": 0
+      },
+      "mainChanged": {
+        "count": 1,
+        "sum": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0.0,
+        "p50": 0,
+        "p95": 0,
+        "p99": 0
+      },
+      "pointerMoved": {
+        "count": 1,
+        "sum": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0.0,
+        "p50": 0,
+        "p95": 0,
+        "p99": 0
+      },
+      "right": {
+        "count": 1,
+        "sum": 50,
+        "min": 50,
+        "max": 50,
+        "mean": 50.0,
+        "p50": 50,
+        "p95": 50,
+        "p99": 50
+      },
+      "rounds": {
+        "count": 1,
+        "sum": 50,
+        "min": 50,
+        "max": 50,
+        "mean": 50.0,
+        "p50": 50,
+        "p95": 50,
+        "p99": 50
+      }
+    }
+  },
+  "subVerdicts": {
+    "press": {
+      "verdict": "go",
+      "required": true,
+      "trials": 50,
+      "passes": 50,
+      "invalid": 0,
+      "byReason": {},
+      "longestSeconds": 7.876,
+      "notMeasured": {},
+      "variants": {
+        "batch 1": {
+          "trials": 1,
+          "passes": 1
+        }
+      },
+      "reasons": []
+    }
+  },
+  "logs": {
+    "Gates/logs/ax-live-press-50-1.jsonl": {
+      "sha256": "e9ea62708547953503c5f8a4f9e722f39e155171317a2ba8897df12f65f0af86",
+      "counted": true,
+      "why": "",
+      "osBuild": "26C62",
+      "build": "395bcd3d5ea87ff7",
+      "settings": {
+        "case": "press"
+      },
+      "acted": true,
+      "trials": 1,
+      "passes": 1,
+      "ending": "complete",
+      "unfinished": null,
+      "failed": false,
+      "notes": 3
+    }
+  },
+  "verdict": "go",
+  "cause": "",
+  "notes": "Run 20, build 395bcd3d5ea87ff7. Superseded: a later build repaired the check that ended round 3 of the text and same application cases, and run 21 measured it again as ax-live-press-50-run-21. This file stays as what the earlier build did. The table shows the newest build."
+}

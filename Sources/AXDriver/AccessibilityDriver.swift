@@ -253,17 +253,37 @@ public final class AccessibilityDriver: Sendable {
         content.unmatched(by: target) ?? (TreeOutline.isSameText(content, target) ? nil : .textDiffers)
     }
 
+    private func readAgain(_ element: AXElement, withChildren: Bool) throws -> (NodeContent, [AXElement]?) {
+        try unlessGone { () throws(AXCallFailure) in
+            guard withChildren else { return (try calls.describe(element).content, nil as [AXElement]?) }
+            let (content, _, children) = try calls.describe(element, limit: limits.childrenPerElement)
+            return (content, try children?.get().elements ?? [])
+        }
+    }
+
     func checkEvidence(_ evidence: [Reading], of target: Referenced) throws {
         let end = clock.now + Self.treeTimeout
+        var known = Set(evidence.map(\.element))
         for before in evidence {
-            let (now, children) = try unlessGone { () throws(AXCallFailure) in
-                guard before.children != nil else { return (try calls.describe(before.element).content, nil as [AXElement]?) }
-                let (content, _, children) = try calls.describe(before.element, limit: limits.childrenPerElement)
-                return (content, try children?.get().elements ?? [])
+            let now: NodeContent, children: [AXElement]?
+            do {
+                (now, children) = try readAgain(before.element, withChildren: before.children != nil || before.isOfWindowButton)
+            } catch Problem.stale where before.maybeGone {
+                continue
             }
             guard clock.now < end else { throw Problem.tooLarge }
             trail?.reach(.checkChildren, role: now.role)
-            guard children == before.children else { throw Problem.stale }
+            guard before.isOfWindowButton || children == before.children else { throw Problem.stale }
+            if before.isOfWindowButton {
+                var new = children ?? []
+                while let element = new.popLast() {
+                    guard known.insert(element).inserted else { continue }
+                    let (content, below) = try readAgain(element, withChildren: true)
+                    guard clock.now < end else { throw Problem.tooLarge }
+                    guard TreeOutline.saysNothing(content) else { throw target.told == nil ? Problem.stale : .textsChanged }
+                    new += below ?? []
+                }
+            }
             trail?.reach(.checkTexts, role: now.role)
             guard TreeOutline.texts(of: now, isInPane: before.isInPane) == before.texts,
                   !now.unread.contains(.label), now.unanswered.contains(.label) == before.isNameUnanswered,

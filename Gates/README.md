@@ -304,12 +304,22 @@ Per gate:
   one factor.
 - `like`: the rules of another gate, except for the keys given here. `key-hold-private` is the
   key-hold gate with accelerators on: the same rules, on top of same-app-focus-private.
+- `logsOf`: the gate that wrote the logs, when it is not the name of this gate. The ax-live gates are one for each case,
+  because a gate file counts the logs of one setting: `ax-live-text` holds logs whose meta line says `ax-live`, with
+  `case` `text`. The logs are named `ax-live-text-N.jsonl`, and N is the number in their meta line.
+  Every run of `ax-live` writes its own log with number 1, so a later run on a newer build gets gates of its own,
+  such as `ax-live-text-50-run-21`. The gate file of the earlier build stays, and its `notes` say that it is superseded.
 
 Per sub-verdict: `required`, `minValidTrials`, `belowMinTrials` (the verdict when proof is missing),
 `minPassRate`, `maxInvalidShare`, `maxTrialSeconds`, `preconditions`, `interference`, `metrics`
 (`range`, `integer`, `bounds`), and optionally `setAside`, `measuresCursor`, `passRequires` (limits for each
 passing trial), `trialsPerVariant`, `requires` (other sub-verdicts that must be `go`) and
 `untestedWhen`.
+
+Two more keys are for a trial that holds many rounds, as one batch of `ax-live` does. `weigh` names two integer,
+bounded metrics: the first is how many trials the trial counts for, the second how many of them passed. A trial that
+failed counts its right rounds as passes, so one wrong round of 50 is 49 of 50. `minValidTrials` then counts rounds.
+`variantPattern` is a regular expression that the `variant` of a trial, such as `batch 3`, has to match when it has one.
 
 The sub-verdict is the first that applies:
 

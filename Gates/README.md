@@ -55,8 +55,9 @@ line or under another name cannot be set aside: close or restore it.
 When a verdict changed, also run `scripts/gen-capabilities` and commit its result, the file the app reads.
 `scripts/gen-capabilities --check` says whether it is up to date.
 
-`scripts/check-gates --self-test` runs the cases in `scripts/check-gates-cases.py`, and
-`scripts/gui-run --self-test` those in `scripts/gui-run-cases.py`.
+`scripts/check-gates --self-test` runs the cases in `scripts/check-gates-cases.py`,
+`scripts/gui-run --self-test` those in `scripts/gui-run-cases.py`, and
+`scripts/check-compat --self-test` those in `scripts/check-compat-cases.py`.
 
 ## Writing a gate in ProbeDriver
 

@@ -93,7 +93,7 @@ enum Events {
 
     @MainActor
     private static func clickBehind(_ count: Int, _ rig: FocusRig, _ agent: Agent, _ log: GateLog) async throws -> Int32 {
-        let session = rig.session, b = rig.spots.covered.window
+        let session = rig.session
         // A goes over C, so that no window of the target covers B: the driver never clicks through one.
         let layout = try await FocusRig.answer(["cmd": "layout"], session)
         guard let windows = layout.fields["windows"] as? [String: [String: Any]], let a = FocusSpot.rect(windows["A"]?["frame"]),

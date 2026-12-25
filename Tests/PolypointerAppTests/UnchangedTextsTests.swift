@@ -38,7 +38,7 @@ struct ShownItem: Sendable {
 }
 
 enum DriverUnderTest: CaseIterable {
-    case accessibility, events
+    case accessibility, events, browser
 
     /// A row with the texts of "Alice" and more than the prompt shows.
     private static func row() -> FakeAccessibleApp {
@@ -69,6 +69,12 @@ enum DriverUnderTest: CaseIterable {
                 },
                 elements: [.press: "Delete", .select: "Photo", .type: "Note", .scroll: "Page"],
                 change: { app.change(52) { $0.value = .text("Bob") } }, hasActed: { app.hasActed }
+            )
+        case .browser:
+            let page = FakeWebPage()
+            return ShownItem(
+                connect: { page.drivers($0, $1) }, elements: [.press: "Delete", .type: "Note", .scroll: "Page"],
+                change: { page.rename() }, hasActed: { page.hasActed }
             )
         }
     }

@@ -73,7 +73,8 @@ struct PromptContent: Equatable {
             }
             leftOut = Self.leftOut(request.surroundings, text)
             gaps = Self.gaps(request, window, box.gaps).map { text($0) }
-            (deny, approve) = (text(.promptDeny), text(.promptAllowOnce))
+            // One answer covers every plain link on the page, so the button does not say "once".
+            (deny, approve) = (text(.promptDeny), text(request.linkSite == nil ? .promptAllowOnce : .promptAllowLinks))
         case .newApp(let app):
             title = text(.promptNewAppTitle)
             signer = Signer(label: text(.fieldSigner), value: names.signer(app.signer))
@@ -119,6 +120,7 @@ struct PromptContent: Equatable {
         case .risk(.risky): reasons.append(.promptRisky)
         case .risk(.unclassified), .risk(.safe): isEffectUnknown = true
         case .pointerTakeover: reasons.append(.promptTakeoverNote)
+        case .followLinks: reasons.append(.promptLinksNote)
         }
         let isUnnamed = isNameMissing && request.names.isEmpty
         // Of a target that is not proven even the name can be wrong, if it has one. One sentence says both. The key that
@@ -138,7 +140,8 @@ struct PromptContent: Equatable {
             .init(label: .fieldAlso, style: .control, raws: Array(request.names.dropFirst())),
         ]
         let nearby: Message = isDrag ? .fieldDragEnds : isOne ? .fieldNearby : .fieldNearbySeveral, around = request.surroundings
-        return targets + [
+        let site: [AppBox.Field] = request.linkSite.map { [.init(label: .fieldSite, raws: [$0])] } ?? []
+        return targets + site + [
             .init(label: nearby, style: .nearby, raws: around.texts ?? [], hiddenValues: around.hiddenValues),
             .init(label: .fieldApp, raws: [window?.appName]), .init(label: .fieldWindow, style: .window, raws: [window?.title]),
         ]
@@ -185,8 +188,11 @@ extension Display {
 }
 
 private extension ConfirmationRequest {
+    var linkSite: String? { if case .followLinks(let site) = reason { site } else { nil } }
+
     var title: Message {
-        switch intent {
+        guard linkSite == nil else { return .promptLinksTitle }
+        return switch intent {
         case .click: reason == .pointerTakeover ? .promptPointerClickTitle : .promptClickTitle
         case .hover: .promptHoverTitle
         case .typeText: .promptTypeTextTitle

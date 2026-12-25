@@ -141,6 +141,12 @@ public actor SeatEngine: CursorStream {
 
     func remember(_ approval: UnusedApproval, for id: SeatID) { seats[id]?.approvalWithOldTexts = approval }
 
+    func mayFollowLinks(in load: String, _ id: SeatID) -> Bool { seats[id]?.linkLoad == load }
+
+    func allowLinks(in load: String, for id: SeatID) { seats[id]?.linkLoad = load }
+
+    func keepLinks(in load: String, for id: SeatID) { if seats[id]?.linkLoad != load { seats[id]?.linkLoad = nil } }
+
     /// Whether this approval went unused before. It is told once.
     func takeUnused(_ approval: UnusedApproval, for id: SeatID) -> Bool {
         guard seats[id]?.approvalWithOldTexts == approval else { return false }
@@ -197,6 +203,7 @@ public actor SeatEngine: CursorStream {
         if seats[id] != nil {
             seats[id]?.lease = nil
             seats[id]?.approvalWithOldTexts = nil
+            seats[id]?.linkLoad = nil
             hub.emit(.leased(id, nil))
         }
         nextDeparture += 1
@@ -246,7 +253,10 @@ public actor SeatEngine: CursorStream {
         // The news of two stops can arrive in any order.
         stopCause = stopCause ?? stopEpoch.first ?? cause
         hub.emit(.stopped(epoch: epoch))
-        for seat in seats.values { seat.action?.interrupt(cause) }
+        for (id, seat) in seats {
+            seats[id]?.linkLoad = nil
+            seat.action?.interrupt(cause)
+        }
     }
 
     /// The news of a sleep or a locked screen can come late, so the state is looked at before an action
@@ -437,6 +447,8 @@ private struct Seat {
     var isLosingLease = false
     /// Set until the next prompt for the same kind of action on the same name, or until the lease ends.
     var approvalWithOldTexts: UnusedApproval?
+    /// The load of the page in the leased window on which the person lets the agent follow links.
+    var linkLoad: String?
 }
 
 /// What an approved action was too late for.

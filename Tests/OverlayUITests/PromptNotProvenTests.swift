@@ -38,6 +38,18 @@ import Testing
         #expect(several == [text(.promptRisky), text(.promptNotProven), text(.targetOneUnnamed)])
     }
 
+    /// The answer is about every plain link on the page, so the site is named and the button does not say "once".
+    @Test(arguments: ["en", "ko"])
+    func thePromptForLinksNamesTheSite(language: String) throws {
+        let text = Localizer(preferences: [language])
+        let request = Fixture.request(label: "World news", reason: .followLinks(site: "https://a.test"))
+        let names = SeatNames(directory: FakeDirectory(), text: text), content = PromptContent(.action(request), names: names)
+        #expect(content.title == text(.promptLinksTitle, names.subject(request.seat)) && content.approve == text(.promptAllowLinks))
+        #expect(content.reasons.map(\.text) == [text(.promptLinksNote)])
+        let site = try #require(content.box).rows.first { $0.label == text(.fieldSite) }
+        #expect(site?.texts.first?.shown.contains("https://a.test") == true)
+    }
+
     /// The first of several is what the prompt calls the target. When it has no name, the box still begins with its row.
     @Test(arguments: ["en", "ko"])
     func aTargetWithoutANameIsSaidSoAndStandsFirstInTheBox(language: String) throws {

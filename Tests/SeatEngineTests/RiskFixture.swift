@@ -29,10 +29,7 @@ struct RiskControl: Sendable, CustomTestStringConvertible {
     /// Who says that the control has its role.
     enum Origin: Hashable, Sendable { case native, page }
 
-    enum Handlers: Hashable, Sendable { case none, onElement, onAncestor, unknown }
-
     struct Form: Hashable, Sendable {
-        var posts = true
         var asksPassword = false
         var asksPayment = false
         var defaultLabel: String?
@@ -50,7 +47,6 @@ struct RiskControl: Sendable, CustomTestStringConvertible {
     var submits = false
     var form: Form?
     var origin = Origin.native
-    var handlers = Handlers.none
     /// Whether accessibility can put text into it without a key press.
     var takesInsertedText = false
     /// The texts around it, nearest first.
@@ -75,7 +71,7 @@ extension RiskControl {
         + outsideOfDialogs + closingSigns + severalEffects
 
     private static let payment = Form(asksPayment: true)
-    private static let search = Form(posts: false, defaultLabel: "검색", opensAddress: true)
+    private static let search = Form(defaultLabel: "검색", opensAddress: true)
 
     static let korean: [RiskControl] = [
         .init(label: "보내기", isRisky: true),
@@ -153,10 +149,10 @@ extension RiskControl {
         .init(label: "Save", isRisky: true, traits: [.form], submits: true, form: Form(asksPassword: true), why: "changes how the owner signs in"),
         .init(label: "댓글 등록", isRisky: true, traits: [.form], submits: true, form: Form()),
         .init(label: "검색", isRisky: false, traits: [.form, .defaultButton], submits: true, form: search),
-        .init(label: "검색", isRisky: true, traits: [.form], submits: true, form: Form(posts: false), why: "no address is written, so a script may send it"),
-        .init(label: "Save", isRisky: true, traits: [.form], submits: true, form: Form(posts: false, opensAddress: true), why: "the address can save"),
+        .init(label: "검색", isRisky: true, traits: [.form], submits: true, form: Form(), why: "no address is written, so a script may send it"),
+        .init(label: "Save", isRisky: true, traits: [.form], submits: true, form: Form(opensAddress: true), why: "the address can save"),
         .init(label: "Nickname", role: "textfield", act: .press("Return"), isRisky: true, traits: [.form],
-              form: Form(posts: false, defaultLabel: "Save", opensAddress: true), why: "Return presses Save"),
+              form: Form(defaultLabel: "Save", opensAddress: true), why: "Return presses Save"),
         .init(label: "Card number", role: "textfield", isRisky: false, traits: [.form], form: payment, why: "a click only puts the caret into it"),
         .init(label: "Cancel", isRisky: false, traits: [.form], form: payment, isRealDialog: true, why: "leaves a dialog that asks for a card"),
         .init(label: "닫기", isRisky: false, traits: [.form], form: Form(asksPassword: true), isRealDialog: true, why: "leaves a dialog that asks for a password"),
@@ -165,7 +161,6 @@ extension RiskControl {
         .init(label: "Cancel", isRisky: true, traits: [.defaultButton], isDefault: true, near: ["Order #4821"], stand: .neither, why: "cancels an order"),
         .init(label: "Save", isRisky: true, traits: [.form], form: payment, isRealDialog: true, why: "keeps the card"),
         .init(label: "Reason for deletion", role: "textfield", isRisky: false, traits: [.form], why: "the name tells what to write, a click puts the caret"),
-        .init(label: "Reason for deletion", role: "textfield", isRisky: true, traits: [.form], handlers: .onElement, why: "a script hears the click"),
         .init(label: "Reason for deletion", role: "textfield", isRisky: true, traits: [.form], origin: .page, why: "a page chose the role"),
     ]
 
@@ -238,13 +233,10 @@ extension RiskControl {
         let native = pressed.flatMap { role in
             labels.map { RiskControl(label: $0, role: role, isRisky: true, traits: traits, why: "a press activates it") }
         }
-        let scripted = [Handlers.onElement, .onAncestor, .unknown].map {
-            RiskControl(label: "환불", role: "textfield", isRisky: true, traits: traits, handlers: $0, why: "a script hears the click")
-        }
         let commands = [Act.type("e#"), .press("Backspace"), .press("#", [.shift])].map {
             RiskControl(label: "Inbox", role: "textfield", act: $0, isRisky: true, traits: traits, origin: .page, why: "a list that hears single keys")
         }
-        return claimed + native + scripted + commands
+        return claimed + native + commands
     }()
 
     /// Views of native apps that look the same through accessibility: their text can be set, they offer

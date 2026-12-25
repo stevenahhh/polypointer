@@ -223,6 +223,17 @@ private let verifiedClick = Fixture.verifiedClick
         #expect(try await h.perform(click, seat).outcome == .done(Observation("drop observed")))
     }
 
+    /// Rating a target can scroll the page, so nobody may ask about it any more once the screen is locked.
+    @Test func nothingIsRatedAfterTheScreenWasLockedDuringAPrompt() async throws {
+        let locked = Signal(), backend = FakeBackend(.accessibility)
+        let classifier = ScriptedClassifier(level: .risky, labels: ["Delete"])
+        let h = try Harness(
+            [backend], classifier: classifier, gate: RecordingGate(onDecide: { locked.fire() }), session: { locked.hasFired ? .screenLocked : nil }
+        )
+        #expect(try await h.perform(click, try await h.seat()).outcome == .stopped(.screenLocked, eventsPosted: 0))
+        #expect(classifier.calls == 1 && backend.performCount == 0)
+    }
+
     @Test func cursorStreamReportsTheActionLifecycle() async throws {
         let h = try Harness([FakeBackend(.accessibility)])
         let events = h.engine.cursorEvents()

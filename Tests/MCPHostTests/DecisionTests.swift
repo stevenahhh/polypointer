@@ -24,6 +24,18 @@ import Testing
         try await host.stop()
     }
 
+    /// Which app is behind a connection is noted before the question. Noted after the answer, a connection that gets
+    /// it just then would stay.
+    @Test func aDeniedAppLosesAConnectionThatStillWaitsForItsAnswer() async throws {
+        let gate = Signal(), prompt = FakePrompt(gate: gate), host = try await Host(prompt: prompt), client = try host.client()
+        _ = try await prompt.requests.wait { $0.count == 1 }
+        await host.server.deny(FakePeers.app.identity)
+        try await client.ended()
+        gate.fire()
+        try await host.stop()
+        #expect(!host.events.value.contains { if case .opened = $0 { true } else { false } })
+    }
+
     @Test func everyDecisionIsReported() async throws {
         let prompt = FakePrompt(), approvals = LaunchApprovals(prompt: prompt, clock: ManualClock(), timeout: .seconds(60))
         var reports = approvals.changes.makeAsyncIterator()

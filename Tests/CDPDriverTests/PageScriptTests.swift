@@ -14,10 +14,10 @@ private final class ScriptPage: NSObject, WKNavigationDelegate {
     private static let world = WKContentWorld.world(name: "reader")
     private let loaded = Signal()
 
-    init(_ html: String) async throws {
+    init(_ html: String, at address: URL? = nil) async throws {
         super.init()
         view.navigationDelegate = self
-        view.loadHTMLString("<!doctype html><meta charset=utf-8><body style='margin:0'>" + html, baseURL: nil)
+        view.loadHTMLString("<!doctype html><meta charset=utf-8><body style='margin:0'>" + html, baseURL: address)
         try await within { [loaded] in await loaded.wait() }
     }
 
@@ -337,6 +337,17 @@ struct PageScriptTests {
             let texts = around["texts"]?.array?.compactMap(\.string)
             #expect(texts?.count == (isKnown ? 300 : nil) && texts?.first == (isKnown ? "t299" : nil), "\(role)")
         }
+    }
+
+    /// A link that leads nowhere is a button for a script, so one answer about links must not cover it.
+    @Test(arguments: [
+        ("<a href=https://a.test/x>T</a>", true), ("<a href='#'>T</a>", false), ("<a href='#gone'>T</a>", false), ("<a href=''>T</a>", false),
+        ("<a href=https://a.test/x ping=/y>T</a>", false), ("<button>T</button>", false),
+        ("<a href='#k'>T</a><p id=k>x</p>", true), ("<a href='#%E0%A4%A'>T</a>", false),
+    ])
+    func onlyALinkThatLeadsSomewhereIsFollowed(html: String, isLink: Bool) async throws {
+        let page = try await ScriptPage(html, at: URL(string: "https://page.test/x"))
+        #expect(try await page.read("return r.signals('\(try await page.token("T"))')")["isLink"] == .bool(isLink))
     }
 
     @Test func theLastItemOfAListStaysOne() async throws {

@@ -455,6 +455,13 @@ enum PageScript {
       };
       const onlyOpens = (link) => ['http:', 'https:'].includes(get(link, 'protocol')) && !has(link, 'download') && get(link, 'ping') === ''
         && !goesSomewhere(get(link, 'target'));
+      // Whether the link opens another address, or a part of this page that is there. One that leads nowhere is how pages
+      // write a button for a script.
+      const leadsSomewhere = (link) => {
+        const [address, part] = get(link, 'href').split('#');
+        if (address !== location.href.split('#')[0]) return true;
+        try { return Boolean(part && call(document, 'getElementById', decodeURIComponent(part))); } catch { return false; }
+      };
       // Why a press on `node`, which belongs to the control `el`, is not proven, or null. A key goes to what has the
       // focus, and what is around a field hears it as well. Only a label does not.
       const unprovenOf = (el, node, isKey) => {
@@ -1055,7 +1062,8 @@ enum PageScript {
           if (told.size > MAX_TOKENS) told.delete(told.keys().next().value);
           hosts = [...beside];
           return { ...facts, token, ...near, beside: hosts.length, words: wordsOf(item.el), wasSecret: everSecure.has(item.el),
-            address: addressOf(item.el) };
+            address: addressOf(item.el), isLink: tagOf(item.el) === 'a' && isLink(item.el) && onlyOpens(item.el) && leadsSomewhere(item.el),
+            site: location.origin };
         },
         size: () => ({ width: innerWidth, height: innerHeight }),
         untold: () => untold.length,

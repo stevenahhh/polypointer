@@ -41,6 +41,10 @@
 "prompt.takeover.title" = "에이전트가 포인터를 움직이도록 허용할까요?";
 "prompt.newApp.title" = "이 앱의 에이전트 연결을 허용할까요?";
 "prompt.resume.title" = "모든 에이전트의 작업을 재개할까요?";
+"prompt.links.title" = "에이전트가 이 사이트의 링크를 열도록 허용할까요?";
+"prompt.links.note" = "허용하면 이 창에서 이 사이트의 링크를 다시 묻지 않고 엽니다. 허용은 에이전트가 창을 반납할 때, 에이전트를 정지할 때, 페이지가 다른 사이트로 이동할 때 끝납니다. 로그아웃처럼 열기만 해도 실행되는 링크가 있습니다.";
+"prompt.allowLinks" = "링크 허용";
+"field.site" = "사이트";
 "prompt.risky" = "전송, 결제, 삭제로 이어질 수 있는 작업입니다.";
 "prompt.unclassified" = "이 작업의 결과를 예측할 수 없습니다.";
 "prompt.takeover.note" = "에이전트가 실제 포인터로 동작을 한 번 실행합니다. 마우스를 움직이면 중단합니다.";

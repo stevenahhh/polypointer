@@ -54,7 +54,8 @@ extension TargetFacts {
                     defaultButtonLabel: form.defaultButtonLabel, opensAddress: form.opensAddress
                 )
             } ?? .none,
-            alsoActs: signals.unproven == nil ? [] : nil, unproven: signals.unproven.map(RiskTarget.Unproven.init)
+            alsoActs: signals.unproven == nil ? [] : nil, unproven: signals.unproven.map(RiskTarget.Unproven.init), site: signals.site,
+            onlyOpensLink: signals.onlyOpensLink
         )
     }
 }

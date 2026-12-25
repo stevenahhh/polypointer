@@ -41,6 +41,10 @@
 "prompt.takeover.title" = "Let the agent move your pointer?";
 "prompt.newApp.title" = "Let this app connect agents?";
 "prompt.resume.title" = "Resume all agents?";
+"prompt.links.title" = "Let the agent follow links on this site?";
+"prompt.links.note" = "It can then open links on this site in this window without asking again, until it gives up the window, you stop it, or the page moves to another site. Some links act as soon as they are opened, for example to log you out.";
+"prompt.allowLinks" = "Allow Links";
+"field.site" = "Site";
 "prompt.risky" = "This action may send, pay for or delete something.";
 "prompt.unclassified" = "The effect of this action is not known.";
 "prompt.takeover.note" = "The agent uses your real pointer for one gesture. Move the mouse to interrupt it.";

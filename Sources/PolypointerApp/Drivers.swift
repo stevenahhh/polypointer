@@ -85,6 +85,8 @@ struct TargetFacts: Sendable {
     var alsoActs: [TargetFacts]?
     /// Only from a driver that works by proof.
     var unproven: RiskTarget.Unproven?
+    var site: String?
+    var onlyOpensLink = false
 }
 
 extension TargetFacts {
@@ -122,7 +124,8 @@ extension RiskTarget {
             inDialogOrBar: facts.inDialogOrBar.map { $0 ? .yes : .no } ?? .unknown,
             isSecure: facts.isSecure ?? true, isDefaultButton: facts.isDefaultButton ?? true, submitsForm: facts.submitsForm ?? true,
             form: form, alsoActs: facts.alsoActs?.map { RiskTarget($0) }, unproven: facts.unproven,
-            mayBeSecret: facts.mayBeSecret, surroundingsWithValues: facts.surroundingsWithValues
+            mayBeSecret: facts.mayBeSecret, surroundingsWithValues: facts.surroundingsWithValues,
+            site: facts.site, onlyOpensLink: facts.onlyOpensLink
         )
     }
 }

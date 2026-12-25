@@ -104,6 +104,11 @@ public struct ElementSignals: Hashable, Sendable {
     public let isDefaultButton: Bool
     public let submitsForm: Bool
     public let form: Form?
+    /// The site of the page, such as "https://example.com", or "null" for a page without one. Nil when it is not known.
+    public let site: String?
+    /// A press is proven to reach this link on a page with a site, and all that the link does by itself is to open an
+    /// address. A script of the page can still do anything.
+    public let onlyOpensLink: Bool
 }
 
 public enum PageReadError: Error, Hashable, Sendable {
@@ -319,11 +324,12 @@ public final class BrowserDriver: Sendable {
         let around = Around(seen), surroundings = hidesText ? .unknown : around.surroundings
         let judged = Judged(identity: identity, doubt: found.doubt, around: around, areTextsKnown: surroundings.texts != nil)
         state.withLock { $0.judged[window, default: [:]][target] = judged }
+        let unproven = seen["unproven"] == .null
+            ? found.doubt : seen["unproven"]?.string.flatMap(ElementSignals.Unproven.init) ?? .otherParts
         return ElementSignals(
             // An approval of a link or a form holds for where it leads.
             identity: identity + (seen["address"]?.string.map { " \($0.hashValue)" } ?? ""), role: role, roleOrigin: seen["origin"]?.string.flatMap(ElementSignals.RoleOrigin.init) ?? .unknown,
-            unproven: seen["unproven"] == .null
-                ? found.doubt : seen["unproven"]?.string.flatMap(ElementSignals.Unproven.init) ?? .otherParts,
+            unproven: unproven,
             label: seen["label"]?.string, visibleText: seen["text"]?.string,
             surroundings: surroundings, surroundingsWithValues: surroundings.texts == nil ? nil : Around.withValues(seen), inItem: around.inItem,
             inDialogOrBar: seen["inDialogOrBar"]?.string.flatMap(ElementSignals.InDialogOrBar.init) ?? .unknown,
@@ -337,7 +343,8 @@ public final class BrowserDriver: Sendable {
                         asksPayment: form["asksPayment"]?.bool ?? true, defaultButtonLabel: form["defaultLabel"]?.string
                     )
                 }
-            }
+            },
+            site: seen["site"]?.string, onlyOpensLink: unproven == nil && seen["isLink"]?.bool == true && seen["site"]?.string?.hasPrefix("http") == true
         )
     }
 

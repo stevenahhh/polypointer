@@ -25,8 +25,22 @@ public struct ElementRiskClassifier: RiskClassifier {
     /// dialog or a row is about, not what the control does: Cancel stands beside "Delete account?" too.
     /// Continue and OK beside it ask anyway, because their names are not known as safe.
     public func classify(_ intent: Intent, context: OfferContext, by backend: BackendKind?) async -> RiskAssessment {
-        func resolve(_ target: Target?) async -> RiskTarget? { await resolver.resolve(target, in: context.window) }
+        var site: String?
+        let rated = await rate(intent, by: backend) { target in
+            let found = await resolver.resolve(target, in: context.window)
+            site = found?.site ?? site
+            return found
+        }
+        return RiskAssessment(
+            level: rated.level, label: rated.label, names: rated.names, identity: rated.identity, surroundings: rated.surroundings,
+            isNotProven: rated.isNotProven, isUnnamed: rated.isUnnamed, saves: rated.saves, refusal: rated.refusal, site: site,
+            followsLink: rated.followsLink
+        )
+    }
 
+    private func rate(
+        _ intent: Intent, by backend: BackendKind?, resolve: (Target?) async -> RiskTarget?
+    ) async -> RiskAssessment {
         switch intent {
         case .hover(let target), .scroll(let target, _, _):
             let found = await resolve(target)
@@ -38,7 +52,7 @@ public struct ElementRiskClassifier: RiskClassifier {
                 level: found.pressed.map(\.clickLevel).max() ?? .risky, label: Self.join(found.pressed.map(\.shownName), " + "),
                 names: found.others.isEmpty ? [] : found.pressed.compactMap(\.shownName),
                 identity: found.pressedIdentity, surroundings: found.pressedSurroundings,
-                isNotProven: found.pressed.contains { $0.unproven != nil }, isUnnamed: found.pressed.allSatisfy { $0.shownName == nil }, saves: found.pressed.contains(where: \.saves)
+                isNotProven: found.pressed.contains { $0.unproven != nil }, isUnnamed: found.pressed.allSatisfy { $0.shownName == nil }, saves: found.pressed.contains(where: \.saves), followsLink: found.followsLink
             )
         case .typeText(let text, let target):
             let found = await resolve(target)
@@ -180,7 +194,16 @@ private extension RiskTarget {
 
     var clickLevel: RiskLevel { unproven == nil ? provenLevel : max(provenLevel, .unclassified) }
 
-    private var provenLevel: RiskLevel {
+    /// Its name is no risky word, and all that is around it is known. A risky word asks every time.
+    var followsLink: Bool {
+        onlyOpensLink && site != nil && unproven == nil && alsoActs == [] && visibleText != nil && !texts.isEmpty && !saysRisky
+            && surroundings.texts != nil
+    }
+
+    /// A link sends no form, so what makes a button risky there does not count for it.
+    private var provenLevel: RiskLevel { followsLink ? min(levelByName, .unclassified) : levelByName }
+
+    private var levelByName: RiskLevel {
         // The click only places the caret. The name tells what to write there, not what the click does.
         if isText, clickHandlers == .none, !submitsForm, !isDefaultButton { return .safe }
         if saysRisky { return .risky }

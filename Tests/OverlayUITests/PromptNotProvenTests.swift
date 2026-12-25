@@ -22,4 +22,15 @@ import Testing
         #expect(notes(.risk(.unclassified), isNotProven: true, label: " ") == notes(.risk(.unclassified), isNotProven: true, label: nil))
         #expect(notes(.risk(.risky), isNotProven: false) == [text(.promptRisky), text(.promptNamesNote)])
     }
+
+    /// The question is about all links of the site, so the site is named and the button does not say "once".
+    @Test(arguments: ["en", "ko"])
+    func thePromptForLinksNamesTheSite(language: String) {
+        let text = Localizer(preferences: [language])
+        let request = Fixture.request(label: "World news", reason: .followLinks(site: "https://a.test"))
+        let content = PromptContent(.action(request), names: SeatNames(directory: FakeDirectory(), text: text))
+        #expect(content.title == text(.promptLinksTitle) && content.approve == text(.promptAllowLinks))
+        #expect(content.notes == [text(.promptLinksNote), text(.promptNamesNote)])
+        #expect(content.rows.contains { $0.label == text(.fieldSite) && $0.value == "https://a.test" })
+    }
 }

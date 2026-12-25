@@ -87,6 +87,14 @@ struct ReadingTests {
         #expect(unread.inDialogOrBar == .unknown && unread.inItem == .unknown)
         harness.browser.onRead { name, _ in name == "signals" ? .result(["token": "t", "role": "button", "text": "", "unproven": "notReadable"]) : nil }
         let icon = try await signals()
+        #expect(icon.site == nil && !icon.onlyOpensLink)
+        for (reason, isProven) in [(JSONValue.null, true), ("otherParts", false)] {
+            harness.browser.onRead { name, _ in
+                name == "signals" ? .result(["token": "t", "role": "link", "unproven": reason, "site": "https://a.test", "isLink": true, "beside": 0]) : nil
+            }
+            let link = try await signals()
+            #expect(link.site == "https://a.test" && link.onlyOpensLink == isProven)
+        }
         #expect(icon.visibleText == "" && icon.unproven == .notReadable)
     }
 

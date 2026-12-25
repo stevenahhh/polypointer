@@ -1,0 +1,109 @@
+import SeatCore
+import Synchronization
+import Testing
+@testable import SeatEngine
+
+private let click = Fixture.click
+
+/// Shows one control, which a test can change.
+private final class Page: RiskTargetResolving {
+    private let shown: Mutex<RiskTarget>
+
+    init(_ target: RiskTarget) { shown = Mutex(target) }
+
+    func resolve(_ target: Target?, in window: WindowRef) async -> RiskTarget? { shown.withLock { $0 } }
+    func show(_ target: RiskTarget) { shown.withLock { $0 = target } }
+}
+
+private func link(
+    _ label: String = "World news", site: String? = "https://a.test", isLink: Bool = true, identity: String = "l",
+    surroundings: Surroundings = .none, unproven: RiskTarget.Unproven? = nil, inItem: RiskTarget.InItem = .yes
+) -> RiskTarget {
+    RiskTarget(
+        identity: identity, role: "link", roleOrigin: .native, clickHandlers: .unknown, takesInsertedText: false, label: label, visibleText: label,
+        surroundings: surroundings, inItem: inItem, inDialogOrBar: .no, isSecure: false, isDefaultButton: false, submitsForm: false,
+        form: nil, alsoActs: [], unproven: unproven, site: site, onlyOpensLink: isLink
+    )
+}
+
+/// The person is asked once for each window and site whether the agent may follow links there.
+@Suite struct LinkTests {
+    private static func harness(
+        _ page: Page, _ gate: RecordingGate = RecordingGate()
+    ) throws -> (Harness, FakeBackend) {
+        let backend = FakeBackend(.cdp)
+        return (try Harness([backend], classifier: ElementRiskClassifier(resolver: page), gate: gate), backend)
+    }
+
+    private static let asked = ConfirmationReason.followLinks(site: "https://a.test")
+
+    @Test func oneAnswerCoversTheLinksOfTheSite() async throws {
+        let page = Page(link()), gate = RecordingGate(), (h, backend) = try Self.harness(page, gate), seat = try await h.seat()
+        for label in ["World news", "Sports", "Home"] {
+            page.show(link(label, identity: label))
+            #expect(try await h.perform(click, seat).backend == .cdp)
+        }
+        #expect(gate.reasons == [Self.asked] && backend.performCount == 3)
+    }
+
+    /// Everything else asks every time, before and after an answer about links.
+    @Test(arguments: [
+        link("Delete account"), link("Log out", unproven: .otherAddress), link(isLink: false), link(site: nil), link("Subscribe"),
+    ])
+    func theAnswerCoversNothingElse(other: RiskTarget) async throws {
+        let page = Page(link()), gate = RecordingGate(), (h, _) = try Self.harness(page, gate), seat = try await h.seat()
+        _ = try await h.perform(click, seat)
+        page.show(other)
+        for _ in 0..<2 { _ = try await h.perform(click, seat) }
+        #expect(gate.reasons.count == 3 && !gate.reasons.dropFirst().contains(Self.asked))
+    }
+
+    @Test func whatTheAgentCallsRiskyAsks() async throws {
+        let gate = RecordingGate(), (h, _) = try Self.harness(Page(link()), gate), seat = try await h.seat()
+        _ = try await h.perform(click, seat)
+        _ = try await h.perform(click, seat, risk: .risky)
+        #expect(gate.reasons == [Self.asked, .risk(.risky)])
+    }
+
+    @Test func aRefusalIsNoAnswerForTheNextLink() async throws {
+        let gate = RecordingGate(.denied), (h, backend) = try Self.harness(Page(link()), gate), seat = try await h.seat()
+        for _ in 0..<2 { #expect(try await h.perform(click, seat).outcome == .denied(Self.asked)) }
+        #expect(gate.reasons.count == 2 && backend.performCount == 0)
+    }
+
+    /// Any action on another site ends it, not only a link there.
+    @Test func theAnswerEndsWhenThePageMovesToAnotherSite() async throws {
+        let page = Page(link()), gate = RecordingGate(), (h, _) = try Self.harness(page, gate), seat = try await h.seat()
+        _ = try await h.perform(click, seat)
+        page.show(link(site: "https://b.test"))
+        _ = try await h.perform(.hover(.point(WindowPoint(x: 1, y: 1))), seat)
+        page.show(link())
+        _ = try await h.perform(click, seat)
+        #expect(gate.reasons == [Self.asked, Self.asked])
+    }
+
+    @Test func theAnswerEndsWithAStop() async throws {
+        let gate = RecordingGate(), (h, _) = try Self.harness(Page(link()), gate), seat = try await h.seat()
+        _ = try await h.perform(click, seat)
+        try await h.stop()
+        try await h.resume()
+        _ = try await h.perform(click, seat)
+        #expect(gate.reasons == [Self.asked, Self.asked])
+    }
+
+    @Test func theAnswerEndsWithTheLease() async throws {
+        let gate = RecordingGate(), (h, _) = try Self.harness(Page(link()), gate), seat = try await h.seat()
+        _ = try await h.perform(click, seat)
+        try await h.lease(Fixture.otherAgentWindow, for: seat)
+        try await h.lease(Fixture.agentWindow, for: seat)
+        _ = try await h.perform(click, seat)
+        #expect(gate.reasons == [Self.asked, Self.asked])
+    }
+
+    @Test func textsThatCannotBeReadAreRefusedAsBefore() async throws {
+        let gate = RecordingGate(), page = Page(link()), (h, _) = try Self.harness(page, gate), seat = try await h.seat()
+        _ = try await h.perform(click, seat)
+        page.show(link(surroundings: .unknown))
+        #expect(try await h.perform(click, seat).outcome == .refused(.surroundingsUnknown))
+    }
+}

@@ -97,13 +97,19 @@ public struct RiskTarget: Hashable, Sendable {
     /// Nil when it is proven which control a press reaches, or when the driver does not work by proof. With a
     /// reason the person is asked, and `alsoActs` may be nil without a refusal. It never tells what the control does.
     public let unproven: Unproven?
+    /// The site of the page it is in, such as "https://example.com". Nil outside of a page.
+    public let site: String?
+    /// A press is proven to reach this link, and all that the link does by itself is to open its http or https address,
+    /// here or in a new window. That can still act, such as logging out, and so can a script of the page.
+    public let onlyOpensLink: Bool
 
     public init(
         identity: String, role: String, roleOrigin: RoleOrigin, clickHandlers: ClickHandlers, takesInsertedText: Bool,
         label: String?, visibleText: String?, surroundings: Surroundings, inItem: InItem,
         inDialogOrBar: InDialogOrBar, isSecure: Bool,
         isDefaultButton: Bool, submitsForm: Bool, form: Form?, alsoActs: [RiskTarget]? = nil,
-        unproven: Unproven? = nil, mayBeSecret: Bool = false, surroundingsWithValues: Surroundings? = nil
+        unproven: Unproven? = nil, mayBeSecret: Bool = false, surroundingsWithValues: Surroundings? = nil,
+        site: String? = nil, onlyOpensLink: Bool = false
     ) {
         self.identity = identity
         self.role = role
@@ -123,6 +129,8 @@ public struct RiskTarget: Hashable, Sendable {
         self.form = form
         self.alsoActs = alsoActs
         self.unproven = unproven
+        self.site = site
+        self.onlyOpensLink = onlyOpensLink
     }
 }
 

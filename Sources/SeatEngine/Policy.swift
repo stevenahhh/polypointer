@@ -40,10 +40,15 @@ public struct RiskAssessment: Hashable, Sendable {
     public let saves: Bool
     /// Why the action must not run, whoever would approve it.
     public let refusal: Refusal?
+    /// The site of the page the target is in, if it is in one.
+    public let site: String?
+    /// It only follows a link on `site`. The person is asked once whether the agent may do that there.
+    public let followsLink: Bool
 
     public init(
         level: RiskLevel, label: String? = nil, names: [String] = [], identity: String? = nil, surroundings: Surroundings = .unknown,
-        isNotProven: Bool = false, isUnnamed: Bool = false, saves: Bool = false, refusal: Refusal? = nil
+        isNotProven: Bool = false, isUnnamed: Bool = false, saves: Bool = false, refusal: Refusal? = nil,
+        site: String? = nil, followsLink: Bool = false
     ) {
         self.level = level
         self.label = label
@@ -54,6 +59,8 @@ public struct RiskAssessment: Hashable, Sendable {
         self.isUnnamed = isUnnamed
         self.saves = saves
         self.refusal = refusal
+        self.site = site
+        self.followsLink = followsLink
     }
 }
 

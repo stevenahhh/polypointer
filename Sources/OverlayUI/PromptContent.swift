@@ -43,7 +43,14 @@ struct PromptContent: Equatable {
         switch subject {
         case .action(let request):
             let window = names.directory.describe(request.window)
-            title = text(request.reason == .pointerTakeover ? .promptTakeoverTitle : .promptActionTitle)
+            var site: String?
+            let titleText: Message
+            switch request.reason {
+            case .risk: titleText = .promptActionTitle
+            case .pointerTakeover: titleText = .promptTakeoverTitle
+            case .followLinks(let asked): (titleText, site) = (.promptLinksTitle, asked)
+            }
+            title = text(titleText)
             // The reason takes three lines below the title. What the approved prompt showed as well takes one
             // line each instead; the title of the window may be new.
             let isRepeated = request.textsChangedAfterApproval
@@ -56,11 +63,13 @@ struct PromptContent: Equatable {
                 ),
                 Row(label: text(.fieldApp), value: names.app(window), maxLines: isRepeated ? 1 : 2),
                 Row(label: text(.fieldWindow), value: names.title(window), maxLines: 2),
-            ]
+                site.map { Row(label: text(.fieldSite), value: UntrustedText.clean($0) ?? text(.labelUnknown), maxLines: 2) },
+            ].compactMap(\.self)
             let reason: Message = switch request.reason {
             case .risk(.risky): .promptRisky
             case .risk(.unclassified), .risk(.safe): .promptUnclassified
             case .pointerTakeover: .promptTakeoverNote
+            case .followLinks: .promptLinksNote
             }
             // It says of the effect and of the names what the two other sentences say, only more plainly.
             let notProven = text(request.isUnnamed || UntrustedText.clean(request.label) == nil ? .promptNotProvenUnnamed : .promptNotProven)
@@ -71,7 +80,7 @@ struct PromptContent: Equatable {
             } else {
                 [text(reason), notProven]
             }
-            approve = text(.promptAllowOnce)
+            approve = text(site == nil ? .promptAllowOnce : .promptAllowLinks)
         case .newApp(let app):
             title = text(.promptNewAppTitle)
             let (verified, claimed): (String?, String?) = switch app.signer {

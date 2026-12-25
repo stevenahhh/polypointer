@@ -8,6 +8,9 @@ public enum RiskLevel: Int, Comparable, Hashable, Sendable {
 public enum ConfirmationReason: Hashable, Sendable {
     case risk(RiskLevel)
     case pointerTakeover
+    /// Whether the agent may follow links on this site in its window without further questions. The answer ends with
+    /// the lease, with a stop, and when the page moves to another site.
+    case followLinks(site: String)
 }
 
 public struct ConfirmationRequest: Hashable, Sendable {

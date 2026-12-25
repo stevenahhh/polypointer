@@ -4,7 +4,7 @@ import SeatCore
 /// What one look at the window says about a condition, by the rules of `Condition`.
 enum Judgement: Hashable, Sendable {
     case holds, fails
-    /// The look did not show everything, so the text may be in the rest.
+    /// The look did not show everything, so the text may be in the rest, or in a name that the app does not answer.
     case unknown
     /// Only a secure text field could decide it.
     case secure

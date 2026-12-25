@@ -59,7 +59,7 @@ struct Reading: Sendable {
     let element: AXElement
     let texts: [Fingerprint.Text]
     let isInPane: Bool
-    /// Nil for a field.
+    /// Nil for a field, and for a title bar button other than the target and for what lies below one; see `isOfWindowButton`.
     let children: [AXElement]?
     /// What a control is set to, which is not among the texts.
     var setting: AXContent?

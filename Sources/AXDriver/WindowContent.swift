@@ -32,7 +32,7 @@ extension ElementSnapshot: CustomStringConvertible, CustomDebugStringConvertible
 public struct WindowContent: Hashable, Sendable {
     /// In reading order; the first one is the window.
     public let elements: [ElementSnapshot]
-    /// False when elements or parts of long texts were left out, or an element could not be read.
+    /// False when elements or parts of long texts were left out, or an element could not be read or did not answer for its name.
     public let isComplete: Bool
     /// What has to be closed before the rest of the window can be used. Nil also when that could not be read.
     public let blockedBy: WindowBlocker?

@@ -103,7 +103,7 @@ struct LiveAccessibilityCalls: AccessibilityCalls {
         attributes.isEnabled = found[kAXEnabledAttribute] as? Bool ?? true
         attributes.isSelected = found[kAXSelectedAttribute] as? Bool
         attributes.isExpanded = found[kAXExpandedAttribute] as? Bool ?? found[kAXDisclosingAttribute] as? Bool
-        // The first name that an element has counts, so one that is unread hides which it would be.
+        // The first name that an element has counts, so one that is unread or not answered hides which it would be.
         if isNamingUnread(kAXTitleAttribute) || attributes.label == nil && isNamingUnread(kAXDescriptionAttribute) {
             attributes.label = nil
             attributes.unread.insert(.label)

@@ -164,7 +164,8 @@ private let verifiedClick = Fixture.verifiedClick
 
     @Test(arguments: [(.staleElement, .staleElement), (.windowTooLarge, .windowTooLarge), (.commandGoesElsewhere, .commandGoesElsewhere),
                       (.tabNotSelected, .tabNotSelected), (.ambiguousWindow, .ambiguousWindow), (.tabBar, .tabBar), (.otherControl, .otherControl),
-                      (.ignoresBackgroundClicks, .ignoresBackgroundClicks), (.clicksDisturbedPerson, .clicksDisturbedPerson)] as [(NotDispatchedReason, Refusal)])
+                      (.ignoresBackgroundClicks, .ignoresBackgroundClicks), (.clicksDisturbedPerson, .clicksDisturbedPerson),
+                      (.textsNotCompared, .textsNotCompared)] as [(NotDispatchedReason, Refusal)])
     func specificReasonSurvivesFallthrough(reason: NotDispatchedReason, refusal: Refusal) async throws {
         let ax = FakeBackend(.accessibility, script: FakeBackend.failing(.notDispatched(reason)))
         let events = FakeBackend(.processEvents, script: FakeBackend.failing(.notDispatched(.unsupported)))

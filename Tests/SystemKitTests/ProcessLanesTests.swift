@@ -199,7 +199,7 @@ struct ProcessLanesTests {
     ) async throws {
         let deadline = permit.deadline
         try await lanes.withTurn(for: permit.window.pid, until: deadline) { turn in
-            try permit.authorize()
+            try permit.authorize(texts: .compared)
             try await turn.call(until: deadline, event)
         }
     }
@@ -211,7 +211,7 @@ private final class StoppableValidity: PermitValidity {
 
     var currentEpoch: UInt64 { epoch.withLock { $0 } }
 
-    func authorizeEvent(deadline: Moment) throws(ActionError) {}
+    func authorizeEvent(deadline: Moment, unless refusal: ActionError?) throws(ActionError) {}
 
     func stop() { epoch.withLock { $0 += 1 } }
 }

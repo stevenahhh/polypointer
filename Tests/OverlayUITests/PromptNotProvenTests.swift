@@ -6,15 +6,20 @@ import Testing
     @Test(arguments: ["en", "ko"])
     func promptSaysOnceThatTheTargetIsNotProven(language: String) {
         let text = Localizer(preferences: [language])
-        func notes(_ reason: ConfirmationReason, isNotProven: Bool) -> [String] {
+        func notes(_ reason: ConfirmationReason, isNotProven: Bool, label: String? = "Open", isUnnamed: Bool = false) -> [String] {
             let request = ConfirmationRequest(
-                seat: Fixture.seat(0), window: Fixture.window, intent: .click, reason: reason, label: nil, surroundings: .none, isNotProven: isNotProven
+                seat: Fixture.seat(0), window: Fixture.window, intent: .click, reason: reason, label: label, surroundings: .none, isNotProven: isNotProven,
+                isUnnamed: isUnnamed
             )
             return PromptContent(.action(request), names: SeatNames(directory: FakeDirectory(), text: text)).notes
         }
         #expect(notes(.risk(.unclassified), isNotProven: true) == [text(.promptNotProven)])
         #expect(notes(.risk(.risky), isNotProven: true) == [text(.promptRisky), text(.promptNotProven)])
         #expect(notes(.pointerTakeover, isNotProven: true) == [text(.promptTakeoverNote), text(.promptNotProven)])
+        // A control without a name is not said to have one.
+        #expect(notes(.risk(.unclassified), isNotProven: true, label: nil) != notes(.risk(.unclassified), isNotProven: true))
+        #expect(notes(.risk(.unclassified), isNotProven: true, label: "Return", isUnnamed: true) == notes(.risk(.unclassified), isNotProven: true, label: nil))
+        #expect(notes(.risk(.unclassified), isNotProven: true, label: " ") == notes(.risk(.unclassified), isNotProven: true, label: nil))
         #expect(notes(.risk(.risky), isNotProven: false) == [text(.promptRisky), text(.promptNamesNote)])
     }
 }

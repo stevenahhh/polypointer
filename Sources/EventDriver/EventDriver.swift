@@ -16,6 +16,8 @@ public final class EventDriver: InputBackend {
     /// What was measured at once.
     private static let linesAtOnce = 3
     private static let settleTime = Duration.seconds(1)
+    /// No look here compares the texts around a target with the approved ones, so an approved action is refused.
+    private static let texts = TextsLook.notCompared
     /// An app can come to the front a moment after the click did what it should.
     private static let watchTime = Duration.milliseconds(300)
 
@@ -81,7 +83,7 @@ public final class EventDriver: InputBackend {
             let stopWatch = permit.stopCheck.whenStopped { flight.hurry() }
             defer { stopWatch.end() }
             last = try await first.again(until: permit.deadline)
-            let ticket = try verify.authorize(permit)
+            let ticket = try verify.authorize(permit, texts: Self.texts)
             guard flight.beginPosting() else { throw .stopped }
             try verify.click(prepared, ticket)
         case .scroll(let lines):
@@ -110,7 +112,7 @@ public final class EventDriver: InputBackend {
             let step = min(left, Self.linesAtOnce)
             do throws(ActionError) {
                 // Down is negative in an event.
-                try verify.scroll(lines: -step, at: spot, verify.authorize(permit))
+                try verify.scroll(lines: -step, at: spot, verify.authorize(permit, texts: Self.texts))
             } catch {
                 guard left < lines, case .notDispatched = error else { throw error }
                 throw .dispatchedUnverified(Observation("only a part of the way was scrolled"))

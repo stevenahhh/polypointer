@@ -64,13 +64,12 @@ public struct VerifyOnlyGuard: Sendable {
 
     /// The permit knows that the leased window is not the one that the person uses, and refuses when that is not known.
     /// This adds the keys and modifiers that they hold, because an app can ask the hardware for them, and then a click
-    /// means something else. Their mouse has no part in an event for another process.
-    public func authorize(_ permit: borrowing ActionPermit) throws(ActionError) -> EventTicket {
+    /// means something else. Their mouse has no part in an event for another process. `texts` is the answer of the
+    /// backend, since nothing here reads the texts around a target.
+    public func authorize(_ permit: borrowing ActionPermit, texts: TextsLook) throws(ActionError) -> EventTicket {
         guard permit.guardPlan == .verifyOnly else { throw .notDispatched(.unsupported) }
-        // Until the driver can say here that it compared them, nobody has.
-        guard !permit.textsMustBeUnchanged else { throw .notDispatched(.surroundingsChanged) }
         guard person.isPressingKey == false else { throw .notDispatched(.humanPresent) }
-        try permit.authorize()
+        try permit.authorize(texts: texts)
         return EventTicket(window: permit.window, stop: permit.stopCheck, end: clock.now + EventTicket.life)
     }
 

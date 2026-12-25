@@ -14,8 +14,12 @@ public struct TargetSignals: Hashable, Sendable {
     /// is shown: many controls draw their label without saying so. Nil when not all of it was read.
     public let visibleText: String?
     /// The texts that tell a person which item the target belongs to. They are part of what is compared
-    /// before an action: it is not performed when they are not the ones last given here.
+    /// before an action: it is not performed when they are not the ones last given here. They stand for the
+    /// texts of its `Section` too, and are unknown when not all of those could be read.
+    /// What they show of a field is in `TreeOutline.shown`.
     public let surroundings: Surroundings
+    /// The same with the values of fields that may not be secret, for a target that sends something.
+    public let surroundingsWithValues: Surroundings
     /// Whether the target is, or belongs to, an item of a list. Nil when that cannot be told.
     public let isInListItem: Bool?
     /// Whether the target stands in a dialog, sheet, popover or toolbar, or is the button that closes the
@@ -32,7 +36,8 @@ public struct TargetSignals: Hashable, Sendable {
     public let takesInsertedText: Bool
     /// Return would press it.
     public let isDefaultButton: Bool
-    /// Of the sheet or window the element is in. Nil when there is no such button or it has no name.
+    /// Of the sheet or window the element is in: what it shows and its name, both when they differ. Nil when there
+    /// is no such button, when it has neither, or when not all that it shows was read.
     public let defaultButtonLabel: String?
     /// It is inside a form, or beside a field for text.
     public let isInForm: Bool
@@ -68,20 +73,26 @@ extension AccessibilityDriver {
             let content = try check(found, root: root, evidence: outline.evidence(of: index, withTold: false))
             try requireOutsideOfTabBar(found)
             let isInWebContent = isInWebContent(found)
-            references.tell(Told(surroundings: surroundings, isInWebContent: isInWebContent), about: ref)
+            let section = try texts(of: section(of: index, in: outline, isInWebContent: isInWebContent), target: found.element, in: outline.tree)
+            references.tell(Told(surroundings: surroundings, section: section?.fingerprint, isInWebContent: isInWebContent), about: ref)
+            func shown(values: Bool) -> Surroundings {
+                outline.shown(around: index, isOutsideOfWeb: isInWebContent == false, values: values)
+            }
             let path = try found.path.map { try calls.attributes(of: $0) }
             let form = path.dropLast().lastIndex { $0.subrole == "AXLandmarkForm" }.flatMap { outline.index(of: found.path[$0]) }
             let defaultButton = try defaultButton(around: found)
             return TargetSignals(
-                role: content.role, label: content.label, visibleText: try visibleText(of: found, content),
-                surroundings: surroundings, isInListItem: outline.isInItem(index, isOutsideOfWeb: isInWebContent == false),
+                role: content.role, label: content.label, visibleText: try visibleText(of: found.element, content),
+                surroundings: section.map { shown(values: false).including($0.fixed, keeping: $0.kept) } ?? .unknown,
+                surroundingsWithValues: section.map { shown(values: true).including($0.fixed, keeping: $0.kept) } ?? .unknown,
+                isInListItem: outline.isInItem(index, isOutsideOfWeb: isInWebContent == false),
                 isInDialogOrBar: isInWebContent != false ? nil : Self.isInDialogOrBar(path) { level in
                     outline.index(of: found.path[level]).flatMap { outline.isInItem($0, isOutsideOfWeb: true) } == false
                 },
                 isInWebContent: isInWebContent, isSecure: content.isSecure,
                 takesInsertedText: isInWebContent == false && takesInsertedText(found, content),
                 isDefaultButton: defaultButton == found.element,
-                defaultButtonLabel: try defaultButton.flatMap(label),
+                defaultButtonLabel: try defaultButton.flatMap(shownName),
                 isInForm: try form != nil || isBesideField(found), asksPassword: outline.asksPassword(form ?? 0),
                 identity: ref.token
             )
@@ -155,10 +166,12 @@ extension AccessibilityDriver {
         }
     }
 
-    private func label(of button: AXElement) throws -> String? {
-        guard let found = try calls.attributesUnlessGone(of: button) else { throw Problem.stale }
-        guard !found.unread.contains(.label) else { throw Problem.noAnswer }
-        return found.label
+    private func shownName(of button: AXElement) throws -> String? {
+        let content = try calls.describe(button).content
+        guard !content.unread.contains(.label) else { throw Problem.noAnswer }
+        guard let shown = try visibleText(of: button, content) else { return nil }
+        let names = [shown, content.label ?? ""].filter { !$0.allSatisfy(\.isWhitespace) }
+        return names.isEmpty ? nil : names[0] == names.last ? names[0] : names.joined(separator: " / ")
     }
 
     private func defaultButton(around target: Referenced) throws -> AXElement? {
@@ -169,9 +182,9 @@ extension AccessibilityDriver {
     }
 
     /// What a text field shows was typed into it and does not name it.
-    private func visibleText(of target: Referenced, _ content: NodeContent) throws -> String? {
+    private func visibleText(of element: AXElement, _ content: NodeContent) throws -> String? {
         guard !content.isSecure, !Self.textRoles.contains(content.role) else { return "" }
-        let tree = try readTree(target.element, limits: WindowTree.Limits(elements: 50))
+        let tree = try readTree(element, limits: WindowTree.Limits(elements: 50))
         guard tree.end == .complete, tree.contents.allSatisfy({ $0.unread.isDisjoint(with: [.label, .value]) }) else { return nil }
         let texts = tree.readingOrder.map { tree.nodes[$0].content }.filter { $0.role == "AXStaticText" }
             .compactMap { $0.value?.string ?? $0.label }.filter { !$0.isEmpty }

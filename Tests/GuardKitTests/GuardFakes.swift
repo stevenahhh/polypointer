@@ -268,10 +268,10 @@ final class FakeValidity: PermitValidity {
     func stopUnannounced() { state.withLock { $0.epoch += 1 } }
     func refuse(with error: ActionError) { state.withLock { $0.refusal = error } }
 
-    func authorizeEvent(deadline: Moment) throws(ActionError) {
+    func authorizeEvent(deadline: Moment, unless refusal: ActionError?) throws(ActionError) {
         whileAuthorizing.withLock { $0 }?()
         try state.withLock { state throws(ActionError) in
-            if let refusal = state.refusal { throw refusal }
+            if let refusal = state.refusal ?? refusal { throw refusal }
             state.events += 1
         }
     }

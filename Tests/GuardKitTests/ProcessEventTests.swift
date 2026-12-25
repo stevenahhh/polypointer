@@ -59,7 +59,7 @@ extension WindowSpot {
     private func click(_ verify: VerifyOnlyGuard, at spot: WindowSpot = .leased(), between: () -> Void = {}) async -> ActionError? {
         do throws(ActionError) {
             let prepared = try await verify.prepareClick(at: spot, validity.permit(.verifyOnly))
-            let ticket = try verify.authorize(validity.permit(.verifyOnly))
+            let ticket = try verify.authorize(validity.permit(.verifyOnly), texts: .compared)
             between()
             try verify.click(prepared, ticket)
             return nil
@@ -74,7 +74,7 @@ extension WindowSpot {
     @Test func aScrollNeedsNoWatchdog() throws {
         let verify = guarded(holds: FakeHolds(record, isAvailable: false, answers: false))
         #expect(!verify.canClick)
-        try verify.scroll(lines: 2, at: .leased(), verify.authorize(validity.permit(.verifyOnly)))
+        try verify.scroll(lines: 2, at: .leased(), verify.authorize(validity.permit(.verifyOnly), texts: .compared))
         #expect(record.all == ["scroll to 200"])
     }
 
@@ -125,19 +125,20 @@ extension WindowSpot {
         #expect(record.all.filter { $0.contains(" to ") } == [])
     }
 
-    /// After an approval. Nobody has said yet that the texts were compared.
-    @Test func noEventGoesOutWhileTheTextsMustBeUnchanged() {
-        #expect(throws: ActionError.notDispatched(.surroundingsChanged)) {
-            _ = try guarded().authorize(validity.permit(.verifyOnly, textsMustBeUnchanged: true))
+    @Test func theBackendAnswersForTheTexts() throws {
+        #expect(throws: ActionError.notDispatched(.textsNotCompared)) {
+            _ = try guarded().authorize(validity.permit(.verifyOnly, textsMustBeUnchanged: true), texts: .notCompared)
         }
         #expect(validity.events == 0)
+        _ = try guarded().authorize(validity.permit(.verifyOnly, textsMustBeUnchanged: true), texts: .compared)
+        #expect(validity.events == 1)
     }
 
     @Test func theEngineStillDecides() {
         validity.refuse(with: .deadline)
-        #expect(throws: ActionError.deadline) { _ = try guarded().authorize(validity.permit(.verifyOnly)) }
+        #expect(throws: ActionError.deadline) { _ = try guarded().authorize(validity.permit(.verifyOnly), texts: .compared) }
         for plan in [HumanGuard.Plan.takeOverPointer, .holdKeys(budget: .seconds(1)), .borrowFocus(SeatCore.WindowRef(pid: 1, windowID: 1), budget: .seconds(1))] {
-            #expect(throws: ActionError.notDispatched(.unsupported)) { _ = try guarded().authorize(validity.permit(plan)) }
+            #expect(throws: ActionError.notDispatched(.unsupported)) { _ = try guarded().authorize(validity.permit(plan), texts: .compared) }
         }
     }
 

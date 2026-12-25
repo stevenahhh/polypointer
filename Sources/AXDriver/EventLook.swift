@@ -81,7 +81,7 @@ extension AccessibilityDriver {
     fileprivate func lookForEvent(
         _ kind: AXEventKind, at place: Target, on target: Referenced, in window: WindowRef, expect: Condition?, after first: LookBefore?
     ) throws -> (LookBefore, CGPoint) {
-        guard let look = try look(kind == .click ? .clickByEvent : .scrollByEvent, on: target, in: window, expect: expect, after: first)
+        guard let look = try look(kind == .click ? .clickByEvent : .scrollByEvent, on: target, in: window, expect: expect, mustBeUnchanged: false, after: first)
         else { throw Problem.stale }
         do {
             let element = try calls.attributes(of: target.element)

@@ -115,7 +115,10 @@ private final class Validity: PermitValidity {
         state.withLock { $0.epoch += 1 }
         stopSignal.raise()
     }
-    func authorizeEvent(deadline: Moment) throws(ActionError) { state.withLock { $0.events += 1 } }
+    func authorizeEvent(deadline: Moment, unless refusal: ActionError?) throws(ActionError) {
+        if let refusal { throw refusal }
+        state.withLock { $0.events += 1 }
+    }
 }
 
 private struct Harness {
@@ -132,10 +135,10 @@ private struct Harness {
         )
     }
 
-    func perform(_ intent: Intent = click) async -> Result<Delivery, ActionError> {
+    func perform(_ intent: Intent = click, isApproved: Bool = false) async -> Result<Delivery, ActionError> {
         let permit = ActionPermit(
             seat: Self.seat, window: leased, guardPlan: .verifyOnly, epoch: 1, deadline: Moment(sinceOrigin: .seconds(10)),
-            textsMustBeUnchanged: false, validity: validity
+            textsMustBeUnchanged: isApproved, validity: validity
         )
         do throws(ActionError) { return .success(try await driver.perform(intent, permit: permit)) } catch { return .failure(error) }
     }
@@ -187,6 +190,14 @@ private extension Result where Success == Delivery, Failure == ActionError {
             #expect(await h.perform(intent).error == .notDispatched(.unsupported))
         }
         #expect(h.record.all == [])
+    }
+
+    @Test func anApprovedActionIsRefusedBecauseNobodyComparedTheTexts() async {
+        let h = Harness()
+        for intent in [click, .scroll(element, dx: 0, dy: 30)] {
+            #expect(await h.perform(intent, isApproved: true).error == .notDispatched(.textsNotCompared))
+        }
+        #expect(h.record.all == [] && h.validity.events == 0)
     }
 
     @Test func aLongWayIsScrolledInSmallSteps() async {

@@ -264,9 +264,9 @@ private final class InventedReader: WindowReader {
 
     func reads(_ window: WindowRef) -> Bool { true }
 
-    func elements(of window: WindowRef) async throws(PerceptionError) -> [ObservedElement] {
+    func elements(of window: WindowRef) async throws(PerceptionError) -> (all: [ObservedElement], blockedBy: WindowBlocker?) {
         seen.withLock { $0.append(window) }
-        return []
+        return ([], nil)
     }
 
     func waitFor(_ condition: Condition, in window: WindowRef) async throws(PerceptionError) -> Observation {
@@ -308,7 +308,8 @@ private final class InventedBackend: InputBackend {
     }
 
     func perform(_ intent: Intent, permit: borrowing ActionPermit) async throws(ActionError) -> Delivery {
-        try permit.authorize()
+        // The windows are invented and have no texts that could change.
+        try permit.authorize(texts: .compared)
         let window = permit.window
         state.withLock { $0.performed.append(window) }
         return Delivery(proof: .verified(Observation("pressed")), guardReport: .clean)

@@ -264,10 +264,7 @@ final class OverlayPoster {
 
     /// The frame of a window, global with the origin at the top left. Nil unless `owner` owns it.
     static func frame(of window: Int, owner: pid_t) -> CGRect? {
-        guard let id = CGWindowID(exactly: window), id != 0,
-              let list = CGWindowListCopyWindowInfo([.optionIncludingWindow], id) as? [[String: Any]],
-              let info = list.first(where: { ($0[kCGWindowNumber as String] as? NSNumber)?.uint32Value == id }),
-              (info[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == owner,
+        guard let info = info(window), (info[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == owner,
               let bounds = info[kCGWindowBounds as String] as? NSDictionary
         else { return nil }
         return CGRect(dictionaryRepresentation: bounds)
@@ -388,13 +385,24 @@ final class OverlayPoster {
         return frame(of: window, owner: getpid())?.contains(point) == true ? window : nil
     }
 
+    /// What the window server tells about a window, or nil when it is on no list.
+    private static func info(_ window: Int) -> [String: Any]? {
+        guard let id = CGWindowID(exactly: window), id != 0 else { return nil }
+        return (CGWindowListCopyWindowInfo([.optionIncludingWindow], id) as? [[String: Any]])?
+            .first { ($0[kCGWindowNumber as String] as? NSNumber)?.uint32Value == id }
+    }
+
+    static func tops(at points: [CGPoint]) -> [TopWindows.Top] {
+        points.map { point in
+            let window = windowOnTop(at: point)
+            return TopWindows.Top(
+                window: window, isListed: info(window) != nil,
+                isKnown: NSApplication.shared.windows.contains { $0.windowNumber == window })
+        }
+    }
+
     /// What a click at a point of `item` would hit, for the log: never the name of another application.
     static func cover(at point: CGPoint, of item: CGRect, target: pid_t?) -> [String: Any] {
-        func info(_ window: Int) -> [String: Any]? {
-            guard let id = CGWindowID(exactly: window), id != 0 else { return nil }
-            return (CGWindowListCopyWindowInfo([.optionIncludingWindow], id) as? [[String: Any]])?
-                .first { ($0[kCGWindowNumber as String] as? NSNumber)?.uint32Value == id }
-        }
         func layer(_ info: [String: Any]?) -> Int? { (info?[kCGWindowLayer as String] as? NSNumber)?.intValue }
         let top = windowOnTop(at: point), found = info(top)
         let pid = (found?[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value
@@ -427,13 +435,13 @@ final class OverlayPoster {
         return length > 0 ? String(decoding: buffer.prefix(Int(length)), as: UTF8.self) : nil
     }
 
-    /// Windows of ProbeDriver on the screen at the level of menus.
-    static func ownMenuWindows() -> Int {
+    /// The numbers of the windows of ProbeDriver on the screen at the level of menus, the front one first.
+    static func ownMenuWindows() -> [Int] {
         let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
-        return list.count {
+        return list.filter {
             ($0[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == getpid()
                 && ($0[kCGWindowLayer as String] as? NSNumber)?.intValue == NSWindow.Level.popUpMenu.rawValue
-        }
+        }.compactMap { ($0[kCGWindowNumber as String] as? NSNumber)?.intValue }
     }
 
     /// Points of a menu item to try, the middle first. Something that covers one part of it need not cover another.

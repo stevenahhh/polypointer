@@ -193,24 +193,54 @@ final class TreeOutline {
             unanswered: parts.filter { nodes[$0.index].content.unanswered.contains(.label) }.map { nodes[$0.index].element })
     }
 
-    /// All that the fingerprint of the target comes from, except the target itself, and the elements of `shown`.
+    /// The subroles of the buttons that the system puts in the title bar of a window.
+    private static let windowButtonSubroles: Set<String> = ["AXCloseButton", "AXMinimizeButton", "AXZoomButton", "AXFullScreenButton"]
+
+    /// A close, minimize, zoom or full screen button that is a direct child of the window. The system adds and removes parts of it
+    /// by itself, some time after the window opens and when its state changes. A button with such a subrole anywhere else is none.
+    private func isWindowButton(_ index: Int) -> Bool {
+        nodes[index].parent == 0 && nodes[index].content.role == "AXButton"
+            && Self.windowButtonSubroles.contains(nodes[index].content.subrole ?? "")
+    }
+
+    /// The window button that `index` is or lies below.
+    private func windowButton(containing index: Int) -> Int? {
+        var next: Int? = index
+        while let current = next {
+            if isWindowButton(current) { return current }
+            next = nodes[current].parent
+        }
+        return nil
+    }
+
+    /// Whether `index` lies below a window button that is not the target and does not hold it. What lies there is no part of the item
+    /// of the target and no evidence for it: that is what the system changes by itself.
+    private func isBelowOtherWindowButton(_ index: Int, target: Int) -> Bool {
+        guard let button = windowButton(containing: index), button != index else { return false }
+        return button != windowButton(containing: target)
+    }
+
+    /// All that the fingerprint of the target comes from, except the target itself, and the elements of `shown`. A window button
+    /// is read again by its own content and not by its children, unless it is the target or holds it.
     func evidence(of target: Int, withTold: Bool, shown: [Shown] = []) -> [Reading] {
-        let scope = scope(of: target)
+        let scope = scope(of: target), own = windowButton(containing: target)
         func reading(_ part: Part) -> Reading {
-            Reading(
+            let isOtherWindowButton = isWindowButton(part.index) && part.index != own
+            return Reading(
                 element: nodes[part.index].element, texts: texts(of: part, target: target), isInPane: part.isInPane,
-                children: isField[part.index] ? nil : children[part.index].map { nodes[$0].element },
+                children: isField[part.index] || isOtherWindowButton ? nil : children[part.index].map { nodes[$0].element },
                 isNameUnanswered: nodes[part.index].content.unanswered.contains(.label))
         }
+        func isBelowButton(_ index: Int) -> Bool { isBelowOtherWindowButton(index, target: target) }
         let twins = twins(of: scope).flatMap { twins in
             let parent = scope.path[twins.level - 1]
-            let others = twins.places.filter { $0 != twins.place }.flatMap { subtree(of: children[parent][$0]) }
+            let others = twins.places.filter { $0 != twins.place }.flatMap { subtree(of: children[parent][$0]) }.filter { !isBelowButton($0) }
             return [reading(Part(index: parent, isInPane: true))] + others.map { reading(Part(index: $0, isInPane: false)) }
         }
-        let parts = parts(of: scope).filter { $0.index != target }
+        let parts = parts(of: scope).filter { $0.index != target && !isBelowButton($0.index) }
         let counted = Set(parts.filter { !$0.isInPane }.map(\.index) + [target])
         let told = (withTold ? telling(target) ?? [] : []) + shown.flatMap(\.elements)
-        let toldElsewhere = Set(told).subtracting([target]).filter { !counted.contains($0) || isPopUp($0) }.sorted().map { index in
+        let toldElsewhere = Set(told).subtracting([target]).filter { (!counted.contains($0) || isPopUp($0)) && !isBelowButton($0) }.sorted().map { index in
             Reading(
                 element: nodes[index].element, texts: ownTexts[index], isInPane: false, children: nil,
                 setting: isPopUp(index) ? nodes[index].content.value : nil,
@@ -436,6 +466,11 @@ final class TreeOutline {
     }
 
     private func parts(of scope: Scope) -> [Part] {
+        let target = scope.path.last!
+        return itemParts(of: scope).filter { !isBelowOtherWindowButton($0.index, target: target) }
+    }
+
+    private func itemParts(of scope: Scope) -> [Part] {
         let target = scope.path.last!
         guard let start = scope.start else {
             return (isControl[target] && !isField[target] ? subtree(of: target) : [target]).map { Part(index: $0, isInPane: false) }

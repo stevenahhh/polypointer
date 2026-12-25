@@ -6,6 +6,8 @@ import SystemKit
 struct NodeContent: Hashable, Sendable {
     /// `AXSecureTextField` for a secure text field.
     let role: String
+    /// As the app told it, nil when it told none or it was not read.
+    let subrole: String?
     var label: String?
     let identifier: String?
     var value: AXContent?
@@ -19,6 +21,7 @@ struct NodeContent: Hashable, Sendable {
 
     init(_ attributes: AXAttributes, value: AXContent?) {
         role = attributes.isSecure ? kAXSecureTextFieldSubrole : attributes.role
+        subrole = attributes.subrole
         label = attributes.label
         identifier = attributes.identifier
         self.value = value

@@ -1,5 +1,6 @@
 import Foundation
 import SeatCore
+import SystemKit
 
 /// `ax-live --self-check`: the bounds against rounds and events that were planted with a fault.
 @MainActor
@@ -17,11 +18,15 @@ enum AXLiveCheck {
         func event(_ kind: String, _ fields: [String: Any] = [:]) -> ProbeEvent {
             ProbeEvent(index: 0, fields: fields.merging(["ev": kind]) { $1 })
         }
-        let state = event("state", ["frontmostPid": 100, "key": "B"])
+        // As ProbeTarget reports while ProbeDriver is in front: no key window, B the main one.
+        let state = event("state", ["active": false, "frontmostPid": 100, "key": "none", "main": "B", "pid": 300])
         let driver: pid_t = 7
-        func around(_ events: [ProbeEvent] = [], after: ProbeEvent? = state, moved: Bool = false) -> AXLive.Around {
+        func around(
+            _ events: [ProbeEvent] = [], after: ProbeEvent? = state, moved: Bool = false, main: (String?, String?) = ("B", "B")
+        ) -> AXLive.Around {
             AXLive.Around(
-                events[...], before: state, after: after, pointer: (CGPoint(x: 5, y: 5), CGPoint(x: moved ? 6 : 5, y: 5)), driver: driver)
+                events[...], before: state, after: after, main: main,
+                pointer: (CGPoint(x: 5, y: 5), CGPoint(x: moved ? 6 : 5, y: 5)), driver: driver)
         }
         func judge(_ scenario: AXLive.Scenario, _ rounds: [AXLive.Round], late: Int = 0, _ around: AXLive.Around) -> AXLive.Verdict {
             AXLive.judge(scenario, rounds, late: late, around: around)
@@ -59,6 +64,9 @@ enum AXLiveCheck {
             ("a change of the key window", around([key])),
             ("another application in front when read back", around(after: event("state", ["frontmostPid": 200, "key": "B"]))),
             ("another key window when read back", around(after: event("state", ["frontmostPid": 100, "key": "A"]))),
+            ("another main window when read back", around(main: ("B", "A"))),
+            ("a main window that cannot be read back", around(main: ("B", nil))),
+            ("a main window that was not known before", around(main: (nil, nil))),
             ("no answer of ProbeTarget at the end", around(after: nil)), ("a pointer that moved", around(moved: true)),
         ] {
             check("\(name) fails an otherwise right batch", !found.isCalm && !judge(.press, batch(press), found).passes)
@@ -66,6 +74,28 @@ enum AXLiveCheck {
         check("the metrics name what changed",
               judge(.press, batch(press), around([activated, key], moved: true)).metrics.filter { $0.value > 0 }.keys.sorted()
                 == ["actions", "activations", "done", "keyChanges", "pointerMoved", "right", "rounds"])
+
+        // Run 16 (commit 1e4e5d2), press-50-logs/ax-live-1.jsonl: the line that skipped batch 1 because of keyIsB. It holds only booleans;
+        // ProbeTarget behind ProbeDriver reports no key window, as AppKit has it, so the key window reported there is "none".
+        let logged = #"{"preconditions":{"driverInFront":true,"driverOverB":true,"isWindowOfThisRun":true,"keyIsB":false,"mainIsB":true,"targetInactive":true},"sub":"press","type":"skip","variant":"batch 1"}"#
+        let loggedHolds = ((try? JSONSerialization.jsonObject(with: Data(logged.utf8))) as? [String: Any])?["preconditions"] as? [String: Bool] ?? [:]
+        let looked = loggedHolds.filter { $0.key != "keyIsB" }
+        check("run 16 failed only at the key window of B, which ProbeTarget cannot have behind ProbeDriver",
+              loggedHolds.filter { !$0.value }.keys.sorted() == ["keyIsB"] && state.string("key") == "none" && state.string("key") != "B")
+        let started = AXLive.behindHolds(looked, state: state)
+        check("with the reports of run 16 the batch starts: nothing is asked that did not hold",
+              AXLive.unmet(started, state: state, main: "B", driver: 100).isEmpty && started["keyIsB"] == nil)
+        check("the same reports leave the batch calm when ProbeTarget stays behind", around().isCalm)
+        let active = event("state", ["active": true, "frontmostPid": 300, "key": "B", "main": "B", "pid": 300])
+        let woken = AXLive.unmet(AXLive.behindHolds(looked.merging(["driverInFront": false, "targetInactive": false, "mainIsB": false]) { $1 }, state: active),
+                                 state: active, main: "A", driver: 100)
+        check("a ProbeTarget that came to the front is refused, and the log names what was asked and what was found",
+              woken["targetHasNoKeyWindow"] == ["asked": "key window none", "found": "key window B"]
+                && woken["driverInFront"] == ["asked": "front pid 100", "found": "front pid 300"]
+                && woken["targetInactive"] == ["asked": "not active, not in front", "found": "active true, front pid 300"]
+                && woken["mainIsB"] == ["asked": "main window B", "found": "main window A"] && woken.count == 4)
+        check("a main window that cannot be read is named as not reported",
+              AXLive.unmet(["mainIsB": false], state: state, main: nil)["mainIsB"]?["found"] == "main window not reported")
 
         // A text: the field holds exactly what was sent, and nothing is pressed or typed as a key.
         let text = AXLive.Round(answer: done, textHolds: true)
@@ -121,6 +151,19 @@ enum AXLiveCheck {
         }
         check("the key window of the person changing fails the refusals", !judge(.sameApp, batch(promised), around([key])).passes)
 
+        // Where a round ended in the checks of the driver, so that a refusal can be traced.
+        let traced = Events.Answer(refusal: .staleElement, receipt: "refused", trail: [
+            EventTrail.Step(check: .checkTarget, role: nil, after: .milliseconds(2)),
+            EventTrail.Step(check: .checkChildren, role: "AXCell", after: .milliseconds(3)),
+        ])
+        var refusedAsStale = batch(promised)
+        refusedAsStale[1] = AXLive.Round(answer: traced)
+        let tracedVerdict = judge(.sameApp, refusedAsStale, around())
+        check("a round that was refused as staleElement names the check it ended at",
+              !tracedVerdict.passes && tracedVerdict.endedAt == ["checkChildren AXCell": 1]
+                && tracedVerdict.firstSteps == ["checkTarget 2.0", "checkChildren AXCell 3.0"])
+        check("a batch that is right names none", judge(.sameApp, batch(promised), around()).endedAt.isEmpty)
+
         // What is counted in ProbeTarget.
         let action = event("action", ["win": "B", "control": "button"])
         let counted = [
@@ -141,6 +184,38 @@ enum AXLiveCheck {
         }
         check("batches of 50 and the rest", AXLive.sizes(of: 50) == [50] && AXLive.sizes(of: 120) == [50, 50, 20]
             && AXLive.sizes(of: 500) == Array(repeating: 50, count: 10) && AXLive.sizes(of: 7) == [7])
+
+        // ax-live --windows: when accessibility and the driver show the windows. Run 14 and 16 showed 0 windows with error 0 at first.
+        func series(raw: Double?, driver: Double?) -> [AXLiveWindows.Sample] {
+            (0...50).map { step in
+                let ms = Double(step) * 100
+                return AXLiveWindows.Sample(
+                    ms: ms, isRawReady: raw.map { ms >= $0 } ?? false, isDriverReady: driver.map { ms >= $0 } ?? false, detail: [:])
+            }
+        }
+        check("accessibility with no window and no error is not ready", !AXLiveWindows.Raw().isReady)
+        check("both windows and a button in B are ready",
+              AXLiveWindows.Raw(titles: ["A", "B", "C"], button: "Command").isReady)
+        check("windows without the button, or a button without window B, are not ready",
+              !AXLiveWindows.Raw(titles: ["A", "B", "C"]).isReady && !AXLiveWindows.Raw(titles: ["A", "C"], button: "Command").isReady)
+        for (name, raw, driver, found) in [
+            ("both at the first look", 0.0, 0.0, AXLiveWindows.Finding.immediate),
+            ("both at 2800 ms, as the harness found them in run 16", 2800, 2800, .targetLate),
+            ("accessibility at 600 ms and the driver 100 ms later", 600, 700, .targetLate),
+            ("the driver before accessibility", 800, 200, .targetLate),
+            ("the driver just within the slack", 800, 1100, .targetLate),
+            ("the driver beyond the slack", 800, 1200, .driverLate),
+            ("accessibility without the driver", 800, nil, .driverLate),
+            ("neither within 5 s", nil, nil, .neverRead),
+            ("the driver without accessibility", nil, 500, .neverRead),
+        ] as [(String, Double?, Double?, AXLiveWindows.Finding)] {
+            check("\(name): \(found)", AXLiveWindows.finding(series(raw: raw, driver: driver)).finding == found)
+        }
+        check("only a harness that asked too early, or at once, is fine",
+              AXLiveWindows.Finding.immediate.isFine && AXLiveWindows.Finding.targetLate.isFine
+                && !AXLiveWindows.Finding.driverLate.isFine && !AXLiveWindows.Finding.neverRead.isFine)
+        let timed = AXLiveWindows.finding(series(raw: 2800, driver: 2900))
+        check("the times are those of the first sample that was ready", timed.rawMs == 2800 && timed.driverMs == 2900)
 
         Run.say("ax-live self-check: \(count - failed) of \(count) checks passed")
         return failed == 0 ? ExitCode.ok : ExitCode.failure

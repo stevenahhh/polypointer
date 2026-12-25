@@ -216,7 +216,7 @@ final class LiveFocusHands: FocusHands {
         return .success(Found(app: Element(ref: app), windows: windows, commandButton: Element(ref: button)))
     }
 
-    private nonisolated static func elements(
+    nonisolated static func elements(
         _ element: AXUIElement, _ attribute: String
     ) -> (found: [AXUIElement], error: Int32) {
         var value: CFTypeRef?
@@ -224,7 +224,7 @@ final class LiveFocusHands: FocusHands {
         return (value as? [AXUIElement] ?? [], error.rawValue)
     }
 
-    private nonisolated static func string(_ element: AXUIElement, _ attribute: String) -> String? {
+    nonisolated static func string(_ element: AXUIElement, _ attribute: String) -> String? {
         var value: CFTypeRef?
         guard AXUIElementCopyAttributeValue(element, attribute as CFString, &value) == .success else { return nil }
         return value as? String

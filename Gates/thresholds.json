@@ -709,6 +709,143 @@
           "untestedWhen": [{"metric": "seized", "stat": "max", "below": 1}, {"metric": "unplugged", "stat": "max", "below": 1}, {"metric": "replugged", "stat": "max", "below": 1}]
         }
       }
+    },
+    "ax-live-press-500": {
+      "optionalFailuresDecide": false,
+      "logsOf": "ax-live",
+      "settings": {"case": "press"},
+      "subs": {
+        "press": {
+          "required": true,
+          "minValidTrials": 50,
+          "belowMinTrials": "untested",
+          "minPassRate": 1.0,
+          "maxInvalidShare": 0.1,
+          "maxTrialSeconds": 60,
+          "preconditions": ["driverInFront", "driverOverB", "isWindowOfThisRun", "mainIsB", "targetHasNoKeyWindow", "targetInactive"],
+          "interference": [],
+          "weigh": {"trials": "rounds", "passes": "right"},
+          "variantPattern": "batch [1-9][0-9]*",
+          "metrics": {
+            "rounds": {"range": [0, null], "integer": true, "bounds": {"min": {"min": 1}}},
+            "right": {"range": [0, null], "integer": true, "bounds": {"min": {"min": 1}}},
+            "done": {"range": [0, null], "integer": true},
+            "actions": {"range": [0, null], "integer": true},
+            "late": {"range": [0, null], "integer": true, "bounds": {"sum": {"max": 0}}},
+            "activations": {"range": [0, null], "integer": true, "bounds": {"sum": {"max": 0}}},
+            "keyChanges": {"range": [0, null], "integer": true, "bounds": {"sum": {"max": 0}}},
+            "frontChanged": {"range": [0, 1], "integer": true, "bounds": {"sum": {"max": 0}}},
+            "keyChanged": {"range": [0, 1], "integer": true, "bounds": {"sum": {"max": 0}}},
+            "mainChanged": {"range": [0, 1], "integer": true, "bounds": {"sum": {"max": 0}}},
+            "pointerMoved": {"range": [0, 1], "integer": true, "bounds": {"sum": {"max": 0}}},
+            "lost": {"range": [0, null], "integer": true, "bounds": {"sum": {"max": 0}}},
+            "doubled": {"range": [0, null], "integer": true, "bounds": {"sum": {"max": 0}}}
+          }
+        }
+      }
+    },
+    "ax-live-press-50": {"like": "ax-live-press-500"},
+    "ax-live-text": {
+      "optionalFailuresDecide": false,
+      "logsOf": "ax-live",
+      "settings": {"case": "text"},
+      "subs": {
+        "text": {
+          "required": true,
+          "minValidTrials": 50,
+          "belowMinTrials": "untested",
+          "minPassRate": 1.0,
+          "maxInvalidShare": 0.1,
+          "maxTrialSeconds": 60,
+          "preconditions": ["driverInFront", "driverOverB", "isWindowOfThisRun", "mainIsB", "targetHasNoKeyWindow", "targetInactive"],
+          "interference": [],
+          "weigh": {"trials": "rounds", "passes": "right"},
+          "variantPattern": "batch [1-9][0-9]*",
+          "metrics": {
+            "rounds": {"range": [0, null], "integer": true, "bounds": {"min": {"min": 1}}},
+            "right": {"range": [0, null], "integer": true, "bounds": {"min": {"min": 1}}},
+            "done": {"range": [0, null], "integer": true},
+            "actions": {"range": [0, null], "integer": true},
+            "late": {"range": [0, null], "integer": true, "bounds": {"sum": {"max": 0}}},
+            "activations": {"range": [0, null], "integer": true, "bounds": {"sum": {"max": 0}}},
+            "keyChanges": {"range": [0, null], "integer": true, "bounds": {"sum": {"max": 0}}},
+            "frontChanged": {"range": [0, 1], "integer": true, "bounds": {"sum": {"max": 0}}},
+            "keyChanged": {"range": [0, 1], "integer": true, "bounds": {"sum": {"max": 0}}},
+            "mainChanged": {"range": [0, 1], "integer": true, "bounds": {"sum": {"max": 0}}},
+            "pointerMoved": {"range": [0, 1], "integer": true, "bounds": {"sum": {"max": 0}}},
+            "wrongText": {"range": [0, null], "integer": true, "bounds": {"sum": {"max": 0}}},
+            "keysInTarget": {"range": [0, null], "integer": true, "bounds": {"sum": {"max": 0}}}
+          }
+        }
+      }
+    },
+    "ax-live-replaced": {
+      "optionalFailuresDecide": false,
+      "logsOf": "ax-live",
+      "settings": {"case": "replaced"},
+      "subs": {
+        "replaced": {
+          "required": true,
+          "minValidTrials": 50,
+          "belowMinTrials": "untested",
+          "minPassRate": 1.0,
+          "maxInvalidShare": 0.1,
+          "maxTrialSeconds": 60,
+          "preconditions": ["driverInFront", "driverOverB", "isWindowOfThisRun", "mainIsB", "targetHasNoKeyWindow", "targetInactive"],
+          "interference": [],
+          "weigh": {"trials": "rounds", "passes": "right"},
+          "variantPattern": "batch [1-9][0-9]*",
+          "metrics": {
+            "rounds": {"range": [0, null], "integer": true, "bounds": {"min": {"min": 1}}},
+            "right": {"range": [0, null], "integer": true, "bounds": {"min": {"min": 1}}},
+            "done": {"range": [0, null], "integer": true},
+            "actions": {"range": [0, null], "integer": true},
+            "late": {"range": [0, null], "integer": true, "bounds": {"sum": {"max": 0}}},
+            "activations": {"range": [0, null], "integer": true, "bounds": {"sum": {"max": 0}}},
+            "keyChanges": {"range": [0, null], "integer": true, "bounds": {"sum": {"max": 0}}},
+            "frontChanged": {"range": [0, 1], "integer": true, "bounds": {"sum": {"max": 0}}},
+            "keyChanged": {"range": [0, 1], "integer": true, "bounds": {"sum": {"max": 0}}},
+            "mainChanged": {"range": [0, 1], "integer": true, "bounds": {"sum": {"max": 0}}},
+            "pointerMoved": {"range": [0, 1], "integer": true, "bounds": {"sum": {"max": 0}}},
+            "pressedOnReplaced": {"range": [0, null], "integer": true, "bounds": {"sum": {"max": 0}}},
+            "notStale": {"range": [0, null], "integer": true, "bounds": {"sum": {"max": 0}}}
+          }
+        }
+      }
+    },
+    "ax-live-same-app": {
+      "optionalFailuresDecide": false,
+      "logsOf": "ax-live",
+      "settings": {"case": "sameApp"},
+      "subs": {
+        "sameApp": {
+          "required": true,
+          "minValidTrials": 50,
+          "belowMinTrials": "untested",
+          "minPassRate": 1.0,
+          "maxInvalidShare": 0.1,
+          "maxTrialSeconds": 60,
+          "preconditions": ["keyIsA", "personIsInA", "targetInFront"],
+          "interference": [],
+          "weigh": {"trials": "rounds", "passes": "right"},
+          "variantPattern": "batch [1-9][0-9]*",
+          "metrics": {
+            "rounds": {"range": [0, null], "integer": true, "bounds": {"min": {"min": 1}}},
+            "right": {"range": [0, null], "integer": true, "bounds": {"min": {"min": 1}}},
+            "done": {"range": [0, null], "integer": true},
+            "actions": {"range": [0, null], "integer": true},
+            "late": {"range": [0, null], "integer": true, "bounds": {"sum": {"max": 0}}},
+            "activations": {"range": [0, null], "integer": true, "bounds": {"sum": {"max": 0}}},
+            "keyChanges": {"range": [0, null], "integer": true, "bounds": {"sum": {"max": 0}}},
+            "frontChanged": {"range": [0, 1], "integer": true, "bounds": {"sum": {"max": 0}}},
+            "keyChanged": {"range": [0, 1], "integer": true, "bounds": {"sum": {"max": 0}}},
+            "mainChanged": {"range": [0, 1], "integer": true, "bounds": {"sum": {"max": 0}}},
+            "pointerMoved": {"range": [0, 1], "integer": true, "bounds": {"sum": {"max": 0}}},
+            "pressed": {"range": [0, null], "integer": true, "bounds": {"sum": {"max": 0}}},
+            "notRefusedAsPromised": {"range": [0, null], "integer": true, "bounds": {"sum": {"max": 0}}}
+          }
+        }
+      }
     }
   }
 }

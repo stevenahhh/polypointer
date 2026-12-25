@@ -35,6 +35,20 @@ enum CaptureRules {
             && began <= picture.upperBound && wayBack.upperBound >= picture.lowerBound
     }
 
+    /// S11: whether the foreign pixels in the control lie at the pointer, `spot` in points of the window.
+    static func showsCursor(foreign: Int, box: (left: Int, top: Int, right: Int, bottom: Int)?, at spot: CGPoint, scale: Double) -> Bool {
+        guard foreign > 0, let box else { return false }
+        let found = CGRect(x: box.left, y: box.top, width: box.right - box.left + 1, height: box.bottom - box.top + 1)
+        return found.intersects(CGRect(x: (spot.x - 24) * scale, y: (spot.y - 24) * scale, width: 48 * scale, height: 48 * scale))
+    }
+
+    /// S11: pictures without a cursor say something only if the system draws one at that place when asked to.
+    static func whyCursorIsUntested(still: Int, wanted: Int, control: Int?) -> String? {
+        if still < wanted { return "the pointer rested in \(still) of \(wanted) captures" }
+        guard let control else { return "no control picture, or the pointer moved" }
+        return control > 0 ? nil : "the control asked for the cursor and shows none"
+    }
+
     /// S7: a picture call whose window closes may never be answered. The close then lies in the call if it came
     /// before the capture was given up. No other change ends a call that way.
     static func endOfCall(_ change: String, answered: UInt64?, givenUp: UInt64) -> UInt64? {
@@ -199,6 +213,11 @@ enum CaptureRules {
             }),
             ("a pointer at the edge", [(5.0, 50.0), (1795, 1160)].allSatisfy { placeOfB(under: CGPoint(x: $0, y: $1), in: displays[2]) == nil }),
             ("B alone under a pointer at an edge", edges.allSatisfy(isClearOfB)),
+            ("the cursor in the control", showsCursor(foreign: 300, box: (260, 300, 280, 330), at: CGPoint(x: 130, y: 150), scale: 2)),
+            ("no cursor in the control", !showsCursor(foreign: 0, box: nil, at: CGPoint(x: 130, y: 150), scale: 2)
+                && !showsCursor(foreign: 300, box: (700, 600, 720, 630), at: CGPoint(x: 130, y: 150), scale: 2)),
+            ("the cursor is tested only with its control", whyCursorIsUntested(still: 5, wanted: 5, control: 300) == nil
+                && [(5, 0), (5, nil), (4, 300)].allSatisfy { whyCursorIsUntested(still: $0.0, wanted: 5, control: $0.1) != nil }),
             ("a display without room", placeOfB(in: CGRect(x: 0, y: 25, width: 1024, height: 550)) == nil),
             ("inside", isInside(5, 6, 5, 6)), ("starts before", !isInside(4, 6, 5, 9)), ("ends after", !isInside(6, 10, 5, 9)),
             ("resized and back in the picture call", isExplained(6, 7...8)),

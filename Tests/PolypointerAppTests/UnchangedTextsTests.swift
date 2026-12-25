@@ -32,20 +32,30 @@ struct ShownItem: Sendable {
     /// Alice becomes Bob. It is a text of the item that the prompt does not show.
     let change: @Sendable () -> Void
     let hasActed: @Sendable () -> Bool
+    /// A driver that cannot look again once it is authorized has to refuse when that took longer than its look is good for.
+    /// This lets so much time pass.
+    var whileAuthorized: @Sendable () -> Void = {}
 }
 
 enum DriverUnderTest: CaseIterable {
-    case accessibility
+    case accessibility, events
+
+    /// A row with the texts of "Alice" and more than the prompt shows.
+    private static func row() -> FakeAccessibleApp {
+        let app = FakeAccessibleApp()
+        app.add(40, .init(role: "AXTable"))
+        app.add(50, .init(role: "AXRow"), to: 40)
+        for (id, text) in [(Int32(51), "1"), (52, "Alice"), (53, "2"), (54, "3"), (55, "4")] {
+            app.add(id, .init(role: "AXStaticText", value: .text(text)), to: 50)
+        }
+        return app
+    }
 
     var item: ShownItem {
         switch self {
+        case .events: return .forEvents(Self.row())
         case .accessibility:
-            let app = FakeAccessibleApp()
-            app.add(40, .init(role: "AXTable"))
-            app.add(50, .init(role: "AXRow"), to: 40)
-            for (id, text) in [(Int32(51), "1"), (52, "Alice"), (53, "2"), (54, "3"), (55, "4")] {
-                app.add(id, .init(role: "AXStaticText", value: .text(text)), to: 50)
-            }
+            let app = Self.row()
             app.addButton(56, "Delete", to: 50)
             app.add(57, .init(role: "AXImage", label: "Photo", settable: [.selected]), to: 50)
             app.add(58, .init(role: "AXTextArea", label: "Note", value: .text("abc"), isField: true), to: 50)
@@ -137,7 +147,10 @@ private final class ChangingBackend: InputBackend {
         var wrapped: ChangingBackend?
         let app = try TestApp(connect: { services, clock in
             let drivers = item.connect(services, clock)
-            let backend = ChangingBackend(drivers.backends[0], when.change, change: item.change)
+            let backend = ChangingBackend(drivers.backends[0], when.change, change: {
+                item.change()
+                if when.change == .whileItIsAuthorized { item.whileAuthorized() }
+            })
             wrapped = backend
             return Drivers(backends: [backend], readers: drivers.readers)
         })

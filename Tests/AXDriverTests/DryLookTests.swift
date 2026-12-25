@@ -41,6 +41,32 @@ import Testing
         #expect(app.pressed == [14])
     }
 
+    /// A button directly in the window, as ProbeTarget has it: the first element of its path after the window is the button itself.
+    @Test func aButtonInTheWindowThatWasReplacedIsStaleWhereverItIsNoticed() async throws {
+        for id in Int32(40)...42 { app.addButton(id, nil) }
+        app.addButton(10, "Light")
+        let trail = EventTrail(clock: harness.clock)
+        let driver = AccessibilityDriver(
+            calls: app, windows: app, focus: harness.focus, lanes: harness.lanes, clock: harness.clock, trail: trail)
+        let ref = try await within { try await driver.observe(FakeApp.leased) }.elements.first { $0.label == "Light" }!.ref
+        app.change { $0.replace(10, with: 99) }
+        let dry = try await within { await driver.dryLook(.click(.element(ref)), in: FakeApp.leased) }
+        let performed = try await harness.attempt(.click(.element(ref)), with: driver)
+        #expect(performed == .notDispatched(.staleElement))
+        #expect(!dry.isEmpty && dry.allSatisfy { $0.refusal == .notDispatched(.staleElement) }, "\(dry.map { "\($0.check) \($0.refusal)" })")
+        let signals = await #expect(throws: AXPerceptionError.self) { try await within { try await driver.signals(for: .element(ref), in: FakeApp.leased) } }
+        #expect(signals as? AXPerceptionError == .staleElement)
+        #expect(app.pressed.isEmpty)
+    }
+
+    @Test func aRealMissingAnswerStaysNoAnswer() async throws {
+        app.addButton(10, "Light")
+        let ref = try await harness.ref("Light")
+        app.change { $0.failures[.attributes] = .cannotComplete }
+        let found = try await harness.perform(.click(.element(ref))).error
+        #expect(found != .notDispatched(.staleElement))
+    }
+
     @Test func anElementThatWasReplacedIsListedAtThePath() async throws {
         let found = try await both { app in app.change { $0.replace(14, with: 99) } }
         #expect(found.dry.first?.check == "checkPath" && found.performed == .notDispatched(.staleElement))

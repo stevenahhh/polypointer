@@ -422,6 +422,9 @@ enum Problem: Error, Hashable {
         case is CancellationError, LaneError.notStarted(.cancelled): self = .cancelled
         case LaneError.notStarted(.processExited), LaneError.abandoned(.processExited): self = .gone
         case let failure as AXCallFailure where failure == .permissionMissing: self = .permissionMissing
+        // An element that is gone is stale wherever it is noticed. An app that does not answer is another matter, and without trust
+        // every failure is the missing permission.
+        case let failure as AXCallFailure where failure == .invalidElement: self = isTrusted ? .stale : .permissionMissing
         default: self = isTrusted ? .noAnswer : .permissionMissing
         }
     }

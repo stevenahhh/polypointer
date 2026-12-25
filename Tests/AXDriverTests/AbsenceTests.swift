@@ -32,10 +32,11 @@ import Testing
         let isAbsence = Self.absent.contains(number.rawValue)
         #expect(AXCallFailure(number).isAbsence == isAbsence)
         let button: [String: AnyObject] = ["AXRole": "AXButton" as NSString]
+        let isUnread = !isAbsence && number != .failure
         #expect(try parse(button.merging(["AXTitle": "Press" as NSString, "AXIdentifier": failed(number)]) { $1 }).unread
-            .contains(.identifier) == !isAbsence)
+            .contains(.identifier) == isUnread)
         #expect(try parse(button.merging(["AXTitle": failed(number), "AXDescription": "Press" as NSString]) { $1 }).unread
-            .contains(.label) == !isAbsence)
+            .contains(.label) == isUnread)
         #expect(try parse(button.merging(["AXTitle": "Press" as NSString, "AXEnabled": failed(number)]) { $1 }).unread
             .contains(.isEnabled) == !isAbsence)
         #expect(try parse(button.merging(["AXTitle": "Press" as NSString, "AXSelected": failed(number)]) { $1 }).unread
@@ -72,7 +73,7 @@ import Testing
     @Test(arguments: errors)
     func aMissingIdentifierIsComparedOnlyWhenTheAppSaysThatItHasNone(number: AXError) async throws {
         let found = try await press(whenAbsentIs: number)
-        if Self.absent.contains(number.rawValue) {
+        if Self.absent.contains(number.rawValue) || number == .failure {
             #expect(found.error == nil)
             #expect(app.pressed == [10])
         } else {

@@ -49,6 +49,9 @@ struct Fingerprint: Hashable, Sendable {
     let texts: [Text]
     let twins: [Twins]
     let certainty: Certainty
+    /// The elements of the item whose name the app answers with kAXErrorFailure, as it does every time. They add no text, and an
+    /// element whose name is unanswered is not the same as one that has none.
+    var unanswered: [Int] = []
 }
 
 /// An element to read again right before an action, with what it showed.
@@ -60,6 +63,8 @@ struct Reading: Sendable {
     let children: [AXElement]?
     /// What a control is set to, which is not among the texts.
     var setting: AXContent?
+    /// Its name was answered with kAXErrorFailure.
+    var isNameUnanswered = false
 }
 
 /// The item around an element, or else what directly contains it, as far as it is not a whole window,
@@ -182,7 +187,9 @@ final class TreeOutline {
         let isShared = scope.start != nil && scope.start == scope.whole && !isField[target]
         let found = isShared ? texts[scope.path[scope.whole!]] : parts.flatMap { texts(of: $0, target: target) }
         let twins = twins(of: scope)
-        return Fingerprint(texts: found, twins: twins, certainty: certainty(of: scope, parts, found, twins))
+        return Fingerprint(
+            texts: found, twins: twins, certainty: certainty(of: scope, parts, found, twins),
+            unanswered: parts.map(\.index).filter { nodes[$0].content.unanswered.contains(.label) })
     }
 
     /// All that the fingerprint of the target comes from, except the target itself, and the elements of `shown`.
@@ -191,7 +198,8 @@ final class TreeOutline {
         func reading(_ part: Part) -> Reading {
             Reading(
                 element: nodes[part.index].element, texts: texts(of: part, target: target), isInPane: part.isInPane,
-                children: isField[part.index] ? nil : children[part.index].map { nodes[$0].element })
+                children: isField[part.index] ? nil : children[part.index].map { nodes[$0].element },
+                isNameUnanswered: nodes[part.index].content.unanswered.contains(.label))
         }
         let twins = twins(of: scope).flatMap { twins in
             let parent = scope.path[twins.level - 1]
@@ -204,7 +212,8 @@ final class TreeOutline {
         let toldElsewhere = Set(told).subtracting([target]).filter { !counted.contains($0) || isPopUp($0) }.sorted().map { index in
             Reading(
                 element: nodes[index].element, texts: ownTexts[index], isInPane: false, children: nil,
-                setting: isPopUp(index) ? nodes[index].content.value : nil)
+                setting: isPopUp(index) ? nodes[index].content.value : nil,
+                isNameUnanswered: nodes[index].content.unanswered.contains(.label))
         }
         return twins + toldElsewhere + parts.map(reading)
     }

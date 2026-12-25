@@ -152,7 +152,7 @@ enum AXLiveDry {
         }
         let state = await session.request(["cmd": "state"])
         detail["state"] = ["key": state?.string("key") ?? "none", "main": state?.string("main") ?? "none", "active": state?.bool("active") ?? false]
-        detail["findings"] = found.map { row($0, origins: { element in (ContentCase.origins(of: element.raw) ?? []).map { "\($0.part) @ \($0.place)" } }) }
+        detail["findings"] = found.map { row($0, origins: { element in (ContentCase.origins(of: element.raw) ?? []).map { "\($0.part) \($0.state) @ \($0.place)" } }) }
         let passes = isAsked && holds(found, each.expected)
         let metrics: [String: Double] = ["findings": Double(found.count), "asked": isAsked ? 1 : 0]
         if !passes && each.expected != .listOnly { trial.fail(metrics) }

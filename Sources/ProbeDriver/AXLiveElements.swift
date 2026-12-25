@@ -63,7 +63,7 @@ enum AXLiveElements {
             "window": entry.window, "i": entry.index, "depth": entry.depth, "role": entry.role, "path": entry.path,
             "subrole": LiveFocusHands.string(element, kAXSubroleAttribute) ?? "none",
             "notOrdinary": answers.rows.filter { !$0.hasSuffix("single=value multiple=value") },
-            "unread": origins.map { $0.map { "\($0.part) @ \($0.place)" } } ?? ["the app did not answer"],
+            "unread": origins.map { $0.map { "\($0.part) \($0.state) @ \($0.place)" } } ?? ["the app did not answer"],
         ]
         var titleElement: CFTypeRef?
         let asked = AXUIElementCopyAttributeValue(element, kAXTitleUIElementAttribute as CFString, &titleElement)

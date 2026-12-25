@@ -185,6 +185,8 @@ final class FakeValidity: PermitValidity {
 
 struct FakeElement: Sendable {
     var attributes: AXAttributes
+    /// What the app answers for these attributes instead of what it has: an error number, as in the multiple read.
+    var answers: [String: AXError] = [:]
     var value: AXContent?
     var selection: NSRange?
     var children: [Int32] = []
@@ -282,6 +284,9 @@ final class FakeApp: AccessibilityCalls, WindowLocating {
         }
     }
 
+    /// A plain NSTextView in a scroll view, as run 19 read it on the screen: description and identifier answer kAXErrorFailure, always.
+    static let textView: [String: AXError] = ["AXDescription": .failure, "AXIdentifier": .failure]
+
     static func element(_ id: Int32) -> AXElement { AXElement(AXUIElementCreateApplication(id)) }
     static func window(_ id: Int32) -> AXWindow { AXWindow(element: element(id), title: nil, frame: .zero) }
 
@@ -307,6 +312,7 @@ final class FakeApp: AccessibilityCalls, WindowLocating {
     ) {
         var element = FakeElement(
             attributes: AXAttributes(role: role, label: label, frame: CGRect(x: 510, y: 50, width: 80, height: 20)), value: value)
+        if role == "AXTextArea" { element.answers = Self.textView }
         configure(&element)
         change { state in
             state.elements[id] = element
@@ -373,13 +379,14 @@ final class FakeApp: AccessibilityCalls, WindowLocating {
 
     func attributes(of element: AXElement) throws(AXCallFailure) -> AXAttributes {
         try enter(.attributes)
-        return try Self.answered(find(element).attributes, absent: change { $0.absentAnswer })
+        let found = try find(element)
+        return try Self.answered(found.attributes, absent: change { $0.absentAnswer }, answers: found.answers)
     }
 
     /// What the live calls make of the answers of an app that tells these attributes. What an element lacks of identifier, selected
     /// and expanded is answered as `absent`; the others as no value, because an app that answered a missing subrole with a
     /// failure would show every element as one that may be secure, and nothing of a window.
-    static func answered(_ stored: AXAttributes, absent: AXError) throws(AXCallFailure) -> AXAttributes {
+    static func answered(_ stored: AXAttributes, absent: AXError, answers: [String: AXError] = [:]) throws(AXCallFailure) -> AXAttributes {
         func error(_ error: AXError) -> AnyObject {
             var error = error
             return AXValueCreate(.axError, &error)!
@@ -394,6 +401,7 @@ final class FakeApp: AccessibilityCalls, WindowLocating {
             "AXIdentifier": text(stored.identifier, or: lacking), "AXEnabled": flag(stored.isEnabled), "AXSelected": flag(stored.isSelected),
             "AXExpanded": flag(stored.isExpanded), "AXDisclosing": lacking, "AXPosition": none, "AXSize": none,
         ]
+        for (name, answer) in answers { found[name] = error(answer) }
         if let frame = stored.frame {
             var origin = frame.origin, size = frame.size
             found["AXPosition"] = AXValueCreate(.cgPoint, &origin)!
@@ -401,6 +409,7 @@ final class FakeApp: AccessibilityCalls, WindowLocating {
         }
         var answered = try LiveAccessibilityCalls().labelled(LiveAccessibilityCalls.attributes(from: found), from: found)
         answered.unread.formUnion(stored.unread)
+        answered.unanswered.formUnion(stored.unanswered)
         return answered
     }
 

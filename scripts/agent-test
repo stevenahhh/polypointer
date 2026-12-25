@@ -54,6 +54,10 @@ it is hidden as well: to omo it is missing, which it takes for no settings. It c
 settings.json and state.json for writing. An agent at another level gets no task, and an answer at another one ends the run. Nothing here starts omo, not even for its version, before that sandbox was tried on what the person has
 there and every switch was found that keeps his set-up out.
 
+omo is told its agent folder in SENPI_CODING_AGENT_DIR: with settings.json hidden, the parts of omo that choose by whether that file exists would
+take ~/.senpi/agent. ~/.senpi and ~/.pi are closed to it and to Claude Code, for reading and writing, and `before` and `after` only list their
+entries by names, sizes and times. A run in the real home is refused while they exist and no trial has proven them closed.
+
 Every run uses the subscription of the person, so there are at most three for each task and build.
 
 A failure is told apart: of the harness, of the product, or of the agent, which can fail by its own fault. Answers of the

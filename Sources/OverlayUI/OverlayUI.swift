@@ -232,7 +232,8 @@ public final class SeatOverlay {
     /// If the agents were stopped for that, the question whether they may go on comes up by itself, once.
     @discardableResult
     public func offerToResume() -> Task<Void, Never> {
-        Task { await resumeQuestion.offer(in: engine.snapshot()) }
+        let mark = control.mark
+        return Task { await resumeQuestion.offer(in: engine.snapshot(), seenAfter: mark) }
     }
 
     /// Through the prompt, like resuming and for the same reason.

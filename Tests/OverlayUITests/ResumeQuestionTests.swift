@@ -68,6 +68,30 @@ struct ResumeQuestionTests {
         #expect(harness.control.resumed.count == 1)
     }
 
+    /// The screen can lock again before the engine has answered. A question then would lie over the lock screen.
+    @Test func aStopRightAfterTheReturnKeepsTheQuestionForTheNextOne() async throws {
+        harness.apply(.leased(Fixture.seat(0), Fixture.window))
+        try await leave(.macSlept)
+        let offer = overlay.offerToResume()
+        let stop = overlay.stopAll(for: .screenLocked)
+        try await within { await stop.value }
+        try await within { await offer.value }
+        #expect(surface.history.isEmpty)
+        let next = overlay.offerToResume()
+        try await surface.shown.wait()
+        overlay.prompts.cancelAll()
+        try await within { await next.value }
+    }
+
+    @Test func aStopRightBeforeTheQuestionOpensKeepsItClosed() async throws {
+        try await leave(.macSlept)
+        let resume = try #require(overlay.askToResume())
+        let stop = overlay.stopAll(for: .screenLocked)
+        try await within { await stop.value }
+        try await within { await resume.value }
+        #expect(surface.history.isEmpty && harness.control.resumed.count == 0)
+    }
+
     @Test(arguments: [
         // Nobody waits for the answer.
         ([.opened(Fixture.seat(0))], [.screenLocked]),

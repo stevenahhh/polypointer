@@ -2,7 +2,7 @@
 // Every target is declared here once; later work adds sources, never targets.
 // Boundaries (see the architecture contract): SeatCore depends on nothing,
 // SeatEngine imports no driver, drivers never import each other, and only
-// PolypointerApp, ProbeDriver and CompatSuite link concrete drivers.
+// PolypointerApp and ProbeDriver link concrete drivers.
 
 import PackageDescription
 
@@ -56,7 +56,6 @@ let executables: [Target] = [
     .executableTarget(name: "FocusWatchdog", dependencies: ["GuardKit"]),
     .executableTarget(name: "ProbeTarget"),
     .executableTarget(name: "ProbeDriver", dependencies: nonDriverLibraries + drivers),
-    .executableTarget(name: "CompatSuite", dependencies: nonDriverLibraries + drivers),
 ]
 
 // With Command Line Tools and the default swiftbuild system, test compiles intermittently
@@ -92,7 +91,6 @@ let package = Package(
         .executable(name: "FocusWatchdog", targets: ["FocusWatchdog"]),
         .executable(name: "ProbeTarget", targets: ["ProbeTarget"]),
         .executable(name: "ProbeDriver", targets: ["ProbeDriver"]),
-        .executable(name: "CompatSuite", targets: ["CompatSuite"]),
     ],
     dependencies: [
         .package(url: "https://github.com/modelcontextprotocol/swift-sdk.git", exact: "1.0.0"),

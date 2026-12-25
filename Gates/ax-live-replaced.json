@@ -1,0 +1,187 @@
+{
+  "gate": "ax-live-replaced",
+  "osBuild": "26C62",
+  "build": "395bcd3d5ea87ff7",
+  "settings": {
+    "case": "replaced"
+  },
+  "trials": 1,
+  "passes": 1,
+  "metrics": {
+    "replaced": {
+      "actions": {
+        "count": 1,
+        "sum": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0.0,
+        "p50": 0,
+        "p95": 0,
+        "p99": 0
+      },
+      "activations": {
+        "count": 1,
+        "sum": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0.0,
+        "p50": 0,
+        "p95": 0,
+        "p99": 0
+      },
+      "done": {
+        "count": 1,
+        "sum": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0.0,
+        "p50": 0,
+        "p95": 0,
+        "p99": 0
+      },
+      "frontChanged": {
+        "count": 1,
+        "sum": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0.0,
+        "p50": 0,
+        "p95": 0,
+        "p99": 0
+      },
+      "keyChanged": {
+        "count": 1,
+        "sum": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0.0,
+        "p50": 0,
+        "p95": 0,
+        "p99": 0
+      },
+      "keyChanges": {
+        "count": 1,
+        "sum": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0.0,
+        "p50": 0,
+        "p95": 0,
+        "p99": 0
+      },
+      "late": {
+        "count": 1,
+        "sum": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0.0,
+        "p50": 0,
+        "p95": 0,
+        "p99": 0
+      },
+      "mainChanged": {
+        "count": 1,
+        "sum": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0.0,
+        "p50": 0,
+        "p95": 0,
+        "p99": 0
+      },
+      "notStale": {
+        "count": 1,
+        "sum": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0.0,
+        "p50": 0,
+        "p95": 0,
+        "p99": 0
+      },
+      "pointerMoved": {
+        "count": 1,
+        "sum": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0.0,
+        "p50": 0,
+        "p95": 0,
+        "p99": 0
+      },
+      "pressedOnReplaced": {
+        "count": 1,
+        "sum": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0.0,
+        "p50": 0,
+        "p95": 0,
+        "p99": 0
+      },
+      "right": {
+        "count": 1,
+        "sum": 20,
+        "min": 20,
+        "max": 20,
+        "mean": 20.0,
+        "p50": 20,
+        "p95": 20,
+        "p99": 20
+      },
+      "rounds": {
+        "count": 1,
+        "sum": 20,
+        "min": 20,
+        "max": 20,
+        "mean": 20.0,
+        "p50": 20,
+        "p95": 20,
+        "p99": 20
+      }
+    }
+  },
+  "subVerdicts": {
+    "replaced": {
+      "verdict": "untested",
+      "required": true,
+      "trials": 20,
+      "passes": 20,
+      "invalid": 0,
+      "byReason": {},
+      "longestSeconds": 0.349,
+      "notMeasured": {},
+      "variants": {
+        "batch 1": {
+          "trials": 1,
+          "passes": 1
+        }
+      },
+      "reasons": [
+        "20 valid trials, needs 50"
+      ]
+    }
+  },
+  "logs": {
+    "Gates/logs/ax-live-replaced-1.jsonl": {
+      "sha256": "26a7e25f3ea70f8aa59f14f902438ce2aec6a4aeab62316d112052aee2ebc50a",
+      "counted": true,
+      "why": "",
+      "osBuild": "26C62",
+      "build": "395bcd3d5ea87ff7",
+      "settings": {
+        "case": "replaced"
+      },
+      "acted": true,
+      "trials": 1,
+      "passes": 1,
+      "ending": "complete",
+      "unfinished": null,
+      "failed": false,
+      "notes": 3
+    }
+  },
+  "verdict": "untested",
+  "cause": "All 20 rounds were refused as stale and nothing was pressed. It is untested only because 20 rounds are fewer than the 50 that a go needs.",
+  "notes": ""
+}

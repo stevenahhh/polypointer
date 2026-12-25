@@ -111,8 +111,8 @@ HOST_LIMIT = 60
 # known here. For such text 2.5 to 4.5 characters make a token, so the estimate can be off by almost half. The bound takes 2, which a good run
 # does not reach. What it misses for that: foreign text of fewer tokens than lie between a good run and the bound.
 CHARACTERS_PER_TOKEN, ALLOWANCE = 2, 1500
-# Not measured yet: the instructions of omo and a guess for the rest.
-TRIAL_CHARACTERS = 16000
+# Measured by the trial of 5079cc9, which passed, with the versions in TRIED.
+TRIAL_CHARACTERS = 20658
 # The instructions and tools of the product as JSON, counted. The five tools of the rehearsal are not taken off.
 PRODUCT_CHARACTERS = 14112
 FIRST_ANSWER = {"rehearsal": TRIAL_CHARACTERS // CHARACTERS_PER_TOKEN + ALLOWANCE,

@@ -47,7 +47,7 @@
 "paused.title" = "Allow Clicks in an App Again…";
 "paused.detail" = "%1$@. %2$@";
 "paused.app" = "It came to the front when an agent acted there.";
-"paused.app.byEither" = "You or an agent brought it to the front.";
+"paused.app.byEither" = "It came to the front. You, an agent or the app did it.";
 "paused.otherApp" = "Another app came to the front when an agent acted there.";
 "paused.otherApp.byEither" = "You or an agent brought another app to the front.";
 "paused.window" = "One of its windows came forward when an agent acted there.";

@@ -56,7 +56,8 @@ struct PausedAppTests {
                 harness.paused = [app]
                 let row = try #require(try rows().first)
                 #expect(overlay.menuItems[row].subtitle == "\u{2068}Editor\u{2069}. \(reason)")
-                #expect(content.reasons.count == 1 && reason.contains("You or an agent") == (mayBePerson && change != .notKnown), "\(reason)")
+                let namesPerson = reason.contains("You or an agent") || reason.contains("You, an agent or the app")
+                #expect(content.reasons.count == 1 && namesPerson == (mayBePerson && change != .notKnown), "\(reason)")
                 #expect(content.box?.rows.map(\.label) == ["App"] && content.box?.rows.first?.texts.map(\.shown) == ["\u{201C}\u{2068}Editor\u{2069}\u{201D}"])
                 reasons.insert(reason)
             }

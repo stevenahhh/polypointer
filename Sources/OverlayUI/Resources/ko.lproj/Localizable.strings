@@ -47,7 +47,7 @@
 "paused.title" = "앱 클릭 다시 허용…";
 "paused.detail" = "%1$@. %2$@";
 "paused.app" = "에이전트가 작업할 때 이 앱이 맨 앞으로 나왔습니다.";
-"paused.app.byEither" = "사용자나 에이전트가 이 앱을 맨 앞으로 가져왔습니다.";
+"paused.app.byEither" = "이 앱이 맨 앞으로 나왔습니다. 사용자, 에이전트 또는 앱이 한 일입니다.";
 "paused.otherApp" = "에이전트가 작업할 때 다른 앱이 맨 앞으로 나왔습니다.";
 "paused.otherApp.byEither" = "사용자나 에이전트가 다른 앱을 맨 앞으로 가져왔습니다.";
 "paused.window" = "에이전트가 작업할 때 이 앱의 창이 다른 앱의 창 앞으로 나왔습니다.";

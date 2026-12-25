@@ -41,6 +41,8 @@ public struct VerifyOnlyGuard: Sendable {
 
     /// `tag` marks the events of this app.
     public init(tag: Int64, holds: any HoldReporting, clock: any EngineClock) {
+        // At launch, before AppKit and an agent can be the first at the same time.
+        _ = WindowEvents.isReady
         self.init(person: SystemPersonInput(), hands: SystemProcessHands(tag: tag), holds: holds, clock: clock)
     }
 

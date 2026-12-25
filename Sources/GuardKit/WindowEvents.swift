@@ -19,6 +19,16 @@ public struct WindowSpot: Hashable, Sendable {
 /// arrives without a window, and then a view that was pressed never hears of the release. Only an event that began
 /// as an NSEvent names its window. It needs no main thread, which can hang.
 enum WindowEvents {
+    /// The first NSEvent that is made from a CGEvent fills a table of the system that no lock protects, and two threads
+    /// that do it at once end the process. So it happens once, and everybody else waits for it.
+    static let isReady: Bool = {
+        let event = NSEvent.mouseEvent(
+            with: .leftMouseDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, eventNumber: 0,
+            clickCount: 1, pressure: 1
+        )?.cgEvent
+        return event.flatMap { NSEvent(cgEvent: $0) } != nil
+    }()
+
     static func leftButton(isDown: Bool, at spot: WindowSpot) -> CGEvent? {
         let event = mouse(isDown ? .leftMouseDown : .leftMouseUp, at: spot)
         event?.setIntegerValueField(.mouseEventWindowUnderMousePointer, value: Int64(spot.window.windowID))
@@ -40,11 +50,12 @@ enum WindowEvents {
 
     /// Reads it back, because an event for another window would be the worst mistake here.
     static func names(_ event: CGEvent, _ spot: WindowSpot) -> Bool {
-        NSEvent(cgEvent: event)?.windowNumber == Int(spot.window.windowID)
+        isReady && NSEvent(cgEvent: event)?.windowNumber == Int(spot.window.windowID)
             && abs(event.location.x - spot.point.x) <= 1 && abs(event.location.y - spot.point.y) <= 1
     }
 
     private static func mouse(_ type: NSEvent.EventType, at spot: WindowSpot) -> CGEvent? {
+        guard isReady else { return nil }
         // For a window of another process NSEvent only turns the point over, by the height of the main display.
         let turned = CGPoint(x: spot.point.x, y: CGDisplayBounds(CGMainDisplayID()).height - spot.point.y)
         let isClick = type != .mouseMoved

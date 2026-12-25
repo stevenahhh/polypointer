@@ -80,7 +80,7 @@ extension TreeOutline {
             if let before { labels.insert(before) }
             return Candidate(index: index, text: label, isField: true, rank: 2)
         }
-        let start = label.map { $0.unicodeScalars.count > Self.longestLabel ? "\(String($0.unicodeScalars.prefix(Self.longestLabel - 1)))\u{2026}" : $0 }
+        let start = label.map { WholeNumbers.cut($0, to: Self.longestLabel) }
         // A sentence that was cut is told in full as well.
         if let before, start == label { labels.insert(before) }
         return Candidate(index: index, text: start.map { "\($0): \(value)" } ?? value, isField: true, rank: Self.hasNumber(value) ? 0 : 1)

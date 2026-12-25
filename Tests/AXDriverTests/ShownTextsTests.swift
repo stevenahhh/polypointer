@@ -110,6 +110,15 @@ import Testing
         #expect(try await harness.signals(harness.ref("Send")).surroundingsWithValues.texts == ["PIN"])
     }
 
+    /// A part of a number is another number.
+    @Test(arguments: [("Pay back 1,250,000 won to", "Pay back\u{2026}"), ("Fee of USD 1,250.50 due", "Fee of\u{2026}"), ("Raise by - 1,250 a month", "Raise by\u{2026}"),
+                      ("보낼금액은최대 1,250,000원까지", "보낼금액은최대\u{2026}"), ("Up to 5 hundred thousand", "Up to\u{2026}"), ("Send 50 won to the seller", "Send 50 won to\u{2026}"),
+                      ("1,250,000 won or more", "1,250,000 won o\u{2026}"), ("1,250,000,000 won or more", "\u{2026}")])
+    func aLabelIsNotCutInsideOfANumber(label: String, start: String) async throws {
+        let told = try await shown([.field(label, "Kim")]).surroundingsWithValues
+        #expect(told.texts == ["\(start): Kim"])
+    }
+
     @Test func onlyAWindowWithoutAnyOtherTextHasNoFurtherText() async throws {
         app.addButton(20, "OK")
         app.addButton(21, "Cancel")

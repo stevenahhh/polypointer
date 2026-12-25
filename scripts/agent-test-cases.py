@@ -20,6 +20,7 @@ import sys
 import tempfile
 import threading
 import time
+import types
 import urllib.request
 
 loader = importlib.machinery.SourceFileLoader("agent_test", sys.argv[1])
@@ -50,7 +51,7 @@ def invented_omo(case):
     if case == "neverStarts":
         sys.exit("the settings cannot be read")
     tell("loaded_surfaces_changed")
-    servers = [{"name": t.SERVER, "status": "connected", "toolCount": len(t.REHEARSAL_TOOLS) if case.startswith("trial") else 9}]
+    servers = [{"name": t.SERVER, "status": "connected", "toolCount": len(t.REHEARSAL_TOOLS) if case.startswith(("trial", "rehearse")) else 9}]
     if case == "otherServer":
         servers.append({"name": "mail", "status": "connected", "toolCount": 3})
     if case == "notConnected":
@@ -87,9 +88,18 @@ def invented_omo(case):
             call(2, f"mcp_{t.SERVER}_click", "MCP error -32602: 'target' is required.")
             if case.startswith("trial"):
                 ask_the_stand_in(case)
+            if case.startswith("rehearse"):
+                with open(".omo/mcp.json") as f:
+                    calls = json.load(f)["mcpServers"][t.SERVER]["args"][-1]
+                with open(calls, "a") as f:
+                    for tool, arguments in (("type_text", {"text": t.REHEARSAL}), ("click", {})):
+                        f.write(json.dumps({"tool": tool, "arguments": arguments, "result": {"outcome": "done"}}) + "\n")
+            if case == "rehearseOtherTool":
+                call(3, f"mcp_{t.SERVER}_drag", "{}")
             answer([{"type": "text", "text": "Done."}], **{
                 "otherModel": {"model": "claude-other"}, "otherProvider": {"provider": "anthropic"},
                 "noAnswer": {"stopReason": "error", "errorMessage": "rate limited"},
+                "rehearseMuchText": {"usage": {"input": 9001, "output": 1}},
                 "muchText": {"usage": {"input": 3000, "output": 1, "cacheRead": 3000, "cacheWrite": 3001}}, "noTokens": {"usage": None},
             }.get(case, {}))
             tell("agent_settled")
@@ -1119,6 +1129,66 @@ def the_second_look():
         yield f"an agent does not begin when this came after the first look: {path}", name in why_it_does_not_begin(path, text)
 
 
+def the_real_run():
+    """The looks before and after, on an invented person."""
+    with tempfile.TemporaryDirectory(dir=t.SCRATCH) as directory:
+        home, _ = ready(directory)
+        agent = types.SimpleNamespace(family={}, place=f"{directory}/none")
+        yield "nothing is wrong when nothing happened", t.RealRun(home).after([agent], 0) == ([], [])
+
+        copy = t.RealRun(home).keep_copy(directory)
+        with open(copy) as f:
+            yield "the state of the accounts is copied", f.read() == "invented health"
+        try:
+            t.clone(f"{home}/.omo/agent/none", f"{directory}/copy")
+            yield "without a copy there is no run", False
+        except t.Stop as stop:
+            yield "without a copy there is no run", stop.code == t.EX_NOT_RUN
+
+        real = t.RealRun(home)
+        for path in [".omo/agent/credential-pool-state.json.lock", ".omo/agent/credential-pool-state.json.42.tmp", ".omo/agent/auth.json.lock",
+                     ".omo/agent/auth.json.42.tmp", ".claude/remote-settings.json", ".omo/agent/SYSTEM.md"]:
+            os.makedirs(os.path.dirname(f"{home}/{path}"), exist_ok=True)
+            with open(f"{home}/{path}", "w"):
+                pass
+            problems, changed = real.after([agent], 0)
+            yield f"this is told when it is left or new: ~/{path}", len(problems) == 1 and path in problems[0] and (
+                changed == ([path] if path.startswith(".omo") else []))
+            os.remove(f"{home}/{path}")
+        with open(f"{home}/.omo/agent/state.json", "w") as f:
+            f.write("{}")
+        yield "a file that changed is named and is no fault", real.after([agent], 0) == ([], [".omo/agent/state.json"])
+
+        parent = subprocess.Popen(["/bin/sh", "-c", "/bin/sleep 600 & echo $!; wait"], stdout=subprocess.PIPE, text=True)
+        child = int(parent.stdout.readline())
+        family = t.family_of(parent.pid)
+        parent.kill()
+        parent.wait()
+        problems, _ = real.after([types.SimpleNamespace(family=family, place=directory)], 0)
+        os.kill(child, signal.SIGKILL)
+        yield "a process and a folder that are left are told", problems == [f"process {child} of the run is left", f"{directory} is left"]
+
+        os.remove(f"{home}/{t.POOL}")
+        try:
+            t.RealRun(home)
+            yield "without the state of the accounts there is no run", False
+        except t.Stop as stop:
+            yield "without the state of the accounts there is no run", stop.code == t.EX_NOT_RUN
+
+    for case, words in {"rehearse": None, "rehearseMuchText": "9001 tokens", "rehearseOtherTool": "drag, which was not offered"}.items():
+        with tempfile.TemporaryDirectory(dir=t.SCRATCH) as directory:
+            home, found = ready(directory, case)
+            code = t.rehearse(types.SimpleNamespace(log=f"{directory}/log"), home, lambda: found, directory)
+            with open(f"{directory}/log") as f:
+                lines = {line["kind"]: line for line in map(json.loads, f)}
+            told = lines["result"]["problems"]
+            yield f"a rehearsal comes to the right end: {case}", (code == 0 and told == []) if words is None else (
+                code == 1 and len(told) == 1 and words in told[0])
+            yield f"its log holds the looks and the tokens: {case}", lines["home"]["problems"] == [] and len(lines["agent"]["tokens"]) == 1
+            yield f"it is counted and has its copy: {case}", t.counted_runs(f"{directory}/polypointer-agent-runs.json") == {
+                "rehearsal 5.1.187": 1} and len(glob.glob(f"{directory}/polypointer-credential-pool-state-*.json")) == 1
+
+
 def the_known_text():
     with tempfile.TemporaryDirectory(dir=t.SCRATCH) as directory:
         program = f"{directory}/program"
@@ -1282,7 +1352,7 @@ def rehearsals():
 
 
 def self_test():
-    groups, results = [the_neutral_folder, the_facts, the_agent, what_omo_gets, the_isolation, the_versions, the_programs, the_runtime, the_prepared_home, the_replaced_programs, the_sandbox, the_places, the_second_look, the_known_text, the_reports, the_trial, the_count, rehearsals, the_judge, the_worst_runs, the_host, the_hung_host, the_guardian], {}
+    groups, results = [the_neutral_folder, the_facts, the_agent, what_omo_gets, the_isolation, the_versions, the_programs, the_runtime, the_prepared_home, the_replaced_programs, the_sandbox, the_places, the_second_look, the_real_run, the_known_text, the_reports, the_trial, the_count, rehearsals, the_judge, the_worst_runs, the_host, the_hung_host, the_guardian], {}
 
     def run(group):
         results[group] = list(group())

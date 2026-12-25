@@ -354,6 +354,10 @@ is never a child of ProbeDriver, because it would get the grants.
 - **What the agent can use:** the tools of the relay and nothing else; `scripts/agent-test --help` says how.
 - **Which omo and Claude Code:** only the versions in `TRIED` of `scripts/agent-test`. For others run `scripts/agent-test
   try-isolation` first: it asks no model and works in an invented home, not in that of the person.
+- **Before and after a run with the login:** `scripts/agent-test before` says whether everything is ready and what the runner looks at
+  himself. A run then compares the home by names, sizes and times, and fails when a lock, a process or its folder is left, when a
+  new file could start a program, or when the first answer took in more tokens than `FIRST_ANSWER` allows. It opens no file with
+  the state of the accounts, and keeps a clone of it in the cache directory of the user.
 - **What a run in the real home sends to the model service, by reading the tried versions.** The script cannot see those requests.
   Kept out: instructions, rules, hooks and settings of the plugin by the sandbox, and a run is refused while such files exist and
   no trial has passed with them closed; skills, prompts, memory, extensions, Claude Code's settings, plugins and agents by

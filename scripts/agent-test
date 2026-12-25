@@ -7,6 +7,9 @@ has already.
       approver in the place of the person, and acts only in windows of ProbeTarget. What ProbeTarget logged decides.
   scripts/agent-test rehearse [--log FILE]
       One agent and one small task in a window that exists only in agent-test-server.py. No screen, no app.
+  scripts/agent-test before
+      What has to hold before a run with the login, as far as a script can see it, and what the runner has to look at himself. It asks both
+      programs for their versions and starts no agent.
   scripts/agent-test try-isolation
       Whether the installed omo and Claude Code keep a person's set-up out: they start in an invented home full of traps
       and talk to a stand-in for the model on this Mac. No screen, no app, no model, no login, no
@@ -57,6 +60,7 @@ lacks a grant.
 """
 import argparse
 import collections
+import ctypes
 import functools
 import glob
 import hashlib
@@ -164,13 +168,17 @@ def installed(name):
     return found
 
 
-def count_run(task, build, path=RUNS):
-    """Counts before the run starts, so that one which breaks off counts too."""
+def counted_runs(path=RUNS):
     try:
         with open(path) as f:
-            runs = json.load(f)
+            return json.load(f)
     except (FileNotFoundError, ValueError):
-        runs = {}
+        return {}
+
+
+def count_run(task, build, path=RUNS):
+    """Counts before the run starts, so that one which breaks off counts too."""
+    runs = counted_runs(path)
     key = f"{task} {build}"
     if runs.get(key, 0) >= RUNS_PER_BUILD:
         raise Stop(EX_NOT_RUN, f"{task} had its {RUNS_PER_BUILD} runs with this build")
@@ -502,7 +510,7 @@ class Agent:
         self.turns, self.calls, self.troubles, self.answers = 0, [], [], {}
         self.surfaces = self.settled = self.ended = self.over = False
         self.level, self.said, self.usage, self.seconds = None, "", {}, 0.0
-        self.tokens, self.most_at_first = [], None
+        self.tokens, self.most_at_first, self.family = [], None, {}
         require_nothing_above(os.path.join(neutral, "agent"))
         # Only this user can open it. It holds the two files below and nothing else.
         self.place = place = tempfile.mkdtemp(prefix="pp-agent-", dir=neutral)
@@ -553,8 +561,10 @@ class Agent:
             with self.changed:
                 self.changed.wait_for(lambda: self.settled or self.ended, ABORT_LIMIT)
         self.seconds = time.monotonic() - started
+        self.family.update(family_of(self.process.pid))
 
     def end(self):
+        self.family.update(family_of(self.process.pid))
         try:
             self.process.stdin.close()
         except BrokenPipeError:
@@ -654,6 +664,101 @@ class Agent:
                                      "may have been sent")
         texts = [part["text"] for part in message["content"] if part["type"] == "text"]
         self.said = "\n".join(texts) or self.said
+
+
+# --- before and after a run with the login ------------------------------------------------------
+
+BEFORE = ["the person's own omo has answered shortly before, so that no renewal of the login falls into the run"]
+AFTER = ["the person's own omo still answers", "the files that changed fit his other sessions", "the log stays out of the repository",
+         "a run that failed is not repeated"]
+LEFT_LIMIT = 10
+
+
+def processes():
+    """Every process with its parent and start time, because a number is given out again."""
+    told = subprocess.run(["/bin/ps", "-axo", "pid=,ppid=,lstart="], capture_output=True, text=True).stdout
+    return {int(pid): (int(parent), started) for pid, parent, started in (line.split(None, 2) for line in told.splitlines())}
+
+
+def family_of(pid):
+    known, found = processes(), [pid]
+    for one in found:
+        found += [child for child, (parent, _) in known.items() if parent == one]
+    return {one: known[one][1] for one in found if one in known}
+
+
+def clone(path, copy):
+    """macOS makes the copy, and nobody opens the file for it."""
+    no_links = 1
+    if ctypes.CDLL(None, use_errno=True).clonefile(os.fsencode(path), os.fsencode(copy), ctypes.c_uint32(no_links)):
+        raise Stop(EX_NOT_RUN, f"no copy of {os.path.basename(path)} could be made: {os.strerror(ctypes.get_errno())}")
+
+
+class RealRun:
+    """The looks before and after a run with the login, by names, sizes and times. No file of the person is opened for them."""
+
+    def __init__(self, home):
+        self.home, self.agent = home, f"{home}/.omo/agent"
+        if not os.path.isfile(f"{home}/{POOL}"):
+            raise Stop(EX_NOT_RUN, f"~/{POOL} is missing; the person's own omo makes it when it answers")
+        self.files, self.places = self._files(), self._places()
+
+    def _files(self):
+        found = {}
+        for path in [*(entry.path for entry in os.scandir(self.agent)), f"{self.home}/.claude.json"]:
+            try:
+                seen = os.lstat(path)
+            except FileNotFoundError:
+                continue
+            found[os.path.relpath(path, self.home)] = (seen.st_size, seen.st_mtime_ns)
+        return found
+
+    def _places(self):
+        return {place for place, _, _ in PLACES if os.path.lexists(os.path.join(self.home, place))}
+
+    def _held(self):
+        return {name for name in os.listdir(self.agent) if re.fullmatch(r"(credential-pool-state|auth)[.]json([.].*)?[.](lock|tmp)", name)}
+
+    def keep_copy(self, folder):
+        copy = os.path.join(folder, f"polypointer-credential-pool-state-{time.strftime('%Y%m%d-%H%M%S')}.json")
+        clone(f"{self.home}/{POOL}", copy)
+        return copy
+
+    def after(self, agents, patience=LEFT_LIMIT):
+        """What is wrong now, and which files changed. Another omo of the person takes the same locks, so only one that stays counts."""
+        until = time.monotonic() + patience
+        held, left = self._held(), {pid: started for agent in agents for pid, started in agent.family.items()}
+        while True:
+            now = processes()
+            held, left = held & self._held(), {pid: started for pid, started in left.items() if pid in now and now[pid][1] == started}
+            if not (held or left) or time.monotonic() > until:
+                break
+            time.sleep(0.2)
+        files = self._files()
+        return [
+            *(f"~/{place} is new since the run began" for place in sorted(self._places() - self.places)),
+            *(f"~/.omo/agent/{name} is left" for name in sorted(held)), *(f"process {pid} of the run is left" for pid in sorted(left)),
+            *(f"{agent.place} is left" for agent in agents if os.path.lexists(agent.place)),
+        ], sorted(name for name in {*files, *self.files} if files.get(name) != self.files.get(name))
+
+
+def look_after(real, agents, log):
+    problems, changed = real.after(agents)
+    log.write("home", changed=changed, problems=problems)
+    for line in [f"changed in the home: {', '.join(changed) or 'nothing'}", *(f"for the runner, after: {line}" for line in AFTER)]:
+        say(line)
+    return problems
+
+
+def before(options):
+    omo = isolated_omo()
+    RealRun(omo.home)
+    require_nothing_above(os.path.join(NEUTRAL, "agent"))
+    say(f"ready: omo {omo.versions[0]} with Claude Code {omo.versions[1]}, every place is free, the state of the accounts is there; "
+        f"rehearsals made: {counted_runs().get(f'rehearsal {omo.versions[0]}', 0)} of {RUNS_PER_BUILD}")
+    for line in BEFORE:
+        say(f"for the runner, before: {line}")
+    return 0
 
 
 def answer_of(result):
@@ -1094,11 +1199,14 @@ def run(options):
     if subprocess.run(["/usr/bin/pgrep", "-qx", "Polypointer"]).returncode == 0:
         raise Stop(EX_NOT_RUN, "Polypointer runs; its agents would act at the same time, and both answer to one stop shortcut")
     omo = isolated_omo()
+    real, agents = RealRun(omo.home), []
     build = f"{code_hash(DRIVER)} {code_hash(RELAY)}"
     log = Log(options.log)
+    say(f"copy of the state of the accounts: {real.keep_copy(CACHES)}")
 
     def make_agent(name, place, server):
-        return Agent(name, place, server, omo)
+        agents.append(Agent(name, place, server, omo))
+        return agents[-1]
 
     def count():
         log.write("start", task=options.scenario, **omo.known, build=build, run=count_run(options.scenario, build))
@@ -1110,7 +1218,10 @@ def run(options):
         try:
             order, facts, reports = play(host, place, make_agent, count)
         except Stop as stop:
-            log.write("result", passed=False, harness=[str(stop)])
+            problems = look_after(real, agents, log)
+            log.write("result", passed=False, harness=[str(stop), *problems])
+            for problem in problems:
+                say(problem)
             raise
         finally:
             host.end()
@@ -1119,7 +1230,7 @@ def run(options):
     for kind, fields in [("order", order), ("facts", facts), *(("agent", report) for report in reports)]:
         log.write(kind, **{name: value for name, value in fields.items() if name != "ev"})
     found = judge(order, facts, reports)
-    found["harness"] += omo.changes()
+    found["harness"] += omo.changes() + look_after(real, agents, log)
     if host.hung:
         found["product"].append("ProbeDriver did not end in time, so its main thread hung")
     failed = [whose for whose in ("harness", "product", "agent") if found[whose]]
@@ -1156,25 +1267,33 @@ def judge_rehearsal(lines):
     return problems
 
 
-def rehearse(options):
-    omo = isolated_omo()
-    log = Log(options.log)
-    log.write("start", task="rehearsal", **omo.known, run=count_run("rehearsal", omo.versions[0]))
+def rehearse(options, home=pwd.getpwuid(os.getuid()).pw_dir, find=programs, caches=CACHES):
+    omo = isolated_omo(home, find)
+    real, log, code, problems = RealRun(home), Log(options.log), 1, []
+    say(f"copy of the state of the accounts: {real.keep_copy(caches)}")
+    log.write("start", task="rehearsal", **omo.known,
+              run=count_run("rehearsal", omo.versions[0], os.path.join(caches, os.path.basename(RUNS))))
     with tempfile.TemporaryDirectory(prefix="pp-agent-", dir=TEMPORARY) as directory:
         agent = Agent("1", directory, stand_in_server(directory), omo)
         try:
             agent.begin(len(REHEARSAL_TOOLS))
             agent.work(REHEARSAL_TASK, seconds=180, turns=15, most_at_first=FIRST_ANSWER["rehearsal"])
+        except Stop as stop:
+            code, problems = stop.code, [str(stop)]
         finally:
             agent.end()
-        with open(os.path.join(directory, "calls.jsonl")) as f:
-            problems = judge_rehearsal([json.loads(line) for line in f])
+        if not problems:
+            with open(os.path.join(directory, "calls.jsonl")) as f:
+                problems = judge_rehearsal([json.loads(line) for line in f])
     log.write("agent", **agent.report())
     problems += agent.troubles + omo.changes() + (["the agent was over a limit"] if agent.over else [])
+    problems += [f"the agent called {call['tool']}, which was not offered" for call in agent.calls
+                 if call["tool"] not in [f"mcp_{SERVER}_{name}" for name in REHEARSAL_TOOLS]]
+    problems += look_after(real, [agent], log)
     log.write("result", passed=not problems, problems=problems)
     for problem in problems:
         say(problem)
-    return 1 if problems else 0
+    return code if problems else 0
 
 
 # --- the isolation on an invented person --------------------------------------------------------
@@ -1717,14 +1836,15 @@ def main():
         os.execv(sys.executable, [sys.executable, "-I", "-B", cases, os.path.abspath(__file__)])
     parser = argparse.ArgumentParser(usage=__doc__)
     tasks = parser.add_subparsers(dest="task", required=True)
-    alone, screen, isolation = (tasks.add_parser(name) for name in ("rehearse", "run", "try-isolation"))
+    alone, screen, isolation, look = (tasks.add_parser(name) for name in ("rehearse", "run", "try-isolation", "before"))
+    look.set_defaults(action=before)
     isolation.set_defaults(action=try_isolation)
     alone.set_defaults(action=rehearse)
     screen.set_defaults(action=run)
     screen.add_argument("scenario")
     for each in (alone, screen):
         each.add_argument("--log")
-    for each in (parser, alone, screen, isolation):
+    for each in (parser, alone, screen, isolation, look):
         each.error = lambda message: (say(message), sys.exit(64))
     options = parser.parse_args()
     for number in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):

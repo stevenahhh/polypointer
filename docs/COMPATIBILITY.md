@@ -10,7 +10,7 @@ This page grows with the measurements. It covers clicks into apps that you are n
 - Many views take no clicks while their app is in the background. Polypointer then says that it does not know whether the click worked, and refuses a second one on the same control.
 - If the app in front or the order of the windows changes at the time of such a click, that app gets no more clicks until you allow them again in the menu of Polypointer. This also happens if you made the change yourself and Polypointer cannot tell, for example when you swipe to another Space, or click and then move the pointer.
 - A text that changes after the last comparison before a click that you approved is not noticed. Between the comparison and the click lies the rest of the look at the window too, so up to 50 ms can pass. Nothing is clicked later than 50 ms after the comparison.
-- Not known yet: whether it works in a window that a window of another app covers.
+- Not known yet: whether it works in a window that a window of another app covers. The driver that uses accessibility pressed a button of our own test application under a window of the test driver in 550 of 550 rounds, see the table. For other applications it refused 10 of 10 clicks on a screen before the repair of that driver, and it has not been tried since.
 - Never clicked this way: anything in the app you are using, controls that are known to open a menu, and windows that are not on the screen. Nothing is clicked while you hold a mouse button.
 - Not possible with your pointer or in the background: dragging in native apps and in Safari, double clicks, right clicks, and long presses.
 

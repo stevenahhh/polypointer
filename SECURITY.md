@@ -26,6 +26,8 @@ Everything below says what the code is built to do and what its tests showed. Th
 - **A press that a hanging app already received can still happen after a stop.** Stopping all agents ends what Polypointer sends. A click or a key that an app had received but not yet carried out, because it was hanging, is carried out when the app answers again. Polypointer cannot take it back.
 - **Cancel can answer a question about cancelling something without a prompt.** When a dialog asks whether to cancel an order or a subscription, its Cancel button, also as the default button, counts as a button that only closes the dialog. Polypointer does not ask before an agent presses it.
 
+- **The accessibility driver was measured on our own test application only.** On macOS 27.3 (26C62), pressing a button in a window behind another application was right in 550 of 550 rounds, and the application in front, the key window and the pointer did not change. Text entry was right in 49 of 50 rounds, and refusing to press in the application you are using was right in 19 of 20. In each of those two, round 3 stopped at one check of the driver because a part of the window had changed between its two looks, and nothing was typed or pressed. No real application was opened, so this says nothing about any other application.
+
 Polypointer is not a sandbox. It runs as you, with the permissions you grant it.
 
 ## Checking the history before it is published

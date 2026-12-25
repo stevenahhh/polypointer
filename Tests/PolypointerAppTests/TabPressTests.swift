@@ -18,7 +18,7 @@ private final class MatchingBackend: InputBackend {
 
     func perform(_ intent: Intent, permit: borrowing ActionPermit) async throws(ActionError) -> Delivery {
         guard case .one(let found)? = try? catalog.value?.match(permit.window) else { throw .notDispatched(.staleElement) }
-        try permit.authorize()
+        try permit.authorize(texts: .compared)
         state.withLock { $0.append(found.element) }
         return Delivery(proof: .verified(Observation("pressed")), guardReport: .clean)
     }

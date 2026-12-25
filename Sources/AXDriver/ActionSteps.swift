@@ -280,6 +280,9 @@ struct LookBefore: Sendable {
     let human: AccessibilityDriver.HumanState
     /// The window has to become the main one of its app before the press.
     let needsMain: Bool
+
+    /// What this look did, and not what it was asked to do: there is a section only when its texts were compared.
+    var texts: TextsLook { basis.section == nil ? .notCompared : .compared }
 }
 
 extension LookBefore.Seen {

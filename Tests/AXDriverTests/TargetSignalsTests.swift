@@ -263,13 +263,30 @@ import Testing
     }
 
     /// No item: a pane that shows one name, and a window with the name beside the button.
-    @Test(arguments: [true, false], ["AXStaticText", "AXTextField"])
-    func withoutAnItemTheClosestTextIsTold(isInPane: Bool, role: String) async throws {
+    @Test(arguments: [true, false])
+    func withoutAnItemTheClosestTextIsTold(isInPane: Bool) async throws {
         let parent = isInPane ? Int32(9) : FakeApp.root
         if isInPane { app.add(9, "AXGroup") }
-        app.add(10, role, value: .text("Alice"), to: parent)
+        app.add(10, "AXStaticText", value: .text("Alice"), to: parent)
         app.addButton(11, "Delete", to: parent)
         #expect(try await surroundings() == ["Alice"])
+    }
+
+    /// In a list a field names the item. Anywhere else, and in every page, it is told by its label.
+    @Test(arguments: [("AXTable", nil), ("AXTable", "Name"), ("AXTable", "PIN"), ("AXGroup", nil), ("AXGroup", "To"), ("AXGroup", "Verification code"),
+                      ("AXWebArea", "To"), ("AXWebArea", nil)] as [(String, String?)])
+    func theValueOfAFieldIsToldOnlyWhereItNamesAnItemOrForATargetThatSends(container: String, label: String?) async throws {
+        app.add(8, container)
+        for row in [Int32(20), 30] {
+            app.add(row, container == "AXGroup" ? "AXGroup" : "AXRow", to: container == "AXGroup" && row == 30 ? FakeApp.root : 8)
+            app.add(row + 1, "AXTextField", label: label, value: .text("alice \(row)"), to: row)
+            app.addButton(row + 2, "Send \(row)", to: row)
+        }
+        let isSecret = label == "PIN" || label == "Verification code", signals = try await harness.signals(harness.ref("Send 20"))
+        let names: [String] = label.map { [$0] } ?? []
+        let namesItem = container == "AXTable" && !isSecret
+        #expect(signals.surroundings.texts == (namesItem ? ["alice 20"] : names))
+        #expect(signals.surroundingsWithValues.texts == (namesItem ? ["alice 20"] : isSecret || label == nil ? names : names + ["alice 20"]))
     }
 
     /// The name of a link is not around it, also when a text in the link has it.
@@ -318,16 +335,16 @@ import Testing
     @Test(arguments: [true, false])
     func anActionIsNotAboutAnotherNameThanTheOneThatWasTold(isLate: Bool) async throws {
         app.add(9, "AXGroup")
-        app.add(10, "AXTextField", value: .text("Alice"), to: 9)
+        app.add(10, "AXTextField", label: "Name", value: .text("Alice"), to: 9)
         app.addButton(11, "Delete", to: 9)
         let ref = try await harness.ref("Delete")
-        #expect(try await harness.signals(ref).surroundings.texts == ["Alice"])
+        #expect(try await harness.signals(ref).surroundingsWithValues.texts == ["Name", "Alice"])
         let change: @Sendable () -> Void = { [app] in app.change { state in state.change(10) { $0.value = .text("Bob") } } }
         if isLate { harness.validity.during(1, change) } else { change() }
         #expect(try await harness.perform(.click(.element(ref))).error == .notDispatched(.surroundingsChanged))
         #expect(app.pressed.isEmpty)
         // Asked again, the person sees the other name.
-        #expect(try await harness.signals(ref).surroundings.texts == ["Bob"])
+        #expect(try await harness.signals(ref).surroundingsWithValues.texts == ["Name", "Bob"])
         #expect(try await harness.perform(.click(.element(ref))).error == nil)
         #expect(app.pressed == [11])
     }

@@ -20,10 +20,10 @@ private final class Gesture: Sendable {
         state.withLock { $0.check = check }
         let watch = check.whenStopped { [told] in told.fire() }
         defer { watch.end() }
-        try permit.authorize()
+        try permit.authorize(texts: .compared)
         began.fire()
         await goOn.wait()
-        do throws(ActionError) { try permit.authorize() } catch {
+        do throws(ActionError) { try permit.authorize(texts: .compared) } catch {
             state.withLock { $0.error = error }
             throw error
         }
@@ -140,6 +140,46 @@ private final class WatchingBackend: InputBackend {
         #expect(next.isStopped && !next.told.hasFired)
     }
 
+    /// The resume was sent before the stop and reaches the engine after it.
+    @Test func aResumeThatIsLateDoesNotUndoAStop() async throws {
+        let backend = FakeBackend(.cdp), h = try Harness([backend]), seat = try await h.seat()
+        try await h.stop()
+        let decided = try await within { await h.host.snapshot() }.stopEpoch
+        try await h.stop()
+        try await within { await h.host.resume(since: decided) }
+        #expect(try await within { await h.host.snapshot() }.isStopped)
+        #expect(try await h.perform(Fixture.click, seat).outcome == .stopped(.humanStop, eventsPosted: 0))
+        try await within { await h.host.resume(since: decided + 1) }
+        #expect(try await h.perform(Fixture.click, seat).outcome == Fixture.verifiedClick)
+    }
+
+    /// The person stops, then the screen locks. Permits, the source for the display and the snapshot say the same.
+    @Test func everybodyIsToldTheFirstCause() async throws {
+        let h = try Harness([]), stop = await h.engine.stopEpoch, round = Round(stop)
+        let first = stop.request(.humanStop), second = stop.request(.screenLocked)
+        #expect(round.validity.cause == .humanStop)
+        #expect(h.host.unseenStop(since: 0) == .humanStop)
+        // The news arrives in the wrong order.
+        try await within { await h.engine.stop(for: .screenLocked, epoch: second) }
+        #expect(try await within { await h.host.snapshot() }.stopCause == .humanStop)
+        #expect(h.host.unseenStop(since: first) == .humanStop)
+        try await within { await h.engine.stop(for: .humanStop, epoch: first) }
+        try await h.resume()
+        #expect(h.host.unseenStop(since: 0) == nil)
+        _ = stop.request(.macSlept)
+        #expect(h.host.unseenStop(since: second) == .macSlept)
+    }
+
+    @Test func anActionThatIsOverIsForgotten() async throws {
+        let backend = GestureBackend(), h = try Harness([backend]), seat = try await h.seat()
+        let action = h.start(Fixture.click, seat)
+        try await wait(backend.started)
+        #expect(await !h.engine.stopEpoch.running.isEmpty)
+        backend.resume.fire()
+        _ = try await value(action)
+        #expect(await h.engine.stopEpoch.running.isEmpty)
+    }
+
     /// Its news has not reached the engine yet, but nobody can act any more.
     @Test func aSnapshotShowsAStopThatIsOnItsWay() async throws {
         let h = try Harness([])
@@ -175,7 +215,7 @@ private final class WatchingBackend: InputBackend {
             var events = 0, eventsAfterTheStop = 0
             while true {
                 let isAfter = hasReturned.load(ordering: .acquiring)
-                do { try permit.authorize() } catch { break }
+                do { try permit.authorize(texts: .compared) } catch { break }
                 events += 1
                 if isAfter { eventsAfterTheStop += 1 }
             }

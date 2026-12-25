@@ -6,6 +6,7 @@
 "status.stopped.locked" = "Stopped because the screen was locked. No agent acts until you resume.";
 "status.stopped.otherUser" = "Stopped because another user took over. No agent acts until you resume.";
 "status.stopped.lockUnknown" = "Stopped because Polypointer cannot tell whether the screen is locked. No agent acts until it can and you resume.";
+"status.stopped.notResponding" = "Stopped because Polypointer did not respond. No agent acts until you resume.";
 "menu.stopAll" = "Stop All Agents";
 "menu.resume" = "Resume Agents…";
 "menu.permissions" = "Permissions…";
@@ -22,7 +23,7 @@
 "app.unknown" = "Unknown app";
 "label.unknown" = "No label";
 "stuck.title" = "A button or key may still be held down";
-"stuck.detail" = "%1$@. Agents cannot use this window until it is closed.";
+"stuck.detail" = "%1$@. Agents cannot use this window until the input ends or the app is restarted.";
 "activity.idle" = "Waiting";
 "activity.approval" = "Waiting for your approval";
 "activity.click" = "Clicking";
@@ -55,7 +56,8 @@
 "signer.unproven" = "No known developer";
 "prompt.resume.note" = "Agents can act in their windows again.";
 "prompt.namesNote" = "Names come from the app and can be misleading.";
-"prompt.notProven" = "Polypointer cannot tell what this does. It may be something else than its name says.";
+"prompt.notProven" = "Polypointer cannot tell what this does. It may be something other than its name says.";
+"prompt.notProven.unnamed" = "Polypointer cannot tell what this does, and it has no name.";
 "prompt.hardwareOnly" = "Answer by clicking with your mouse or trackpad.";
 "prompt.voiceOver" = "Answer by clicking with a real mouse or trackpad. Pressing a button with VoiceOver does not answer. Move VoiceOver to a button and press Fn-Control-Option-Command-F5 to bring the pointer to it, then click. Leave out Fn if your keyboard has none or its function keys work without it.";
 "prompt.allowOnce" = "Allow Once";

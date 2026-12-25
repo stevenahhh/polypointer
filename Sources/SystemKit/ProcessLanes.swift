@@ -44,7 +44,7 @@ public final class ProcessLanes: Sendable {
     }
 
     /// Waits for the lane, first come first served, and holds it while `body` runs. Call
-    /// `permit.authorize()` inside `body`, right before `turn.call`: authorizing before the wait
+    /// `permit.authorize(texts:)` inside `body`, right before `turn.call`: authorizing before the wait
     /// would let an event be posted long after it was allowed. Never call this from `offer`, and
     /// never from inside another turn of the same process.
     public func withTurn<T>(

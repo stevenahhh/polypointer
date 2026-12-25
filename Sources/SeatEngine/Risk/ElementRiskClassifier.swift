@@ -38,7 +38,7 @@ public struct ElementRiskClassifier: RiskClassifier {
                 level: found.pressed.map(\.clickLevel).max() ?? .risky, label: Self.join(found.pressed.map(\.shownName), " + "),
                 names: found.others.isEmpty ? [] : found.pressed.compactMap(\.shownName),
                 identity: found.pressedIdentity, surroundings: found.pressedSurroundings,
-                isNotProven: found.pressed.contains { $0.unproven != nil }, saves: found.pressed.contains(where: \.saves)
+                isNotProven: found.pressed.contains { $0.unproven != nil }, isUnnamed: found.pressed.allSatisfy { $0.shownName == nil }, saves: found.pressed.contains(where: \.saves)
             )
         case .typeText(let text, let target):
             let found = await resolve(target)
@@ -48,7 +48,9 @@ public struct ElementRiskClassifier: RiskClassifier {
             return RiskAssessment(
                 level: presses ? .risky : found?.typingLevel(by: backend) ?? .risky,
                 label: Self.join([presses ? "↩" : nil, found?.shownName], " · "), identity: found?.approvedIdentity,
-                surroundings: found?.surroundings ?? .unknown
+                surroundings: found?.told(whenSending: presses && found?.sendsByReturn == true) ?? .unknown,
+                isNotProven: found.map { (presses || !isInserted && !$0.isText) && $0.unproven != nil } ?? false,
+                isUnnamed: found?.shownName == nil
             )
         case .pressKey(let press, _):
             let found = await resolve(nil)
@@ -57,9 +59,10 @@ public struct ElementRiskClassifier: RiskClassifier {
             return RiskAssessment(
                 level: press.level(on: found),
                 label: Self.join([press.shownName(in: found), found?.shownName, isReturn ? found?.form?.defaultButtonLabel : nil], " · "),
-                identity: found?.approvedIdentity, surroundings: found?.surroundings ?? .unknown,
-                isNotProven: found.map { press.presses($0) && $0.unproven != nil } ?? false,
-                saves: found.map { press.presses($0) && $0.saves } ?? false
+                identity: found?.approvedIdentity, surroundings: found?.told(whenSending: press.sends(found)) ?? .unknown,
+                isNotProven: found.map { (press.presses($0) || press.isCharacter && !$0.isText) && $0.unproven != nil } ?? false,
+                isUnnamed: found?.shownName == nil && !(isReturn && found?.form?.defaultButtonLabel != nil),
+                saves: press.isSaveCommand || (found.map { press.presses($0) && $0.saves } ?? false)
             )
         case .drag(let from, let to, let kind, _):
             guard let source = await resolve(from), let end = await resolve(to) else { return RiskAssessment(level: .risky) }
@@ -70,7 +73,8 @@ public struct ElementRiskClassifier: RiskClassifier {
                 label: Self.join([source.shownName ?? source.role, end.shownName ?? end.role], " → "),
                 identity: "\(source.approvedIdentity.utf8.count):\(source.approvedIdentity)\(end.approvedIdentity)",
                 surroundings: source.surroundings.joined(with: end.surroundings),
-                isNotProven: source.unproven != nil || end.unproven != nil
+                isNotProven: source.unproven != nil || end.unproven != nil,
+                isUnnamed: source.shownName == nil && end.shownName == nil
             )
         }
     }
@@ -136,7 +140,8 @@ private extension RiskTarget {
     /// Around all controls of the press: another one can stand in another row. A card and the button in it often
     /// have the same texts, which are then shown once.
     var pressedSurroundings: Surroundings {
-        others.allSatisfy { $0.surroundings == surroundings } ? surroundings : .joined(pressed.map(\.surroundings))
+        let isSending = pressed.contains(where: \.sends), all = pressed.map { $0.told(whenSending: isSending) }
+        return all.allSatisfy { $0 == all[0] } ? all[0] : .joined(all)
     }
 
     var texts: [String] {
@@ -144,6 +149,14 @@ private extension RiskTarget {
     }
 
     var saves: Bool { (texts + [form?.defaultButtonLabel].compactMap(\.self)).contains(where: RiskWords.saves) }
+
+    /// Whether a press sends, pays for or deletes something, by the words that also make it risky. A button that is
+    /// risky only because nobody knows its name does not count: the values around it would be shown for no reason.
+    var sends: Bool { !hasTextRole && saysRisky }
+
+    var sendsByReturn: Bool { sends || form?.defaultButtonLabel.map(RiskWords.isRisky) == true }
+
+    func told(whenSending isSending: Bool) -> Surroundings { isSending ? surroundingsWithValues ?? surroundings : surroundings }
 
     var saysRisky: Bool { texts.contains(where: RiskWords.isRisky) }
 
@@ -218,13 +231,22 @@ private extension KeyPress {
 
     var isReturn: Bool { ["return", "enter"].contains(name) }
 
+    /// Does what the word Save does, but without a control. The letters of other layouts ask in any case.
+    var isSaveCommand: Bool { modifiers == [.command] && name == "s" }
+
+    func sends(_ target: RiskTarget?) -> Bool {
+        guard let target, presses(target) else { return false }
+        return isReturn ? target.sendsByReturn : target.sends
+    }
+
     /// Whether the key presses a control instead of entering a character or moving.
     func presses(_ target: RiskTarget) -> Bool { isReturn || (name == "space" && !target.isText) }
+
+    var isCharacter: Bool { modifiers.isSubset(of: [.shift, .option]) && (name == "space" || isOneVisibleCharacter) }
 
     /// The agent writes the key, so only a known name or one character is shown.
     /// A character that may be part of a password or a code is not.
     func shownName(in target: RiskTarget?) -> String {
-        let isCharacter = modifiers.isSubset(of: [.shift]) && (name == "space" || isOneVisibleCharacter)
         if let target, isCharacter, target.isSecure || target.mayBeSecret { return "•" }
         let symbols: [(KeyModifier, String)] = [(.control, "⌃"), (.option, "⌥"), (.shift, "⇧"), (.command, "⌘")]
         return symbols.filter { modifiers.contains($0.0) }.map(\.1).joined()

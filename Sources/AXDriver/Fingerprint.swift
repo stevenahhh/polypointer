@@ -198,7 +198,7 @@ final class TreeOutline {
         }
         let parts = parts(of: scope).filter { $0.index != target }
         let counted = Set(parts.filter { !$0.isInPane }.map(\.index) + [target])
-        let told = (withTold ? telling(target) ?? [] : []).filter { !counted.contains($0) }.map { index in
+        let told = (withTold ? telling(target, told) ?? [] : []).filter { !counted.contains($0) }.map { index in
             Reading(element: nodes[index].element, texts: ownTexts[index], isInPane: false, children: nil)
         }
         return twins + told + parts.map(reading)
@@ -261,9 +261,31 @@ final class TreeOutline {
     // MARK: - What the person is told
 
     /// The texts that tell a person which item the target belongs to. With `withTold`, `evidence` has all of them.
-    func surroundings(of target: Int) -> Surroundings {
-        guard let found = telling(target) else { return .unknown }
-        var texts = found.map { ownTexts[$0].filter { $0.kind != .control }.map(\.text) }
+    func surroundings(of target: Int) -> Surroundings { surroundings(of: target, told) }
+
+    /// What the prompt shows of them. The value of a field is the name of an item in a list outside of web content.
+    /// Anywhere else a field is told by its label, and only with `values` by its value too, for a target that sends
+    /// something. Never the value of a field that may be secret, and none at all beside a field without a label,
+    /// because then nobody can tell.
+    func shown(around target: Int, isOutsideOfWeb: Bool, values: Bool) -> Surroundings {
+        let scope = scope(of: target)
+        // Groups that only look alike count as items elsewhere, but two parts of a form do too.
+        let row = isOutsideOfWeb ? scope.whole.flatMap { scope.path[$0...].first { isRow[$0] } } : nil
+        let item = Set(row.map(subtree) ?? [])
+        return surroundings(of: target) { [self] index in
+            guard isField[index] else { return told(index) }
+            let label = nodes[index].content.label.flatMap { $0.allSatisfy(\.isWhitespace) ? nil : $0 }
+            let value = label.map(SecretWords.areIn) == true ? [] : told(index)
+            if item.contains(index), !value.isEmpty { return value }
+            return label.map { [$0] + (values ? value : []) } ?? []
+        }
+    }
+
+    private func told(_ index: Int) -> [String] { ownTexts[index].filter { $0.kind != .control }.map(\.text) }
+
+    private func surroundings(of target: Int, _ told: (Int) -> [String]) -> Surroundings {
+        guard let found = telling(target, told) else { return .unknown }
+        var texts = found.map(told)
         // The last element can be the first of the item, whose text must not be cut off.
         if texts.joined().count > Surroundings.maxTexts, let last = texts.popLast()?.last {
             texts = [Array(texts.joined().prefix(Surroundings.maxTexts - 1)), [last]] + texts
@@ -275,7 +297,8 @@ final class TreeOutline {
     /// name: in the items of the target, and without an item in the closest element around it that shows
     /// one. Of a window or a list only what is directly beside the target counts then. The label of the
     /// target is not among them. Nil when something so near was not read.
-    private func telling(_ target: Int) -> [Int]? {
+    private func telling(_ target: Int, _ told: (Int) -> [String]) -> [Int]? {
+        func tells(_ index: Int) -> Bool { told(index).contains { !$0.allSatisfy(\.isWhitespace) } }
         let scope = scope(of: target), path = scope.path
         let counted = Set(parts(of: scope).map(\.index))
         let own = isControl[target] || nodes[target].content.label != nil ? [] : subtree(of: target).dropFirst().filter(tells)
@@ -298,10 +321,6 @@ final class TreeOutline {
             return Array(found.prefix(most))
         }
         return found.prefix(most - 1) + [first]
-    }
-
-    private func tells(_ index: Int) -> Bool {
-        ownTexts[index].contains { $0.kind != .control && !$0.text.allSatisfy(\.isWhitespace) }
     }
 
     // MARK: - Effects

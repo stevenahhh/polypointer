@@ -88,8 +88,10 @@ private extension Refusal {
         case .tabNotSelected: ToolProblem.tabNotSelected.code
         case .approvalVoid: "approval_void"
         case .surroundingsUnknown: "surroundings_unknown"
+        case .textsNotCompared: "texts_not_compared"
         case .commandGoesElsewhere: "command_goes_elsewhere"
         case .windowTooLarge: "window_too_large"
+        case .noAnswer: "app_not_responding"
         }
     }
 }
@@ -112,6 +114,7 @@ private extension StopCause {
         case .screenLocked: "screen_locked"
         case .otherUser: "other_user_active"
         case .screenLockUnknown: "screen_lock_unknown"
+        case .notResponding: "polypointer_not_responding"
         case .humanTookFocus: "person_took_focus"
         case .humanFocusUnknown: "person_focus_unknown"
         case .seatClosed: "seat_closed"
@@ -155,7 +158,7 @@ extension ToolProblem {
         case .inputNotReleased:
             self.init(
                 code: "input_not_released",
-                message: "A key or button may still be held in this window from an earlier action. It can be leased again after it closes."
+                message: "Input of an earlier action has not ended in this window, so no agent can use it now. Other windows can be used. Trying this one again later can help, but it is not certain to."
             )
         }
     }

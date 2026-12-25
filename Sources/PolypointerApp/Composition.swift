@@ -58,6 +58,7 @@ final class Composition {
     private let edges: AppEdges
     let keeper: LeaseKeeper
     private let session: Session
+    private let watch: MainThreadWatch
     private var sessionObserver: AnyObject?
     private let server: SeatServer?
     private var stopping: Task<Void, Never>?
@@ -79,6 +80,9 @@ final class Composition {
         )
         let control = EngineControl(host: host, session: session, wait: edges.waitForEnd, endProcess: edges.endProcess)
 
+        // Not through the overlay, which needs the main thread. It takes this as a stop from elsewhere.
+        watch = MainThreadWatch(wait: edges.waitForEnd) { _ = control.beginStop(for: .notResponding) }
+
         let menu = AppMenu(
             features: features, permissions: edges.permissions, canAct: !drivers.backends.isEmpty, browser: drivers.browser,
             text: edges.text, quit: quit
@@ -90,7 +94,7 @@ final class Composition {
 
         let keeper = LeaseKeeper(
             host: host, catalog: edges.services.catalog, listings: listings, denyList: denyList,
-            // The end of stuck input has no event.
+            // The menu names no window that is gone.
             windowClosed: { Task { @MainActor in overlay.refresh() } }, windowVacated: drivers.windowVacated
         )
 
@@ -110,9 +114,10 @@ final class Composition {
     /// Agents can connect only after everything that protects the person runs.
     func start() async {
         guard !control.isEnding else { return }
-        sessionObserver = edges.session.observe({ [weak self] in self?.sessionEnds($0) }, { [overlay] in overlay.checkStopShortcut() })
+        sessionObserver = edges.session.observe({ [weak self] in self?.sessionEnds($0) }, { [overlay] in overlay.renewStopShortcut() })
         edges.startServices(edges.services)
         edges.startOverlay(overlay)
+        watch.start()
         keeper.start()
         if let cause = session.stopCause() { await overlay.stopAll(for: cause).value }
         guard let server else {
@@ -148,6 +153,7 @@ final class Composition {
             await server?.stop()
             keeper.stop()
             overlay.shutDown()
+            watch.end()
             // Nothing acts in it any more. If it does not answer, it stays open and is found at the next start.
             await edges.drivers.browser?.close()
         }

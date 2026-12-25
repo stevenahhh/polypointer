@@ -30,7 +30,9 @@ enum SeatTool: String, CaseIterable {
         call: each ended as it says, and the same number is the same action.
         Some reasons in receipts: person_focus_unknown means that the person may be in your window and it \
         is not known. no_backend means that Polypointer has no way to do this in this window, and trying \
-        again does not help. stale_element means that the element you named changed or is gone, so observe \
+        again does not help. app_not_responding means that the app gave no usable answer in time, perhaps \
+        because it is busy. Nothing was done. Wait a moment, observe again, and repeat the action if it is \
+        still right. stale_element means that the element you named changed or is gone, so observe \
         again. target_unknown means that Polypointer cannot tell what is at the point you named or has the \
         focus: name an element from observe instead, if the tool takes one. ambiguous_window means that \
         your window cannot be told apart from another one of its app, as tabs with equal titles cannot. \
@@ -50,6 +52,8 @@ enum SeatTool: String, CaseIterable {
         for example because the page or a list with check boxes is too long or more than 50 rows are selected. Nothing was done. \
         Repeating it does not help while the window shows this much; select fewer rows or make the window show \
         less. \
+        texts_not_compared means that Polypointer could not make sure, right before the action, that the texts \
+        around the target were still the same. Nothing was done, and trying again does not help. \
         command_goes_elsewhere means that the app could carry out this button in another of its windows, \
         because that one is its key or main window. Nothing was done. Trying again does not help until your \
         window is the main one of its app, for example after the person has left the app or closed the other \
@@ -62,7 +66,8 @@ enum SeatTool: String, CaseIterable {
         Nothing was done, and trying again does not help.
         All agents stop when the person stops them (stopped_by_person), when the Mac goes to sleep \
         (mac_went_to_sleep), when its screen is locked (screen_locked), when Polypointer cannot tell whether \
-        it is locked (screen_lock_unknown) and when another user takes over (other_user_active). They stay stopped until the person resumes them; trying again or reconnecting \
+        it is locked (screen_lock_unknown), when another user takes over (other_user_active) and when Polypointer itself \
+        did not respond, so that the person could not have stopped you (polypointer_not_responding). They stay stopped until the person resumes them; trying again or reconnecting \
         does not change that.
         Cancelling a call acts at once, also while many calls are open, and a call that has not started \
         then never starts. Only when about a megabyte of your calls waits to start must a cancellation \
@@ -128,7 +133,7 @@ enum SeatTool: String, CaseIterable {
             ]
         case .pressKey:
             return [
-                "key": Self.field("string", "The key, for example a, Return, Tab, Escape or ArrowDown."),
+                "key": Self.field("string", "The key, for example a, Return, Tab, Escape or ArrowDown. Letters are lowercase, as on a US keyboard."),
                 "modifiers": [
                     "type": "array", "description": "Modifier keys to hold.",
                     "items": ["type": "string", "enum": .array(KeyModifier.allCases.map { .string($0.toolName) })],

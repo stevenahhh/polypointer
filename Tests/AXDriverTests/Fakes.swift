@@ -173,10 +173,11 @@ final class FakeValidity: PermitValidity {
     /// Runs `hook` while event number `event` is being authorized.
     func during(_ event: Int, _ hook: @escaping @Sendable () -> Void) { state.withLock { $0.onAuthorize[event] = hook } }
 
-    func authorizeEvent(deadline: Moment) throws(ActionError) {
+    func authorizeEvent(deadline: Moment, unless refusal: ActionError?) throws(ActionError) {
         state.withLock { $0.onAuthorize[$0.events + 1] }?()
         try state.withLock { state throws(ActionError) in
             if let refusal = state.refusal, state.events + 1 >= refusal.from { throw refusal.error }
+            if let refusal { throw refusal }
             state.events += 1
         }
     }

@@ -16,7 +16,10 @@ public struct TargetSignals: Hashable, Sendable {
     /// The texts that tell a person which item the target belongs to. They are part of what is compared
     /// before an action: it is not performed when they are not the ones last given here. They stand for the
     /// texts of its `Section` too, and are unknown when not all of those could be read.
+    /// Of a field they have the value only when it names an item of a list outside of web content, else the label.
     public let surroundings: Surroundings
+    /// The same with the values of fields that have a label and may not be secret, for a target that sends something.
+    public let surroundingsWithValues: Surroundings
     /// Whether the target is, or belongs to, an item of a list. Nil when that cannot be told.
     public let isInListItem: Bool?
     /// Whether the target stands in a dialog, sheet, popover or toolbar, or is the button that closes the
@@ -72,12 +75,17 @@ extension AccessibilityDriver {
             let isInWebContent = isInWebContent(found)
             let section = try texts(of: section(of: index, in: outline, isInWebContent: isInWebContent), target: found.element, in: outline.tree)
             references.tell(Told(surroundings: surroundings, section: section?.fingerprint, isInWebContent: isInWebContent), about: ref)
+            func shown(values: Bool) -> Surroundings {
+                outline.shown(around: index, isOutsideOfWeb: isInWebContent == false, values: values)
+            }
             let path = try found.path.map { try calls.attributes(of: $0) }
             let form = path.dropLast().lastIndex { $0.subrole == "AXLandmarkForm" }.flatMap { outline.index(of: found.path[$0]) }
             let defaultButton = try defaultButton(around: found)
             return TargetSignals(
                 role: content.role, label: content.label, visibleText: try visibleText(of: found.element, content),
-                surroundings: section.map { surroundings.including($0.fixed, keeping: $0.kept) } ?? .unknown, isInListItem: outline.isInItem(index, isOutsideOfWeb: isInWebContent == false),
+                surroundings: section.map { shown(values: false).including($0.fixed, keeping: $0.kept) } ?? .unknown,
+                surroundingsWithValues: section.map { shown(values: true).including($0.fixed, keeping: $0.kept) } ?? .unknown,
+                isInListItem: outline.isInItem(index, isOutsideOfWeb: isInWebContent == false),
                 isInDialogOrBar: isInWebContent != false ? nil : Self.isInDialogOrBar(path) { level in
                     outline.index(of: found.path[level]).flatMap { outline.isInItem($0, isOutsideOfWeb: true) } == false
                 },

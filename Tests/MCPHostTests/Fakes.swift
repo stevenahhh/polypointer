@@ -179,17 +179,17 @@ final class FakeBackend: InputBackend {
     func releaseAll(seat: SeatID) async { await release() }
 
     static let verified: Script = { permit throws(ActionError) in
-        try permit.authorize()
+        try permit.authorize(texts: .compared)
         return Delivery(proof: .verified(Observation("button state changed")), guardReport: .clean)
     }
 
     /// Posts one event, says so, and holds until `resume` fires.
     static func pausing(_ started: Signal, _ resume: Signal) -> Script {
         { permit throws(ActionError) in
-            try permit.authorize()
+            try permit.authorize(texts: .compared)
             started.fire()
             await resume.hold()
-            try permit.authorize()
+            try permit.authorize(texts: .compared)
             return Delivery(proof: .verified(Observation("dropped")), guardReport: .clean)
         }
     }

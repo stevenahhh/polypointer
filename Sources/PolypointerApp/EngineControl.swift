@@ -37,10 +37,10 @@ final class EngineControl: SeatControl {
     func unseenStop(since epoch: UInt64) -> StopCause? { host.unseenStop(since: epoch) }
 
     /// Once the app ends, nothing brings the engine back.
-    func resume() async {
+    func resume(since epoch: UInt64) async {
         guard !isEnding else { return }
         session.personResumes()
-        await host.resume()
+        await host.resume(since: epoch)
         if isEnding { await host.stopAll() }
         // The menu would say that agents may act until one tries.
         if let cause = session.stopCause() { await host.stopAll(for: cause) }

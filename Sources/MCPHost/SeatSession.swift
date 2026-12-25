@@ -126,8 +126,7 @@ actor SeatSession {
             return try await perform(
                 .typeText(arguments.requiredString("text"), into: arguments.target("target")), arguments, in: window)
         case .pressKey:
-            let key = KeyPress(key: try arguments.requiredString("key"), modifiers: try arguments.modifiers())
-            return try await perform(.pressKey(key, expect: arguments.condition("expect")), arguments, in: window)
+            return try await perform(.pressKey(arguments.keyPress(), expect: arguments.condition("expect")), arguments, in: window)
         case .scroll:
             return try await perform(
                 .scroll(
@@ -206,7 +205,7 @@ actor SeatSession {
         guard let entry = try await catalog().first(where: { $0.window.windowID == id }) else { throw .windowGone }
         let candidate = LeaseCandidate(
             window: entry.window, bundleIdentifier: entry.bundleIdentifier,
-            otherTabs: await engine.tabs?.otherTabs(of: entry.window) ?? []
+            otherTabs: await engine.tabs?.otherTabs(of: entry.window) ?? [], identity: entry.identity
         )
         do throws(LeaseError) {
             try await engine.lease(candidate, for: seat)

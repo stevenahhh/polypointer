@@ -123,6 +123,15 @@ enum CaptureRules {
         return nil
     }
 
+    /// Like the other, but nothing is attached to B, so it needs no room and may hang over an edge of the display.
+    /// Nil when the pointer is so near to the menu bar that only the title bar of B could be under it.
+    static func placeOfB(aloneUnder pointer: CGPoint, in visible: CGRect) -> CGRect? {
+        let y = max((pointer.y - 150).rounded(), visible.minY)
+        guard pointer.y - y >= 64 else { return nil }
+        // In this column no marker is near, at any height.
+        return CGRect(origin: CGPoint(x: (pointer.x - 130).rounded(), y: y), size: sizeOfB)
+    }
+
     static func text(_ rect: CGRect) -> String {
         "x \(Double(rect.minX)), y \(Double(rect.minY)), \(Double(rect.width)) x \(Double(rect.height))"
     }
@@ -166,6 +175,16 @@ enum CaptureRules {
         let areFar = [coverColor, attachedColor].compactMap(Color.init(hex:)).allSatisfy { forbidden in
             !buttons.contains { $0.isNear(forbidden, PictureCheck.forbiddenTolerance) }
         }
+        let edges = [
+            CGPoint(x: 1, y: 600), CGPoint(x: 1799, y: 600), CGPoint(x: 900, y: 1168), CGPoint(x: 1799, y: 1168),
+            CGPoint(x: 1, y: 1168), CGPoint(x: 900, y: 110),
+        ]
+        func isClearOfB(_ pointer: CGPoint) -> Bool {
+            guard let b = placeOfB(aloneUnder: pointer, in: displays[2]), b.minY >= displays[2].minY else { return false }
+            let (dx, dy) = (pointer.x - b.minX, pointer.y - b.minY)
+            let markers = [CGPoint(x: 36, y: 66), CGPoint(x: 444, y: 66), CGPoint(x: 36, y: 364), CGPoint(x: 444, y: 364), CGPoint(x: 240, y: 215)]
+            return dy >= 64 && markers.allSatisfy { hypot(dx - $0.x, dy - $0.y) > 45 }
+        }
         let checks: [(String, Bool)] = [
             ("B and what surrounds it fit on every display", hasRoom),
             ("B under the resting pointer", [(900.0, 600.0), (250, 200), (1500, 900)].allSatisfy { x, y in
@@ -175,6 +194,8 @@ enum CaptureRules {
                 } ?? false
             }),
             ("a pointer at the edge", [(5.0, 50.0), (1795, 1160)].allSatisfy { placeOfB(under: CGPoint(x: $0, y: $1), in: displays[2]) == nil }),
+            ("B alone under a pointer at an edge", edges.allSatisfy(isClearOfB)),
+            ("a pointer at the menu bar", placeOfB(aloneUnder: CGPoint(x: 900, y: displays[2].minY + 10), in: displays[2]) == nil),
             ("a display without room", placeOfB(in: CGRect(x: 0, y: 25, width: 1024, height: 550)) == nil),
             ("inside", isInside(5, 6, 5, 6)), ("starts before", !isInside(4, 6, 5, 9)), ("ends after", !isInside(6, 10, 5, 9)),
             ("resized and back in the picture call", isExplained(6, 7...8)),

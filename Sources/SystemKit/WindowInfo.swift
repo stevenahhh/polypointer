@@ -36,6 +36,17 @@ public struct WindowInfo: Hashable, Sendable {
 public struct ProcessStart: Hashable, Sendable {
     public let seconds: UInt64
     public let microseconds: UInt64
+
+    public init(seconds: UInt64, microseconds: UInt64) {
+        self.seconds = seconds
+        self.microseconds = microseconds
+    }
+
+    /// Of the process that has this identifier now. Nil when there is none or the system does not say.
+    public init?(of pid: Int32) {
+        guard let start = LiveWindowServer.processStart(pid) else { return nil }
+        self = start
+    }
 }
 
 /// Lists every window of the login session, or nil when the window server gives no answer.

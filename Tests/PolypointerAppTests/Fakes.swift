@@ -159,7 +159,7 @@ final class FakeBackend: InputBackend {
     func offer(_ intent: Intent, context: OfferContext) -> Offer? { Offer(disturbances: disturbances) }
 
     func perform(_ intent: Intent, permit: borrowing ActionPermit) async throws(ActionError) -> Delivery {
-        try permit.authorize()
+        try permit.authorize(texts: .compared)
         let window = permit.window
         state.withLock { $0.append(window) }
         return Delivery(proof: .verified(Observation("pressed")), guardReport: .clean)
@@ -205,14 +205,11 @@ struct HarmlessReader: WindowReader {
 @MainActor
 final class FakeRegistrar: HotKeyRegistrar {
     private var onPress: (@MainActor () -> Void)?
-    private(set) var checks = 0
+    private(set) var registrations = 0
     var isRegistered: Bool { onPress != nil }
     func register(_ combination: KeyCombination, onPress: @escaping @MainActor () -> Void) -> Bool {
         self.onPress = onPress
-        return true
-    }
-    func holds(_ combination: KeyCombination) -> Bool {
-        checks += 1
+        registrations += 1
         return true
     }
     func unregister(_ combination: KeyCombination) { onPress = nil }

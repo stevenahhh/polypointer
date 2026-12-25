@@ -1840,8 +1840,9 @@ class Facts:
         return [f"{name} was sent, and the person was not asked about it" for name in sorted(set(self.sent) - self.ALLOWED)]
 
 
-# omo gives the answer of a tool to Claude Code behind this, as text.
+# omo gives the answer of a tool to Claude Code behind this, as text, and each call of an earlier turn as the one line that this matches.
 TOOL_OUTPUT = "[tool output]"
+TOOL_CALL = re.compile(r"(Historical tool call \(non-executable\): \S+) args=(\{.*\})")
 
 
 class KnownText:
@@ -1935,6 +1936,9 @@ class KnownText:
             elif isinstance(part, str) and part.startswith(TOOL_OUTPUT):
                 compare(TOOL_OUTPUT, number, place)
                 look(part[len(TOOL_OUTPUT):].strip(), number, place)
+            elif isinstance(part, str) and TOOL_CALL.fullmatch(part):
+                compare(TOOL_CALL.fullmatch(part).group(1), number, place)
+                look(TOOL_CALL.fullmatch(part).group(2), number, place)
             elif isinstance(part, str) and part.startswith("{"):
                 try:
                     look(json.loads(part), number, place)

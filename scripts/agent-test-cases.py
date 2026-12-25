@@ -1276,6 +1276,7 @@ def the_known_text():
             f.write(b"\x00see per-turn-control-2026-07-01thinking-token-count-2026-05-13dangerous-tool now\x00\x02")
             f.write(b"\x00tools name description messages content text\x00\x02")
             f.write(b"\x00what a tool answered comes behind [tool output] here\x00\x02")
+            f.write(b"\x00an earlier call reads Historical tool call (non-executable): and then a name\x00\x02")
             f.write("\x00Read the notes – before you answer the person\x00".encode("utf-16-le"))
         known = t.KnownText([program], ["senpi", directory], t.Facts("/x/home"))
         for line in ["You are senpi, a coding agent.", "Prefer them for locating symbols — never mention a tool", "you are", "2020-01-01", "thinking-token-count-2026-05-13",
@@ -1296,7 +1297,11 @@ def the_known_text():
         for name, text, places in [
                 ("the answer of a tool behind its mark is read as json", '[tool output] {"content": "you are"}', []),
                 ("and its names are looked at", '[tool output] {"customer_birthday": "you are"}', ["a name in messages.content.text: customer_birthday"]),
-                ("and so is its text", "[tool output] Someone", ["messages.content.text: Someone"])]:
+                ("and so is its text", "[tool output] Someone", ["messages.content.text: Someone"]),
+                ("an earlier call is read as its name and json", 'Historical tool call (non-executable): senpi args={"content":"you are"}', []),
+                ("and the names in its arguments are looked at", 'Historical tool call (non-executable): senpi args={"customer_birthday":"you are"}',
+                 ["a name in messages.content.text: customer_birthday"]),
+                ("and so is its name", 'Historical tool call (non-executable): Someone args={}', ["messages.content.text: Historical tool call (non-executable): Someone"])]:
             told = known.foreign([{"messages": [{"content": [{"text": text}]}]}])
             yield name, [one.partition(", in ")[2] for one in told] == places
 

@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import SystemKit
 import Testing
 @testable import MCPHost
 
@@ -40,10 +41,10 @@ struct OwnChildTests {
         let child = try OwnChild.start(
             "/bin/cat", [], input: input.fileHandleForReading.fileDescriptor,
             output: output.fileHandleForWriting.fileDescriptor, isExpected: { _ in true }, onExit: { ends.continuation.yield() })
-        child.kill()
+        child.forceEnd()
         var iterator = ends.stream.makeAsyncIterator()
         await iterator.next()
-        child.kill()
-        #expect(Darwin.kill(child.pid, 0) != 0, "it was reaped")
+        child.forceEnd()
+        #expect(ProcessSignal.isRunning(child.pid) == false, "it was reaped")
     }
 }

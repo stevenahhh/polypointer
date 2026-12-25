@@ -145,7 +145,7 @@ enum Events {
             if name == "uncovered" { await comeToFront(rig) }
             for number in 0..<CoverResult.clicks {
                 let place = corners[number % corners.count], spot = spots[place]!, mark = session.mark
-                try await makeAMain(rig, cover)
+                try await makeMain("A", rig, cover)
                 let (state, found) = try await look(rig, cover, spot, since: mark, main: "A")
                 let top = OverlayPoster.windowOnTop(at: spot.global)
                 let holds = found.merging(["isOnTopAsWanted": top == (name == "covered" ? cover.number : spot.window)]) { $1 }
@@ -181,7 +181,7 @@ enum Events {
 
     /// The target gives the front to ProbeDriver.
     @MainActor
-    private static func comeToFront(_ rig: FocusRig) async {
+    static func comeToFront(_ rig: FocusRig) async {
         let mark = rig.session.mark
         _ = await rig.session.request(["cmd": "yield", "pid": Int(getpid())])
         _ = await rig.session.waitFor(from: mark, timeout: 2) { $0.kind == "active" && $0.bool("isActive") == false }
@@ -196,7 +196,7 @@ enum Events {
         await OverlayStage.startAppKit()
         let cover = CoverWindow(over: rig.frameOfB)
         await comeToFront(rig)
-        try await makeAMain(rig, cover)
+        try await makeMain("A", rig, cover)
 
         var passed = 0, blurred = 0, canvasClicks = 0, presses = 0, mark = session.mark
         for number in 0..<count {
@@ -204,7 +204,7 @@ enum Events {
             // Looked at before anything is set back: whatever the click before did late shows here.
             var (state, holds) = try await look(rig, cover, spot, since: mark, main: !turn.isFirst ? "B" : number == 0 ? "A" : nil)
             if turn.isFirst, number > 0, !holds.values.contains(false) {
-                try await makeAMain(rig, cover)
+                try await makeMain("A", rig, cover)
                 (state, holds) = try await look(rig, cover, spot, since: mark, main: "A")
             }
             if log.displaysChanged { return FocusRig.stopForDisplays() }
@@ -238,7 +238,7 @@ enum Events {
 
     /// The preconditions of the other cases, and that the window is one of this run and still there.
     @MainActor
-    private static func look(
+    static func look(
         _ rig: FocusRig, _ cover: CoverWindow, _ spot: FocusSpot, since mark: Int, main: String?
     ) async throws -> (state: ProbeEvent, holds: [String: Bool]) {
         let session = rig.session
@@ -253,16 +253,16 @@ enum Events {
     }
 
     @MainActor
-    private static func makeAMain(_ rig: FocusRig, _ cover: CoverWindow) async throws {
-        _ = await rig.hands.ax(.main("A"))
+    static func makeMain(_ window: String, _ rig: FocusRig, _ cover: CoverWindow) async throws {
+        _ = await rig.hands.ax(.main(window))
         cover.bringForward()
         let isReady = await OverlayStage.wait(1) {
             guard NSApplication.shared.isActive,
                   ServerOrder.isInFront(cover.number, of: rig.spots.covered.window, in: LiveServerWatch.windows())
             else { return false }
-            return await rig.hands.mainWindow() == "A"
+            return await rig.hands.mainWindow() == window
         }
-        if !isReady { throw FocusMissing("ProbeDriver did not come to the front, or A did not become the main window") }
+        if !isReady { throw FocusMissing("ProbeDriver did not come to the front, or \(window) did not become the main window") }
     }
 
     /// Where the first key would go when the person returns to the application. A was the key window before the
@@ -336,6 +336,23 @@ enum Events {
         }
     }
 
+    /// A seat of the real engine on `backends`, with the lease of `window`. The risk rules of the app would ask the person,
+    /// and nobody answers here, so the harness approves as `Guard.SafeRisk` does.
+    @MainActor
+    static func openSeat(
+        on window: WindowRef, backends: [any InputBackend], services: SystemServices, clock: SystemEngineClock
+    ) async throws(FocusMissing) -> (host: SeatHost, seat: SeatID) {
+        guard let denyList = try? LeaseDenyList.bundled() else { throw FocusMissing("the deny list cannot be read") }
+        let host = SeatHost(
+            backends: backends, humanFocus: services.focus, denyList: denyList, clock: clock, classifier: Guard.SafeRisk(),
+            tabs: services.catalog)
+        guard let seat = try? await host.engine.openSeat(),
+              (try? await host.engine.lease(
+                LeaseCandidate(window: window, bundleIdentifier: "local.polypointer.probe-target"), for: seat)) != nil
+        else { throw FocusMissing("no seat for window B") }
+        return (host, seat)
+    }
+
     /// A seat of the real engine with the drivers of the product. It can reach window B of this run only.
     @MainActor
     private struct Agent {
@@ -360,16 +377,7 @@ enum Events {
             events = EventDriver(
                 permission: EventPermission(clicks: true, scrolls: false), targets: OnlyThisWindow(product: AccessibilityEventTargets(driver: accessibility), window: window),
                 services: services, holds: watchdog, tag: tag, clock: clock, trail: trail)
-            guard let denyList = try? LeaseDenyList.bundled() else { throw FocusMissing("the deny list cannot be read") }
-            // The risk rules of the app would ask the person, and nobody answers here.
-            host = SeatHost(
-                backends: [accessibility, events], humanFocus: services.focus, denyList: denyList, clock: clock,
-                classifier: Guard.SafeRisk(), tabs: services.catalog)
-            guard let seat = try? await host.engine.openSeat(),
-                  (try? await host.engine.lease(
-                    LeaseCandidate(window: window, bundleIdentifier: "local.polypointer.probe-target"), for: seat)) != nil
-            else { throw FocusMissing("no seat for window B") }
-            self.seat = seat
+            (host, seat) = try await Events.openSeat(on: window, backends: [accessibility, events], services: services, clock: clock)
         }
 
         func leave() async { _ = await host.engine.closeSeat(seat) }
@@ -381,12 +389,7 @@ enum Events {
             trail.begin()
             let point = Target.point(WindowPoint(x: spot.fromTop.x, y: spot.fromTop.y))
             let receipt = await host.engine.perform(.click(point, expect: text.flatMap { Condition(.textPresent, text: $0) }), seat: seat)
-            var answer = Answer(
-                isClean: receipt.guardReport == .clean, isByEvents: receipt.backend == .processEvents,
-                isPaused: !events.memory.pausedApps.isEmpty, receipt: "\(receipt.outcome)", trail: trail.steps)
-            if case .done = receipt.outcome { answer.isDone = true }
-            if case .refused(let refusal) = receipt.outcome { answer.refusal = refusal }
-            return answer
+            return Answer(receipt, isPaused: !events.memory.pausedApps.isEmpty, trail: trail.steps)
         }
 
         /// The corners of the canvas, 10 points further in, and the middle of the button "Press".
@@ -443,6 +446,17 @@ enum Events {
                 at: target, in: window, toClick: true, expect: expect, mustBeUnchanged: mustBeUnchanged, until: deadline)
             return Look(look: look, window: window)
         }
+    }
+}
+
+extension Events.Answer {
+    /// What the receipt of the engine says.
+    init(_ receipt: ActionReceipt, isPaused: Bool, trail: [EventTrail.Step]) {
+        self.init(
+            isClean: receipt.guardReport == .clean, isByEvents: receipt.backend == .processEvents, isPaused: isPaused,
+            receipt: "\(receipt.outcome)", trail: trail)
+        if case .done = receipt.outcome { isDone = true }
+        if case .refused(let refusal) = receipt.outcome { self.refusal = refusal }
     }
 }
 

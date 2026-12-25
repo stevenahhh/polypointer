@@ -92,6 +92,7 @@ private extension Refusal {
         case .commandGoesElsewhere: "command_goes_elsewhere"
         case .ignoresBackgroundClicks: "ignores_background_clicks"
         case .clicksDisturbedPerson: "clicks_disturbed_person"
+        case .lookTooOld: "look_too_old"
         case .windowTooLarge: "window_too_large"
         case .noAnswer: "app_not_responding"
         }

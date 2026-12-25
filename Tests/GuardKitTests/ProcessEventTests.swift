@@ -134,7 +134,7 @@ extension WindowSpot {
     }
 
     @Test func aTicketDoesNotOutliveTheMoment() async {
-        #expect(await click(guarded()) { clock.advance(by: EventTicket.life) } == .notDispatched(.surroundingsChanged))
+        #expect(await click(guarded()) { clock.advance(by: EventTicket.life) } == .notDispatched(.lookTooOld))
         #expect(record.all == ["will hold button 0", "released 1"])
     }
 
@@ -142,7 +142,7 @@ extension WindowSpot {
     @Test func aLookThatIsTooOldGetsNoTicket() {
         let looked = clock.now
         clock.advance(by: EventTicket.life)
-        #expect(throws: ActionError.notDispatched(.surroundingsChanged)) {
+        #expect(throws: ActionError.notDispatched(.lookTooOld)) {
             _ = try guarded().authorize(validity.permit(.verifyOnly), texts: .compared, toPress: true, lookedAt: looked)
         }
         #expect(validity.events == 0)

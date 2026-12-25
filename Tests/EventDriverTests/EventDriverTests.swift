@@ -259,7 +259,7 @@ private extension Result where Success == Delivery, Failure == ActionError {
         for intent in [click, .scroll(element, dx: 0, dy: 30)] {
             let h = Harness()
             h.targets.change { $0.age = EventTicket.life }
-            #expect(await h.perform(intent).error == .notDispatched(.surroundingsChanged))
+            #expect(await h.perform(intent).error == .notDispatched(.lookTooOld))
             #expect(h.record.all == [] && h.validity.events == 0)
         }
     }

@@ -35,6 +35,9 @@ public enum Refusal: Hashable, Sendable {
     /// An earlier click on the same control showed no effect. Many views take no clicks while their app is in the
     /// background, so another one would not help.
     case ignoresBackgroundClicks
+    /// Too much time passed between the last look at the target and the event. Nobody is asked again to approve it on
+    /// this control while that stays the same.
+    case lookTooOld
     /// At the time of an earlier event into this app, the app in front or the order of the windows changed. It gets no
     /// more as long as Polypointer runs.
     case clicksDisturbedPerson

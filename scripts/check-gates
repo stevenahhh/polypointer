@@ -60,13 +60,14 @@ COUNTED_STATES = ("clean", "lost", "overlong", "unfinished", "failed")
 SET_ASIDE = "setAside"  # passed, but by a measurement too coarse to count
 FAILED_STATES = ("lost", "overlong", "unfinished", "failed")
 LOG_NAME = re.compile(r"(.+)-([1-9][0-9]*)\.jsonl")
+GATE_NAME = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*")
 IGNORED_FILES = {".gitkeep", ".DS_Store"}
 STATS = ("count", "sum", "min", "max", "mean", "p50", "p95", "p99")
 GATE_SPEC_KEYS = {"subs", "settings", "optionalFailuresDecide", "requiresGates", "causeRequired", "causeSupport",
-                  "replaysKeys"}
+                  "replaysKeys", "logsOf"}
 SUB_KEYS = {"required", "minValidTrials", "belowMinTrials", "minPassRate", "maxInvalidShare", "maxTrialSeconds",
             "measuresCursor", "preconditions", "interference", "metrics", "passRequires", "trialsPerVariant", "requires",
-            "untestedWhen", "setAside"}
+            "untestedWhen", "setAside", "weigh", "variantPattern"}
 DEPENDENCY_PREFIX = "gate:"
 
 
@@ -157,6 +158,8 @@ def load_thresholds():
             raise GateError(f"{where}: 'optionalFailuresDecide' must be true or false")
         if not isinstance(spec.get("replaysKeys", False), bool):
             raise GateError(f"{where}: 'replaysKeys' must be true or false")
+        if "logsOf" in spec and not (isinstance(spec["logsOf"], str) and GATE_NAME.fullmatch(spec["logsOf"])):
+            raise GateError(f"{where}: 'logsOf' must name the gate that wrote the logs")
         if not isinstance(spec.get("settings"), dict):
             raise GateError(f"{where}: 'settings' must be an object")
         for other in spec.get("requiresGates", []):
@@ -224,6 +227,18 @@ def check_sub_rule(where, rule, subs):
     for variant, least in rule.get("trialsPerVariant", {}).items():
         if not is_text(variant) or not is_int(least) or least < 1:
             raise GateError(f"{where}: bad trialsPerVariant")
+    if "variantPattern" in rule:
+        try:
+            re.compile(rule["variantPattern"])
+        except (TypeError, re.error):
+            raise GateError(f"{where}: 'variantPattern' must be a regular expression")
+        if "trialsPerVariant" in rule:
+            raise GateError(f"{where}: a sub has trialsPerVariant or a variantPattern, not both")
+    weigh = rule.get("weigh")
+    if weigh is not None and (not isinstance(weigh, dict) or set(weigh) != {"trials", "passes"}
+                              or any(not isinstance(name, str) or not metrics.get(name, {}).get("integer")
+                                     or not metrics[name].get("bounds") for name in weigh.values())):
+        raise GateError(f"{where}: 'weigh' needs the integer, bounded metrics that count 'trials' and 'passes'")
     for condition in rule.get("untestedWhen", []):
         if condition.get("metric") not in metrics or condition.get("stat") not in STATS \
                 or set(condition) != {"metric", "stat", "below"} or not is_number(condition["below"]):
@@ -244,6 +259,7 @@ def required_metrics(rule):
     a pass requires, and those that decide untested or whether a pass counts."""
     names = {name for name, declared in rule["metrics"].items() if declared.get("bounds")}
     names |= {rule["setAside"]["metric"]} if "setAside" in rule else set()
+    names |= set(rule.get("weigh", {}).values())
     return names | set(rule.get("passRequires", {})) | {c["metric"] for c in rule.get("untestedWhen", [])}
 
 
@@ -337,7 +353,7 @@ def check_keys(record, needed, optional, where):
 
 
 def check_meta(record, where, gate, number, spec):
-    if record["gate"] != gate or record["number"] != number:
+    if record["gate"] != spec.get("logsOf", gate) or record["number"] != number:
         raise OpenLog(f"{where}: the file name does not match the gate and number in the log; was it renamed or copied?")
     if not (is_text(record["osBuild"]) and isinstance(record["build"], str) and isinstance(record["settings"], dict)
             and is_number(record["startedAt"]) and is_int(record["planned"]) and record["planned"] >= 1):
@@ -388,6 +404,9 @@ def check_start(record, where, spec, last_index):
     if "trialsPerVariant" in rule:
         if record.get("variant") not in rule["trialsPerVariant"]:
             raise GateError(f"{where}: {sub} needs a variant from {sorted(rule['trialsPerVariant'])}")
+    elif "variantPattern" in rule:
+        if "variant" in record and not (isinstance(record["variant"], str) and re.fullmatch(rule["variantPattern"], record["variant"])):
+            raise GateError(f"{where}: the variant of {sub} must match {rule['variantPattern']!r}")
     elif spec.get("causeSupport", {}).get("sub") == sub:
         if not is_text(record.get("variant")):
             raise GateError(f"{where}: {sub} needs a variant")
@@ -419,6 +438,7 @@ def check_metrics(trial, where, rule):
 def check_end(trial, where, rule):
     check_metrics(trial, where, rule)
     metrics, unmeasured = trial["metrics"], trial["notMeasured"]
+
     lacking = sorted(required_metrics(rule) - set(metrics) - set(unmeasured))
     if lacking:
         raise GateError(f"{where}: trial lacks required metric {', '.join(lacking)}")
@@ -735,6 +755,13 @@ def judge(rule, records):
     aside = sum(state == SET_ASIDE for _, state in records)
     trials, invalid = len(counted), len(records) - len(counted) - aside
     passes = sum(t["pass"] and state == "clean" for t, state in counted)
+    if "weigh" in rule:  # one trial holds many rounds: they are what counts, and the rounds that were right
+        count, right = rule["weigh"]["trials"], rule["weigh"]["passes"]
+        trials = int(sum(t["metrics"].get(count, 0) for t, _ in counted))
+        # A trial counts its right rounds when it passed, or when its failure is on record. One that says it failed without any
+        # record has none, and no trial counts more right rounds than it had: that would make up for wrong ones in another.
+        passes = int(sum(min(t["metrics"].get(right, 0), t["metrics"].get(count, 0)) for t, state in counted
+                         if state == "failed" or state == "clean" and t["pass"]))
     by_reason, unmeasured, variants = {}, {}, {}
     for trial, state in records:
         for name in reasons_of(rule, trial, state):

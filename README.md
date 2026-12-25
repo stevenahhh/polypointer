@@ -9,10 +9,11 @@ You can stop every agent at any time, with one shortcut or one menu item.
 Polypointer is in development. Nothing is released and there are no versions to download.
 
 - **Tests.** The unit tests use fake clocks, fake windows and fake input signals. They run with `swift test`.
-- **Measured on a real screen.** Three gates in [`Gates/`](Gates/README.md), all on one Mac with macOS build 26C62 (macOS 27.3), 1,352 trials in total:
+- **Measured on a real screen.** Eight gate files in [`Gates/`](Gates/README.md), all on one Mac with macOS build 26C62 (macOS 27.3). Three hold 1,352 trials in total:
   - `browser-background`: `go` (367 of 367 trials). The app does not use it yet: it has no browser feature in this version.
   - `other-app-first-mouse-click`: `go` (800 of 800 trials). The app keeps it off in this version, see [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md).
   - `same-app-focus`: `no-go`. The recipe that was tried for acting in the app you are using brought the window behind in front of yours in 5 of 5 trials.
+- **The accessibility driver, on our own test application only.** Five gate files, `ax-live-*`, on the same Mac and build. No real application was opened. A press of a button in a window behind another application was right in 550 of 550 rounds, in two runs, and nothing in front or in focus changed. A button that was replaced after it was seen was refused as stale in 20 of 20 rounds. Text entry was right in 49 of 50 rounds, and the refusal to press in the application you are using was right in 19 of 20. In each of these two, round 3 stopped at one check of the driver, because a part of the window had changed between its two looks. Nothing was typed or pressed in that round. Only the two press runs and the text run have 50 rounds or more, so only they show a pass rate in [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md).
 - **Not measured.** The other gates have no gate file: key hold, second mouse, and the private variants. A feature that is not measured on your macOS build is off.
 - **Everything else** in this repository is built and tested with fakes only. [SECURITY.md](SECURITY.md) says which sentences rest on a real-screen measurement.
 

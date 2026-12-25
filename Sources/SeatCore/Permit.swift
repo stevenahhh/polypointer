@@ -27,6 +27,14 @@ public protocol PermitValidity: Sendable {
     /// passed or the human's focus no longer allows it, and then `refusal` if there is one; otherwise counts one
     /// posted event.
     func authorizeEvent(deadline: Moment, unless refusal: ActionError?) throws(ActionError)
+    /// The last authorized event was not posted after all: the backend looked again and stopped before it called the app.
+    /// It no longer counts as posted.
+    func returnUnusedEvent()
+}
+
+extension PermitValidity {
+    /// A validity that does not count events has nothing to take back.
+    public func returnUnusedEvent() {}
 }
 
 /// Whether a permit is void: because of a stop, quit, sleep, lock or another user, because the lease or the seat
@@ -94,4 +102,9 @@ public struct ActionPermit: ~Copyable, Sendable {
         let refusal = textsMustBeUnchanged && texts == .notCompared ? ActionError.notDispatched(.textsNotCompared) : nil
         try validity.authorizeEvent(deadline: deadline, unless: refusal)
     }
+
+    /// For a backend that looked again after `authorize(texts:)` and stopped before it called the app. It is certain then that
+    /// nothing was posted, so the receipt says that nothing was done and not that the action may have had an effect. Never call it
+    /// when the app may have been asked.
+    public func returnUnusedEvent() { validity.returnUnusedEvent() }
 }

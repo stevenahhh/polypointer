@@ -1,5 +1,6 @@
 import SeatCore
 import struct SeatCore.WindowRef // QuickDraw declares a type of the same name.
+import Synchronization
 import SystemKit
 
 /// This backend holds nothing between two calls: no button, no key, no gesture and no open menu. A
@@ -103,25 +104,47 @@ extension AccessibilityDriver: InputBackend {
                 guard let first else { return nil }
                 // Registered before the authorization, so a release that starts right after it waits.
                 let step = steps.start(for: seat)
+                let unused = Unused()
                 do {
                     try permit.authorize(texts: first.texts)
                     return try await turn.call(until: deadline) { [self] in
                         defer { steps.finish(step, for: seat) }
-                        return try carryOut(
-                            operation, on: target, in: window, expect: expect, mustBeUnchanged: mustBeUnchanged, after: first,
-                            as: step, unless: stop, changes: changes)
+                        do {
+                            return try carryOut(
+                                operation, on: target, in: window, expect: expect, mustBeUnchanged: mustBeUnchanged, after: first,
+                                as: step, unless: stop, changes: changes)
+                        } catch {
+                            // `carryOut` throws only before it calls the app: what the app answers to the call is part of its result.
+                            // Not after it made the window main, which the person may notice.
+                            if !first.needsMain { unused.mark() }
+                            throw error
+                        }
                     }
                 } catch LaneError.abandoned(let reason) {
                     // The call finishes the step when it returns.
-                    if step.drop() { throw LaneError.notStarted(reason) }
+                    if step.drop() {
+                        permit.returnUnusedEvent()
+                        throw LaneError.notStarted(reason)
+                    }
                     throw ActionError.dispatchedUnverified(Observation("the app did not return from the action"))
                 } catch {
                     steps.finish(step, for: seat)
+                    // The event was authorized, but the app was never called: the receipt says that nothing was done.
+                    if unused.isMarked { permit.returnUnusedEvent() }
                     throw error
                 }
             }
         }
     }
+}
+
+/// Whether the last look ended the step before the app was called.
+private final class Unused: Sendable {
+    private let marked = Mutex(false)
+
+    func mark() { marked.withLock { $0 = true } }
+
+    var isMarked: Bool { marked.withLock { $0 } }
 }
 
 /// An intent this backend can carry out, taken apart.

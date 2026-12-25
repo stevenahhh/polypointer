@@ -41,6 +41,36 @@
       "from": {"gate": "same-app-focus", "sub": "recipe"}
     },
     {
+      "application": "ProbeTarget",
+      "case": "click",
+      "route": "accessibility driver: a press of a button in a window behind another application, 10 batches of 50 rounds",
+      "from": {"gate": "ax-live-press-500", "sub": "press"}
+    },
+    {
+      "application": "ProbeTarget",
+      "case": "click",
+      "route": "accessibility driver: a press of a button in a window behind another application, one batch of 50 rounds",
+      "from": {"gate": "ax-live-press-50", "sub": "press"}
+    },
+    {
+      "application": "ProbeTarget",
+      "case": "text",
+      "route": "accessibility driver: text into a field of a window behind another application, one batch of 50 rounds; round 3 ended at a check, so it did not pass",
+      "from": {"gate": "ax-live-text", "sub": "text"}
+    },
+    {
+      "application": "ProbeTarget",
+      "case": "click",
+      "route": "accessibility driver: a press of a button that was replaced after it was seen is refused as stale",
+      "from": {"gate": "ax-live-replaced", "sub": "replaced"}
+    },
+    {
+      "application": "ProbeTarget",
+      "case": "same application",
+      "route": "accessibility driver: a press while the person works in the same application is refused; round 3 ended at a check",
+      "from": {"gate": "ax-live-same-app", "sub": "sameApp"}
+    },
+    {
       "application": "Chrome, agent browser with a test page",
       "case": "covered window",
       "route": "CDP: a drop onto a test page in a covered window; no CDP input route is connected to the app yet",

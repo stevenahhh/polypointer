@@ -24,6 +24,7 @@ SETTINGS = {"same-app-focus": {"recipe": "r", "stallMs": 0},
             "browser-background": {"antiThrottling": True, "focusEmulation": True, "launchMethod": "m",
                                    "page": "drop-target"}}
 OUTSIDER = {"kind": "otherProcessActivation", "pid": 77, "startedAt": 5.0, "ancestors": [1]}
+AX_COVERED = ["driverInFront", "driverOverB", "isWindowOfThisRun", "mainIsB", "targetHasNoKeyWindow", "targetInactive"]
 
 
 
@@ -47,14 +48,14 @@ NOT_SEIZED = ("observedMovement", "systemCursorMovement", "refusedWhileHeld", "r
 
 
 def build(gate, groups, number=1, settings=None, build_id="b" * 16, os_build="TEST", end="summary", planned=None,
-          cut=None, processes=((50, "driver"), (51, "target")), preconditions=None):
+          cut=None, processes=((50, "driver"), (51, "target")), preconditions=None, meta_gate=None):
     """The lines of one log. groups: (sub, count, metrics, extra); extra may set fail (indices), without
     (failed preconditions), seconds, sleep (seconds asleep during the trial or before the skip), variant, or any
     field of the end line. cut: (sub, seconds, extra) of a last trial that never ends. end: 'summary', None or
     the cause of an abort. extra may also set missed, the metrics of a fail line, and when: before or after the
     sleep, or late, behind the abort line (line: more fields of the fail line). then: the metrics of a further fail line after the sleep."""
     start = START * number
-    lines = [{"type": "meta", "gate": gate, "number": number, "osBuild": os_build, "build": build_id,
+    lines = [{"type": "meta", "gate": meta_gate or gate, "number": number, "osBuild": os_build, "build": build_id,
               "settings": SETTINGS.get(gate, {}) if settings is None else settings, "startedAt": start, "planned": 1}]
     lines += [{"type": "process", "pid": pid, "role": role} for pid, role in processes]
     t, slept, index, valid, passes = start, 0, {}, 0, 0
@@ -175,6 +176,7 @@ def every_sub(checker):
         for sub, rule in spec["subs"].items():
             named = "trialsPerVariant" in rule or spec.get("causeSupport", {}).get("sub") == sub
             yield gate, sub, rule, {
+                **({"meta_gate": spec["logsOf"]} if "logsOf" in spec else {}),
                 "settings": {name: "x" if value is None else value for name, value in spec["settings"].items()},
                 "preconditions": rule["preconditions"],
                 "variant": {"variant": next(iter(rule.get("trialsPerVariant", ["x"])))} if named else {}}
@@ -219,7 +221,7 @@ class Root:
 
     def update(self, gate, *logs, chosen=None, why=(), cause="explained"):
         for lines in logs:
-            self.log(lines)
+            self.log(lines, f"{gate}-{lines[0]['number']}.jsonl" if lines[0]["gate"] == "ax-live" else None)
         args = ["--update", self.gate_path(gate)]
         if chosen:
             args += ["--chosen", chosen]
@@ -588,6 +590,53 @@ def all_cases(checker):
         one(f"a fail line behind the abort, {name}", "browser-background", [
             *behind({})[:-1], {**{k: v for k, v in behind({})[-1].items() if k not in ("late", "atEnd")}, **fields}], 1, "'atEnd' is true")
 
+    # --- a trial that holds many rounds, written by another gate than the one it counts for
+    AX_COMMON = {"actions": 0, "late": 0, "activations": 0, "keyChanges": 0, "frontChanged": 0, "keyChanged": 0,
+                 "mainChanged": 0, "pointerMoved": 0}
+
+    def rounds(gate, case, sub, own, count=1, extra=None, size=50, right=None, meta_gate="ax-live"):
+        metrics = {**AX_COMMON, "rounds": size, "right": size if right is None else right, "done": size, **own}
+        return lambda: build(gate, [(sub, count, metrics, {"variant": "batch 1", **(extra or {})})], settings={"case": case},
+                             meta_gate=meta_gate, preconditions=AX_COVERED)
+
+    def counts(gate, sub, trials, passes):
+        return lambda r: (r.gate(gate)["subVerdicts"][sub]["trials"], r.gate(gate)["subVerdicts"][sub]["passes"]) == (trials, passes)
+
+    TEXT = {"wrongText": 0, "keysInTarget": 0}
+    AX_ROUNDS = {**AX_COMMON, "lost": 0, "doubled": 0}
+    one("ten trials of 50 rounds are 500 trials, and a go", "ax-live-press-500",
+        rounds("ax-live-press-500", "press", "press", {"lost": 0, "doubled": 0}, count=10), 0, "ok",
+        both(verdict("ax-live-press-500", "go", press="go"), counts("ax-live-press-500", "press", 500, 500)))
+    one("a trial with 49 right rounds of 50 is 49 of 50, and a no-go", "ax-live-text",
+        rounds("ax-live-text", "text", "text", {"wrongText": 1, "keysInTarget": 0}, right=49,
+               extra={"fail": [0], "missed": {"rounds": 50, "right": 49, "wrongText": 1}}), 0, "ok",
+        both(verdict("ax-live-text", "no-go", text="no-go"), counts("ax-live-text", "text", 50, 49)))
+    one("20 rounds that were all right are untested, below the 50 that a go needs", "ax-live-replaced",
+        rounds("ax-live-replaced", "replaced", "replaced", {"pressedOnReplaced": 0, "notStale": 0}, size=20), 0, "ok",
+        both(verdict("ax-live-replaced", "untested", replaced="untested"), counts("ax-live-replaced", "replaced", 20, 20)))
+
+    @case("a log that another gate wrote is refused", 1, "does not match the gate")
+    def _(r):
+        r.log(rounds("ax-live-text", "text", "text", TEXT, meta_gate="ax-live-press-500")(), "ax-live-text-1.jsonl")
+        return r.update("ax-live-text")
+
+    one("a trial that says it failed, with every round right and no record of it, is no go", "ax-live-press-500",
+        rounds("ax-live-press-500", "press", "press", {"lost": 0, "doubled": 0}, count=2, extra={"pass": False}), 0, "ok",
+        both(verdict("ax-live-press-500", "no-go", press="no-go"), counts("ax-live-press-500", "press", 100, 0)))
+    one("more right rounds than rounds in one trial do not make up for wrong ones in another", "ax-live-press-500",
+        lambda: build("ax-live-press-500", [
+            ("press", 1, {**AX_ROUNDS, "rounds": 50, "right": 40, "done": 40}, {"variant": "batch 1", "pass": False}),
+            ("press", 1, {**AX_ROUNDS, "rounds": 50, "right": 60, "done": 60}, {"variant": "batch 2"})],
+            settings={"case": "press"}, meta_gate="ax-live", preconditions=AX_COVERED), 0, "ok",
+        both(verdict("ax-live-press-500", "no-go", press="no-go"), counts("ax-live-press-500", "press", 100, 50)))
+    one("a trial that failed by a bound with every round right is a no-go", "ax-live-press-500",
+        rounds("ax-live-press-500", "press", "press", {"lost": 0, "doubled": 0, "late": 1}, extra={"pass": False}), 0, "ok",
+        verdict("ax-live-press-500", "no-go", press="no-go"))
+    one("a variant of a sub with a pattern has to match it", "ax-live-text",
+        rounds("ax-live-text", "text", "text", TEXT, extra={"variant": "batch x"}), 1, "must match")
+    go("a variant that matches the pattern is accepted", "ax-live-text",
+       rounds("ax-live-text", "text", "text", TEXT, count=2, size=20, extra={"variant": "batch 12"}), "untested", text="untested")
+
     for gate, sub, rule, options in every_sub(checker):
         good, bad = metric_values(rule)
         variant = options.pop("variant")
@@ -635,10 +684,11 @@ def all_cases(checker):
         reported = [(good | final, {"missed": one}, None) for one in limited for final in ({}, one)]
         hidden = [(good | one | other, {}, other) for one in limited for other in limited if one != other]
 
-        def fact(r, gate=gate, sub=sub, clean=len(shown), may_fail=may_fail):
+        def fact(r, gate=gate, sub=sub, clean=len(shown), may_fail=may_fail, weighed="weigh" in rule):
             entry, logs = r.gate(gate)["subVerdicts"][sub], list(r.gate(gate)["logs"].values())
             states = {name.split(":")[0] for name in entry["byReason"]}
-            return sum(entry["byReason"].values()) + clean == entry["trials"] + entry["invalid"] \
+            # A weighed sub-verdict counts rounds, not trials, so its trials cannot be added up from the reasons.
+            return (weighed or sum(entry["byReason"].values()) + clean == entry["trials"] + entry["invalid"]) \
                 and states <= {"failed", "unfinished", *(["unclear"] if may_fail else [])} \
                 and sum(log["passes"] for log in logs) == 0 and (may_fail or all(log["failed"] for log in logs))
 

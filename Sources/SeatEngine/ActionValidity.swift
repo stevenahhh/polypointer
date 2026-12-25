@@ -137,6 +137,8 @@ final class ActionValidity: PermitValidity {
         }
     }
 
+    func returnUnusedEvent() { state.withLock { $0.events = max(0, $0.events - 1) } }
+
     private func focusLoss(since admission: Admission) -> StopCause? {
         let seen = Set(focus.trail(since: admission.mark).focuses.map { Proximity(target: window, humanFocus: $0) })
         guard seen.allSatisfy({ $0.map(admission.fits) ?? true }) else { return .humanTookFocus }

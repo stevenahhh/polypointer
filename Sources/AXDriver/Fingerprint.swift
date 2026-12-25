@@ -58,6 +58,8 @@ struct Reading: Sendable {
     let isInPane: Bool
     /// Nil for a field.
     let children: [AXElement]?
+    /// What a control is set to, which is not among the texts.
+    var setting: AXContent?
 }
 
 /// The item around an element, or else what directly contains it, as far as it is not a whole window,
@@ -183,8 +185,8 @@ final class TreeOutline {
         return Fingerprint(texts: found, twins: twins, certainty: certainty(of: scope, parts, found, twins))
     }
 
-    /// All that the fingerprint of the target comes from, except the target itself.
-    func evidence(of target: Int, withTold: Bool) -> [Reading] {
+    /// All that the fingerprint of the target comes from, except the target itself, and the elements of `shown`.
+    func evidence(of target: Int, withTold: Bool, shown: [Shown] = []) -> [Reading] {
         let scope = scope(of: target)
         func reading(_ part: Part) -> Reading {
             Reading(
@@ -198,10 +200,13 @@ final class TreeOutline {
         }
         let parts = parts(of: scope).filter { $0.index != target }
         let counted = Set(parts.filter { !$0.isInPane }.map(\.index) + [target])
-        let told = (withTold ? telling(target) ?? [] : []).filter { !counted.contains($0) }.map { index in
-            Reading(element: nodes[index].element, texts: ownTexts[index], isInPane: false, children: nil)
+        let told = (withTold ? telling(target) ?? [] : []) + shown.flatMap(\.elements)
+        let toldElsewhere = Set(told).subtracting([target]).filter { !counted.contains($0) || isPopUp($0) }.sorted().map { index in
+            Reading(
+                element: nodes[index].element, texts: ownTexts[index], isInPane: false, children: nil,
+                setting: isPopUp(index) ? nodes[index].content.value : nil)
         }
-        return twins + told + parts.map(reading)
+        return twins + toldElsewhere + parts.map(reading)
     }
 
     // MARK: - What must stay the same after an approval

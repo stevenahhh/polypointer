@@ -7,6 +7,8 @@ struct Told: Hashable, Sendable {
     let surroundings: Surroundings
     /// Of the texts of its `Section`. Nil when not all of them were read.
     let section: Surroundings?
+    /// What the prompt shows, without and with the values of fields.
+    let shown: [Surroundings]
     let isInWebContent: Bool?
 }
 

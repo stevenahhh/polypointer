@@ -1,4 +1,7 @@
 import AXDriver
+import EventDriver
+import Foundation
+import GuardKit
 import MCPHost
 import SeatCore
 import SeatEngine
@@ -18,10 +21,28 @@ struct Drivers: Sendable {
     /// The gated features whose code is part of this build.
     var gated: Set<Gate> = []
 
-    /// Todos 12, 14 and 15 add theirs. Drivers that read or watch use the services and the clock of the engine.
-    static func included(services: SystemServices, clock: any EngineClock) -> Drivers {
+    /// Todo 14 adds its own. Drivers that read or watch use the services and the clock of the engine. Events are sent
+    /// only if `events` allows it and a watchdog runs that would let go of a button if this app died.
+    static func included(
+        services: SystemServices, clock: any EngineClock, events: EventPermission = EventPermission(report: .bundled()),
+        startWatchdog: (_ tag: Int64) -> (any HoldReporting)? = { startOwnWatchdog($0) }
+    ) -> Drivers {
         let accessibility = AccessibilityDriver(services: services, clock: clock)
-        return Drivers(backends: [accessibility], readers: [AccessibilityReader(driver: accessibility)])
+        var drivers = Drivers(backends: [accessibility], readers: [AccessibilityReader(driver: accessibility)])
+        let tag = Int64.random(in: 1...Int64.max)
+        if events.clicks, let watchdog = startWatchdog(tag) {
+            drivers.backends.append(EventDriver(
+                permission: events, targets: AccessibilityEventTargets(driver: accessibility), services: services, holds: watchdog,
+                tag: tag, clock: clock
+            ))
+            drivers.gated.insert(.otherAppFirstMouseClick)
+        }
+        return drivers
+    }
+
+    private static func startOwnWatchdog(_ tag: Int64) -> (any HoldReporting)? {
+        let program = Bundle.main.bundleURL.appending(path: "Contents/Helpers/FocusWatchdog")
+        return try? WatchdogLink.start(program, tag: tag, clock: SystemEngineClock())
     }
 
     func reader(of window: WindowRef) -> (any WindowReader)? { readers.first { $0.reads(window) } }

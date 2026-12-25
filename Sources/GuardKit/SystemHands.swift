@@ -5,12 +5,14 @@ import SystemKit
 /// must come from a private source and enter at the session tap: the state of the hardware then stays the
 /// person's alone, which `personHolds` relies on.
 private enum SystemPost {
-    static func post(_ event: CGEvent, in sink: InputSink, tag: Int64) {
+    static func toSession(_ event: CGEvent, tag: Int64) {
         event.setIntegerValueField(.eventSourceUserData, value: tag)
-        switch sink {
-        case .session: event.post(tap: .cgSessionEventTap)
-        case .process(let pid, _, _): event.postToPid(pid)
-        }
+        event.post(tap: .cgSessionEventTap)
+    }
+
+    static func toProcess(_ event: CGEvent, _ pid: Int32, tag: Int64) {
+        event.setIntegerValueField(.eventSourceUserData, value: tag)
+        event.postToPid(pid)
     }
 }
 
@@ -25,8 +27,16 @@ struct SystemReleasingHands: ReleasingHands {
     func processStart(_ pid: Int32) -> ProcessStart? { ProcessStart(of: pid) }
 
     func letGo(_ input: HeldInput, in sink: InputSink, tag: Int64) {
+        switch sink {
+        case .process(let spot):
+            if let event = WindowEvents.leftButton(isDown: false, at: spot) { SystemPost.toProcess(event, spot.window.pid, tag: tag) }
+        case .session:
+            if let event = Self.release(of: input) { SystemPost.toSession(event, tag: tag) }
+        }
+    }
+
+    private static func release(of input: HeldInput) -> CGEvent? {
         let source = CGEventSource(stateID: .privateState)
-        let event: CGEvent?
         switch input {
         case .button(let number):
             let type: CGEventType = switch number {
@@ -34,15 +44,12 @@ struct SystemReleasingHands: ReleasingHands {
             case 1: .rightMouseUp
             default: .otherMouseUp
             }
-            let point: CGPoint? = if case .process(_, _, let at) = sink { at } else { Self.cursor }
-            event = CGEvent(
-                mouseEventSource: source, mouseType: type, mouseCursorPosition: point ?? .zero, mouseButton: Self.button(number)
-            )
+            return CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: cursor ?? .zero, mouseButton: button(number))
         case .key(let code, let flags):
-            event = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: false)
+            let event = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: false)
             event?.flags = CGEventFlags(rawValue: flags)
+            return event
         }
-        if let event { SystemPost.post(event, in: sink, tag: tag) }
     }
 
     static var cursor: CGPoint? { CGEvent(source: nil)?.location }
@@ -72,22 +79,19 @@ struct SystemPointerHands: PointerHands {
         return true
     }
 
-    func post(_ event: CGEvent) { SystemPost.post(event, in: .session, tag: tag) }
+    func post(_ event: CGEvent) { SystemPost.toSession(event, tag: tag) }
     func letGo(_ input: HeldInput) { SystemReleasingHands().letGo(input, in: .session, tag: tag) }
 }
 
 /// What the plan `verifyOnly` uses: events to one process.
 protocol ProcessHands: Sendable {
+    func processStart(_ pid: Int32) -> ProcessStart?
     func post(_ event: CGEvent, to pid: Int32)
-    func letGo(_ input: HeldInput, in sink: InputSink)
 }
 
 struct SystemProcessHands: ProcessHands {
     let tag: Int64
 
-    func post(_ event: CGEvent, to pid: Int32) {
-        SystemPost.post(event, in: .process(pid: pid, start: ProcessStart(seconds: 0, microseconds: 0), at: .zero), tag: tag)
-    }
-
-    func letGo(_ input: HeldInput, in sink: InputSink) { SystemReleasingHands().letGo(input, in: sink, tag: tag) }
+    func processStart(_ pid: Int32) -> ProcessStart? { ProcessStart(of: pid) }
+    func post(_ event: CGEvent, to pid: Int32) { SystemPost.toProcess(event, pid, tag: tag) }
 }

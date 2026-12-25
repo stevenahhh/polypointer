@@ -623,14 +623,27 @@ enum PageScript {
         }
         return closest < path.length ? path[closest - 1] : null;
       };
-      // Everything that a person reads in `scope` outside of `el`, nearest to it first. `texts` tell what it is about;
+      // Controls whose value a person reads beside their name.
+      const isValued = (el) => isTextField(el) || tagOf(el) === 'select' || (tagOf(el) === 'input' && get(el, 'type') === 'range');
+      // Whether all of the text that names the element could be read. Otherwise it can say that the value is secret.
+      const isNameWhole = (el) => [...(attribute(el, 'aria-labelledby') || '').split(/\s+/).filter(Boolean)
+        .map((id) => call(document, 'getElementById', id)), ...list(get(el, 'labels'))].every((label) => !label || shownIn(label).isWhole);
+      // What the prompt says of a field. `before` is the text in front of one that has no name.
+      const fieldFor = (el, before) => {
+        const own = nameOf(el, roleOf(el)), label = own || before, secret = hides(el) || !isNameWhole(el), parent = get(el, 'parentElement');
+        const words = [...['id', 'name', 'autocomplete'].map((name) => attribute(el, name) || ''), label, own || !parent || isPage(parent) ? '' : visibleText(parent)];
+        return { label, secret, words: words.join(' | '), isChoice: !isTextField(el),
+          value: secret ? '' : tagOf(el) === 'select' ? valueOf(el, 'combobox') : get(el, 'value') };
+      };
+      // Everything that a person reads in `scope` outside of `el`, nearest to it first. `texts` tell what it is about, and
+      // a field is one of them, with its name and value; `first` is the one that stands first in the page;
       // the names of other controls do not, and stand in `rest`. `states` counts the changes of every field, box and
       // list. Null when there is too much to read, or a frame that shows something and cannot be read.
       let beside = new Set();
       const textsAround = (el, scope, budget) => {
-        const found = [], states = [], levels = new Map();
+        const found = [], states = [], levels = new Map(), fields = new Set();
         for (let at = el; at && at !== scope; at = parentOf(at)) levels.set(at, levels.size);
-        let length = 0, run = '', rank = levels.size, inControl = false, isWhole = true, inLabel = false, owner = null;
+        let unsaid = 0, length = 0, run = '', rank = levels.size, inControl = false, isWhole = true, inLabel = false, owner = null;
         const add = (text) => {
           const shown = squash(text);
           if (shown && !inLabel) found.push({ text: shown, inControl, rank, owner });
@@ -648,12 +661,15 @@ enum PageScript {
           const style = styleOf(node), tag = tagOf(node), role = roleOf(node);
           if (style.display === 'none') return;
           if (isField(node)) states.push(versionOf(node));
-          if (isTextField(node) || (hides(node) && isField(node))) {
+          if (isField(node) && get(node, 'type') === 'radio' && get(node, 'checked')) unsaid += 1;
+          if (isValued(node)) {
             flush();
+            fields.add(node);
+            if (style.visibility !== 'visible') return;
             // Without a name of its own a field takes the text directly before it, which is then not told twice.
             const before = found.at(-1), isBefore = before && !before.field && before.owner === get(node, 'parentElement');
-            const label = nameOf(node, role) || (isBefore ? found.pop().text : ''), secret = hides(node);
-            found.push({ text: label, field: { label, secret, words: wordsOf(node) || '', value: secret ? '' : get(node, 'value') }, inControl, rank });
+            const field = fieldFor(node, !nameOf(node, role) && isBefore ? found.pop().text : '');
+            found.push({ text: field.label, field, inControl, rank });
             return;
           }
           if (hides(node)) return;
@@ -661,14 +677,13 @@ enum PageScript {
           if (!isJoined) { flush(); rank = levels.get(node) ?? rank; owner = node; }
           // The words of a label are told as the name of its field.
           const labelled = tag === 'label' && get(node, 'control');
-          inLabel ||= Boolean(labelled) && isTextField(labelled) && contains(scope, labelled);
+          inLabel ||= Boolean(labelled) && isValued(labelled) && contains(scope, labelled);
           inControl ||= role === 'button';
           const inner = isFrame(node) && frameDocument(node), area = call(node, 'getBoundingClientRect');
           const isDrawn = isShown && area.width > 1 && area.height > 1;
           if (isFrame(node) && !inner && isDrawn) isWhole = false;
           if (canHost(node) && style.display !== 'none') beside.add(node);
           if (tag === 'img') add(textFrom(node, 'alt'));
-          else if (tag === 'select') add(valueOf(node, role));
           else if (buttonText(node) !== null) add(buttonText(node));
           else if (inner) visit(get(inner, 'documentElement'), true);
           else {
@@ -682,17 +697,29 @@ enum PageScript {
         visit(scope, true);
         flush();
         if (!isWhole || budget.nodes < 0 || length > budget.length) return null;
-        const told = (isRest) => found.filter((item) => item.inControl === isRest).sort((a, b) => a.rank - b.rank);
-        const plain = (items) => items.map(({ text }) => text).filter(Boolean), texts = told(false), named = texts.filter(({ text }) => text);
-        // With the values of fields, for the person alone. Outside, those that may be secret are left out.
-        const valued = texts.some(({ field }) => field) ? texts.map(({ text, field }) => field ?? text) : null;
-        return { texts: plain(texts), valued, secret: named.map(({ field }, place) => (field?.secret ? place : -1)).filter((place) => place >= 0),
-          fieldWords: named.map(({ field }) => field?.words ?? null), unsaid: texts.length - named.length, rest: plain(told(true)), states: states.join(' ') };
+        const told = (isRest) => found.filter((item) => item.inControl === isRest).sort((a, b) => a.rank - b.rank), texts = told(false);
+        return { texts: texts.map(({ text, field }) => field ?? text), first: texts.indexOf(found.find((item) => !item.inControl && item.text)),
+          rest: told(true).map(({ text }) => text).filter(Boolean), unsaid, fields, states: states.join(' ') };
+      };
+      const says = ({ texts }) => texts.some((text) => text.label ?? text);
+      // The fields of the rest of the page, or of the dialog: a button can stand in a group of its own. One without a
+      // name, or in a list, is only counted. All of them are compared.
+      const fieldsElsewhere = (el, near) => {
+        const dialog = around(el, DIALOGS), far = [], states = [];
+        let left = 0;
+        for (const node of [...followed].flatMap((root) => list(call(root, 'querySelectorAll', 'input, textarea, select')))) {
+          if (node === el || near.has(node) || !isValued(node) || (dialog && !contains(dialog, node))
+            || styleOf(node).visibility !== 'visible' || !get(call(node, 'getClientRects'), 'length')) continue;
+          const field = states.length < MAX_ELEMENTS && !around(node, LISTED) ? fieldFor(node, '') : null;
+          states.push(field?.label, versionOf(node));
+          if (field?.label) far.push(field); else left += 1;
+        }
+        return { far, left, states: JSON.stringify(states) };
       };
       // Whether the element belongs to an item of a list, and what tells what it is about: the texts of the item, or of
       // the dialog or form around it, or of the smallest part of the page around it that shows any other text.
       const NOTHING = { texts: [], rest: [], states: '' }, UNKNOWN = { texts: null, rest: [], states: '' };
-      const surroundingsOf = (el) => {
+      const textsNear = (el) => {
         beside = new Set();
         // For all levels together: each one is read anew. An item is read once, and it can be a whole article.
         const budget = { nodes: MAX_NODES / 5, length: 20000 }, whole = { nodes: MAX_NODES, length: 200000 };
@@ -700,10 +727,12 @@ enum PageScript {
         if (item === undefined || item === el) return { inItem: 'unknown', ...UNKNOWN };
         if (item) {
           let found = textsAround(el, item, whole);
-          // Alone in its item, the control names the item, and the list around it tells the rest. A box or field without
-          // a name is something that nobody can be told about.
-          const isAlone = found && !found.texts.length && !found.rest.length;
-          if (isAlone) found = found.states === '' && isElement(parentOf(item)) ? textsAround(el, parentOf(item), whole) : null;
+          // Alone in its item, the control names the item. What stands beside the item is about something else, so it is
+          // only counted. A box or field without a name is something that nobody can be told about.
+          if (found && !says(found) && !found.rest.length) {
+            const list = found.states === '' && isElement(parentOf(item)) ? textsAround(el, parentOf(item), whole) : null;
+            found = list && { ...found, unsaid: list.texts.length + list.rest.length };
+          }
           return { inItem: 'yes', ...(found ?? UNKNOWN) };
         }
         const named = around(el, NAMED);
@@ -717,10 +746,18 @@ enum PageScript {
           const found = textsAround(el, at, budget);
           if (!found) return { inItem: 'no', ...UNKNOWN };
           const isScope = at === named, isDialog = isScope && call(at, 'matches', DIALOGS);
-          if (found.texts.length || isDialog || (isScope && found.rest.length)) return { inItem: 'no', ...found };
+          if (says(found) || isDialog || (isScope && found.rest.length)) return { inItem: 'no', ...found };
           if (isScope) kept = found;
         }
-        return { inItem: 'no', ...kept };
+        // Then the person is told that there is more on the page, if there is.
+        const isMore = visibleText(get(document, 'body')) !== visibleText(el);
+        return { inItem: 'no', ...kept, unsaid: (kept.unsaid ?? 0) + (isMore ? 1 : 0) };
+      };
+      const surroundingsOf = (el) => {
+        const { fields, ...near } = textsNear(el);
+        if (near.inItem !== 'no' || !near.texts) return near;
+        const { far, left, states } = fieldsElsewhere(el, fields ?? new Set());
+        return { ...near, far, unsaidFar: left, states: near.states + states };
       };
 
       // Whether the element stands in something that lies over the page and that the page cannot merely claim: an

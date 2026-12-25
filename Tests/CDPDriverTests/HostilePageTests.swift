@@ -351,6 +351,45 @@ struct HostilePageTests {
         }
     }
 
+    private static let form = "<div class=at><label>Memo <input value=lunch></label><label>To <input value=Kim></label>"
+        + "<label>City <input value=Busan></label><label>Amount <input id=a value=5></label></div>"
+    private static let last = "<div style='position:absolute;top:400px'><p>Last step</p><button type=button>Send</button></div>"
+
+    /// What the prompt tells of the fields. Nothing here may tell 4821.
+    @Test(arguments: [
+        ("<form class=at><label>To <input value=Kim></label><label>Memo <input value=lunch></label><label>Amount <input value=50000></label><button>Send</button></form>",
+         ["To: Kim", "Memo: lunch", "Amount: 50000"], 0),
+        // The button stands in a group of its own.
+        (form + last, ["Last step", "Amount: 5", "Memo: lunch"], 2),
+        ("<div class=at>PIN <input value=4821></div>" + last, ["Last step"], 1),
+        // Only what is in the row or in one of the groups that look alike.
+        (form + "<table style='position:absolute;top:400px'><tr><td>Alice</td><td><button>Send</button></td></tr></table>", ["Alice"], 0),
+        (form + "<div style='position:absolute;top:400px'><div class=card>Alice <button>Send</button></div><div class=card>Carol <button>Send</button></div></div>",
+         ["Alice"], 0),
+        ("<ul class=at><li><button>Send</button></li><li>Carol</li></ul>", [], 1),
+        ("<form class=at><label>Amount <select><option>50<option>5000</select></label><p>Pay Kim</p><button>Send</button></form>", ["Amount: 50", "Pay Kim"], 0),
+        // The name holds something that cannot be read.
+        ("<form class=at><span id=n>Note <input type=password value=x></span><input aria-labelledby=n value=4821><button>Send</button></form>", ["Note", "Note"], 0),
+    ] as [(String, [String], Int)])
+    func thePromptNamesWhatTheButtonIsAbout(html: String, texts: [String], leftOut: Int) async throws {
+        try await Self.on(html) { live in
+            let send = Target.element(try await live.element("Send").ref)
+            let signals = try #require(await live.driver.signals(for: send, in: live.window))
+            let told = signals.surroundingsWithValues ?? signals.surroundings
+            #expect(told.texts == texts && told.leftOut == leftOut, "\(told.texts ?? []), \(told.leftOut) left out")
+        }
+    }
+
+    /// Wherever it stands on the page.
+    @Test func anAmountThatIsShownCannotChange() async throws {
+        try await Self.on(Self.form + Self.last) { live in
+            let send = Target.element(try await live.element("Send").ref)
+            _ = await live.driver.signals(for: send, in: live.window)
+            _ = try await live.page("(a.value=5000,1)")
+            #expect(try await live.perform(.click(send)).error == .notDispatched(.surroundingsChanged))
+        }
+    }
+
     /// The person sees what is in the fields that the button sends. An agent never does.
     @Test func thePromptAloneGetsTheValuesOfFields() async throws {
         try await Self.on("""

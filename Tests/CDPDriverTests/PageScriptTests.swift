@@ -292,11 +292,11 @@ struct PageScriptTests {
         ("<div class=card>One <button>T</button></div><div class=card>Two <button>T</button></div>", "yes", ["One"]),
         // The nearest text comes first. A role of the page leaves nothing out.
         ("<ul><li><h3>Far</h3><p>Near <span role=timer>9</span><progress></progress><button>T</button></p></li></ul>", "yes", ["Near", "9", "Far"]),
-        ("<ul><li><input value=Mine><input type=password value=hunter2 aria-label=Key><button>T</button></li></ul>", "yes", ["Key"]),
+        ("<ul><li><input value=Mine><input type=password value=hunter2 aria-label=Key><button>T</button></li></ul>", "yes", []),
         ("<ul><li><span role=status>Only this</span><button>T</button></li></ul>", "yes", ["Only this"]),
         ("<div style='width:200px'><h3>Anna</h3><form><button>T</button></form></div>", "no", ["Anna"]),
         // Alone in its item.
-        ("<ul><li><button>T</button></li><li>Pear</li></ul>", "yes", ["Pear"]), ("<ul><li><button>T</button></li></ul>", "yes", []),
+        ("<ul><li><button>T</button></li><li>Pear</li></ul>", "yes", []), ("<ul><li><button>T</button></li></ul>", "yes", []),
         ("<ul><li><input type=checkbox><button>T</button></li><li>Pear</li></ul>", "yes", nil),
         ("<div role=dialog aria-live=assertive>Delete Anna? <button>T</button></div>", "no", ["Delete Anna?"]),
         ("<div role=dialog>Delete <iframe srcdoc=Anna></iframe><button>T</button><button>Other</button></div>", "no", ["Delete", "Anna"]),

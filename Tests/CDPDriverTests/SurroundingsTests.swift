@@ -86,15 +86,28 @@ struct SurroundingsTests {
         #expect(now.texts == ["Delete?"] && now != Around(.object(before)).surroundings)
     }
 
+    /// A text that finds no place in the prompt can still say which item it is.
+    @Test func aTextThatIsLeftOutIsCompared() {
+        func told(_ name: String) -> [Surroundings?] {
+            let answer: JSONValue = ["inItem": "yes", "texts": ["4", "3", "2", .string(name), "1", ["label": "Memo", "value": "x", "secret": false]], "first": 4]
+            return [Around(answer).surroundings, Around.withValues(answer)]
+        }
+        for (alice, bob) in zip(told("Alice"), told("Bob")) {
+            #expect(alice?.texts == bob?.texts && alice?.texts?.contains("Alice") == false && alice != bob)
+        }
+    }
+
     @Test func aValueThatMayBeSecretIsNotShown() {
-        let fields: JSONValue = ["valued": [
-            "Pay", ["label": "Code", "words": "one-time-code | Code", "value": "1234"], ["label": "Memo", "words": "Memo", "value": "lunch"],
-            ["label": "To", "words": "To", "value": "Kim"], ["label": "Amount of this transfer", "words": "Amount", "value": "50000"],
+        let fields: JSONValue = ["texts": [
+            "Pay", ["label": "Code", "words": "one-time-code", "value": "1234", "secret": false], ["label": "Memo", "value": "lunch", "secret": false],
+            ["label": "To", "value": "Kim", "secret": false], ["label": "Amount of this transfer", "value": "50000", "secret": false],
         ], "unsaid": 1]
         let shown = Around.withValues(fields)
-        // The amount is never the one that finds no place.
-        #expect(shown?.texts == ["Amount of this \u{2026}: 50000", "Code", "Memo: lunch"] && shown?.hiddenValues == [1] && shown?.leftOut == 3)
-        #expect(Around.withValues(["valued": .null]) == nil)
+        // Neither the nearest text nor the amount is the one that finds no place.
+        #expect(shown?.texts == ["Pay", "Amount of this \u{2026}: 50000", "Code"] && shown?.hiddenValues == [2] && shown?.leftOut == 3)
+        #expect(Around.withValues(["texts": ["Pay"]]) == nil)
+        let item = Around(["inItem": "yes", "texts": ["today", "open", "late", "Alice"], "first": 3]).surroundings
+        #expect(item.texts == ["today", "open", "Alice"] && item.leftOut == 1)
     }
 
     private static let intents: [Intent] = [

@@ -22,56 +22,81 @@ struct Around: Hashable, Sendable {
             surroundings = .unknown
             return
         }
-        let texts = given.compactMap(\.string)
-        let secret = Set((answer?["secret"]?.array ?? []).compactMap(\.int)), words = answer?["fieldWords"]?.array ?? []
-        let shown = Self.standing(texts.enumerated().map { place, text in
-            // The name of a field alone does not say that it holds something secret, so it is said beside it.
-            let isHidden = secret.contains(place) || (words.indices.contains(place) && words[place].string.map(SecretWords.areIn) == true)
-            return Text(text: text, isHidden: isHidden)
-        }, for: answer)
+        let own = given.compactMap { Text($0, showsValue: false) }
+        let shown = Self.told(own, answer)
         let isNamed = inItem == .no || given.isEmpty || shown.texts?.isEmpty == false
-        surroundings = texts.count == given.count && isNamed ? shown : .unknown
+        surroundings = own.count == given.count && isNamed ? shown : .unknown
     }
 
-    /// The same with the values of the fields there, for the prompt alone. Nil without such a field. A field is one text,
-    /// "Amount: 50000". What has a number comes first when there is no place for all, because it can be the amount.
+    /// The same with the values of the fields, there and elsewhere on the page, for the prompt alone. Nil without a field.
     static func withValues(_ answer: JSONValue) -> Surroundings? {
-        guard let entries = answer["valued"]?.array else { return nil }
-        let texts = entries.map { entry -> Text in
-            guard let words = entry["words"]?.string else { return Text(text: entry.string ?? "", rank: hasNumber(entry.string ?? "") ? 3 : 4) }
-            let label = entry["label"]?.string ?? "", value = entry["value"]?.string ?? ""
-            guard entry["secret"]?.bool != true, !SecretWords.areIn(words) else { return Text(text: label, isHidden: true, rank: 1) }
-            guard !value.isEmpty else { return Text(text: label, rank: 2) }
-            // Of a longer label only the start is told, or the value would find no place in the line.
-            let start = label.count > longestLabel ? label.prefix(longestLabel - 1) + "\u{2026}" : label[...]
-            return Text(text: start.isEmpty ? value : "\(start): \(value)", rank: hasNumber(value) ? 0 : 1)
-        }
-        let ranked = texts.count > Surroundings.maxTexts
-            ? texts.enumerated().sorted { ($0.element.rank, $0.offset) < ($1.element.rank, $1.offset) }.map(\.element) : texts
-        return standing(ranked, for: answer)
+        let given = answer["texts"]?.array ?? [], far = answer["far"]?.array ?? []
+        guard !far.isEmpty || (answer["unsaidFar"]?.int ?? 0) > 0 || given.contains(where: { $0["label"] != nil }) else { return nil }
+        return told(
+            given.compactMap { Text($0, showsValue: true) }, far: far.compactMap { Text($0, showsValue: true) },
+            unsaid: answer["unsaidFar"]?.int ?? 0, answer
+        )
     }
 
-    private static let longestLabel = 16
-
+    /// One text of the prompt. A field is one, "Amount: 50000", so that no field takes the place of another one.
     private struct Text {
+        enum Rank: Int { case amount, number, value, choice, text }
+
+        /// Of a longer label only the start is told, or the value would find no place in the line.
+        private static let longestLabel = 16
+
+        /// Empty when nothing can be said of a field.
         let text: String
         var isHidden = false
-        /// Fields before other texts, and a number before anything else.
-        var rank = 0
+        var rank = Rank.text
+        /// It stands first in its item, which often is the name of the item.
+        var isName = false
+
+        init(_ text: String) { self.text = text }
+
+        init?(_ entry: JSONValue, showsValue: Bool) {
+            guard let label = entry["label"]?.string else {
+                guard let text = entry.string else { return nil }
+                self.text = text
+                return
+            }
+            let value = entry["value"]?.string ?? "", isChoice = entry["isChoice"]?.bool == true
+            isHidden = entry["secret"]?.bool != false || SecretWords.areIn(label) || SecretWords.areIn(entry["words"]?.string ?? "")
+            // A list of choices without a name was never more than what it shows.
+            guard !isHidden, !value.isEmpty, showsValue || (isChoice && label.isEmpty) else {
+                text = label
+                rank = isHidden && showsValue ? .value : .text
+                return
+            }
+            let start = label.count > Self.longestLabel ? label.prefix(Self.longestLabel - 1) + "\u{2026}" : label[...]
+            text = start.isEmpty ? value : "\(start): \(value)"
+            guard showsValue else { return }
+            let hasNumber = value.unicodeScalars.contains { $0.properties.generalCategory == .decimalNumber }
+            rank = AmountWords.areIn(label) ? .amount : isChoice ? .choice : hasNumber ? .number : .value
+        }
     }
 
-    private static func hasNumber(_ text: String) -> Bool { text.unicodeScalars.contains { $0.properties.generalCategory == .decimalNumber } }
-
-    /// The names of the other controls are shown only when there is no text. They and the changes of what can be set
-    /// always stand behind the texts. What finds no place is counted, and so is a field of which nothing can be said.
-    private static func standing(_ all: [Text], for answer: JSONValue?) -> Surroundings {
+    /// The text nearest to the target always keeps a place, and so does the name of its item. Then come amounts, fields with
+    /// a number and the others, near ones first. What finds no place is counted, and so is a field of which nothing can
+    /// be said. The names of the other controls are shown only when there is no text. They and the changes of what can be
+    /// set always stand behind the texts, and so do those that find no place: all of it is compared.
+    private static func told(_ own: [Text], far: [Text] = [], unsaid: Int = 0, _ answer: JSONValue?) -> Surroundings {
         let others = (answer?["rest"]?.array ?? []).compactMap(\.string).filter { !Surroundings.changesByItself($0) }
-        let steady = all.filter { !Surroundings.changesByItself($0.text) && !($0.text.isEmpty && !$0.isHidden) }
-        let texts = steady.isEmpty ? others.map { Text(text: $0) } : steady
-        let unsaid = answer?["unsaid"]?.int ?? 0
+        var own = own
+        if answer?["inItem"]?.string == "yes", let first = answer?["first"]?.int, own.indices.contains(first) { own[first].isName = true }
+        func steady(_ texts: [Text]) -> [Text] { texts.filter { !$0.text.isEmpty && !Surroundings.changesByItself($0.text) } }
+        let silent = (own + far).filter(\.text.isEmpty).count
+        let near = steady(own).isEmpty ? others.map { Text($0) } : steady(own), all = near + steady(far)
+        var shown = all
+        if all.count > Surroundings.maxTexts {
+            let nearest = near.isEmpty ? [] : [0], name = near.indices.dropFirst().filter { near[$0].isName }.suffix(1)
+            let ranked = all.indices.filter { !nearest.contains($0) && !name.contains($0) }
+                .sorted { (all[$0].rank.rawValue, $0) < (all[$1].rank.rawValue, $1) }
+            shown = (nearest + ranked.prefix(Surroundings.maxTexts - nearest.count - name.count) + name).map { all[$0] }
+        }
         return Surroundings(
-            texts.map(\.text), hiddenValues: Set(texts.indices.filter { texts[$0].isHidden }),
-            leftOut: unsaid + max(texts.count - Surroundings.maxTexts, 0)
-        ).including(others).including([answer?["states"]?.string ?? ""])
+            shown.map(\.text), hiddenValues: Set(shown.indices.filter { shown[$0].isHidden }),
+            leftOut: (answer?["unsaid"]?.int ?? 0) + unsaid + silent + all.count - shown.count
+        ).including(all.map(\.text)).including(others).including([answer?["states"]?.string ?? ""])
     }
 }

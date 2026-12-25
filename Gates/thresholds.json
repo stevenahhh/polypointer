@@ -745,6 +745,12 @@
       }
     },
     "ax-live-press-50": {"like": "ax-live-press-500"},
+    "ax-live-press-500-run-21": {"like": "ax-live-press-500"},
+    "ax-live-press-50-run-21": {"like": "ax-live-press-500"},
+    "ax-live-text-500-run-21": {"like": "ax-live-text"},
+    "ax-live-text-50-run-21": {"like": "ax-live-text"},
+    "ax-live-replaced-50-run-21": {"like": "ax-live-replaced"},
+    "ax-live-same-app-50-run-21": {"like": "ax-live-same-app"},
     "ax-live-text": {
       "optionalFailuresDecide": false,
       "logsOf": "ax-live",

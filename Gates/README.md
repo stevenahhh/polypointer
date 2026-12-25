@@ -307,6 +307,8 @@ Per gate:
 - `logsOf`: the gate that wrote the logs, when it is not the name of this gate. The ax-live gates are one for each case,
   because a gate file counts the logs of one setting: `ax-live-text` holds logs whose meta line says `ax-live`, with
   `case` `text`. The logs are named `ax-live-text-N.jsonl`, and N is the number in their meta line.
+  Every run of `ax-live` writes its own log with number 1, so a later run on a newer build gets gates of its own,
+  such as `ax-live-text-50-run-21`. The gate file of the earlier build stays, and its `notes` say that it is superseded.
 
 Per sub-verdict: `required`, `minValidTrials`, `belowMinTrials` (the verdict when proof is missing),
 `minPassRate`, `maxInvalidShare`, `maxTrialSeconds`, `preconditions`, `interference`, `metrics`

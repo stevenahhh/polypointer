@@ -21,6 +21,7 @@ enum ExitCode {
 ///   log               path of the gate log (GateLog)     clock      uptime when that log began
 ///   timeout           written by gui-run before it stops a run that took too long
 ///   attended          written by gui-run --attended: the owner takes part
+///   browser-...       a test browser and its profile, which gui-run ends if this process could not
 ///   secure            ProbeTarget may have taken secure event input, so gui-run checks that it is off
 @MainActor
 enum Run {
@@ -115,6 +116,10 @@ enum Run {
             unlink(staging)
             say("cannot write run file \(name)")
         }
+    }
+
+    nonisolated static func removeRunFile(_ name: String) {
+        if let runDirectory { unlink("\(runDirectory)/\(name)") }
     }
 
     /// Waits for gui-run to create a run file, watching the directory instead of polling.

@@ -101,6 +101,7 @@ WATCH_INTERVAL = 0.1
 INPUT_TOLERANCE = 0.5
 KILL_GRACE = 5.0
 GUARDIAN_GRACE = 2.0
+PROFILE_PAUSE = 1.0
 PID_WAIT = 15.0
 SENTINEL_WAIT = 15.0
 HEARTBEAT_STALE = 1.0
@@ -370,6 +371,35 @@ def probe_pids(run_dir, programs=PROGRAMS):
     return [pid for pid in pids if process_signal.known(pid, *programs)]
 
 
+def is_profile(path, folder):
+    """Whether it is the profile of a test browser, by the name and the place that ProbeDriver gives it."""
+    return re.fullmatch(r"polypointer-browser-gate-[0-9A-F-]{36}", os.path.basename(path)) is not None \
+        and os.path.realpath(os.path.dirname(path)) == os.path.realpath(folder) and os.path.isdir(path) and not os.path.islink(path)
+
+
+def end_browsers(run_dir, folder=os.path.dirname(LOCK_PATH)):
+    """Ends each test browser that ProbeDriver noted and could not close, and deletes its profile. One that is not proven to
+    be the noted process is left alone and named."""
+    for path in sorted(glob.glob(os.path.join(glob.escape(run_dir), "browser-*"))):
+        try:
+            note = json.loads(read_text(path) or "")
+            profile, pid, start, program = str(note["profile"]), note.get("pid"), note.get("start"), note.get("program")
+        except (ValueError, KeyError, TypeError, AttributeError):
+            say(f"the note {os.path.basename(path)} about a test browser cannot be read; nothing was done")
+            continue
+        process = process_signal.noted(pid, start, program)
+        if process and not wait_exit(pid, GUARDIAN_GRACE):
+            if process_signal.send(signal.SIGTERM, process) and not wait_exit(pid, KILL_GRACE):
+                process_signal.send(signal.SIGKILL, process)
+                wait_exit(pid, 2)
+        if process_signal.is_running(pid) is not False:
+            say(f"a test browser may still run and was left alone; its profile is {os.path.basename(profile)}")
+        elif is_profile(profile, folder):
+            for _ in range(2):  # helper processes may write once more after the browser has gone
+                shutil.rmtree(profile, ignore_errors=True)
+                time.sleep(PROFILE_PAUSE)
+
+
 def start_guardian(run, group=0):
     return subprocess.Popen(
         ["/usr/bin/python3", "-I", os.path.abspath(__file__), "--guardian", str(os.getpid()), str(group), PROBE_DIR,
@@ -399,6 +429,8 @@ def guard(runner, group, probe_dir, run_dir):
             if process_signal.send(signal.SIGKILL, process_signal.known(pid, *programs)):
                 wait_exit(pid, GUARDIAN_GRACE)
     ended = time.monotonic()
+    for directory in directories:
+        end_browsers(directory)
     for directory in directories:
         left = secure_input_left(directory)
         if left:
@@ -789,6 +821,7 @@ class DriverApp:
             return self.wait_for_app()
         finally:
             self.run.ended = time.monotonic()
+            end_browsers(self.run.run_dir)
             self.guardian.terminate()
             self.guardian.wait()
 
@@ -979,6 +1012,7 @@ def main(argv):
         say(f"stopping harness process {pid} left by a run that died")
         stop_harness_process(pid)
     for stale in glob.glob(os.path.join(tempfile.gettempdir(), RUN_DIR_PREFIX + "*")):
+        end_browsers(stale)
         shutil.rmtree(stale, ignore_errors=True)
     for directory in {GATE_LOGS, log_dir} - {None}:
         close_stale_logs(directory)

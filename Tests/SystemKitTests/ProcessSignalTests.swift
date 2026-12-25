@@ -107,9 +107,6 @@ private enum SignalScan {
 
     /// The function of each language.
     static let functions: Set = ["Sources/SystemKit/ProcessSignal.swift", "scripts/process_signal.py"]
-    /// A shell that outlives ProbeDriver cannot call either. It signals only a number above 1 whose arguments name the
-    /// folder that this run made for its browser, asked directly before.
-    static let shell = ["Sources/ProbeDriver/GateBrowser.swift": ["kill -", "kill -"]]
     /// A test that signals itself. A dispatch source hears no other signal.
     static let itself = "kill(getpid(), "
 
@@ -151,6 +148,6 @@ private enum SignalScan {
             }
         }
         #expect(SignalScan.functions.isSubset(of: seen) && seen.contains("scripts/gui-run") && seen.contains("Tests/GuardKitTests/WatchdogTests.swift"))
-        #expect(found == SignalScan.shell)
+        #expect(found == [:])
     }
 }

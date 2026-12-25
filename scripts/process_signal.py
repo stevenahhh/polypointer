@@ -8,6 +8,7 @@ was noted before, by the full path of its program and its start. The methods of 
 import collections
 import os
 import subprocess
+import time
 
 # A process, told from a later one with the same number. macOS gives the start in whole seconds.
 Known = collections.namedtuple("Known", "pid start executable")
@@ -62,6 +63,15 @@ def known(pid, *programs):
         return None
     facts = _look(pid)
     return Known(pid, *facts) if facts and facts[1] in programs else None
+
+
+def noted(pid, seconds, program):
+    """The process that somebody noted when it started, with the second of its start. The path alone would also fit the
+    Chrome of the person."""
+    process = known(pid, program)
+    if process is None or not isinstance(seconds, int) or isinstance(seconds, bool) or not 0 < seconds < 2 ** 33:
+        return None
+    return process if process.start == " ".join(time.asctime(time.localtime(seconds)).split()) else None
 
 
 def send(sig, process):

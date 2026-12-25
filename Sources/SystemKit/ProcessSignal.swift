@@ -4,8 +4,8 @@ import Darwin
 /// itself: NSRunningApplication says -1 while it has no process, and a signal to -1 reaches every process of the person.
 public struct KnownProcess: Hashable, Sendable {
     public let pid: Int32
-    let start: ProcessStart
-    let executable: String
+    public let start: ProcessStart
+    public let executable: String
 
     /// Nil unless the process runs `program`, a full path; for this process, and for 1 and below, which name no single
     /// process.
@@ -30,6 +30,13 @@ public enum ProcessSignal {
         /// Started by this process and not reaped yet, so its identifier cannot belong to another one.
         case ownChild(Int32)
         case known(KnownProcess)
+
+        public var pid: Int32 {
+            switch self {
+            case .ownChild(let pid): pid
+            case .known(let process): process.pid
+            }
+        }
     }
 
     /// Whether it was sent. Nothing is sent to 1 and below, to this process, or to a process that is not the expected one.
@@ -37,10 +44,7 @@ public enum ProcessSignal {
     public static func send(_ signal: Int32, to expected: Expected) -> Bool { send(signal, to: expected, .live) }
 
     static func send(_ signal: Int32, to expected: Expected, _ calls: ProcessCalls) -> Bool {
-        let pid = switch expected {
-        case .ownChild(let pid): pid
-        case .known(let process): process.pid
-        }
+        let pid = expected.pid
         guard signal > 0, pid > 1, pid != calls.ownIdentifier, let facts = calls.facts(pid) else { return false }
         switch expected {
         case .ownChild: guard facts.parent == calls.ownIdentifier else { return false }

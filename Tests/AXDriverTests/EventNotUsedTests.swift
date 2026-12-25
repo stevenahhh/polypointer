@@ -118,4 +118,25 @@ import Testing
         blocker.open()
         try await harness.release()
     }
+
+    /// The window was made main, which the person may notice, and then the last look ended the press: the event stays counted, so the
+    /// receipt says that the action may have had an effect.
+    @Test func aStepThatMadeTheWindowMainKeepsItsEventCounted() async throws {
+        let own = FakeApp(), harness = Harness(app: own, calls: own, windows: own, makesWindowMain: true)
+        own.add(8, "AXGroup")
+        own.addButton(10, "Light", to: 8)
+        own.change { state in
+            (state.focused, state.main) = (FakeApp.humanWindow, FakeApp.humanWindow)
+            state.onSet = { id, _, _, state in
+                (state.focused, state.main) = (id, id)
+                state.elements[10]?.attributes.label = "Other"
+            }
+        }
+        _ = try await harness.observe()
+        let target = try #require(harness.driver.references.reference(to: FakeApp.element(10), in: FakeApp.leased))
+        let error = try await harness.perform(.click(.element(target))).error
+        #expect(error == .notDispatched(.staleElement))
+        #expect(own.sets == [FakeApp.root] && own.pressed.isEmpty)
+        #expect(harness.validity.events == 1)
+    }
 }

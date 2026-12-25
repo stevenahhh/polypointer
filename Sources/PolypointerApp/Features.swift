@@ -39,11 +39,6 @@ struct Features: Equatable, Sendable {
 
     func isOn(_ gate: Gate) -> Bool { off[gate] == nil }
     func whyOff(_ gate: Gate) -> Off? { off[gate] }
-
-    /// Only what the features that are on need.
-    var neededPermissions: [Permission] {
-        [.accessibility, .screenRecording] + (isOn(.mouseSeize) ? [.inputMonitoring] : [])
-    }
 }
 
 extension Gate {

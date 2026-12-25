@@ -21,7 +21,8 @@ final class FakeTicker: FrameTicker {
 
 @MainActor
 final class FakeCursorSurface: CursorSurface {
-    let style: CursorStyle
+    var style: CursorStyle
+    private(set) var fades = 0
     private(set) var tip: CGPoint?
     private(set) var placement: CursorPlacement?
     private(set) var isClosed = false
@@ -33,7 +34,8 @@ final class FakeCursorSurface: CursorSurface {
         return placement.tag.offsetBy(dx: tip.x, dy: tip.y)
     }
 
-    func show(at tip: CGPoint, placement: CursorPlacement) {
+    func show(at tip: CGPoint, placement: CursorPlacement, fades: Bool) {
+        if fades { self.fades += 1 }
         self.tip = tip
         self.placement = placement
     }
@@ -50,10 +52,10 @@ final class DeckHarness {
     private(set) var surfaces: [FakeCursorSurface] = []
     private(set) var deck: CursorDeck!
 
-    init() {
+    init(measure: @escaping @MainActor (CursorStyle) -> CGFloat = { _ in 60 }) {
         deck = CursorDeck(
             ticker: ticker, displays: { [unowned self] in displays }, reduceMotion: { [unowned self] in reduceMotion },
-            measure: { _ in 60 },
+            measure: measure,
             makeSurface: { [unowned self] style in
                 let surface = FakeCursorSurface(style: style)
                 surfaces.append(surface)

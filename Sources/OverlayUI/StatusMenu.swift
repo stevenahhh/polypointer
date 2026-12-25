@@ -1,5 +1,11 @@
 import AppKit
 
+/// Names for rows of the menu, so that a test can find them whatever their texts are.
+package enum MenuPart {
+    package static let stuckInput = NSUserInterfaceItemIdentifier("menu.stuckInput")
+    package static let agent = NSUserInterfaceItemIdentifier("menu.agent")
+}
+
 /// The menu bar menu. The status, stop and resume items never change place, so a click aimed at
 /// one cannot land on another when an agent acts while the menu is open. Stop is always enabled:
 /// what the menu shows can be out of date, and a second stop does no harm.
@@ -10,6 +16,8 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     private let stop: @MainActor () -> Void
     private let resume: @MainActor () -> Void
     private let openPermissions: @MainActor () -> Void
+    private let openConnect: @MainActor () -> Void
+    private let takeBack: @MainActor (AnsweredApp) -> Void
     private let choose: @MainActor (ConnectingApp) -> Void
     /// Items the app adds at the end, for example "Quit".
     private let appItems: @MainActor () -> [NSMenuItem]
@@ -25,22 +33,24 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     private var barItem: NSStatusItem?
 
     init(
-        text: Localizer, stop: @escaping @MainActor () -> Void, resume: @escaping @MainActor () -> Void,
-        openPermissions: @escaping @MainActor () -> Void, choose: @escaping @MainActor (ConnectingApp) -> Void,
-        appItems: @escaping @MainActor () -> [NSMenuItem],
-        refresh: @escaping @MainActor () -> Void
+        text: Localizer, stop: @escaping @MainActor () -> Void = {}, resume: @escaping @MainActor () -> Void = {},
+        openPermissions: @escaping @MainActor () -> Void = {}, openConnect: @escaping @MainActor () -> Void = {},
+        choose: @escaping @MainActor (ConnectingApp) -> Void = { _ in }, takeBack: @escaping @MainActor (AnsweredApp) -> Void = { _ in },
+        appItems: @escaping @MainActor () -> [NSMenuItem] = { [] },
+        refresh: @escaping @MainActor () -> Void = {}
     ) {
         self.text = text
         self.stop = stop
         self.resume = resume
         self.openPermissions = openPermissions
+        self.openConnect = openConnect
+        self.takeBack = takeBack
         self.choose = choose
         self.appItems = appItems
         self.refresh = refresh
         super.init()
         menu.autoenablesItems = false
         menu.delegate = self
-        statusItem.isEnabled = false
         configure(stopItem, title: text(.menuStopAll), action: #selector(stopPressed))
         // These keys are the same on every layout.
         stopItem.allowsAutomaticKeyEquivalentLocalization = false
@@ -54,7 +64,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         item.menu = menu
         barItem = item
-        if let shown { drawIcon(shown) }
+        drawIcon()
     }
 
     func remove() {
@@ -68,14 +78,15 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         stopItem.keyEquivalent = model.stopShortcut?.menuKey ?? ""
         stopItem.keyEquivalentModifierMask = model.stopShortcut?.menuModifiers ?? []
         resumeItem.isEnabled = model.canResume
-        statusItem.title = model.status
+        statusItem.title = model.status.title
+        statusItem.subtitle = model.status.detail
         let old = shown
         shown = model
-        if old?.stuck != model.stuck || old?.seats != model.seats || old?.notice != model.notice || old?.held != model.held
-            || old?.hasMoreHeld != model.hasMoreHeld {
+        if old?.warnings != model.warnings || old?.seats != model.seats || old?.notice != model.notice || old?.held != model.held
+            || old?.hasMoreHeld != model.hasMoreHeld || old?.answered != model.answered {
             rebuildVariablePart(model)
         }
-        drawIcon(model)
+        drawIcon()
     }
 
     /// Window titles and app items can change without an engine event.
@@ -87,15 +98,17 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     private func rebuildVariablePart(_ model: MenuModel) {
         while menu.items.count > fixedCount { menu.removeItem(at: fixedCount) }
         addHeldRows(model)
-        if let notice = model.notice { menu.addItem(note(notice)) }
-        for row in model.stuck {
-            addSeparator()
-            menu.addItem(rowItem(row))
-        }
+        if let notice = model.notice { menu.addItem(note(notice.title, notice.detail)) }
+        addSeparator()
+        for warning in model.warnings { menu.addItem(warningItem(warning)) }
         addSeparator()
         for row in model.seats { menu.addItem(rowItem(row)) }
-        if model.seats.isEmpty { menu.addItem(note(text(.menuNoSeats))) }
         addSeparator()
+        let connect = NSMenuItem()
+        configure(connect, title: text(.menuConnect), action: #selector(connectPressed))
+        if model.seats.isEmpty { connect.subtitle = text(.menuConnectDetail) }
+        menu.addItem(connect)
+        if !model.answered.isEmpty { menu.addItem(answeredItem(model.answered)) }
         let permissions = NSMenuItem()
         configure(permissions, title: text(.menuPermissions), action: #selector(permissionsPressed))
         menu.addItem(permissions)
@@ -107,12 +120,12 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         let rows = openRows ?? model.held
         guard !rows.isEmpty else { return }
         addSeparator()
-        menu.addItem(note(text(.menuHeld)))
+        menu.addItem(note(text(.menuHeld), text(.menuHeldDetail)))
         for row in rows {
             let now = model.held.first { $0.app == row.app }
             let item = NSMenuItem()
-            configure(item, title: row.title, action: #selector(heldPressed))
-            item.subtitle = row.detail
+            configure(item, title: row.lines.title, action: #selector(heldPressed))
+            item.subtitle = row.lines.detail
             item.representedObject = row.app
             item.state = now?.isChosen == true ? .on : .off
             item.isEnabled = now?.isChosen == false
@@ -135,38 +148,74 @@ final class StatusMenu: NSObject, NSMenuDelegate {
 
     func menuDidClose(_ menu: NSMenu) { openRows = nil }
 
-    private func drawIcon(_ model: MenuModel) {
-        guard let button = barItem?.button else { return }
-        let name = switch model.symbol {
-        case .unknown: "questionmark.circle"
+    private func drawIcon() {
+        if let button = barItem?.button { drawIcon(on: button) }
+    }
+
+    /// Any button will do, so the icon can be seen without being in the menu bar.
+    func drawIcon(on button: NSButton) {
+        guard let shown else { return }
+        let name = switch shown.status.symbol {
+        case .unknown: "cursorarrow"
         case .running: "cursorarrow.motionlines"
         case .noShortcut: "exclamationmark.circle"
-        case .stopped: "stop.circle.fill"
-        case .stuck: "exclamationmark.triangle.fill"
+        case .waiting: "hand.raised.fill"
+        case .stopped: "cursorarrow.slash"
+        case .problem: "exclamationmark.triangle.fill"
         }
-        let label = ([model.status] + model.stuck.map(\.title)).joined(separator: " ")
+        let label = "\(shown.status.title): \(shown.status.detail)"
         button.image = NSImage(systemSymbolName: name, accessibilityDescription: label)
         button.toolTip = label
     }
 
-    private func configure(_ item: NSMenuItem, title: String, action: Selector) {
+    private func configure(_ item: NSMenuItem, title: String, action: Selector?) {
         item.title = title
         item.target = self
         item.action = action
     }
 
-    private func note(_ title: String) -> NSMenuItem {
+    private func note(_ title: String, _ detail: String? = nil) -> NSMenuItem {
         let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+        item.subtitle = detail
         item.isEnabled = false
         return item
     }
 
+    /// To be read, so not dimmed. Choosing it does nothing.
     private func rowItem(_ row: MenuModel.Row) -> NSMenuItem {
-        let item = note(row.title)
+        let item = NSMenuItem(title: row.title, action: nil, keyEquivalent: "")
         item.subtitle = row.detail
-        if row.isWarning {
-            item.image = NSImage(systemSymbolName: "exclamationmark.triangle.fill", accessibilityDescription: nil)
+        item.image = CursorView.mark(slot: row.slot, font: .menuFont(ofSize: 0))
+        item.toolTip = row.place
+        item.identifier = MenuPart.agent
+        return item
+    }
+
+    /// Never dimmed, also when all it can do is say what to do.
+    private func warningItem(_ warning: MenuModel.Warning) -> NSMenuItem {
+        let item = NSMenuItem()
+        configure(item, title: warning.title, action: warning.cure == .openPermissions ? #selector(permissionsPressed) : nil)
+        item.subtitle = warning.detail
+        item.image = NSImage(systemSymbolName: "exclamationmark.triangle.fill", accessibilityDescription: nil)
+        if warning.cure == .reopenApp { item.identifier = MenuPart.stuckInput }
+        return item
+    }
+
+    /// Below each app stands what the person can take back. A checkmark means that it may connect.
+    private func answeredItem(_ rows: [MenuModel.AnsweredRow]) -> NSMenuItem {
+        let item = NSMenuItem(title: text(.menuAnswered), action: nil, keyEquivalent: ""), list = NSMenu()
+        list.autoenablesItems = false
+        for row in rows {
+            if !list.items.isEmpty { list.addItem(.separator()) }
+            let app = NSMenuItem(title: row.lines.title, action: nil, keyEquivalent: ""), action = NSMenuItem()
+            app.subtitle = row.lines.detail
+            app.state = row.answered.isAllowed ? .on : .off
+            configure(action, title: text(row.answered.isAllowed ? .menuStopAllowing : .menuAskAgain), action: #selector(takeBackPressed))
+            action.indentationLevel = 1
+            action.representedObject = row.answered
+            for line in [app, action] { list.addItem(line) }
         }
+        item.submenu = list
         return item
     }
 
@@ -176,5 +225,10 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         if let app = item.representedObject as? ConnectingApp { choose(app) }
     }
 
+    @objc private func takeBackPressed(_ item: NSMenuItem) {
+        if let answered = item.representedObject as? AnsweredApp { takeBack(answered) }
+    }
+
     @objc private func permissionsPressed() { openPermissions() }
+    @objc private func connectPressed() { openConnect() }
 }

@@ -8,14 +8,18 @@ final class FakePromptSurface: PromptSurface {
     let shown = Counter()
     private(set) var history: [(id: UInt64, subject: PromptSubject)] = []
     private(set) var isVisible = false
+    private(set) var state = PromptState()
 
     var current: UInt64 { history.last?.id ?? 0 }
 
     func show(_ subject: PromptSubject, id: UInt64) {
         history.append((id, subject))
         isVisible = true
+        state = PromptState()
         shown.add()
     }
+
+    func update(_ state: PromptState) { self.state = state }
 
     func hide() { isVisible = false }
 }
@@ -89,4 +93,10 @@ final class PromptHarness {
 
     /// Past the time in which clicks still count as aimed at something else.
     func settle() { hardware.pass(1) }
+
+    /// Past the gap between two prompts.
+    func pause() async throws {
+        clock.advance(by: PromptCenter.pause)
+        try await within { [center] in while await center.isPausing { await Task.yield() } }
+    }
 }

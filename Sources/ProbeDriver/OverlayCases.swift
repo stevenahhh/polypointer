@@ -216,10 +216,15 @@ final class OverlayCases {
         guard let question else { return nil }
         let rest = question.shownAt + OverlayStage.settle - ProcessInfo.processInfo.systemUptime
         if rest > 0 { try? await Task.sleep(for: .seconds(rest)) }
+        let isAwake = await stage.waitForButtons()
         let stayed = question.receipt == nil && stage.promptPanel != nil
-        promptHolds = ["promptShown": true, "promptStayed": stayed]
-        notReady = stayed ? nil : "the prompt ended before it takes clicks; the action ended as \(question.ending)"
-        return stayed ? question : nil
+        promptHolds = ["promptShown": true, "promptStayed": stayed, "buttonsReady": isAwake]
+        notReady = if !stayed {
+            "the prompt ended before it takes clicks; the action ended as \(question.ending)"
+        } else {
+            isAwake ? nil : "the buttons of the prompt take no press"
+        }
+        return stayed && isAwake ? question : nil
     }
 
     private func dropQuestion() async {
@@ -1094,7 +1099,7 @@ final class OverlayCases {
             var prompts = 0
             for app in apps {
                 let answer = Task { await stage.overlay.prompts.askToConnect(app, within: .seconds(60)) }
-                if await OverlayStage.wait(0.3, until: { self.stage.promptPanel != nil }) { prompts += 1 }
+                if await OverlayStage.wait(Self.promptWait, until: { self.stage.promptPanel != nil }) { prompts += 1 }
                 answer.cancel()
                 if await answer.value != .onHold { prompts += 1 }
             }
@@ -1130,10 +1135,13 @@ final class OverlayCases {
         }
     }
 
+    /// Longer than the gap that the app keeps after the prompt before.
+    private static let promptWait = 0.7
+
     /// Whether a connection of this program brought up a prompt.
     private func showAndWithdraw(_ app: ConnectingApp) async -> Bool {
         let answer = Task { await stage.overlay.prompts.askToConnect(app, within: .seconds(60)) }
-        let isShown = await OverlayStage.wait(0.3) { self.stage.promptPanel != nil }
+        let isShown = await OverlayStage.wait(Self.promptWait) { self.stage.promptPanel != nil }
         answer.cancel()
         _ = await answer.value
         return isShown

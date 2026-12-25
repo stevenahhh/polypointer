@@ -8,7 +8,7 @@ run without a person. So one process connects first and stays, and the measured 
 
          scripts/e2e connect [--clients 2] [--public-only]
 
-     It starts the app and connects the clients. The person clicks "Allow App" in the prompt. The answer
+     It starts the app and connects the clients. The person clicks "Allow" in the prompt. The answer
      belongs to the program that started the relays and lasts until the app quits, so one click is enough.
      The step ends with the line "connected".
 
@@ -165,8 +165,9 @@ def connect(options):
         signal.signal(number, lambda *_: ended.set())
     try:
         environment = ["--env", "POLY_PUBLIC_ONLY=1"] if options.public_only else []
-        subprocess.run(["/usr/bin/open", "-g", *environment, APP], check=True)
-        print("e2e: click \"Allow App\" when Polypointer asks", file=sys.stderr, flush=True)
+        # As the relay does it, so the page of the first start does not come up and take the focus.
+        subprocess.run(["/usr/bin/open", "-g", *environment, APP, "--args", "--started-by-relay"], check=True)
+        print("e2e: click \"Allow\" when Polypointer asks", file=sys.stderr, flush=True)
         for name in AGENTS[: options.clients]:
             relays.append(Relay(name))
         pid = app_pid()

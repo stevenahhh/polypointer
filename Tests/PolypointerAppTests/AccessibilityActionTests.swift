@@ -151,7 +151,7 @@ import Testing
         let drivers = Drivers.included(services: app.services, clock: app.clock)
         #expect(drivers.backends.map(\.kind) == [.accessibility])
         #expect(drivers.reader(of: Desk.first) is AccessibilityReader)
-        #expect(!app.menuTitles.contains("Agents can only look"))
+        #expect(app.composition.menu.problem == nil)
     }
 
     private struct Watchdog: HoldReporting {

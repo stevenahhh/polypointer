@@ -370,6 +370,9 @@ enum OverlayCheck {
         }
         let found = OverlayStage.promptButtons(in: content)
         check("a button of the prompt is found by its name, not by its place", found?.allow.frame.minX == 0 && found?.deny.frame.minX == 200)
+        check("a prompt is ready when both of its buttons take a press", OverlayStage.buttonsTakePresses(in: content))
+        (row.subviews[2] as? NSButton)?.isEnabled = false
+        check("a button that takes no press yet is noticed", !OverlayStage.buttonsTakePresses(in: content))
         row.subviews[0].removeFromSuperview()
         check("a missing button is noticed", OverlayStage.promptButtons(in: content) == nil)
     }

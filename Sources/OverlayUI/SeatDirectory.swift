@@ -24,19 +24,38 @@ public protocol SeatDirectory: AnyObject {
     func describe(_ window: WindowRef) -> WindowDescription?
     /// Where an element is inside its window, or nil when unknown.
     func location(of element: ElementRef, in window: WindowRef) -> WindowPoint?
+    /// The windows as the person sees them now. Unlike the rest this asks the window server.
+    func windowsInView() -> WindowStack
+}
+
+extension SeatDirectory {
+    public func windowsInView() -> WindowStack { .current() }
 }
 
 /// Texts for seats and windows, shared by the cursors, the menu and the prompt.
 @MainActor
 struct SeatNames {
     static let maxSeatNameLength = 24
+    private static let restInset: CGFloat = 12
 
     let directory: any SeatDirectory
     let text: Localizer
 
-    func seat(_ id: SeatID) -> String {
-        UntrustedText.clean(directory.name(of: id), maxLength: Self.maxSeatNameLength)
-            ?? text(.seatDefaultName, String(id.slot + 1))
+    func cursor(_ id: SeatID) -> String { numbered(id) { $0 } }
+
+    /// The number that a prompt calls the agent, then the name it has. What is cut is the name.
+    private func numbered(_ id: SeatID, _ cut: (String) -> String) -> String {
+        guard let name = UntrustedText.clean(directory.name(of: id), maxLength: Self.maxSeatNameLength) else {
+            return text(.seatDefaultName, String(id.slot + 1))
+        }
+        return "\(id.slot + 1) \(UntrustedText.isolated(cut(name)))"
+    }
+
+    /// The seat's number as the subject of a sentence. A name that somebody else chose never stands in a title.
+    func subject(_ id: SeatID) -> String {
+        let number = id.slot + 1, name = text(.seatDefaultName, String(number))
+        // The Korean particle follows the sound of the last digit.
+        return text.language == "ko" ? name + ([2, 4, 5, 9].contains(number % 10) ? "가" : "이") : name
     }
 
     func app(_ window: WindowDescription?) -> String {
@@ -51,14 +70,16 @@ struct SeatNames {
     func signer(_ signer: ProgramSigner) -> String {
         switch signer {
         case .apple: text(.signerApple)
-        case .team(_, let team):
-            text(.signerTeam, UntrustedText.isolated(UntrustedText.clean(team, maxLength: 20) ?? text(.appUnknown)))
+        // Apple gives a team ten letters and digits. Anything else would be a text in a place for words of ours.
+        case .team(_, let team) where (1...10).contains(team.count) && team.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber) }:
+            text(.signerTeam, UntrustedText.isolated(team))
+        case .team: text(.signerUnproven)
         case .unproven: text(.signerUnproven)
         }
     }
 
     /// A menu grows with its widest item, so names in it are cut.
-    func menuSeat(_ id: SeatID) -> String { UntrustedText.fit(seat(id), width: 200) }
+    func menuSeat(_ id: SeatID) -> String { numbered(id) { UntrustedText.fit($0, width: 180) } }
 
     /// App and window title on one line of a menu.
     func menuPlace(_ window: WindowDescription?) -> String {
@@ -68,8 +89,8 @@ struct SeatNames {
         return text(.windowPlace, UntrustedText.isolated(app), UntrustedText.isolated(title))
     }
 
-    /// Where a seat's cursor belongs: its target, else the middle of its window. Agents supply
-    /// points, so a point outside the window is moved onto its edge.
+    /// Where a seat's cursor belongs: its target, else the top trailing corner of its window, out of the
+    /// way. Agents supply points, so a point outside the window is moved onto its edge.
     func spot(of seat: SeatBoard.Seat) -> CGPoint? {
         guard let window = seat.lease, let frame = directory.describe(window)?.frame else { return nil }
         let point: WindowPoint? = switch seat.target {
@@ -77,7 +98,9 @@ struct SeatNames {
         case .element(let element): directory.location(of: element, in: window)
         case nil: nil
         }
-        guard let point, point.x.isFinite, point.y.isFinite else { return CGPoint(x: frame.midX, y: frame.midY) }
+        guard let point, point.x.isFinite, point.y.isFinite else {
+            return CGPoint(x: max(frame.maxX - Self.restInset, frame.minX), y: min(frame.minY + Self.restInset, frame.maxY))
+        }
         return CGPoint(
             x: frame.minX + min(max(point.x, 0), frame.width), y: frame.minY + min(max(point.y, 0), frame.height)
         )

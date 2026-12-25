@@ -87,13 +87,14 @@ final class ScriptedDirectory: SeatDirectory {
         frames[window].map { WindowDescription(appName: "ProbeTarget", title: "Test", frame: $0) }
     }
     func location(of element: ElementRef, in window: SeatCore.WindowRef) -> WindowPoint? { nil }
+    func windowsInView() -> WindowStack { .unknown }
 }
 
 /// The action behind one prompt.
-/// The item "Optional features" as the app has it, with a submenu that says whether it is open.
+/// The item "Features on This Mac" as the app has it, with a submenu that says whether it is open.
 @MainActor
 final class OpenSubmenu: NSObject, NSMenuDelegate {
-    let item = NSMenuItem(title: "Optional features", action: nil, keyEquivalent: "")
+    let item = NSMenuItem(title: "Features on This Mac", action: nil, keyEquivalent: "")
     private(set) var isOpen = false
     private(set) var closedAt: Double?
 
@@ -176,7 +177,7 @@ final class OverlayStage {
         windows = (1...4).map { SeatCore.WindowRef(pid: pid, windowID: UInt32($0)) }
         overlay = SeatOverlay(
             control: host, directory: directory, limits: limits, promptTimeout: promptTimeout,
-            appItems: { [ownItem, submenu] in [ownItem] + (submenu.map { [$0.item] } ?? []) }
+            app: AppPart(items: { [ownItem, submenu] in [ownItem] + (submenu.map { [$0.item] } ?? []) })
         )
         gate.prompt.withLock { [prompts = overlay.prompts] in $0 = prompts }
         for (name, opened) in [(NSMenu.didBeginTrackingNotification, true), (NSMenu.didEndTrackingNotification, false)] {
@@ -278,6 +279,16 @@ final class OverlayStage {
         return (deny, allow)
     }
 
+    static func buttonsTakePresses(in content: NSView) -> Bool {
+        promptButtons(in: content).map { [$0.deny, $0.allow].allSatisfy { ($0 as? NSControl)?.isEnabled == true } } ?? false
+    }
+
+    /// Until the buttons of the open prompt take a press. Those of a new one do not at first, and a posted click
+    /// that does nothing then would look like a refused one. False when it takes longer than a second.
+    func waitForButtons() async -> Bool {
+        await Self.wait(1) { self.promptPanel?.contentView.map(Self.buttonsTakePresses) ?? true }
+    }
+
     private static func view(_ name: NSUserInterfaceItemIdentifier, in view: NSView) -> NSView? {
         view.identifier == name ? view : view.subviews.lazy.compactMap { Self.view(name, in: $0) }.first
     }
@@ -368,7 +379,7 @@ final class OverlayStage {
         return item.title + "  " + modifiers.filter { flags.contains($0.0) }.map(\.1).joined() + key
     }
 
-    var warnings: Int { menu?.items.count { $0.image != nil && !$0.isEnabled } ?? 0 }
+    var warnings: Int { menu?.items.count { $0.identifier == MenuPart.stuckInput } ?? 0 }
 
     var heldItems: [NSMenuItem] { menu?.items.filter { $0.representedObject is ConnectingApp } ?? [] }
 

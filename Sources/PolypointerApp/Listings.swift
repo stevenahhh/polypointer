@@ -57,6 +57,6 @@ final class OverlayWindows: SeatDirectory {
         listings.remembered(window).map { OverlayUI.WindowDescription(appName: $0.appName, title: $0.title, frame: $0.frame) }
     }
 
-    /// Not known without a driver; the cursor then stands in the middle of the window.
+    /// Not known without a driver; the cursor then stands in the corner of the window.
     func location(of element: ElementRef, in window: WindowRef) -> WindowPoint? { nil }
 }

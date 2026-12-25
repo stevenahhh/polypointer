@@ -182,6 +182,7 @@ enum Relay {
         let configuration = NSWorkspace.OpenConfiguration()
         configuration.activates = false
         configuration.addsToRecentItems = false
+        configuration.arguments = [RelaySocket.startsApp]
         NSWorkspace.shared.openApplication(at: app, configuration: configuration) { _, error in
             if error != nil { fail("the app could not be started") }
         }

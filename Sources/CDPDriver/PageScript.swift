@@ -819,9 +819,10 @@ enum PageScript {
       // What was told about an element, and where it leads.
       const told = new Map();
       const addressOf = (el) => {
-        if (isLink(el)) return String(get(el, 'href')?.baseVal ?? get(el, 'href'));
-        const form = isSubmit(el) ? get(el, 'form') : null;
-        return form && [get(form, 'action'), get(form, 'method'), get(el, 'formAction'), get(el, 'formMethod')].join(' ');
+        if (isLink(el)) return [get(el, 'href')?.baseVal ?? get(el, 'href'), ...['target', 'ping', 'download'].map((name) => attribute(el, name))].join(' ');
+        const form = isSubmit(el) || isTextField(el) ? formOf(el) : null, button = form && (isSubmit(el) ? el : defaultButtonOf(form));
+        return form && [...['action', 'method', 'target'].map((name) => get(form, name)),
+          ...['formAction', 'formMethod', 'formTarget'].map((name) => button && get(button, name))].join(' ');
       };
       const factPrint = (el, facts) => JSON.stringify([facts, addressOf(el)]);
       // Whether an element that a person or a rating knows is still what was told about it.
@@ -1026,7 +1027,8 @@ enum PageScript {
           told.set(token, factPrint(item.el, facts));
           if (told.size > MAX_TOKENS) told.delete(told.keys().next().value);
           hosts = [...beside];
-          return { ...facts, token, ...near, beside: hosts.length, words: wordsOf(item.el), wasSecret: everSecure.has(item.el) };
+          return { ...facts, token, ...near, beside: hosts.length, words: wordsOf(item.el), wasSecret: everSecure.has(item.el),
+            address: addressOf(item.el) };
         },
         size: () => ({ width: innerWidth, height: innerHeight }),
         untold: () => untold.length,

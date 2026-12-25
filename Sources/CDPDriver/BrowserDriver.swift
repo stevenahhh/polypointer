@@ -320,7 +320,8 @@ public final class BrowserDriver: Sendable {
         let judged = Judged(identity: identity, doubt: found.doubt, around: around, areTextsKnown: surroundings.texts != nil)
         state.withLock { $0.judged[window, default: [:]][target] = judged }
         return ElementSignals(
-            identity: identity, role: role, roleOrigin: seen["origin"]?.string.flatMap(ElementSignals.RoleOrigin.init) ?? .unknown,
+            // An approval of a link or a form holds for where it leads.
+            identity: identity + (seen["address"]?.string.map { " \($0.hashValue)" } ?? ""), role: role, roleOrigin: seen["origin"]?.string.flatMap(ElementSignals.RoleOrigin.init) ?? .unknown,
             unproven: seen["unproven"] == .null
                 ? found.doubt : seen["unproven"]?.string.flatMap(ElementSignals.Unproven.init) ?? .otherParts,
             label: seen["label"]?.string, visibleText: seen["text"]?.string,

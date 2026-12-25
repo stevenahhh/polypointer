@@ -409,6 +409,24 @@ struct HostilePageTests {
         }
     }
 
+    /// The engine asks again after an approval, and the address may be another one by then.
+    @Test(arguments: [
+        ("<a id=t href=https://a.test/1>Open</a>", "t.href='https://a.test/2'"), ("<a id=t href=https://a.test/1>Open</a>", "t.ping='https://a.test/2'"),
+        ("<form id=f action=https://a.test/1><button id=t>Open</button></form>", "f.action='https://a.test/2'"),
+        ("<form id=f action=https://a.test/1><button id=t>Open</button></form>", "t.formAction='https://a.test/2'"),
+        ("<form id=f action=https://a.test/1><input aria-label=Open id=t><button>Go</button></form>", "f.action='https://a.test/2'"),
+    ])
+    func anotherAddressIsAnotherIdentity(html: String, change: String) async throws {
+        try await Self.on("<div class=at>\(html)</div>") { live in
+            let open = Target.element(try await live.element("Open").ref)
+            let before = try #require(await live.driver.signals(for: open, in: live.window)).identity
+            #expect(await live.driver.signals(for: open, in: live.window)?.identity == before)
+            _ = try await live.page("(\(change),1)")
+            let after = try #require(await live.driver.signals(for: open, in: live.window)).identity
+            #expect(after != before)
+        }
+    }
+
     // MARK: Keys
 
     /// A key goes to a field, and a control around it or inside of it hears it too.

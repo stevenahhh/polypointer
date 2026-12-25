@@ -40,6 +40,19 @@ struct StopShortcutTests {
         #expect(harness.control.calls == ["stop"])
     }
 
+    /// It is registered again when the person comes back, and another app can have taken it by then.
+    @Test(arguments: [1, 3]) func thePageVouchesNoMoreForAShortcutThatIsGone(_ taken: Int) async throws {
+        overlay.follow()
+        defer { overlay.shutDown() }
+        registrar.press()
+        try await within { [overlay] in while await overlay.shortcutProof == nil { await Task.yield() } }
+        overlay.renewStopShortcut()
+        #expect(overlay.startPageContent.shortcutProof == .noAgent)
+        registrar.taken = Set(Self.candidates.prefix(taken))
+        overlay.renewStopShortcut()
+        #expect(overlay.startPageContent.shortcutProof == nil)
+    }
+
     @Test func aStopFromTheMenuTheLockOrAnAgentProvesNothing() async throws {
         harness.apply(.opened(Fixture.seat(0)))
         overlay.follow()

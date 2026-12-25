@@ -162,7 +162,10 @@ public final class SeatOverlay {
     /// Registers the shortcut again, the wanted one if it is free by now. Call it when the person comes back, for
     /// example after sleep.
     public func renewStopShortcut() {
+        let before = hotKey.registered
         hotKey.renew()
+        // The press proved that one, not another one and not none.
+        if hotKey.registered != before { shortcutProof = nil }
         updateMenu()
     }
 

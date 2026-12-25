@@ -631,9 +631,7 @@ final class CaptureCases {
         }
         let markers = scene.markers, spot = CGPoint(x: at.x - scene.frame.minX, y: at.y - scene.frame.minY)
         let (found, seen) = await probe.measureWithCursor(scene.window, count: { image in
-            PictureCheck.read(image.data, scale: image.scale, markers: markers, forbidden: []).map { reading in
-                CaptureRules.showsCursor(foreign: reading.foreign, box: reading.foreignBox, at: spot, scale: image.scale) ? reading.foreign : 0
-            }
+            PictureCheck.read(image.data, scale: image.scale, markers: markers, forbidden: [])?.cursor(at: spot)
         }) { true }
         summary["cursorControl"] = ["foreignPixels": found ?? NSNull(), "error": seen.error.map { "\($0)" } ?? "none"] as [String: Any]
         let control = pointer() == at ? found : nil

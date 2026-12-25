@@ -65,7 +65,7 @@ public final class EventDriver: InputBackend {
             at: request.target, in: permit.window, toClick: request.act == .click, expect: request.expect,
             mustBeUnchanged: permit.textsMustBeUnchanged, until: permit.deadline
         )
-        let (_, app, start) = try see(permit.window)
+        let (_, place, start) = try see(permit.window)
         let view = EventMemory.View(window: permit.window, identity: first.identity)
         if case .click = request.act, memory.ignoresClicks(view) { throw .notDispatched(.ignoresBackgroundClicks) }
 
@@ -101,24 +101,26 @@ public final class EventDriver: InputBackend {
         try? await clock.sleep(until: watched)
         let passed = clock.now.sinceOrigin - posted.sinceOrigin
         let after = desk.scene(since: before.focus.mark), pid = permit.window.pid
-        let maySwitch = desk.personMayHaveSwitched(within: passed + Self.switchTime)
+        let person = desk.person(within: passed + Self.switchTime)
         let disturbed = before.disturbances(until: after, by: pid)
-        if before.isPause(disturbed, until: after, by: pid, personMayHaveSwitched: maySwitch) { memory.pause(app) }
+        let pause = before.pause(
+            until: after, by: permit.window, person, isFrontAppRunning: before.frontApp.map(desk.isRunning) ?? true)
+        if let pause { memory.pause(EventPause(app: place.app, appName: place.appName, change: pause.change, cause: pause.cause)) }
         if case .click = request.act { memory.note(view, wasIgnored: proof.isUnverified && disturbed.isEmpty) }
         guard !disturbed.isEmpty else { return Delivery(proof: proof, guardReport: .clean) }
         return Delivery(
-            proof: proof.adding("the app in front or the order of the windows changed at that time" + (maySwitch ? ", perhaps by the person" : "")),
+            proof: proof.adding("the app in front or the order of the windows changed at that time" + (pause?.cause == .click ? "" : ", perhaps by the person")),
             guardReport: .violated(disturbed))
     }
 
     /// Directly before the event once more, because the looks can take seconds in which the person changes something
     /// themselves, or another agent disturbs them with the same app.
-    private func see(_ window: WindowRef) throws(ActionError) -> (scene: EventScene, app: String, start: ProcessStart) {
+    private func see(_ window: WindowRef) throws(ActionError) -> (scene: EventScene, place: EventScene.Place, start: ProcessStart) {
         guard let scene = desk.scene(since: nil), scene.frontApp != nil else { throw .notDispatched(.humanPresent) }
         guard let place = scene.place(of: window) else { throw .notDispatched(.staleElement) }
         guard place.isOnScreen, let start = place.start else { throw .notDispatched(.unsupported) }
         guard !memory.isPaused(place.app) else { throw .notDispatched(.clicksDisturbedPerson) }
-        return (scene, place.app, start)
+        return (scene, place, start)
     }
 
     private func scroll(

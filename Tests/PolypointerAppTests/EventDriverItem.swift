@@ -53,7 +53,8 @@ private struct QuietDesk: EventDesk {
     func scene(since mark: HumanFocusMark?) -> EventScene? {
         (try? services.catalog.windows()).map { EventScene(focus: services.focus.trail(since: mark), windows: $0, order: []) }
     }
-    func personMayHaveSwitched(within limit: Duration) -> Bool { false }
+    func person(within limit: Duration) -> PersonTrace { PersonTrace() }
+    func isRunning(_ pid: Int32) -> Bool { true }
 }
 
 extension ShownItem {

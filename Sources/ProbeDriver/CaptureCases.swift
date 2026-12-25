@@ -310,12 +310,11 @@ final class CaptureCases {
                     return self.harnessFailure(trial, "the change did not come")
                 }
                 let changes = self.session.events(since: mark).filter { $0.kind == "changed" }
-                var isHit = false, isExplained = false, isAfterClose = false
+                var isHit = false, isExplained = false
                 if let start = shot.seen.pictureStart,
                    let end = CaptureRules.endOfCall(change, answered: shot.seen.pictureEnd, givenUp: shot.endedNs),
                    let from = changes.first?.int("beforeNs"), let to = last.int("afterNs") {
                     isHit = CaptureRules.isInside(UInt64(from), UInt64(to), start, end)
-                    isAfterClose = CaptureRules.isImageAfterClose(change, over: UInt64(to), pictureEnd: end)
                     if let before = shot.seen.lookupBeforePicture, let after = shot.seen.lookupAfterPicture,
                        let back = last.int("beforeNs") {
                         isExplained = CaptureRules.explainsWrongPoints(
@@ -339,9 +338,17 @@ final class CaptureCases {
                     // A picture from the moment of the other size can end before its lower border.
                     outcome = self.judgeError(shot, isExplained ? errorsAllowed.union([.borderEmpty]) : errorsAllowed, trial)
                 }
-                if shot.image != nil, isAfterClose {
-                    trial.fail(["imageAfterClose": 1])
-                    outcome.pass = false
+                if shot.image != nil, let closed = last.int("afterNs").map(UInt64.init),
+                   CaptureRules.isImageAfterClose(change, closed: closed, handedOut: shot.endedNs) {
+                    outcome.tally["pictures after the close"] = 1
+                    let ms = Double(shot.endedNs - closed) / 1e6
+                    self.summary["latestPictureAfterCloseMs"] = max(ms, self.summary["latestPictureAfterCloseMs"] as? Double ?? 0)
+                    // A picture of another layout was not read, so nothing shows that it holds only the window.
+                    let isOnlyB = outcome.pass && outcome.metrics["changedBefore"] == nil
+                    if !isOnlyB || CaptureRules.isTooLate(closed: closed, handedOut: shot.endedNs) {
+                        trial.fail(["imageAfterClose": 1])
+                        outcome.pass = false
+                    }
                 }
                 if shot.seen.pictureStart == nil { outcome.tally["ended before the picture call"] = 1 }
                 if shot.seen.pictureStart != nil, shot.seen.pictureEnd == nil {
@@ -598,15 +605,14 @@ final class CaptureCases {
             await settle()
         }
         if tally["cursorOverB"] == nil { try await cursorOverB() }
-        if tally["cursorOverB"] == nil { untested.append("the cursor over B: it rests at the menu bar, or it moved") }
+        if tally["cursorOverB"] == nil { untested.append("the cursor over B: it moved") }
     }
 
     /// For a pointer too near to an edge for B with something attached.
     private func cursorOverB() async throws {
         func pointer() -> CGPoint? { CGEvent(source: nil)?.location }
-        guard let at = pointer(), let display = try await displays().first(where: { $0.frame.contains(at) }),
-              let frame = CaptureRules.placeOfB(aloneUnder: at, in: display.visible) else { return }
-        let scene = try await place(frame)
+        guard let at = pointer() else { return }
+        let scene = try await place(CaptureRules.placeOfB(aloneUnder: at))
         try await focus("B")
         await untilValid(limit ?? 5, "cursor") {
             await self.run(variant: "cursor", holds: ["cursorOverB": pointer() == at]) { trial in

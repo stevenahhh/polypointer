@@ -5,18 +5,22 @@ import SeatCore
 /// button. The app can write anything there, also in the name of the prompt.
 struct AppTexts: Equatable {
     struct Line: Equatable {
-        /// In quotation marks, unless the prompt says that the text cannot be read.
+        /// In quotation marks, unless the prompt says that the text cannot be read. What the prompt says about it follows
+        /// after them, so the app cannot say it.
         let shown: String
         let spoken: String
         let isQuote: Bool
 
         @MainActor
-        init(_ raw: String, text: Localizer) {
+        init(_ raw: String, isValueHidden: Bool = false, leftOut: Int = 0, text: Localizer) {
+            let remarks = (isValueHidden ? [text(.nearbyHidden)] : []) + (leftOut > 0 ? [text(.nearbyMore, String(leftOut))] : [])
+            let end = remarks.map { " \($0)" }.joined()
+            let width = AppTexts.quoteWidth - (end as NSString).size(withAttributes: [.font: AppTexts.font]).width
             // Read aloud as it is drawn, with the same cut.
-            let drawn = UntrustedText.clean(raw).map { UntrustedText.quotable($0, width: AppTexts.quoteWidth, font: AppTexts.font) }
+            let drawn = UntrustedText.clean(raw).map { UntrustedText.quotable($0, width: width, font: AppTexts.font) }
             isQuote = drawn != nil
-            shown = drawn.map(UntrustedText.quoted) ?? text(.nearbyUnreadable)
-            spoken = drawn.map { text(.nearbySpoken, $0) } ?? text(.nearbyUnreadable)
+            shown = (drawn.map(UntrustedText.quoted) ?? text(.nearbyUnreadable)) + end
+            spoken = (drawn.map { text(.nearbySpoken, $0) } ?? text(.nearbyUnreadable)) + end
         }
     }
 
@@ -35,10 +39,13 @@ struct AppTexts: Equatable {
         let isDrag = request.intent == .pointerDrag || request.intent == .html5Drag
         label = switch texts?.isEmpty {
         case nil: text(.nearbyUnknown)
-        case true?: text(.nearbyNone)
+        case true?: text(request.surroundings.leftOut == 0 ? .nearbyNone : .nearbyLeftOut)
         case false?: text(isDrag ? .nearbyDragLabel : .nearbyLabel)
         }
-        lines = (texts ?? []).map { Line($0, text: text) }
+        let surroundings = request.surroundings, last = (texts ?? []).count - 1
+        lines = (texts ?? []).enumerated().map { place, raw in
+            Line(raw, isValueHidden: surroundings.hiddenValues.contains(place), leftOut: place == last ? surroundings.leftOut : 0, text: text)
+        }
     }
 
     @MainActor

@@ -80,6 +80,9 @@
 "nearby.label" = "What the app shows around the target";
 "nearby.label.drag" = "What the app shows around the start or the end";
 "nearby.none" = "The app gives no further text.";
+"nearby.leftOut" = "The app has more text that is not shown here.";
+"nearby.hidden" = "(value hidden)";
+"nearby.more" = "(%1$@ more not shown)";
 "nearby.unknown" = "The texts around the target could not be read.";
 "nearby.unreadable" = "Unreadable text";
 "nearby.spoken" = "From the app: %1$@";

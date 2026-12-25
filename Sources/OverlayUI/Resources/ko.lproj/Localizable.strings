@@ -80,6 +80,9 @@
 "nearby.label" = "앱이 대상 주변에 표시한 텍스트입니다.";
 "nearby.label.drag" = "앱이 시작점이나 끝점 주변에 표시한 텍스트입니다.";
 "nearby.none" = "앱이 추가로 제공한 텍스트가 없습니다.";
+"nearby.leftOut" = "앱에 여기에 표시하지 않은 텍스트가 더 있습니다.";
+"nearby.hidden" = "(값 비공개)";
+"nearby.more" = "(외 %1$@개 생략)";
 "nearby.unknown" = "대상 주변의 텍스트를 읽지 못했습니다.";
 "nearby.unreadable" = "읽을 수 없는 텍스트";
 "nearby.spoken" = "앱 텍스트: %1$@";

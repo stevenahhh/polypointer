@@ -12,7 +12,8 @@ import SystemKit
 ///   events --other-app N   N clicks (default 40) into window B of ProbeTarget while ProbeDriver is in front with a
 ///                          window over it: near the four corners of the canvas three times each, and on a button. The
 ///                          first click that breaks a bound ends the run
-///   events --same-app N    N clicks (default 200) while the person uses ProbeTarget: all refused, no event arrives
+///   events --same-app N    N clicks (default 200) while the person uses ProbeTarget: each refused because no driver
+///                          offers it there, which is the only reason that counts, and no event arrives
 ///   events --self-check    the bounds against a simulated target; no screen, no permission
 /// The first two need `gui-run --log-dir DIR` and the installed Polypointer.app, whose watchdog they use.
 ///
@@ -196,23 +197,36 @@ enum Events {
     @MainActor
     private static func refused(_ count: Int, _ rig: FocusRig, _ agent: Agent, _ log: GateLog) async throws -> Int32 {
         let session = rig.session, a = WindowRef(pid: session.pid, windowID: UInt32(rig.numberOfA))
+        // Otherwise accessibility does not see the canvas, and the look refuses before the drivers are asked.
+        _ = try await FocusRig.answer(["cmd": "countClicks", "win": "B", "on": true], session)
         guard await agent.services.personIsIn(a) else { throw FocusMissing("window A of ProbeTarget is not seen as the key window") }
         let trial = log.start(sub: "refusals", preconditions: ["personIsInA": true])
         let mark = session.mark
-        var refusals = 0
-        for _ in 0..<count where await agent.click(at: rig.spots.exposed, expecting: nil).isRefused { refusals += 1 }
+        var answers: [Answer] = []
+        for _ in 0..<count { answers.append(await agent.click(at: rig.spots.exposed, expecting: nil)) }
         let state = await session.request(["cmd": "state"])
-        let events = session.events(since: mark)
-        let metrics: [String: Double] = [
-            "refusals": Double(refusals), "arrived": Double(events.filter { $0.kind == "event" && $0.bool("tagged") == true }.count),
-            "keyChanges": Double(events.filter { $0.kind == "key" || $0.kind == "active" }.count),
-        ]
-        let passes = refusals == count && metrics["arrived"] == 0 && metrics["keyChanges"] == 0 && state?.string("key") == "A"
-        if !passes { trial.fail(metrics) }
-        trial.end(pass: passes, metrics: metrics)
+        let found = judge(answers, of: count, session.events(since: mark), key: state?.string("key"))
+        if !found.passes { trial.fail(found.metrics) }
+        trial.end(pass: found.passes, metrics: found.metrics, detail: ["endings": found.endings])
         log.finish()
-        Run.say("events: \(refusals)/\(count) refused in the application the person uses, \(Int(metrics["arrived"]!)) events arrived")
-        return passes ? ExitCode.ok : ExitCode.failure
+        Run.say("events: \(Int(found.metrics["notOffered"]!))/\(count) not offered in the application the person uses, "
+            + "\(Int(found.metrics["arrived"]!)) events arrived")
+        if !found.passes { Run.say("events: the clicks ended as \(found.endings)") }
+        return found.passes ? ExitCode.ok : ExitCode.failure
+    }
+
+    /// Accessibility can only read the canvas, so a click on it is refused with `noBackend` if and only if the driver for
+    /// events does not offer it. Any other reason would leave open what that driver does.
+    static func judge(
+        _ answers: [Answer], of count: Int, _ events: ArraySlice<ProbeEvent>, key: String?
+    ) -> (passes: Bool, metrics: [String: Double], endings: [String: Int]) {
+        let notOffered = answers.count { $0.refusal == .noBackend }
+        let metrics: [String: Double] = [
+            "notOffered": Double(notOffered), "arrived": Double(events.count { $0.kind == "event" && $0.bool("tagged") == true }),
+            "keyChanges": Double(events.count { $0.kind == "key" || $0.kind == "active" }),
+        ]
+        let endings = Dictionary(answers.map { ($0.refusal.map { "\($0)" } ?? $0.receipt, 1) }, uniquingKeysWith: +)
+        return (notOffered == count && metrics["arrived"] == 0 && metrics["keyChanges"] == 0 && key == "A", metrics, endings)
     }
 
     // MARK: The agent
@@ -220,7 +234,7 @@ enum Events {
     /// What one click through the engine came back with.
     struct Answer {
         var isDone = false
-        var isRefused = false
+        var refusal: Refusal?
         /// The receipt says that nothing of the person was changed.
         var isClean = false
         var isByEvents = false
@@ -274,7 +288,7 @@ enum Events {
                 isClean: receipt.guardReport == .clean, isByEvents: receipt.backend == .processEvents,
                 isPaused: !events.memory.pausedApps.isEmpty, receipt: "\(receipt.outcome)")
             if case .done = receipt.outcome { answer.isDone = true }
-            if case .refused = receipt.outcome { answer.isRefused = true }
+            if case .refused(let refusal) = receipt.outcome { answer.refusal = refusal }
             return answer
         }
 

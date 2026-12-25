@@ -56,7 +56,7 @@ struct PromptAnnouncementTests {
         panel.hide()
         panel.show(.action(Fixture.request), id: 3)
         #expect(spoken.texts.count == 3)
-        #expect(isAbout("Allow this action?", spoken.texts[0]) && isAbout("Resume all agents?", spoken.texts[1]))
+        #expect(isAbout("Agent 1 wants to click", spoken.texts[0]) && isAbout("Resume all agents?", spoken.texts[1]))
         #expect(spoken.texts[2] == spoken.texts[0])
     }
 
@@ -70,17 +70,24 @@ struct PromptAnnouncementTests {
         let app = Fixture.app(.team(identifier: hostile, team: hostile), name: hostile, path: "/" + hostile)
         for subject in [PromptSubject.action(Fixture.request(label: hostile)), .newApp(app), .resume] {
             let content = PromptContent(subject, names: names)
-            #expect(content.announcement == content.title + " " + content.voiceOverHelp)
+            #expect(content.announcement == content.title + " " + names.text(.promptNeedsClick))
             #expect(!content.announcement.contains("Approved"))
-            #expect(content.announcement.contains("F5"))
 
             let view = PromptView(content, onDown: { _, _ in }, onUp: { _, _ in })
             let parts = Self.all(in: view)
             let buttons = parts.compactMap { $0 as? ClickOnlyButton }
-            #expect(buttons.count == 2 && buttons.allSatisfy { $0.accessibilityHelp() == content.voiceOverHelp })
+            #expect(buttons.count == 2 && buttons.allSatisfy { $0.accessibilityHelp() == content.buttonHelp })
+            // The way to click with VoiceOver is long, so it is said once.
+            #expect(view.accessibilityHelp() == content.voiceOverHelp && content.voiceOverHelp.contains("F5"))
             let shown = parts.compactMap { ($0 as? NSTextField)?.stringValue }
-            #expect(shown.contains(content.hardwareOnly) && !shown.contains { $0.contains("F5") })
+            #expect(shown.contains(content.hint) && !shown.contains { $0.contains("F5") })
         }
+    }
+
+    @Test func aRefusedClickIsAnnouncedOnce() {
+        panel.show(.action(Fixture.request), id: 1)
+        for _ in 0..<2 { panel.update(PromptState(isSettled: true, isClickRefused: true)) }
+        #expect(spoken.texts.count == 2 && spoken.texts.last?.hasPrefix("That click did not count.") == true)
     }
 
     private static func all(in view: NSView) -> [NSView] { view.subviews.flatMap { [$0] + all(in: $0) } }

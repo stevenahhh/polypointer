@@ -1,3 +1,5 @@
+import CoreGraphics
+
 /// What one kill of the holder showed. Whether the takeover may be offered is decided by this, so nothing that is
 /// missing counts as passed.
 struct KillFacts {
@@ -58,9 +60,9 @@ struct KillFacts {
         return metrics
     }
 
-    /// `guard --self-check`: the rules above, without a window, an event or a log.
+    /// `guard --self-check`: the rules above and those before a press, without a window, an event or a log.
     @MainActor
-    static func check() -> Int32 {
+    static func check() async -> Int32 {
         var failures = 0
         func check(_ name: String, _ holds: Bool) {
             if !holds { failures += 1 }
@@ -87,6 +89,27 @@ struct KillFacts {
         check("a button that the hardware state shows fails, and one not known", fails { $0.hardwareShowsIt = true } && fails { $0.hardwareShowsIt = nil })
         check("a slow or missing answer fails", fails { $0.answerMs = 50 } && fails { $0.answerMs = nil })
         check("an unknown watchdog fails", fails { $0.watchdog = "unknown" })
+
+        // Before anything else here makes the app object. The guard case and its holder have no event loop of AppKit.
+        let windows = LiveServerWatch.windows()
+        let middle = CGPoint(x: CGDisplayBounds(CGMainDisplayID()).midX, y: CGDisplayBounds(CGMainDisplayID()).midY)
+        check("the window on top is found without the event loop of AppKit", windows.isEmpty || OverlayPoster.windowOnTop(at: middle) != 0)
+        var isBrought = false, looks = 0
+        let comes = await Guard.comesOnTop(bringing: { isBrought = true }, isOnTop: {
+            looks += 1
+            return isBrought && looks > 2
+        })
+        check("a window that comes on top a little later is waited for, after it was brought forward", comes && looks == 3)
+        let stays = await Guard.comesOnTop(within: 0.05, bringing: {}, isOnTop: { false })
+        check("a window that never comes on top is not pressed", !stays)
+        for (path, kind) in [("/System/Library/x", "a process of macOS"), ("/Applications/Secret.app/x", "another application")] {
+            let cover = ["owner": OverlayPoster.ownerKind(-7, target: -8, path: path), "layer": 25] as [String: Any]
+            let told = Guard.whatIsAbove(cover, cameForward: true)
+            check("the log says \(kind) and its layer, and no name", told["owner"] as? String == kind && told["layer"] as? Int == 25
+                && told["belongsToHarness"] as? Bool == false && !"\(told)".contains("Secret"))
+        }
+        let own = Guard.whatIsAbove(["owner": OverlayPoster.ownerKind(-8, target: -8, path: nil)], cameForward: false)
+        check("the log says when it is a window of the harness", own["belongsToHarness"] as? Bool == true && own["targetCameForward"] as? Bool == false)
         Run.say(failures == 0 ? "self-check passed" : "\(failures) checks failed")
         return failures == 0 ? ExitCode.ok : ExitCode.failure
     }

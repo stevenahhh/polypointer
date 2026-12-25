@@ -25,13 +25,28 @@ struct StopTests {
     }
 
     @Test(arguments: [
-        (.humanStop, "Stopped. No"), (.macSlept, "Stopped because the Mac"), (.screenLocked, "Stopped because the screen"),
-        (.otherUser, "Stopped because another user"), (.screenLockUnknown, "Stopped because Polypointer cannot tell"),
+        (.humanStop, "No agent acts"), (.macSlept, "The Mac went to sleep."), (.screenLocked, "The screen was locked."),
+        (.otherUser, "Another user took over."), (.screenLockUnknown, "Polypointer cannot tell"),
     ] as [(StopCause, String)])
     func theMenuSaysWhyTheAgentsAreStopped(_ cause: StopCause, _ start: String) async throws {
         try await within { await overlay.stopAll(for: cause).value }
         harness.showEngine()
-        #expect(harness.titles.first?.hasPrefix(start) == true)
+        #expect(harness.titles.first == "Stopped")
+        #expect(overlay.menuItems[0].subtitle?.hasPrefix(start) == true)
+    }
+
+    @Test(arguments: [
+        (.humanStop, "Agents stopped."), (.macSlept, "Agents stopped. The Mac went to sleep. Resume when you are ready."),
+        (.screenLocked, "Agents stopped. The screen was locked. Resume when you are ready."),
+    ] as [(StopCause, String)])
+    func everyStopAndResumeIsAnnouncedOnce(_ cause: StopCause, _ text: String) async throws {
+        harness.showEngine()
+        #expect(harness.spoken.isEmpty)
+        try await within { await overlay.stopAll(for: cause).value }
+        for _ in 0..<2 { harness.showEngine() }
+        #expect(harness.spoken == [text])
+        for _ in 0..<2 { harness.apply(.resumed) }
+        #expect(harness.spoken == [text, "Agents can act again."])
     }
 
     @Test func aForeignStopTheOverlayHasNotSeenStillWins() async throws {
@@ -45,11 +60,74 @@ struct StopTests {
         try await within { await resume.value }
         #expect(harness.control.calls == ["stop"])
 
+        // The person decides again and knows of that stop, so the late news of it ends nothing.
+        try await harness.prompt.pause()
         let later = try #require(overlay.askToResume())
         try await harness.prompt.surface.shown.wait(for: 2)
         harness.showEngine()
-        #expect(!harness.prompt.surface.isVisible)
+        harness.prompt.settle()
+        harness.prompt.click(.approve)
         try await within { await later.value }
+        #expect(harness.control.calls == ["stop", "resume"])
+    }
+
+    /// The engine can be stuck, so none of this waits for its news.
+    @Test func aStopShowsAtOnceAtTheCursorsInTheMenuAndOnThePrompt() async throws {
+        var cursors: [CursorStyle.State?] { [0, 1].map { harness.cursors.surface(slot: $0)?.style.state } }
+        for slot in [0, 1] {
+            harness.apply(.opened(Fixture.seat(slot)))
+            harness.apply(.leased(Fixture.seat(slot), Fixture.window))
+        }
+        harness.apply(Fixture.acting(Fixture.seat(0), nil))
+        let question = try await harness.prompt.ask(.action(Fixture.request(label: "Send", slot: 1)))
+        #expect(cursors == [.acting, .waiting])
+        let before = harness.control.truth
+        overlay.stopAll()
+        // Nothing heard yet, then a look that began before the stop, then one from after it.
+        for look in [nil, before, harness.control.truth] {
+            if let look { overlay.show(SeatBoard(snapshot: look)) }
+            #expect(cursors == [.stopped, .stopped])
+            #expect(harness.titles.first == "Stopped")
+            #expect(!harness.prompt.surface.isVisible)
+            #expect(harness.spoken == ["Agents stopped."])
+        }
+        #expect(try await within { await question.value } == .unanswered)
+        harness.apply(.resumed)
+        #expect(cursors == [.acting, .idle])
+        #expect(harness.titles.first == "Agents can act")
+    }
+
+    /// A stop from elsewhere is in force before the overlay hears of it.
+    @Test(arguments: [PromptSubject.action(Fixture.request), .newApp(Fixture.app(.unproven))])
+    func aPromptTakesNoApprovalAfterAStopNobodyHasToldOf(_ subject: PromptSubject) async throws {
+        let question = try await harness.prompt.ask(subject)
+        harness.prompt.settle()
+        _ = harness.control.change(.stopped(epoch: 1))
+        harness.prompt.click(.approve)
+        #expect(try await within { await question.value } == .unanswered)
+        #expect(harness.titles.first == "Stopped")
+    }
+
+    /// The overlay knows the first stop, and the engine has told of neither.
+    @Test(arguments: [true, false])
+    func aSecondStopFromElsewhereEndsAPromptFromAfterTheFirst(isFirstFromHere: Bool) async throws {
+        if isFirstFromHere { overlay.stopAll() } else {
+            _ = harness.control.change(.stopped(epoch: 1))
+            overlay.show(SeatBoard())
+        }
+        let question = try await harness.prompt.ask(.newApp(Fixture.app(.unproven)))
+        harness.prompt.settle()
+        _ = harness.control.change(.stopped(epoch: 2))
+        harness.prompt.click(.approve)
+        #expect(try await within { await question.value } == .unanswered)
+    }
+
+    @Test func aPromptFromAfterTheStopTakesAnApproval() async throws {
+        overlay.stopAll()
+        let question = try await harness.prompt.ask(.newApp(Fixture.app(.unproven)))
+        harness.prompt.settle()
+        harness.prompt.click(.approve)
+        #expect(try await within { await question.value } == .approved)
     }
 
     @Test func stopFromTheMenuStopsAndClosesPrompts() async throws {

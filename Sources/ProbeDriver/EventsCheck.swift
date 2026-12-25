@@ -1,4 +1,5 @@
 import Foundation
+import SeatCore
 
 /// `events --self-check`: its bounds against a simulated ProbeTarget behind another application.
 @MainActor
@@ -69,6 +70,22 @@ enum EventsCheck {
         check("a press on the button without its action fails", !passes(onButton([event("leftMouseDown", "B")])))
         check("two actions of the button fail", !passes(onButton([event("leftMouseDown", "B"), action, action])))
         check("a release that arrives without a window fails", !passes(onButton([event("leftMouseDown", "B"), action, event("leftMouseUp", "none")])))
+
+        func sameApp(_ last: Events.Answer, _ events: [ProbeEvent] = [], key: String = "A") -> (passes: Bool, endings: [String: Int]) {
+            let answers = [Events.Answer(refusal: .noBackend), Events.Answer(refusal: .noBackend), last]
+            let found = Events.judge(answers, of: 3, events[...], key: key)
+            return (found.passes, found.endings)
+        }
+        let notOffered = Events.Answer(refusal: .noBackend)
+        check("in the application of the person, clicks that no driver offers pass",
+              sameApp(notOffered).passes && sameApp(notOffered).endings == ["noBackend": 3])
+        for other in [Refusal.staleElement, .commandGoesElsewhere, .otherControl, .wouldDivertHumanInput] {
+            check("one that is refused there as \(other) fails, and the log has the reason",
+                  !sameApp(Events.Answer(refusal: other)).passes && sameApp(Events.Answer(refusal: other)).endings == ["noBackend": 2, "\(other)": 1])
+        }
+        check("one that is done there fails", !sameApp(Events.Answer(isDone: true, receipt: "done")).passes)
+        check("an event that arrives there fails", !sameApp(notOffered, [event("leftMouseDown", "B")]).passes)
+        check("a key window that changed there fails", !sameApp(notOffered, key: "B").passes)
 
         let cycle = Events.Turn.cycle
         check("a cycle has 20 clicks, 12 on the canvas and 8 on the button",

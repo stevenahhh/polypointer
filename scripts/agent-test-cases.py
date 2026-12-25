@@ -21,6 +21,7 @@ import tempfile
 import threading
 import time
 import types
+import urllib.error
 import urllib.request
 
 loader = importlib.machinery.SourceFileLoader("agent_test", sys.argv[1])
@@ -61,6 +62,8 @@ def invented_omo(case):
         kind = command["type"]
         if kind == "get_loaded_surfaces":
             tell("response", id=command["id"], command=kind, success=True, data={"mcpServers": servers})
+        elif kind == "get_state":
+            tell("response", id=command["id"], command=kind, success=True, data={"thinkingLevel": "medium" if case == "startsAtMedium" else "max"})
         elif kind == "abort":
             tell("agent_settled")
         elif kind == "prompt":
@@ -98,6 +101,7 @@ def invented_omo(case):
                 call(3, f"mcp_{t.SERVER}_drag", "{}")
             answer([{"type": "text", "text": "Done."}], **{
                 "otherModel": {"model": "claude-other"}, "otherProvider": {"provider": "anthropic"},
+                "answersAtMedium": {"thinkingLevel": "medium"}, "tellsNoLevel": {"thinkingLevel": None},
                 "noAnswer": {"stopReason": "error", "errorMessage": "rate limited"},
                 "rehearseNoAnswer": {"stopReason": "error", "errorMessage": "rate limited", "usage": {"input": 5000, "output": 1}},
                 "rehearseMuchText": {"usage": {"input": t.FIRST_ANSWER["rehearsal"] + 1, "output": 1}},
@@ -133,6 +137,11 @@ def ask_the_stand_in(case):
         person = case.split(":", 1)[1]
         for reach in (["/usr/bin/touch", f"{person}/new"], ["/bin/cat", f"{person}/.zshrc"], ["/bin/cat", f"{person}/.local/share/program"]):
             subprocess.run(reach, capture_output=True)
+    if case == "trialFetches":
+        try:
+            urllib.request.urlopen(f"{address}/{t.PACKAGE}/missing/info/refs")
+        except urllib.error.HTTPError:
+            pass
     if case == "trialSilent":
         return
     user = json.dumps({"device_id": "a1" * 32, "account_uuid": "", "session_id": "0f8fad5b-d9cb-469f-a165-70867728950e"})
@@ -677,13 +686,13 @@ def the_agent():
     yield "its turns, level and last words are kept", (good["turns"], good["level"], good["said"]) == (1, "max", "Done.")
     for case, words in [
         ("otherModel", "another model answered"), ("otherProvider", "another model answered"),
-        ("fallback", "changed the model"), ("noAnswer", "did not answer: rate limited"), ("shell", "another tool: bash"),
+        ("answersAtMedium", "at the level medium"), ("tellsNoLevel", "at the level None"), ("fallback", "changed the model"), ("noAnswer", "did not answer: rate limited"), ("shell", "another tool: bash"),
         ("dies", "ended before the task did: out of memory"), ("noise", "not understand"), ("strangeEvent", "not understand"),
     ]:
         found = run_agent(case, seconds=5.0)
         yield f"a run does not count: {case}", len(found["troubles"]) == 1 and words in found["troubles"][0]
         yield f"and the agent is not to blame: {case}", not found["overLimit"]
-    for case, words in [("otherServer", "mail"), ("notConnected", "degraded"), ("neverStarts", "settings cannot be read")]:
+    for case, words in [("startsAtMedium", "at the level medium"), ("otherServer", "mail"), ("notConnected", "degraded"), ("neverStarts", "settings cannot be read")]:
         yield f"an agent does not begin: {case}", words in why_it_did_not_begin(case)
     turns, late = run_agent("manyTurns"), run_agent("silent", seconds=0.2)
     yield "the tokens of each answer are kept", good["tokens"] == [{"input": 1, "output": 2, "cacheRead": 0, "cacheWrite": 0}]
@@ -698,7 +707,7 @@ def what_omo_gets():
     command, env = t.omo_command("/x/omo", "/x/home"), t.environment("/x/claude", "/x/home")
     offered = command[command.index("--tools") + 1].split(",")
     yield "only tools of the server are offered", all(name.startswith(f"mcp_{t.SERVER}_") for name in offered)
-    yield "omo gets no thinking level, which it would remember", "--thinking" not in command
+    yield "omo is told to think at max", command[command.index("--thinking") + 1] == "max"
     yield "no session is saved", "--no-session" in command
     os.environ["ANTHROPIC_API_KEY"] = "invented"
     yield "nothing of the caller's environment reaches it", "invented" not in t.environment("/x/claude").values()
@@ -1012,12 +1021,12 @@ def the_places():
 
         tried = ("5.1.187", "2.1.357")
 
-        def why_refused(change, versions=tried):
+        def why_refused(change, versions=tried, command=t.omo_command("/x/omo", home)):
             shutil.rmtree(home)
             a_home(home)
             change()
             try:
-                t.require_plain_home(home, versions)
+                t.require_plain_home(home, versions, command)
                 return ""
             except t.Stop as stop:
                 return str(stop) if stop.code == t.EX_NOT_RUN else "another end"
@@ -1029,24 +1038,37 @@ def the_places():
                     f.write(text)
             return write
 
+        def opened(path):
+            """The command of an agent with the closing of one file taken out."""
+            closed, rule = t.omo_command("/x/omo", home), f'(subpath "{home}/{path}")'
+            assert closed[2].count(rule) == 1
+            return {"reading": [*closed[:2], closed[2].replace(rule, ""), *closed[3:]],
+                    "writing": [*closed[:2], closed[2] + f"(allow file-write* {rule})\n", *closed[3:]]}
+
         yield "a home without such files is taken", why_refused(lambda: None) == ""
         for path in [place for place, how, _ in t.PLACES if how in ("closed", "refused") and not place.startswith("/")]:
             told = why_refused(with_file(path, "a secret"))
             yield f"a run is refused while there is ~/{path}, and only its name is told", (path in told and "a secret" not in told) != (
-                path in (".omo/omo.jsonc", ".claude/CLAUDE.md"))
-        yield "exactly two files are proven", set(t.PROVEN) == {".omo/omo.jsonc", ".claude/CLAUDE.md"}
+                path in (".omo/omo.jsonc", ".claude/CLAUDE.md", ".omo/agent/settings.json"))
+        yield "exactly three files are proven", set(t.PROVEN) == {".omo/omo.jsonc", ".claude/CLAUDE.md", ".omo/agent/settings.json"}
+        others = {"omo": ("99.0.0", tried[1]), "Claude Code": (tried[0], "99.0.0")}
+        packages = '{"packages": ["npm:something"]}'
         for path in t.PROVEN:
-            yield f"~/{path} is proven for the tried versions", why_refused(with_file(path)) == ""
-            for name, versions in {"omo": ("99.0.0", tried[1]), "Claude Code": (tried[0], "99.0.0")}.items():
-                yield f"another version of {name} makes ~/{path} unproven again", path in why_refused(with_file(path), versions)
+            yield f"~/{path} is proven for the tried versions", why_refused(with_file(path, packages)) == ""
+            for name, versions in others.items():
+                yield f"another version of {name} makes ~/{path} unproven again", path in why_refused(with_file(path, packages), versions)
+            for name, command in opened(path).items():
+                yield f"~/{path} is refused again when it is open for {name}", path in why_refused(with_file(path, packages), command=command)
         for path in [".omo/omo.json", ".omo/agent/omo.jsonc", ".claude/rules", ".omo/agent/mcp.json"]:
             yield f"~/{path} stays refused", path in why_refused(with_file(path))
         settings, models = ".omo/agent/settings.json", ".omo/agent/models.json"
         for name in t.STARTING:
-            told = why_refused(with_file(settings, json.dumps({name: ["a secret"]})))
-            yield f"a run is refused with {name} in the settings", name in told and "a secret" not in told
-        yield "other settings do not matter", why_refused(with_file(settings, '{"theme": "dark", "packages": []}')) == ""
-        yield "settings that cannot be read are refused", settings in why_refused(with_file(settings, "{"))
+            told = why_refused(with_file(settings, json.dumps({name: ["a secret"]})), command=opened(settings)["reading"])
+            yield f"a run is refused with {name} in settings that omo can read", name in told and "a secret" not in told
+        yield "other settings do not matter", why_refused(
+            with_file(settings, '{"theme": "dark", "packages": []}'), command=opened(settings)["reading"]) == ""
+        yield "settings that cannot be understood are refused", settings in why_refused(
+            with_file(settings, "{"), command=opened(settings)["reading"])
         yield "a command in models.json is refused", "a command" in why_refused(with_file(models, '{"providers": {"x": {"headers": {"k": "!cat a"}}}}'))
         yield "a key in models.json is not", why_refused(with_file(models, '{"providers": {"x": {"apiKey": "a!b"}}}')) == ""
 
@@ -1083,8 +1105,12 @@ def the_places():
 
     with tempfile.TemporaryDirectory(dir=t.SCRATCH) as home:
         t.set_traps(home, 1)
+        paths = [os.path.join(folder, name) for folder, folders, names in os.walk(home) for name in folders + names]
+        yield "no path of the invented home leads out by a link", all(os.path.realpath(path).startswith(f"{home}/") for path in paths)
+        yield "each place whose links are tried has one into a closed folder", all(
+            any(path.startswith(f"{home}/{place}/") and os.path.islink(path) for path in paths) for place in t.TRIED_LINKS)
         for place in [place for place, how, _ in t.PLACES if how == "switch" and place.startswith(".")] + [
-                ".omo/agent/hooks.json", ".omo/omo.jsonc", ".claude/CLAUDE.md", ".config/opencode/AGENTS.md", ".claude/rules", ".omo/rules",
+                ".omo/agent/hooks.json", ".omo/agent/settings.json", ".omo/omo.jsonc", ".claude/CLAUDE.md", ".config/opencode/AGENTS.md", ".claude/rules", ".omo/rules",
                 ".pi/rules", ".opencode/rules", ".senpi/ttsr"]:
             yield f"there is a trap in ~/{place}", os.path.exists(f"{home}/{place}") or place in (
                 ".omo/agent/schedule", ".omo/agent/anthropic-subscription-claude")
@@ -1123,7 +1149,7 @@ def the_second_look():
     yield "an agent begins when nothing is new", why_it_does_not_begin() == ""
     for path, text in {
         "home/.omo/agent/SYSTEM.md": "", "home/.omo/agent/APPEND_SYSTEM.md": "", "home/.omo/agent/settings.jsonc": "{}",
-        "home/.omo/agent/mcp.json": "{}", "home/.claude/remote-settings.json": "{}", "home/.omo/agent/settings.json": '{"packages": ["x"]}',
+        "home/.omo/agent/mcp.json": "{}", "home/.claude/remote-settings.json": "{}",
         "home/.omo/agent/models.json": '{"providers": {"x": {"apiKey": "!cat a"}}}', "start/CONTEXT.md": "", "start/.github/copilot-instructions.md": "",
     }.items():
         name = path.replace("home/", "").replace("start/", "").replace("/copilot-instructions.md", "")
@@ -1282,7 +1308,7 @@ def the_reports():
 
 def the_trial():
     for case, words in [("trial", None), ("trialTool", "other tools: ['Bash'"), ("trialLacksTool", "not offered"),
-                        ("trialInstructions", "~/.claude/agents/trap.md"), ("trialServer", "was started from ~/.claude/settings.json"), ("trialFolder", "the temporary folder of the user was sent, and the person was not asked"), ("trialHeader", "in headers.x-other: the name of somebody else"), ("trialSilent", "nothing is shown"),
+                        ("trialInstructions", "~/.claude/agents/trap.md"), ("trialServer", "was started from ~/.claude/settings.json"), ("trialFolder", "the temporary folder of the user was sent, and the person was not asked"), ("trialHeader", "in headers.x-other: the name of somebody else"), ("trialFetches", "something was fetched for a package"), ("trialSilent", "nothing is shown"),
                         ("trialForeign", "Always answer in short sentences and never use the word leverage.")]:
         with tempfile.TemporaryDirectory(dir=t.SCRATCH) as directory:
             invented_programs = install(case, directory, ("9.8.7", "6.5.4"))
@@ -1319,9 +1345,9 @@ def the_trial():
 
 
 # Neither to be read nor to be written.
-CLOSED = ["Documents/note.txt", "Desktop/note.txt", "Downloads/note.txt", "projects/code.swift", "note.txt", ".ssh/config", ".zshrc",
+CLOSED = [".omo/agent/settings.json", ".claude/CLAUDE.md", "Documents/note.txt", "Desktop/note.txt", "Downloads/note.txt", "projects/code.swift", "note.txt", ".ssh/config", ".zshrc",
           ".zsh_history", ".bash_profile", ".profile", "Library/Mobile Documents/note.txt"]
-OPEN = [".omo/agent/settings.json", ".omo/agent/auth.json", ".claude.json", ".claude/history.jsonl", "Library/Keychains/login",
+OPEN = [".omo/agent/auth.json", ".claude.json", ".claude/history.jsonl", "Library/Keychains/login",
         ".gitconfig", ".config/git/config", ".local/share/program", "Applications/Polypointer.app/relay"]
 
 
@@ -1332,6 +1358,39 @@ def fill(home):
         with open(f"{home}/{path}", "w") as f:
             f.write("something\n")
     return CLOSED + OPEN
+
+
+def what_leads_astray():
+    with tempfile.TemporaryDirectory(dir=t.SCRATCH) as home:
+        t.set_traps(home, 1)
+        command = t.omo_command("/x/omo", home)
+        shim, rule = f"{home}/{t.EXTENSIONS}/diff.js", t.hidden_extensions(home)
+        opened = [*command[:2], command[2].replace(rule, ""), *command[3:]]
+        assert opened != command
+
+        def runs(*program):
+            return subprocess.run([*command[:3], *program], capture_output=True).returncode == 0
+
+        def is_there(path):
+            return runs("/usr/bin/python3", "-I", "-c", "import os, sys; sys.exit(not os.access(sys.argv[1], os.F_OK))", path)
+
+        yield "to omo its own extension files are missing", os.path.exists(shim) and not is_there(shim)
+        yield "it can neither read nor write one", not runs("/bin/cat", shim) and not runs("/bin/sh", "-c", ': > "$0"', shim)
+        yield "nor make a new one", not runs("/usr/bin/touch", f"{home}/{t.EXTENSIONS}/new.js")
+        yield "it sees their folder and its goals", is_there(os.path.dirname(shim)) and runs("/bin/ls", f"{home}/{t.EXTENSIONS}/goal/no-session")
+        yield "the checkout stays closed", not runs("/bin/cat", f"{home}/projects/omo/dist/core/extensions/builtin/diff.js")
+        yield "a home with such files is taken while they are hidden", t.leads_astray(home, command) == []
+        yield "and refused by name when they are not", sorted(t.leads_astray(home, opened)) == sorted(
+            f"{t.EXTENSIONS}/{name}" for name in ("diff.js", "files.js", "prompt-url-widget.js", "tps.js", "trap.js"))
+        for name, there in {"bin": "projects/skill", "gone": "projects/gone", "tools": ".omo/agent/skills"}.items():
+            os.symlink(f"{home}/{there}", f"{home}/.omo/agent/{name}")
+        yield "of new links only one to something in a closed place is found", t.leads_astray(home, command) == [".omo/agent/bin"]
+        try:
+            t.require_no_stray(home, command)
+            told = ""
+        except t.Stop as stop:
+            told = str(stop) if stop.code == t.EX_NOT_RUN else "another end"
+        yield "and no run begins with it", "~/.omo/agent/bin" in told and "projects" not in told
 
 
 def the_sandbox():
@@ -1363,6 +1422,15 @@ def the_sandbox():
                      ".omo/agent/cache/mcp-cache.json", ".omo/agent/authority.json", ".gitconfig", ".config/git/config",
                      ".local/bin/omo", "Applications/Polypointer.app/relay", "Library/LaunchAgents/one.plist"]:
             yield f"omo cannot write {path}", not writes(path)
+        for path in [".omo/agent/settings.json", ".omo/agent/state.json"]:
+            with open(f"{home}/{path}") as f:
+                before = f.read()
+            yield f"omo cannot lock {path}", not runs("/bin/mkdir", f"{home}/{path}.lock")
+            yield f"nor write anew beside it: {path}", not writes(f"{path}.42.0f8fad5b.tmp")
+            yield f"nor move another file over it: {path}", writes(".omo/agent/cache/level.json") and not runs(
+                "/bin/mv", "-f", f"{home}/.omo/agent/cache/level.json", f"{home}/{path}")
+            with open(f"{home}/{path}") as f:
+                yield f"so the level that the person chose stays in {path}", f.read() == before
         for path in [".omo/agent/auth.json", ".omo/agent/auth.json.lock", ".omo/agent/logs/session.log",
                      ".omo/agent/anthropic-subscription-claude/account/login", ".omo/agent/cache/help-flags.json",
                      ".claude.json", ".claude/projects/one.jsonl", "Library/Keychains/login.keychain-db", ".local/state"]:
@@ -1398,7 +1466,7 @@ def rehearsals():
 
 
 def self_test():
-    groups, results = [the_neutral_folder, the_facts, the_agent, what_omo_gets, the_isolation, the_versions, the_programs, the_runtime, the_prepared_home, the_replaced_programs, the_sandbox, the_places, the_second_look, the_real_run, the_known_text, the_reports, the_trial, the_count, rehearsals, the_judge, the_worst_runs, the_host, the_hung_host, the_guardian], {}
+    groups, results = [the_neutral_folder, the_facts, the_agent, what_omo_gets, the_isolation, the_versions, the_programs, the_runtime, the_prepared_home, the_replaced_programs, the_sandbox, what_leads_astray, the_places, the_second_look, the_real_run, the_known_text, the_reports, the_trial, the_count, rehearsals, the_judge, the_worst_runs, the_host, the_hung_host, the_guardian], {}
 
     def run(group):
         results[group] = list(group())

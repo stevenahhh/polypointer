@@ -41,34 +41,22 @@ import Testing
         let app = try TestApp(capabilities: Self.report("go"), environment: [Features.publicOnlySwitch: "1"])
         let list = try #require(app.composition.menu.items().first { $0.submenu != nil }?.submenu?.items)
         #expect(list.count == Gate.allCases.count)
-        #expect(list.count { $0.subtitle == "Off: Polypointer was started with public features only." } == 2)
+        #expect(list.count { $0.subtitle == "Off: turned off when Polypointer was started." } == 2)
         #expect(list.count { $0.subtitle == "Off: not part of this version." } == Gate.allCases.count - 2)
     }
 
-    @Test func aMissingPermissionIsNamedUntilItIsGranted() throws {
-        let app = try TestApp()
-        app.granted.set([.screenRecording])
-        #expect(app.menuTitles.contains("Accessibility is not allowed"))
-        #expect(!app.menuTitles.contains("Screen Recording is not allowed"))
-        app.granted.set([.accessibility])
-        #expect(app.menuTitles.contains("Screen Recording is not allowed"))
-        // No feature that is on needs it.
-        #expect(!app.menuTitles.contains("Input Monitoring is not allowed"))
-        app.granted.set([.accessibility, .screenRecording])
-        #expect(!app.menuTitles.contains { $0.hasSuffix("is not allowed") })
-    }
-
-    @Test(arguments: [true, false]) func inputMonitoringIsAskedForOnlyByTheSecondMouse(_ isOn: Bool) throws {
+    @Test(arguments: [true, false]) func onlyTheSecondMouseNeedsInputMonitoringAndTheStartAsksForNothing(_ isOn: Bool) throws {
         let app = try TestApp(drivers: Drivers(gated: isOn ? [.mouseSeize] : []), capabilities: Self.report("go"))
-        #expect(app.access.requests == (isOn ? [.inputMonitoring] : []))
-        app.granted.set([])
-        #expect(app.menuTitles.contains("Input Monitoring is not allowed") == isOn)
+        #expect(app.access.requests.isEmpty)
+        app.overlay.renewStopShortcut()
+        #expect(app.overlay.menuItems.contains { $0.title == "Input Monitoring is not allowed" } == isOn)
     }
 
     @Test func theAppsItemsAreInTheMenuAndQuitQuits() async throws {
         let app = try TestApp()
         app.overlay.menuItems.first?.menu.map { $0.delegate?.menuNeedsUpdate?($0) }
         let quit = try #require(app.overlay.menuItems.first { $0.title == "Quit Polypointer" })
+        #expect(quit.keyEquivalent == "q" && quit.keyEquivalentModifierMask == .command)
         _ = quit.target?.perform(quit.action, with: quit)
         #expect(app.quits == 1)
     }
@@ -112,6 +100,5 @@ import Testing
     @Test func bothLanguagesHaveEveryText() {
         let english = AppText(languages: ["en"]), korean = AppText(languages: ["ko"])
         for gate in Gate.allCases { #expect(english.feature(gate, nil) != korean.feature(gate, nil)) }
-        for permission in SystemKit.Permission.allCases { #expect(english.missing(permission) != korean.missing(permission)) }
     }
 }

@@ -43,6 +43,7 @@ struct PromptButtonTests {
         for subject in [PromptSubject.action(Fixture.request), .newApp(Fixture.app(.unproven)), .resume] {
             var pressed: [PromptChoice] = []
             let view = PromptView(PromptContent(subject, names: names), onDown: { choice, _ in pressed.append(choice) }, onUp: { _, _ in })
+            view.update(PromptState(isSettled: true))
             for (part, choice) in [(PromptPart.approve, PromptChoice.approve), (PromptPart.deny, .deny)] {
                 let found = Self.all(in: view).filter { $0.identifier == part }
                 #expect(found.count == 1)

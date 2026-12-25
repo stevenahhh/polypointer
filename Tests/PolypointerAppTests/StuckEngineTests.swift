@@ -2,6 +2,7 @@ import SeatCore
 import struct SeatCore.WindowRef // QuickDraw declares a type of the same name.
 import Synchronization
 import Testing
+@testable import OverlayUI
 @testable import PolypointerApp
 
 /// Posts one event for each step of the test, like a drag, until its permit refuses one. It keeps no thread
@@ -89,7 +90,8 @@ extension WholeProcessTests {
             try await eventually("the engine is stuck") { look.isAsked.value }
 
             let reason = Self.end(app, end)
-            // The engine is still stuck here.
+            // The engine is still stuck here. The end of the app has no picture of its own.
+            if end != .quit { #expect(app.overlay.menuItems[0].title.hasPrefix("Stopped")) }
             backend.step()
             try await eventually("the next event was refused") { backend.refusal != nil }
             #expect(backend.refusal == .stopped)

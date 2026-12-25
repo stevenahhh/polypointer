@@ -6,21 +6,26 @@ import SeatCore
 @MainActor
 final class OverlayHarness {
     let directory = FakeDirectory()
-    let cursors = DeckHarness()
+    let cursors: DeckHarness
     let prompt = PromptHarness()
     let registrar = FakeRegistrar()
     let control: FakeControl
+    let access = FakePermissionAccess()
     private(set) var overlay: SeatOverlay!
+    private(set) var spoken: [String] = []
     private var traces = SeatTraces()
 
-    /// `engine` replaces the fake engine.
-    init(engine: (any SeatControl)? = nil) {
+    /// `engine` replaces the fake engine. `panel` is one that shows nothing.
+    init(engine: (any SeatControl)? = nil, language: String = "en", cursors: DeckHarness = DeckHarness(), panel: PromptPanel? = nil) {
+        self.cursors = cursors
         control = FakeControl()
+        access.granted = Set(Permission.allCases)
         overlay = SeatOverlay(
-            control: engine ?? control, clock: InstantClock(), names: SeatNames(directory: directory, text: Localizer(preferences: ["en"])),
-            deck: cursors.deck, ticker: cursors.ticker, registrar: registrar, prompts: prompt.center, promptPanel: nil,
-            permissions: PermissionCenter(access: FakePermissionAccess()),
-            appItems: { [NSMenuItem(title: "Quit", action: nil, keyEquivalent: "")] }
+            control: engine ?? control, clock: InstantClock(), names: SeatNames(directory: directory, text: Localizer(preferences: [language])),
+            deck: cursors.deck, ticker: cursors.ticker, registrar: registrar, prompts: prompt.center, promptPanel: panel,
+            permissions: PermissionCenter(access: access),
+            app: AppPart(items: { [NSMenuItem(title: "Quit", action: nil, keyEquivalent: "")] }),
+            announce: { [unowned self] in spoken.append($0) }
         )
     }
 
@@ -38,7 +43,8 @@ final class OverlayHarness {
     }
 
     var titles: [String] { overlay.menuItems.map(\.title) }
-    var details: [String] { overlay.menuItems.compactMap(\.subtitle) }
+    /// Of the rows below the first one.
+    var details: [String] { overlay.menuItems.dropFirst().compactMap(\.subtitle) }
 
     func press(_ index: Int) {
         let item = overlay.menuItems[index]

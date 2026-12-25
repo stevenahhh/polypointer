@@ -72,12 +72,30 @@ struct CursorTests {
         #expect(!harness.ticker.isRunning)
     }
 
-    @Test func reduceMotionJumpsWithoutFrames() {
+    @Test func withReduceMotionACursorFadesToItsNewPlaceWithoutFrames() {
         harness.reduceMotion = true
         harness.place(seat, at: CGPoint(x: 100, y: 100))
+        #expect(harness.surface(slot: 0)?.fades == 0)
         harness.place(seat, at: CGPoint(x: 700, y: 100))
         #expect(harness.ticker.starts.isEmpty)
         #expect(harness.surface(slot: 0)?.tip == CGPoint(x: 700, y: 100))
+        #expect(harness.surface(slot: 0)?.fades == 1)
+    }
+
+    @Test func anotherStateChangesTheCursorInPlace() throws {
+        let measured = DeckHarness(measure: CursorView.tagWidth)
+        let point = CGPoint(x: 700, y: 100)
+        func place(_ state: CursorStyle.State) { measured.deck.place(seat, style: CursorStyle(slot: 0, name: "Agent 1", state: state), at: point) }
+        place(.acting)
+        let surface = try #require(measured.surface(slot: 0)), width = try #require(surface.tag?.width)
+        for state in [CursorStyle.State.waiting, .stopped] {
+            place(state)
+            #expect(surface.style.state == state && surface.tip == point)
+            // Room for the symbol before the name.
+            #expect(try #require(surface.tag?.width) > width)
+        }
+        place(.idle)
+        #expect(surface.tag?.width == width && measured.surfaces.count == 1 && measured.ticker.starts.isEmpty)
     }
 
     @Test func closingOrHidingAMovingCursorStopsTheFrames() throws {
@@ -154,12 +172,8 @@ struct CursorTests {
     }
 
     @Test func nameTagsHaveReadableContrast() {
-        for color in CursorView.palette {
-            func linear(_ value: CGFloat) -> Double {
-                value <= 0.03928 ? Double(value) / 12.92 : pow((Double(value) + 0.055) / 1.055, 2.4)
-            }
-            let luminance = 0.2126 * linear(color.redComponent) + 0.7152 * linear(color.greenComponent) + 0.0722 * linear(color.blueComponent)
-            #expect(1.05 / (luminance + 0.05) >= 4.5)
+        for color in CursorView.palette + [CursorView.stoppedColor] {
+            #expect(Contrast.ratio(1, Contrast.luminance(color)) >= 7)
         }
     }
 }
@@ -180,12 +194,14 @@ struct CursorSpotTests {
         #expect(spot(.element(ElementRef(token: "button"))) == CGPoint(x: 105, y: 106))
     }
 
-    @Test func unknownAndInvalidTargetsUseTheMiddleOfTheWindow() {
-        let middle = CGPoint(x: 300, y: 250)
-        #expect(spot(nil) == middle)
-        #expect(spot(.element(ElementRef(token: "gone"))) == middle)
-        #expect(spot(.point(WindowPoint(x: .nan, y: 1))) == middle)
-        #expect(spot(.point(WindowPoint(x: 1, y: .infinity))) == middle)
+    @Test func unknownAndInvalidTargetsUseTheCornerOfTheWindow() {
+        let corner = CGPoint(x: 488, y: 112)
+        #expect(spot(nil) == corner)
+        #expect(spot(.element(ElementRef(token: "gone"))) == corner)
+        #expect(spot(.point(WindowPoint(x: .nan, y: 1))) == corner)
+        #expect(spot(.point(WindowPoint(x: 1, y: .infinity))) == corner)
+        directory.windows[Fixture.window] = WindowDescription(appName: nil, title: nil, frame: CGRect(x: 5, y: 5, width: 4, height: 4))
+        #expect(spot(nil) == CGPoint(x: 5, y: 9))
     }
 
     @Test func aPointOutsideTheWindowStaysOnItsEdge() {

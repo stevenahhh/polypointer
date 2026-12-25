@@ -19,7 +19,7 @@ struct EngineTruth: Sendable {
         case .leased(let seat, let window): seats[seat] = (window, nil)
         case .acting(let seat, let window, let kind, _, _): seats[seat] = (window, kind)
         case .finished(let receipt): seats[receipt.seat]?.action = nil
-        case .stopped(let epoch): (isStopped, stopEpoch) = (true, epoch)
+        case .stopped(let epoch): (isStopped, stopEpoch, stopCause) = (true, epoch, stopCause ?? .humanStop)
         case .resumed: (isStopped, stopCause) = (false, nil)
         case .inputStuck(let window, let unreleased): stuck[window] = unreleased
         case .vacated: break
@@ -28,8 +28,8 @@ struct EngineTruth: Sendable {
     }
 
     mutating func stop(for cause: StopCause) {
-        _ = apply(.stopped(epoch: stopEpoch + 1))
         stopCause = stopCause ?? cause
+        _ = apply(.stopped(epoch: stopEpoch + 1))
     }
 
     var snapshot: EngineSnapshot {

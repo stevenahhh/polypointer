@@ -211,9 +211,12 @@ final class TreeOutline {
         let scope = scope(of: target)
         let names = [nodes[target].content.label ?? ""] + subtree(of: target).dropFirst().flatMap { ownTexts[$0].map(\.text) }
         let given = names.filter { !$0.allSatisfy(\.isWhitespace) }
-        return Section(
-            place: place(of: target, scope, isInWebContent: isInWebContent, isInDialogWindow: isInDialogWindow),
-            isSending: !isField[target] && !given.isEmpty && given.allSatisfy(Section.onlySends))
+        let isSending = !isField[target] && !given.isEmpty && given.allSatisfy(Section.onlySends)
+        let place = place(of: target, scope, isInWebContent: isInWebContent, isInDialogWindow: isInDialogWindow)
+        // A button in an item is about that item, and not about all that is ticked.
+        var boxed: [AXElement] = []
+        if case .parts(_, _, let lists, _) = place, !scope.isInItem, !isSending { boxed = lists }
+        return Section(place: place, isSending: isSending, boxed: boxed)
     }
 
     private func place(of target: Int, _ scope: Scope, isInWebContent: Bool?, isInDialogWindow: Bool) -> Section.Place {

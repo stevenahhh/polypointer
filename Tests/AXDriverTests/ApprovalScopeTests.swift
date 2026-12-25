@@ -388,7 +388,10 @@ private extension Windows {
     }
 
     @Test(arguments: [("Send", true), ("Send…", true), ("보내기", true), ("Reply", true), ("Send and delete", false), ("Delete", false),
-                      ("Unsubscribe", false), ("Pay", false), ("Save", false), ("Send 2", true), ("", false)])
+                      ("Unsubscribe", false), ("Pay", false), ("Save", false), ("", false), ("Reply All", true), ("Forward", true), ("Send Email", true), ("메일 보내기", true), ("지금 보내기", true),
+                      ("답장하기", true), ("전체 답장", true), ("댓글 등록", true), ("등록", false), ("카드 등록", false),
+                      ("Submit", false), ("제출", false), ("제출하기", false), ("Comment", false),
+                      ("Send $500", false), ("₩5,000 전송", false), ("Send 500", false), ("Send €", false), ("Send 2", false)])
     func onlyAKnownNameSends(name: String, isSending: Bool) { #expect(Section.onlySends(name) == isSending) }
 
     @Test(arguments: [("Inbox (1,234 messages, 3 unread)", "Inbox"), ("(3) Inbox", " Inbox"), ("Report.txt — Edited", "Report.txt"), ("보고서 — 편집됨", "보고서"),
@@ -471,6 +474,84 @@ private extension Windows {
         let error = try await harness.perform(.click(.element(ref)), mustBeUnchanged: true).error
         #expect(error == .notDispatched(.surroundingsChanged), "\(name)")
         #expect(app.pressed.isEmpty, "\(name)")
+    }
+
+    // MARK: - Ticked rows
+
+    /// A list with a check box in each row, and buttons that act on what is ticked. The first folder is.
+    private static func cleaner(_ desk: Desk, rows: Int = 4, columns: Int = 1, hasBoxes: Bool = true, in parent: String = "window") {
+        desk.label("window", "Cleaner")
+        if parent == "window" { Windows.toolbar(desk, ["Delete", "Send"]) } else { desk.add("AXButton", "Delete", label: "Delete", to: parent) }
+        desk.add("AXTable", "folders", to: parent)
+        for row in 0..<rows {
+            desk.add("AXRow", "row\(row)", to: "folders")
+            for column in 0..<columns {
+                desk.add("AXCell", "cell\(row).\(column)", to: "row\(row)")
+                desk.add("AXStaticText", "size\(row).\(column)", text: "4\(row) MB", to: "cell\(row).\(column)")
+            }
+            desk.add("AXStaticText", "name\(row)", text: "Folder \(row)", to: "cell\(row).0")
+            if hasBoxes { desk.add("AXCheckBox", "box\(row)", number: row == 0 ? 1 : 0, to: "cell\(row).0") }
+            // A sheet with more than 1500 elements is unknown for another reason.
+            if parent == "window" { desk.add("AXButton", "own\(row)", label: "Delete folder \(row)", to: "row\(row)") }
+        }
+    }
+
+    private static func newRow(isTicked: Bool) -> Change {
+        { state, ids in
+            state.elements[901] = FakeElement(attributes: AXAttributes(role: "AXCheckBox"), value: .number(isTicked ? 1 : 0))
+            state.elements[902] = FakeElement(attributes: AXAttributes(role: "AXStaticText"), value: .text("New folder"))
+            state.elements[900] = FakeElement(attributes: AXAttributes(role: "AXRow"), children: [901, 902])
+            state.change(ids["folders"]!) { $0.children.append(900) }
+        }
+    }
+
+    private static let ticks: [(name: String, target: String, change: Change, isEnded: Bool)] = [
+        ("another folder is ticked", "Delete", value("box1", .number(1)), true),
+        ("the folder is not ticked any more", "Delete", value("box0", .number(0)), true),
+        ("a folder comes in that is ticked", "Delete", newRow(isTicked: true), true),
+        ("the ticked row shows another folder", "Delete", value("name0", .text("Documents")), true),
+        ("a folder comes in that is not ticked", "Delete", newRow(isTicked: false), false),
+        ("another name of a row that is not ticked", "Delete", value("name2", .text("Documents")), false),
+        ("the size of the ticked folder", "Delete", value("size0.0", .text("99 MB")), false),
+        ("another folder is ticked, for a button that sends", "Send", value("box1", .number(1)), false),
+        ("another folder is ticked, for the button of one row", "own2", value("box1", .number(1)), false),
+        ("a row of another list is ticked", "Delete", value("otherBox", .number(1)), true),
+        ("a row of another list is ticked, for the button of one row", "own2", value("otherBox", .number(1)), false),
+    ]
+
+    @Test(arguments: ticks.indices, [false, true]) func whatIsTickedInTheRowsCounts(index: Int, isLate: Bool) async throws {
+        let (name, target, change, isEnded) = Self.ticks[index]
+        let harness = Harness(), app = harness.app, desk = Desk(app)
+        Self.cleaner(desk)
+        desk.add("AXTable", "others")
+        desk.row("other", ["Logs"], to: "others")
+        desk.add("AXCheckBox", "otherBox", number: 0, to: "other")
+        let ids = desk.ids
+        _ = try await harness.observe()
+        let ref = try #require(harness.driver.references.reference(to: FakeApp.element(ids[target]!), in: FakeApp.leased))
+        let before = try await harness.signals(ref)
+        if isLate { harness.validity.during(1) { app.change { change(&$0, ids) } } } else { app.change { change(&$0, ids) } }
+        let error = try await harness.perform(.click(.element(ref)), mustBeUnchanged: true).error
+        #expect(error == (isEnded ? .notDispatched(.surroundingsChanged) : nil), "\(name)")
+        #expect(app.pressed.isEmpty == isEnded, "\(name)")
+        // The engine compares these after the prompt.
+        #expect(try await harness.signals(ref).surroundings.stillShows(before.surroundings) == !isEnded, "\(name)")
+    }
+
+    /// Only of a list with check boxes the rows that were not read are a reason, also when the limit cut off the
+    /// insides of all rows, and not for a button that sends.
+    @Test(arguments: [(301, 1, true, "window", "Delete", false), (301, 1, false, "window", "Delete", true), (301, 1, true, "window", "Send", true),
+                      (290, 6, true, "window", "Delete", false), (290, 6, false, "window", "Delete", true),
+                      (301, 1, true, "sheet", "Delete", false), (301, 1, false, "sheet", "Delete", true)] as [(Int, Int, Bool, String, String, Bool)])
+    func aLongListIsAReasonOnlyWithCheckBoxes(rows: Int, columns: Int, hasBoxes: Bool, parent: String, target: String, isKnown: Bool) async throws {
+        let harness = Harness(), desk = Desk(harness.app)
+        if parent == "sheet" { desk.add("AXSheet", "sheet") }
+        Self.cleaner(desk, rows: rows, columns: columns, hasBoxes: hasBoxes, in: parent)
+        _ = try await harness.observe()
+        let ref = try #require(harness.driver.references.reference(to: FakeApp.element(desk.ids[target]!), in: FakeApp.leased))
+        #expect((try await harness.signals(ref).surroundings.texts != nil) == isKnown)
+        let error = try await harness.perform(.click(.element(ref)), mustBeUnchanged: true).error
+        #expect(error == (isKnown ? nil : .notDispatched(.surroundingsChanged)))
     }
 
     // MARK: - Long lists and pages

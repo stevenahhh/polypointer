@@ -46,7 +46,7 @@ extension SeatEngine {
             let assessed = RiskAssessment(
                 level: max(resolved.level, declaredRisk), label: resolved.label, names: resolved.names, identity: resolved.identity,
                 surroundings: resolved.surroundings, isNotProven: resolved.isNotProven, isUnnamed: resolved.isUnnamed,
-                saves: resolved.saves, site: resolved.site, followsLink: resolved.followsLink
+                saves: resolved.saves, site: resolved.site, pageLoad: resolved.pageLoad, followsLink: resolved.followsLink
             )
 
             // Admission: synchronous from here until the permit is minted or a prompt is shown.
@@ -59,8 +59,8 @@ extension SeatEngine {
             guard let (context, mark) = admitted, context.proximity != .sameWindow else {
                 return finish(.refused(.wouldDivertHumanInput))
             }
-            // An answer about links ends as soon as the page is seen on another site.
-            if let site = assessed.site { keepLinks(on: site, for: seat) }
+            // An answer about links ends as soon as another page, or another load of this one, is seen.
+            if let load = assessed.pageLoad { keepLinks(in: load, for: seat) }
             if let ruledOut = resolved.refusal {
                 // Typing can set off what inserting the same text does not, so the one backend that would act is
                 // rated by itself. A fallback to another one is refused here again.
@@ -83,8 +83,10 @@ extension SeatEngine {
             }
 
             // Only here, after the checks for a stop and the lease, so that an answer never outlives them.
-            if let approvedRisk, let site = approvedRisk.linkSite, assessed.site == site { allowLinks(on: site, for: seat) }
-            let isAllowedLink = assessed.linkSite.map { mayFollowLinks(on: $0, seat) } ?? false
+            if let approvedRisk, approvedRisk.linkSite != nil, let load = approvedRisk.pageLoad, assessed.pageLoad == load {
+                allowLinks(in: load, for: seat)
+            }
+            let isAllowedLink = assessed.linkSite != nil && assessed.pageLoad.map { mayFollowLinks(in: $0, seat) } ?? false
 
             // Nobody is asked to approve what no backend can do.
             var unoffered = refusal

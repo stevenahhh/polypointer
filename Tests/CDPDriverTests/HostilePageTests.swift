@@ -468,6 +468,24 @@ struct HostilePageTests {
         }
     }
 
+    /// One answer about links holds for one load of the page, and going away and back is another one.
+    @Test func everyLoadOfAPageIsAnotherOne() async throws {
+        try await Self.on("<a class=at href=second.html>Next</a><button id=b>Stay</button>") { live in
+            func load() async throws -> String {
+                let stay = Target.element(try await live.element("Stay").ref)
+                return try #require(await live.driver.signals(for: stay, in: live.window)?.pageLoad)
+            }
+            let first = try await load()
+            _ = try await live.page("(history.pushState(0,'','#x'),1)")
+            #expect(try await load() == first, "the same page")
+            _ = try await live.page("(setTimeout(()=>{location.href='second.html'}),1)")
+            try await live.wait(for: "second page")
+            _ = try await live.page("(setTimeout(()=>history.go(-1)),1)")
+            try await live.wait(for: "ready")
+            #expect(try await load() != first)
+        }
+    }
+
     // MARK: Keys
 
     /// A key goes to a field, and a control around it or inside of it hears it too.

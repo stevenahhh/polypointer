@@ -25,16 +25,16 @@ public struct ElementRiskClassifier: RiskClassifier {
     /// dialog or a row is about, not what the control does: Cancel stands beside "Delete account?" too.
     /// Continue and OK beside it ask anyway, because their names are not known as safe.
     public func classify(_ intent: Intent, context: OfferContext, by backend: BackendKind?) async -> RiskAssessment {
-        var site: String?
+        var site: String?, pageLoad: String?
         let rated = await rate(intent, by: backend) { target in
             let found = await resolver.resolve(target, in: context.window)
-            site = found?.site ?? site
+            if let found, found.site != nil { (site, pageLoad) = (found.site, found.pageLoad) }
             return found
         }
         return RiskAssessment(
             level: rated.level, label: rated.label, names: rated.names, identity: rated.identity, surroundings: rated.surroundings,
             isNotProven: rated.isNotProven, isUnnamed: rated.isUnnamed, saves: rated.saves, refusal: rated.refusal, site: site,
-            followsLink: rated.followsLink
+            pageLoad: pageLoad, followsLink: rated.followsLink
         )
     }
 
@@ -201,7 +201,7 @@ private extension RiskTarget {
     /// A plain link that stands alone, and nothing speaks against it but a name that nobody knows. What makes it risky by
     /// its place, its role, its form or a known word keeps its level and asks every time.
     var followsLink: Bool {
-        onlyOpensLink && site != nil && role == "link" && roleOrigin == .native && unproven == nil && alsoActs == []
+        onlyOpensLink && site != nil && pageLoad != nil && role == "link" && roleOrigin == .native && unproven == nil && alsoActs == []
             && inItem == .no && inDialogOrBar == .no && form == nil && !submitsForm && !isDefaultButton
             && visibleText != nil && !texts.isEmpty && !texts.contains { RiskWords.isRisky($0) || RiskWords.closesOrSaves($0) }
             && surroundings.texts != nil && linkAddress.map(RiskWords.isRiskyAddress) != true

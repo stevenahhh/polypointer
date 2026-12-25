@@ -18,12 +18,12 @@ private final class Page: RiskTargetResolving {
 private func link(
     _ label: String = "World news", site: String? = "https://a.test", isLink: Bool = true, identity: String = "l",
     surroundings: Surroundings = .none, unproven: RiskTarget.Unproven? = nil, inItem: RiskTarget.InItem = .no,
-    inDialog: RiskTarget.InDialogOrBar = .no, form: RiskTarget.Form? = nil, role: String = "link", origin: RiskTarget.RoleOrigin = .native, address: String? = nil
+    inDialog: RiskTarget.InDialogOrBar = .no, form: RiskTarget.Form? = nil, role: String = "link", origin: RiskTarget.RoleOrigin = .native, address: String? = nil, load: String? = "1"
 ) -> RiskTarget {
     RiskTarget(
         identity: identity, role: role, roleOrigin: origin, takesInsertedText: false, label: label, visibleText: label,
         surroundings: surroundings, inItem: inItem, inDialogOrBar: inDialog, isSecure: false, isDefaultButton: false, submitsForm: false,
-        form: form, alsoActs: [], unproven: unproven, site: site, onlyOpensLink: isLink, linkAddress: address
+        form: form, alsoActs: [], unproven: unproven, site: site, onlyOpensLink: isLink, linkAddress: address, pageLoad: load
     )
 }
 
@@ -49,7 +49,7 @@ private func link(
 
     /// Everything else asks every time, before and after an answer about links.
     @Test(arguments: [
-        link("Delete account"), link("Log out", unproven: .otherAddress), link(isLink: false), link(site: nil), link("Subscribe"),
+        link("Delete account"), link("Log out", unproven: .otherAddress), link(isLink: false), link(site: nil), link(load: nil), link("Subscribe"),
         link("Cancel"), link("Cancel", inItem: .yes), link("취소", inItem: .yes), link("Close", inItem: .yes), link("Yes", inDialog: .yes), link(inItem: .unknown),
         link("Continue", form: .init(asksPassword: false, asksPayment: true, defaultButtonLabel: nil)), link("Stop server", role: "button", origin: .page),
         link(inDialog: .unknown), link(origin: .page),
@@ -94,15 +94,18 @@ private func link(
         #expect(gate.reasons.count == 2 && backend.performCount == 0)
     }
 
-    /// Any action on another site ends it, not only a link there.
-    @Test func theAnswerEndsWhenThePageMovesToAnotherSite() async throws {
+    /// Also when it went to another page and back between two actions, or loaded again. Without a load nobody is asked once.
+    @Test func theAnswerEndsWithThePageLoad() async throws {
         let page = Page(link()), gate = RecordingGate(), (h, _) = try Self.harness(page, gate), seat = try await h.seat()
         _ = try await h.perform(click, seat)
-        page.show(link(site: "https://b.test"))
-        _ = try await h.perform(.hover(.point(WindowPoint(x: 1, y: 1))), seat)
-        page.show(link())
-        _ = try await h.perform(click, seat)
-        #expect(gate.reasons == [Self.asked, Self.asked])
+        for load in ["2", "2", "1"] {
+            page.show(link(load: load))
+            _ = try await h.perform(click, seat)
+        }
+        #expect(gate.reasons == [Self.asked, Self.asked, Self.asked])
+        page.show(link(load: nil))
+        for _ in 0..<2 { _ = try await h.perform(click, seat) }
+        #expect(gate.reasons.count == 5 && !gate.reasons.suffix(2).contains(Self.asked))
     }
 
     @Test func theAnswerEndsWithAStop() async throws {

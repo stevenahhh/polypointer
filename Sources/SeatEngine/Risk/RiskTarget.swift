@@ -90,6 +90,8 @@ public struct RiskTarget: Hashable, Sendable {
     public let unproven: Unproven?
     /// The site of the page it is in, such as "https://example.com". Nil outside of a page.
     public let site: String?
+    /// Stands for this one load of the page. Another load of the same address has another one, also after going back.
+    public let pageLoad: String?
     /// A press is proven to reach this plain link, which stands in no item, dialog, form or other control, and all that it
     /// does by itself is to open a http or https address of the same site. That can still act, such as logging out, and so
     /// can a script of the page.
@@ -103,7 +105,7 @@ public struct RiskTarget: Hashable, Sendable {
         inDialogOrBar: InDialogOrBar, isSecure: Bool,
         isDefaultButton: Bool, submitsForm: Bool, form: Form?, alsoActs: [RiskTarget]? = nil,
         unproven: Unproven? = nil, mayBeSecret: Bool = false, surroundingsWithValues: Surroundings? = nil,
-        site: String? = nil, onlyOpensLink: Bool = false, linkAddress: String? = nil
+        site: String? = nil, onlyOpensLink: Bool = false, linkAddress: String? = nil, pageLoad: String? = nil
     ) {
         self.identity = identity
         self.role = role
@@ -125,6 +127,7 @@ public struct RiskTarget: Hashable, Sendable {
         self.site = site
         self.onlyOpensLink = onlyOpensLink
         self.linkAddress = linkAddress
+        self.pageLoad = pageLoad
     }
 }
 

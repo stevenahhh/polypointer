@@ -931,6 +931,9 @@ enum PageScript {
         return { ...answer, condition: now.condition };
       };
       let pressedAddress = null;
+      // How often the page was left. A browser can keep it and show it again without loading it.
+      let left = 0;
+      addEventListener('pagehide', () => { left += 1; }, true);
       // The last look, in one answer: `token` is still what it was and what the pointer reaches at `x`, `y`, and
       // `judged` is still what was told about it.
       const confirm = (token, x, y, use, judged) => {
@@ -1104,7 +1107,7 @@ enum PageScript {
           if (told.size > MAX_TOKENS) told.delete(told.keys().next().value);
           hosts = [...beside];
           return { ...facts, token, ...near, beside: hosts.length, words: wordsOf(item.el), wasSecret: everSecure.has(item.el),
-            address: addressOf(item.el), isLink: isPlainLink(item.el), linkAddress: linkAddressOf(item.el),
+            address: addressOf(item.el), isLink: isPlainLink(item.el), linkAddress: linkAddressOf(item.el), left,
             site: location.origin };
         },
         size: () => ({ width: innerWidth, height: innerHeight }),

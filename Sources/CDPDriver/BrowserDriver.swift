@@ -110,6 +110,8 @@ public struct ElementSignals: Hashable, Sendable {
     public let onlyOpensLink: Bool
     /// Path, query and fragment of the address that a link opens. Nil for anything else.
     public let linkAddress: String?
+    /// Stands for this one load of the page: another one after every navigation, also after going back.
+    public let pageLoad: String?
 }
 
 public enum PageReadError: Error, Hashable, Sendable {
@@ -343,7 +345,7 @@ public final class BrowserDriver: Sendable {
                 )
             },
             site: seen["site"]?.string, onlyOpensLink: unproven == nil && seen["isLink"]?.bool == true && seen["site"]?.string?.hasPrefix("http") == true,
-            linkAddress: seen["linkAddress"]?.string
+            linkAddress: seen["linkAddress"]?.string, pageLoad: seen["left"]?.int.map { "\(document.nonce) \($0)" }
         )
     }
 

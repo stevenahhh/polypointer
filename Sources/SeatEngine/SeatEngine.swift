@@ -139,11 +139,11 @@ public actor SeatEngine: CursorStream {
 
     func remember(_ approval: UnusedApproval, for id: SeatID) { seats[id]?.approvalWithOldTexts = approval }
 
-    func mayFollowLinks(on site: String, _ id: SeatID) -> Bool { seats[id]?.linkSite == site }
+    func mayFollowLinks(in load: String, _ id: SeatID) -> Bool { seats[id]?.linkLoad == load }
 
-    func allowLinks(on site: String, for id: SeatID) { seats[id]?.linkSite = site }
+    func allowLinks(in load: String, for id: SeatID) { seats[id]?.linkLoad = load }
 
-    func keepLinks(on site: String, for id: SeatID) { if seats[id]?.linkSite != site { seats[id]?.linkSite = nil } }
+    func keepLinks(in load: String, for id: SeatID) { if seats[id]?.linkLoad != load { seats[id]?.linkLoad = nil } }
 
     /// Whether this approval went unused before. It is told once.
     func takeUnused(_ approval: UnusedApproval, for id: SeatID) -> Bool {
@@ -200,7 +200,7 @@ public actor SeatEngine: CursorStream {
         if seats[id] != nil {
             seats[id]?.lease = nil
             seats[id]?.approvalWithOldTexts = nil
-            seats[id]?.linkSite = nil
+            seats[id]?.linkLoad = nil
             hub.emit(.leased(id, nil))
         }
         nextDeparture += 1
@@ -251,7 +251,7 @@ public actor SeatEngine: CursorStream {
         stopCause = stopCause ?? stopEpoch.first ?? cause
         hub.emit(.stopped(epoch: epoch))
         for (id, seat) in seats {
-            seats[id]?.linkSite = nil
+            seats[id]?.linkLoad = nil
             seat.action?.interrupt(cause)
         }
     }
@@ -444,8 +444,8 @@ private struct Seat {
     var isLosingLease = false
     /// Set until the next prompt for the same kind of action on the same name, or until the lease ends.
     var approvalWithOldTexts: UnusedApproval?
-    /// Where the person lets the agent follow links in the leased window.
-    var linkSite: String?
+    /// The load of the page in the leased window on which the person lets the agent follow links.
+    var linkLoad: String?
 }
 
 /// An approval that was not used because the texts around the target had changed. The identity is left

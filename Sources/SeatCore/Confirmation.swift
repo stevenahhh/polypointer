@@ -8,8 +8,8 @@ public enum RiskLevel: Int, Comparable, Hashable, Sendable {
 public enum ConfirmationReason: Hashable, Sendable {
     case risk(RiskLevel)
     case pointerTakeover
-    /// Whether the agent may follow links on this site in its window without further questions. The answer ends with
-    /// the lease, with a stop, and when the page moves to another site.
+    /// Whether the agent may open plain links of this site on the page in its window without further questions. The answer
+    /// ends with the lease, with a stop, and as soon as the window loads another page or this one again.
     case followLinks(site: String)
 }
 

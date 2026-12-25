@@ -811,7 +811,7 @@ private struct Place {
         let target = RiskTarget(
             identity: "l", role: role, roleOrigin: origin, takesInsertedText: false, label: name, visibleText: name, surroundings: .none,
             inItem: inItem, inDialogOrBar: inDialog, isSecure: false, isDefaultButton: isDefault, submitsForm: submits, form: form, alsoActs: [],
-            site: "https://a.test", onlyOpensLink: isLink
+            site: "https://a.test", onlyOpensLink: isLink, pageLoad: "1"
         )
         return await ElementRiskClassifier(resolver: FakeElements([place: target])).classify(.click(place), context: context).level
     }

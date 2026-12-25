@@ -1,7 +1,7 @@
 import Foundation
 
 /// `sentinel`: watches for human input on behalf of a command that scripts/gui-run runs as a
-/// child (scripts/e2e, CompatSuite), using this app's Input Monitoring grant. The child tags the
+/// child (scripts/e2e), using this app's Input Monitoring grant. The child tags the
 /// events it posts with POLY_EVENT_TAG. Runs until gui-run stops it or exits.
 enum SentinelCommand {
     @MainActor

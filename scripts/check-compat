@@ -1,0 +1,259 @@
+#!/usr/bin/python3 -I
+"""Writes and checks the table of docs/COMPATIBILITY.md from the result files, and fails when they differ.
+
+usage:
+  scripts/check-compat                     check the table
+  scripts/check-compat --update            write the table between its two marks
+  scripts/check-compat --self-test [--checker PATH]
+                                           run the cases of check-compat-cases.py against this checker
+                                           (or PATH)
+  --root DIR                               directory that holds Compat/, Gates/ and docs/ (default: this repository)
+
+Compat/rows.json lists the rows. A row names one part of a gate file in Gates/, which gives its OS build, trials
+and passes, or it is untested and says why. A part with fewer than 50 trials shows no pass rate. It is untested.
+The table cannot say more than the files: check-gates is what checks the gate files themselves.
+Exit 0 when the table matches, 1 when it does not.
+"""
+import argparse
+import json
+import os
+import re
+import sys
+
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+MIN_TRIALS = 50
+CASES = ("click", "text", "scroll", "covered window", "same application")
+EVERY_CASE = "all"  # for an untested row of one application
+BEGIN = "<!-- compat-table:begin -->"
+END = "<!-- compat-table:end -->"
+COLUMNS = ("Application", "Case", "OS build", "Trials", "Pass rate", "Route or reason")
+UNTESTED = "untested"
+GATE_NAME = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*")
+PART_NAME = re.compile(r"[A-Za-z][A-Za-z0-9]*")
+PART_VERDICTS = ("go", "no-go", "untested")
+ROW_FILE = os.path.join("Compat", "rows.json")
+DOC_FILE = os.path.join("docs", "COMPATIBILITY.md")
+
+
+class CompatError(Exception):
+    pass
+
+
+def reject_constant(name):
+    raise ValueError(f"{name} is not allowed")
+
+
+def unique_keys(pairs):
+    found = dict(pairs)
+    if len(found) != len(pairs):
+        raise ValueError("an object repeats a key")
+    return found
+
+
+def load_json(root, name, what):
+    """`name` is relative to the root, and is what messages show: output may be committed."""
+    path = os.path.join(root, name)
+    if os.path.islink(path):
+        raise CompatError(f"{what} {name} is a symlink")
+    try:
+        with open(path, encoding="utf-8") as f:
+            return json.loads(f.read(), parse_constant=reject_constant, object_pairs_hook=unique_keys)
+    except FileNotFoundError:
+        raise CompatError(f"{what} {name} is missing")
+    except UnicodeDecodeError:
+        raise CompatError(f"{name}: not UTF-8")
+    except (ValueError, RecursionError) as error:
+        raise CompatError(f"{name}: not valid JSON ({error})")
+
+
+def is_text(value):
+    return isinstance(value, str) and bool(value.strip())
+
+
+def is_int(value):
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+# --- rows ---------------------------------------------------------------------------------------
+
+def load_rows(root):
+    data = load_json(root, ROW_FILE, "row list")
+    rows = data.get("rows") if isinstance(data, dict) and set(data) == {"rows"} else None
+    if not isinstance(rows, list) or not rows:
+        raise CompatError(f'{ROW_FILE}: needs {{"rows": [...]}} with at least one row')
+    seen = set()
+    for number, row in enumerate(rows, 1):
+        where = f"{ROW_FILE} row {number}"
+        if not isinstance(row, dict):
+            raise CompatError(f"{where}: a row is an object")
+        measured = set(row) == {"application", "case", "route", "from"}
+        if not measured and set(row) != {"application", "case", "untested"}:
+            raise CompatError(f"{where}: a row has application, case and either route and from, or untested")
+        name = f"{row.get('application')} / {row.get('case')}"
+        for key in set(row) - {"from"}:
+            if not is_text(row[key]):
+                raise CompatError(f"{where}: {name} is untested and has no reason" if key == "untested"
+                                  else f"{where}: {key} must be text")
+            if "|" in row[key] or "\n" in row[key] or row[key] != row[key].strip():
+                raise CompatError(f"{where}: {key} must be one trimmed line without '|'")
+        if row["case"] not in CASES and not (row["case"] == EVERY_CASE and not measured):
+            raise CompatError(f"{where}: case must be one of {', '.join(CASES)}, "
+                              f"or {EVERY_CASE} for an untested row")
+        if measured:
+            source = row["from"]
+            if not (isinstance(source, dict) and set(source) == {"gate", "sub"}
+                    and isinstance(source["gate"], str) and GATE_NAME.fullmatch(source["gate"])
+                    and isinstance(source["sub"], str) and PART_NAME.fullmatch(source["sub"])):
+                raise CompatError(f"{where}: from needs a gate name and the name of one of its parts")
+        identity = (row["application"], row["case"], row.get("route", ""))
+        if identity in seen:
+            raise CompatError(f"{where}: {name} repeats an earlier row")
+        seen.add(identity)
+    return rows
+
+
+def load_part(root, source, loaded):
+    """(os build, trials, passes, verdict) of one part of a gate file."""
+    gate = source["gate"]
+    if gate not in loaded:
+        loaded[gate] = load_json(root, f"Gates/{gate}.json", "gate file")
+    recorded = loaded[gate]
+    where = f"Gates/{gate}.json"
+    parts = recorded.get("subVerdicts") if isinstance(recorded, dict) else None
+    part = parts.get(source["sub"]) if isinstance(parts, dict) else None
+    if part is None:
+        raise CompatError(f"{where} has no part {source['sub']}")
+    trials, passes = part.get("trials"), part.get("passes")
+    if not (is_text(recorded.get("osBuild")) and is_int(trials) and is_int(passes) and 0 <= passes <= trials
+            and part.get("verdict") in PART_VERDICTS):
+        raise CompatError(f"{where}: part {source['sub']} needs osBuild, verdict, and trials and passes "
+                          "with 0 <= passes <= trials")
+    return recorded["osBuild"], trials, passes, part["verdict"]
+
+
+def cells_of(rows, root):
+    loaded, found = {}, []
+    for row in rows:
+        if "untested" in row:
+            found.append([row["application"], row["case"], "-", "0", UNTESTED, row["untested"]])
+            continue
+        os_build, trials, passes, verdict = load_part(root, row["from"], loaded)
+        if trials >= MIN_TRIALS:
+            rate, route = f"{passes / trials:.1%} ({passes} passed)", row["route"]
+        else:
+            rate = UNTESTED
+            route = f"{row['route']}; only {trials} trials, {MIN_TRIALS} needed (gate part: {verdict})"
+        found.append([row["application"], row["case"], os_build, str(trials), rate, route])
+    return found
+
+
+# --- the table ----------------------------------------------------------------------------------
+
+def line_of(cells):
+    return "| " + " | ".join(cells) + " |"
+
+
+def table_of(cells):
+    return "\n".join([line_of(COLUMNS), line_of(["---"] * len(COLUMNS))] + [line_of(row) for row in cells])
+
+
+def split_document(text):
+    if text.count(BEGIN) != 1 or text.count(END) != 1 or text.index(BEGIN) > text.index(END):
+        raise CompatError(f"{DOC_FILE} needs the line {BEGIN}, once, then the line {END}, once")
+    head, rest = text.split(BEGIN)
+    body, tail = rest.split(END)
+    return head, body, tail
+
+
+def read_document(root):
+    path = os.path.join(root, DOC_FILE)
+    try:
+        with open(path, encoding="utf-8") as f:
+            return f.read()
+    except FileNotFoundError:
+        raise CompatError(f"{DOC_FILE} is missing")
+    except UnicodeDecodeError:
+        raise CompatError(f"{DOC_FILE}: not UTF-8")
+
+
+def parse_line(line):
+    line = line.strip()
+    return [cell.strip() for cell in line[1:-1].split("|")] if line.startswith("|") and line.endswith("|") else None
+
+
+def problems_of(body, cells):
+    """What differs between the table in the document and the table the files give."""
+    if body == "\n" + table_of(cells) + "\n":
+        return []
+    found = []
+    lines = body.strip("\n").split("\n")
+    parsed = [parse_line(line) for line in lines[2:]]
+    for row in parsed:
+        name = f"{row[0]} / {row[1]}" if row and len(row) == len(COLUMNS) else None
+        if name and row[4] != UNTESTED and row[3].isdigit() and int(row[3]) < MIN_TRIALS:
+            found.append(f"row {name} has {row[3]} trials, fewer than {MIN_TRIALS}, and is not untested")
+        if name and row[4] == UNTESTED and not row[5]:
+            found.append(f"row {name} is untested and has no reason")
+    if parse_line(lines[0]) != list(COLUMNS):
+        found.append("the header of the table is not " + line_of(COLUMNS))
+    if len(parsed) != len(cells):
+        found.append(f"the table has {len(parsed)} rows, the files give {len(cells)}")
+    for row, want in zip(parsed, cells):
+        name = f"{want[0]} / {want[1]}"
+        if row is None or len(row) != len(COLUMNS):
+            found.append(f"row {name}: the line is not a row of {len(COLUMNS)} columns")
+            continue
+        found += [f"row {name}: {column} says {got!r}, the files give {expected!r}"
+                  for column, got, expected in zip(COLUMNS, row, want) if got != expected]
+    return found or ["the table is not what --update writes, though every cell reads right"]
+
+
+def check(root):
+    cells = cells_of(load_rows(root), root)
+    _, body, _ = split_document(read_document(root))
+    return problems_of(body, cells), cells
+
+
+def update(root):
+    cells = cells_of(load_rows(root), root)
+    head, _, tail = split_document(read_document(root))
+    path = os.path.join(root, DOC_FILE)
+    with open(path + ".new", "w", encoding="utf-8") as f:
+        f.write(head + BEGIN + "\n" + table_of(cells) + "\n" + END + tail)
+    os.replace(path + ".new", path)
+    print(f"check-compat: wrote {DOC_FILE}: {len(cells)} rows")
+
+
+def main(argv):
+    parser = argparse.ArgumentParser(prog="check-compat", description=__doc__.split("\n")[0])
+    parser.add_argument("--root", default=REPO)
+    parser.add_argument("--update", action="store_true")
+    parser.add_argument("--self-test", action="store_true")
+    parser.add_argument("--checker", default=os.path.abspath(__file__))
+    args = parser.parse_args(argv)
+    if args.self_test:
+        cases = os.path.join(REPO, "scripts", "check-compat-cases.py")
+        os.execv(sys.executable, [sys.executable, "-I", "-B", cases, os.path.abspath(args.checker)])
+    try:
+        if args.update:
+            update(args.root)
+            return 0
+        problems, cells = check(args.root)
+    except CompatError as error:
+        problems, cells = [str(error)], []
+    except OSError as error:
+        problems, cells = [f"cannot read or write a file ({error.strerror})"], []
+    except (ArithmeticError, AttributeError, LookupError, TypeError, ValueError) as error:
+        problems, cells = [f"malformed data ({type(error).__name__})"], []
+    if problems:
+        print(f"check-compat: FAIL {DOC_FILE}", file=sys.stderr)
+        for problem in problems:
+            print(f"  {problem}", file=sys.stderr)
+        return 1
+    untested = sum(row[4] == UNTESTED for row in cells)
+    print(f"check-compat: ok {len(cells)} rows, {len(cells) - untested} measured, {untested} untested")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

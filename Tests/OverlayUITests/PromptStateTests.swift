@@ -35,7 +35,9 @@ struct PromptStateTests {
         prompt.center.mouseUp(nil, prompt: id, input: prompt.hardware.postedClick())
         #expect(!prompt.surface.state.isClickRefused)
         prompt.click(.approve, input: prompt.hardware.postedClick())
-        #expect(prompt.surface.state.isClickRefused)
+        #expect(prompt.surface.state.refusedClicks == 1)
+        prompt.click(.approve, input: prompt.hardware.postedClick())
+        #expect(prompt.surface.state.refusedClicks == 2)
         prompt.click(.approve)
         #expect(try await answer(task) == .approved)
     }

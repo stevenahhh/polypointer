@@ -181,28 +181,31 @@ struct MenuRenderTests {
     }
 
     @Test func aDrawnStandInOfTheMenu() throws {
-        var cells: [NSView] = []
-        for (index, state) in Self.states.enumerated() {
-            for language in ["en", "ko"] {
-                let view = MenuStandIn(menu(state, language).menu, caption: state.caption)
-                try check(view, "menu-stand-in-\(index)-\(language)", .aqua)
-                cells.append(view)
+        // Menus take the text size of the system and have no setting of their own, so only the looks differ.
+        for look in [NSAppearance.Name.aqua, .darkAqua] + Picture.increasedContrast {
+            var cells: [NSView] = []
+            for (index, state) in Self.states.enumerated() {
+                for language in ["en", "ko"] {
+                    let view = MenuStandIn(menu(state, language).menu, caption: state.caption)
+                    try check(view, "menu-stand-in-\(index)-\(language)", look)
+                    cells.append(view)
+                }
             }
-        }
-        for (name, state, caption) in [
-            ("features", "Every reason", "The submenu of the features"), ("apps", "Two apps asked", "The submenu of the apps that asked to connect"),
-        ] {
-            for language in ["en", "ko"] {
-                let items = menu(try #require(Self.states.first { $0.caption.hasPrefix(state) }), language).menu.items
-                let view = MenuStandIn(try #require(items.lazy.compactMap(\.submenu).first), caption: caption)
-                try check(view, "menu-stand-in-\(name)-\(language)", .aqua)
-                cells.append(view)
+            for (name, state, caption) in [
+                ("features", "Every reason", "The submenu of the features"), ("apps", "Two apps asked", "The submenu of the apps that asked to connect"),
+            ] {
+                for language in ["en", "ko"] {
+                    let items = menu(try #require(Self.states.first { $0.caption.hasPrefix(state) }), language).menu.items
+                    let view = MenuStandIn(try #require(items.lazy.compactMap(\.submenu).first), caption: caption)
+                    try check(view, "menu-stand-in-\(name)-\(language)", look)
+                    cells.append(view)
+                }
             }
+            let rows = stride(from: 0, to: cells.count, by: 4).map { start in
+                (caption: "", views: (start..<start + 4).map { $0 < cells.count ? cells[$0] : NSView() })
+            }
+            try Picture.sheet("menu-stand-in\(look == .aqua ? "" : "-" + look.look)", columns: ["English", "Korean", "English", "Korean"], rows: rows)
         }
-        let rows = stride(from: 0, to: cells.count, by: 4).map { start in
-            (caption: "", views: (start..<start + 4).map { $0 < cells.count ? cells[$0] : NSView() })
-        }
-        try Picture.sheet("menu-stand-in", columns: ["English", "Korean", "English", "Korean"], rows: rows)
     }
 }
 

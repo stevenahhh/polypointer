@@ -31,12 +31,41 @@ struct StartPageTests {
         #expect(!says(.init(permissions: rows()), "Press"))
     }
 
+    private func hasResumeButton(_ content: StartPageView.Content) -> Bool {
+        all(StartPageView(content, text: Localizer(preferences: ["en"]))).contains { ($0 as? NSButton)?.title == "Resume Agents…" }
+    }
+
+    @Test(arguments: [(ShortcutProof.agentsStopped, "Agents were stopped."), (.noAgent, "No agent was connected.")])
+    func thePageSaysThatTheShortcutWorksOnlyAfterItStoppedTheEngine(_ proof: ShortcutProof, _ rest: String) {
+        let symbols = KeyCombination.stopCandidates[0].symbols
+        #expect(says(.init(permissions: rows(), stopShortcut: symbols, shortcutProof: proof), "The shortcut works. \(rest)"))
+        #expect(!says(.init(permissions: rows(), stopShortcut: symbols), "The shortcut works"))
+    }
+
+    /// The way to go on is the one that exists, and it is offered while there is something to resume.
+    @Test func thePageOffersToResumeWhileTheShortcutsStopIsInForce() {
+        let proof = ShortcutProof.agentsStopped
+        #expect(hasResumeButton(.init(permissions: rows(), shortcutProof: proof, isStopped: true)))
+        #expect(!hasResumeButton(.init(permissions: rows(), shortcutProof: proof, isStopped: false)))
+        #expect(!hasResumeButton(.init(permissions: rows(), isStopped: true)))
+    }
+
     @Test(arguments: ["en", "ko"]) func thePageFitsTheSmallestDisplay(language: String) {
         let page = StartPageView(
             .init(permissions: rows(), stopShortcut: KeyCombination.stopCandidates[0].symbols), text: Localizer(preferences: [language])
         )
         let window = NSWindow.frameRect(forContentRect: page.frame, styleMask: [.titled, .closable])
         #expect(window.height <= Fixture.smallestDisplay.visibleFrame.height, "\(window.height)")
+    }
+
+    /// With the line of the shortcut and the way to go on, the page shrinks as the window does when the display is small.
+    @Test(arguments: ["en", "ko"]) func thePageWithTheShortcutsLineStillFitsTheSmallestDisplay(language: String) {
+        let content = StartPageView.Content(
+            permissions: rows(), stopShortcut: KeyCombination.stopCandidates[0].symbols, shortcutProof: .noAgent, isStopped: true)
+        let chrome = NSWindow.frameRect(forContentRect: NSRect(x: 0, y: 0, width: 100, height: 100), styleMask: [.titled, .closable]).height - 100
+        let room = Fixture.smallestDisplay.visibleFrame.height - chrome
+        let page = TextStyles.largest(within: room) { StartPageView(content, text: Localizer(preferences: [language]), styles: $0) }
+        #expect(page.frame.height <= room, "\(page.frame.height)")
     }
 
     /// The end of the app closes the window as well, and says nothing about the person.

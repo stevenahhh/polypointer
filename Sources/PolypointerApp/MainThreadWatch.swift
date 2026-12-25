@@ -16,13 +16,28 @@ final class MainThreadWatch: Sendable {
     private let onHang: @Sendable () -> Void
     private let isEnded = Atomic(false)
     private let ended = DispatchSemaphore(value: 0)
+    private let activity: Activity
+    private let held = Mutex<(any NSObjectProtocol)?>(nil)
+
+    /// What keeps App Nap from slowing the watch down: it would notice a hang only after 2 to 3 s instead of 1 s.
+    struct Activity: Sendable {
+        let begin: @Sendable () -> any NSObjectProtocol
+        let end: @Sendable (any NSObjectProtocol) -> Void
+
+        static let system = Activity(
+            begin: {
+                ProcessInfo.processInfo.beginActivity(options: [.userInitiatedAllowingIdleSystemSleep, .latencyCritical], reason: "watching the main thread while agents are connected")
+            },
+            end: { ProcessInfo.processInfo.endActivity($0) })
+    }
 
     /// `onHang` runs once for each hang, on the thread of the watch.
     init(
         ask: @escaping @Sendable (@escaping @Sendable () -> Void) -> Void = MainThreadWatch.askRunLoop,
-        wait: @escaping EngineControl.Wait, onHang: @escaping @Sendable () -> Void
+        wait: @escaping EngineControl.Wait, activity: Activity = .system, onHang: @escaping @Sendable () -> Void
     ) {
         self.ask = ask
+        self.activity = activity
         self.wait = wait
         self.onHang = onHang
     }
@@ -37,6 +52,18 @@ final class MainThreadWatch: Sendable {
     func end() {
         isEnded.store(true, ordering: .releasing)
         ended.signal()
+        agents(areConnected: false)
+    }
+
+    /// App Nap stays away from the watch only while agents are connected: without them nobody acts, and nothing needs a stop.
+    func agents(areConnected: Bool) {
+        let old: (any NSObjectProtocol)? = held.withLock { held in
+            guard areConnected != (held != nil) else { return nil }
+            let old = held
+            held = areConnected ? activity.begin() : nil
+            return old
+        }
+        if let old { activity.end(old) }
     }
 
     func askOnce() {

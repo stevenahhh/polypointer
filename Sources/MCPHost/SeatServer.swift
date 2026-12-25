@@ -76,18 +76,20 @@ public actor SeatServer {
     private let clock: any EngineClock
     private let awakeClock: any EngineClock
     private let limits: SeatServerLimits
+    private let connectionsChanged: @Sendable (Int) -> Void
     private let log = os.Logger(subsystem: "local.polypointer.app", category: "mcp")
 
     private var phase = Phase.idle
     private var connections: [UInt64: Connection] = [:]
     private var nextConnection: UInt64 = 0
 
+    /// `connectionsChanged` hears the number of open connections after every change, on the actor of the server.
     /// `denyList` must be the one the engine was made with. The server only asks it; nobody can
     /// change it. Windows it denies do not exist for an agent.
     public init(
         engine: SeatEngine, denyList: LeaseDenyList, windows: any WindowListing, observer: any WindowObserving, peers: any PeerVerifying,
         prompt: any LaunchPrompt, clock: any EngineClock = SystemEngineClock(), awakeClock: any EngineClock = AwakeClock(),
-        limits: SeatServerLimits = SeatServerLimits()
+        limits: SeatServerLimits = SeatServerLimits(), connectionsChanged: @escaping @Sendable (Int) -> Void = { _ in }
     ) {
         self.engine = engine
         self.denyList = denyList
@@ -97,6 +99,7 @@ public actor SeatServer {
         self.clock = clock
         self.awakeClock = awakeClock
         self.limits = limits
+        self.connectionsChanged = connectionsChanged
         approvals = LaunchApprovals(prompt: prompt, clock: clock, timeout: limits.promptTimeout)
     }
 
@@ -159,7 +162,9 @@ public actor SeatServer {
             if let refusal = await self.serve(descriptor, id) { self.refuse(descriptor, refusal) }
             close(descriptor)
             self.connections[id] = nil
+            self.connectionsChanged(self.connections.count)
         })
+        connectionsChanged(connections.count)
     }
 
     private func identify(_ id: UInt64, as app: LaunchIdentity) { connections[id]?.app = app }

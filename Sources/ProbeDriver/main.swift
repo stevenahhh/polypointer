@@ -15,7 +15,7 @@ let commands: [String: @MainActor ([String]) async -> Int32] = [
     "seize-gate": SeizeGate.run,
     "catalog": Catalog.run,
     "overlay": Overlay.run,
-    "ax-same-app": AXSameApp.run,
+    "ax-live": AXLive.run,
     "guard": Guard.run,
     "capture": Capture.run,
     "browser-e2e": BrowserE2E.run,

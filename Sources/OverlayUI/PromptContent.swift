@@ -68,7 +68,7 @@ struct PromptContent: Equatable {
             let window = names.directory.describe(request.window)
             let box = AppBox(Self.fields(request, window), width: width, styles: styles, text: text)
             self.box = box
-            reasons = Self.reasons(request, isNameMissing: !box.gaps.isDisjoint(with: [.fieldTarget, .fieldAlso])).map {
+            reasons = Self.reasons(request, gaps: box.gaps).map {
                 Reason(text: text($0), isCaution: $0 == .promptRisky)
             }
             leftOut = Self.leftOut(request.surroundings, text)
@@ -111,7 +111,8 @@ struct PromptContent: Equatable {
     }
 
     /// Why the prompt appears again, what the action does, and how sure it is what the target is.
-    private static func reasons(_ request: ConfirmationRequest, isNameMissing: Bool) -> [Message] {
+    private static func reasons(_ request: ConfirmationRequest, gaps: Set<Message>) -> [Message] {
+        let isNameMissing = !gaps.isDisjoint(with: [.fieldTarget, .fieldAlso])
         // The agent may have gone to the same button of another item, so this speaks only of the earlier approval.
         var reasons: [Message] = request.textsChangedAfterApproval ? [.promptTextsChanged] : []
         var isEffectUnknown = request.isNotProven
@@ -126,7 +127,7 @@ struct PromptContent: Equatable {
         // stands in the box for a target without a name is none.
         let isNameInDoubt = request.isNotProven && !isUnnamed && !request.isUnnamed
         if isEffectUnknown { reasons.append(isNameInDoubt ? .promptNotProven : .promptUnclassified) }
-        if isNameMissing { reasons.append(isUnnamed ? .targetUnnamed : .targetOneUnnamed) }
+        if isNameMissing { reasons.append(isUnnamed ? .targetUnnamed : gaps.contains(.fieldTarget) ? .targetFirstUnnamed : .targetOneUnnamed) }
         return reasons
     }
 
@@ -135,7 +136,7 @@ struct PromptContent: Equatable {
         let isDrag = request.intent == .pointerDrag || request.intent == .html5Drag, isOne = request.names.isEmpty
         // Of several controls each has a line of its own, so none is hidden behind the cut of another.
         let targets: [AppBox.Field] = isOne ? [.init(label: .fieldTarget, style: .target, raws: [request.label])] : [
-            .init(label: .fieldTarget, style: .control, raws: Array(request.names.prefix(1))),
+            .init(label: .fieldTarget, style: .control, raws: Array(request.names.prefix(1)), ifUnread: .targetNoName),
             .init(label: .fieldAlso, style: .control, raws: Array(request.names.dropFirst())),
         ]
         let nearby: Message = isDrag ? .fieldDragEnds : isOne ? .fieldNearby : .fieldNearbySeveral, around = request.surroundings

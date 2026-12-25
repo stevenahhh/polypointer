@@ -513,7 +513,7 @@ private extension Windows {
         ("a folder comes in that is not ticked", "Delete", newRow(isTicked: false), false),
         ("another name of a row that is not ticked", "Delete", value("name2", .text("Documents")), false),
         ("the size of the ticked folder", "Delete", value("size0.0", .text("99 MB")), false),
-        ("another folder is ticked, for a button that sends", "Send", value("box1", .number(1)), false),
+        ("another folder is ticked, for a button that sends", "Send", value("box1", .number(1)), true),
         ("another folder is ticked, for the button of one row", "own2", value("box1", .number(1)), false),
         ("a row of another list is ticked", "Delete", value("otherBox", .number(1)), true),
         ("a row of another list is ticked, for the button of one row", "own2", value("otherBox", .number(1)), false),
@@ -539,8 +539,8 @@ private extension Windows {
     }
 
     /// Only of a list with check boxes the rows that were not read are a reason, also when the limit cut off the
-    /// insides of all rows, and not for a button that sends.
-    @Test(arguments: [(301, 1, true, "window", "Delete", false), (301, 1, false, "window", "Delete", true), (301, 1, true, "window", "Send", true),
+    /// insides of all rows, also for a button that sends.
+    @Test(arguments: [(301, 1, true, "window", "Delete", false), (301, 1, false, "window", "Delete", true), (301, 1, true, "window", "Send", false),
                       (290, 6, true, "window", "Delete", false), (290, 6, false, "window", "Delete", true),
                       (301, 1, true, "sheet", "Delete", false), (301, 1, false, "sheet", "Delete", true)] as [(Int, Int, Bool, String, String, Bool)])
     func aLongListIsAReasonOnlyWithCheckBoxes(rows: Int, columns: Int, hasBoxes: Bool, parent: String, target: String, isKnown: Bool) async throws {

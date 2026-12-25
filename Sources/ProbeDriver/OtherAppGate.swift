@@ -361,7 +361,7 @@ extension FocusTrial {
         }
     }
 
-    private nonisolated static func isButtonAction(_ event: ProbeEvent) -> Bool {
+    nonisolated static func isButtonAction(_ event: ProbeEvent) -> Bool {
         event.kind == "action" && event.string("win") == "B" && event.string("control") == "button"
     }
 

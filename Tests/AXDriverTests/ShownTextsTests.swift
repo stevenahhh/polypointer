@@ -157,7 +157,25 @@ import Testing
     @Test func anAmountOutsideOfTheGroupIsNotShown() async throws {
         app.add(30, "AXGroup")
         app.add(31, "AXTextField", label: "Amount", value: .text("50000"), to: 30)
-        #expect(try await shown([.text("Kim")]).surroundingsWithValues.texts == ["Kim"])
+        let told = try await shown([.text("Kim")]).surroundingsWithValues
+        #expect(told.texts == ["Kim"])
+        // But the prompt says that something is missing.
+        #expect(told.leftOut == 1)
+    }
+
+    /// Its label is shown, so nothing about it is missing.
+    @Test func anEmptyFieldBehindTheShownTextAmountIsNotCountedAsMissing() async throws {
+        let told = try await shown([.text("Amount"), .field(nil, "")]).surroundingsWithValues
+        #expect(told.texts == ["Amount"] && told.leftOut == 0)
+    }
+
+    /// The amounts of other rows are about other items.
+    @Test func theAmountsOfOtherRowsAreNotCountedBesideAButtonInARow() async throws {
+        app.add(30, "AXTable")
+        app.add(31, "AXRow", to: 30)
+        app.add(32, "AXTextField", label: "Amount", value: .text("70"), to: 31)
+        let told = try await shown([.text("Kim")], in: "AXRow", list: "AXTable").surroundingsWithValues
+        #expect(told.texts == ["Kim"] && told.leftOut == 0)
     }
 
     @Test(arguments: [true, false]) func aPopUpButtonInTheGroupIsShownWhereAPlaceIsLeft(isOwn: Bool) async throws {

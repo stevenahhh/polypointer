@@ -139,6 +139,18 @@ private extension RiskControl {
         #expect(await control.assessment(on: surface).level > .safe)
     }
 
+    /// The person approves a money move by its amount, so the values around it are shown like those of a transfer.
+    @Test(arguments: ["Transfer", "송금", "이체", "Withdraw", "출금"])
+    func aMoveOfMoneyShowsTheValuesAround(label: String) async {
+        let withValues = Surroundings(["To: Kim", "Amount: 50000"])
+        let target = RiskTarget(
+            identity: "e1", role: "button", roleOrigin: .native, takesInsertedText: false, label: label, visibleText: "",
+            surroundings: Surroundings(["To", "Amount"]), inItem: .no, inDialogOrBar: .yes, isSecure: false, isDefaultButton: false,
+            submitsForm: false, form: nil, alsoActs: [], surroundingsWithValues: withValues)
+        let assessment = await ElementRiskClassifier(resolver: FakeElements([place: target])).classify(.click(place), context: context, by: .accessibility)
+        #expect(assessment.surroundings.texts == withValues.texts)
+    }
+
     @Test(arguments: [
         RiskControl(label: "저장", isRisky: true, isDefault: true),
         RiskControl(label: "저장", isRisky: true, form: .init(asksPayment: true)),

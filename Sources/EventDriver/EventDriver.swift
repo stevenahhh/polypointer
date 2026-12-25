@@ -86,7 +86,7 @@ public final class EventDriver: InputBackend {
             }
             defer { stopWatch.end() }
             last = try await first.again(until: permit.deadline)
-            let ticket = try verify.authorize(permit, texts: Self.texts)
+            let ticket = try verify.authorize(permit, texts: Self.texts, toPress: true)
             guard flight.beginPosting() else { throw .stopped }
             try verify.click(prepared, ticket)
         case .scroll(let lines):
@@ -115,7 +115,7 @@ public final class EventDriver: InputBackend {
             let step = min(left, Self.linesAtOnce)
             do throws(ActionError) {
                 // Down is negative in an event.
-                try verify.scroll(lines: -step, at: spot, verify.authorize(permit, texts: Self.texts))
+                try verify.scroll(lines: -step, at: spot, verify.authorize(permit, texts: Self.texts, toPress: false))
             } catch {
                 guard left < lines, case .notDispatched = error else { throw error }
                 throw .dispatchedUnverified(Observation("only a part of the way was scrolled"))

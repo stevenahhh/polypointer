@@ -77,8 +77,8 @@ extension TreeOutline {
     }
 
     /// Nearest first when there is a place for each. Otherwise fields with a value come before other texts, and the name
-    /// of the item, which often is its first text, keeps the last place. A field with an amount that has no place then takes
-    /// that of the last other field, and never that of a text.
+    /// of the item, which often is its first text, keeps the last place. When no amount has a place, the first one takes
+    /// that of the field that stands last in the window, and never that of a text.
     /// The first field of the dialog, of the item and of whatever else is around the target stays, since it can be the name.
     private func choose(_ texts: [Candidate], around target: Int, row: Int?, showsValues: Bool) -> [Candidate] {
         // Pop-up buttons are the last ones, and only what is left is theirs.
@@ -106,13 +106,12 @@ extension TreeOutline {
             if let first = fields.first(where: { !texts[$0].isPopUp && inside.contains(texts[$0].index) }) { names.insert(first) }
             next = nodes[group].parent
         }
-        for amount in fields where texts[amount].isAmount && !chosen.contains(amount) {
-            guard chosen.count == most else {
+        if !chosen.contains(where: { texts[$0].isAmount }), let amount = fields.first(where: { texts[$0].isAmount }) {
+            if chosen.count < most {
                 chosen.append(amount)
-                continue
+            } else if let last = fields.last(where: { chosen.contains($0) && !names.contains($0) }), let place = chosen.firstIndex(of: last) {
+                chosen[place] = amount
             }
-            guard let last = chosen.lastIndex(where: { texts[$0].isField && !texts[$0].isAmount && !names.contains($0) }) else { break }
-            chosen[last] = amount
         }
         chosen += texts.indices.filter { texts[$0].isPopUp && !chosen.contains($0) }.prefix(most - chosen.count)
         return chosen.map { texts[$0] }

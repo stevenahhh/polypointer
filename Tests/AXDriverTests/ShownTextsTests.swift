@@ -140,6 +140,19 @@ import Testing
         #expect(told.texts?.contains("Name: Alice") == true && told.leftOut == 1)
     }
 
+    /// One amount is enough. To whom matters as well.
+    @Test(arguments: [["From", "To", "Amount", "Total"], ["출금 계좌", "받는 분", "이체 금액", "총액"]], [true, false])
+    func aSecondAmountDoesNotHideTheRecipient(labels: [String], isInPage: Bool) async throws {
+        let fields = zip(labels, ["110-1", "Alice 220-5", "50000", "50100"]).map { Part.field($0, $1) }
+        let told = try await shown(fields, page: isInPage, by: "Transfer").surroundingsWithValues
+        #expect(told.texts == ["\(labels[0]): 110-1", "\(labels[1]): Alice 220-5", "\(labels[2]): 50000"] && told.leftOut == 1)
+    }
+
+    @Test func anAmountTakesThePlaceOfTheLastFieldInTheWindow() async throws {
+        let told = try await shown([.field("From", "110-1"), .field("To", "Alice"), .field("Date", "today"), .popUp("Amount", "50000")]).surroundingsWithValues
+        #expect(Set(told.texts ?? []) == ["From: 110-1", "To: Alice", "Amount: 50000"] && told.leftOut == 1)
+    }
+
     /// The limit of this form of the prompt.
     @Test func anAmountOutsideOfTheGroupIsNotShown() async throws {
         app.add(30, "AXGroup")

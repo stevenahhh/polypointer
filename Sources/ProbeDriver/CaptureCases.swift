@@ -338,10 +338,17 @@ final class CaptureCases {
                     // A picture from the moment of the other size can end before its lower border.
                     outcome = self.judgeError(shot, isExplained ? errorsAllowed.union([.borderEmpty]) : errorsAllowed, trial)
                 }
-                if shot.image != nil, let closed = last.int("afterNs"),
-                   CaptureRules.isImageAfterClose(change, closed: UInt64(closed), handedOut: shot.endedNs) {
-                    trial.fail(["imageAfterClose": 1])
-                    outcome.pass = false
+                if shot.image != nil, let closed = last.int("afterNs").map(UInt64.init),
+                   CaptureRules.isImageAfterClose(change, closed: closed, handedOut: shot.endedNs) {
+                    outcome.tally["pictures after the close"] = 1
+                    let ms = Double(shot.endedNs - closed) / 1e6
+                    self.summary["latestPictureAfterCloseMs"] = max(ms, self.summary["latestPictureAfterCloseMs"] as? Double ?? 0)
+                    // A picture of another layout was not read, so nothing shows that it holds only the window.
+                    let isOnlyB = outcome.pass && outcome.metrics["changedBefore"] == nil
+                    if !isOnlyB || CaptureRules.isTooLate(closed: closed, handedOut: shot.endedNs) {
+                        trial.fail(["imageAfterClose": 1])
+                        outcome.pass = false
+                    }
                 }
                 if shot.seen.pictureStart == nil { outcome.tally["ended before the picture call"] = 1 }
                 if shot.seen.pictureStart != nil, shot.seen.pictureEnd == nil {

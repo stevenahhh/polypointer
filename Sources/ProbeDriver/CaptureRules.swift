@@ -55,6 +55,12 @@ enum CaptureRules {
         change == "close" && closed <= handedOut
     }
 
+    /// S7: the accepted limit, fixed before screen run 13. Up to here an image after the close passes if it shows
+    /// nothing but the window.
+    static let closeLimitNs: UInt64 = 50_000_000
+
+    static func isTooLate(closed: UInt64, handedOut: UInt64) -> Bool { handedOut > closed + closeLimitNs }
+
     /// S5: the shadow must be what was refused. While normal pictures are refused too, or the refusal has
     /// another reason, the control proves nothing.
     static func isRefusedAsShadow(_ refusal: CaptureMeasurement.Refusal?, normal: (pictures: Int, trials: Int)) -> Bool {
@@ -211,6 +217,7 @@ enum CaptureRules {
             ("a close in a call without an answer", endOfCall("close", answered: nil, givenUp: 9) == 9
                 && endOfCall("close", answered: 7, givenUp: 9) == 7 && endOfCall("resize", answered: nil, givenUp: 9) == nil),
             ("the seven pictures of run 12, one after the close", handedOut.filter { isImageAfterClose("close", closed: 1_000_000_000, handedOut: $0) } == [1_010_700_000]),
+            ("the limit after a close", !isTooLate(closed: 5, handedOut: 50_000_005) && isTooLate(closed: 5, handedOut: 50_000_006)),
             ("an image after a close before or in the call", [3, 7].allSatisfy { isImageAfterClose("close", closed: $0, handedOut: 9) }),
             ("an image before the close, or after another change", !isImageAfterClose("close", closed: 10, handedOut: 9)
                 && !["resize", "resizeBack", "move", "moveDisplay"].contains { isImageAfterClose($0, closed: 3, handedOut: 9) }),

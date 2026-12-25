@@ -351,6 +351,12 @@ final class OverlayPoster {
         return result
     }
 
+    /// The window of ProbeDriver that is on top at a point, or nil. The window server says who owns it.
+    static func ownWindow(at point: CGPoint) -> Int? {
+        let window = windowOnTop(at: point)
+        return frame(of: window, owner: getpid())?.contains(point) == true ? window : nil
+    }
+
     static func windowOnTop(at point: CGPoint) -> Int {
         NSWindow.windowNumber(at: flip(point), belowWindowWithWindowNumber: 0)
     }

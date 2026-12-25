@@ -140,6 +140,17 @@ extension CGEvent {
         CGEvent(mouseEventSource: CGEventSource(stateID: state), mouseType: type, mouseCursorPosition: point, mouseButton: .left)!
     }
 
+    static var scroll: CGEvent {
+        CGEvent(scrollWheelEvent2Source: CGEventSource(stateID: .privateState), units: .line, wheelCount: 1, wheel1: -3, wheel2: 0, wheel3: 0)!
+    }
+
+    /// Also for types that Core Graphics does not name.
+    static func typed(_ type: UInt32) -> CGEvent {
+        let event = move
+        event.type = CGEventType(rawValue: type)!
+        return event
+    }
+
     static func key(_ code: UInt16, isDown: Bool) -> CGEvent {
         CGEvent(keyboardEventSource: CGEventSource(stateID: .privateState), virtualKey: code, keyDown: isDown)!
     }
@@ -149,6 +160,7 @@ extension CGEvent {
         case (.mouseMoved, _): "move"
         case (.leftMouseDragged, _): "drag"
         case (.otherMouseDragged, _): "late"
+        case (.scrollWheel, _): "scroll"
         case (_, .press(let input)): "down \(input.name)"
         default: "event \(type.rawValue)"
         }
@@ -180,7 +192,11 @@ final class FakeHolds: HoldReporting {
         }
     }
 
-    func didRelease(_ hold: HoldID) { record.add("released \(hold.number)") }
+    let released = Signal()
+    func didRelease(_ hold: HoldID) {
+        record.add("released \(hold.number)")
+        released.fire()
+    }
 
     private let hurried = Mutex<[Duration]>([])
     /// How soon the watchdog was told to let go by itself.
@@ -254,10 +270,10 @@ final class FakeValidity: PermitValidity {
         }
     }
 
-    func permit(_ plan: HumanGuard.Plan, deadline: Duration = .seconds(10)) -> ActionPermit {
+    func permit(_ plan: HumanGuard.Plan, deadline: Duration = .seconds(10), textsMustBeUnchanged: Bool = false) -> ActionPermit {
         ActionPermit(
             seat: Self.seat, window: WindowRef(pid: 200, windowID: 10), guardPlan: plan, epoch: 1,
-            deadline: Moment(sinceOrigin: deadline), textsMustBeUnchanged: false, validity: self
+            deadline: Moment(sinceOrigin: deadline), textsMustBeUnchanged: textsMustBeUnchanged, validity: self
         )
     }
 

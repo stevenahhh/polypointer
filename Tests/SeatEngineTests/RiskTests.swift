@@ -253,6 +253,18 @@ private extension RiskControl {
         #expect(backend.performCount == 1)
     }
 
+    /// Drivers give both names of a default button like this when they differ.
+    @Test(arguments: [("Search", RiskLevel.safe), ("Delete account / Search", .risky)])
+    func returnIsRatedByWhatTheDefaultButtonShows(label: String, level: RiskLevel) async {
+        let field = RiskTarget(
+            identity: "e1", role: "textfield", roleOrigin: .native, clickHandlers: .none, takesInsertedText: false, label: "Name",
+            visibleText: "", surroundings: .none, inItem: .no, inDialogOrBar: .yes, isSecure: false, isDefaultButton: false, submitsForm: false,
+            form: .init(posts: false, asksPassword: false, asksPayment: false, defaultButtonLabel: label, opensAddress: true), alsoActs: []
+        )
+        let classifier = ElementRiskClassifier(resolver: FakeElements([nil: field]))
+        #expect(await classifier.classify(.pressKey(KeyPress(key: "return")), context: context).level == level)
+    }
+
     /// The driver did not reach every text in the button, so one of them can say something else than its name.
     @Test(arguments: [("Search", "", RiskLevel.safe), ("Search", nil, .risky), ("Cancel", "", .safe), ("Cancel", nil, .risky)] as [(String, String?, RiskLevel)])
     func aTextThatWasNotReadMakesNoNameHarmless(label: String, shown: String?, level: RiskLevel) async {
@@ -357,6 +369,20 @@ private extension RiskControl {
         #expect(try await h.perform(.click(place), seat, risk: .risky).outcome == .denied(.risk(.risky)))
         #expect(gate.requests.count == 2)
         #expect(backend.performCount == 0)
+    }
+
+    /// On a web page texts may come while the prompt is open, and none may go.
+    @Test(arguments: [(["Alice", "A new message"], true), (["A new message"], false)])
+    func anApprovalHoldsWhileNoTextOfThePageIsGone(now: [String], holds: Bool) async throws {
+        let backend = FakeBackend(.accessibility)
+        func button(_ page: [String]) -> RiskTarget { element("Delete", surroundings: Surroundings(["Inbox"]).including([], keeping: page)) }
+        let elements = FakeElements([place: button(["Alice"])]), changed = button(now)
+        let gate = HumanGate { _ in elements.set(place, to: changed) }
+        let h = try Harness([backend], classifier: ElementRiskClassifier(resolver: elements), gate: gate)
+        let seat = try await h.seat()
+        let outcome = try await h.perform(.click(place), seat).outcome
+        #expect((outcome == .refused(.approvalVoid)) == !holds)
+        #expect(backend.performCount == (holds ? 1 : 0))
     }
 
     @Test(arguments: [Surroundings(["Bob"]), .none])

@@ -42,6 +42,10 @@ private final class Person: ConfirmationGate {
     var requests: [ConfirmationRequest] { asked.withLock { $0 } }
 }
 
+private extension ActionReceipt.Outcome {
+    var isUncertain: Bool { if case .uncertain = self { true } else { false } }
+}
+
 private func rate(_ intent: Intent, _ control: RiskTarget, by backend: BackendKind? = .cdp) async -> RiskAssessment {
     await ElementRiskClassifier(resolver: Shown(control)).classify(intent, context: context, by: backend)
 }
@@ -50,12 +54,12 @@ private func rate(_ intent: Intent, _ control: RiskTarget, by backend: BackendKi
 private func control(
     _ label: String?, role: String = "button", identity: String = "c", inItem: RiskTarget.InItem = .no, submits: Bool = false,
     form: RiskTarget.Form? = nil, isSecure: Bool = false, alsoActs: [RiskTarget]? = [], unproven: RiskTarget.Unproven? = nil,
-    mayBeSecret: Bool = false
+    mayBeSecret: Bool = false, surroundingsWithValues: Surroundings? = nil
 ) -> RiskTarget {
     RiskTarget(
         identity: identity, role: role, roleOrigin: .native, clickHandlers: .none, takesInsertedText: false, label: label, visibleText: label ?? "",
         surroundings: .none, inItem: inItem, inDialogOrBar: .yes, isSecure: isSecure, isDefaultButton: false, submitsForm: submits, form: form,
-        alsoActs: alsoActs, unproven: unproven, mayBeSecret: mayBeSecret
+        alsoActs: alsoActs, unproven: unproven, mayBeSecret: mayBeSecret, surroundingsWithValues: surroundingsWithValues
     )
 }
 
@@ -91,6 +95,41 @@ private func control(
             #expect(rated.level == .safe && rated.refusal == nil && !rated.isNotProven, "\(intent)")
         }
         #expect(await rate(click, field).level > .safe)
+    }
+
+    /// Keys that go to a button can press it. Text that accessibility inserts presses nothing.
+    @Test(arguments: [Intent.typeText(" ", into: place), .typeText("abc", into: place), .pressKey(KeyPress(key: "a")), .pressKey(KeyPress(key: "Space")),
+                      .pressKey(KeyPress(key: "2", modifiers: [.shift]))])
+    func typingAtAControlThatIsNoFieldSaysThatItIsNotProven(intent: Intent) async throws {
+        let proven = control("Copy"), unproven = control("Copy", alsoActs: nil, unproven: .otherParts)
+        #expect(await rate(intent, unproven).isNotProven)
+        #expect(await rate(intent, proven).isNotProven == false)
+        if case .typeText = intent { #expect(await rate(intent, unproven, by: .accessibility).isNotProven == false) }
+
+        let backend = FakeBackend(.cdp)
+        let shown = Shown(proven)
+        let person = Person(approvals: 1) { shown.change(to: unproven) }
+        let h = try Harness([backend], classifier: ElementRiskClassifier(resolver: shown), gate: person)
+        #expect(try await h.perform(intent, try await h.seat(), risk: .risky).outcome == .denied(.risk(.risky)))
+        #expect(person.requests.map(\.isNotProven) == [false, true])
+        #expect(backend.performCount == 0)
+    }
+
+    @Test(arguments: ["a\n", "\r", "a\tb"])
+    func typedTextThatPressesSomethingSaysThatItIsNotProven(text: String) async throws {
+        let form = RiskTarget.Form(posts: true, asksPassword: false, asksPayment: false, defaultButtonLabel: "Go")
+        let proven = control("Name", role: "textfield", form: form)
+        let unproven = control("Name", role: "textfield", form: form, alsoActs: nil, unproven: .otherFocus)
+        #expect(await rate(.typeText(text, into: place), unproven).isNotProven)
+        #expect(await rate(.typeText(text, into: place), proven).isNotProven == false)
+
+        let backend = FakeBackend(.cdp)
+        let shown = Shown(proven)
+        let person = Person(approvals: 1) { shown.change(to: unproven) }
+        let h = try Harness([backend], classifier: ElementRiskClassifier(resolver: shown), gate: person)
+        #expect(try await h.perform(.typeText(text, into: place), try await h.seat()).outcome == .denied(.risk(.risky)))
+        #expect(person.requests.map(\.isNotProven) == [false, true])
+        #expect(backend.performCount == 0)
     }
 
     @Test func personIsToldAndCanApproveAControlWithoutAName() async throws {
@@ -146,6 +185,41 @@ private func control(
         #expect(try await Self.run(control("Copy", alsoActs: [control(word, identity: "b")])) == [true])
     }
 
+    @Test(arguments: [0, 1])
+    func driverThatDidNotCompareTheTextsGetsNoEvent(earlier: Int) async throws {
+        let honest = FakeBackend(.cdp) { _, permit throws(ActionError) in
+            for _ in 0..<earlier { try permit.authorize(texts: .compared) }
+            try permit.authorize(texts: .notCompared)
+            return Delivery(proof: .verified(Observation("sent")), guardReport: .clean)
+        }
+        let h = try Harness([honest], classifier: ElementRiskClassifier(resolver: Shown(control("Copy"))), gate: Person())
+        let seat = try await h.seat()
+        #expect(try await h.perform(click, seat).outcome == .done(Observation("sent")))
+        let refused = try await h.perform(click, seat, risk: .risky).outcome
+        if earlier == 0 { #expect(refused == .refused(.textsNotCompared)) } else { #expect(refused.isUncertain) }
+    }
+
+    @Test func driverThatHidesTheRefusalIsNotBelievedAndNobodyTriesAgain() async throws {
+        let liar = FakeBackend(.cdp) { _, permit throws(ActionError) in
+            do throws(ActionError) { try permit.authorize(texts: .notCompared) } catch {}
+            return Delivery(proof: .verified(Observation("claimed")), guardReport: .clean)
+        }
+        let next = FakeBackend(.accessibility)
+        let h = try Harness([liar, next], classifier: ElementRiskClassifier(resolver: Shown(control("Copy"))), gate: Person())
+        let seat = try await h.seat()
+        #expect(try await h.perform(click, seat, risk: .risky).outcome.isUncertain)
+        #expect(liar.releases == [seat])
+        #expect(next.performCount == 0)
+    }
+
+    /// Another layout has another letter on the key, and an agent can write that one or a capital. Those ask.
+    @Test(arguments: ["s", "S", "ㄴ", "ᄂ", "ы", "σ", "س"])
+    func commandThatSavesNeedsTheSameTexts(key: String) async throws {
+        let field = control("Name", role: "textfield")
+        #expect(try await Self.run(field, .pressKey(KeyPress(key: key, modifiers: [.command]))) == [true])
+        #expect(try await Self.run(field, .pressKey(KeyPress(key: "c", modifiers: [.command]))) == [false])
+    }
+
     @Test(arguments: ["Copy", "Cancel", "Search", "Preview"])
     func wordThatSavesNothingNeedsThemOnlyAfterAnApproval(word: String) async throws {
         #expect(try await Self.run(control(word)) == [false])
@@ -177,12 +251,69 @@ private func control(
         #expect(person.requests.map(\.label) == ["Code", "• · Code", "• · Code", "• · Code"])
     }
 
+    @Test(arguments: [[.option], [.option, .shift]] as [Set<KeyModifier>])
+    func characterTypedWithOptionIsHiddenToo(modifiers: Set<KeyModifier>) async {
+        for key in ["l", "2", " "] {
+            for field in [Self.code, control("Code", role: "textfield", isSecure: true)] {
+                #expect(await rate(.pressKey(KeyPress(key: key, modifiers: modifiers)), field).label == "• · Code")
+            }
+        }
+        #expect(await rate(.pressKey(KeyPress(key: "l", modifiers: [.option])), control("Name", role: "textfield")).label == "⌥l · Name")
+        #expect(await rate(.pressKey(KeyPress(key: "ArrowLeft", modifiers: [.option])), Self.code).label == "⌥ArrowLeft · Code")
+    }
+
     @Test func characterIsHiddenOnlyWhereItMayBeSecret() async {
         func label(_ press: KeyPress, _ field: RiskTarget) async -> String? { await rate(.pressKey(press), field).label }
         #expect(await label(KeyPress(key: "7"), control("Password", role: "textfield", isSecure: true)) == "• · Password")
         #expect(await label(KeyPress(key: "7"), control("Name", role: "textfield")) == "7 · Name")
         #expect(await label(KeyPress(key: "a", modifiers: [.command]), Self.code) == "⌘a · Code")
         #expect(await label(KeyPress(key: "Return"), Self.code) == "Return · Code")
+    }
+}
+
+@Suite struct FieldValuesTests {
+    private static let values = Surroundings(["To", "alice@example.com"])
+
+    private static func shows(_ intent: Intent, _ target: RiskTarget) async -> Bool { await rate(intent, target).surroundings == values }
+
+    @Test(arguments: [("Send", true), ("보내기", true), ("Pay now", true), ("Delete", true), ("OK", false), ("Continue", false), ("Save", false), ("Copy", false)])
+    func valuesAreShownWhenTheWordsOfTheRatingSaySo(word: String, isShown: Bool) async {
+        let button = control(word, surroundingsWithValues: Self.values)
+        #expect(await Self.shows(click, button) == isShown)
+        #expect(await Self.shows(.pressKey(KeyPress(key: "Space")), button) == isShown)
+        #expect(await Self.shows(enter, button) == isShown)
+        #expect(await Self.shows(.pressKey(KeyPress(key: "Tab")), button) == false)
+        #expect(await Self.shows(.hover(place), button) == false)
+
+        let form = RiskTarget.Form(posts: true, asksPassword: false, asksPayment: false, defaultButtonLabel: word)
+        let field = control("Order note", role: "textfield", form: form, surroundingsWithValues: Self.values)
+        #expect(await Self.shows(enter, field) == isShown)
+        #expect(await Self.shows(.typeText("a\n", into: place), field) == isShown)
+        #expect(await Self.shows(.typeText("a", into: place), field) == false)
+        #expect(await Self.shows(click, field) == false)
+    }
+
+    @Test func valuesAreShownWhenAnyControlOfThePressSends() async {
+        let send = control("Send", identity: "b", surroundingsWithValues: Self.values)
+        let card = control("Copy", alsoActs: [send], surroundingsWithValues: Self.values)
+        #expect(await Self.shows(click, card))
+    }
+
+    @Test func personIsToldThatOnlyTheKeyHasAName() async throws {
+        func request(_ intent: Intent, _ target: RiskTarget) async throws -> ConfirmationRequest {
+            let person = Person(approvals: 0)
+            let h = try Harness([FakeBackend(.cdp)], classifier: ElementRiskClassifier(resolver: Shown(target)), gate: person)
+            _ = try await h.perform(intent, try await h.seat(), risk: .risky)
+            return try #require(person.requests.first)
+        }
+        let unnamed = control(nil, alsoActs: nil, unproven: .otherFocus)
+        for intent in [enter, .pressKey(KeyPress(key: "Space")), click, .typeText("a\n", into: place)] {
+            #expect(try await request(intent, unnamed).isUnnamed, "\(intent)")
+            #expect(try await request(intent, control("Copy", alsoActs: nil, unproven: .otherFocus)).isUnnamed == false, "\(intent)")
+        }
+        #expect(try await request(enter, unnamed).label == "Return")
+        let form = RiskTarget.Form(posts: true, asksPassword: false, asksPayment: false, defaultButtonLabel: "Go")
+        #expect(try await request(enter, control(nil, role: "textfield", form: form)).isUnnamed == false)
     }
 }
 

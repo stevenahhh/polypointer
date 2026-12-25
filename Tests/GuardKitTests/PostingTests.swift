@@ -12,7 +12,7 @@ import Testing
     private var verify: VerifyOnlyGuard { VerifyOnlyGuard(person: person, hands: hands, clock: clock) }
 
     private func authorize(_ plan: HumanGuard.Plan = .verifyOnly) throws(ActionError) {
-        _ = try verify.authorize(validity.permit(plan))
+        _ = try verify.authorize(validity.permit(plan), texts: .compared)
     }
 
     @Test func handsThatPressSomethingOrAreNotKnownRefuse() throws {
@@ -26,6 +26,15 @@ import Testing
         person.now { $0.isPressing = false }
         try authorize()
         #expect(validity.events == 2)
+    }
+
+    @Test func theBackendAnswersForTheTexts() throws {
+        #expect(throws: ActionError.notDispatched(.textsNotCompared)) {
+            _ = try verify.authorize(validity.permit(.verifyOnly, textsMustBeUnchanged: true), texts: .notCompared)
+        }
+        #expect(validity.events == 0)
+        _ = try verify.authorize(validity.permit(.verifyOnly, textsMustBeUnchanged: true), texts: .compared)
+        #expect(validity.events == 1)
     }
 
     @Test func theEngineStillDecides() {
@@ -47,7 +56,7 @@ import Testing
     /// Posts with one ticket, after `between`.
     private func post(_ event: CGEvent, hold: HoldID? = nil, between: () -> Void = {}) -> ActionError? {
         do throws(ActionError) {
-            let ticket = try verify.authorize(validity.permit(.verifyOnly), hold: hold)
+            let ticket = try verify.authorize(validity.permit(.verifyOnly), texts: .compared, hold: hold)
             between()
             try verify.post(event, ticket)
             return nil
@@ -75,14 +84,6 @@ import Testing
         person.now { $0.held = [.left] }
         verify.letGo(.left, in: .session)
         #expect(hands.record.all == [])
-    }
-
-    /// After an approval. Nobody has said yet that the texts were compared.
-    @Test func noEventGoesOutWhileTheTextsMustBeUnchanged() {
-        #expect(throws: ActionError.notDispatched(.surroundingsChanged)) {
-            _ = try verify.authorize(validity.permit(.verifyOnly, textsMustBeUnchanged: true))
-        }
-        #expect(validity.events == 0)
     }
 
     @Test func onlyWhatIsOnTheListIsPosted() {

@@ -115,19 +115,23 @@ final class ActionValidity: PermitValidity {
         }
     }
 
-    func authorizeEvent(deadline: Moment) throws(ActionError) {
+    func authorizeEvent(deadline: Moment, unless refusal: ActionError?) throws(ActionError) {
         let expired = clock.now >= deadline
         guard let admission = state.withLock({ $0.admission }) else { throw .stopped }
         let loss = focusLoss(since: admission)
         try state.withLock { state throws(ActionError) in
-            if let refusal = state.refusal ?? state.sealed ?? (expired ? .deadline : nil) {
-                state.refusal = refusal
-                throw refusal
+            if let earlier = state.refusal ?? state.sealed ?? (expired ? .deadline : nil) {
+                state.refusal = earlier
+                throw earlier
             }
             if let loss {
                 state.focusLoss = loss
                 state.refusal = .stopped
                 throw .stopped
+            }
+            if let refusal {
+                state.refusal = refusal
+                throw refusal
             }
             state.events += 1
         }

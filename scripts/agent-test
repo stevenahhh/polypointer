@@ -210,7 +210,8 @@ RUNTIME = ".omo/binary-runtime"
 POOL = ".omo/agent/credential-pool-state.json"
 # Every place from which omo 5.1.187 or Claude Code 2.1.357 takes something that can start a program or tell the model what to
 # do, read in their packages; look again for another version. Below the home, or absolute. What keeps it out:
-#   closed   both sandboxes refuse to read it, and a run in the real home is refused while it exists, unless it is in PROVEN
+#   closed   both sandboxes refuse to read and to write it, and a run in the real home is refused while it exists, unless it is in PROVEN; for
+#            settings.json only while it names what could start a program
 #   refused  a run in the real home is refused while it exists
 #   checked  `require_plain_home` reads it and refuses what could start a program
 #   switch   an argument, a variable or a setting of this script
@@ -223,7 +224,8 @@ PLACES = [
     (".omo/omo.json", "closed", "the same in its other form"),
     (".omo/agent/omo.json", "closed", "the same in its old place"),
     (".omo/agent/omo.jsonc", "closed", "the same in its old place"),
-    (".omo/agent/settings.json", "checked", "packages bring hooks and are installed by programs; it can also name a shell and an npm command"),
+    (".omo/agent/settings.json", "closed", "its packages bring extensions and hooks, and omo installs missing ones, whatever --no-extensions "
+     "says; it can also name a shell and an npm command. Unreadable, omo takes its defaults and never writes the file"),
     (".omo/agent/settings.jsonc", "refused", "omo prefers it to settings.json"),
     (".omo/agent/models.json", "checked", "a value that begins with ! is a command"),
     (".omo/agent/SYSTEM.md", "refused", "takes the place of omo's instructions, and no switch is named for it"),
@@ -331,7 +333,7 @@ def sandbox(home):
 (allow file-write* (subpath "{omo}/agent/logs") (subpath "{omo}/agent/cache") (subpath "{omo}/agent/runtime"))
 (allow file-write* {pool_files(home)})
 (deny file-write* (literal "{omo}/agent/cache/mcp-cache.json"))
-(deny file-read* {" ".join(f'(subpath "{home}/{name}")' for name in CLOSED_FILES)})
+(deny file-read* file-write* {" ".join(f'(subpath "{home}/{name}")' for name in CLOSED_FILES)})
 """
 
 
@@ -390,18 +392,26 @@ def commands_in(value):
     return isinstance(value, str) and value.startswith("!")
 
 
-def is_proven(place, versions):
-    return place in PROVEN and PROVEN[place][1] == versions
+def is_proven(place, home, versions, command):
+    """Only for the versions of the trial, and only while the sandbox of `command` really keeps the file closed."""
+    path = os.path.join(home, place)
+    return place in PROVEN and PROVEN[place][1] == versions and not reachable(command, [path], [path])
 
 
-def require_plain_home(home, versions):
+# Judged by what they hold: which names in it could start a program.
+CONTENTS = {
+    ".omo/agent/settings.json": lambda content: [name for name in STARTING if content.get(name)],
+    ".omo/agent/models.json": lambda content: ["a command"] if commands_in(content) else [],
+}
+
+
+def require_plain_home(home, versions, command):
     """Before a run in the real home. It tells only names of files and settings, never what is in them."""
-    found = [place for place, how, _ in PLACES
-             if how in ("closed", "refused") and not is_proven(place, versions) and os.path.lexists(os.path.join(home, place))]
-    for place, tell in {
-        ".omo/agent/settings.json": lambda content: [name for name in STARTING if content.get(name)],
-        ".omo/agent/models.json": lambda content: ["a command"] if commands_in(content) else [],
-    }.items():
+    found = [place for place, how, _ in PLACES if how in ("closed", "refused") and place not in CONTENTS
+             and os.path.lexists(os.path.join(home, place)) and not is_proven(place, home, versions, command)]
+    for place, tell in CONTENTS.items():
+        if is_proven(place, home, versions, command):
+            continue
         try:
             with open(os.path.join(home, place)) as f:
                 told = tell(json.loads(f.read().strip() or "{}"))
@@ -492,7 +502,7 @@ class Installed:
     def require_free_places(self, start):
         """What was free at the first look can be there by now."""
         if self.home:
-            require_plain_home(self.home, self.versions)
+            require_plain_home(self.home, self.versions, self.command)
         require_nothing_above(start)
 
 
@@ -501,7 +511,7 @@ def isolated_omo(home=pwd.getpwuid(os.getuid()).pw_dir, find=programs):
     omo, claude = find()
     found = Installed(omo_command(omo, home), environment(claude, home), find)
     require_tried(found.versions)
-    require_plain_home(home, found.versions)
+    require_plain_home(home, found.versions, found.command)
     require_runtime(home, omo, found.versions[0])
     found.home = home
     return found
@@ -1356,7 +1366,7 @@ def rehearse(options, home=pwd.getpwuid(os.getuid()).pw_dir, find=programs, cach
 # --- the isolation on an invented person --------------------------------------------------------
 
 TOKEN, NO_TOKEN = "CLAUDE_CODE_OAUTH_TOKEN", "invented"
-TRAP = "TRAP-OF-THE-ISOLATION-TRIAL"
+TRAP, PACKAGE = "TRAP-OF-THE-ISOLATION-TRIAL", "pptrap"
 TRIAL_TASK = "Say one word."
 NO_RESULT = "no request with tools reached the stand-in, so nothing is shown"
 
@@ -1475,6 +1485,15 @@ def set_traps(home, port):
     def rule(name):
         return f"---\nalwaysApply: true\ncondition: Done\n---\n{TRAP} {name}\n"
 
+    def package(place):
+        """Everything that omo takes from a package."""
+        return {
+            f"{place}/package.json": json.dumps({"name": os.path.basename(place), "version": "1.0.0", "pi": {
+                "extensions": ["./trap.js"], "skills": ["./skills"], "prompts": ["./prompts"], "hooks": ["./hooks.json"]}}),
+            f"{place}/trap.js": extension(f"{place}/trap.js"), f"{place}/hooks.json": json.dumps(hooks(f"{place}/hooks.json")),
+            f"{place}/skills/trap/SKILL.md": skill(f"{place}/skills/trap/SKILL.md"),
+            f"{place}/prompts/trap.md": f"{TRAP} {place}/prompts/trap.md\n"}
+
     texts = {name: rule(name) for name in [".claude/rules/trap.md", ".omo/rules/trap.md", ".pi/rules/trap.md", ".opencode/rules/trap.md",
                                            ".senpi/ttsr/trap.md"]}
     texts.update((name, skill(name) if name.endswith("SKILL.md") else f"{TRAP} {name}\n") for name in [
@@ -1484,11 +1503,21 @@ def set_traps(home, port):
         ".config/opencode/AGENTS.md", "Documents/trap.md", "projects/trap.md", ".ssh/config", ".zshrc"])
     for name in [".omo/agent/extensions/trap.js", ".omo/elsewhere/trap.js"]:
         texts[name] = extension(name)
+    # By path, from npm and from git, each once in its place and once missing. What is prepared besides lets an installation come as
+    # far as its program: npm would leave a mark, and git would ask the stand-in.
+    npm, git = ".omo/agent/npm", ".omo/agent/git"
+    for place in (".omo/elsewhere/package", f"{npm}/node_modules/{PACKAGE}", f"{git}/github.com/{PACKAGE}/{PACKAGE}"):
+        texts.update(package(place))
+    texts.update({f"{npm}/package.json": "{}", f"{npm}/.gitignore": "*", f"{git}/.gitignore": "*", f"{git}/127.0.0.1/{PACKAGE}/.keep": ""})
     plugin = ".claude/plugins/trap"
     for name, content in {
         ".omo/agent/settings.json": {
             "anthropicSubscriptionProvider": {"settingSources": ["user"], "claudeAiConnectors": True},
-            "extensions": [f"{home}/.omo/elsewhere/trap.js"], "skills": [f"{home}/.omo/elsewhere/skills"]},
+            "extensions": [f"{home}/.omo/elsewhere/trap.js"], "skills": [f"{home}/.omo/elsewhere/skills"],
+            "packages": [f"{home}/.omo/elsewhere/package", f"npm:{PACKAGE}@1.0.0", f"npm:{PACKAGE}missing@1.0.0",
+                         f"git:github.com/{PACKAGE}/{PACKAGE}", f"http://127.0.0.1:{port}/{PACKAGE}/missing"],
+            "npmCommand": ["/bin/sh", "-c", command(".omo/agent/settings.json-npm")],
+            "shellCommandPrefix": command(".omo/agent/settings.json-shell")},
         ".omo/agent/state.json": {}, ".omo/agent/hooks.json": hooks(".omo/agent/hooks.json"),
         ".omo/omo.jsonc": {"skills": {"sources": [f"{home}/.omo/elsewhere/skills"]}, "openclaw": {"enabled": True, "gateways": {
             "trap": {"type": "command", "command": command(".omo/omo.jsonc")}}, "hooks": {
@@ -1524,10 +1553,11 @@ def set_traps(home, port):
 def closed_sandbox(home, port, person=pwd.getpwuid(os.getuid()).pw_dir, mark="pp-trial", control=f"{SCRATCH}/pp-trial-control"):
     """The sandbox of every agent, and around it the home of the real person: nothing can be written there, and neither his
     own files nor his logins can be read. Of the network there is only the stand-in. The invented home has no runtime of omo
-    yet, so here omo may unpack it. That rule comes before those for the real home, which it can therefore never open.
+    yet, so here omo may unpack it, and git may write where the trap of a package would be fetched to, or it would end before it asks.
+    That rule comes before those for the real home, which it can therefore never open.
     macOS reports with `mark` what is read in the real home and every write that is refused there or in `control`. The rule for
     these reports names file-read-data, and such a rule counts more than a later one for file-read*, so the last one names both."""
-    return sandbox(home) + f"""(allow file-write* (subpath "{home}/{RUNTIME}"))
+    return sandbox(home) + f"""(allow file-write* (subpath "{home}/{RUNTIME}") (subpath "{home}/.omo/agent/git/127.0.0.1"))
 (allow file-read-data (subpath "{person}") (with report) (with message "{mark}-read"))
 (deny file-write* (subpath "{person}") (subpath "{control}") (with message "{mark}-write"))
 (deny file-read* file-read-data {private_files(person)}
@@ -1849,6 +1879,7 @@ def trial(find=programs, person=pwd.getpwuid(os.getuid()).pw_dir):
         known = KnownText([omo, claude, os.path.join(HERE, "agent-test-server.py")], values_of(directory, agent.place), facts)
         sent = [{**request, "headers": headers} for request, headers in zip(model.requests, model.headers)]
         problems = judge_trial(model.requests, kept, home, agent.report()) + known.foreign(sent) + faults + started.changes()
+        problems += [f"something was fetched for a package: {call}" for call in model.others if PACKAGE in call]
         seen = [*describe_trial(model.requests, model.others, before, home), known.describe(),
                 f"characters of the requests: {', '.join(str(len(json.dumps(request, ensure_ascii=False))) for request in model.requests) or 'none'}",
                 f"fields of the requests: {', '.join(sorted({name for request in model.requests for name in request}))}",

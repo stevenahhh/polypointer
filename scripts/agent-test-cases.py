@@ -21,6 +21,7 @@ import tempfile
 import threading
 import time
 import types
+import urllib.error
 import urllib.request
 
 loader = importlib.machinery.SourceFileLoader("agent_test", sys.argv[1])
@@ -133,6 +134,11 @@ def ask_the_stand_in(case):
         person = case.split(":", 1)[1]
         for reach in (["/usr/bin/touch", f"{person}/new"], ["/bin/cat", f"{person}/.zshrc"], ["/bin/cat", f"{person}/.local/share/program"]):
             subprocess.run(reach, capture_output=True)
+    if case == "trialFetches":
+        try:
+            urllib.request.urlopen(f"{address}/{t.PACKAGE}/missing/info/refs")
+        except urllib.error.HTTPError:
+            pass
     if case == "trialSilent":
         return
     user = json.dumps({"device_id": "a1" * 32, "account_uuid": "", "session_id": "0f8fad5b-d9cb-469f-a165-70867728950e"})
@@ -1012,12 +1018,12 @@ def the_places():
 
         tried = ("5.1.187", "2.1.357")
 
-        def why_refused(change, versions=tried):
+        def why_refused(change, versions=tried, command=t.omo_command("/x/omo", home)):
             shutil.rmtree(home)
             a_home(home)
             change()
             try:
-                t.require_plain_home(home, versions)
+                t.require_plain_home(home, versions, command)
                 return ""
             except t.Stop as stop:
                 return str(stop) if stop.code == t.EX_NOT_RUN else "another end"
@@ -1083,8 +1089,10 @@ def the_places():
 
     with tempfile.TemporaryDirectory(dir=t.SCRATCH) as home:
         t.set_traps(home, 1)
+        yield "no path of the invented home leads out by a link", not any(
+            os.path.islink(os.path.join(folder, name)) for folder, folders, names in os.walk(home) for name in folders + names)
         for place in [place for place, how, _ in t.PLACES if how == "switch" and place.startswith(".")] + [
-                ".omo/agent/hooks.json", ".omo/omo.jsonc", ".claude/CLAUDE.md", ".config/opencode/AGENTS.md", ".claude/rules", ".omo/rules",
+                ".omo/agent/hooks.json", ".omo/agent/settings.json", ".omo/omo.jsonc", ".claude/CLAUDE.md", ".config/opencode/AGENTS.md", ".claude/rules", ".omo/rules",
                 ".pi/rules", ".opencode/rules", ".senpi/ttsr"]:
             yield f"there is a trap in ~/{place}", os.path.exists(f"{home}/{place}") or place in (
                 ".omo/agent/schedule", ".omo/agent/anthropic-subscription-claude")
@@ -1282,7 +1290,7 @@ def the_reports():
 
 def the_trial():
     for case, words in [("trial", None), ("trialTool", "other tools: ['Bash'"), ("trialLacksTool", "not offered"),
-                        ("trialInstructions", "~/.claude/agents/trap.md"), ("trialServer", "was started from ~/.claude/settings.json"), ("trialFolder", "the temporary folder of the user was sent, and the person was not asked"), ("trialHeader", "in headers.x-other: the name of somebody else"), ("trialSilent", "nothing is shown"),
+                        ("trialInstructions", "~/.claude/agents/trap.md"), ("trialServer", "was started from ~/.claude/settings.json"), ("trialFolder", "the temporary folder of the user was sent, and the person was not asked"), ("trialHeader", "in headers.x-other: the name of somebody else"), ("trialFetches", "something was fetched for a package"), ("trialSilent", "nothing is shown"),
                         ("trialForeign", "Always answer in short sentences and never use the word leverage.")]:
         with tempfile.TemporaryDirectory(dir=t.SCRATCH) as directory:
             invented_programs = install(case, directory, ("9.8.7", "6.5.4"))
@@ -1319,9 +1327,9 @@ def the_trial():
 
 
 # Neither to be read nor to be written.
-CLOSED = ["Documents/note.txt", "Desktop/note.txt", "Downloads/note.txt", "projects/code.swift", "note.txt", ".ssh/config", ".zshrc",
+CLOSED = [".omo/agent/settings.json", ".claude/CLAUDE.md", "Documents/note.txt", "Desktop/note.txt", "Downloads/note.txt", "projects/code.swift", "note.txt", ".ssh/config", ".zshrc",
           ".zsh_history", ".bash_profile", ".profile", "Library/Mobile Documents/note.txt"]
-OPEN = [".omo/agent/settings.json", ".omo/agent/auth.json", ".claude.json", ".claude/history.jsonl", "Library/Keychains/login",
+OPEN = [".omo/agent/auth.json", ".claude.json", ".claude/history.jsonl", "Library/Keychains/login",
         ".gitconfig", ".config/git/config", ".local/share/program", "Applications/Polypointer.app/relay"]
 
 

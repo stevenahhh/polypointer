@@ -16,6 +16,8 @@ extension AccessibilityDriver {
     /// element also during the few reads about the person, and a text of its item also during the reads
     /// of the rest of the item. Nil when there is nothing to do.
     ///
+    /// Before an event the texts around the target come last of all, after the person.
+    ///
     /// With `mustBeUnchanged` both looks also compare the texts of the `Section` of the target with those of the
     /// last rating, and without a rating nothing begins.
     func look(
@@ -31,8 +33,7 @@ extension AccessibilityDriver {
             var needsCommands = false
             if case .press? = (try? gathered.get())?.act { needsCommands = maySendCommand(target) }
             if case .clickByEvent = operation { needsCommands = clickMaySendCommand(target) }
-            if let section = first?.basis.section { try checkSection(section, of: target) }
-            let textsReadAt = clock.now
+            if !operation.isByEvent, let section = first?.basis.section { try checkSection(section, of: target) }
             // An element that is another one by now is stale, whatever else was wrong with it.
             let content = try check(target, root: root, evidence: (try? gathered.get())?.basis.evidence ?? [], mustBeUnchanged: mustBeUnchanged)
             guard let facts = try gathered.get() else { return nil }
@@ -47,8 +48,11 @@ extension AccessibilityDriver {
                 guard !human.mayBeInFront else { throw Problem.commandGoesElsewhere }
                 needsMain = true
             }
+            // An event waits for a ticket that asks for fresh texts and looks at the person once more. So nothing is asked
+            // of the app after them.
+            if operation.isByEvent, let section = first?.basis.section { try checkSection(section, of: target) }
             return LookBefore(
-                act: facts.act, element: facts.element, basis: facts.basis, seen: seen, human: human, needsMain: needsMain, textsReadAt: textsReadAt)
+                act: facts.act, element: facts.element, basis: facts.basis, seen: seen, human: human, needsMain: needsMain, textsReadAt: clock.now)
         } catch let failure as AXCallFailure where failure == .invalidElement {
             throw Problem.stale
         }

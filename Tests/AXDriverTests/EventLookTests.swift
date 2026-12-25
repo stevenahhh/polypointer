@@ -183,16 +183,33 @@ import Testing
         #expect(try await error(again(first)) == (mustBeUnchanged ? .notDispatched(.surroundingsChanged) : nil))
     }
 
-    /// The rest of a look can take long, and what was compared gets older meanwhile.
-    @Test(arguments: [true, false]) func theAgeOfTheTextsCountsFromTheirComparison(mustBeUnchanged: Bool) async throws {
+    /// A slow app does not make the texts old, because nothing is asked of it after they were compared.
+    @Test(arguments: [true, false]) func theTextsAreFreshHoweverLongTheRestOfTheLookTakes(mustBeUnchanged: Bool) async throws {
         addCanvas()
         let ref = try await harness.ref("Canvas")
         _ = try await harness.signals(ref)
         let first = try await look(at: .element(ref), mustBeUnchanged: mustBeUnchanged).get()
-        app.change { $0.beforeEach[.focusedWindow] = { [clock = harness.clock] _ in clock.advance(by: .milliseconds(400)) } }
+        app.change { state in
+            for call in [FakeApp.Call.focusedWindow, .attributes, .canPress] {
+                state.beforeEach[call] = { [clock = harness.clock] _ in clock.advance(by: .milliseconds(5)) }
+            }
+        }
+        let before = harness.clock.now
         let last = try await again(first).get()
-        let age = harness.clock.now.sinceOrigin - last.textsReadAt.sinceOrigin
-        #expect(mustBeUnchanged ? age >= .milliseconds(400) : age == .zero)
+        #expect(harness.clock.now.sinceOrigin - before.sinceOrigin > .milliseconds(20), "the rest of the look took a while")
+        #expect(last.textsReadAt == harness.clock.now)
+    }
+
+    @Test func aTextThatChangesDuringTheLastQuestionsStopsTheEvent() async throws {
+        app.add(9, "AXGroup")
+        app.add(11, "AXStaticText", value: .text("Draft"), to: 9)
+        app.add(10, "AXGroup", label: "Canvas", to: 9)
+        app.change { $0.hit = 10 }
+        let ref = try await harness.ref("Canvas")
+        _ = try await harness.signals(ref)
+        let first = try await look(at: .element(ref), mustBeUnchanged: true).get()
+        app.change { $0.beforeEach[.focusedWindow] = { $0.change(11) { $0.value = .text("Final") } } }
+        #expect(try await error(again(first)) == .notDispatched(.surroundingsChanged))
     }
 
     @Test func aScrollIsProvenOnlyByThePositionOfTheBar() async throws {

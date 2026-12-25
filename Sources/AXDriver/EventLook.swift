@@ -88,9 +88,6 @@ extension AccessibilityDriver {
         _ kind: AXEventKind, at place: Target, on target: Referenced, in window: WindowRef, expect: Condition?, _ mustBeUnchanged: Bool,
         after first: LookBefore?
     ) throws -> (LookBefore, CGPoint) {
-        guard let look = try look(
-            kind == .click ? .clickByEvent : .scrollByEvent, on: target, in: window, expect: expect, mustBeUnchanged: mustBeUnchanged, after: first)
-        else { throw Problem.stale }
         do {
             let element = try calls.attributes(of: target.element)
             if kind == .click, Self.menuRoles.contains(element.role) { throw Problem.unsupported }
@@ -101,6 +98,10 @@ extension AccessibilityDriver {
             }
             guard around.contains(point) else { throw Problem.unsupported }
             try requireNoOtherControl(at: point, target, pid: window.pid, isClick: kind == .click)
+            // Last, because it ends with the texts.
+            guard let look = try look(
+                kind == .click ? .clickByEvent : .scrollByEvent, on: target, in: window, expect: expect, mustBeUnchanged: mustBeUnchanged, after: first)
+            else { throw Problem.stale }
             return (look, CGPoint(x: point.x - around.minX, y: point.y - around.minY))
         } catch let failure as AXCallFailure where failure == .invalidElement {
             throw Problem.stale

@@ -25,6 +25,9 @@ public enum Refusal: Hashable, Sendable {
     /// be read, so it could not be approved and was not performed. The human may have allowed the use of
     /// the pointer before. The target was found, and observing it again does not help.
     case surroundingsUnknown
+    /// The texts around the target had to be the ones of the rating, and the driver did not compare them right
+    /// before the action. Observing again does not help.
+    case textsNotCompared
     /// A native button without a target of its own sends its command to the key or main window of its app.
     /// That is another window than the leased one, or it is not known, and nobody can see which buttons
     /// have a target. It works again when the leased window is the main one of its app.

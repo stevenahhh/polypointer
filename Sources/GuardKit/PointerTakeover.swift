@@ -76,8 +76,6 @@ public final class PointerTakeover: Sendable {
         _ body: @Sendable (PointerGesture, borrowing ActionPermit) async throws(ActionError) -> T
     ) async throws(ActionError) -> (T, HumanGuard.Report) {
         guard permit.guardPlan == .takeOverPointer, isAvailable else { throw .notDispatched(.unsupported) }
-        // Until the driver can say here that it compared them, nobody has.
-        guard !permit.textsMustBeUnchanged else { throw .notDispatched(.surroundingsChanged) }
         guard let start = hands.cursor else { throw .notDispatched(.humanPresent) }
         let gesture = PointerGesture(
             seat: permit.seat, window: permit.window, start: start, hands: hands, person: person, holds: holds, target: target,
@@ -225,14 +223,17 @@ public final class PointerGesture: Sendable {
         (self.clock, self.releaseLimit) = (clock, releaseLimit)
     }
 
-    /// For a movement. Everything else is refused, and so is a movement that would drag.
-    public func post(_ permit: borrowing ActionPermit, _ event: CGEvent) throws(ActionError) {
+    /// For a movement. Everything else is refused, and so is a movement that would drag. `texts` is the answer of the
+    /// driver, here and in `press`: nothing here reads the texts around a target.
+    public func post(_ permit: borrowing ActionPermit, texts: TextsLook, _ event: CGEvent) throws(ActionError) {
         guard event.kind == .move else { throw .notDispatched(.unsupported) }
-        try deliver(permit, holding: nil, event)
+        try deliver(permit, texts, holding: nil, event)
     }
 
     /// Presses a button or key, after the watchdog knows of it.
-    public func press(_ input: HeldInput, _ permit: borrowing ActionPermit, _ event: CGEvent) async throws(ActionError) {
+    public func press(
+        _ input: HeldInput, _ permit: borrowing ActionPermit, texts: TextsLook, _ event: CGEvent
+    ) async throws(ActionError) {
         guard case .press(let pressed) = event.kind, pressed.isSame(as: input) else { throw .notDispatched(.unsupported) }
         let left = permit.deadline.sinceOrigin - clock.now.sinceOrigin
         let isButton = if case .button = input { true } else { false }
@@ -240,7 +241,7 @@ public final class PointerGesture: Sendable {
         guard let id = await holds.willHold(input, in: .session, for: limit) else { throw .notDispatched(.unsupported) }
         // Before the event, because that can hang too.
         if isButton { startTimer(id) }
-        do throws(ActionError) { try deliver(permit, holding: (input, id), event) } catch {
+        do throws(ActionError) { try deliver(permit, texts, holding: (input, id), event) } catch {
             released([id])
             throw error
         }
@@ -369,7 +370,7 @@ public final class PointerGesture: Sendable {
     }
 
     private func deliver(
-        _ permit: borrowing ActionPermit, holding: (input: HeldInput, id: HoldID)?, _ event: CGEvent
+        _ permit: borrowing ActionPermit, _ texts: TextsLook, holding: (input: HeldInput, id: HoldID)?, _ event: CGEvent
     ) throws(ActionError) {
         guard event.isFromPrivateSource else { throw .notDispatched(.unsupported) }
         if event.movesPointer, let place = state.withLock({ $0.held.first { $0.place != nil }?.place }) {
@@ -383,7 +384,7 @@ public final class PointerGesture: Sendable {
         if !isOnItsWay, !target.isOnTop(window, at: event.location) { cut(.moved) }
         guard !isOver else { throw .stopped }
         // Without any lock, because the engine asks the backend from inside this call.
-        try permit.authorize()
+        try permit.authorize(texts: texts)
         guard turn.wait(timeout: .now() + releaseLimit) == .success else { throw .stopped }
         defer { turn.signal() }
         let stop = permit.stopCheck

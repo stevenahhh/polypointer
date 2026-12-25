@@ -87,7 +87,7 @@ struct FencedReader: WindowReader {
 
     func reads(_ window: WindowRef) -> Bool { reader.reads(window) }
 
-    func elements(of window: WindowRef) async throws(PerceptionError) -> [ObservedElement] {
+    func elements(of window: WindowRef) async throws(PerceptionError) -> (all: [ObservedElement], blockedBy: WindowBlocker?) {
         guard fence.admits(window) else { throw .windowGone }
         return try await reader.elements(of: window)
     }

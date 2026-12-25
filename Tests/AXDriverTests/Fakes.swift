@@ -173,10 +173,11 @@ final class FakeValidity: PermitValidity {
     /// Runs `hook` while event number `event` is being authorized.
     func during(_ event: Int, _ hook: @escaping @Sendable () -> Void) { state.withLock { $0.onAuthorize[event] = hook } }
 
-    func authorizeEvent(deadline: Moment) throws(ActionError) {
+    func authorizeEvent(deadline: Moment, unless refusal: ActionError?) throws(ActionError) {
         state.withLock { $0.onAuthorize[$0.events + 1] }?()
         try state.withLock { state throws(ActionError) in
             if let refusal = state.refusal, state.events + 1 >= refusal.from { throw refusal.error }
+            if let refusal { throw refusal }
             state.events += 1
         }
     }
@@ -195,7 +196,7 @@ struct FakeElement: Sendable {
 /// One app with one leased window. Element `n` is an accessibility reference that is equal only to
 /// itself; no process is ever contacted.
 final class FakeApp: AccessibilityCalls, WindowLocating {
-    enum Call: Hashable, Sendable { case attributes, value, children, press, set, focusedWindow, mainWindow, windows, match, observe, canPress, canSet }
+    enum Call: Hashable, Sendable { case attributes, value, children, press, set, focusedWindow, mainWindow, windows, match, observe, canPress, canSet, selectedRows }
 
     struct State: Sendable {
         var elements: [Int32: FakeElement] = [:]
@@ -203,6 +204,7 @@ final class FakeApp: AccessibilityCalls, WindowLocating {
         var focused: Int32? = FakeApp.root
         var main: Int32? = FakeApp.root
         var windows = [FakeApp.root, FakeApp.humanWindow]
+        var modal: Set<Int32> = []
         var focusedElement: Int32?
         /// The element at every point, and the last point asked for.
         var hit: Int32?
@@ -431,6 +433,17 @@ final class FakeApp: AccessibilityCalls, WindowLocating {
             return state.hit
         }.map(Self.element)
     }
+    func selectedRows(of list: AXElement, limit: Int) throws(AXCallFailure) -> [AXElement] {
+        try enter(.selectedRows)
+        let id = Self.id(list)
+        return change { state in
+            let rows = (state.elements[id]?.children ?? []).filter { state.elements[$0]?.attributes.isSelected == true }
+            return rows.prefix(limit).map(Self.element)
+        }
+    }
+
+    func isModal(_ window: AXElement) throws(AXCallFailure) -> Bool { change { $0.modal.contains(Self.id(window)) } }
+
     func isFrontmost(pid: Int32) throws(AXCallFailure) -> Bool {
         guard !change({ $0.hasQuit }) else { throw .invalidElement }
         return change { $0.isFrontmost }
@@ -558,11 +571,11 @@ struct Harness: Sendable {
 
     struct Missing: Error { let name: String, count: Int }
 
-    func start(_ intent: Intent, plan: HumanGuard.Plan = .verifyOnly) -> Task<Result<Delivery, ActionError>, Never> {
+    func start(_ intent: Intent, plan: HumanGuard.Plan = .verifyOnly, mustBeUnchanged: Bool = false) -> Task<Result<Delivery, ActionError>, Never> {
         Task.detached { [self] in
             let permit = ActionPermit(
                 seat: Self.seat, window: FakeApp.leased, guardPlan: plan, epoch: 1, deadline: clock.now + Self.timeout,
-                textsMustBeUnchanged: false, validity: validity)
+                textsMustBeUnchanged: mustBeUnchanged, validity: validity)
             do throws(ActionError) {
                 return .success(try await driver.perform(intent, permit: permit))
             } catch {
@@ -571,8 +584,10 @@ struct Harness: Sendable {
         }
     }
 
-    func perform(_ intent: Intent, plan: HumanGuard.Plan = .verifyOnly) async throws -> Result<Delivery, ActionError> {
-        try await end(start(intent, plan: plan))
+    func perform(
+        _ intent: Intent, plan: HumanGuard.Plan = .verifyOnly, mustBeUnchanged: Bool = false
+    ) async throws -> Result<Delivery, ActionError> {
+        try await end(start(intent, plan: plan, mustBeUnchanged: mustBeUnchanged))
     }
 
     func end(_ task: Task<Result<Delivery, ActionError>, Never>) async throws -> Result<Delivery, ActionError> {

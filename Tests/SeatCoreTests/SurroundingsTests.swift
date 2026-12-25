@@ -42,6 +42,14 @@ import Testing
         let from = Surroundings(["Alice", "Team"]), to = Surroundings(["Trash"])
         #expect(from.joined(with: to).texts == ["Alice", "Trash", "Team"])
         #expect(from.joined(with: .unknown) == .unknown)
+        let hidden = Surroundings(["Name", "\u{200B}", "PIN"], hiddenValues: [1, 2], leftOut: 2)
+        #expect(hidden.texts == ["Name", "PIN"] && hidden.hiddenValues == [1] && hidden.leftOut == 3)
+        let both = Surroundings(["Send"]).joined(with: hidden).including(["x"])
+        #expect(both.texts == ["Send", "Name", "PIN"] && both.hiddenValues == [2] && both.leftOut == 3)
+        #expect(Surroundings(["a", "b"]).joined(with: hidden).leftOut == 4)
+        // The person was told that a value is hidden, and how many are left out says nothing about the target.
+        #expect(!Surroundings(["PIN"]).stillShows(Surroundings(["PIN"], hiddenValues: [0])))
+        #expect(Surroundings(["PIN"], leftOut: 1).stillShows(Surroundings(["PIN"])))
         #expect(Surroundings.unknown.joined(with: to) == .unknown)
     }
 
@@ -66,6 +74,28 @@ import Testing
     ])
     func textThatCanTellItemsApartStays(text: String) {
         #expect(!Surroundings.changesByItself(text))
+    }
+
+    @Test func aTextThatIsNotShownCountsToo() {
+        let shown = Surroundings(["Draft"])
+        #expect(shown.including(["Alice"]).texts == ["Draft"])
+        #expect(shown.including(["Alice"]) == shown.including(["Alice"]))
+        #expect(shown.including(["Alice"]) != shown.including(["Bob"]))
+        #expect(Surroundings.none.including(["Alice"]) != Surroundings.none.including(["Bob"]))
+        #expect(Surroundings.unknown.including(["Alice"]) == .unknown)
+    }
+
+    @Test func keptTextsMayGetCompanyButMayNotGo() {
+        func page(_ texts: String...) -> Surroundings { Surroundings(["Draft"]).including([], keeping: texts) }
+        let approved = page("Alice", "Alice", "Hello")
+        #expect(page("New", "Hello", "Alice", "Alice").stillShows(approved))
+        for gone in [page("Alice", "Hello"), page("Alice", "Alice", "Hello!"), page(), .unknown] { #expect(!gone.stillShows(approved)) }
+        #expect(!Surroundings(["Other"]).including([], keeping: ["Alice", "Alice", "Hello"]).stillShows(approved))
+        #expect(!Surroundings(["Draft"]).including(["Title"], keeping: ["Alice", "Alice", "Hello"]).stillShows(approved))
+        // Of an action with two ends, those of both.
+        let other = Surroundings(["End"])
+        #expect(page("Alice", "New").joined(with: other).stillShows(page("Alice").joined(with: other)))
+        #expect(!page("New").joined(with: other).stillShows(page("Alice").joined(with: other)))
     }
 
     @Test func textsAreNotInDescriptions() {

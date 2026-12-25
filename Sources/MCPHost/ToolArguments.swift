@@ -86,7 +86,15 @@ struct ToolArguments {
         return condition
     }
 
-    func modifiers() throws(ToolProblem) -> Set<KeyModifier> {
+    /// "Cmd+S" means the key without Shift, so the rating and every driver get the same key for it.
+    func keyPress() throws(ToolProblem) -> KeyPress {
+        let key = try requiredString("key"), modifiers = try modifiers()
+        let isCapital = key.utf8.count == 1 && ("A"..."Z").contains(key)
+        let isSameWithoutCapital = isCapital && modifiers.contains(.command) && !modifiers.contains(.shift)
+        return KeyPress(key: isSameWithoutCapital ? key.lowercased() : key, modifiers: modifiers)
+    }
+
+    private func modifiers() throws(ToolProblem) -> Set<KeyModifier> {
         guard let value = values["modifiers"] else { return [] }
         guard let names = value.arrayValue else { throw .invalid("'modifiers' must be a list.") }
         var modifiers: Set<KeyModifier> = []

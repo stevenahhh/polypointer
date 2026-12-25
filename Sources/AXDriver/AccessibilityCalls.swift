@@ -67,6 +67,8 @@ protocol AccessibilityCalls: Sendable {
     /// The attributes and the children with one question. The children are nil for a secure text field, whose
     /// parts would tell the length of its value.
     func attributesAndChildren(of element: AXElement, limit: Int) throws(AXCallFailure) -> (attributes: AXAttributes, children: AXChildren?)
+    /// At most `limit`, also those that the children leave out. Empty for a list that tells no selection.
+    func selectedRows(of list: AXElement, limit: Int) throws(AXCallFailure) -> [AXElement]
     func canPress(_ element: AXElement) throws(AXCallFailure) -> Bool
     func canSet(_ attribute: AXSettable, of element: AXElement) throws(AXCallFailure) -> Bool
     func element(_ link: AXLink, of element: AXElement) throws(AXCallFailure) -> AXElement?
@@ -74,6 +76,8 @@ protocol AccessibilityCalls: Sendable {
     func focusedWindow(pid: Int32) throws(AXCallFailure) -> AXElement?
     func mainWindow(pid: Int32) throws(AXCallFailure) -> AXElement?
     func focusedElement(pid: Int32) throws(AXCallFailure) -> AXElement?
+    /// Whether the window holds up every other window of its app.
+    func isModal(_ window: AXElement) throws(AXCallFailure) -> Bool
     /// The element of the app at a global point. A window of the same app that lies in front hides what is behind it.
     func element(at point: CGPoint, pid: Int32) throws(AXCallFailure) -> AXElement?
     func isFrontmost(pid: Int32) throws(AXCallFailure) -> Bool
@@ -214,6 +218,12 @@ struct LiveAccessibilityCalls: AccessibilityCalls {
         return (Array(first.prefix(limit)), false)
     }
 
+    /// A table and an outline name their selected rows, a list and a browser their selected children.
+    func selectedRows(of list: AXElement, limit: Int) throws(AXCallFailure) -> [AXElement] {
+        let rows = try self.list(kAXSelectedRowsAttribute, of: list, limit: limit)
+        return rows.isEmpty ? try self.list(kAXSelectedChildrenAttribute, of: list, limit: limit) : rows
+    }
+
     func canPress(_ element: AXElement) throws(AXCallFailure) -> Bool {
         var names: CFArray?
         guard try answers(AXUIElementCopyActionNames(ready(element), &names)) else { return false }
@@ -251,6 +261,8 @@ struct LiveAccessibilityCalls: AccessibilityCalls {
     func focusedElement(pid: Int32) throws(AXCallFailure) -> AXElement? {
         Self.element(try copy(kAXFocusedUIElementAttribute, of: application(pid)))
     }
+
+    func isModal(_ window: AXElement) throws(AXCallFailure) -> Bool { try copy(kAXModalAttribute, of: window) as? Bool ?? false }
 
     func element(at point: CGPoint, pid: Int32) throws(AXCallFailure) -> AXElement? {
         var found: AXUIElement?

@@ -187,5 +187,5 @@
   },
   "verdict": "no-go",
   "cause": "Round 3 of 50 ended uncertain at the check of an AXGroup, a part of a title bar button of the test window, whose list of children differed between its two looks. The driver stopped there before it wrote anything, so the field did not hold the text. Why that part changed is likely a part that macOS adds some hundred milliseconds after a window opens, and is not proven. The harness now waits for two equal looks before round 1.",
-  "notes": ""
+  "notes": "Run 20, build 395bcd3d5ea87ff7. Superseded: a later build repaired the check that ended round 3 of the text and same application cases, and run 21 measured it again as ax-live-text-50-run-21 and ax-live-text-500-run-21. This file stays as what the earlier build did. The table shows the newest build."
 }

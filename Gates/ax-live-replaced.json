@@ -183,5 +183,5 @@
   },
   "verdict": "untested",
   "cause": "All 20 rounds were refused as stale and nothing was pressed. It is untested only because 20 rounds are fewer than the 50 that a go needs.",
-  "notes": ""
+  "notes": "Run 20, build 395bcd3d5ea87ff7. Superseded: a later build repaired the check that ended round 3 of the text and same application cases, and run 21 measured it again as ax-live-replaced-50-run-21. This file stays as what the earlier build did. The table shows the newest build."
 }

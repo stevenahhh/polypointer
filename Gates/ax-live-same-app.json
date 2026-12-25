@@ -187,5 +187,5 @@
   },
   "verdict": "no-go",
   "cause": "Round 3 of 20 ended with staleElement at the check of an AXGroup, the same place as round 3 of the text run, instead of the refusal that the person is in the same application. Nothing was pressed. The other 19 rounds were refused as promised. The cause is the same as for the text run, likely and not proven.",
-  "notes": ""
+  "notes": "Run 20, build 395bcd3d5ea87ff7. Superseded: a later build repaired the check that ended round 3 of the text and same application cases, and run 21 measured it again as ax-live-same-app-50-run-21. This file stays as what the earlier build did. The table shows the newest build."
 }

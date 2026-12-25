@@ -217,5 +217,5 @@
   },
   "verdict": "go",
   "cause": "",
-  "notes": ""
+  "notes": "Run 20, build 395bcd3d5ea87ff7. Superseded: a later build repaired the check that ended round 3 of the text and same application cases, and run 21 measured it again as ax-live-press-500-run-21. This file stays as what the earlier build did. The table shows the newest build."
 }

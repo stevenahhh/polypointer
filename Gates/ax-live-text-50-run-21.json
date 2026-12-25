@@ -1,0 +1,185 @@
+{
+  "gate": "ax-live-text-50-run-21",
+  "osBuild": "26C62",
+  "build": "fb32dca7f3222775",
+  "settings": {
+    "case": "text"
+  },
+  "trials": 1,
+  "passes": 1,
+  "metrics": {
+    "text": {
+      "actions": {
+        "count": 1,
+        "sum": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0.0,
+        "p50": 0,
+        "p95": 0,
+        "p99": 0
+      },
+      "activations": {
+        "count": 1,
+        "sum": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0.0,
+        "p50": 0,
+        "p95": 0,
+        "p99": 0
+      },
+      "done": {
+        "count": 1,
+        "sum": 50,
+        "min": 50,
+        "max": 50,
+        "mean": 50.0,
+        "p50": 50,
+        "p95": 50,
+        "p99": 50
+      },
+      "frontChanged": {
+        "count": 1,
+        "sum": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0.0,
+        "p50": 0,
+        "p95": 0,
+        "p99": 0
+      },
+      "keyChanged": {
+        "count": 1,
+        "sum": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0.0,
+        "p50": 0,
+        "p95": 0,
+        "p99": 0
+      },
+      "keyChanges": {
+        "count": 1,
+        "sum": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0.0,
+        "p50": 0,
+        "p95": 0,
+        "p99": 0
+      },
+      "keysInTarget": {
+        "count": 1,
+        "sum": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0.0,
+        "p50": 0,
+        "p95": 0,
+        "p99": 0
+      },
+      "late": {
+        "count": 1,
+        "sum": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0.0,
+        "p50": 0,
+        "p95": 0,
+        "p99": 0
+      },
+      "mainChanged": {
+        "count": 1,
+        "sum": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0.0,
+        "p50": 0,
+        "p95": 0,
+        "p99": 0
+      },
+      "pointerMoved": {
+        "count": 1,
+        "sum": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0.0,
+        "p50": 0,
+        "p95": 0,
+        "p99": 0
+      },
+      "right": {
+        "count": 1,
+        "sum": 50,
+        "min": 50,
+        "max": 50,
+        "mean": 50.0,
+        "p50": 50,
+        "p95": 50,
+        "p99": 50
+      },
+      "rounds": {
+        "count": 1,
+        "sum": 50,
+        "min": 50,
+        "max": 50,
+        "mean": 50.0,
+        "p50": 50,
+        "p95": 50,
+        "p99": 50
+      },
+      "wrongText": {
+        "count": 1,
+        "sum": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0.0,
+        "p50": 0,
+        "p95": 0,
+        "p99": 0
+      }
+    }
+  },
+  "subVerdicts": {
+    "text": {
+      "verdict": "go",
+      "required": true,
+      "trials": 50,
+      "passes": 50,
+      "invalid": 0,
+      "byReason": {},
+      "longestSeconds": 1.031,
+      "notMeasured": {},
+      "variants": {
+        "batch 1": {
+          "trials": 1,
+          "passes": 1
+        }
+      },
+      "reasons": []
+    }
+  },
+  "logs": {
+    "Gates/logs/ax-live-text-50-run-21-1.jsonl": {
+      "sha256": "30d680205dc73bda66f91dd0846aeb38084d4571b857d5f0566425be63a31fdc",
+      "counted": true,
+      "why": "",
+      "osBuild": "26C62",
+      "build": "fb32dca7f3222775",
+      "settings": {
+        "case": "text"
+      },
+      "acted": true,
+      "trials": 1,
+      "passes": 1,
+      "ending": "complete",
+      "unfinished": null,
+      "failed": false,
+      "notes": 3
+    }
+  },
+  "verdict": "go",
+  "cause": "",
+  "notes": "Run 21, build fb32dca7f3222775, on ProbeTarget only. It supersedes the run 20 gate file of the same case."
+}

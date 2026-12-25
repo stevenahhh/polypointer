@@ -310,12 +310,11 @@ final class CaptureCases {
                     return self.harnessFailure(trial, "the change did not come")
                 }
                 let changes = self.session.events(since: mark).filter { $0.kind == "changed" }
-                var isHit = false, isExplained = false, isAfterClose = false
+                var isHit = false, isExplained = false
                 if let start = shot.seen.pictureStart,
                    let end = CaptureRules.endOfCall(change, answered: shot.seen.pictureEnd, givenUp: shot.endedNs),
                    let from = changes.first?.int("beforeNs"), let to = last.int("afterNs") {
                     isHit = CaptureRules.isInside(UInt64(from), UInt64(to), start, end)
-                    isAfterClose = CaptureRules.isImageAfterClose(change, over: UInt64(to), pictureEnd: end)
                     if let before = shot.seen.lookupBeforePicture, let after = shot.seen.lookupAfterPicture,
                        let back = last.int("beforeNs") {
                         isExplained = CaptureRules.explainsWrongPoints(
@@ -339,7 +338,8 @@ final class CaptureCases {
                     // A picture from the moment of the other size can end before its lower border.
                     outcome = self.judgeError(shot, isExplained ? errorsAllowed.union([.borderEmpty]) : errorsAllowed, trial)
                 }
-                if shot.image != nil, isAfterClose {
+                if shot.image != nil, let closed = last.int("afterNs"),
+                   CaptureRules.isImageAfterClose(change, closed: UInt64(closed), handedOut: shot.endedNs) {
                     trial.fail(["imageAfterClose": 1])
                     outcome.pass = false
                 }

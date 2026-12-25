@@ -50,9 +50,9 @@ enum CaptureRules {
         return result == 0 ? (Double(usage.ri_phys_footprint) / 1e5).rounded() / 10 : nil
     }
 
-    /// S7: no image may come once the window has closed, whether that was before the picture call or in it.
-    static func isImageAfterClose(_ change: String, over: UInt64, pictureEnd: UInt64) -> Bool {
-        change == "close" && over <= pictureEnd
+    /// S7: whether an image was handed out once the window had closed, wherever the close lay in the capture.
+    static func isImageAfterClose(_ change: String, closed: UInt64, handedOut: UInt64) -> Bool {
+        change == "close" && closed <= handedOut
     }
 
     /// S5: the shadow must be what was refused. While normal pictures are refused too, or the refusal has
@@ -185,6 +185,7 @@ enum CaptureRules {
             let markers = [CGPoint(x: 36, y: 66), CGPoint(x: 444, y: 66), CGPoint(x: 36, y: 364), CGPoint(x: 444, y: 364), CGPoint(x: 240, y: 215)]
             return dy >= 64 && markers.allSatisfy { hypot(dx - $0.x, dy - $0.y) > 45 }
         }
+        let handedOut: [UInt64] = [986_000_000, 991_300_000, 999_000_000, 981_700_000, 991_000_000, 1_010_700_000, 971_100_000]
         let checks: [(String, Bool)] = [
             ("B and what surrounds it fit on every display", hasRoom),
             ("B under the resting pointer", [(900.0, 600.0), (250, 200), (1500, 900)].allSatisfy { x, y in
@@ -209,9 +210,10 @@ enum CaptureRules {
             ("the memory of the process", memoryMB().map { $0 > 1 && $0 < 10_000 } ?? false),
             ("a close in a call without an answer", endOfCall("close", answered: nil, givenUp: 9) == 9
                 && endOfCall("close", answered: 7, givenUp: 9) == 7 && endOfCall("resize", answered: nil, givenUp: 9) == nil),
-            ("an image after a close before or in the call", [3, 7].allSatisfy { isImageAfterClose("close", over: $0, pictureEnd: 9) }),
-            ("an image before the close, or after another change", !isImageAfterClose("close", over: 10, pictureEnd: 9)
-                && !["resize", "resizeBack", "move", "moveDisplay"].contains { isImageAfterClose($0, over: 3, pictureEnd: 9) }),
+            ("the seven pictures of run 12, one after the close", handedOut.filter { isImageAfterClose("close", closed: 1_000_000_000, handedOut: $0) } == [1_010_700_000]),
+            ("an image after a close before or in the call", [3, 7].allSatisfy { isImageAfterClose("close", closed: $0, handedOut: 9) }),
+            ("an image before the close, or after another change", !isImageAfterClose("close", closed: 10, handedOut: 9)
+                && !["resize", "resizeBack", "move", "moveDisplay"].contains { isImageAfterClose($0, closed: 3, handedOut: 9) }),
             ("refused as a shadow", isRefusedAsShadow(.border, normal: (5, 5))),
             ("refused for another reason", ![nil, .screenRect, .pictureSize].contains { isRefusedAsShadow($0, normal: (5, 5)) }),
             ("every picture is refused", !isRefusedAsShadow(.border, normal: (0, 5))),

@@ -309,7 +309,9 @@ private extension Result where Success == Delivery, Failure == ActionError {
         (Change { $0.bringForward(200); $0.person.usedModifier = true }, [.activation], .appCameForward, .personOrClick),
         (Change { $0.order = [leased, persons]; $0.person.usedModifier = true }, [.windowOrder], .windowCameForward, .personOrClick),
         (Change { $0.bringForward(200); $0.pressed(in: persons) }, [.activation], .appCameForward, .personOrClick),
-        (Change { $0.bringForward(200); $0.person.swiped = true }, [.activation], .appCameForward, .personOrClick),
+        // Another Space, by a swipe of theirs or because an app came forward there.
+        (Change { $0.isOnScreen = false; $0.order = []; $0.bringForward(200) }, [.activation], .appCameForward, .personOrClick),
+        (Change { $0.isOnScreen = false; $0.order = []; $0.bringForward(400) }, [.activation], .otherAppCameForward, .personOrClick),
         // They pressed in their own window and moved the pointer over the clicked one.
         (Change { $0.bringForward(200); $0.pressed(in: leased, thenMoved: true) }, [.activation], .appCameForward, .personOrClick),
         (Change { $0.order = [leased, persons]; $0.pressed(in: leased, thenMoved: true) }, [.windowOrder], .windowCameForward, .personOrClick),
@@ -338,11 +340,8 @@ private extension Result where Success == Delivery, Failure == ActionError {
         Change { $0.bringForward(200); $0.order = [leased, persons]; $0.pressed(in: leased) },
         // She quits her app, and macOS brings the next one forward.
         Change { $0.hasQuit = true; $0.order = [leased]; $0.bringForward(nil); $0.bringForward(200) },
-        // She swipes to another Space, where the app has a window too, and back to none of hers.
-        Change { $0.isOnScreen = false; $0.order = []; $0.bringForward(200); $0.person.swiped = true },
         // She goes to a third app.
         Change { $0.bringForward(400); $0.person.usedModifier = true }, Change { $0.bringForward(400); $0.pressed(in: persons) },
-        Change { $0.bringForward(400); $0.person.swiped = true },
     ])
     fileprivate func whatThePersonDidThemselvesSetsOffNoPause(_ change: Change) async {
         let h = Harness()

@@ -88,12 +88,9 @@ struct LiveEventDesk: EventDesk {
         // In this order, so that a movement during these questions counts as one after the press.
         let pointer = CGEvent(source: nil)?.location
         let sinceMove = since(.mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged)
-        var trace = PersonTrace(
+        return PersonTrace(
             pointer: pointer, sinceMove: sinceMove, sinceModifier: since(.flagsChanged),
             sincePress: since(.leftMouseDown, .rightMouseDown, .otherMouseDown), within: limit)
-        // The number of a swipe between Spaces, which no header names. If it is wrong, such a swipe sets off a pause.
-        trace.swiped = CGEventType(rawValue: 30).map { since($0) <= limit / .seconds(1) } ?? false
-        return trace
     }
 
     func isRunning(_ pid: Int32) -> Bool { kill(pid, 0) == 0 || errno == EPERM }

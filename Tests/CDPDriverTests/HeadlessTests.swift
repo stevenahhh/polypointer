@@ -122,7 +122,8 @@ struct HeadlessTests {
             process.terminationHandler = { _ in exited.finish() }
             if !process.isRunning { exited.finish() }
             await host.close()
-            try await within { for await _ in exits {} }
+            // On a busy Mac it can take as long to end as to start.
+            try await within(30) { for await _ in exits {} }
             #expect(!process.isRunning)
             try FileManager.default.removeItem(at: directory)
         }

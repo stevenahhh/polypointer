@@ -64,8 +64,11 @@ import SystemKit
 /// ProbeDriver. Each run has a `WindowCapture` of its own, whose limit on hung captures cannot see earlier
 /// runs, so the probe counts the calls that never answered itself and then refuses as `busy`.
 @_spi(CaptureProbe) public struct CaptureProbe: Sendable {
+    /// What the system is asked for beyond a normal picture.
+    enum Control: Sendable { case none, shadow, cursor }
+
     typealias MakeSystem = @Sendable (
-        _ includesShadow: Bool, _ onBuffer: @escaping @Sendable (CMSampleBuffer) -> Void
+        _ control: Control, _ onBuffer: @escaping @Sendable (CMSampleBuffer) -> Void
     ) -> any CaptureSystem
 
     private let lookup: any WindowLookup
@@ -76,7 +79,7 @@ import SystemKit
 
     public init(catalog: WindowCatalog, clock: any EngineClock, timeout: Duration = .seconds(5)) {
         self.init(lookup: LiveWindowLookup(catalog: catalog), clock: clock, timeout: timeout) {
-            LiveCaptureSystem(includesShadow: $0, onBuffer: $1)
+            LiveCaptureSystem(includesShadow: $0 == .shadow, includesCursor: $0 == .cursor, onBuffer: $1)
         }
     }
 
@@ -90,7 +93,7 @@ import SystemKit
     public func measuredCapture(
         _ window: WindowRef, isLeased: @escaping @Sendable () async -> Bool
     ) async -> (Result<CapturedImage, CaptureError>, CaptureMeasurement) {
-        await run(window, includesShadow: false, isLeased: isLeased)
+        await run(window, .none, isLeased: isLeased)
     }
 
     /// The control: the system is asked for the shadow too, and every check stays on. It never returns
@@ -98,11 +101,19 @@ import SystemKit
     public func measureWithShadow(
         _ window: WindowRef, isLeased: @escaping @Sendable () async -> Bool
     ) async -> CaptureMeasurement {
-        await run(window, includesShadow: true, isLeased: isLeased).1
+        await run(window, .shadow, isLeased: isLeased).1
+    }
+
+    /// The other control: the system is asked for the cursor too. Only what `count` finds leaves this, never the picture.
+    public func measureWithCursor(
+        _ window: WindowRef, count: @escaping @Sendable (CapturedImage) -> Int?, isLeased: @escaping @Sendable () async -> Bool
+    ) async -> (count: Int?, seen: CaptureMeasurement) {
+        let (result, seen) = await run(window, .cursor, isLeased: isLeased)
+        return ((try? result.get()).flatMap(count), seen)
     }
 
     private func run(
-        _ window: WindowRef, includesShadow: Bool, isLeased: @escaping @Sendable () async -> Bool
+        _ window: WindowRef, _ control: Control, isLeased: @escaping @Sendable () async -> Bool
     ) async -> (Result<CapturedImage, CaptureError>, CaptureMeasurement) {
         guard !unanswered.isFull(window) else {
             var refused = CaptureMeasurement()
@@ -111,7 +122,7 @@ import SystemKit
         }
         let record = Record()
         let measured = MeasuredSystem(
-            base: system(includesShadow) { buffer in
+            base: system(control) { buffer in
                 let frame = CaptureMeasurement.Frame(buffer)
                 record.update { $0.frame = frame }
             }, record: record, unanswered: UnansweredOfWindow(all: unanswered, window: window))

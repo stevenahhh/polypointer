@@ -112,8 +112,8 @@ public final class WindowCapture: Sendable {
     /// A gap remains that cannot be closed: both answers were true when they were given, up to
     /// `maxAnswerAge` before the return, and the window or the lease can end right after. The window server
     /// can also go on listing a window that its app has just closed, and the report of the app takes some
-    /// milliseconds. An image can therefore arrive some tens of milliseconds after the close; it shows the window
-    /// as it was right before. A caller
+    /// milliseconds. An image can therefore arrive some tens of milliseconds after the close, or later if the
+    /// app does not report the close at once; it shows the window as it was right before. A caller
     /// that learns of a lost lease cancels its task, and drops an image it already got.
     ///
     /// `seat` is the one that holds the lease; only the screen cases have none.

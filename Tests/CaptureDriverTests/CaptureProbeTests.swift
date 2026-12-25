@@ -83,22 +83,25 @@ struct CaptureProbeTests {
         #expect(seen.error == .permissionMissing && seen.callsIntoCaptureKit == 0)
     }
 
-    @Test func onlyTheControlAsksForTheShadowAndItsChecksStayOn() async throws {
+    @Test func onlyTheControlsAskForMoreAndTheChecksStayOn() async throws {
         let desk = Desk()
         desk.set { $0.margins = (9, 9, 9, 9) }
         let asked = Asked()
-        let probe = CaptureProbe(lookup: desk, clock: FakeClock(), timeout: .seconds(5)) { includesShadow, _ in
-            asked.shadows.withLock { $0.append(includesShadow) }
+        let probe = CaptureProbe(lookup: desk, clock: FakeClock(), timeout: .seconds(5)) { control, _ in
+            asked.controls.withLock { $0.append(control) }
             return desk
         }
         let seen = try await within { await probe.measureWithShadow(Desk.window) { true } }
         #expect(seen.error == .borderEmpty)
         _ = try await within { await probe.measuredCapture(Desk.window) { true } }
-        #expect(asked.shadows.withLock { $0 } == [true, false])
+        desk.set { $0.margins = (0, 0, 0, 0) }
+        let cursor = try await within { await probe.measureWithCursor(Desk.window, count: { $0.pixelWidth }) { true } }
+        #expect(cursor.count == 1600 && cursor.seen.error == nil)
+        #expect(asked.controls.withLock { $0 } == [.shadow, .none, .cursor])
     }
 
-    @Test func theProductDoesNotAskForTheShadow() {
-        #expect(!LiveCaptureSystem().includesShadow)
+    @Test func theProductAsksForNeitherShadowNorCursor() {
+        #expect(!LiveCaptureSystem().includesShadow && !LiveCaptureSystem().includesCursor)
     }
 
     @Test func callsThatNeverAnswerLimitLaterRuns() async throws {
@@ -120,7 +123,7 @@ struct CaptureProbeTests {
         #expect(refused.error == .busy && refused.callsIntoCaptureKit == 0)
     }
 
-    private final class Asked: Sendable { let shadows = Mutex<[Bool]>([]) }
+    private final class Asked: Sendable { let controls = Mutex<[CaptureProbe.Control]>([]) }
 
     @Test func theAttachmentsOfAFrameAreRead() throws {
         var pixels: CVPixelBuffer?

@@ -161,6 +161,11 @@ final class ProbeWindow: NSObject, NSWindowDelegate, NSTextViewDelegate, NSTextF
         canvas.window.map { $0.convertToScreen(canvas.convert(canvas.bounds, to: nil)) }
     }
 
+    /// The button "Press", in the same coordinates.
+    var buttonFrame: NSRect? {
+        button.window.map { $0.convertToScreen(button.convert(button.bounds, to: nil)) }
+    }
+
     @objc private func pressed() {
         presses += 1
         pressCount.stringValue = "Presses: \(presses)"

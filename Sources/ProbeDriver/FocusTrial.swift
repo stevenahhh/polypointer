@@ -24,12 +24,13 @@ struct FocusShape: Equatable {
     var exposed = false
     /// The Command key held in the event. The application sees it, so this is there for the diagnosis.
     var command = false
+    var rightButton = false
 
     /// One single click that works on any view. A primer clicks twice where the first click is accepted, and
     /// a click state of 2 is a double click for the app. A click without its window is there for the diagnosis.
     /// The other two are properties of the target.
     var canBeRecipe: Bool {
-        acquire != .primer && clickState == 1 && address == .window && !acceptsFirstMouse && !exposed && !command
+        acquire != .primer && clickState == 1 && address == .window && !acceptsFirstMouse && !exposed && !command && !rightButton
     }
 
     /// In the order in which a survey runs them.
@@ -96,13 +97,33 @@ struct FocusSpot: Equatable {
             throw FocusMissing(
                 "layout: more than 20 points of B's canvas \(canvas) must lie under A \(a) and more than 20 to its right")
         }
-        func spot(_ r: CGRect) -> FocusSpot {
-            let point = CGPoint(x: r.midX.rounded(), y: r.midY.rounded())
-            return FocusSpot(window: number, global: point,
-                             local: CGPoint(x: point.x - frame.minX, y: frame.maxY - point.y),
-                             fromTop: CGPoint(x: point.x - frame.minX, y: point.y - frame.minY))
+        return (middle(of: covered, number, frame), middle(of: exposed, number, frame))
+    }
+
+    /// Near a corner of B's canvas, or the middle of its button "Press", a view of another kind.
+    enum Place: String, CaseIterable { case topLeft, topRight, bottomLeft, bottomRight, button }
+
+    static func find(_ place: Place, in layout: ProbeEvent) throws(FocusMissing) -> FocusSpot {
+        guard let b = (layout.fields["windows"] as? [String: [String: Any]])?["B"], let number = b["number"] as? Int,
+              let frame = rect(b["frame"]), let canvas = rect(b["canvas"]), let button = rect(b["button"])
+        else { throw FocusMissing("layout: number, frame, canvas or button of B is missing") }
+        let inner = canvas.insetBy(dx: 10, dy: 10)
+        func corner(_ x: CGFloat, _ y: CGFloat) -> CGRect { CGRect(x: x, y: y, width: 0, height: 0) }
+        let target = switch place {
+        case .topLeft: corner(inner.minX, inner.minY)
+        case .topRight: corner(inner.maxX, inner.minY)
+        case .bottomLeft: corner(inner.minX, inner.maxY)
+        case .bottomRight: corner(inner.maxX, inner.maxY)
+        case .button: button
         }
-        return (spot(covered), spot(exposed))
+        return middle(of: target, number, frame)
+    }
+
+    private static func middle(of r: CGRect, _ window: Int, _ frame: CGRect) -> FocusSpot {
+        let point = CGPoint(x: r.midX.rounded(), y: r.midY.rounded())
+        return FocusSpot(window: window, global: point,
+                         local: CGPoint(x: point.x - frame.minX, y: frame.maxY - point.y),
+                         fromTop: CGPoint(x: point.x - frame.minX, y: point.y - frame.minY))
     }
 
     static func rect(_ value: Any?) -> CGRect? {
@@ -269,7 +290,7 @@ struct FocusFacts {
 
     static func ofA(_ key: String, _ state: ProbeEvent) -> Any? { (state.fields[key] as? [String: Any])?["A"] }
 
-    private static func isAt(_ spot: FocusSpot, _ event: ProbeEvent) -> Bool {
+    static func isAt(_ spot: FocusSpot, _ event: ProbeEvent) -> Bool {
         guard let x = event.fields["x"] as? Double, let y = event.fields["y"] as? Double else { return false }
         return abs(x - spot.local.x) <= 2 && abs(y - spot.local.y) <= 2
     }

@@ -1,0 +1,535 @@
+{
+  "gate": "same-app-focus",
+  "osBuild": "26C62",
+  "build": "e76555f1e1f3ee4b",
+  "settings": {
+    "recipe": "keyAXMain+axMain",
+    "stallMs": 0
+  },
+  "trials": 185,
+  "passes": 90,
+  "metrics": {
+    "recipe": {
+      "deliveries": {
+        "count": 5,
+        "sum": 5,
+        "min": 1,
+        "max": 1,
+        "mean": 1.0,
+        "p50": 1,
+        "p95": 1,
+        "p99": 1
+      },
+      "firstResponderChanged": {
+        "count": 5,
+        "sum": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0.0,
+        "p50": 0,
+        "p95": 0,
+        "p99": 0
+      },
+      "noKeyMs": {
+        "count": 5,
+        "sum": 101.66054166620597,
+        "min": 13.258083316031843,
+        "max": 39.964750001672655,
+        "mean": 20.332108333241194,
+        "p50": 15.98274998832494,
+        "p95": 39.964750001672655,
+        "p99": 39.964750001672655
+      },
+      "orderChanged": {
+        "count": 5,
+        "sum": 5,
+        "min": 1,
+        "max": 1,
+        "mean": 1.0,
+        "p50": 1,
+        "p95": 1,
+        "p99": 1
+      },
+      "restoredToA": {
+        "count": 5,
+        "sum": 5,
+        "min": 1,
+        "max": 1,
+        "mean": 1.0,
+        "p50": 1,
+        "p95": 1,
+        "p99": 1
+      },
+      "selectionChanged": {
+        "count": 5,
+        "sum": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0.0,
+        "p50": 0,
+        "p95": 0,
+        "p99": 0
+      },
+      "serverBInFrontMs": {
+        "count": 5,
+        "sum": 128.55458329431713,
+        "min": 20.076958346180618,
+        "max": 39.96299998834729,
+        "mean": 25.710916658863425,
+        "p50": 22.479833336547017,
+        "p95": 39.96299998834729,
+        "p99": 39.96299998834729
+      },
+      "serverOrderChanged": {
+        "count": 5,
+        "sum": 5,
+        "min": 1,
+        "max": 1,
+        "mean": 1.0,
+        "p50": 1,
+        "p95": 1,
+        "p99": 1
+      },
+      "wrongWindowClicks": {
+        "count": 5,
+        "sum": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0.0,
+        "p50": 0,
+        "p95": 0,
+        "p99": 0
+      }
+    },
+    "variants": {
+      "deliveries": {
+        "count": 180,
+        "sum": 150,
+        "min": 0,
+        "max": 1,
+        "mean": 0.8333333333333334,
+        "p50": 1,
+        "p95": 1,
+        "p99": 1
+      },
+      "firstResponderChanged": {
+        "count": 180,
+        "sum": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0.0,
+        "p50": 0,
+        "p95": 0,
+        "p99": 0
+      },
+      "noKeyMs": {
+        "count": 180,
+        "sum": 47753.71700001415,
+        "min": 0,
+        "max": 2344.835249998141,
+        "mean": 265.2984277778564,
+        "p50": 9.739916655234993,
+        "p95": 2303.8093749783,
+        "p99": 2337.744208285585
+      },
+      "orderChanged": {
+        "count": 180,
+        "sum": 60,
+        "min": 0,
+        "max": 1,
+        "mean": 0.3333333333333333,
+        "p50": 0,
+        "p95": 1,
+        "p99": 1
+      },
+      "restoredToA": {
+        "count": 180,
+        "sum": 160,
+        "min": 0,
+        "max": 1,
+        "mean": 0.8888888888888888,
+        "p50": 1,
+        "p95": 1,
+        "p99": 1
+      },
+      "selectionChanged": {
+        "count": 180,
+        "sum": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0.0,
+        "p50": 0,
+        "p95": 0,
+        "p99": 0
+      },
+      "serverBInFrontMs": {
+        "count": 180,
+        "sum": 48337.724666518625,
+        "min": 0,
+        "max": 2386.9744166731834,
+        "mean": 268.54291481399235,
+        "p50": 0,
+        "p95": 2345.905333291739,
+        "p99": 2381.3853333122097
+      },
+      "serverOrderChanged": {
+        "count": 180,
+        "sum": 60,
+        "min": 0,
+        "max": 1,
+        "mean": 0.3333333333333333,
+        "p50": 0,
+        "p95": 1,
+        "p99": 1
+      },
+      "wrongWindowClicks": {
+        "count": 180,
+        "sum": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0.0,
+        "p50": 0,
+        "p95": 0,
+        "p99": 0
+      }
+    },
+    "inactiveApp": {},
+    "scroll": {},
+    "hover": {},
+    "untargetedCommand": {}
+  },
+  "subVerdicts": {
+    "recipe": {
+      "verdict": "no-go",
+      "required": true,
+      "trials": 5,
+      "passes": 0,
+      "invalid": 0,
+      "byReason": {
+        "failed:ended": 5
+      },
+      "longestSeconds": 0.102,
+      "notMeasured": {},
+      "variants": {
+        "acceptsFirstMouse": {
+          "trials": 1,
+          "passes": 0
+        },
+        "refusesFirstMouse": {
+          "trials": 4,
+          "passes": 0
+        }
+      },
+      "reasons": [
+        "failed trials: 5",
+        "orderChanged.sum = 5 exceeds 0",
+        "0/5 passed, needs a pass rate of 1.0"
+      ]
+    },
+    "variants": {
+      "verdict": "go",
+      "required": false,
+      "trials": 180,
+      "passes": 90,
+      "invalid": 0,
+      "byReason": {},
+      "longestSeconds": 2.447,
+      "notMeasured": {},
+      "variants": {
+        "baseline": {
+          "trials": 30,
+          "passes": 0
+        },
+        "firstMouse": {
+          "trials": 30,
+          "passes": 30
+        },
+        "command": {
+          "trials": 30,
+          "passes": 30
+        },
+        "commandFirstMouse": {
+          "trials": 30,
+          "passes": 30
+        },
+        "restore-axMain": {
+          "trials": 20,
+          "passes": 0
+        },
+        "restore-axRaise": {
+          "trials": 20,
+          "passes": 0
+        },
+        "restore-axFocusedWindow": {
+          "trials": 20,
+          "passes": 0
+        }
+      },
+      "reasons": []
+    },
+    "inactiveApp": {
+      "verdict": "untested",
+      "required": false,
+      "trials": 0,
+      "passes": 0,
+      "invalid": 0,
+      "byReason": {},
+      "longestSeconds": 0,
+      "notMeasured": {},
+      "variants": {},
+      "reasons": [
+        "no valid trials"
+      ]
+    },
+    "scroll": {
+      "verdict": "untested",
+      "required": false,
+      "trials": 0,
+      "passes": 0,
+      "invalid": 0,
+      "byReason": {},
+      "longestSeconds": 0,
+      "notMeasured": {},
+      "variants": {},
+      "reasons": [
+        "no valid trials"
+      ]
+    },
+    "hover": {
+      "verdict": "untested",
+      "required": false,
+      "trials": 0,
+      "passes": 0,
+      "invalid": 0,
+      "byReason": {},
+      "longestSeconds": 0,
+      "notMeasured": {},
+      "variants": {},
+      "reasons": [
+        "no valid trials"
+      ]
+    },
+    "untargetedCommand": {
+      "verdict": "untested",
+      "required": false,
+      "trials": 0,
+      "passes": 0,
+      "invalid": 0,
+      "byReason": {},
+      "longestSeconds": 0,
+      "notMeasured": {},
+      "variants": {},
+      "reasons": [
+        "no valid trials"
+      ]
+    }
+  },
+  "logs": {
+    "Gates/logs/same-app-focus-1.jsonl": {
+      "sha256": "c2be7a0c907c593a28452a69426598b6c302d015b5b39714a3d4401d864f1f55",
+      "counted": false,
+      "why": "survey, build 497fbee6dbc591d7: never counted",
+      "osBuild": "26C62",
+      "build": "497fbee6dbc591d7",
+      "settings": {
+        "recipe": "survey",
+        "stallMs": 0
+      },
+      "acted": true,
+      "trials": 46,
+      "passes": 0,
+      "ending": "aborted: secureInput",
+      "unfinished": {
+        "sub": "untargetedCommand",
+        "index": 2,
+        "seconds": 0.006,
+        "judged": "unfinished"
+      },
+      "failed": true,
+      "notes": 4
+    },
+    "Gates/logs/same-app-focus-2.jsonl": {
+      "sha256": "77c0a8e2636d64ef5a54daf85bec871062630aa4b837948a1e2e9177745f1fe1",
+      "counted": false,
+      "why": "survey, build 497fbee6dbc591d7: never counted",
+      "osBuild": "26C62",
+      "build": "497fbee6dbc591d7",
+      "settings": {
+        "recipe": "survey",
+        "stallMs": 0
+      },
+      "acted": true,
+      "trials": 50,
+      "passes": 2,
+      "ending": "complete",
+      "unfinished": null,
+      "failed": true,
+      "notes": 4
+    },
+    "Gates/logs/same-app-focus-3.jsonl": {
+      "sha256": "33868752139fed0879de0152f29a3bb853f86257bc7e159239552fa23f50cc8b",
+      "counted": false,
+      "why": "Logs 3 and 4: the order was read only from the application's own list, which missed changes that the window server showed, so the 32 passes of firstMouse do not count. Log 5: the recipe failed 5 of 5, a real failure, but it has the settings of logs 3 and 4, and the checker would count their passes with it.",
+      "osBuild": "26C62",
+      "build": "497fbee6dbc591d7",
+      "settings": {
+        "recipe": "keyAXMain+axMain",
+        "stallMs": 0
+      },
+      "acted": true,
+      "trials": 50,
+      "passes": 16,
+      "ending": "complete",
+      "unfinished": null,
+      "failed": false,
+      "notes": 4
+    },
+    "Gates/logs/same-app-focus-4.jsonl": {
+      "sha256": "8df1eac5a6c965bf796193b5d2e70dd04c49e43ae4c9cc754acfe566dfadc11f",
+      "counted": false,
+      "why": "Logs 3 and 4: the order was read only from the application's own list, which missed changes that the window server showed, so the 32 passes of firstMouse do not count. Log 5: the recipe failed 5 of 5, a real failure, but it has the settings of logs 3 and 4, and the checker would count their passes with it.",
+      "osBuild": "26C62",
+      "build": "497fbee6dbc591d7",
+      "settings": {
+        "recipe": "keyAXMain+axMain",
+        "stallMs": 0
+      },
+      "acted": true,
+      "trials": 50,
+      "passes": 16,
+      "ending": "complete",
+      "unfinished": null,
+      "failed": false,
+      "notes": 4
+    },
+    "Gates/logs/same-app-focus-5.jsonl": {
+      "sha256": "4230d4412c078058a02a3f7e0e4e71d1e72b47f3fd75b8972d66a607048190ec",
+      "counted": false,
+      "why": "Logs 3 and 4: the order was read only from the application's own list, which missed changes that the window server showed, so the 32 passes of firstMouse do not count. Log 5: the recipe failed 5 of 5, a real failure, but it has the settings of logs 3 and 4, and the checker would count their passes with it.",
+      "osBuild": "26C62",
+      "build": "497fbee6dbc591d7",
+      "settings": {
+        "recipe": "keyAXMain+axMain",
+        "stallMs": 0
+      },
+      "acted": true,
+      "trials": 5,
+      "passes": 0,
+      "ending": "complete",
+      "unfinished": null,
+      "failed": true,
+      "notes": 4
+    },
+    "Gates/logs/same-app-focus-6.jsonl": {
+      "sha256": "435db58e41cc57944cf60eec344445b59cde96817c8775de7ce087331bfbedfd",
+      "counted": true,
+      "why": "",
+      "osBuild": "26C62",
+      "build": "e76555f1e1f3ee4b",
+      "settings": {
+        "recipe": "keyAXMain+axMain",
+        "stallMs": 0
+      },
+      "acted": true,
+      "trials": 40,
+      "passes": 30,
+      "ending": "complete",
+      "unfinished": null,
+      "failed": false,
+      "notes": 4
+    },
+    "Gates/logs/same-app-focus-7.jsonl": {
+      "sha256": "8b93fe4974cc241a3f92e6073184ff2880a47d1d74a58f85219179a23514771b",
+      "counted": true,
+      "why": "",
+      "osBuild": "26C62",
+      "build": "e76555f1e1f3ee4b",
+      "settings": {
+        "recipe": "keyAXMain+axMain",
+        "stallMs": 0
+      },
+      "acted": true,
+      "trials": 40,
+      "passes": 30,
+      "ending": "complete",
+      "unfinished": null,
+      "failed": false,
+      "notes": 4
+    },
+    "Gates/logs/same-app-focus-8.jsonl": {
+      "sha256": "ec085355c4b58c53132d41c910faa1c28a381505fdae6176207d3dc638f0af8d",
+      "counted": true,
+      "why": "",
+      "osBuild": "26C62",
+      "build": "e76555f1e1f3ee4b",
+      "settings": {
+        "recipe": "keyAXMain+axMain",
+        "stallMs": 0
+      },
+      "acted": true,
+      "trials": 30,
+      "passes": 0,
+      "ending": "complete",
+      "unfinished": null,
+      "failed": false,
+      "notes": 4
+    },
+    "Gates/logs/same-app-focus-9.jsonl": {
+      "sha256": "551c446d25502b6f30122906da6ced81fa75b110d4e625a8a7156865a152411d",
+      "counted": true,
+      "why": "",
+      "osBuild": "26C62",
+      "build": "e76555f1e1f3ee4b",
+      "settings": {
+        "recipe": "keyAXMain+axMain",
+        "stallMs": 0
+      },
+      "acted": true,
+      "trials": 30,
+      "passes": 0,
+      "ending": "complete",
+      "unfinished": null,
+      "failed": false,
+      "notes": 4
+    },
+    "Gates/logs/same-app-focus-10.jsonl": {
+      "sha256": "883ee29fcb4e5bfb87d33661dc99f28429c3adad1fcb9389ca10f6f292629acd",
+      "counted": true,
+      "why": "",
+      "osBuild": "26C62",
+      "build": "e76555f1e1f3ee4b",
+      "settings": {
+        "recipe": "keyAXMain+axMain",
+        "stallMs": 0
+      },
+      "acted": true,
+      "trials": 5,
+      "passes": 0,
+      "ending": "complete",
+      "unfinished": null,
+      "failed": true,
+      "notes": 4
+    },
+    "Gates/logs/same-app-focus-11.jsonl": {
+      "sha256": "54e0b8072ad8560ae84e6879018af24609f9ae221a2a3af8c34351cad2878a6e",
+      "counted": true,
+      "why": "",
+      "osBuild": "26C62",
+      "build": "e76555f1e1f3ee4b",
+      "settings": {
+        "recipe": "keyAXMain+axMain",
+        "stallMs": 0
+      },
+      "acted": true,
+      "trials": 40,
+      "passes": 30,
+      "ending": "complete",
+      "unfinished": null,
+      "failed": false,
+      "notes": 4
+    }
+  },
+  "verdict": "no-go",
+  "cause": "A click that names the window behind reaches it, and a view that refuses the first click does not get it: baseline passed 0 of 30, firstMouse 30 of 30; they differ only in that. The recipe keyAXMain+axMain brought the window behind in front of the window of the person, by the window server, in 5 of 5 trials. The bound is an unchanged order. With Command held in the event the window stayed behind: command passed 30 of 30 and commandFirstMouse 30 of 30, and 29 and 27 of them had no gap above 8 ms, so at least 20 of each support this. That is no recipe, because the application sees the key.",
+  "notes": "macOS 26C62, one display of 1800 x 1169 points, scale 2, 120 Hz, build 497fbee6dbc591d7 of ProbeDriver from commit 08b1c2b. Log 1 ended after 45 of 50 trials, because secure input was turned on. The scroll named no window, and clicks into an application that is not in front have a gate of their own. In log 5, not counted here, the recipe keyAXMain+axMain failed 5 of 5, because the window behind came in front of the window of the person. In 46 more trials outside of this directory the window server was read beside the gate: the window behind stood in front in 36 of 36 that gave it the keys, and the application's own list had missed 4 of them; the readings were up to 28 ms apart, so the times are rough. Restores in the surveys: AXMain and AXRaise brought the keys back in 4 of 4, AXFocusedWindow in 0 of 4 although it reported success. Not counted by any trial: hover and the time between press and release (surveyed with 60 ms, 4 trials). Two earlier runs on other builds ended before their first trial and are not in the repository. The product does not borrow the focus of the person, whatever this gate says. Counted run 11 (logs 6 to 11, build e76555f1e1f3ee4b, commit 7a2e9e8): measured in ProbeTarget only, on one Mac with one display. The recipe was stopped at 5 trials on purpose: one failed trial decides no-go before the 1000 trials a go needs. Restores in run 11: AXMain gave the keys back in 85 of 85 trials, AXRaise in 20 of 20, AXFocusedWindow in 0 of 20 although it reported success. With the recipe the order was already broken before the restore. A plain click gave the window behind the keys for 8 to 26 ms in 60 of 60 trials, and by the window server it never came in front; on an older build it did in all 33 such trials of the 36 above. Why is not known. The sub-verdict variants says go because it only means measured: 90 of 180 passed, and it allows nothing. The failure drill, never counted: 0 passed, 20 restored late."
+}

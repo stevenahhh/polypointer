@@ -1,4 +1,5 @@
 import AppKit
+import SeatCore
 
 /// Makes text from apps, pages and agents safe to show on one line. It is data: it cannot add
 /// lines, reorder the text around it, hide characters or push other text out of view. Whatever is
@@ -72,20 +73,24 @@ enum UntrustedText {
         return joined()
     }
 
-    /// Whether a number goes on from one to the other. A part of it is another number, so it is shown whole or not at
-    /// all. One sign can stand between its digits, as in "1,250,000", "1 250 000" and "110-234", and what follows them
-    /// directly belongs to it, as in "1.5M" and "50만원".
+    /// Whether a number goes on from one to the other, see `WholeNumbers`. More than this of both does not matter.
     private static func cutsNumber(_ left: some StringProtocol, _ right: some StringProtocol) -> Bool {
-        let before = Array(left.suffix(2)), after = Array(right.prefix(2))
-        guard let last = before.last, let next = after.first else { return false }
-        func isSign(_ character: Character) -> Bool { !character.isLetter && !character.isNumber }
-        if last.isNumber { return !isSign(next) || after.count > 1 && after[1].isNumber }
-        return isSign(last) && next.isNumber && before.count > 1 && before[0].isNumber
+        let before = String(left.suffix(100)), text = before + right.prefix(100)
+        guard !before.isEmpty, before.count < text.count else { return false }
+        let place = text.index(text.startIndex, offsetBy: before.count)
+        return WholeNumbers.ranges(in: text).contains { $0.lowerBound < place && place < $0.upperBound }
     }
 
     /// Between spaces, but a number whole and with the word after it, as in "1.5 million" and "1억 5000만원".
     private static func words(_ text: String) -> [Substring] {
-        text.split(separator: " ").reduce(into: []) { words, word in
+        let numbers = WholeNumbers.ranges(in: text)
+        var parts: [Substring] = [], start = text.startIndex
+        for place in text.indices where text[place] == " " && !numbers.contains(where: { $0.contains(place) }) {
+            if start < place { parts.append(text[start..<place]) }
+            start = text.index(after: place)
+        }
+        if start < text.endIndex { parts.append(text[start...]) }
+        return parts.reduce(into: []) { words, word in
             if let last = words.last, let end = last.last,
                end.isNumber || end.isLetter && last.first?.isNumber == true && word.first?.isNumber == true {
                 words[words.count - 1] = text[last.startIndex..<word.endIndex]

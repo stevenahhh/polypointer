@@ -2,12 +2,11 @@ import AppKit
 import CDPDriver
 import Darwin
 import MCPHost
+import SystemKit
 
 /// Google Chrome with a temporary profile of its own, started by one of the methods under test.
 ///
-/// It is closed with `Browser.close`. A shell process stands by for the case that this process ends
-/// first, also when it is killed: it lets the browser quit, then ends the one process that runs with
-/// this profile and deletes the profile. It never looks for a browser by name.
+/// It is closed with `Browser.close`. What happens when this process ends first says `Upkeep`.
 @MainActor
 final class GateBrowser {
     enum Method: String, CaseIterable {
@@ -31,14 +30,14 @@ final class GateBrowser {
     let pid: pid_t
     let client: BrowserClient
     private let profile: URL
-    private let standby: Standby
+    private let upkeep: Upkeep
     private var known: Set<String> = []
 
-    private init(pid: pid_t, client: BrowserClient, profile: URL, standby: Standby) {
+    private init(pid: pid_t, client: BrowserClient, profile: URL, upkeep: Upkeep) {
         self.pid = pid
         self.client = client
         self.profile = profile
-        self.standby = standby
+        self.upkeep = upkeep
     }
 
     /// Starts the browser and connects to it. `executable` replaces Chrome in the self-check.
@@ -50,43 +49,38 @@ final class GateBrowser {
         let profile = directory.appending(path: "polypointer-browser-gate-\(UUID().uuidString)")
         try FileManager.default.createDirectory(
             at: profile, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
-        let standby = try Standby(profile: profile)
-        do {
-            // The lists of the app itself, so that what is measured here is what the app starts.
-            var arguments = BrowserHost.baseArguments(profile: profile)
-            if antiThrottling { arguments += BrowserHost.antiThrottlingSwitches }
-            // Chrome gives each site its own process on a Mac; the headless shell does so only when told.
-            if executable != nil { arguments.append("--site-per-process") }
-            arguments.append(method == .noStartupWindow ? BrowserHost.noStartupWindow : url)
-            let port = profile.appending(path: "DevToolsActivePort")
-            let written = FileChanges(of: port)
-            let started = try await launch(method, arguments, executable: executable)
-            if let started {
-                standby.browserIsKnown(started)
-                declare(started)
-            }
-            guard let endpoint = await written.first(timeout: 15, { endpoint(in: port) }), let pid = started ?? owner(of: profile)
-            else { throw BrowserProbeError.noEndpoint }
-            if started == nil {
-                standby.browserIsKnown(pid)
-                declare(pid)
-            }
-            let client = BrowserClient(endpoint: endpoint)
-            try await client.call("Target.setDiscoverTargets", ["discover": true])
-            if method == .noStartupWindow {
-                try await client.call("Target.createTarget", ["url": url, "newWindow": true, "background": true])
-            }
-            return GateBrowser(pid: pid, client: client, profile: profile, standby: standby)
-        } catch {
-            standby.takeOver()
-            throw error
+        let upkeep = Upkeep(profile: profile)
+        // The lists of the app itself, so that what is measured here is what the app starts.
+        var arguments = BrowserHost.baseArguments(profile: profile)
+        if antiThrottling { arguments += BrowserHost.antiThrottlingSwitches }
+        // Chrome gives each site its own process on a Mac; the headless shell does so only when told.
+        if executable != nil { arguments.append("--site-per-process") }
+        arguments.append(method == .noStartupWindow ? BrowserHost.noStartupWindow : url)
+        let port = profile.appending(path: "DevToolsActivePort")
+        let written = FileChanges(of: port)
+        let started = try await launch(method, arguments, executable: executable)
+        if let started {
+            upkeep.isKnown(started)
+            declare(started.pid)
         }
+        guard let endpoint = await written.first(timeout: 15, { endpoint(in: port) }), let browser = started ?? owner(of: profile)
+        else { throw BrowserProbeError.noEndpoint }
+        if started == nil {
+            upkeep.isKnown(browser)
+            declare(browser.pid)
+        }
+        let client = BrowserClient(endpoint: endpoint)
+        try await client.call("Target.setDiscoverTargets", ["discover": true])
+        if method == .noStartupWindow {
+            try await client.call("Target.createTarget", ["url": url, "newWindow": true, "background": true])
+        }
+        return GateBrowser(pid: browser.pid, client: client, profile: profile, upkeep: upkeep)
     }
 
     /// The process, if the method tells it.
-    private static func launch(_ method: Method, _ arguments: [String], executable: String?) async throws -> pid_t? {
+    private static func launch(_ method: Method, _ arguments: [String], executable: String?) async throws -> ProcessSignal.Expected? {
         if let executable {
-            return try spawn(.unchecked(executable, SelfCheck.now()), arguments)
+            return .ownChild(try spawn(.unchecked(executable, SelfCheck.now()), arguments))
         }
         guard let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleIdentifier) else {
             throw BrowserProbeError.launch("Google Chrome is not installed")
@@ -98,8 +92,8 @@ final class GateBrowser {
         }
         do {
             // The other methods must not take the front; this one takes it and gives it back.
-            return try await AppLaunch.open(
-                app, as: AppLaunch.chrome, arguments: arguments, activates: method == .restoreFront).processIdentifier
+            return .known(try await AppLaunch.open(
+                app, as: AppLaunch.chrome, arguments: arguments, activates: method == .restoreFront))
         } catch let error as ProbeError {
             throw BrowserProbeError.launch("\(error)")
         } catch {
@@ -124,10 +118,13 @@ final class GateBrowser {
     }
 
     /// Chrome links SingletonLock to "<host>-<pid>" while it uses a profile.
-    private static func owner(of profile: URL) -> pid_t? {
+    private static func owner(of profile: URL) -> ProcessSignal.Expected? {
         let link = profile.appending(path: "SingletonLock").path
-        return (try? FileManager.default.destinationOfSymbolicLink(atPath: link))
-            .flatMap { $0.split(separator: "-").last }.flatMap { pid_t($0) }
+        guard let pid = (try? FileManager.default.destinationOfSymbolicLink(atPath: link))?.split(separator: "-").last.flatMap({ pid_t($0) }),
+              let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleIdentifier),
+              let program = Bundle(url: app)?.executablePath
+        else { return nil }
+        return KnownProcess(pid, running: program).map { .known($0) }
     }
 
     // MARK: Pages
@@ -199,8 +196,8 @@ final class GateBrowser {
 
     // MARK: End
 
-    /// Asks the browser to quit and deletes its profile. False when it did not quit in time; the standby
-    /// process then deals with it when this process ends.
+    /// Asks the browser to quit and deletes its profile. False when it did not quit in time; `Upkeep`
+    /// then deals with it when this process ends.
     func close() async -> Bool {
         client.send("Browser.close")
         let hasExited = await ProcessExit.wait(pid, timeout: 10)
@@ -211,7 +208,7 @@ final class GateBrowser {
             try? FileManager.default.removeItem(at: profile)
             try? await Task.sleep(for: .milliseconds(100))
             if !FileManager.default.fileExists(atPath: profile.path) {
-                standby.dismiss()
+                upkeep.isClosed()
                 return true
             }
         }
@@ -222,47 +219,53 @@ final class GateBrowser {
     func closeOnExit() { client.send("Browser.close") }
 }
 
-/// Outlives this process and cleans up after it. It waits on a pipe that the kernel closes when this
-/// process ends in any way. It is a shell and not ProbeDriver itself, because gui-run stops every
-/// ProbeDriver that a run leaves behind.
+/// Ends a test browser that this process could not close, and deletes its profile. Under gui-run a note in the run
+/// directory names both, and gui-run or its guardian does it, also after a crash. Without gui-run, as in the
+/// self-check, this process does it on its way out. Only the process that was noted gets a signal; one that is not
+/// known is left alone and named, because a browser left over does less harm than a wrong signal.
 @MainActor
-private final class Standby {
-    private static let script = """
-        profile=$1
-        read -r word
-        [ "$word" = done ] && exit 0
-        waited=0
-        while [ ! -s "$profile/browser-pid" ] && [ ! -L "$profile/SingletonLock" ] && [ $waited -lt 600 ]; do
-          /bin/sleep 0.1; waited=$((waited + 1))
-        done
-        pid=$(/bin/cat "$profile/browser-pid" || /usr/bin/readlink "$profile/SingletonLock"); pid=${pid##*-}
-        case $pid in ''|*[!0-9]*) pid=0;; esac
-        runs() { [ $pid -gt 1 ] && /bin/ps -ww -o args= -p $pid | /usr/bin/grep -qF -- "--user-data-dir=$profile"; }
-        ends() { waited=0; while runs && [ $waited -lt $1 ]; do /bin/sleep 0.1; waited=$((waited + 1)); done; ! runs; }
-        ends 20 || { kill -TERM $pid; ends 50; } || { kill -KILL $pid; ends 20; }
-        runs || { /bin/rm -rf "$profile"; /bin/sleep 1; /bin/rm -rf "$profile"; }
-        """
-    private let input = Pipe()
-    private let known: URL
+private final class Upkeep {
+    private let profile: URL
+    private let note = "browser-\(UUID().uuidString)"
+    private var browser: ProcessSignal.Expected?
+    private var isOver = false
 
-    init(profile: URL) throws {
-        known = profile.appending(path: "browser-pid")
-        let process = try ChildProcess.make(.shell, ["-c", Self.script, "sh", profile.path])
-        process.standardInput = input
-        process.standardOutput = FileHandle.nullDevice
-        process.standardError = FileHandle.nullDevice
-        try process.run()
+    init(profile: URL) {
+        self.profile = profile
+        write(["profile": profile.path])
+        if Run.runDirectory == nil { Run.atExit { self.end() } }
     }
 
-    func browserIsKnown(_ pid: pid_t) { try? Data("\(pid)".utf8).write(to: known) }
-
-    func dismiss() {
-        try? input.fileHandleForWriting.write(contentsOf: Data("done\n".utf8))
-        takeOver()
+    func isKnown(_ browser: ProcessSignal.Expected) {
+        self.browser = browser
+        guard case .known(let process) = browser else { return }
+        write(["profile": profile.path, "pid": Int(process.pid), "start": Int(process.start.seconds), "program": process.executable])
     }
 
-    /// Lets the script begin now.
-    func takeOver() { try? input.fileHandleForWriting.close() }
+    func isClosed() {
+        isOver = true
+        Run.removeRunFile(note)
+    }
+
+    private func write(_ facts: [String: Any]) {
+        guard let data = try? JSONSerialization.data(withJSONObject: facts, options: [.sortedKeys]) else { return }
+        Run.writeRunFile(note, String(decoding: data, as: UTF8.self))
+    }
+
+    private func end() {
+        guard !isOver else { return }
+        var hasEnded = browser.map { TargetSession.waitForExit($0.pid, seconds: 2) } ?? false
+        if let browser {
+            for (signal, seconds) in [(SIGTERM, 5.0), (SIGKILL, 2.0)] where !hasEnded {
+                guard ProcessSignal.send(signal, to: browser) else { break }
+                hasEnded = TargetSession.waitForExit(browser.pid, seconds: seconds)
+            }
+        }
+        guard hasEnded else {
+            return Run.say("a test browser may still run and was left alone; its profile is \(profile.lastPathComponent)")
+        }
+        try? FileManager.default.removeItem(at: profile)
+    }
 }
 
 /// Says when a file was created or written. Watches from its creation on.
@@ -325,6 +328,8 @@ enum ProcessExit {
     /// Whether the process, which need not be a child, ended within `timeout`.
     @MainActor
     static func wait(_ pid: pid_t, timeout: Double) async -> Bool {
+        guard let isRunning = ProcessSignal.isRunning(pid) else { return false }
+        guard isRunning else { return true }
         let source = DispatchSource.makeProcessSource(identifier: pid, eventMask: .exit, queue: .main)
         defer { source.cancel() }
         return await withCheckedContinuation { continuation in
@@ -336,7 +341,7 @@ enum ProcessExit {
             }
             source.setEventHandler { MainActor.assumeIsolated { settle(true) } }
             source.activate()
-            if kill(pid, 0) != 0, errno == ESRCH { return settle(true) }
+            if ProcessSignal.isRunning(pid) == false { return settle(true) }
             DispatchQueue.main.asyncAfter(deadline: .now() + timeout) { MainActor.assumeIsolated { settle(false) } }
         }
     }

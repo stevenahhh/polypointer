@@ -1,5 +1,4 @@
 import CoreGraphics
-import Darwin
 import SeatCore
 import struct SeatCore.WindowRef // QuickDraw declares a type of the same name.
 import Synchronization
@@ -82,17 +81,18 @@ struct LiveEventDesk: EventDesk {
     }
 
     func person(within limit: Duration) -> PersonTrace {
-        func used(_ events: [CGEventType]) -> Bool {
-            events.contains { CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: $0) <= limit / .seconds(1) }
+        func since(_ events: CGEventType...) -> Double {
+            events.map { CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: $0) }.min() ?? .infinity
         }
+        // In this order, so that a movement during these questions counts as one after the press.
+        let pointer = CGEvent(source: nil)?.location
+        let sinceMove = since(.mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged)
         return PersonTrace(
-            usedButton: used([.leftMouseDown, .rightMouseDown, .otherMouseDown]), usedModifier: used([.flagsChanged]),
-            // The number of a swipe between Spaces, which no header names. If it is wrong, such a swipe sets off a pause.
-            swiped: used([CGEventType(rawValue: 30)].compactMap { $0 }), pointer: CGEvent(source: nil)?.location
-        )
+            pointer: pointer, sinceMove: sinceMove, sinceModifier: since(.flagsChanged),
+            sincePress: since(.leftMouseDown, .rightMouseDown, .otherMouseDown), within: limit)
     }
 
-    func isRunning(_ pid: Int32) -> Bool { kill(pid, 0) == 0 || errno == EPERM }
+    func isRunning(_ pid: Int32) -> Bool { ProcessSignal.isRunning(pid) ?? true }
 }
 
 /// What the driver learned from its own events. Only for as long as the app runs.
@@ -115,7 +115,7 @@ public final class EventMemory: Sendable {
     public var pauses: [EventPause] { state.withLock { $0.paused } }
     public var pausedApps: Set<String> { Set(pauses.map(\.app)) }
 
-    /// Only for a choice of the person. Nothing offers it yet.
+    /// Only for a choice of the person.
     public func allowAgain(_ app: String) { state.withLock { $0.paused.removeAll { $0.app == app } } }
 
     func isPaused(_ app: String) -> Bool { pauses.contains { $0.app == app } }

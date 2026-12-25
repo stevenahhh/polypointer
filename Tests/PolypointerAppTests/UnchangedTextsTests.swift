@@ -174,7 +174,9 @@ private final class ChangingBackend: InputBackend {
         }
         #expect(request.surroundings.texts?.contains("Alice") == false)
         let receipt = try await answer, isUnchanged = when.change == .none
-        #expect(wrapped?.error == (isUnchanged ? nil : .notDispatched(.surroundingsChanged)), "\(receipt)")
+        // This one looks no more after its ticket, and notices by the age of its look.
+        let isLate = driver == .events && when.change == .whileItIsAuthorized
+        #expect(wrapped?.error == (isUnchanged ? nil : .notDispatched(isLate ? .lookTooOld : .surroundingsChanged)), "\(receipt)")
         #expect((receipt["reason"] as? String == "approval_void") == !isUnchanged, "\(receipt)")
         #expect(item.hasActed() == isUnchanged)
         await app.stop()

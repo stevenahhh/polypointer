@@ -1,10 +1,19 @@
 import SeatCore
+import Synchronization
 import Testing
 @testable import SeatEngine
 
 private let click = Fixture.click
 private let verifiedClick = Fixture.verifiedClick
 private let pointerDrag = Fixture.pointerDrag
+
+private struct NamedRisk: RiskClassifier {
+    let level: RiskLevel
+    let identity: @Sendable () -> String
+    func classify(_ intent: Intent, context: OfferContext) async -> RiskAssessment {
+        RiskAssessment(level: level, label: "Send", identity: identity(), surroundings: .none)
+    }
+}
 
 @Suite struct Risk {
     @Test func defaultGateDeniesUnclassifiedActions() async throws {
@@ -27,6 +36,16 @@ private let pointerDrag = Fixture.pointerDrag
         #expect(backend.performCount == 0)
         let scroll = Intent.scroll(.point(WindowPoint(x: 0, y: 0)), dx: 0, dy: 40)
         #expect(try await within { await host.engine.perform(scroll, seat: seat) }.outcome == verifiedClick)
+    }
+
+    /// The prompt can answer for a human who denied the same a short time ago.
+    @Test func aDenialWithoutAQuestionIsToldApart() async throws {
+        let backend = FakeBackend(.accessibility)
+        for (answer, outcome) in [(ConfirmationAnswer.denied, ActionReceipt.Outcome.denied(.risk(.risky))), (.deniedBefore, .deniedBefore(.risk(.risky)))] {
+            let h = try Harness([backend], classifier: FixedRisk(level: .risky), gate: RecordingGate(answer))
+            #expect(try await h.perform(click, try await h.seat()).outcome == outcome)
+        }
+        #expect(backend.performCount == 0)
     }
 
     @Test func declaredRiskCanOnlyRaiseTheLevel() async throws {
@@ -61,6 +80,19 @@ private let pointerDrag = Fixture.pointerDrag
     @Test func approvedRiskyActionRuns() async throws {
         let h = try Harness([FakeBackend(.accessibility)], classifier: ScriptedClassifier(level: .risky, labels: ["Delete"]), gate: RecordingGate())
         #expect(try await h.perform(click, try await h.seat()).backend == .accessibility)
+    }
+
+    /// Otherwise the person approves again and again, and nothing is ever done.
+    @Test func whatCameTooLateIsNotAskedAgainWhileItStaysTheSame() async throws {
+        let identity = Mutex("x"), gate = RecordingGate()
+        let events = FakeBackend(.processEvents, script: FakeBackend.failing(.notDispatched(.lookTooOld)))
+        let h = try Harness([events], classifier: NamedRisk(level: .risky) { identity.withLock { $0 } }, gate: gate)
+        let seat = try await h.seat()
+        for _ in 0..<3 { #expect(try await h.perform(click, seat).outcome == .refused(.lookTooOld)) }
+        #expect(gate.reasons.count == 1 && events.performCount == 1)
+        identity.withLock { $0 = "y" }
+        #expect(try await h.perform(click, seat).outcome == .refused(.lookTooOld))
+        #expect(gate.reasons.count == 2, "another control, or the same one after it changed")
     }
 
     @Test func changedTargetAfterApprovalVoidsIt() async throws {

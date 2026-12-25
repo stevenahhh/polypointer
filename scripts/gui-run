@@ -88,6 +88,11 @@ import tempfile
 import threading
 import time
 
+# This folder is searched last, so nothing in it can replace a module of Python.
+sys.dont_write_bytecode = True
+sys.path.append(os.path.dirname(os.path.abspath(__file__)))
+import process_signal
+
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 GATE_LOGS = os.path.join(REPO, "Gates", "logs")
 IDLE_REQUIRED = 60.0
@@ -96,6 +101,7 @@ WATCH_INTERVAL = 0.1
 INPUT_TOLERANCE = 0.5
 KILL_GRACE = 5.0
 GUARDIAN_GRACE = 2.0
+PROFILE_PAUSE = 1.0
 PID_WAIT = 15.0
 SENTINEL_WAIT = 15.0
 HEARTBEAT_STALE = 1.0
@@ -103,7 +109,15 @@ DEFAULT_TIMEOUT = 1800.0
 EX_UNAVAILABLE, EX_SOFTWARE, EX_NOT_RUN, EX_TIMEOUT = 69, 70, 75, 124
 PROBE_DIR = os.path.expanduser("~/Applications/PolypointerProbes")
 DRIVER_APP = os.path.join(PROBE_DIR, "ProbeDriver.app")
-DRIVER_EXECUTABLE = os.path.join(DRIVER_APP, "Contents/MacOS/ProbeDriver")
+
+
+def programs_in(probe_dir):
+    """The programs of the harness. Nothing else is ever signalled by its number."""
+    return tuple(f"{probe_dir}/{name}.app/Contents/MacOS/{name}" for name in ("ProbeDriver", "ProbeTarget"))
+
+
+PROGRAMS = programs_in(PROBE_DIR)
+DRIVER_EXECUTABLE = PROGRAMS[0]
 DRIVER_ID = "local.polypointer.probe-driver"
 HARNESS_PREFIX = "local.polypointer."
 PERSON_CAUSES = ("humanInput", "pointerMoved", "otherPointer")  # aborts by ProbeDriver that show input of a person
@@ -316,13 +330,7 @@ def restore_front(previous_pid, person):
 # --- processes ------------------------------------------------------------------------------
 
 def alive(pid):
-    try:
-        os.kill(pid, 0)
-        return True
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True
+    return process_signal.is_running(pid) is True
 
 
 def executable_of(pid):
@@ -331,6 +339,8 @@ def executable_of(pid):
 
 
 def wait_exit(pid, timeout):
+    if not alive(pid):
+        return True
     kq = select.kqueue()
     try:
         event = select.kevent(pid, filter=select.KQ_FILTER_PROC,
@@ -344,30 +354,50 @@ def wait_exit(pid, timeout):
 
 
 def stop_harness_process(pid, sig=signal.SIGTERM):
-    """Signals pid only if it is still a harness executable (guards against pid reuse)."""
-    if not executable_of(pid).startswith(PROBE_DIR):
+    """Signals pid only if it is a harness executable, and the second time only if it is still the same process."""
+    process = process_signal.known(pid, *PROGRAMS)
+    if not process_signal.send(sig, process):
         return
-    os.kill(pid, sig)
     if not wait_exit(pid, KILL_GRACE):
-        os.kill(pid, signal.SIGKILL)
+        process_signal.send(signal.SIGKILL, process)
         wait_exit(pid, 2)
 
 
-def signal_group(group, sig):
-    """False when nothing is left to signal (EPERM: only zombies are)."""
-    try:
-        os.killpg(group, sig)
-        return True
-    except (ProcessLookupError, PermissionError):
-        return False
-
-
-def probe_pids(run_dir, probe_dir=PROBE_DIR):
+def probe_pids(run_dir, programs=PROGRAMS):
     """The driver and every ProbeTarget named in a run directory that still run, the driver first. A number that belongs to
     another program by now is left out."""
     names = ["pid", *sorted(os.path.basename(path) for path in glob.glob(os.path.join(glob.escape(run_dir), "target*.pid")))]
     pids = [read_int(os.path.join(run_dir, name)) for name in names]
-    return [pid for pid in pids if pid and executable_of(pid).startswith(probe_dir + os.sep)]
+    return [pid for pid in pids if process_signal.known(pid, *programs)]
+
+
+def is_profile(path, folder):
+    """Whether it is the profile of a test browser, by the name and the place that ProbeDriver gives it."""
+    return re.fullmatch(r"polypointer-browser-gate-[0-9A-F-]{36}", os.path.basename(path)) is not None \
+        and os.path.realpath(os.path.dirname(path)) == os.path.realpath(folder) and os.path.isdir(path) and not os.path.islink(path)
+
+
+def end_browsers(run_dir, folder=os.path.dirname(LOCK_PATH)):
+    """Ends each test browser that ProbeDriver noted and could not close, and deletes its profile. One that is not proven to
+    be the noted process is left alone and named."""
+    for path in sorted(glob.glob(os.path.join(glob.escape(run_dir), "browser-*"))):
+        try:
+            note = json.loads(read_text(path) or "")
+            profile, pid, start, program = str(note["profile"]), note.get("pid"), note.get("start"), note.get("program")
+        except (ValueError, KeyError, TypeError, AttributeError):
+            say(f"the note {os.path.basename(path)} about a test browser cannot be read; nothing was done")
+            continue
+        process = process_signal.noted(pid, start, program)
+        if process and not wait_exit(pid, GUARDIAN_GRACE):
+            if process_signal.send(signal.SIGTERM, process) and not wait_exit(pid, KILL_GRACE):
+                process_signal.send(signal.SIGKILL, process)
+                wait_exit(pid, 2)
+        if process_signal.is_running(pid) is not False:
+            say(f"a test browser may still run and was left alone; its profile is {os.path.basename(profile)}")
+        elif is_profile(profile, folder):
+            for _ in range(2):  # helper processes may write once more after the browser has gone
+                shutil.rmtree(profile, ignore_errors=True)
+                time.sleep(PROFILE_PAUSE)
 
 
 def start_guardian(run, group=0):
@@ -382,24 +412,25 @@ def guard(runner, group, probe_dir, run_dir):
     a child command's process group and the harness processes named in the directories of the run that did not
     end by themselves in time, and closes their logs."""
     signal.signal(signal.SIGTERM, lambda *_: os._exit(0))
+    # Noted now, while the command waits for this process to exist.
+    noted = process_signal.group_of(group)
+    programs = programs_in(probe_dir)
     wait_exit(runner, None)
-    if group:
-        if signal_group(group, signal.SIGTERM):
-            wait_exit(group, KILL_GRACE)
-            signal_group(group, signal.SIGKILL)
+    if process_signal.send_to_group(signal.SIGTERM, noted):
+        wait_exit(group, KILL_GRACE)
+        process_signal.send_to_group(signal.SIGKILL, noted)
     directories = [run_dir, *(read_text(os.path.join(run_dir, "runs")) or "").splitlines()]
     until = time.monotonic() + GUARDIAN_GRACE
     for directory in directories:
-        for pid in probe_pids(directory, probe_dir)[:1]:
+        for pid in probe_pids(directory, programs)[:1]:
             wait_exit(pid, max(0, until - time.monotonic()))
     for directory in directories:
-        for pid in probe_pids(directory, probe_dir):
-            try:
-                os.kill(pid, signal.SIGKILL)
-            except ProcessLookupError:
-                continue
-            wait_exit(pid, GUARDIAN_GRACE)
+        for pid in probe_pids(directory, programs):
+            if process_signal.send(signal.SIGKILL, process_signal.known(pid, *programs)):
+                wait_exit(pid, GUARDIAN_GRACE)
     ended = time.monotonic()
+    for directory in directories:
+        end_browsers(directory)
     for directory in directories:
         left = secure_input_left(directory)
         if left:
@@ -416,7 +447,7 @@ def harness_processes():
     found = []
     for line in out.splitlines():
         pid, _, command = line.strip().partition(" ")
-        if command.strip().startswith(PROBE_DIR) and int(pid) != os.getpid():
+        if command.strip() in PROGRAMS and int(pid) != os.getpid():
             found.append(int(pid))
     return found
 
@@ -771,19 +802,16 @@ class DriverApp:
 
     def deliver(self, sig):
         pid = self.pid
-        if pid and alive(pid) and executable_of(pid) == DRIVER_EXECUTABLE:
-            os.kill(pid, sig)
-        elif pid is None and self.launcher.poll() is None:
+        if process_signal.send(sig, process_signal.known(pid, DRIVER_EXECUTABLE)):
+            return
+        if pid is None and self.launcher.poll() is None:
             self.launcher.send_signal(sig)
 
     def kill(self):
         """SIGKILLs every ProbeTarget, which may hold the front, and the driver, and waits until they are gone."""
         pids = probe_pids(self.run.run_dir)[::-1]
         for pid in pids:
-            try:
-                os.kill(pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
+            process_signal.send(signal.SIGKILL, process_signal.known(pid, *PROGRAMS))
         for pid in pids:
             wait_exit(pid, 2)
 
@@ -793,6 +821,7 @@ class DriverApp:
             return self.wait_for_app()
         finally:
             self.run.ended = time.monotonic()
+            end_browsers(self.run.run_dir)
             self.guardian.terminate()
             self.guardian.wait()
 
@@ -890,10 +919,11 @@ def run_child(command, run):
         ["/bin/sh", "-c", f'read _ <&{gate_read} || exit 70; exec "$@" {gate_read}<&-', "sh", *command],
         start_new_session=True, env=env, pass_fds=(gate_read,))
     os.close(gate_read)
+    group = process_signal.group_of(child.pid)
     guardian = start_guardian(run, group=child.pid)
 
     def deliver(sig):
-        signal_group(child.pid, sig)
+        process_signal.send_to_group(sig, group)
 
     with run.lock:
         run.target = deliver
@@ -982,6 +1012,7 @@ def main(argv):
         say(f"stopping harness process {pid} left by a run that died")
         stop_harness_process(pid)
     for stale in glob.glob(os.path.join(tempfile.gettempdir(), RUN_DIR_PREFIX + "*")):
+        end_browsers(stale)
         shutil.rmtree(stale, ignore_errors=True)
     for directory in {GATE_LOGS, log_dir} - {None}:
         close_stale_logs(directory)

@@ -16,7 +16,7 @@ public struct EventPause: Hashable, Sendable {
     }
 
     public enum Cause: Hashable, Sendable, CaseIterable {
-        /// The person used no mouse button and no modifier then, and did not swipe to another Space.
+        /// The person used no mouse button and no modifier then, and nothing looks like another Space.
         case click
         /// It cannot be told whether it was the person or the click.
         case personOrClick
@@ -34,12 +34,20 @@ public struct EventPause: Hashable, Sendable {
 struct PersonTrace: Sendable {
     var usedButton = false
     var usedModifier = false
-    /// To another Space.
-    var swiped = false
-    /// Where their pointer is now. A click of the driver does not move it.
-    var pointer: CGPoint?
+    /// Where they pressed a button. Nil when the pointer has moved since, because then nothing tells where it was.
+    var pressedAt: CGPoint?
 
-    var mayHaveSwitched: Bool { usedButton || usedModifier || swiped }
+    var mayHaveSwitched: Bool { usedButton || usedModifier }
+}
+
+extension PersonTrace {
+    /// From the place of the pointer and the seconds since each kind of input. A click of the driver moves no pointer.
+    init(pointer: CGPoint?, sinceMove: Double, sinceModifier: Double, sincePress: Double, within limit: Duration) {
+        let limit = limit / .seconds(1)
+        usedButton = sincePress <= limit
+        usedModifier = sinceModifier <= limit
+        pressedAt = usedButton && sinceMove >= sincePress ? pointer : nil
+    }
 }
 
 extension EventScene {
@@ -54,14 +62,14 @@ extension EventScene {
         guard !fronts.isEmpty || isOrderChanged else { return nil }
         // A click in one app does not end another one.
         guard isFrontAppRunning else { return nil }
-        if person.usedButton, let pointer = person.pointer, windowUnder(pointer, beside: window)?.pid == window.pid { return nil }
-        // What the click brings forward does not take the clicked window off the screen, but another Space does.
-        if person.swiped, after.place(of: window)?.isOnScreen == false { return nil }
+        if let place = person.pressedAt, windowUnder(place, beside: window)?.pid == window.pid { return nil }
+        // Another Space takes the clicked window off the screen, by a swipe of theirs or because an app came forward there.
+        let cause = person.mayHaveSwitched || after.place(of: window)?.isOnScreen == false ? EventPause.Cause.personOrClick : .click
         if !fronts.contains(window.pid), !isOrderChanged {
             guard !fronts.contains(nil) else { return (.notKnown, .personOrClick) }
-            return person.mayHaveSwitched ? nil : (.otherAppCameForward, .click)
+            return person.mayHaveSwitched ? nil : (.otherAppCameForward, cause)
         }
-        return (fronts.contains(window.pid) ? .appCameForward : .windowCameForward, person.mayHaveSwitched ? .personOrClick : .click)
+        return (fronts.contains(window.pid) ? .appCameForward : .windowCameForward, cause)
     }
 
     /// The window that a click of the person reached before the event. The picture of the pointer is left out, and so is

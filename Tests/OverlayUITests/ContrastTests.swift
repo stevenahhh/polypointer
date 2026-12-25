@@ -18,7 +18,7 @@ struct ContrastTests {
         let names = SeatNames(directory: FakeDirectory(), text: Localizer(preferences: ["en"]))
         let app = Fixture.app(.team(identifier: "com.example.tool", team: "ABCDE12345"), path: "/tmp/tool")
         let action = Fixture.request(label: "Delete", surroundings: .none, textsChanged: true)
-        var views: [NSView] = [PromptSubject.action(action), .newApp(app), .resume].map { subject in
+        var views: [NSView] = [PromptSubject.action(action), .newApp(app), .resume(after: .macSlept), .pausedApp(Fixture.pausedApp)].map { subject in
             let view = PromptView(PromptContent(subject, names: names), onDown: { _, _ in }, onUp: { _, _ in })
             view.update(PromptState(isSettled: true, waiting: 2))
             if case .newApp = subject { view.toggleDetails() }

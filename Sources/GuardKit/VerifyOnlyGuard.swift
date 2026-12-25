@@ -73,13 +73,13 @@ public struct VerifyOnlyGuard: Sendable {
     /// This adds the keys and modifiers that they hold, because an app can ask the hardware for them, and then a click
     /// means something else. A button that they hold matters only for a press: the view could take it for its own, and
     /// what they drag could be dropped on something else. A release never asks. `texts` is the answer of the backend,
-    /// since nothing here reads the texts around a target, and `lookedAt` is when its last look ended.
+    /// since nothing here reads the texts around a target, and `lookedAt` is when it had compared them.
     public func authorize(
         _ permit: borrowing ActionPermit, texts: TextsLook, toPress: Bool, lookedAt: Moment
     ) throws(ActionError) -> EventTicket {
         guard permit.guardPlan == .verifyOnly else { throw .notDispatched(.unsupported) }
         let end = lookedAt + EventTicket.life
-        guard clock.now < end else { throw .notDispatched(.surroundingsChanged) }
+        guard clock.now < end else { throw .notDispatched(.lookTooOld) }
         guard isIdle(toPress: toPress) else { throw .notDispatched(.humanPresent) }
         try permit.authorize(texts: texts)
         return EventTicket(window: permit.window, canPress: toPress, stop: permit.stopCheck, end: end)
@@ -105,7 +105,7 @@ public struct VerifyOnlyGuard: Sendable {
     private func post(_ events: [CGEvent], at spot: WindowSpot, _ ticket: consuming EventTicket) throws(ActionError) {
         guard spot.window == ticket.window else { throw .notDispatched(.leaseLost) }
         guard hands.processStart(spot.window.pid) == spot.start else { throw .notDispatched(.staleElement) }
-        guard clock.now < ticket.end else { throw .notDispatched(.surroundingsChanged) }
+        guard clock.now < ticket.end else { throw .notDispatched(.lookTooOld) }
         guard isIdle(toPress: ticket.canPress) else { throw .notDispatched(.humanPresent) }
         // Directly before the event, with nothing between them that can wait.
         guard !ticket.stop.isStopped else { throw .stopped }

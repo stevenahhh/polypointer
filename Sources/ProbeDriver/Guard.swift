@@ -16,13 +16,27 @@ import SystemKit
 ///                                         watchdog of the installed Polypointer.app must let go within 1 s.
 ///                                         Run it once by itself first; more only after that one passed. The
 ///                                         first failure ends it, and this process lets go in every ending
+///                                         SWITCHED OFF, see `whyNoKill`: it exits with 77 and does nothing
 ///   guard --self-check                    the rules by which a kill passes; no screen
 /// The first two need `gui-run --log-dir DIR`. The second one also writes down whether the hardware state shows a button
 /// that a program holds: `personHolds` relies on that it does not.
 enum Guard {
+    /// On 2026-12-25 this case sent a signal to the identifier -1 and so ended every program of the person. It stays off
+    /// until a new design of it was reviewed.
+    private static let whyNoKill: String? = "guard --kill-host-during is switched off until its new design is reviewed; nothing was done"
+
+    /// Why a call is refused before it does anything, for the case and for the holder that it would open.
+    static func refusal(_ arguments: [String]) -> String? {
+        [holdArgument, "--kill-host-during"].contains(arguments.first) ? whyNoKill : nil
+    }
+
     @MainActor
     static func run(_ arguments: [String]) async -> Int32 {
         if arguments == ["--self-check"] { return await KillFacts.check() }
+        if let refusal = refusal(arguments) {
+            Run.say(refusal)
+            return ExitCode.missingGrant
+        }
         if arguments.count == 2, arguments[0] == holdArgument { return await hold(arguments[1]) }
         func number(_ flag: String, or standard: Int) -> Int? {
             guard let place = arguments.firstIndex(of: flag) else { return standard }
@@ -307,13 +321,13 @@ enum Guard {
            // One that is let go early arrives here, and not after the kill.
            await session.waitFor(from: mark, timeout: 0.2, isUp) == nil
         {
-            killedAt = ProcessInfo.processInfo.systemUptime
-            kill(holder.app.processIdentifier, SIGKILL)
+            let now = ProcessInfo.processInfo.systemUptime
+            if ProcessSignal.send(SIGKILL, to: .known(holder.process)) { killedAt = now }
             let first = await session.waitFor(from: mark, timeout: 1.5, isUp)
             // A second one would follow at once.
             if let first { _ = await session.waitFor(from: first.index + 1, timeout: 0.3, isUp) }
         } else if let holder {
-            kill(holder.app.processIdentifier, SIGTERM)
+            ProcessSignal.send(SIGTERM, to: .known(holder.process))
         }
         let clicks = session.events(since: mark).filter { isUp($0) || isTagged($0, "leftMouseDown") }.map {
             KillFacts.Click(isDown: !isUp($0), time: ($0.fields["t"] as? NSNumber)?.doubleValue ?? 0)
@@ -332,7 +346,7 @@ enum Guard {
     }
 
     private struct Holder {
-        let app: NSRunningApplication
+        let process: KnownProcess
         /// The holder lets go and ends when this closes.
         let socket: FileHandle
         let held: Held
@@ -349,10 +363,15 @@ enum Guard {
             close(listening)
             unlink(path)
         }
-        guard let app = try? await AppLaunch.open(
-            Bundle.main.bundleURL, as: AppLaunch.probeDriver, arguments: ["guard", holdArgument, path], activates: false)
-        else { return nil }
-        let pid = app.processIdentifier
+        let process: KnownProcess
+        do {
+            process = try await AppLaunch.open(
+                Bundle.main.bundleURL, as: AppLaunch.probeDriver, arguments: ["guard", holdArgument, path], activates: false)
+        } catch {
+            Run.say("no holder: \(error)")
+            return nil
+        }
+        let pid = process.pid
         log.process(pid, role: .app)
         let answer: (socket: FileHandle, line: Data)? = await withCheckedContinuation { continuation in
             DispatchQueue.global().async {
@@ -368,10 +387,11 @@ enum Guard {
             }
         }
         guard let answer, let held = try? JSONDecoder().decode(Held.self, from: answer.line) else {
-            kill(pid, SIGTERM)
+            // Its socket is closed by now, and a holder without one lets go and ends by itself.
+            Run.say("the holder did not prove itself or did not hold; nothing was signalled")
             return nil
         }
-        return Holder(app: app, socket: answer.socket, held: held)
+        return Holder(process: process, socket: answer.socket, held: held)
     }
 
     /// Within ten seconds.

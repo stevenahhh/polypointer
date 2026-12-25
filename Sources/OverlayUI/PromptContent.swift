@@ -88,10 +88,18 @@ struct PromptContent: Equatable {
                 text(.promptNewAppCovers),
             ]
             (deny, approve) = (text(.promptDeny), text(.promptAllowApp))
-        case .resume:
+        case .resume(let cause):
             title = text(.promptResumeTitle)
+            let reason = MenuModel.reason(cause)
+            // Who stopped them knows why.
+            if reason != .statusStoppedByPerson { reasons = [Reason(text: text(reason))] }
             note = text(.promptResumeNote)
             (deny, approve) = (text(.promptCancel), text(.promptResume))
+        case .pausedApp(let app):
+            title = text(.promptPausedTitle)
+            reasons = [Reason(text: text(app.reason))]
+            box = AppBox([.init(label: .fieldApp, raws: [app.label])], width: width, styles: styles, text: text)
+            (deny, approve) = (text(.promptCancel), text(.promptAllowAgain))
         }
         if !hasStopShortcut, subject.kind != .action { lines.append(text(.promptNoStopShortcut, text(.menuStopAll))) }
         if box?.rows.isEmpty == false { note = text(.promptBoxNote) }
@@ -133,18 +141,9 @@ struct PromptContent: Equatable {
         let nearby: Message = isDrag ? .fieldDragEnds : isOne ? .fieldNearby : .fieldNearbySeveral, around = request.surroundings
         let site: [AppBox.Field] = request.linkSite.map { [.init(label: .fieldSite, raws: [$0])] } ?? []
         return targets + site + [
-            .init(label: nearby, style: .nearby, raws: (around.texts ?? []).map(withOpenEnd), hiddenValues: around.hiddenValues),
+            .init(label: nearby, style: .nearby, raws: around.texts ?? [], hiddenValues: around.hiddenValues),
             .init(label: .fieldApp, raws: [window?.appName]), .init(label: .fieldWindow, style: .window, raws: [window?.title]),
         ]
-    }
-
-    /// `Surroundings` cuts a long text without a mark. The last word can be a part of another one then, and a number
-    /// before it a part of an amount, so both go and the text says that it goes on.
-    private static func withOpenEnd(_ text: String) -> String {
-        guard text.unicodeScalars.count >= Surroundings.maxLength else { return text }
-        var words = text.split(separator: " ")
-        repeat { words.removeLast() } while words.last?.contains(where: \.isNumber) == true
-        return (words.isEmpty ? text : words.joined(separator: " ")) + "\u{2026}"
     }
 
     private static func fields(_ app: ConnectingApp) -> [AppBox.Field] {

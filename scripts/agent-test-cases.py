@@ -193,7 +193,7 @@ def invented_host(case, place):
         for raw in stream:
             command = json.loads(raw)
             if command["cmd"] == "agent":
-                os.kill(command["pid"], 0)
+                assert t.process_signal.is_running(command["pid"])
                 tell("expected", pid=command["pid"], ok=case != "foreignAgent")
                 agents += 1
                 if case == "personComes" and agents == 2:
@@ -260,6 +260,7 @@ def install(case, place, versions=("5.1.187", "2.1.357")):
     omo, claude, scripts = f"{folder}/omo", f"{folder}/claude", (f"{folder}/cases.py", f"{folder}/agent-test")
     for path, copied in zip((os.path.abspath(__file__), sys.argv[1]), scripts):
         shutil.copy(path, copied)
+    shutil.copy(t.process_signal.__file__, folder)
     for path, said, otherwise in [
         (omo, f"omo {versions[0]} (engine: senpi 2026.1.2-3)", f": > \"$HOME/.ran\"\nexec {shlex.join(invented('--omo', case, scripts=scripts))}"),
         (claude, f"{versions[1]} (Claude Code)", "exit 1"),
@@ -599,12 +600,14 @@ def with_a_host(case, omo="good"):
             assert host.log() == [{"text": "answer"}]
 
 
-def ended_by_force(case, probes="/"):
+def ended_by_force(case, programs=None):
     """What the script does with a host that does not end: whether that was noticed, and which of its processes are left."""
+    # What the invented host is: this Python, and the two sleeps that it starts.
+    own = t.executable_of(os.getpid()), "/bin/sleep"
     with tempfile.TemporaryDirectory(dir=t.SCRATCH) as place:
         host, noticed = None, False
         try:
-            host = t.Host(invented("--host", case, place), place, limit=2, probes=probes)
+            host = t.Host(invented("--host", case, place), place, limit=2, programs=programs or own)
             host.wait("ready")
         except t.Stop as stop:
             noticed = "in time" in str(stop)
@@ -617,14 +620,14 @@ def ended_by_force(case, probes="/"):
                 pid = int(f.read())
             if t.executable_of(pid):
                 left.append(name)
-                os.kill(pid, signal.SIGKILL)
+                t.process_signal.send(signal.SIGKILL, t.process_signal.known(pid, *own))
         return noticed, left
 
 
 def the_hung_host():
     yield "a host that hangs at its end is ended, and every ProbeTarget of it", ended_by_force("hangs") == (True, [])
     yield "a host that hangs at its start is ended as well", ended_by_force("hangsAtOnce") == (True, [])
-    yield "a process that is no probe is left alone", ended_by_force("hangs", t.PROBES) == (True, ["target.pid", "target-2.pid"])
+    yield "a process that is no probe is left alone", ended_by_force("hangs", t.PROGRAMS) == (True, ["target.pid", "target-2.pid"])
 
 
 def after_a_crash(group_ends):
@@ -632,12 +635,15 @@ def after_a_crash(group_ends):
     directory that the script made, next to a sentinel, and one process that is none of the probes."""
     with tempfile.TemporaryDirectory(dir=t.SCRATCH) as directory:
         probes, run_dir, place = (f"{directory}/{name}" for name in ("probes", "run", "pp-run-agents"))
-        for one in (probes, run_dir, place):
+        for one in (run_dir, place):
             os.mkdir(one)
-        os.symlink("/bin/sleep", f"{probes}/probe")
+        driver, target = (f"{probes}/{name}.app/Contents/MacOS/{name}" for name in ("ProbeDriver", "ProbeTarget"))
+        for one in (driver, target):
+            os.makedirs(os.path.dirname(one))
+            os.symlink("/bin/sleep", one)
         started = {}
-        for path, program in {f"{run_dir}/pid": f"{probes}/probe", f"{place}/pid": f"{probes}/probe", f"{place}/target.pid": f"{probes}/probe",
-                              f"{place}/target-2.pid": f"{probes}/probe", f"{place}/target-3.pid": "/bin/sleep"}.items():
+        for path, program in {f"{run_dir}/pid": driver, f"{place}/pid": driver, f"{place}/target.pid": target,
+                              f"{place}/target-2.pid": target, f"{place}/target-3.pid": "/bin/sleep"}.items():
             started[path] = subprocess.Popen([program, "600"])
             with open(path, "w") as f:
                 f.write(f"{started[path].pid}\n")
@@ -1234,7 +1240,7 @@ def the_real_run():
         parent.kill()
         parent.wait()
         problems, _ = real.after([types.SimpleNamespace(family=family, place=directory)], 0)
-        os.kill(child, signal.SIGKILL)
+        t.process_signal.send(signal.SIGKILL, t.process_signal.known(child, "/bin/sleep"))
         yield "a process and a folder that are left are told", problems == [f"process {child} of the run is left", f"{directory} is left"]
 
         os.remove(f"{home}/{t.POOL}")

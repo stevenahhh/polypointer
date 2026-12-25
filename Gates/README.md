@@ -7,14 +7,14 @@ A gate is a measured experiment whose verdict decides whether a feature is enabl
 - its rules in `Gates/thresholds.json`.
 
 `scripts/check-gates` recomputes every gate file from its logs. It fails closed: a `go` needs
-positive proof, and anything the thresholds do not declare is refused. Todos 3 to 6 are done only
-when it passes and their gate file exists. Without any gate file it prints `NOTHING CHECKED` and
+positive proof, and anything the thresholds do not declare is refused. A gate counts as done only
+when it passes and its gate file exists. Without any gate file it prints `NOTHING CHECKED` and
 exits 2.
 
 ## How the product reads a gate
 
-Read `subVerdicts`, not only `verdict`. A consumer such as `scripts/gen-capabilities` (todo 8) or
-the CDP driver (todo 14) enables a case only when its own sub-verdict is `go`, and disables only
+Read `subVerdicts`, not only `verdict`. A consumer such as `scripts/gen-capabilities` or
+the CDP driver enables a case only when its own sub-verdict is `go`, and disables only
 the cases without one. The gate `verdict` decides features that need the whole gate, such as focus
 borrow. `untested` is treated as `no-go` everywhere.
 
@@ -140,14 +140,14 @@ log.finish()                                      // the run did what it set out
     closed, do not count a later run before that is explained.
   - The lid may be open or closed, but it must stay as it is. Both mice stay connected from the passive run to
     the last step; otherwise the passive run is needed again.
-  - `releaseOnExit` and `releaseOnUnplug` do not decide the gate. The second-mouse seats (todo 17) need
+  - `releaseOnExit` and `releaseOnUnplug` do not decide the gate. The second-mouse seats need
     both to be `go` as well.
   - The gate's own wait for the movement must end before `maxTrialSeconds`, or "not moved" becomes
     `no-go` instead of `untested`.
   - A stray key press, a sleep or a screen lock during the trial blocks `go` for this build, because
     the log cannot tell it from a leaking device. Run `scripts/build-app` again, which gives a new
     build, and repeat the trial. The earlier run stays listed and needs a written reason.
-- other-app-first-mouse-click (todo 3, for todo 15): clicks into ProbeTarget while ProbeDriver itself is in front,
+- other-app-first-mouse-click (the first click into an app you are not using): clicks into ProbeTarget while ProbeDriver itself is in front,
   with a window over the target. `passedWindows` counts the windows of the target that came in front of a window of another
   application at any reading of the window server during the trial. A trial watches on for 0.5 s after the click,
   with nothing repaired meanwhile, so a front or an order that is lost late fails the click that caused it; the
@@ -167,7 +167,7 @@ log.finish()                                      // the run did what it set out
   closer together than about 0.55 s, a button in a window that is already the main one.
 - key-hold: write one trial per Korean sentence, in the negative control too. One long trial would
   exceed `maxTrialSeconds`, and in this gate that decides the verdict.
-- key-hold and key-hold-private (todo 4): a replayed key that lost its tag looks exactly like the
+- key-hold and key-hold-private: a replayed key that lost its tag looks exactly like the
   owner's. These gates have `replaysKeys`, so once a trial of a run has acted, an abort with
   `humanInput` blocks `go` for that build, during a trial and between two trials. No written reason
   lifts this. So run them when nobody will touch the keyboard. After a real key press, run
@@ -299,7 +299,7 @@ Per gate:
   trials each, in a sub-verdict that is itself `go`. The two must be one of its `pairs`, which differ in
   one factor.
 - `like`: the rules of another gate, except for the keys given here. `key-hold-private` is the
-  key-hold gate of todo 19: the same rules with accelerators on, on top of same-app-focus-private.
+  key-hold gate with accelerators on: the same rules, on top of same-app-focus-private.
 
 Per sub-verdict: `required`, `minValidTrials`, `belowMinTrials` (the verdict when proof is missing),
 `minPassRate`, `maxInvalidShare`, `maxTrialSeconds`, `preconditions`, `interference`, `metrics`
@@ -321,7 +321,7 @@ The sub-verdict is the first that applies:
 The gate is `no-go` if a deciding sub-verdict is, otherwise `untested` if a required one is not
 `go`, otherwise `go`. `causeSupport` and `requiresGates` then apply.
 
-## Cases that are no gate (todo 10)
+## Cases that are no gate
 
 Both need `--log-dir DIR`, because the checker refuses such a log in Gates/logs.
 

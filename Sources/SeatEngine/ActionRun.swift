@@ -9,11 +9,13 @@ extension SeatEngine {
         _ intent: Intent, seat: SeatID, window: WindowRef, declaredRisk: RiskLevel, action: LiveAction
     ) async -> ActionReceipt {
         var proximity: Proximity?
+        var target: LateTarget?
         func finish(
             _ outcome: ActionReceipt.Outcome, _ backend: BackendKind? = nil,
             report: HumanGuard.Report? = nil, unreleased: Set<BackendKind> = []
         ) -> ActionReceipt {
-            receipt(seat, intent, outcome, backend: backend, proximity: proximity, guardReport: report, unreleased: unreleased)
+            if outcome == .refused(.lookTooOld), let target { tooLate.insert(target) }
+            return receipt(seat, intent, outcome, backend: backend, proximity: proximity, guardReport: report, unreleased: unreleased)
         }
         func stopped(_ cause: StopCause, _ backend: BackendKind? = nil, unreleased: Set<BackendKind> = []) -> ActionReceipt {
             finish(.stopped(cause, eventsPosted: action.validity.eventsPosted), backend, unreleased: unreleased)
@@ -52,6 +54,8 @@ extension SeatEngine {
                 surroundings: resolved.surroundings, isNotProven: resolved.isNotProven, isUnnamed: resolved.isUnnamed,
                 saves: resolved.saves, site: resolved.site, pageLoad: resolved.pageLoad, followsLink: resolved.followsLink
             )
+
+            target = assessed.identity.map { LateTarget(window: window, intent: intent.kind, identity: $0) }
 
             // Admission: synchronous from here until the permit is minted or a prompt is shown.
             checkSession()
@@ -102,6 +106,8 @@ extension SeatEngine {
             // The same holds for a risky action whose surroundings cannot be read.
             let mayPrompt = assessed.identity != nil && prompts < EngineLimits.maxPromptsPerAction
             if assessed.level > .safe, !isAllowedLink, !(approvedRisk.map { $0.covers(assessed) } ?? false) {
+                // An approval of it went unused before, and would again.
+                if let target, tooLate.contains(target) { return finish(.refused(.lookTooOld)) }
                 var ignored: Refusal?
                 if mayRateForOne, assessed.identity != nil,
                    let choice = chooseBackend(intent, context: context, skipping: skipped, refusal: &ignored) {
@@ -115,6 +121,7 @@ extension SeatEngine {
                 switch await confirm(reason, target: assessed, context: context, intent: intent, action: action) {
                 case .approved: approvedRisk = assessed
                 case .denied: return finish(.denied(reason))
+                case .deniedBefore: return finish(.deniedBefore(reason))
                 case .interrupted(let cause): return stopped(cause)
                 }
                 continue
@@ -132,7 +139,7 @@ extension SeatEngine {
                 prompts += 1
                 switch await confirm(.pointerTakeover, target: assessed, context: context, intent: intent, action: action) {
                 case .approved: approvedTakeover = assessed
-                case .denied:
+                case .denied, .deniedBefore:
                     skipped.insert(choice.kind)
                     refusal = refusal ?? .needsPointerTakeover
                 case .interrupted(let cause): return stopped(cause)
@@ -255,7 +262,7 @@ extension SeatEngine {
         }
     }
 
-    private enum Confirmation { case approved, denied, interrupted(StopCause) }
+    private enum Confirmation { case approved, denied, deniedBefore, interrupted(StopCause) }
 
     private func confirm(
         _ reason: ConfirmationReason, target: RiskAssessment, context: OfferContext, intent: Intent, action: LiveAction
@@ -272,6 +279,7 @@ extension SeatEngine {
         }
         switch answer {
         case .value(.approved): return .approved
+        case .value(.deniedBefore): return .deniedBefore
         case .value(.denied), .deadline: return .denied
         case .interrupted(let cause): return .interrupted(cause)
         }
@@ -282,6 +290,7 @@ extension SeatEngine {
         case .unsupported: nil
         case .staleElement, .surroundingsChanged: .staleElement
         case .textsNotCompared: .textsNotCompared
+        case .lookTooOld: .lookTooOld
         case .commandGoesElsewhere: .commandGoesElsewhere
         case .otherControl: .otherControl
         case .ignoresBackgroundClicks: .ignoresBackgroundClicks

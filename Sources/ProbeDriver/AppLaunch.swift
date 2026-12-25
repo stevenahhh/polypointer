@@ -1,5 +1,6 @@
 import AppKit
 import MCPHost
+import SystemKit
 
 /// The one place where ProbeDriver opens an app. macOS judges an app that it opens by its own grants, and
 /// not by those of ProbeDriver. Child processes are made by `ChildProcess`.
@@ -14,17 +15,38 @@ enum AppLaunch {
         AppSignature.ownTeam(identifier: "local.polypointer.probe-driver.nogrant")
     }
 
+    /// How long macOS may take to name the process of an app that it says it has opened.
+    private static let namingTime = 5.0
+
+    /// The process and not the app object, whose identifier is -1 while macOS names none. Fails then, and signals nobody.
     static func open(
         _ app: URL, as identity: LaunchIdentity?, arguments: [String], activates: Bool
-    ) async throws -> NSRunningApplication {
+    ) async throws -> KnownProcess {
         try check(app, identity)
+        guard let program = Bundle(url: app)?.executablePath else { throw ProbeError.launch("\(app.lastPathComponent) has no program") }
         let configuration = NSWorkspace.OpenConfiguration()
         configuration.arguments = arguments
         configuration.environment = ChildProcess.environment
         configuration.activates = activates
         configuration.createsNewApplicationInstance = true
         configuration.addsToRecentItems = false
-        return try await NSWorkspace.shared.openApplication(at: app, configuration: configuration)
+        let opened = try await NSWorkspace.shared.openApplication(at: app, configuration: configuration)
+        guard let process = await named(within: namingTime, by: { opened.processIdentifier }, { KnownProcess($0, running: program) }) else {
+            throw ProbeError.launch("macOS names no running process for \(app.lastPathComponent); nothing was signalled")
+        }
+        return process
+    }
+
+    /// The first identifier that names a running process. One that ended at once has none.
+    static func named<Known>(
+        within limit: Double, by identifier: @MainActor () -> pid_t, _ known: @MainActor (pid_t) -> Known?
+    ) async -> Known? {
+        var found: Known?
+        _ = await OverlayStage.wait(limit) {
+            found = known(identifier())
+            return found != nil
+        }
+        return found
     }
 
     static func check(_ app: URL, _ identity: LaunchIdentity?) throws {

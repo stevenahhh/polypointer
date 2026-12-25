@@ -292,7 +292,7 @@ private func nextMessage(_ descriptor: Int32) -> HoldMessage? {
         let limit = Task {
             try await Task.sleep(for: .seconds(10))
             // It ignores SIGTERM.
-            kill(process.processIdentifier, SIGKILL)
+            ProcessSignal.send(SIGKILL, to: .ownChild(process.processIdentifier))
         }
         await ended.wait()
         limit.cancel()

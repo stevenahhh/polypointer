@@ -18,6 +18,8 @@ public actor SeatEngine: CursorStream {
     let hub = CursorHub()
 
     private var seats: [SeatID: Seat] = [:]
+    /// Until their window closes. A control that changes gets a new identity.
+    var tooLate: Set<LateTarget> = []
     private var leaseHolders: [WindowRef: SeatID] = [:]
     /// Input not confirmed released, per window. Such a window is never leased to another seat, and once it leaves
     /// its seat it stays out of leasing until the release has returned.
@@ -160,6 +162,7 @@ public actor SeatEngine: CursorStream {
     }
 
     private func forget(_ window: WindowRef) {
+        tooLate = tooLate.filter { $0.window != window }
         guard let holder = leaseHolders[window] else { return }
         seats[holder]?.action?.interrupt(.windowClosed)
         vacate(window, from: holder)
@@ -446,6 +449,13 @@ private struct Seat {
     var approvalWithOldTexts: UnusedApproval?
     /// The load of the page in the leased window on which the person lets the agent follow links.
     var linkLoad: String?
+}
+
+/// What an approved action was too late for.
+struct LateTarget: Hashable {
+    let window: WindowRef
+    let intent: IntentKind
+    let identity: String
 }
 
 /// An approval that was not used because the texts around the target had changed. The identity is left

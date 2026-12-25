@@ -109,7 +109,7 @@ struct StopShortcutTests {
     }
 
     /// Read when the prompt appears: it can have waited, and a combination can be free by then.
-    @Test(arguments: [PromptSubject.newApp(Fixture.app(.unproven)), .resume, .action(Fixture.request)])
+    @Test(arguments: Fixture.prompts)
     func thePromptsBeforeAgentsActSayThatNoShortcutWorks(_ subject: PromptSubject) throws {
         let panel = PromptPanel(
             names: SeatNames(directory: FakeDirectory(), text: Localizer(preferences: ["en"])), displays: { [Fixture.display] },

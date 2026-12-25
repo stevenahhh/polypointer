@@ -14,7 +14,8 @@ public struct AXEventLook: Sendable {
     public let point: CGPoint
     /// Whether this look compared the texts around the target with those of the last rating.
     public var texts: TextsLook { last.texts }
-    public let endedAt: Moment
+    /// When it had compared those texts. When it ended, if it compared none.
+    public let textsReadAt: Moment
 
     fileprivate let driver: AccessibilityDriver
     fileprivate let kind: AXEventKind
@@ -33,9 +34,10 @@ public struct AXEventLook: Sendable {
             return try await driver.lanes.withTurn(for: window.pid, until: deadline) { turn in
                 try await turn.call(until: deadline) {
                     let (now, point) = try driver.lookForEvent(kind, at: place, on: target, in: window, expect: expect, mustBeUnchanged, after: first)
+                    driver.trail?.reach(.comparePlace)
                     guard abs(point.x - self.point.x) < 1, abs(point.y - self.point.y) < 1 else { throw Problem.stale }
                     return AXEventLook(
-                        identity: identity, point: self.point, endedAt: driver.clock.now, driver: driver, kind: kind, place: place, window: window, expect: expect,
+                        identity: identity, point: self.point, textsReadAt: now.texts == .compared ? now.textsReadAt : driver.clock.now, driver: driver, kind: kind, place: place, window: window, expect: expect,
                         mustBeUnchanged: mustBeUnchanged, target: target, changes: changes, first: first, last: now
                     )
                 }
@@ -68,11 +70,13 @@ extension AccessibilityDriver {
                 try await lanes.withTurn(for: window.pid, until: deadline) { turn in
                     try await turn.call(until: deadline) { [self] in
                         try? changes.subscribe { try calls.observeChanges(pid: window.pid, $0) }
+                        trail?.reach(.findWindow)
                         let ref = try reference(for: place, in: window, root: locate(window))
+                        trail?.reach(.findTarget)
                         guard let target = references.find(ref, in: window) else { throw Problem.stale }
                         let (first, point) = try lookForEvent(kind, at: place, on: target, in: window, expect: expect, mustBeUnchanged, after: nil)
                         return AXEventLook(
-                            identity: ref.token, point: point, endedAt: clock.now, driver: self, kind: kind, place: place, window: window, expect: expect,
+                            identity: ref.token, point: point, textsReadAt: first.texts == .compared ? first.textsReadAt : clock.now, driver: self, kind: kind, place: place, window: window, expect: expect,
                             mustBeUnchanged: mustBeUnchanged, target: target, changes: changes, first: first, last: first
                         )
                     }
@@ -87,10 +91,8 @@ extension AccessibilityDriver {
         _ kind: AXEventKind, at place: Target, on target: Referenced, in window: WindowRef, expect: Condition?, _ mustBeUnchanged: Bool,
         after first: LookBefore?
     ) throws -> (LookBefore, CGPoint) {
-        guard let look = try look(
-            kind == .click ? .clickByEvent : .scrollByEvent, on: target, in: window, expect: expect, mustBeUnchanged: mustBeUnchanged, after: first)
-        else { throw Problem.stale }
         do {
+            trail?.reach(.askControls)
             let element = try calls.attributes(of: target.element)
             if kind == .click, Self.menuRoles.contains(element.role) { throw Problem.unsupported }
             guard let around = try calls.attributes(of: target.window).frame, let frame = element.frame else { throw Problem.unsupported }
@@ -100,6 +102,10 @@ extension AccessibilityDriver {
             }
             guard around.contains(point) else { throw Problem.unsupported }
             try requireNoOtherControl(at: point, target, pid: window.pid, isClick: kind == .click)
+            // Last, because it ends with the texts.
+            guard let look = try look(
+                kind == .click ? .clickByEvent : .scrollByEvent, on: target, in: window, expect: expect, mustBeUnchanged: mustBeUnchanged, after: first)
+            else { throw Problem.stale }
             return (look, CGPoint(x: point.x - around.minX, y: point.y - around.minY))
         } catch let failure as AXCallFailure where failure == .invalidElement {
             throw Problem.stale

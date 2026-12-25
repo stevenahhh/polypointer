@@ -27,22 +27,25 @@ public final class EventDriver: InputBackend {
     private let verify: VerifyOnlyGuard
     private let clock: any EngineClock
     private let flights = Flights()
+    private let trail: EventTrail?
     public let memory = EventMemory()
 
     /// `tag` marks the events of this app, `holds` is its watchdog.
     public convenience init(
         permission: EventPermission, targets: any EventTargets, services: SystemServices, holds: any HoldReporting, tag: Int64,
-        clock: any EngineClock
+        clock: any EngineClock, trail: EventTrail? = nil
     ) {
         self.init(
             permission: permission, targets: targets, desk: LiveEventDesk(services: services),
-            verify: VerifyOnlyGuard(tag: tag, holds: holds, clock: clock), clock: clock
+            verify: VerifyOnlyGuard(tag: tag, holds: holds, clock: clock), clock: clock, trail: trail
         )
     }
 
     init(
-        permission: EventPermission, targets: any EventTargets, desk: any EventDesk, verify: VerifyOnlyGuard, clock: any EngineClock
+        permission: EventPermission, targets: any EventTargets, desk: any EventDesk, verify: VerifyOnlyGuard, clock: any EngineClock,
+        trail: EventTrail? = nil
     ) {
+        self.trail = trail
         (self.permission, self.targets, self.desk) = (permission, targets, desk)
         (self.verify, self.clock) = (verify, clock)
     }
@@ -65,6 +68,7 @@ public final class EventDriver: InputBackend {
             at: request.target, in: permit.window, toClick: request.act == .click, expect: request.expect,
             mustBeUnchanged: permit.textsMustBeUnchanged, until: permit.deadline
         )
+        trail?.reach(.seeWindow)
         let (_, place, start) = try see(permit.window)
         let view = EventMemory.View(window: permit.window, identity: first.identity)
         if case .click = request.act, memory.ignoresClicks(view) { throw .notDispatched(.ignoresBackgroundClicks) }
@@ -75,6 +79,7 @@ public final class EventDriver: InputBackend {
         switch request.act {
         case .click:
             let spot = WindowSpot(window: permit.window, start: start, point: first.point)
+            trail?.reach(.startWatch)
             let prepared = try await verify.prepareClick(at: spot, permit)
             guard flight.onStop(forget: prepared.forget, hurry: prepared.hurry) else { throw .stopped }
             let stopWatch = permit.stopCheck.whenStopped {
@@ -83,16 +88,22 @@ public final class EventDriver: InputBackend {
             }
             defer { stopWatch.end() }
             last = try await first.again(until: permit.deadline)
+            trail?.reach(.seeWindow)
             before = try see(permit.window).scene
-            let ticket = try verify.authorize(permit, texts: last.texts, toPress: true, lookedAt: last.endedAt)
+            trail?.reach(.ticket)
+            let ticket = try verify.authorize(permit, texts: last.texts, toPress: true, lookedAt: last.textsReadAt)
             guard flight.beginPosting() else { throw .stopped }
+            trail?.reach(.post)
             try verify.click(prepared, ticket)
         case .scroll(let lines):
             last = try await first.again(until: permit.deadline)
+            trail?.reach(.seeWindow)
             before = try see(permit.window).scene
+            trail?.reach(.ticket)
             let spot = WindowSpot(window: permit.window, start: start, point: first.point)
             try scroll(lines, at: spot, permit, last, flight)
         }
+        trail?.reach(.posted)
         // The button is up, so a release has nothing to wait for.
         flights.finish(flight, for: permit.seat)
         let posted = clock.now, watched = posted + Self.watchTime
@@ -133,7 +144,7 @@ public final class EventDriver: InputBackend {
             do throws(ActionError) {
                 // What was looked at moves with the first step, so the time of that look says nothing about the others.
                 let ticket = try verify.authorize(
-                    permit, texts: look.texts, toPress: false, lookedAt: left == lines ? look.endedAt : clock.now)
+                    permit, texts: look.texts, toPress: false, lookedAt: left == lines ? look.textsReadAt : clock.now)
                 // Down is negative in an event.
                 try verify.scroll(lines: -step, at: spot, ticket)
             } catch {
@@ -192,8 +203,8 @@ public protocol EventLook: Sendable {
     var point: CGPoint { get }
     /// What this look did about the texts around the control, and not what it was asked to do.
     var texts: TextsLook { get }
-    /// When it had read the last of the target.
-    var endedAt: Moment { get }
+    /// When it had compared those texts. When it ended, if it compared none.
+    var textsReadAt: Moment { get }
     /// Directly before the event. Throws when the control, its place or the texts around it changed.
     func again(until deadline: Moment) async throws(ActionError) -> any EventLook
     /// Whether the event did something, by the rules of the contract.

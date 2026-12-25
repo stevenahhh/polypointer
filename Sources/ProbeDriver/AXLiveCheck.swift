@@ -1,5 +1,6 @@
 import Foundation
 import SeatCore
+import SystemKit
 
 /// `ax-live --self-check`: the bounds against rounds and events that were planted with a fault.
 @MainActor
@@ -150,6 +151,19 @@ enum AXLiveCheck {
         }
         check("the key window of the person changing fails the refusals", !judge(.sameApp, batch(promised), around([key])).passes)
 
+        // Where a round ended in the checks of the driver, so that a refusal can be traced.
+        let traced = Events.Answer(refusal: .staleElement, receipt: "refused", trail: [
+            EventTrail.Step(check: .checkTarget, role: nil, after: .milliseconds(2)),
+            EventTrail.Step(check: .checkChildren, role: "AXCell", after: .milliseconds(3)),
+        ])
+        var refusedAsStale = batch(promised)
+        refusedAsStale[1] = AXLive.Round(answer: traced)
+        let tracedVerdict = judge(.sameApp, refusedAsStale, around())
+        check("a round that was refused as staleElement names the check it ended at",
+              !tracedVerdict.passes && tracedVerdict.endedAt == ["checkChildren AXCell": 1]
+                && tracedVerdict.firstSteps == ["checkTarget 2.0", "checkChildren AXCell 3.0"])
+        check("a batch that is right names none", judge(.sameApp, batch(promised), around()).endedAt.isEmpty)
+
         // What is counted in ProbeTarget.
         let action = event("action", ["win": "B", "control": "button"])
         let counted = [
@@ -170,6 +184,38 @@ enum AXLiveCheck {
         }
         check("batches of 50 and the rest", AXLive.sizes(of: 50) == [50] && AXLive.sizes(of: 120) == [50, 50, 20]
             && AXLive.sizes(of: 500) == Array(repeating: 50, count: 10) && AXLive.sizes(of: 7) == [7])
+
+        // ax-live --windows: when accessibility and the driver show the windows. Run 14 and 16 showed 0 windows with error 0 at first.
+        func series(raw: Double?, driver: Double?) -> [AXLiveWindows.Sample] {
+            (0...50).map { step in
+                let ms = Double(step) * 100
+                return AXLiveWindows.Sample(
+                    ms: ms, isRawReady: raw.map { ms >= $0 } ?? false, isDriverReady: driver.map { ms >= $0 } ?? false, detail: [:])
+            }
+        }
+        check("accessibility with no window and no error is not ready", !AXLiveWindows.Raw().isReady)
+        check("both windows and a button in B are ready",
+              AXLiveWindows.Raw(titles: ["A", "B", "C"], button: "Command").isReady)
+        check("windows without the button, or a button without window B, are not ready",
+              !AXLiveWindows.Raw(titles: ["A", "B", "C"]).isReady && !AXLiveWindows.Raw(titles: ["A", "C"], button: "Command").isReady)
+        for (name, raw, driver, found) in [
+            ("both at the first look", 0.0, 0.0, AXLiveWindows.Finding.immediate),
+            ("both at 2800 ms, as the harness found them in run 16", 2800, 2800, .targetLate),
+            ("accessibility at 600 ms and the driver 100 ms later", 600, 700, .targetLate),
+            ("the driver before accessibility", 800, 200, .targetLate),
+            ("the driver just within the slack", 800, 1100, .targetLate),
+            ("the driver beyond the slack", 800, 1200, .driverLate),
+            ("accessibility without the driver", 800, nil, .driverLate),
+            ("neither within 5 s", nil, nil, .neverRead),
+            ("the driver without accessibility", nil, 500, .neverRead),
+        ] as [(String, Double?, Double?, AXLiveWindows.Finding)] {
+            check("\(name): \(found)", AXLiveWindows.finding(series(raw: raw, driver: driver)).finding == found)
+        }
+        check("only a harness that asked too early, or at once, is fine",
+              AXLiveWindows.Finding.immediate.isFine && AXLiveWindows.Finding.targetLate.isFine
+                && !AXLiveWindows.Finding.driverLate.isFine && !AXLiveWindows.Finding.neverRead.isFine)
+        let timed = AXLiveWindows.finding(series(raw: 2800, driver: 2900))
+        check("the times are those of the first sample that was ready", timed.rawMs == 2800 && timed.driverMs == 2900)
 
         Run.say("ax-live self-check: \(count - failed) of \(count) checks passed")
         return failed == 0 ? ExitCode.ok : ExitCode.failure

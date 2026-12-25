@@ -15,6 +15,8 @@ import SystemKit
 ///                          each is refused as `staleElement`, and nothing is pressed
 ///   ax-live --same-app N   N presses (default 20) on B while the person uses ProbeTarget (A is its key window): each is
 ///                          refused as `commandGoesElsewhere`, which is what the driver promises for a window that is not the main one
+///   ax-live --windows      nothing is pressed: when accessibility and the driver show the windows of ProbeTarget after its start
+///                          (see `AXLiveWindows`)
 ///   ax-live --self-check   the bounds against planted faults; no screen, no permission
 /// All but the last need `gui-run --log-dir DIR`.
 ///
@@ -152,6 +154,9 @@ enum AXLive {
         var endings: [String: Int]
         /// The first rounds that were not right, counted from 1.
         var wrong: [Int]
+        /// Where the rounds that were not right ended in the checks of the driver, and the steps of the first one.
+        var endedAt: [String: Int]
+        var firstSteps: [String]
     }
 
     /// `late` is what ProbeTarget logged in the batch beyond the sum of its rounds, an action that came after its round.
@@ -179,9 +184,11 @@ enum AXLive {
         }
         let endings = Dictionary(rounds.map { ($0.label, 1) }, uniquingKeysWith: +)
         let wrong = rounds.enumerated().filter { !isRight($1, in: scenario) }.prefix(5).map { $0.offset + 1 }
+        let notRight = rounds.filter { !isRight($0, in: scenario) }
         return Verdict(
             passes: !rounds.isEmpty && metrics["right"] == metrics["rounds"] && late == 0 && around.isCalm, metrics: metrics,
-            endings: endings, wrong: wrong)
+            endings: endings, wrong: wrong, endedAt: Dictionary(notRight.map { ($0.answer.endedAt, 1) }, uniquingKeysWith: +),
+            firstSteps: notRight.first?.answer.steps ?? [])
     }
 
     // MARK: The run
@@ -189,8 +196,9 @@ enum AXLive {
     @MainActor
     static func run(_ arguments: [String]) async -> Int32 {
         if arguments == ["--self-check"] { return await AXLiveCheck.run() }
+        if arguments == ["--windows"] { return await AXLiveWindows.run() }
         guard let mode = parse(arguments) else {
-            Run.say("usage: ax-live --press N | --text N | --replaced N | --same-app N | --self-check, N from 1 to 500 (200 for the last two)")
+            Run.say("usage: ax-live --press N | --text N | --replaced N | --same-app N | --windows | --self-check, N from 1 to 500 (200 for the middle two)")
             return ExitCode.usage
         }
         let missing = Grant.missing
@@ -277,10 +285,11 @@ enum AXLive {
                 scenario, found, late: actions(in: events) - found.reduce(0) { $0 + $1.actions }, around: around)
             if !verdict.passes { trial.fail(verdict.metrics) }
             let counts = trial.end(
-                pass: verdict.passes, metrics: verdict.metrics, detail: ["endings": verdict.endings, "wrongRounds": verdict.wrong])
+                pass: verdict.passes, metrics: verdict.metrics,
+                detail: ["endings": verdict.endings, "wrongRounds": verdict.wrong, "endedAt": verdict.endedAt, "firstWrongSteps": verdict.firstSteps])
             rounds += size
             guard verdict.passes, counts else {
-                Run.say("ax-live: batch \(number + 1) broke a bound; the log has it, rounds \(verdict.wrong) were not right, ended as \(verdict.endings)")
+                Run.say("ax-live: batch \(number + 1) broke a bound; the log has it, rounds \(verdict.wrong) were not right, ended as \(verdict.endings) at \(verdict.endedAt)")
                 break
             }
             passed += 1
@@ -324,13 +333,15 @@ enum AXLive {
         private let seat: SeatID
         private let window: WindowRef
         private let accessibility: AccessibilityDriver
+        private let trail: EventTrail
 
         init(_ rig: FocusRig) async throws(FocusMissing) {
             let clock = SystemEngineClock()
             window = WindowRef(pid: rig.session.pid, windowID: UInt32(rig.spots.covered.window))
             services = SystemServices(clock: clock)
             services.start()
-            accessibility = AccessibilityDriver(services: services, clock: clock)
+            trail = EventTrail(clock: clock)
+            accessibility = AccessibilityDriver(services: services, clock: clock, trail: trail)
             (host, seat) = try await Events.openSeat(on: window, backends: [accessibility], services: services, clock: clock)
         }
 
@@ -351,7 +362,8 @@ enum AXLive {
         }
 
         func perform(_ intent: Intent) async -> Events.Answer {
-            Events.Answer(await host.engine.perform(intent, seat: seat), isPaused: false, trail: [])
+            trail.begin()
+            return Events.Answer(await host.engine.perform(intent, seat: seat), isPaused: false, trail: trail.steps)
         }
     }
 }

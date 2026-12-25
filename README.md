@@ -25,13 +25,15 @@ It also learns whether you are using that window, whether another agent holds it
 Every picture and text of its window goes to the program the agent belongs to, and from there wherever that program sends it. Polypointer cannot see or limit that, and it saves none of it.
 Protected are System Settings, the windows in which macOS asks for a password, Polypointer itself and the password managers in `Sources/SeatEngine/Resources/lease-deny-list.json`.
 Polypointer asks you before a program may connect, and it can ask before an action.
+While agents are stopped, they get none of this. See How you stop agents.
 
 ## How you stop agents
 
 - Press **Control + Option + Command + Esc**, or
 - open the Polypointer icon in the menu bar and choose **Stop All Agents**.
 
-No agent acts after that until you choose **Resume Agents…**. Sleep, a locked screen and a change of user stop agents too.
+No agent acts or reads after that until you choose **Resume Agents…**. `windows_list`, `window_lease`, `observe` and `wait_for` then answer only `stopped`, with no title, no text and no picture, and a read that was running ends and gives nothing. An agent that disconnects still gives up its window.
+Sleep, a locked screen and a change of user stop agents in the same way.
 If another app already uses the shortcut, the menu shows the one Polypointer uses instead.
 The shortcut was heard in the open menu of our test program on a screen (6 of 6) but was not tried in the installed app, and a click on **Stop All Agents** after the menu has been open for a while was not shown to work.
 
@@ -67,13 +69,14 @@ Open Polypointer once, and allow Accessibility and Screen Recording in its Permi
 
 Choose **How to Connect an Agent…** in the menu. It shows one command, the helper `Polypointer.app/Contents/Helpers/SeatRelay`. Add that command as an MCP server in the settings of your agent app.
 When the agent app connects, Polypointer asks you whether to allow it. Answer with a mouse or trackpad click; keys do not answer. The answer lasts until Polypointer quits, or until you take it back under **Apps That Asked to Connect**.
-Agents use these tools: `windows_list`, `window_lease`, `observe`, `click`, `type_text`, `press_key`, `scroll`, `drag` and `wait_for`. Only one agent can hold a window at a time.
+Agents use these tools: `windows_list`, `window_lease`, `observe`, `click`, `type_text`, `press_key`, `scroll`, `drag` and `wait_for`. `press_key` is listed, but nothing in this version can press a key, see Limits. Only one agent can hold a window at a time.
 
 ## Limits
 
 - Another program of the same user may be able to approve its own connection by forging the origin of a click.
 - An approval covers everything the approved program starts, and the check of who is asking can be bypassed by an exec.
 - Waits after a denied or unanswered prompt are forgotten when Polypointer restarts.
+- No key can be pressed in this version. `press_key`, and a click at a point, answer `no_backend` and do nothing.
 - Clicks into apps you are not using are off in this version, and so is the browser. Dragging, double clicks, right clicks and long presses are not possible in the background.
 - A picture of a window can be off, and one can arrive just after its window closed.
 - Polypointer is not a sandbox. It runs as you.

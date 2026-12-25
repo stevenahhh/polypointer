@@ -15,7 +15,8 @@ has already.
       since. A copy whose run may have hurt that file stays, and its name is told.
   scripts/agent-test try-isolation
       Whether the installed omo and Claude Code keep a person's set-up out: they start in an invented home full of traps
-      and talk to a stand-in for the model on this Mac. No screen, no app, no model, no login, no
+      and talk to a stand-in for the model on this Mac. The stand-in asks for the five calls of the rehearsal one after the other, so the trial
+      shows that omo lets each tool call through and that the scenario is done. No screen, no app, no model, no login, no
       network. Every text in every request is compared with what both programs hold themselves, so one from elsewhere shows
       even where nobody set a trap. In a real run this script cannot see the requests: omo does not tell what it sends, and a
       foreign text would not be noticed there. In the home of the real person they can write nothing, and what they cannot read is his ~/.omo, ~/.claude,
@@ -48,7 +49,8 @@ file in his home that is not hidden, except ~/Library, and ~/.ssh, the files of 
 reads only Polypointer.app, which holds the relay. It can read but not write ~/.config, ~/.gitconfig, ~/.local/bin and
 ~/Library/LaunchAgents. Everything else that is hidden or in ~/Library stays open to it, and so does starting programs, because
 the login is renewed that way: against a shell stands only the list of tools. It is told the thinking level, because with
-settings.json closed it would think at medium. It cannot remember that as the choice of the person: the sandbox closes
+settings.json closed it would think at medium. omo also loads that file at every tool call and refuses the call when it may not open it, so
+it is hidden as well: to omo it is missing, which it takes for no settings. It cannot remember that as the choice of the person: the sandbox closes
 settings.json and state.json for writing. An agent at another level gets no task, and an answer at another one ends the run. Nothing here starts omo, not even for its version, before that sandbox was tried on what the person has
 there and every switch was found that keeps his set-up out.
 

@@ -32,6 +32,7 @@ enum Message: String, CaseIterable, Sendable {
     case menuAnswered = "menu.answered"
     case menuStopAllowing = "menu.answered.stop"
     case menuAskAgain = "menu.answered.askAgain"
+    case menuShowDenied = "menu.showDenied"
     case menuConnect = "menu.connect"
     case menuConnectDetail = "menu.connect.detail"
     case hotKeyAlternate = "hotKey.alternate"

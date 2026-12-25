@@ -28,6 +28,7 @@ struct MenuRenderTests {
         var held: [ConnectionPace.Held] = []
         var answered: [AnsweredApp] = []
         var paused: [PausedApp] = []
+        var repeating: Set<SeatID> = []
         var hotKey = StopHotKey.Status.registered(KeyCombination.stopCandidates[0], wanted: KeyCombination.stopCandidates[0])
         var connections = AppMenu.Connections.open
         var missing: [OverlayUI.Permission] = []
@@ -94,6 +95,10 @@ struct MenuRenderTests {
                 caption: "Clicks in an app are paused", snapshot: engine([EngineSnapshot.Seat(id: agents[0], lease: editor, runningAction: nil)]),
                 outcomes: [.refused(.clicksDisturbedPerson)], paused: [PausedApp(identifier: "com.example.editor", name: "Editor")]
             ),
+            State(
+                caption: "An agent asks again for what was denied", snapshot: engine([idle, typing]), outcomes: [.deniedBefore(.risk(.risky))],
+                repeating: [agents[0]]
+            ),
         ]
     }()
 
@@ -116,7 +121,7 @@ struct MenuRenderTests {
         let model = MenuModel(
             board: SeatBoard(snapshot: state.snapshot, traces: traces), waiting: state.waiting, heldBack: state.held, names: names, hotKey: state.hotKey,
             isAsking: !state.waiting.isEmpty, unanswered: state.unanswered, missing: state.missing, problem: app.problem,
-            answered: state.answered, paused: state.paused
+            answered: state.answered, paused: state.paused, repeating: state.repeating
         )
         menu.show(model)
         let button = NSButton()

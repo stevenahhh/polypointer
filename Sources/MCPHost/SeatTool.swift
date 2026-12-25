@@ -26,7 +26,8 @@ enum SeatTool: String, CaseIterable {
         anything else, and do not simply repeat the action. "refused" and "denied" mean that nothing was \
         done, and so does an error without a receipt. "denied" means that the person refused or did not \
         answer. With person_asked false they were not asked, because they refused the same action a few minutes \
-        ago. Do not repeat it: do something else, or tell them what you need. Every receipt has a number. earlier_receipts \
+        ago. Do not repeat it: do something else, or tell them what you need. If they want to be asked after all, they \
+        can choose that below your row in the menu of Polypointer. Every receipt has a number. earlier_receipts \
         lists actions whose own result may not have reached you, for example because you cancelled the \
         call: each ended as it says, and the same number is the same action.
         Some reasons in receipts: person_focus_unknown means that the person may be in your window and it \

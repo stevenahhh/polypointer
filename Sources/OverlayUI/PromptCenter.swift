@@ -72,6 +72,7 @@ public final class PromptCenter: ConfirmationPrompt {
     private var nextID: UInt64 = 0
     private var isClosed = false
     private var pace = ConnectionPace()
+    private var denials = RecentDenials()
     /// The last stop that ended the open requests.
     private var stop: Task<Void, Never>?
     /// The engine hears only that an action was not approved, so whether anybody answered is kept here, by slot.
@@ -99,7 +100,12 @@ public final class PromptCenter: ConfirmationPrompt {
     }
 
     public func ask(_ request: ConfirmationRequest) async -> ConfirmationAnswer {
+        if denials.covers(request, at: clock.now) {
+            onChange?()
+            return .deniedBefore
+        }
         let answer = await answer(.action(request))
+        if answer == .denied { denials.add(request, at: clock.now) }
         unanswered[request.seat.slot] = answer == .unanswered ? request.seat : nil
         // A stop ends the prompt before it arrives at the engine. An answer that overtook it would be
         // told to the agent as a denial.
@@ -130,6 +136,16 @@ public final class PromptCenter: ConfirmationPrompt {
     /// Seats with an action that waits for an answer, on screen or queued.
     var waitingSeats: Set<SeatID> {
         Set(pending.compactMap { if case .action(let request) = $0.subject { request.seat } else { nil } })
+    }
+
+    /// Seats that asked again for what the person had just denied.
+    var repeatingSeats: Set<SeatID> { denials.repeated(at: clock.now) }
+
+    /// The person changed their mind and wants to see what this agent asks for, whatever they denied. Any program can press
+    /// that item of the menu, and all it gets is a prompt.
+    func showDenied(of seat: SeatID) {
+        denials.forget(seat)
+        onChange?()
     }
 
     /// Seats whose last question nobody answered.

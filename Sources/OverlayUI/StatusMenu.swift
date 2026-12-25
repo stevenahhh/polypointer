@@ -1,4 +1,5 @@
 import AppKit
+import SeatCore
 
 /// Names for rows of the menu, so that a test can find them whatever their texts are.
 package enum MenuPart {
@@ -20,6 +21,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     private let openConnect: @MainActor () -> Void
     private let allowClicks: @MainActor (PausedApp) -> Void
     private let takeBack: @MainActor (AnsweredApp) -> Void
+    private let showDenied: @MainActor (SeatID) -> Void
     private let choose: @MainActor (ConnectingApp) -> Void
     /// Items the app adds at the end, for example "Quit".
     private let appItems: @MainActor () -> [NSMenuItem]
@@ -39,6 +41,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         openPermissions: @escaping @MainActor () -> Void = {}, openConnect: @escaping @MainActor () -> Void = {},
         allowClicks: @escaping @MainActor (PausedApp) -> Void = { _ in },
         choose: @escaping @MainActor (ConnectingApp) -> Void = { _ in }, takeBack: @escaping @MainActor (AnsweredApp) -> Void = { _ in },
+        showDenied: @escaping @MainActor (SeatID) -> Void = { _ in },
         appItems: @escaping @MainActor () -> [NSMenuItem] = { [] },
         refresh: @escaping @MainActor () -> Void = {}
     ) {
@@ -49,6 +52,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         self.openConnect = openConnect
         self.allowClicks = allowClicks
         self.takeBack = takeBack
+        self.showDenied = showDenied
         self.choose = choose
         self.appItems = appItems
         self.refresh = refresh
@@ -106,7 +110,10 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         addSeparator()
         for warning in model.warnings { menu.addItem(warningItem(warning)) }
         addSeparator()
-        for row in model.seats { menu.addItem(rowItem(row)) }
+        for row in model.seats {
+            menu.addItem(rowItem(row))
+            if let seat = row.hushed { menu.addItem(showDeniedItem(seat)) }
+        }
         addSeparator()
         let connect = NSMenuItem()
         configure(connect, title: text(.menuConnect), action: #selector(connectPressed))
@@ -195,6 +202,15 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         return item
     }
 
+    private func showDeniedItem(_ seat: SeatID) -> NSMenuItem {
+        let item = NSMenuItem()
+        configure(item, title: text(.menuShowDenied), action: #selector(showDeniedPressed))
+        // Past the mark of the agent above, to which it belongs.
+        item.indentationLevel = 2
+        item.representedObject = seat
+        return item
+    }
+
     /// Never dimmed, also when all it can do is say what to do.
     private func warningItem(_ warning: MenuModel.Warning) -> NSMenuItem {
         let item = NSMenuItem()
@@ -239,6 +255,10 @@ final class StatusMenu: NSObject, NSMenuDelegate {
 
     @objc private func takeBackPressed(_ item: NSMenuItem) {
         if let answered = item.representedObject as? AnsweredApp { takeBack(answered) }
+    }
+
+    @objc private func showDeniedPressed(_ item: NSMenuItem) {
+        if let seat = item.representedObject as? SeatID { showDenied(seat) }
     }
 
     @objc private func pausedPressed(_ item: NSMenuItem) {

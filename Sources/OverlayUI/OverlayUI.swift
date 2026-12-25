@@ -95,6 +95,7 @@ public final class SeatOverlay {
                 if !$0.isAllowed { self?.prompts.choose($0.app) }
                 app.takeBack($0)
             },
+            showDenied: { [weak self] in self?.prompts.showDenied(of: $0) },
             appItems: app.items,
             refresh: { [weak self] in
                 self?.watch.refresh()
@@ -266,7 +267,7 @@ public final class SeatOverlay {
         menu.show(MenuModel(
             board: board, waiting: prompts.waitingSeats, heldBack: prompts.heldBack, names: names, hotKey: hotKey.status,
             isAsking: prompts.openRequests > 0, unanswered: prompts.unansweredSeats, missing: permissions.missing, problem: app.problem(),
-            answered: answeredApps, paused: app.pausedApps()
+            answered: answeredApps, paused: app.pausedApps(), repeating: prompts.repeatingSeats
         ))
         startPage?.update()
     }

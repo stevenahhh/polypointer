@@ -1173,6 +1173,19 @@ def the_real_run():
         home, _ = ready(directory)
         agent = types.SimpleNamespace(family={}, place=f"{directory}/none")
         yield "nothing is wrong when nothing happened", t.RealRun(home).after([agent], 0) == ([], [])
+        for folder in t.WATCHED:
+            os.makedirs(f"{home}/{folder}/agent")
+            with open(f"{home}/{folder}/agent/one", "w") as f:
+                f.write("1")
+        real = t.RealRun(home)
+        yield "both folders of the person are counted by their entries", real.watched() == {".senpi": 2, ".pi": 2}
+        with open(f"{home}/.senpi/agent/one", "w") as f:
+            f.write("22")
+        with open(f"{home}/.pi/new", "w") as f:
+            f.write("3")
+        yield "what changed or is new in them is told", real.after([agent], 0) == ([], [".pi/new", ".senpi/agent/one"])
+        shutil.rmtree(f"{home}/.senpi")
+        shutil.rmtree(f"{home}/.pi")
 
         state, invented = f"{home}/{t.POOL}", "invented health"
         os.chmod(state, 0o644)

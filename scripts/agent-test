@@ -776,6 +776,8 @@ BEFORE = ["the person's own omo has answered shortly before, so that no renewal 
 AFTER = ["the person's own omo still answers; then `scripts/agent-test after`, which deletes the copy of the state of the accounts", "the files that changed fit his other sessions", "the log stays out of the repository",
          "a run that failed is not repeated"]
 LEFT_LIMIT = 10
+# Folders of the person that no run may touch and that nothing here opens; they are only looked at, by names, sizes and times.
+WATCHED = (".senpi", ".pi")
 COPIES, ENDED_WELL = "polypointer-agent-state", ".ended-well"
 
 
@@ -815,7 +817,12 @@ class RealRun:
 
     def _files(self):
         found = {}
-        for path in [*(entry.path for entry in os.scandir(self.agent)), f"{self.home}/.claude.json"]:
+        paths = [*(entry.path for entry in os.scandir(self.agent)), f"{self.home}/.claude.json"]
+        for folder in WATCHED:
+            # Names only: nothing in them is opened, and links are not followed.
+            for place, folders, names in os.walk(f"{self.home}/{folder}"):
+                paths += [os.path.join(place, name) for name in (*folders, *names)]
+        for path in paths:
             try:
                 seen = os.lstat(path)
             except FileNotFoundError:
@@ -825,6 +832,10 @@ class RealRun:
 
     def _places(self):
         return {place for place, _, _ in PLACES if os.path.lexists(os.path.join(self.home, place))}
+
+    def watched(self):
+        """How many entries each of WATCHED had when the look began."""
+        return {folder: sum(name.split("/")[0] == folder for name in self.files) for folder in WATCHED}
 
     def _held(self):
         return {name for name in os.listdir(self.agent) if re.fullmatch(r"(credential-pool-state|auth)[.]json([.].*)?[.](lock|tmp)", name)}
@@ -901,10 +912,11 @@ def look_after(real, agents, log):
 
 def before(options):
     omo = isolated_omo()
-    RealRun(omo.home)
+    real = RealRun(omo.home)
     require_nothing_above(os.path.join(NEUTRAL, "agent"))
     say(f"ready: omo {omo.versions[0]} with Claude Code {omo.versions[1]}, every place is free, the state of the accounts is there; "
         f"rehearsals made: {counted_runs().get(f'rehearsal {omo.versions[0]}', 0)} of {RUNS_PER_BUILD}")
+    say("looked at by names, sizes and times only: " + ", ".join(f"~/{folder} {count} entries" for folder, count in real.watched().items()))
     for line in BEFORE:
         say(f"for the runner, before: {line}")
     return 0

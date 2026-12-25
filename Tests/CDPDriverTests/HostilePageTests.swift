@@ -393,6 +393,25 @@ struct HostilePageTests {
         }
     }
 
+    // MARK: Keys
+
+    /// A key goes to a field, and a control around it or inside of it hears it too.
+    @Test(arguments: [
+        ("<form onsubmit='return false'><button><input id=t></button></form>", true), ("<form><button type=reset><input id=t></button></form>", true),
+        ("<details><summary><input id=t></summary></details>", true), ("<a href=#x><input id=t></a>", true),
+        ("<div contenteditable>x<button type=button id=t>Go</button></div>", true), ("<div contenteditable>x<input type=checkbox id=t></div>", true),
+        ("<label>Name <input id=t></label>", false), ("<div contenteditable id=t>x</div>", false), ("<form><input id=t></form>", false),
+    ])
+    func aKeyIsProvenOnlyWhereTheFieldAloneHearsIt(html: String, hasOther: Bool) async throws {
+        try await Self.on("<div class=at>\(html)</div>") { live in
+            // While a page loads, the browser moves the focus out of a control in an editable area.
+            let focused = try await live.page("(t.focus(),document.activeElement.id)")
+            #expect(focused == "t")
+            let signals = try #require(await live.driver.signals(for: nil, in: live.window))
+            #expect((signals.unproven != nil) == hasOther, "\(signals.role)")
+        }
+    }
+
     // MARK: Passwords
 
     @Test func aFormerPasswordInAShadowRootStaysSecret() async throws {

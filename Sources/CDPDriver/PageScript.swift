@@ -431,10 +431,14 @@ enum PageScript {
       };
       const onlyOpens = (link) => ['http:', 'https:'].includes(get(link, 'protocol')) && !has(link, 'download') && get(link, 'ping') === ''
         && !goesSomewhere(get(link, 'target'));
-      // Why a press on `node`, which belongs to the control `el`, is not proven, or null. A key has no `node`.
-      const unprovenOf = (el, node) => {
-        if (isEditable(el)) return null;
-        if (!acts(el)) return node ? 'otherParts' : 'otherFocus';
+      // Why a press on `node`, which belongs to the control `el`, is not proven, or null. A key goes to what has the
+      // focus, and what is around a field hears it as well. Only a label does not.
+      const unprovenOf = (el, node, isKey) => {
+        if (isEditable(el)) {
+          const isAlone = !isKey || (deepActive() === el && !wayFrom(parentOf(el)).some((at) => acts(at) && tagOf(at) !== 'label'));
+          return isAlone ? null : 'otherFocus';
+        }
+        if (!acts(el)) return isKey ? 'otherFocus' : 'otherParts';
         const isButton = tagOf(el) === 'button';
         if (!isButton && !(tagOf(el) === 'a' && isLink(el))) return 'otherParts';
         const way = wayFrom(node ?? el), inside = insideOf(el);
@@ -791,8 +795,8 @@ enum PageScript {
         armed = { el, kind, condition, before, hit: null, moves: {} };
         return {};
       };
-      // Everything that a rating can rest on. `node` is what the pointer is over, or null for a key.
-      const factsOf = (item, node) => {
+      // Everything that a rating can rest on. `node` is what the pointer is over, if anything is.
+      const factsOf = (item, node, isKey) => {
         const { el } = item, form = formOf(el), shown = shownIn(el);
         // What a field or a list of choices shows is its value, which is not told here.
         const isTold = shown.isWhole && !item.secure && !['textfield', 'combobox'].includes(item.role);
@@ -801,7 +805,7 @@ enum PageScript {
           facts: {
             role: item.role, origin: roleAndOrigin(el)[1], label: clip(item.label, MAX_LABEL), text: isTold ? clip(shown.text, MAX_LABEL) : null,
             secure: item.secure, isDefault: form !== null && defaultButtonOf(form) === el, submits: isSubmit(el) && form !== null,
-            form: form && describeForm(form, el), unproven: unprovenOf(el, node), inItem, inDialogOrBar: standsInDialog(el) ? 'yes' : 'no',
+            form: form && describeForm(form, el), unproven: unprovenOf(el, node, isKey), inItem, inDialogOrBar: standsInDialog(el) ? 'yes' : 'no',
           },
           near,
         };
@@ -815,10 +819,10 @@ enum PageScript {
       };
       const factPrint = (el, facts) => JSON.stringify([facts, addressOf(el)]);
       // Whether an element that a person or a rating knows is still what was told about it.
-      const compared = (token, node) => {
+      const compared = (token, node, isKey = false) => {
         const item = token && resolve(token);
         if (!item) return token ? { same: false } : { same: true };
-        const { facts, near } = factsOf(item, node);
+        const { facts, near } = factsOf(item, node, isKey);
         return { same: factPrint(item.el, facts) === told.get(token), inItem: facts.inItem, ...near };
       };
       // What changed since `arm` changes by itself, or by the pointer moving there, so it can prove nothing later.
@@ -873,7 +877,7 @@ enum PageScript {
         if (active && isFrame(active)) return { problem: 'frame' };
         if (active && !isNamedKey && isMasked(active)) return { problem: 'secure' };
         pressedAddress = isSomething ? addressOf(hostOf(active)) : null;
-        return steady(compared(judged, null));
+        return steady(compared(judged, null, true));
       };
       const received = (el, node, kind) => {
         if (kind === 'keydown') return true;
@@ -1012,7 +1016,7 @@ enum PageScript {
         signals(token, isKey) {
           const item = resolve(token);
           if (!item) return { problem: 'stale' };
-          const { facts, near } = factsOf(item, isKey ? null : aimed && contains(item.el, aimed) ? aimed : null);
+          const { facts, near } = factsOf(item, !isKey && aimed && contains(item.el, aimed) ? aimed : null, isKey);
           told.set(token, factPrint(item.el, facts));
           if (told.size > MAX_TOKENS) told.delete(told.keys().next().value);
           hosts = [...beside];

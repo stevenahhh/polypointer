@@ -77,6 +77,8 @@ struct GeneratedPageTests {
           if(['roleButton','roleLink','listener'].includes(kind))made.addEventListener('click',()=>log.push('heard E'+i));
           if(kind==='form')made.addEventListener('submit',e=>{e.preventDefault();log.push('submit '+e.submitter.dataset.n)});
           return made};
+        // Gives the focus to one of them, or to what is in it.
+        const focusOn=i=>{const el=made[i%made.length];el.focus();return 1};
         const states=()=>made.map(m=>[m.checked,m.type==='range'?m.value:null,m.parentNode?.open]);
         let before=[],boxBefore=false;
         const make=kinds=>{
@@ -103,7 +105,8 @@ struct GeneratedPageTests {
     private static func isOwn(_ act: Substring, _ signals: ElementSignals) -> Bool {
         let words = act.split(separator: " ")
         return switch words[0] {
-        case "submit": signals.label.map { $0 == words[1] } == true && signals.submitsForm
+        case "submit":
+            (signals.submitsForm && signals.label.map { $0 == words[1] } == true) || signals.form?.defaultButtonLabel.map { $0 == words[1] } == true
         case "reset": signals.form != nil
         case "heard": true
         default: signals.label.map { $0 == words[1] } == true
@@ -141,6 +144,32 @@ struct GeneratedPageTests {
         try await live.finish()
         #expect(proven >= 3, "a reader that proves nothing cannot be wrong")
         print("PROVEN seed \(seed): \(proven) of \(Self.casesPerSeed)")
+    }
+
+    @Test(arguments: [5, 6, 7, 8] as [UInt64])
+    func aProvenKeyReachesItsOwnControlOnly(seed: UInt64) async throws {
+        var numbers = SeededNumbers(state: seed)
+        let live = try await HeadlessTests.Live(html: Self.pressPage)
+        do {
+            for _ in 0..<Self.casesPerSeed / 3 {
+                // Most of what goes wrong with keys has a field or an editable area in it.
+                let nested = (0..<Int.random(in: 1...3, using: &numbers)).map { _ in Self.kinds.randomElement(using: &numbers)! }
+                    + [["text", "editable", "button", "checkbox"].randomElement(using: &numbers)!]
+                try #require(try await live.page("make('\(nested.joined(separator: " "))'.split(' '))") == "1")
+                _ = try await live.page("focusOn(\(Int.random(in: 0..<nested.count, using: &numbers)))")
+                let signals = await live.driver.signals(for: nil, in: live.window)
+                let key = Int.random(in: 0..<3, using: &numbers) == 0 ? "Return" : " "
+                let result = try await live.perform(.pressKey(KeyPress(key: key)))
+                let foreign = try await live.page("acted()").split(separator: ", ").filter { act in
+                    signals.map { $0.unproven == nil && !Self.isOwn(act, $0) } ?? true
+                }
+                #expect(foreign.isEmpty, "seed \(seed), \(nested), \(key): \(foreign), signals \(signals.map { "\($0)" } ?? "none"), \(result.text)")
+            }
+        } catch {
+            try await live.finish()
+            throw error
+        }
+        try await live.finish()
     }
 
     // MARK: Secrets

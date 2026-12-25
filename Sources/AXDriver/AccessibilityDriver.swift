@@ -229,12 +229,14 @@ public final class AccessibilityDriver: Sendable {
     /// Finds the element again, starting at the window, and returns what it is now. `evidence` is all
     /// that `checkFingerprint` found to tell its item; the element itself is read last.
     func check(_ target: Referenced, root: AXElement, evidence: [Reading] = [], mustBeUnchanged: Bool = false) throws -> NodeContent {
+        trail?.reach(.checkPath)
         try checkPath(target, root: root)
         do {
             try checkEvidence(evidence, of: target)
         } catch Problem.stale where mustBeUnchanged {
             throw Problem.textsChanged
         }
+        trail?.reach(.checkContent)
         let content = try unlessGone { () throws(AXCallFailure) in try calls.describe(target.element).content }
         guard content.isSameThing(as: target.content), TreeOutline.isSameText(content, target.content) else { throw Problem.stale }
         return content
@@ -249,7 +251,9 @@ public final class AccessibilityDriver: Sendable {
                 return (content, try children?.get().elements ?? [])
             }
             guard clock.now < end else { throw Problem.tooLarge }
+            trail?.reach(.checkChildren, role: now.role)
             guard children == before.children else { throw Problem.stale }
+            trail?.reach(.checkTexts, role: now.role)
             guard TreeOutline.texts(of: now, isInPane: before.isInPane) == before.texts,
                   !now.unread.contains(.label), before.isInPane || !now.unread.contains(.value),
                   before.setting == nil || before.setting == now.value

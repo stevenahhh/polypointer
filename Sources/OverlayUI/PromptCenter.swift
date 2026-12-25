@@ -62,8 +62,9 @@ enum PromptChoice: Hashable, Sendable { case approve, deny }
 struct PromptState: Equatable {
     /// By now a click counts; see `PromptCenter.settleTime`.
     var isSettled = false
-    /// The last click on a button that was ready did not count.
-    var isClickRefused = false
+    /// How many clicks on a button that was ready did not count.
+    var refusedClicks = 0
+    var isClickRefused: Bool { refusedClicks > 0 }
     /// Requests that wait behind this one.
     var waiting = 0
 }
@@ -259,7 +260,7 @@ public final class PromptCenter: ConfirmationPrompt {
         defer { press = nil }
         guard let press, press.choice == choice, press.prompt == prompt, shown?.id == prompt else { return }
         guard press.counts, input.timestamp >= press.timestamp, policy.accepts(input, .up) else {
-            state.isClickRefused = true
+            state.refusedClicks += 1
             return
         }
         beforeAnswer?()

@@ -47,7 +47,7 @@ struct RenderTests {
             Picture.row("Risky click, Increase Contrast", "prompt-contrast") { prompt(action($0), $0, isStrong: true) },
             Picture.row("In the first half second", "prompt-unsettled") { prompt(action($0), $0, state: PromptState()) },
             Picture.row("After a click that does not count, two more wait", "prompt-refused") {
-                prompt(action($0), $0, state: PromptState(isSettled: true, isClickRefused: true, waiting: 2))
+                prompt(action($0), $0, state: PromptState(isSettled: true, refusedClicks: 1, waiting: 2))
             },
             Picture.row("Click with an unknown effect", "prompt-unclassified") { prompt(action($0, reason: .risk(.unclassified)), $0) },
             Picture.row("Not proven what the target does", "prompt-not-proven") {

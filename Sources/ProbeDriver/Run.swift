@@ -175,8 +175,8 @@ enum Run {
         }
     }
 
-    static func notImplemented(_ name: String, todo: Int) -> Int32 {
-        say("\(name) is not implemented yet (plan todo \(todo))")
+    static func notImplemented(_ name: String, matter: String) -> Int32 {
+        say("\(name) is not implemented yet (\(matter))")
         return ExitCode.notImplemented
     }
 

@@ -605,15 +605,14 @@ final class CaptureCases {
             await settle()
         }
         if tally["cursorOverB"] == nil { try await cursorOverB() }
-        if tally["cursorOverB"] == nil { untested.append("the cursor over B: it rests at the menu bar, or it moved") }
+        if tally["cursorOverB"] == nil { untested.append("the cursor over B: it moved") }
     }
 
     /// For a pointer too near to an edge for B with something attached.
     private func cursorOverB() async throws {
         func pointer() -> CGPoint? { CGEvent(source: nil)?.location }
-        guard let at = pointer(), let display = try await displays().first(where: { $0.frame.contains(at) }),
-              let frame = CaptureRules.placeOfB(aloneUnder: at, in: display.visible) else { return }
-        let scene = try await place(frame)
+        guard let at = pointer() else { return }
+        let scene = try await place(CaptureRules.placeOfB(aloneUnder: at))
         try await focus("B")
         await untilValid(limit ?? 5, "cursor") {
             await self.run(variant: "cursor", holds: ["cursorOverB": pointer() == at]) { trial in

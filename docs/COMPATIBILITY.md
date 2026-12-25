@@ -1,6 +1,6 @@
 # What works where
 
-This page grows with the measurements. What is not listed was not measured.
+This page grows with the measurements. It covers clicks into apps that you are not using. The gate files in `Gates/` hold the other measurements, and what is in neither place was not measured.
 
 ## Clicks into apps that you are not using
 

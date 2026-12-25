@@ -50,8 +50,9 @@ struct Fingerprint: Hashable, Sendable {
     let twins: [Twins]
     let certainty: Certainty
     /// The elements of the item whose name the app answers with kAXErrorFailure, as it does every time. They add no text, and an
-    /// element whose name is unanswered is not the same as one that has none.
-    var unanswered: [Int] = []
+    /// element whose name is unanswered is not the same as one that has none. They are the elements and not their places in the tree, which
+    /// move when anything comes into the window.
+    var unanswered: [AXElement] = []
 }
 
 /// An element to read again right before an action, with what it showed.
@@ -189,7 +190,7 @@ final class TreeOutline {
         let twins = twins(of: scope)
         return Fingerprint(
             texts: found, twins: twins, certainty: certainty(of: scope, parts, found, twins),
-            unanswered: parts.map(\.index).filter { nodes[$0].content.unanswered.contains(.label) })
+            unanswered: parts.filter { nodes[$0.index].content.unanswered.contains(.label) }.map { nodes[$0.index].element })
     }
 
     /// All that the fingerprint of the target comes from, except the target itself, and the elements of `shown`.

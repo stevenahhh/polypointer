@@ -57,12 +57,22 @@ enum OverlayCheck {
             && StopSituation.allCases.filter(\.isOwnMenu) == [.ownMenu, .ownSubmenu]
             && [StopSituation.otherMenu, .twice, .draggedPrompt, .ownMenu, .ownSubmenu].allSatisfy { $0.trials == 3 } && OverlayCase.shortcut.trials == 34
             && OverlayCase.parse("5,10a,10c") != nil)
-        func missed(_ stopped: Double?, closed: Double? = nil, used: Double? = nil) -> Bool {
-            OverlayCases.miss(pressed: 10, stopped: stopped, closed: closed, used: used) != nil
+        func missed(_ stopped: Double?, closed: Double? = nil) -> Bool { OverlayCases.miss(pressed: 10, stopped: stopped, closed: closed) != nil }
+        check("10a: a stop after the menu had closed is a miss", missed(10.3, closed: 10.2))
+        check("10a: heard while the menu was open", !missed(10.3) && !missed(10.3, closed: 10.4))
+        check("10a: later than 1 s, or never, is a miss", !missed(11) && missed(11.01) && missed(nil))
+        func tries(_ rests: [Bool?]) -> (made: Int, atRest: Int) {
+            var tries = RestTries(left: 3), made = 0
+            while tries.left > 0 {
+                tries.count(rests[made % rests.count])
+                made += 1
+            }
+            return (made, tries.atRest)
         }
-        check("10a: a stop after the menu had closed is a miss", missed(10.3, closed: 10.2) && missed(10.3, closed: 10.2, used: 9) && missed(10.3, closed: 10.2, used: 10.4))
-        check("10a: heard while the menu was open, or through its item", !missed(10.3) && !missed(10.3, closed: 10.4) && !missed(10.3, closed: 10.2, used: 10.29))
-        check("10a: later than 1 s, or never, is a miss", !missed(11) && missed(11.01) && missed(11.01, used: 11) && missed(nil))
+        check("10a: a trial without rest is made again, three times at most", tries([true]) == (3, 3) && tries([false, true]) == (6, 3)
+            && tries([false]) == (6, 0) && tries([nil]) == (3, 0))
+        check("10a: three heard at rest pass, and trials without rest never do", Tally(passed: 3, invalid: 3).verdict(planned: 3) == "pass"
+            && Tally(passed: 2, invalid: 4).verdict(planned: 3) == "untested" && Tally(invalid: 6).verdict(planned: 3) == "untested")
         let submenu = OpenSubmenu(), wasOpen = submenu.isOpen
         submenu.item.submenu?.delegate?.menuWillOpen?(NSMenu())
         let isOpen = submenu.isOpen

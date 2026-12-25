@@ -55,6 +55,20 @@ enum StopSituation: String, CaseIterable {
     var isOwnMenu: Bool { self == .ownMenu || self == .ownSubmenu }
 }
 
+/// The trials of one situation. One whose menu does not come to rest is made again, three times at most.
+struct RestTries {
+    var left: Int
+    private(set) var more = 3
+    private(set) var atRest = 0
+
+    init(left: Int) { self.left = left }
+
+    mutating func count(_ wasAtRest: Bool?) {
+        if wasAtRest == true { atRest += 1 }
+        if wasAtRest == false, more > 0 { more -= 1 } else { left -= 1 }
+    }
+}
+
 /// How far the case got with opening the submenu.
 enum SubmenuStep: String {
     case menuClosed = "the menu did not open", noItem = "the item was not found", covered = "the window at the item is not of ProbeDriver"
@@ -474,20 +488,31 @@ final class OverlayCases {
         for way in [PostWay.hid, .session] {
             var arrivedElsewhere = false
             for situation in StopSituation.allCases {
-                for _ in 0..<situation.trials { await pressShortcut(in: situation, by: way, &arrivedElsewhere, &tally) }
+                var own = Tally(), tries = RestTries(left: situation.trials)
+                while tries.left > 0 { tries.count(await pressShortcut(in: situation, by: way, &arrivedElsewhere, &own)) }
+                tally.add(own)
+                guard situation.isOwnMenu else { continue }
+                let verdict = own.verdict(planned: situation.trials)
+                log.note("menu at rest", detail: [
+                    "way": way.rawValue, "situation": situation.rawValue, "verdict": verdict, "planned": situation.trials, "atRest": tries.atRest,
+                    "heard": own.passed, "missed": own.failed, "notMeasured": own.invalid,
+                ])
+                Run.say("case 10a, \(situation.rawValue) by \(way.rawValue): \(verdict), \(own.passed) heard of \(tries.atRest) presses at rest")
             }
         }
         await stage.host.resume()
     }
 
-    private func pressShortcut(in situation: StopSituation, by way: PostWay, _ arrivedElsewhere: inout Bool, _ tally: inout Tally) async {
+    /// Whether the menu was at rest at the press; nil when the case did not come so far or has no menu.
+    private func pressShortcut(in situation: StopSituation, by way: PostWay, _ arrivedElsewhere: inout Bool, _ tally: inout Tally) async -> Bool? {
+        var isAtRest: Bool?
         await stage.host.resume()
         let isReady = await prepare(situation)
         let index = Self.shortcut(in: stage.stopTitle)
         let holds = ["situation": isReady, "shortcutRegistered": index != nil, "targetFrontmost": targetIsFront]
         await trial("10a", "\(way.rawValue) \(situation.rawValue)", holds: holds, &tally) {
             guard let index, let tap = way.tap else { return Outcome(notMeasured: ["stopped": "no shortcut"]) }
-            if situation.isOwnMenu { return await pressInOwnMenu(situation, index, tap, arrivedElsewhere: arrivedElsewhere) }
+            if situation.isOwnMenu { return await pressInOwnMenu(situation, index, tap, arrivedElsewhere: arrivedElsewhere, &isAtRest) }
             let before = await stage.stopCount()
             if situation == .draggedPrompt, await !dragPrompt() { return Outcome(notMeasured: ["stopped": "the prompt did not move with the pointer"]) }
             let began = ProcessInfo.processInfo.systemUptime
@@ -518,11 +543,12 @@ final class OverlayCases {
             return outcome
         }
         await leave(situation)
+        return isAtRest
     }
 
     /// The moments decide whether the stop was heard, not how things are once this looks at them.
     private func pressInOwnMenu(
-        _ situation: StopSituation, _ index: Int, _ tap: CGEventTapLocation, arrivedElsewhere: Bool
+        _ situation: StopSituation, _ index: Int, _ tap: CGEventTapLocation, arrivedElsewhere: Bool, _ isAtRest: inout Bool?
     ) async -> Outcome {
         guard isOpen(situation) else { return Outcome(notMeasured: ["stopped": "the menu had closed before the press"]) }
         let before = await stage.stopCount()
@@ -541,14 +567,16 @@ final class OverlayCases {
         let stopped = press.stopped
         guard press.mayPost else { return Outcome(notMeasured: ["stopped": "ProbeTarget was not in front"]) }
         guard let pressed = press.pressed, let restingSince = press.restingSince else {
+            isAtRest = false
             return Outcome(notMeasured: ["stopped": "the menu did not come to rest"], detail: ["menuAtRest": false, "longestRestMs": press.longestRest * 1000])
         }
         let wakeups = wakes.count(from: pressed, to: stopped ?? pressed + Self.latestStop)
         session.resumeReading()
+        isAtRest = true
         let used = stage.stopItemUsedAt.flatMap { $0 >= pressed ? $0 : nil }
         let closed = [stage.menuClosedAt, situation == .ownSubmenu ? stage.submenu?.closedAt : nil].compactMap(\.self).min()
         if let closed, closed < pressed { return Outcome(notMeasured: ["stopped": "the menu had closed before the press"]) }
-        let miss = Self.miss(pressed: pressed, stopped: stopped, closed: closed, used: used)
+        let miss = Self.miss(pressed: pressed, stopped: stopped, closed: closed)
         // The harness wakes the main thread only after the stop or at the end of the wait.
         var detail: [String: Any] = ["menuOpenAtStop": stopped.map { $0 <= closed ?? .infinity } ?? false, "mainThreadWakeups": wakeups]
         // Between a menu at rest and the stop only the press and what follows from it can wake the main thread.
@@ -580,12 +608,11 @@ final class OverlayCases {
     /// Decided before the first run that uses it: a stop that comes later after the press is a miss.
     static let latestStop = 1.0
 
-    /// Why a press in the own menu was not heard, or nil. It was heard when the stop came in time and either through the
-    /// item of the menu or while the menu was still open. The item closes the menu when it is used.
-    static func miss(pressed: Double, stopped: Double?, closed: Double?, used: Double?) -> String? {
+    /// Why a press in the own menu was not heard, or nil. It was heard when the stop came in time and while the menu was
+    /// still open, whichever way it took.
+    static func miss(pressed: Double, stopped: Double?, closed: Double?) -> String? {
         guard let stopped else { return "no stop within \(latestStop) s" }
         if stopped - pressed > latestStop { return "the stop came later than \(latestStop) s after the press" }
-        if let used, used >= pressed, used <= stopped { return nil }
         if let closed, closed < stopped { return "the menu had closed before the stop came" }
         return nil
     }

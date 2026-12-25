@@ -31,7 +31,7 @@ Polypointer asks you before a program may connect, and it can ask before an acti
 
 No agent acts after that until you choose **Resume Agents…**. Sleep, a locked screen and a change of user stop agents too.
 If another app already uses the shortcut, the menu shows the one Polypointer uses instead.
-The shortcut may not be heard while Polypointer's own menu is open; choose **Stop All Agents** in the menu then.
+The shortcut was heard in the open menu of our test program on a screen (6 of 6) but was not tried in the installed app, and a click on **Stop All Agents** after the menu has been open for a while was not shown to work.
 
 ## Requirements
 

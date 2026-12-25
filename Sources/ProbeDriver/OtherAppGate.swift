@@ -232,7 +232,7 @@ enum OtherAppGate {
 
 /// An ordinary window of ProbeDriver that lies over window B, as a window of the person would.
 @MainActor
-private final class CoverWindow {
+final class CoverWindow {
     private let window: NSWindow
 
     /// `frame` counts from the top left of the main display.
@@ -265,7 +265,7 @@ extension FocusTrial {
     static let late = 0.5
 
     /// What a trial has shown so far, apart from what every trial behind another application must keep.
-    private struct Shown {
+    struct Shown {
         var metrics: [String: Double]
         var untried: [String: String] = [:]
         var detail: [String: Any] = [:]
@@ -342,7 +342,7 @@ extension FocusTrial {
     /// Looks at once, and again after `late` seconds in which nothing is touched, so that a front or an order that
     /// is lost late still fails this trial. A case that only informs and was not tried did not lose; where the case
     /// has to work, the same is a failure.
-    private func watched(
+    func watched(
         from start: Int, _ began: Double, wanted: [String: Double], _ show: (FocusFacts, ArraySlice<ProbeEvent>) -> Shown
     ) async -> FocusOutcome {
         var reported: Set<String> = []

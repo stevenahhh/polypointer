@@ -15,7 +15,7 @@ final class LiveFocusHands: FocusHands {
 
     private static let queue = DispatchQueue(label: "focus-gate.accessibility", qos: .userInteractive)
     private let pid: pid_t
-    private let tag: UInt64
+    let tag: UInt64
     private let app: Element
     private let windows: [String: Element]
     private let commandButton: Element

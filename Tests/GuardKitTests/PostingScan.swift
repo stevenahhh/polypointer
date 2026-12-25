@@ -25,6 +25,15 @@ enum PostingScan {
         })
     }
 
+    /// How the files make a verdict on events, by name.
+    static func eventPermissions(in files: [String]) throws -> Set<String> {
+        guard !files.isEmpty else { return [] }
+        let names = Set(try run(["nm", "-j", "-u"] + files).split(separator: "\n").filter { $0.contains("11EventDriver0A10Permission") })
+        guard !names.isEmpty else { return [] }
+        let told = try run(["swift-demangle", "-compact"] + names.map(String.init)).split(separator: "\n")
+        return Set(told.compactMap { $0.firstMatch(of: #/EventPermission\.(init\(.*?\)) ->/#).map { String($0.1) } })
+    }
+
     @discardableResult static func run(_ arguments: [String]) throws -> String {
         let process = Process(), output = Pipe()
         process.executableURL = URL(filePath: "/usr/bin/xcrun")
@@ -95,6 +104,16 @@ enum PostingScan {
         let compiler = name.hasSuffix(".swift") ? ["swiftc", "-parse-as-library", "-module-name", "Case"] : ["clang"]
         try PostingScan.run(compiler + ["-c", file, "-o", built])
         #expect(try PostingScan.finds(in: [built]) == (posts ? [built] : []))
+    }
+
+    /// The app may only ask the report. ProbeDriver compiles the files of the app too, and it alone measures the driver
+    /// before the report says go.
+    @Test func onlyProbeDriverGivesAVerdictOnEventsItself() throws {
+        let app = try PostingScan.builtFiles(of: "PolypointerApp"), probe = try PostingScan.builtFiles(of: "ProbeDriver")
+        #expect(try PostingScan.eventPermissions(in: app) == ["init(report: SystemKit.CapabilityReport)"])
+        #expect(try PostingScan.eventPermissions(in: probe) == [
+            "init(report: SystemKit.CapabilityReport)", "init(clicks: Swift.Bool, scrolls: Swift.Bool)",
+        ])
     }
 
     /// Whoever posts elsewhere goes round the guard. ProbeDriver is not part of the product; its files that

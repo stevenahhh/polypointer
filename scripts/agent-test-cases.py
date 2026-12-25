@@ -62,6 +62,8 @@ def invented_omo(case):
         kind = command["type"]
         if kind == "get_loaded_surfaces":
             tell("response", id=command["id"], command=kind, success=True, data={"mcpServers": servers})
+        elif kind == "get_state":
+            tell("response", id=command["id"], command=kind, success=True, data={"thinkingLevel": "medium" if case == "startsAtMedium" else "max"})
         elif kind == "abort":
             tell("agent_settled")
         elif kind == "prompt":
@@ -99,6 +101,7 @@ def invented_omo(case):
                 call(3, f"mcp_{t.SERVER}_drag", "{}")
             answer([{"type": "text", "text": "Done."}], **{
                 "otherModel": {"model": "claude-other"}, "otherProvider": {"provider": "anthropic"},
+                "answersAtMedium": {"thinkingLevel": "medium"}, "tellsNoLevel": {"thinkingLevel": None},
                 "noAnswer": {"stopReason": "error", "errorMessage": "rate limited"},
                 "rehearseNoAnswer": {"stopReason": "error", "errorMessage": "rate limited", "usage": {"input": 5000, "output": 1}},
                 "rehearseMuchText": {"usage": {"input": t.FIRST_ANSWER["rehearsal"] + 1, "output": 1}},
@@ -683,13 +686,13 @@ def the_agent():
     yield "its turns, level and last words are kept", (good["turns"], good["level"], good["said"]) == (1, "max", "Done.")
     for case, words in [
         ("otherModel", "another model answered"), ("otherProvider", "another model answered"),
-        ("fallback", "changed the model"), ("noAnswer", "did not answer: rate limited"), ("shell", "another tool: bash"),
+        ("answersAtMedium", "at the level medium"), ("tellsNoLevel", "at the level None"), ("fallback", "changed the model"), ("noAnswer", "did not answer: rate limited"), ("shell", "another tool: bash"),
         ("dies", "ended before the task did: out of memory"), ("noise", "not understand"), ("strangeEvent", "not understand"),
     ]:
         found = run_agent(case, seconds=5.0)
         yield f"a run does not count: {case}", len(found["troubles"]) == 1 and words in found["troubles"][0]
         yield f"and the agent is not to blame: {case}", not found["overLimit"]
-    for case, words in [("otherServer", "mail"), ("notConnected", "degraded"), ("neverStarts", "settings cannot be read")]:
+    for case, words in [("startsAtMedium", "at the level medium"), ("otherServer", "mail"), ("notConnected", "degraded"), ("neverStarts", "settings cannot be read")]:
         yield f"an agent does not begin: {case}", words in why_it_did_not_begin(case)
     turns, late = run_agent("manyTurns"), run_agent("silent", seconds=0.2)
     yield "the tokens of each answer are kept", good["tokens"] == [{"input": 1, "output": 2, "cacheRead": 0, "cacheWrite": 0}]
@@ -704,7 +707,7 @@ def what_omo_gets():
     command, env = t.omo_command("/x/omo", "/x/home"), t.environment("/x/claude", "/x/home")
     offered = command[command.index("--tools") + 1].split(",")
     yield "only tools of the server are offered", all(name.startswith(f"mcp_{t.SERVER}_") for name in offered)
-    yield "omo gets no thinking level, which it would remember", "--thinking" not in command
+    yield "omo is told to think at max", command[command.index("--thinking") + 1] == "max"
     yield "no session is saved", "--no-session" in command
     os.environ["ANTHROPIC_API_KEY"] = "invented"
     yield "nothing of the caller's environment reaches it", "invented" not in t.environment("/x/claude").values()
@@ -1384,6 +1387,15 @@ def the_sandbox():
                      ".omo/agent/cache/mcp-cache.json", ".omo/agent/authority.json", ".gitconfig", ".config/git/config",
                      ".local/bin/omo", "Applications/Polypointer.app/relay", "Library/LaunchAgents/one.plist"]:
             yield f"omo cannot write {path}", not writes(path)
+        for path in [".omo/agent/settings.json", ".omo/agent/state.json"]:
+            with open(f"{home}/{path}") as f:
+                before = f.read()
+            yield f"omo cannot lock {path}", not runs("/bin/mkdir", f"{home}/{path}.lock")
+            yield f"nor write anew beside it: {path}", not writes(f"{path}.42.0f8fad5b.tmp")
+            yield f"nor move another file over it: {path}", writes(".omo/agent/cache/level.json") and not runs(
+                "/bin/mv", "-f", f"{home}/.omo/agent/cache/level.json", f"{home}/{path}")
+            with open(f"{home}/{path}") as f:
+                yield f"so the level that the person chose stays in {path}", f.read() == before
         for path in [".omo/agent/auth.json", ".omo/agent/auth.json.lock", ".omo/agent/logs/session.log",
                      ".omo/agent/anthropic-subscription-claude/account/login", ".omo/agent/cache/help-flags.json",
                      ".claude.json", ".claude/projects/one.jsonl", "Library/Keychains/login.keychain-db", ".local/state"]:

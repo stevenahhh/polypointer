@@ -47,8 +47,9 @@ its accounts, its logs, its caches and the claims on its runtime. The sandbox al
 file in his home that is not hidden, except ~/Library, and ~/.ssh, the files of his shells and his iCloud Drive; of these it
 reads only Polypointer.app, which holds the relay. It can read but not write ~/.config, ~/.gitconfig, ~/.local/bin and
 ~/Library/LaunchAgents. Everything else that is hidden or in ~/Library stays open to it, and so does starting programs, because
-the login is renewed that way: against a shell stands only the list of tools. It gets no thinking level, because omo would
-remember it as the choice of the person. Nothing here starts omo, not even for its version, before that sandbox was tried on what the person has
+the login is renewed that way: against a shell stands only the list of tools. It is told the thinking level, because with
+settings.json closed it would think at medium. It cannot remember that as the choice of the person: the sandbox closes
+settings.json and state.json for writing. An agent at another level gets no task, and an answer at another one ends the run. Nothing here starts omo, not even for its version, before that sandbox was tried on what the person has
 there and every switch was found that keeps his set-up out.
 
 Every run uses the subscription of the person, so there are at most three for each task and build.
@@ -84,7 +85,7 @@ import threading
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-PROVIDER, MODEL = "anthropic-subscription", "claude-opus-5-6"
+PROVIDER, MODEL, LEVEL = "anthropic-subscription", "claude-opus-5-6", "max"
 SERVER = "polypointer"
 TOOLS = ["windows_list", "window_lease", "observe", "click", "type_text", "press_key", "scroll", "drag", "wait_for"]
 # omo and Claude Code, for which `try-isolation` or a trial like it has passed. Nothing else says which versions may run.
@@ -339,7 +340,7 @@ def sandbox(home):
 
 
 def omo_command(omo, home):
-    return [*SANDBOX, sandbox(home), omo, "--mode", "rpc", "--provider", PROVIDER, "--model", MODEL, *SWITCHES,
+    return [*SANDBOX, sandbox(home), omo, "--mode", "rpc", "--provider", PROVIDER, "--model", MODEL, "--thinking", LEVEL, *SWITCHES,
             # Trusts the empty directory for this one run, because the files of `Agent` are there.
             "--approve", "--tools", ",".join(f"mcp_{SERVER}_{name}" for name in TOOLS)]
 
@@ -564,6 +565,11 @@ class Agent:
                    for s in (self.answers["surfaces"].get("data") or {}).get("mcpServers", [])]
         if servers != [(SERVER, "connected", tools)]:
             raise Stop(1, f"agent {self.name} has other servers or tools than it should: {servers}")
+        self._send({"id": "state", "type": "get_state"})
+        self._wait(lambda: "state" in self.answers, READY_LIMIT, "omo does not say at which level it thinks")
+        level = (self.answers["state"].get("data") or {}).get("thinkingLevel")
+        if level != LEVEL:
+            raise Stop(1, f"agent {self.name} would think at the level {level} and not at {LEVEL}")
 
     def work(self, task, seconds, turns, most_at_first=None):
         """Returns when the agent is done or over a limit. Then nothing it asked for is still open."""
@@ -675,6 +681,8 @@ class Agent:
             self.broke_off = True
             self.troubles.append(f"the model did not answer: {str(message.get('errorMessage'))[:300]}")
         self.level = message.get("thinkingLevel")
+        if self.level != LEVEL:
+            self.troubles.append(f"the model answered at the level {self.level} and not at {LEVEL}")
         self.tokens.append({part: (message.get("usage") or {}).get(part, 0) for part in ("input", "output", "cacheRead", "cacheWrite")})
         for part, count in self.tokens[-1].items():
             self.usage[part] = self.usage.get(part, 0) + count
@@ -1847,6 +1855,7 @@ def describe_trial(requests, others, before, home):
     return [f"the stand-in got {len(requests)} requests, {sum(bool(request.get('tools')) for request in requests)} of them with tools",
             f"other calls to the stand-in: {', '.join(sorted(set(others))) or 'none'}",
             f"tools offered to the model: {', '.join(tools) or 'none'}",
+            f"effort asked for: {', '.join(sorted({str((request.get('output_config') or {}).get('effort')) for request in requests})) or 'none'}",
             f"new files in the invented home: {', '.join(f'~/{place} ({count})' for place, count in sorted(new.items())) or 'none'}"]
 
 

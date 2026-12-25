@@ -13,10 +13,14 @@ public enum WholeNumbers {
         let digits = "\\p{N}+(?:[^\\p{L}\\p{N}]\\p{N}+)*"
         // Written together a short unit or one letter belongs to it, as in "10GB" and "1.5M".
         let together = "(?:(?:\(korean)|(?:\(words)))+|[a-z]{1,3}(?![a-z])|\\p{L}|[%‰])?"
-        let apart = "(?: ?(?:\(korean)|(?:\(words))(?![a-z])|\\p{Sc}|%))*"
+        // After a space only these short units count, since a single letter there is mostly a word.
+        let units = "bn|bln|mn|tn|cr|[kmb]"
+        let apart = "(?: ?(?:\(korean)|(?:\(words)|\(units))(?![a-z])|\\p{Sc}|%))*"
         let number = "\(digits)\(together)\(apart)"
-        return try! NSRegularExpression(
-            pattern: "(?:(?:[-+\u{2212}\u{2013}\u{B1}]|\(currency)) ?)*\(number)(?: \(number))*", options: .caseInsensitive)
+        // A minus can be a word, and brackets make an amount negative.
+        let sign = "(?:[-+\u{2212}\u{2013}\u{B1}]|(?<![a-z])minus(?![a-z])|마이너스|\(currency)) ?"
+        let amount = "(?:\(sign))*\(number)(?: \(number))*"
+        return try! NSRegularExpression(pattern: "\\(\(amount)\\)|\(amount)", options: .caseInsensitive)
     }()
 
     public static func ranges(in text: String) -> [Range<String.Index>] {

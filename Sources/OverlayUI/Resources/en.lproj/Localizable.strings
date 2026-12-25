@@ -24,6 +24,7 @@
 "menu.answered" = "Apps That Asked to Connect";
 "menu.answered.stop" = "Stop Allowing";
 "menu.answered.askAgain" = "Ask Again Next Time";
+"menu.showDenied" = "Show Denied Requests Again";
 "menu.connect" = "How to Connect an Agent…";
 "menu.connect.detail" = "Add Polypointer to your agent app.";
 "hotKey.alternate" = "%1$@ is already in use. The stop shortcut is %2$@.";
@@ -43,6 +44,15 @@
 "warning.inputMonitoring" = "The second mouse does not work without it. Open Permissions to allow it.";
 "stuck.title" = "Quit and reopen this app";
 "stuck.detail" = "%1$@. Agents cannot use this window now.";
+"paused.title" = "Allow Clicks in an App Again…";
+"paused.detail" = "%1$@. %2$@";
+"paused.app" = "It came to the front when an agent acted there.";
+"paused.app.byEither" = "It came to the front. You, an agent or the app did it.";
+"paused.otherApp" = "Another app came to the front when an agent acted there.";
+"paused.otherApp.byEither" = "You or an agent brought another app to the front.";
+"paused.window" = "One of its windows came forward when an agent acted there.";
+"paused.window.byEither" = "You or an agent brought one of its windows forward.";
+"paused.notKnown" = "Polypointer could not tell which app was in front.";
 "activity.idle" = "Idle";
 "activity.approval" = "Waiting for your answer";
 "activity.click" = "Clicking";
@@ -55,6 +65,8 @@
 "outcome.uncertain" = "Result not confirmed";
 "outcome.refused" = "Not carried out";
 "outcome.denied" = "You did not allow it";
+"outcome.notShown" = "Asked again, not shown";
+"outcome.notShown.reason" = "you did not allow it before";
 "outcome.unanswered" = "Not answered in time";
 "outcome.stopped" = "Stopped";
 "refusal.humanPresent" = "you were using this window";
@@ -77,7 +89,7 @@
 "refusal.noAnswer" = "the app did not answer in time";
 "refusal.notCompared" = "the texts around the target could not be checked again";
 "refusal.ignoredClick" = "an earlier click there showed no effect";
-"refusal.movedWindows" = "an earlier action in this app changed the order of your windows";
+"refusal.pausedApp" = "clicks in this app are paused";
 "stop.humanTookFocus" = "you began to use this window";
 "stop.focusUnknown" = "you may have been using this window";
 "stop.windowClosed" = "the window closed";
@@ -110,6 +122,7 @@
 "announce.resumed" = "Agents can act again.";
 "prompt.newApp.title" = "Let this app connect agents?";
 "prompt.resume.title" = "Resume all agents?";
+"prompt.paused.title" = "Allow agents to click in this app again?";
 "prompt.risky" = "This may delete, pay for or send something.";
 "prompt.unclassified" = "Polypointer cannot tell what this does.";
 "prompt.notProven" = "Polypointer cannot tell what this does.\nIt may be something other than its name says.";
@@ -125,11 +138,12 @@
 "signer.apple" = "Apple";
 "signer.team" = "Developer team %1$@";
 "signer.unproven" = "No known developer";
-"prompt.resume.note" = "Agents can act in their windows again.";
+"prompt.resume.note" = "When you resume, agents act in their windows again.";
 "prompt.noStopShortcut" = "No shortcut stops agents right now.\nTo stop them, choose “%1$@” in the menu bar.";
 "prompt.voiceOver" = "Answer by clicking with a real mouse or trackpad. Pressing a button with VoiceOver does not answer. Move VoiceOver to a button and press Fn-Control-Option-Command-F5 to bring the pointer to it, then click. Leave out Fn if your keyboard has none or its function keys work without it.";
 "prompt.allowOnce" = "Allow Once";
 "prompt.allowApp" = "Allow";
+"prompt.allowAgain" = "Allow Again";
 "prompt.resume" = "Resume";
 "prompt.deny" = "Don't Allow";
 "field.signer" = "Signed by";

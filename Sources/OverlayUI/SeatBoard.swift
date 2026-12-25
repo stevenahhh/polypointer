@@ -48,7 +48,7 @@ struct SeatBoard: Equatable, Sendable {
     enum Activity: Equatable, Sendable {
         case idle
         case acting(IntentKind)
-        case done, uncertain, denied
+        case done, uncertain, denied, deniedBefore
         case refused(Refusal)
         case stopped(StopCause)
 
@@ -58,6 +58,7 @@ struct SeatBoard: Equatable, Sendable {
             case .uncertain: .uncertain
             case .refused(let refusal): .refused(refusal)
             case .denied: .denied
+            case .deniedBefore: .deniedBefore
             case .stopped(let cause, _): .stopped(cause)
             }
         }

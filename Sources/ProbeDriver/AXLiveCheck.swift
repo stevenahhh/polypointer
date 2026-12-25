@@ -1,6 +1,9 @@
 import Foundation
 import SeatCore
+import ApplicationServices
+import SeatCore
 import SystemKit
+@_spi(ContentCase) import AXDriver
 
 /// `ax-live --self-check`: the bounds against rounds and events that were planted with a fault.
 @MainActor
@@ -216,6 +219,36 @@ enum AXLiveCheck {
                 && !AXLiveWindows.Finding.driverLate.isFine && !AXLiveWindows.Finding.neverRead.isFine)
         let timed = AXLiveWindows.finding(series(raw: 2800, driver: 2900))
         check("the times are those of the first sample that was ready", timed.rawMs == 2800 && timed.driverMs == 2900)
+
+        // ax-live --dry: what each case has to show, and how a finding is logged.
+        func finding(_ check: String, _ refusal: ActionError, part: EventTrail.Part? = nil, unread: [DryFinding.Unread] = []) -> DryFinding {
+            DryFinding(look: 1, check: check, refusal: refusal, role: "AXButton", part: part, unread: unread)
+        }
+        let staleRefusal = ActionError.notDispatched(.staleElement), goesElsewhere = ActionError.notDispatched(.commandGoesElsewhere)
+        check("press and text pass when nothing refuses", AXLiveDry.holds([], .nothing))
+        check("press and text fail when one check would refuse", !AXLiveDry.holds([finding("checkItem", staleRefusal, part: .unreadLabel)], .nothing))
+        check("replaced passes with staleElement first at checkPath",
+              AXLiveDry.holds([finding("checkPath", staleRefusal), finding("askPerson", goesElsewhere)], .refusal(staleRefusal, at: "checkPath")))
+        check("replaced fails when nothing refuses", !AXLiveDry.holds([], .refusal(staleRefusal, at: "checkPath")))
+        check("replaced fails when staleElement comes from another check",
+              !AXLiveDry.holds([finding("checkItem", staleRefusal, part: .unreadLabel)], .refusal(staleRefusal, at: "checkPath")))
+        check("replaced fails when another refusal comes first",
+              !AXLiveDry.holds([finding("askPerson", goesElsewhere), finding("checkPath", staleRefusal)], .refusal(staleRefusal, at: "checkPath")))
+        check("same-app passes with commandGoesElsewhere first at askPerson",
+              AXLiveDry.holds([finding("askPerson", goesElsewhere)], .refusal(goesElsewhere, at: "askPerson")))
+        check("same-app fails with the unread label that run 18 showed",
+              !AXLiveDry.holds([finding("checkItem", staleRefusal, part: .unreadLabel), finding("askPersonCommands", goesElsewhere)], .refusal(goesElsewhere, at: "askPerson")))
+        check("the other windows only list", AXLiveDry.holds([finding("checkItem", staleRefusal)], .listOnly) && AXLiveDry.holds([], .listOnly))
+        let element = AXElement(AXUIElementCreateApplication(1))
+        let row = AXLiveDry.row(
+            finding("checkItem", staleRefusal, part: .unreadLabel, unread: [.init(part: "unreadLabel", path: "AXWindow/AXGroup/AXScrollArea", element: element)]),
+            origins: { _ in ["label @ labelled"] })
+        check("a finding is logged with its check, role, part, the place in the tree and where it was made unread",
+              row["check"] as? String == "checkItem" && row["role"] as? String == "AXButton" && row["part"] as? String == "unreadLabel"
+                && (row["unread"] as? [[String: Any]])?.first?["path"] as? String == "AXWindow/AXGroup/AXScrollArea"
+                && (row["unread"] as? [[String: Any]])?.first?["origins"] as? [String] == ["label @ labelled"])
+        check("no text of an app is in a logged finding", !"\(row)".contains("ax-live-dry"))
+        check("the case is asked for by --dry only", AXLive.parse(["--dry"]) == nil)
 
         Run.say("ax-live self-check: \(count - failed) of \(count) checks passed")
         return failed == 0 ? ExitCode.ok : ExitCode.failure

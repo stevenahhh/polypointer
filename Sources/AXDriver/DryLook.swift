@@ -11,6 +11,8 @@ import SystemKit
         /// The roles from the window down to the element.
         public let path: String
         public let element: AXElement
+
+        public init(part: String, path: String, element: AXElement) { (self.part, self.path, self.element) = (part, path, element) }
     }
 
     /// 1 for the first look, 2 for the last one.
@@ -20,6 +22,10 @@ import SystemKit
     public let role: String?
     public let part: EventTrail.Part?
     public let unread: [Unread]
+
+    public init(look: Int, check: String, refusal: ActionError, role: String?, part: EventTrail.Part?, unread: [Unread]) {
+        (self.look, self.check, self.refusal, self.role, self.part, self.unread) = (look, check, refusal, role, part, unread)
+    }
 }
 
 extension AccessibilityDriver {

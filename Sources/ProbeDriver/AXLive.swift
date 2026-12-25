@@ -17,6 +17,9 @@ import SystemKit
 ///                          refused as `commandGoesElsewhere`, which is what the driver promises for a window that is not the main one
 ///   ax-live --windows      nothing is pressed: when accessibility and the driver show the windows of ProbeTarget after its start
 ///                          (see `AXLiveWindows`)
+///   ax-live --dry          nothing is pressed: every check of both looks of the driver is evaluated for press, text, replaced and
+///                          same-app, and for a list, a check box, a toolbar, a secure field and a pop-up; each that would refuse is
+///                          listed (see `AXLiveDry`)
 ///   ax-live --self-check   the bounds against planted faults; no screen, no permission
 /// All but the last need `gui-run --log-dir DIR`.
 ///
@@ -197,8 +200,9 @@ enum AXLive {
     static func run(_ arguments: [String]) async -> Int32 {
         if arguments == ["--self-check"] { return await AXLiveCheck.run() }
         if arguments == ["--windows"] { return await AXLiveWindows.run() }
+        if arguments == ["--dry"] { return await AXLiveDry.run() }
         guard let mode = parse(arguments) else {
-            Run.say("usage: ax-live --press N | --text N | --replaced N | --same-app N | --windows | --self-check, N from 1 to 500 (200 for the middle two)")
+            Run.say("usage: ax-live --press N | --text N | --replaced N | --same-app N | --windows | --dry | --self-check, N from 1 to 500 (200 for the middle two)")
             return ExitCode.usage
         }
         let missing = Grant.missing

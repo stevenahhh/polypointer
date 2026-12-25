@@ -32,11 +32,7 @@ enum AXLiveWindows {
     /// What AppKit answers for each attribute of an element, by the single call and by the multiple one that the driver uses, and what
     /// the rule of the driver makes of it. No value is ever in it, only whether there was one.
     struct Answers {
-        static let names = [
-            kAXRoleAttribute, kAXSubroleAttribute, kAXTitleAttribute, kAXDescriptionAttribute, kAXTitleUIElementAttribute,
-            kAXPlaceholderValueAttribute, kAXIdentifierAttribute, kAXEnabledAttribute, kAXSelectedAttribute, kAXExpandedAttribute,
-            kAXDisclosingAttribute, kAXPositionAttribute, kAXSizeAttribute, kAXChildrenAttribute,
-        ]
+        static let names = ContentCase.attributeNames
 
         var rows: [String] = []
         /// The attributes that the multiple call answered with an error that is not absence: the driver counts them as unread.
@@ -61,7 +57,7 @@ enum AXLiveWindows {
         }
 
         /// "value", "null" or "error N".
-        private static func kind(_ error: AXError, _ value: AnyObject?) -> String {
+        static func kind(_ error: AXError, _ value: AnyObject?) -> String {
             if error != .success { return "error \(error.rawValue)" }
             guard let value else { return "null" }
             if value is NSNull { return "null" }
@@ -137,7 +133,13 @@ enum AXLiveWindows {
             if let rawMs { metrics["rawReadyAtMs"] = rawMs.rounded() }
             if let driverMs { metrics["driverReadyAtMs"] = driverMs.rounded() }
             if !found.isFine { trial.fail(metrics) }
-            _ = trial.end(pass: found.isFine, metrics: metrics, detail: ["finding": found.rawValue, "series": samples.map(\.detail)])
+            // The windows as ProbeTarget shows them at the start, and with the controls that an ordinary window has besides.
+            var elements: [String: Any] = ["start": await AXLiveElements.dump(pid)]
+            for extra in ["controls", "checkBox", "toolbar"] { _ = try await FocusRig.answer(["cmd": extra, "win": "B", "on": true], session) }
+            _ = await OverlayStage.wait(2) { await AXLiveElements.roles(pid).contains("AXPopUpButton") }
+            elements["withControls"] = await AXLiveElements.dump(pid)
+            _ = trial.end(
+                pass: found.isFine, metrics: metrics, detail: ["finding": found.rawValue, "series": samples.map(\.detail), "elements": elements])
             log.finish(detail: ["finding": found.rawValue])
             Run.say("ax-live windows: \(found.rawValue); accessibility ready at \(rawMs.map { "\(Int($0.rounded())) ms" } ?? "never"), "
                 + "the driver at \(driverMs.map { "\(Int($0.rounded())) ms" } ?? "never")")

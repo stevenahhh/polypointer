@@ -33,6 +33,11 @@ allowed the connection), 77 a permission is missing.
 """
 import argparse, ctypes, ctypes.util, json, os, secrets, shutil, signal, socket, subprocess, sys, tempfile, threading, time
 
+# This folder is searched last, so nothing in it can replace a module of Python.
+sys.dont_write_bytecode = True
+sys.path.append(os.path.dirname(os.path.abspath(__file__)))
+import process_signal
+
 APPS = os.path.expanduser("~/Applications")
 APP = f"{APPS}/Polypointer.app"
 RELAY = f"{APP}/Contents/Helpers/SeatRelay"
@@ -192,7 +197,7 @@ def connect(options):
         shutil.rmtree(MEETING, ignore_errors=True)
         pid = pid or app_pid()
         if pid:
-            os.kill(pid, signal.SIGTERM)
+            process_signal.send(signal.SIGTERM, process_signal.known(pid, APP))
             limit = time.monotonic() + QUIT_LIMIT
             while app_pid() == pid:
                 if time.monotonic() > limit:
@@ -396,7 +401,8 @@ def stop(targets, clients, pid, problems):
 
     def press_stop():
         acting.wait(CALL_LIMIT)
-        os.kill(pid, signal.SIGUSR1)
+        # Any other program would end by it.
+        check(problems, process_signal.send(signal.SIGUSR1, process_signal.known(pid, APP)), "Polypointer is not at the number that it had")
 
     *receipts, _ = together([lambda c=c: until_stopped(c) for c in clients] + [press_stop])
     stopped_at = [target.position() for target in targets]

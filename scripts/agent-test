@@ -84,6 +84,11 @@ import tempfile
 import threading
 import time
 
+# This folder is searched last, so nothing in it can replace a module of Python.
+sys.dont_write_bytecode = True
+sys.path.append(os.path.dirname(os.path.abspath(__file__)))
+import process_signal
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 PROVIDER, MODEL, LEVEL = "anthropic-subscription", "claude-opus-5-6", "max"
 SERVER = "polypointer"
@@ -1017,11 +1022,7 @@ class Host:
         for path in [os.path.join(self.place, "pid"), *glob.glob(os.path.join(glob.escape(self.place), "target*.pid"))]:
             pid = int(self._text(os.path.basename(path)) or 0)
             # The number may belong to another program by now.
-            if pid and executable_of(pid).startswith(self.probes):
-                try:
-                    os.kill(pid, signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
+            process_signal.send(signal.SIGKILL, process_signal.known(pid, self.probes))
         self.launcher.terminate()
         self.launcher.wait()
 

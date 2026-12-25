@@ -193,7 +193,7 @@ def invented_host(case, place):
         for raw in stream:
             command = json.loads(raw)
             if command["cmd"] == "agent":
-                os.kill(command["pid"], 0)
+                assert t.process_signal.is_running(command["pid"])
                 tell("expected", pid=command["pid"], ok=case != "foreignAgent")
                 agents += 1
                 if case == "personComes" and agents == 2:
@@ -260,6 +260,7 @@ def install(case, place, versions=("5.1.187", "2.1.357")):
     omo, claude, scripts = f"{folder}/omo", f"{folder}/claude", (f"{folder}/cases.py", f"{folder}/agent-test")
     for path, copied in zip((os.path.abspath(__file__), sys.argv[1]), scripts):
         shutil.copy(path, copied)
+    shutil.copy(t.process_signal.__file__, folder)
     for path, said, otherwise in [
         (omo, f"omo {versions[0]} (engine: senpi 2026.1.2-3)", f": > \"$HOME/.ran\"\nexec {shlex.join(invented('--omo', case, scripts=scripts))}"),
         (claude, f"{versions[1]} (Claude Code)", "exit 1"),
@@ -617,7 +618,7 @@ def ended_by_force(case, probes="/"):
                 pid = int(f.read())
             if t.executable_of(pid):
                 left.append(name)
-                os.kill(pid, signal.SIGKILL)
+                t.process_signal.send(signal.SIGKILL, t.process_signal.known(pid, "/"))
         return noticed, left
 
 
@@ -1234,7 +1235,7 @@ def the_real_run():
         parent.kill()
         parent.wait()
         problems, _ = real.after([types.SimpleNamespace(family=family, place=directory)], 0)
-        os.kill(child, signal.SIGKILL)
+        t.process_signal.send(signal.SIGKILL, t.process_signal.known(child, "/bin/sleep"))
         yield "a process and a folder that are left are told", problems == [f"process {child} of the run is left", f"{directory} is left"]
 
         os.remove(f"{home}/{t.POOL}")

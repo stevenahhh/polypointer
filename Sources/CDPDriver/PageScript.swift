@@ -555,6 +555,8 @@ enum PageScript {
       // MARK: Around the target
 
       const DIALOGS = 'dialog, [role=dialog], [role=alertdialog]';
+      // Besides an item of a list, this is what an element belongs to.
+      const NAMED = DIALOGS + ', form, fieldset, details, [role=form]';
       const LISTED = 'li, tr, article, [role=row], [role=listitem], [role=option], [role=treeitem], [role=article]';
       const JOINED = new Set(['b', 'i', 'em', 'strong', 'mark', 'u']);
       const around = (el, selector) => {
@@ -680,7 +682,7 @@ enum PageScript {
           if (isAlone) found = found.states === '' && isElement(parentOf(item)) ? textsAround(el, parentOf(item), budget) : null;
           return { inItem: 'yes', ...(found ?? UNKNOWN) };
         }
-        const named = around(el, DIALOGS + ', form, fieldset, details');
+        const named = around(el, NAMED);
         const first = named && (call(named, 'matches', DIALOGS) || !wrapsPage(named)) ? named : parentOf(el);
         // What a dialog or form holds is kept, even when it shows no text. One that shows nothing at all can still
         // have its heading beside it.
@@ -760,15 +762,6 @@ enum PageScript {
         }
         return false;
       };
-      // The part of the page that belongs to the element: the closest item, row, form or dialog around it. Many
-      // elements have none.
-      const ITEMS = 'li, tr, form, fieldset, dialog, article, details, [role=row], [role=listitem], [role=option], [role=group], '
-        + '[role=treeitem], [role=dialog], [role=alertdialog], [role=form], [role=article]';
-      const containerOf = (el) => {
-        const parent = get(el, 'parentElement');
-        const container = parent && call(parent, 'closest', ITEMS);
-        return container && !wrapsPage(container) ? container : null;
-      };
       // Which dialogs and menus are open.
       const OVERLAYS = 'dialog, [popover], [role=dialog], [role=alertdialog], [role=menu], [role=listbox], [aria-modal=true]';
       const numbers = new WeakMap();
@@ -806,7 +799,7 @@ enum PageScript {
         const isWide = el !== null && !acts(el) && wrapsPage(el);
         // Escape without a focus and a click on an empty place have no target. Only a condition proves them.
         const hasTarget = el !== null && !isPage(el) && !(isWide && !roleOf(el));
-        const container = hasTarget ? containerOf(el) : null;
+        const scope = hasTarget ? around(el, LISTED + ', ' + NAMED) : null, container = scope && !wrapsPage(scope) ? scope : null;
         return {
           hasTarget, owns: hasTarget && !isWide,
           element: el && stateOf(el), content: el && digest(el), container, around: container && digest(container),

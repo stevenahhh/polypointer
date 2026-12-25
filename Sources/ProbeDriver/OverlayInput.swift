@@ -190,6 +190,19 @@ enum ClickStyle: String, Sendable {
     case tagged
 }
 
+/// Nothing changes the events after they are made but the thread that posts them.
+struct PreparedKey: @unchecked Sendable {
+    fileprivate let events: [CGEvent]
+    fileprivate let tap: CGEventTapLocation
+
+    func post() {
+        for event in events {
+            event.timestamp = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
+            event.post(tap: tap)
+        }
+    }
+}
+
 /// Posts left clicks, one half at a time, and keys. A click goes only to a window of ProbeDriver or
 /// ProbeTarget that is on top at that point, checked directly before posting. Only the run itself posts: a
 /// second process that posts on request would lend the permission of ProbeDriver to whoever starts it.
@@ -316,12 +329,30 @@ final class OverlayPoster {
 
     /// Presses and releases a key with the harness tag, at a tap or directly to a process.
     func key(_ code: CGKeyCode, flags: CGEventFlags = [], tap: CGEventTapLocation? = nil, pid: pid_t = getpid()) {
-        for isDown in [true, false] {
-            guard let event = CGEvent(keyboardEventSource: keySource, virtualKey: code, keyDown: isDown) else { return }
-            event.flags = flags
-            event.setIntegerValueField(.eventSourceUserData, value: tag)
+        for event in keyEvents(code, flags) {
             if let tap { event.post(tap: tap) } else { event.postToPid(pid) }
         }
+    }
+
+    private func keyEvents(_ code: CGKeyCode, _ flags: CGEventFlags) -> [CGEvent] {
+        let events = [true, false].compactMap { CGEvent(keyboardEventSource: keySource, virtualKey: code, keyDown: $0) }
+        for event in events {
+            event.flags = flags
+            event.setIntegerValueField(.eventSourceUserData, value: tag)
+        }
+        return events.count == 2 ? events : []
+    }
+
+    /// The same press at a tap, made now and posted later, on any thread.
+    func preparedKey(_ code: CGKeyCode, flags: CGEventFlags, tap: CGEventTapLocation) -> PreparedKey {
+        PreparedKey(events: keyEvents(code, flags), tap: tap)
+    }
+
+    /// Whether the frontmost ordinary window is one of `pid`. The window server answers on any thread, at that moment.
+    nonisolated static func ownsFrontWindow(_ pid: pid_t) -> Bool {
+        let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+        let front = list.first { ($0[kCGWindowLayer as String] as? NSNumber)?.intValue == 0 }
+        return (front?[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == pid
     }
 
     /// A pointer move with the tag to where the pointer is, so nothing moves.
@@ -355,6 +386,59 @@ final class OverlayPoster {
     static func ownWindow(at point: CGPoint) -> Int? {
         let window = windowOnTop(at: point)
         return frame(of: window, owner: getpid())?.contains(point) == true ? window : nil
+    }
+
+    /// What a click at a point of `item` would hit, for the log: never the name of another application.
+    static func cover(at point: CGPoint, of item: CGRect, target: pid_t?) -> [String: Any] {
+        func info(_ window: Int) -> [String: Any]? {
+            guard let id = CGWindowID(exactly: window), id != 0 else { return nil }
+            return (CGWindowListCopyWindowInfo([.optionIncludingWindow], id) as? [[String: Any]])?
+                .first { ($0[kCGWindowNumber as String] as? NSNumber)?.uint32Value == id }
+        }
+        func layer(_ info: [String: Any]?) -> Int? { (info?[kCGWindowLayer as String] as? NSNumber)?.intValue }
+        let top = windowOnTop(at: point), found = info(top)
+        let pid = (found?[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value
+        var detail: [String: Any] = ["owner": top == 0 ? "no window" : ownerKind(pid, target: target, path: pid.flatMap(executable))]
+        detail["layer"] = layer(found)
+        if let bounds = found?[kCGWindowBounds as String] as? NSDictionary, let frame = CGRect(dictionaryRepresentation: bounds) {
+            detail["coversWholeItem"] = frame.contains(item)
+        }
+        // Whether the window of the menu lies below it.
+        var next = top
+        for depth in 1...20 where next != 0 {
+            next = NSWindow.windowNumber(at: flip(point), belowWindowWithWindowNumber: next)
+            guard next != 0, frame(of: next, owner: getpid()) != nil else { continue }
+            detail["ownWindowBelow"] = ["depth": depth, "layer": layer(info(next)) ?? -1]
+            break
+        }
+        return detail
+    }
+
+    static func ownerKind(_ pid: pid_t?, target: pid_t?, path: String?) -> String {
+        guard let pid else { return "not on the window list" }
+        if pid == getpid() { return "ProbeDriver" }
+        if pid == target { return "ProbeTarget" }
+        return path?.hasPrefix("/System/") == true ? "a process of macOS" : "another application"
+    }
+
+    private static func executable(_ pid: pid_t) -> String? {
+        var buffer = [UInt8](repeating: 0, count: 4096)
+        let length = proc_pidpath(pid, &buffer, UInt32(buffer.count))
+        return length > 0 ? String(decoding: buffer.prefix(Int(length)), as: UTF8.self) : nil
+    }
+
+    /// Windows of ProbeDriver on the screen at the level of menus.
+    static func ownMenuWindows() -> Int {
+        let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
+        return list.count {
+            ($0[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == getpid()
+                && ($0[kCGWindowLayer as String] as? NSNumber)?.intValue == NSWindow.Level.popUpMenu.rawValue
+        }
+    }
+
+    /// Points of a menu item to try, the middle first. Something that covers one part of it need not cover another.
+    static func points(of item: CGRect) -> [CGPoint] {
+        [0.5, 0.25, 0.75, 0.1, 0.9].map { CGPoint(x: item.minX + item.width * $0, y: item.midY) }
     }
 
     static func windowOnTop(at point: CGPoint) -> Int {

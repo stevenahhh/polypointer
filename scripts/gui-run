@@ -7,7 +7,7 @@ usage: scripts/gui-run [--timeout SECONDS] [--log-dir DIR] [--attended] COMMAND 
 COMMAND "ProbeDriver" launches the installed ~/Applications/PolypointerProbes/ProbeDriver.app
 through LaunchServices, so macOS judges the app's own permission grants rather than the
 terminal's. Its stdout and stderr come back through FIFOs, its exit code through a status file,
-and SIGINT, SIGTERM and SIGHUP are forwarded to it. Any other COMMAND (scripts/e2e, CompatSuite)
+and SIGINT, SIGTERM and SIGHUP are forwarded to it. Any other COMMAND (scripts/e2e)
 runs as a child process group, watched by a ProbeDriver `sentinel` instance; the child must tag
 the events it posts with POLY_EVENT_TAG (or post them to a process, which the tap never sees).
 

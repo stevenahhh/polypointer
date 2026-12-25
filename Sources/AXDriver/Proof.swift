@@ -97,15 +97,20 @@ extension AccessibilityDriver {
             guard let change = try change() else { return .nothing("no change that proves the action was seen; name the text it should lead to in expect") }
             return .proven(change)
         }
+        let judged: Judgement
         do {
-            if try judge(expect, in: window, root: root) == .holds, expectFailed { return .proven("the expected condition holds") }
+            judged = try judge(expect, in: window, root: root)
         } catch Problem.stale {
             return .hopeless("the element that limits the expected condition is gone")
         }
+        if judged == .holds, expectFailed { return .proven("the expected condition holds") }
+        let cannotBeTold = "the expected condition cannot be told, because something in the window could not be read"
         guard let change = try change() else {
-            return .nothing("the expected condition was not met by the action, and no change was seen at the element or around it")
+            return .nothing(judged == .unknown
+                ? cannotBeTold + ", and no change was seen at the element or around it"
+                : "the expected condition was not met by the action, and no change was seen at the element or around it")
         }
-        return .otherChange(change + ", but the expected condition was not met by the action")
+        return .otherChange(change + (judged == .unknown ? ", but " + cannotBeTold : ", but the expected condition was not met by the action"))
     }
 
     /// The changes that prove an action without a condition: of the element, of the row or group it is

@@ -22,9 +22,11 @@ extension Condition {
         let isPresent = tree.nodes.contains { node in
             [node.content.label, node.content.value?.string].contains { $0.map { $0.containsScalars(of: text) } ?? false }
         }
-        let isAllRead = tree.end == .complete && tree.contents.allSatisfy { $0.unread.union($0.unanswered).isDisjoint(with: [.label, .value]) }
+        let isRead = tree.end == .complete && tree.contents.allSatisfy { $0.unread.isDisjoint(with: [.label, .value]) }
+        // A name that the app does not answer may hold the text, so its absence cannot be told. Its presence is shown by the text that is there.
+        let isAllRead = isRead && tree.contents.allSatisfy { $0.unanswered.isEmpty }
         switch kind {
-        case .textPresent: return isPresent ? .holds : isAllRead ? .fails : .unknown
+        case .textPresent: return isPresent ? .holds : isRead ? .fails : .unknown
         case .textAbsent: return isPresent ? .fails : isAllRead ? .holds : .unknown
         }
     }

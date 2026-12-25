@@ -435,6 +435,8 @@ class Installed:
 
     def __init__(self, command, env, find=programs):
         self.command, self.env, self.find = command, env, find
+        # Set by `isolated_omo`. The home of a trial has no such entry, because it is full of traps.
+        self.home = None
         self.known = self._look()
         self.versions = (self.known["omo"]["version"], self.known["claude"]["version"])
 
@@ -458,6 +460,12 @@ class Installed:
         if changes:
             raise Stop(EX_NOT_RUN, "; ".join(changes))
 
+    def require_free_places(self, start):
+        """What was free at the first look can be there by now."""
+        if self.home:
+            require_plain_home(self.home, self.versions)
+        require_nothing_above(start)
+
 
 def isolated_omo(home=pwd.getpwuid(os.getuid()).pw_dir, find=programs):
     """The installed omo as every agent that asks the model gets it."""
@@ -466,6 +474,7 @@ def isolated_omo(home=pwd.getpwuid(os.getuid()).pw_dir, find=programs):
     require_tried(found.versions)
     require_plain_home(home, found.versions)
     require_runtime(home, omo, found.versions[0])
+    found.home = home
     return found
 
 
@@ -504,6 +513,7 @@ class Agent:
     def begin(self, tools):
         """Starts omo and waits until the server is the only one and offers as many tools as it should."""
         self.omo.require_same()
+        self.omo.require_free_places(self.place)
         self._write(b"begin\n")
         self._wait(lambda: self.surfaces, READY_LIMIT, "omo did not start in time")
         self._send({"id": "surfaces", "type": "get_loaded_surfaces"})

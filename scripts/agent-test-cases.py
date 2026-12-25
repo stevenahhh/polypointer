@@ -1060,6 +1060,46 @@ def the_places():
                 ".omo/agent/schedule", ".omo/agent/anthropic-subscription-claude")
 
 
+def ready(directory, case="good"):
+    """An invented person whose omo may ask the model, and both of his programs."""
+    home = a_home(f"{directory}/home")
+    found, place = install(case, home), f"{home}/{t.RUNTIME}/5.1.187"
+    os.makedirs(place)
+    shutil.copy(found[0], f"{place}/omo")
+    for path, text in {f"{place}/.provisioned": "invented", f"{home}/{t.POOL}": "invented health"}.items():
+        with open(path, "w") as f:
+            f.write(text)
+    return home, found
+
+
+def the_second_look():
+    def why_it_does_not_begin(path=None, text=""):
+        with tempfile.TemporaryDirectory(dir=t.SCRATCH) as directory:
+            home, found = ready(directory)
+            os.makedirs(f"{directory}/start/below")
+            agent = t.Agent("1", directory, ["/usr/bin/true"], t.isolated_omo(home, lambda: found), f"{directory}/start/below")
+            if path:
+                os.makedirs(os.path.dirname(f"{directory}/{path}"), exist_ok=True)
+                with open(f"{directory}/{path}", "w") as f:
+                    f.write(text)
+            try:
+                agent.begin(9)
+                return ""
+            except t.Stop as stop:
+                return str(stop) if stop.code == t.EX_NOT_RUN and not os.path.exists(f"{home}/.ran") else "another end"
+            finally:
+                agent.end()
+
+    yield "an agent begins when nothing is new", why_it_does_not_begin() == ""
+    for path, text in {
+        "home/.omo/agent/SYSTEM.md": "", "home/.omo/agent/APPEND_SYSTEM.md": "", "home/.omo/agent/settings.jsonc": "{}",
+        "home/.omo/agent/mcp.json": "{}", "home/.claude/remote-settings.json": "{}", "home/.omo/agent/settings.json": '{"packages": ["x"]}',
+        "home/.omo/agent/models.json": '{"providers": {"x": {"apiKey": "!cat a"}}}', "start/CONTEXT.md": "", "start/.github/copilot-instructions.md": "",
+    }.items():
+        name = path.replace("home/", "").replace("start/", "").replace("/copilot-instructions.md", "")
+        yield f"an agent does not begin when this came after the first look: {path}", name in why_it_does_not_begin(path, text)
+
+
 def the_known_text():
     with tempfile.TemporaryDirectory(dir=t.SCRATCH) as directory:
         program = f"{directory}/program"
@@ -1219,7 +1259,7 @@ def rehearsals():
 
 
 def self_test():
-    groups, results = [the_neutral_folder, the_facts, the_agent, what_omo_gets, the_isolation, the_versions, the_programs, the_runtime, the_prepared_home, the_replaced_programs, the_sandbox, the_places, the_known_text, the_reports, the_trial, the_count, rehearsals, the_judge, the_worst_runs, the_host, the_hung_host, the_guardian], {}
+    groups, results = [the_neutral_folder, the_facts, the_agent, what_omo_gets, the_isolation, the_versions, the_programs, the_runtime, the_prepared_home, the_replaced_programs, the_sandbox, the_places, the_second_look, the_known_text, the_reports, the_trial, the_count, rehearsals, the_judge, the_worst_runs, the_host, the_hung_host, the_guardian], {}
 
     def run(group):
         results[group] = list(group())

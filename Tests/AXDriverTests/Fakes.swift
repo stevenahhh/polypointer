@@ -229,6 +229,8 @@ final class FakeApp: AccessibilityCalls, WindowLocating {
         /// Thrown once by the next such call.
         var failures: [Call: AXCallFailure] = [:]
         var refusesObservers = false
+        /// What the app answers for an attribute that an element does not have, as the live calls get it from the multiple read.
+        var absentAnswer = AXError.noValue
         var handlers: [ObjectIdentifier: @Sendable () -> Void] = [:]
         var counts: [Call: Int] = [:]
         /// Attributes and children that were asked for with one question.
@@ -371,7 +373,35 @@ final class FakeApp: AccessibilityCalls, WindowLocating {
 
     func attributes(of element: AXElement) throws(AXCallFailure) -> AXAttributes {
         try enter(.attributes)
-        return try find(element).attributes
+        return try Self.answered(find(element).attributes, absent: change { $0.absentAnswer })
+    }
+
+    /// What the live calls make of the answers of an app that tells these attributes. What an element lacks of identifier, selected
+    /// and expanded is answered as `absent`; the others as no value, because an app that answered a missing subrole with a
+    /// failure would show every element as one that may be secure, and nothing of a window.
+    static func answered(_ stored: AXAttributes, absent: AXError) throws(AXCallFailure) -> AXAttributes {
+        func error(_ error: AXError) -> AnyObject {
+            var error = error
+            return AXValueCreate(.axError, &error)!
+        }
+        let none = error(.noValue), lacking = error(absent)
+        func text(_ text: String?, or other: AnyObject) -> AnyObject { text.map { $0 as NSString } ?? other }
+        func flag(_ flag: Bool?) -> AnyObject { flag.map { $0 as NSNumber } ?? lacking }
+        var found: [String: AnyObject] = [
+            "AXRole": stored.role as NSString,
+            "AXSubrole": text(stored.subrole ?? (stored.isSecure ? kAXSecureTextFieldSubrole : nil), or: none),
+            "AXTitle": text(stored.label, or: none), "AXDescription": none, "AXTitleUIElement": none, "AXPlaceholderValue": none,
+            "AXIdentifier": text(stored.identifier, or: lacking), "AXEnabled": flag(stored.isEnabled), "AXSelected": flag(stored.isSelected),
+            "AXExpanded": flag(stored.isExpanded), "AXDisclosing": lacking, "AXPosition": none, "AXSize": none,
+        ]
+        if let frame = stored.frame {
+            var origin = frame.origin, size = frame.size
+            found["AXPosition"] = AXValueCreate(.cgPoint, &origin)!
+            found["AXSize"] = AXValueCreate(.cgSize, &size)!
+        }
+        var answered = try LiveAccessibilityCalls.attributes(from: found)
+        answered.unread.formUnion(stored.unread)
+        return answered
     }
 
     func value(of element: AXElement) throws(AXCallFailure) -> AXContent? {
@@ -588,6 +618,19 @@ struct Harness: Sendable {
         _ intent: Intent, plan: HumanGuard.Plan = .verifyOnly, mustBeUnchanged: Bool = false
     ) async throws -> Result<Delivery, ActionError> {
         try await end(start(intent, plan: plan, mustBeUnchanged: mustBeUnchanged))
+    }
+
+    /// How `intent` ends through `other`, a driver over the same fake app, for example one with a trail. Nil when it was delivered.
+    func attempt(_ intent: Intent, with other: AccessibilityDriver) async throws -> ActionError? {
+        try await within { [self] in
+            let permit = ActionPermit(
+                seat: Self.seat, window: FakeApp.leased, guardPlan: .verifyOnly, epoch: 1, deadline: clock.now + Self.timeout,
+                textsMustBeUnchanged: false, validity: validity)
+            do throws(ActionError) {
+                _ = try await other.perform(intent, permit: permit)
+                return nil as ActionError?
+            } catch { return error }
+        }
     }
 
     func end(_ task: Task<Result<Delivery, ActionError>, Never>) async throws -> Result<Delivery, ActionError> {

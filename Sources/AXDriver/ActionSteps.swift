@@ -39,7 +39,14 @@ extension AccessibilityDriver {
             trail?.reach(.checkTarget)
             // An element that is another one by now is stale, whatever else was wrong with it.
             let content = try check(target, root: root, evidence: (try? gathered.get())?.basis.evidence ?? [], mustBeUnchanged: mustBeUnchanged)
-            guard let facts = try gathered.get() else { return nil }
+            let facts: Facts?
+            do {
+                facts = try gathered.get()
+            } catch {
+                trail?.reach(.firstLookFailed, part: trail?.steps.last { $0.check == .checkItem }?.part)
+                throw error
+            }
+            guard let facts else { return nil }
             guard content.isEnabled, !content.isSecure else { throw Problem.unsupported }
             let seen = try facts.seen(content)
             var needsMain = false

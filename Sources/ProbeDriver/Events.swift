@@ -330,10 +330,8 @@ enum Events {
         /// The checks it reached, with the time since it began. It ended at the last one.
         var trail: [EventTrail.Step] = []
 
-        var endedAt: String { trail.last.map { $0.check.rawValue + ($0.role.map { " \($0)" } ?? "") } ?? "before the driver looked" }
-        var steps: [String] {
-            trail.map { "\($0.check.rawValue)\($0.role.map { " \($0)" } ?? "") \(String(format: "%.1f", $0.after / .milliseconds(1)))" }
-        }
+        var endedAt: String { trail.last.map(\.name) ?? "before the driver looked" }
+        var steps: [String] { trail.map { "\($0.name) \(String(format: "%.1f", $0.after / .milliseconds(1)))" } }
     }
 
     /// A seat of the real engine on `backends`, with the lease of `window`. The risk rules of the app would ask the person,
@@ -447,6 +445,11 @@ enum Events {
             return Look(look: look, window: window)
         }
     }
+}
+
+extension EventTrail.Step {
+    /// The check, the role of what lies there and the part that differed or was unread, never a value.
+    var name: String { check.rawValue + (role.map { " \($0)" } ?? "") + (part.map { " \($0.rawValue)" } ?? "") }
 }
 
 extension Events.Answer {

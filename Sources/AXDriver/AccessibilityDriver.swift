@@ -238,7 +238,10 @@ public final class AccessibilityDriver: Sendable {
         }
         trail?.reach(.checkContent)
         let content = try unlessGone { () throws(AXCallFailure) in try calls.describe(target.element).content }
-        guard content.isSameThing(as: target.content), TreeOutline.isSameText(content, target.content) else { throw Problem.stale }
+        if let part = content.unmatched(by: target.content) ?? (TreeOutline.isSameText(content, target.content) ? nil : .textDiffers) {
+            trail?.reach(.checkContent, part: part)
+            throw Problem.stale
+        }
         return content
     }
 
@@ -273,7 +276,14 @@ public final class AccessibilityDriver: Sendable {
 
     private func checkFingerprint(_ target: Referenced, at index: Int, in outline: TreeOutline) throws {
         let now = outline.fingerprint(of: index)
-        guard now == target.fingerprint, now.certainty != .unread else { throw Problem.stale }
+        guard now.certainty != .unread else {
+            trail?.reach(.checkItem, part: outline.unreadPart(of: index) ?? .itemUnread)
+            throw Problem.stale
+        }
+        guard now == target.fingerprint else {
+            trail?.reach(.checkItem, part: .fingerprintDiffers)
+            throw Problem.stale
+        }
         guard now.certainty == .known else { throw Problem.indistinct }
     }
 

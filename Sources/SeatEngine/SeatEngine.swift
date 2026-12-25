@@ -62,6 +62,13 @@ public actor SeatEngine: CursorStream {
 
     public var isStopped: Bool { stopCause != nil }
 
+    /// Why nothing of the Mac may be read or done for an agent right now, asked afresh: a sleep or a lock that
+    /// nobody has reported yet, and a stop that is on its way, count too.
+    public func currentStop() -> StopCause? {
+        checkSession()
+        return stopCause
+    }
+
     /// Offered by `SeatHost` only: the MCP host has no use for the seats of other clients.
     /// A stop that is on its way counts, because no permit is valid any more.
     func snapshot() -> EngineSnapshot {

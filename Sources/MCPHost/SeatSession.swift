@@ -86,6 +86,7 @@ actor SeatSession {
         } catch {
             guard error.code != ToolProblem.invalidArguments else { throw MCPError.invalidParams(error.message) }
             outcome = Outcome(fields: ["error": .string(error.code), "message": .string(error.message)], isError: true)
+            if let reason = error.reason { outcome.fields["reason"] = .string(reason) }
         }
         outcome.fields.merge(undeliveredFields(except: outcome.receipt)) { own, _ in own }
         return try .json(outcome.fields, image: outcome.image, isError: outcome.isError)
@@ -109,7 +110,21 @@ actor SeatSession {
         return fields
     }
 
+    /// A tool that reads the Mac gives nothing while agents are stopped. The engine says whether they are, and it
+    /// is asked again directly before the answer goes out, so nothing read before a stop outlives it.
     private func run(_ tool: SeatTool, _ arguments: ToolArguments, in window: WindowRef?) async throws(ToolProblem) -> Outcome {
+        guard tool.readsTheMac else { return try await dispatch(tool, arguments, in: window) }
+        try await requireRunning()
+        let outcome = try await dispatch(tool, arguments, in: window)
+        try await requireRunning()
+        return outcome
+    }
+
+    private func requireRunning() async throws(ToolProblem) {
+        if let cause = await engine.currentStop() { throw .stopped(cause) }
+    }
+
+    private func dispatch(_ tool: SeatTool, _ arguments: ToolArguments, in window: WindowRef?) async throws(ToolProblem) -> Outcome {
         switch tool {
         case .windowsList:
             return try await listWindows()

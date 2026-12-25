@@ -134,6 +134,15 @@ extension ToolProblem {
     static let noLease = ToolProblem(code: "lease_lost", message: "You hold no window, or lost it during the call. Use window_lease first.")
     static let timedOut = ToolProblem(code: "timed_out", message: "The app being read did not answer in time.")
     static let cancelled = ToolProblem(code: "cancelled", message: "The call was cancelled.")
+
+    /// What a tool that reads the Mac answers while agents are stopped, and nothing else.
+    static func stopped(_ cause: StopCause) -> ToolProblem {
+        ToolProblem(
+            code: "stopped",
+            message: "All agents are stopped, so nothing is read from the Mac. The person decides when agents go on. Do not ask again at once: ask again later, or tell the person what you need.",
+            reason: cause.toolName
+        )
+    }
     static let windowGone = ToolProblem(code: "window_gone", message: "windows_list has no such window. Call it again.")
 
     static let tabNotSelected = ToolProblem(

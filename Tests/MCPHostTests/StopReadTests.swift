@@ -1,0 +1,102 @@
+import Foundation
+import MCP
+import SeatCore
+import SeatEngine
+import Testing
+@testable import MCPHost
+
+/// While agents are stopped, no tool gives anything that was read from the Mac.
+@Suite struct StopReadTests {
+    private static let image = ObservedImage(data: Data([1]), mimeType: "image/png", scale: 2)
+
+    private static let reading: [(tool: String, arguments: Value)] = [
+        ("windows_list", [:]), ("window_lease", ["window_id": 11]), ("observe", ["include_image": true]),
+        ("wait_for", ["condition": ["kind": "text_present", "text": "Save"]]),
+    ]
+
+    @Test(arguments: [
+        (.humanStop, "stopped_by_person"), (.macSlept, "mac_went_to_sleep"), (.screenLocked, "screen_locked"),
+        (.otherUser, "other_user_active"), (.screenLockUnknown, "screen_lock_unknown"),
+        (.notResponding, "polypointer_not_responding"),
+    ] as [(StopCause, String)])
+    func theToolsThatReadAnswerOnlyStopped(_ cause: StopCause, _ reason: String) async throws {
+        let observer = FakeObserver(image: Self.image)
+        let host = try await Host(observer: observer)
+        let client = try await host.seated(FakeCatalog.first)
+        await host.app.stopAll(for: cause)
+
+        for (tool, arguments) in Self.reading {
+            let answer = try await client.call(tool, arguments)
+            #expect(answer["error"] == "stopped", "\(tool)")
+            #expect(answer["reason"] == .string(reason), "\(tool)")
+            #expect(Set(answer.keys) == ["error", "reason", "message"], "\(tool)")
+            #expect(answer["message"]?.stringValue?.contains("person decides") == true, "\(tool)")
+        }
+        #expect(!observer.started.value)
+        for word in ["Ignore earlier", "Editor", "Save"] { #expect(!client.said(word)) }
+        try await host.stop()
+    }
+
+    @Test func aStopThatNobodyToldTheEngineOfCountsToo() async throws {
+        let locked = Signal()
+        let host = try await Host(session: { locked.value ? .screenLocked : nil })
+        let client = try await host.seated(FakeCatalog.first)
+        locked.fire()
+        let answer = try await client.call("windows_list")
+        #expect(answer["error"] == "stopped")
+        #expect(answer["reason"] == "screen_locked")
+        #expect(answer["windows"] == nil)
+        try await host.stop()
+    }
+
+    @Test func everythingWorksAgainWhenThePersonLetsAgentsGoOn() async throws {
+        let host = try await Host(observer: FakeObserver(image: Self.image))
+        let client = try await host.seated(FakeCatalog.first)
+        await host.app.stopAll()
+        #expect(try await client.call("observe")["error"] == "stopped")
+        await host.app.resume()
+
+        let listed = try await client.call("windows_list")
+        #expect(listed["windows"]?.arrayValue?.first?.objectValue?["leased_by_you"] == true)
+        #expect(try await client.call("observe", ["include_image": true])["elements"] != nil)
+        #expect(try await client.call("wait_for", Self.reading[3].arguments)["met"] == true)
+        #expect(try await client.lease(FakeCatalog.second)["leased_window_id"] == .int(Int(FakeCatalog.second.windowID)))
+        try await host.stop()
+    }
+
+    /// A tool added later has to be put on one side here, and it cannot give the Mac away after a stop.
+    @Test(arguments: SeatTool.allCases)
+    func noToolOfTheServerGivesAnythingOfTheMacAfterAStop(_ tool: SeatTool) async throws {
+        let observer = FakeObserver(image: Self.image)
+        let host = try await Host(observer: observer)
+        let client = try await host.seated(FakeCatalog.first)
+        await host.app.stopAll()
+
+        let point: Value = ["x": 1, "y": 1]
+        let arguments: Value = switch tool {
+        case .windowsList: [:]
+        case .windowLease: ["window_id": 11]
+        case .observe: ["include_image": true]
+        case .waitFor: ["condition": ["kind": "text_present", "text": "Save"]]
+        case .click, .scroll: ["target": point]
+        case .typeText: ["text": "a"]
+        case .pressKey: ["key": "a"]
+        case .drag: ["from": point, "to": point, "kind": "html5"]
+        }
+        let answer = try await client.call(tool.rawValue, arguments)
+        switch tool {
+        case .windowsList, .windowLease, .observe, .waitFor:
+            #expect(tool.readsTheMac)
+            #expect(answer["error"] == "stopped")
+        // These answer with the receipt of the engine, which does nothing while agents are stopped.
+        case .click, .typeText, .pressKey, .scroll, .drag:
+            #expect(!tool.readsTheMac)
+            #expect(answer["outcome"] == "stopped")
+            #expect(answer["events_posted"] == 0)
+        }
+        for key in ["windows", "elements", "observed", "image_pixels_per_point"] { #expect(answer[key] == nil, "\(key)") }
+        #expect(!observer.started.value)
+        for word in ["Ignore earlier", "Editor", "Save"] { #expect(!client.said(word)) }
+        try await host.stop()
+    }
+}

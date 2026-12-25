@@ -5,6 +5,8 @@ import SeatCore
 struct ToolProblem: Error {
     let code: String
     let message: String
+    /// The cause of a stop, in the words a receipt uses for it.
+    var reason: String?
 
     /// Answered with the protocol error -32602 instead of a result, before anything is performed.
     static let invalidArguments = "invalid_arguments"

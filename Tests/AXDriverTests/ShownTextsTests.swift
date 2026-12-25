@@ -148,6 +148,14 @@ import Testing
         #expect(told.texts == ["\(labels[0]): 110-1", "\(labels[1]): Alice 220-5", "\(labels[2]): 50000"] && told.leftOut == 1)
     }
 
+    /// Values with a number come first, but a second amount gives way to the recipient, whose value has none.
+    @Test(arguments: [["From", "To", "Amount", "Total"], ["출금 계좌", "받는 분", "이체 금액", "총액"]], [true, false])
+    func aSecondAmountGivesWayToAFieldWithoutANumber(labels: [String], isInPage: Bool) async throws {
+        let fields = zip(labels, ["Savings", "Alice", "50000", "50100"]).map { Part.field($0, $1) }
+        let told = try await shown(fields, page: isInPage, by: "Transfer").surroundingsWithValues
+        #expect(Set(told.texts ?? []) == Set(["\(labels[0]): Savings", "\(labels[1]): Alice", "\(labels[2]): 50000"]) && told.leftOut == 1)
+    }
+
     @Test func anAmountTakesThePlaceOfTheLastFieldInTheWindow() async throws {
         let told = try await shown([.field("From", "110-1"), .field("To", "Alice"), .field("Date", "today"), .popUp("Amount", "50000")]).surroundingsWithValues
         #expect(Set(told.texts ?? []) == ["From: 110-1", "To: Alice", "Amount: 50000"] && told.leftOut == 1)

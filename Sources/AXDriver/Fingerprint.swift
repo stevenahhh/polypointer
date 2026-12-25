@@ -458,9 +458,15 @@ final class TreeOutline {
     }
 
     /// Which part of the item of `target` made its fingerprint unread, by name.
-    func unreadPart(of target: Int) -> EventTrail.Part? {
-        parts(of: scope(of: target)).lazy.compactMap { self.unreadPart($0, target: target) }.first
+    func unreadPart(of target: Int) -> EventTrail.Part? { unreadParts(of: target).first?.part }
+
+    /// Every part of the item of `target` that makes its fingerprint unread, and where it is.
+    func unreadParts(of target: Int) -> [(part: EventTrail.Part, index: Int)] {
+        parts(of: scope(of: target)).compactMap { part in unreadPart(part, target: target).map { ($0, part.index) } }
     }
+
+    /// The roles from the window down to an element, never a text.
+    func rolePath(to index: Int) -> String { tree.path(to: index).compactMap { element in nodes.first { $0.element == element }?.content.role }.joined(separator: "/") }
 
     /// The value of a field that is the target does not count, because typing changes it.
     private func texts(of part: Part, target: Int) -> [Fingerprint.Text] {

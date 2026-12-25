@@ -238,14 +238,19 @@ public final class AccessibilityDriver: Sendable {
         }
         trail?.reach(.checkContent)
         let content = try unlessGone { () throws(AXCallFailure) in try calls.describe(target.element).content }
-        if let part = content.unmatched(by: target.content) ?? (TreeOutline.isSameText(content, target.content) ? nil : .textDiffers) {
+        if let part = Self.mismatch(content, target.content) {
             trail?.reach(.checkContent, part: part)
             throw Problem.stale
         }
         return content
     }
 
-    private func checkEvidence(_ evidence: [Reading], of target: Referenced) throws {
+    /// The part that makes an element read now another one than the target was, by name.
+    static func mismatch(_ content: NodeContent, _ target: NodeContent) -> EventTrail.Part? {
+        content.unmatched(by: target) ?? (TreeOutline.isSameText(content, target) ? nil : .textDiffers)
+    }
+
+    func checkEvidence(_ evidence: [Reading], of target: Referenced) throws {
         let end = clock.now + Self.treeTimeout
         for before in evidence {
             let (now, children) = try unlessGone { () throws(AXCallFailure) in
@@ -321,7 +326,7 @@ public final class AccessibilityDriver: Sendable {
         }
     }
 
-    private func checkPath(_ target: Referenced, root: AXElement) throws {
+    func checkPath(_ target: Referenced, root: AXElement) throws {
         guard root == target.window else { throw Problem.stale }
         for (parent, child) in zip(target.path, target.path.dropFirst()) {
             let children = try unlessGone { () throws(AXCallFailure) in
@@ -331,7 +336,7 @@ public final class AccessibilityDriver: Sendable {
         }
     }
 
-    private func unlessGone<T>(_ read: () throws(AXCallFailure) -> T) throws -> T {
+    func unlessGone<T>(_ read: () throws(AXCallFailure) -> T) throws -> T {
         do {
             return try read()
         } catch {

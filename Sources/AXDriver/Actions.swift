@@ -117,7 +117,7 @@ extension AccessibilityDriver: InputBackend {
 }
 
 /// An intent this backend can carry out, taken apart.
-private struct Request {
+struct Request {
     let reference: ElementRef
     let operations: [Operation]
     var expect: Condition?

@@ -1,0 +1,145 @@
+import CoreGraphics
+import SeatCore
+import Testing
+@testable import AXDriver
+
+/// What the driver for events is told before it clicks or scrolls at a place.
+@Suite struct EventLookTests {
+    let harness = Harness()
+    var app: FakeApp { harness.app }
+
+    /// A view that accessibility can neither press nor select.
+    private func addCanvas(_ role: String = "AXGroup") {
+        app.add(10, role, label: "Canvas")
+        app.change { $0.hit = 10 }
+    }
+
+    private func look(
+        _ kind: AXEventKind = .click, at target: Target? = nil, expect: Condition? = nil
+    ) async throws -> Result<AXEventLook, ActionError> {
+        let place = if let target { target } else { Target.element(try await harness.ref("Canvas")) }
+        return try await within { [harness] in
+            do throws(ActionError) {
+                return .success(try await harness.driver.look(
+                    before: kind, at: place, in: FakeApp.leased, expect: expect, until: harness.clock.now + Harness.timeout))
+            } catch { return .failure(error) }
+        }
+    }
+
+    private func again(_ look: AXEventLook) async throws -> Result<AXEventLook, ActionError> {
+        try await within { [harness] in
+            do throws(ActionError) { return .success(try await look.again(until: harness.clock.now + Harness.timeout)) } catch { return .failure(error) }
+        }
+    }
+
+    private func effect(_ look: AXEventLook) async throws -> Bool {
+        let proof = try await within { [harness] in await look.effect(until: harness.clock.now + Harness.timeout) }
+        if case .verified = proof { return true }
+        return false
+    }
+
+    private func error(_ result: Result<AXEventLook, ActionError>) -> ActionError? {
+        if case .failure(let error) = result { error } else { nil }
+    }
+
+    @Test func aViewThatCannotBePressedIsFoundAtItsMiddle() async throws {
+        addCanvas()
+        let look = try await look().get()
+        #expect(look.point == CGPoint(x: 50, y: 30))
+        #expect(app.change { $0.askedPoint } == CGPoint(x: 550, y: 60))
+        #expect(app.pressed.isEmpty && app.sets.isEmpty && harness.validity.events == 0)
+    }
+
+    @Test func aPointIsTakenAsItIs() async throws {
+        addCanvas()
+        _ = try await harness.observe()
+        #expect(try await look(at: .point(WindowPoint(x: 12, y: 25))).get().point == CGPoint(x: 12, y: 25))
+    }
+
+    @Test func onlyAChangeAtTheViewProvesTheClick() async throws {
+        addCanvas()
+        let first = try await look().get()
+        let last = try await again(first).get()
+        #expect(try await !effect(last))
+        #expect(first.identity == last.identity)
+        app.change { $0.tick(10) }
+        #expect(try await effect(last))
+    }
+
+    @Test(arguments: ["AXPopUpButton", "AXMenuButton", "AXComboBox", "AXMenuItem", "AXMenuBarItem"])
+    func whatOpensAMenuIsNeverClicked(_ role: String) async throws {
+        addCanvas(role)
+        #expect(try await error(look()) == .notDispatched(.unsupported))
+    }
+
+    @Test func anotherControlAtThePointIsNotClicked() async throws {
+        addCanvas()
+        app.addButton(11, "Delete", to: 10)
+        app.add(12, "AXStaticText", label: "Text", to: 10)
+        for (hit, isClicked) in [(12, true), (11, false), (nil, false), (FakeApp.humanWindow, false), (FakeApp.root, false)] as [(Int32?, Bool)] {
+            app.change { $0.hit = hit }
+            #expect(try await error(look()) == (isClicked ? nil : .notDispatched(.otherControl)), "\(String(describing: hit))")
+        }
+        app.change { $0.hit = 11 }
+        #expect(try await error(look(.scroll)) == nil, "scrolling over a control does it no harm")
+    }
+
+    @Test func aPartOfAnotherControlIsNotClicked() async throws {
+        app.addButton(9, "Row")
+        app.add(10, "AXGroup", label: "Canvas", to: 9)
+        app.change { $0.hit = 10 }
+        #expect(try await error(look()) == .notDispatched(.otherControl))
+    }
+
+    /// The button is what accessibility refuses too, and the engine then asks the next driver.
+    @Test func aButtonWaitsForItsWindowToBeTheMainOneAndAPlainViewDoesNot() async throws {
+        addCanvas()
+        app.change { $0.main = FakeApp.humanWindow }
+        #expect(try await error(look()) == nil)
+        app.change { $0.change(10) { $0.canPress = true } }
+        #expect(try await error(look()) == .notDispatched(.commandGoesElsewhere))
+    }
+
+    @Test func aPasswordFieldAndADisabledViewAreNotClicked() async throws {
+        app.addSecureField(20, "hunter2")
+        app.change { $0.hit = 20 }
+        #expect(try await error(look(at: .element(harness.ref("Password")))) == .notDispatched(.unsupported))
+        addCanvas()
+        app.change { $0.change(10) { $0.attributes.isEnabled = false } }
+        #expect(try await error(look()) == .notDispatched(.unsupported))
+    }
+
+    @Test func aChangeBetweenTheLooksEndsIt() async throws {
+        let changes: [@Sendable (inout FakeApp.State) -> Void] = [
+            { $0.change(10) { $0.attributes.label = "Other" } },
+            { $0.change(10) { $0.attributes.frame = CGRect(x: 510, y: 90, width: 80, height: 20) } },
+            { $0.elements[FakeApp.root]!.children = [] },
+        ]
+        for change in changes {
+            let test = EventLookTests()
+            test.addCanvas()
+            let first = try await test.look().get()
+            test.app.change(change)
+            #expect(try await test.error(test.again(first)) == .notDispatched(.staleElement))
+        }
+        let test = EventLookTests()
+        test.addCanvas()
+        let first = try await test.look().get()
+        test.app.change { $0.hit = FakeApp.humanWindow }
+        #expect(try await test.error(test.again(first)) == .notDispatched(.otherControl))
+    }
+
+    @Test func aScrollIsProvenOnlyByThePositionOfTheBar() async throws {
+        addCanvas()
+        let unknown = try await look(.scroll).get()
+        app.change { $0.tick(10) }
+        #expect(try await !effect(unknown), "there is no bar")
+
+        app.add(30, "AXScrollBar", value: .number(0.25))
+        app.change { $0.change(10) { $0.links[.verticalScrollBar] = 30 } }
+        let look = try await look(.scroll).get()
+        #expect(try await !effect(look))
+        app.change { $0.change(30) { $0.value = .number(0.5) } }
+        #expect(try await effect(look))
+    }
+}

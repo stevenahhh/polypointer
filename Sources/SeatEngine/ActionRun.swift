@@ -270,6 +270,9 @@ extension SeatEngine {
         case .staleElement, .surroundingsChanged: .staleElement
         case .textsNotCompared: .textsNotCompared
         case .commandGoesElsewhere: .commandGoesElsewhere
+        case .otherControl: .otherControl
+        case .ignoresBackgroundClicks: .ignoresBackgroundClicks
+        case .clicksDisturbedPerson: .clicksDisturbedPerson
         case .windowTooLarge: .windowTooLarge
         case .noAnswer: .noAnswer
         case .tabNotSelected: .tabNotSelected

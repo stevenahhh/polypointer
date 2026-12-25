@@ -33,6 +33,8 @@ public final class SeatOverlay {
     private let announce: @MainActor (String) -> Void
     private let app: AppPart
     private var isShutDown = false
+    /// Set by a stop with the shortcut, never by the menu, the lock or an agent.
+    private(set) var shortcutProof: ShortcutProof?
     private var observers: [(center: NotificationCenter, token: any NSObjectProtocol)] = []
 
     /// `control` is the app's `SeatHost`, and `limits` are the limits it was created with. Nothing
@@ -160,12 +162,15 @@ public final class SeatOverlay {
     /// Registers the shortcut again, the wanted one if it is free by now. Call it when the person comes back, for
     /// example after sleep.
     public func renewStopShortcut() {
+        let before = hotKey.registered
         hotKey.renew()
+        // The press proved that one, not another one and not none.
+        if hotKey.registered != before { shortcutProof = nil }
         updateMenu()
     }
 
     func follow() {
-        hotKey.enable { [weak self] in self?.stopAll() }
+        hotKey.enable { [weak self] in self?.stopByShortcut() }
         updateMenu()
         watch.start { [weak self] in self?.show($0) }
     }
@@ -223,6 +228,22 @@ public final class SeatOverlay {
         }
     }
 
+    /// The start page vouches for the shortcut only after a press of it has stopped the engine, so nothing else may set it.
+    /// What it tells depends on whether an agent was there to stop.
+    @discardableResult
+    func stopByShortcut() -> Task<Void, Never> {
+        let proof: ShortcutProof = board.seats.isEmpty ? .noAgent : .agentsStopped
+        let stop = stopAll()
+        return Task { [weak self] in
+            await stop.value
+            guard let self, !isShutDown else { return }
+            shortcutProof = proof
+            updateMenu()
+            // The page is the one place that says it. The announcement of the stop itself does not say that the shortcut did it.
+            if startPage?.isOpen == true { announce(names.text(proof.message)) }
+        }
+    }
+
     @discardableResult
     func askToResume() -> Task<Void, Never>? {
         board.snapshot?.isStopped == true ? resumeQuestion.ask(after: board.stopCause) : nil
@@ -273,14 +294,19 @@ public final class SeatOverlay {
         startPage?.update()
     }
 
+    var startPageContent: StartPageView.Content {
+        StartPageView.Content(
+            permissions: permissions.rows, stopShortcut: hotKey.registered?.symbols, problem: app.problem(),
+            shortcutProof: shortcutProof, isStopped: board.isStopped == true
+        )
+    }
+
     /// The page with what the app does and needs. The person asked for it, so it takes the focus.
     public func openStartPage() {
         guard !isShutDown else { return }
         let page = startPage ?? StartPage(
-            center: permissions, text: names.text, connect: { [weak self] in self?.openConnectWindow() }, onClose: app.pageClosed,
-            content: { [permissions, hotKey, app] in
-                StartPageView.Content(permissions: permissions.rows, stopShortcut: hotKey.registered?.symbols, problem: app.problem())
-            }
+            center: permissions, text: names.text, connect: { [weak self] in self?.openConnectWindow() },
+            resume: { [weak self] in self?.askToResume() }, onClose: app.pageClosed, content: { [unowned self] in startPageContent }
         )
         startPage = page
         page.open()

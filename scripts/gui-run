@@ -387,7 +387,7 @@ def end_browsers(run_dir, folder=os.path.dirname(LOCK_PATH)):
         except (ValueError, KeyError, TypeError, AttributeError):
             say(f"the note {os.path.basename(path)} about a test browser cannot be read; nothing was done")
             continue
-        process = process_signal.noted(pid, start, program)
+        process = process_signal.noted(pid, start, program, profile)
         if process and not wait_exit(pid, GUARDIAN_GRACE):
             if process_signal.send(signal.SIGTERM, process) and not wait_exit(pid, KILL_GRACE):
                 process_signal.send(signal.SIGKILL, process)

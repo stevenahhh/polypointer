@@ -57,7 +57,7 @@ RESERVED_SUFFIXES = (".test", ".example", ".invalid", ".localhost")
 # Invented example paths that tests and documents may contain, each exactly as it stands here. Anything
 # else under /Users or /home names a person's home directory. This repository's own history holds the
 # second as a literal (commit 38592b8, in the self-test of scripts/agent-test); it belongs to nobody.
-ALLOWED_HOME_PATHS = ("/Users/Shared", "/Users/someone", "/Users/example")
+ALLOWED_HOME_PATHS = ("/Users/Shared", "/Users/someone", "/Users/example", "/Users/x")
 
 # The slashes may be escaped as in JSON, and the name may be any UTF-8 text.
 HOME_PATH = re.compile(rb"(?:/|\\/)(?:Users|home)(?:/|\\/)[A-Za-z0-9_\x80-\xff][A-Za-z0-9._\x80-\xff-]*")
@@ -789,14 +789,23 @@ def self_test():
             "longer.txt": "path = /Users/" + "exampleperson/x\n",
             "capital.txt": "path = /Users/" + "Example/x\n",
             "invented.txt": "/Users/example/x /Users/example\n",
+            "invented-x.txt": "/Users/x /Users/x/Library\n",
+            "near-xavier.txt": "path = /Users/" + "xavier/x\n",
+            "near-x1.txt": "path = /Users/" + "x1/x\n",
+            "near-xdot.txt": "path = /Users/" + "x.y/x\n",
+            "near-xdash.txt": "path = /Users/" + "x-y/x\n",
+            "near-upper.txt": "path = /Users/" + "X/x\n",
+            "near-y.txt": "path = /Users/" + "y/x\n",
             "elsewhere.txt": "path = /home/" + "someone/x\n",
             "fine.txt": "/Users/Shared/a " + "/Users/$" + "{USER}/b /Users/<" + "name>/c \\/Users\\/Shared\\/d /Users/someone/e\n",
         })
         code, output = audit_run("--repo", homes)
-        for name in ("escaped", "korean", "linux", "hyphen", "letter", "digit", "plural", "longer", "capital", "elsewhere"):
+        for name in ("escaped", "korean", "linux", "hyphen", "letter", "digit", "plural", "longer", "capital", "elsewhere",
+                     "near-xavier", "near-x1", "near-xdot", "near-xdash", "near-upper", "near-y"):
             check("a home path in %s.txt is found" % name, re.search(r"home-path .* %s\.txt:1" % name, output))
         check("example paths and placeholders are not home paths", "fine.txt" not in output)
         check("the invented home /Users/example is not a home path", "invented.txt" not in output)
+        check("the invented home /Users/x and a path below it are not home paths", "invented-x.txt" not in output)
         check("no home path name is printed", person not in output and "홍길동" not in output)
 
         fake_mac(team='Güney, Inc "Q"', fullname="홍길동", account="ab")

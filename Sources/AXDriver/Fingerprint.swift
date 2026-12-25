@@ -220,7 +220,7 @@ final class TreeOutline {
         let place = place(of: target, scope, isInWebContent: isInWebContent, isInDialogWindow: isInDialogWindow)
         // A button in an item is about that item, and not about all that is ticked.
         var boxed: [AXElement] = []
-        if case .parts(_, _, let lists, _) = place, !scope.isInItem, !isSending { boxed = lists }
+        if case .parts(_, _, let lists, _) = place, !scope.isInItem { boxed = lists }
         return Section(place: place, isSending: isSending, boxed: boxed)
     }
 

@@ -603,6 +603,7 @@ def all_cases(checker):
         return lambda r: (r.gate(gate)["subVerdicts"][sub]["trials"], r.gate(gate)["subVerdicts"][sub]["passes"]) == (trials, passes)
 
     TEXT = {"wrongText": 0, "keysInTarget": 0}
+    AX_ROUNDS = {**AX_COMMON, "lost": 0, "doubled": 0}
     one("ten trials of 50 rounds are 500 trials, and a go", "ax-live-press-500",
         rounds("ax-live-press-500", "press", "press", {"lost": 0, "doubled": 0}, count=10), 0, "ok",
         both(verdict("ax-live-press-500", "go", press="go"), counts("ax-live-press-500", "press", 500, 500)))
@@ -619,6 +620,18 @@ def all_cases(checker):
         r.log(rounds("ax-live-text", "text", "text", TEXT, meta_gate="ax-live-press-500")(), "ax-live-text-1.jsonl")
         return r.update("ax-live-text")
 
+    one("a trial that says it failed, with every round right and no record of it, is no go", "ax-live-press-500",
+        rounds("ax-live-press-500", "press", "press", {"lost": 0, "doubled": 0}, count=2, extra={"pass": False}), 0, "ok",
+        both(verdict("ax-live-press-500", "no-go", press="no-go"), counts("ax-live-press-500", "press", 100, 0)))
+    one("more right rounds than rounds in one trial do not make up for wrong ones in another", "ax-live-press-500",
+        lambda: build("ax-live-press-500", [
+            ("press", 1, {**AX_ROUNDS, "rounds": 50, "right": 40, "done": 40}, {"variant": "batch 1", "pass": False}),
+            ("press", 1, {**AX_ROUNDS, "rounds": 50, "right": 60, "done": 60}, {"variant": "batch 2"})],
+            settings={"case": "press"}, meta_gate="ax-live", preconditions=AX_COVERED), 0, "ok",
+        both(verdict("ax-live-press-500", "no-go", press="no-go"), counts("ax-live-press-500", "press", 100, 50)))
+    one("a trial that failed by a bound with every round right is a no-go", "ax-live-press-500",
+        rounds("ax-live-press-500", "press", "press", {"lost": 0, "doubled": 0, "late": 1}, extra={"pass": False}), 0, "ok",
+        verdict("ax-live-press-500", "no-go", press="no-go"))
     one("a variant of a sub with a pattern has to match it", "ax-live-text",
         rounds("ax-live-text", "text", "text", TEXT, extra={"variant": "batch x"}), 1, "must match")
     go("a variant that matches the pattern is accepted", "ax-live-text",

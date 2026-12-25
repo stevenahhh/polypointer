@@ -438,6 +438,7 @@ def check_metrics(trial, where, rule):
 def check_end(trial, where, rule):
     check_metrics(trial, where, rule)
     metrics, unmeasured = trial["metrics"], trial["notMeasured"]
+
     lacking = sorted(required_metrics(rule) - set(metrics) - set(unmeasured))
     if lacking:
         raise GateError(f"{where}: trial lacks required metric {', '.join(lacking)}")
@@ -755,8 +756,12 @@ def judge(rule, records):
     trials, invalid = len(counted), len(records) - len(counted) - aside
     passes = sum(t["pass"] and state == "clean" for t, state in counted)
     if "weigh" in rule:  # one trial holds many rounds: they are what counts, and the rounds that were right
-        trials = int(sum(t["metrics"].get(rule["weigh"]["trials"], 0) for t, _ in counted))
-        passes = int(sum(t["metrics"].get(rule["weigh"]["passes"], 0) for t, state in counted if state in ("clean", "failed")))
+        count, right = rule["weigh"]["trials"], rule["weigh"]["passes"]
+        trials = int(sum(t["metrics"].get(count, 0) for t, _ in counted))
+        # A trial counts its right rounds when it passed, or when its failure is on record. One that says it failed without any
+        # record has none, and no trial counts more right rounds than it had: that would make up for wrong ones in another.
+        passes = int(sum(min(t["metrics"].get(right, 0), t["metrics"].get(count, 0)) for t, state in counted
+                         if state == "failed" or state == "clean" and t["pass"]))
     by_reason, unmeasured, variants = {}, {}, {}
     for trial, state in records:
         for name in reasons_of(rule, trial, state):

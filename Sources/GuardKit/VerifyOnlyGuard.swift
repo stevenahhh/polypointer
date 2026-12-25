@@ -9,6 +9,7 @@ public struct EventTicket: ~Copyable, Sendable {
     static let life = Duration.milliseconds(50)
 
     fileprivate let window: WindowRef
+    fileprivate let canPress: Bool
     fileprivate let stop: StopCheck
     fileprivate let end: Moment
 }
@@ -20,7 +21,13 @@ public struct PreparedClick: ~Copyable, Sendable {
     fileprivate let id: HoldID
     fileprivate let holds: any HoldReporting
 
-    /// For a stop and for `releaseAll`: waits for nothing. If the click hangs, the watchdog lets go soon.
+    /// For a stop before the press, after which the click must not be posted: the watchdog forgets it at once, or it would
+    /// let go of a button that nobody pressed. Waits for nothing.
+    public var forget: @Sendable () -> Void {
+        { [holds, id] in holds.didRelease(id) }
+    }
+
+    /// For a stop once posting has begun: if the click hangs, the watchdog lets go soon. Waits for nothing.
     public var hurry: @Sendable () -> Void {
         { [holds, id] in holds.letGoSoon(id, within: .milliseconds(250)) }
     }
@@ -64,17 +71,19 @@ public struct VerifyOnlyGuard: Sendable {
 
     /// The permit knows that the leased window is not the one that the person uses, and refuses when that is not known.
     /// This adds the keys and modifiers that they hold, because an app can ask the hardware for them, and then a click
-    /// means something else. Their mouse has no part in an event for another process. `texts` is the answer of the
-    /// backend, since nothing here reads the texts around a target.
-    public func authorize(_ permit: borrowing ActionPermit, texts: TextsLook) throws(ActionError) -> EventTicket {
+    /// means something else. A button that they hold matters only for a press: the view could take it for its own, and
+    /// what they drag could be dropped on something else. A release never asks. `texts` is the answer of the backend,
+    /// since nothing here reads the texts around a target.
+    public func authorize(_ permit: borrowing ActionPermit, texts: TextsLook, toPress: Bool) throws(ActionError) -> EventTicket {
         guard permit.guardPlan == .verifyOnly else { throw .notDispatched(.unsupported) }
-        guard person.isPressingKey == false else { throw .notDispatched(.humanPresent) }
+        guard isIdle(toPress: toPress) else { throw .notDispatched(.humanPresent) }
         try permit.authorize(texts: texts)
-        return EventTicket(window: permit.window, stop: permit.stopCheck, end: clock.now + EventTicket.life)
+        return EventTicket(window: permit.window, canPress: toPress, stop: permit.stopCheck, end: clock.now + EventTicket.life)
     }
 
     /// Presses and lets go, directly after each other. Nothing was posted if it throws.
     public func click(_ prepared: consuming PreparedClick, _ ticket: consuming EventTicket) throws(ActionError) {
+        guard ticket.canPress else { throw .notDispatched(.unsupported) }
         guard let down = WindowEvents.leftButton(isDown: true, at: prepared.spot),
               let up = WindowEvents.leftButton(isDown: false, at: prepared.spot)
         else { throw .notDispatched(.unsupported) }
@@ -86,10 +95,13 @@ public struct VerifyOnlyGuard: Sendable {
         try post([event], at: spot, ticket)
     }
 
+    /// False also when it is not known.
+    private func isIdle(toPress: Bool) -> Bool { (toPress ? person.isPressing : person.isPressingKey) == false }
+
     private func post(_ events: [CGEvent], at spot: WindowSpot, _ ticket: consuming EventTicket) throws(ActionError) {
         guard spot.window == ticket.window else { throw .notDispatched(.leaseLost) }
         guard hands.processStart(spot.window.pid) == spot.start else { throw .notDispatched(.staleElement) }
-        guard clock.now < ticket.end, person.isPressingKey == false else { throw .notDispatched(.humanPresent) }
+        guard clock.now < ticket.end, isIdle(toPress: ticket.canPress) else { throw .notDispatched(.humanPresent) }
         // Directly before the event, with nothing between them that can wait.
         guard !ticket.stop.isStopped else { throw .stopped }
         for event in events { hands.post(event, to: spot.window.pid) }

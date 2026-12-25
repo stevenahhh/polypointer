@@ -1035,24 +1035,37 @@ def the_places():
                     f.write(text)
             return write
 
+        def opened(path):
+            """The command of an agent with the closing of one file taken out."""
+            closed, rule = t.omo_command("/x/omo", home), f'(subpath "{home}/{path}")'
+            assert closed[2].count(rule) == 1
+            return {"reading": [*closed[:2], closed[2].replace(rule, ""), *closed[3:]],
+                    "writing": [*closed[:2], closed[2] + f"(allow file-write* {rule})\n", *closed[3:]]}
+
         yield "a home without such files is taken", why_refused(lambda: None) == ""
         for path in [place for place, how, _ in t.PLACES if how in ("closed", "refused") and not place.startswith("/")]:
             told = why_refused(with_file(path, "a secret"))
             yield f"a run is refused while there is ~/{path}, and only its name is told", (path in told and "a secret" not in told) != (
-                path in (".omo/omo.jsonc", ".claude/CLAUDE.md"))
-        yield "exactly two files are proven", set(t.PROVEN) == {".omo/omo.jsonc", ".claude/CLAUDE.md"}
+                path in (".omo/omo.jsonc", ".claude/CLAUDE.md", ".omo/agent/settings.json"))
+        yield "exactly three files are proven", set(t.PROVEN) == {".omo/omo.jsonc", ".claude/CLAUDE.md", ".omo/agent/settings.json"}
+        others = {"omo": ("99.0.0", tried[1]), "Claude Code": (tried[0], "99.0.0")}
+        packages = '{"packages": ["npm:something"]}'
         for path in t.PROVEN:
-            yield f"~/{path} is proven for the tried versions", why_refused(with_file(path)) == ""
-            for name, versions in {"omo": ("99.0.0", tried[1]), "Claude Code": (tried[0], "99.0.0")}.items():
-                yield f"another version of {name} makes ~/{path} unproven again", path in why_refused(with_file(path), versions)
+            yield f"~/{path} is proven for the tried versions", why_refused(with_file(path, packages)) == ""
+            for name, versions in others.items():
+                yield f"another version of {name} makes ~/{path} unproven again", path in why_refused(with_file(path, packages), versions)
+            for name, command in opened(path).items():
+                yield f"~/{path} is refused again when it is open for {name}", path in why_refused(with_file(path, packages), command=command)
         for path in [".omo/omo.json", ".omo/agent/omo.jsonc", ".claude/rules", ".omo/agent/mcp.json"]:
             yield f"~/{path} stays refused", path in why_refused(with_file(path))
         settings, models = ".omo/agent/settings.json", ".omo/agent/models.json"
         for name in t.STARTING:
-            told = why_refused(with_file(settings, json.dumps({name: ["a secret"]})))
-            yield f"a run is refused with {name} in the settings", name in told and "a secret" not in told
-        yield "other settings do not matter", why_refused(with_file(settings, '{"theme": "dark", "packages": []}')) == ""
-        yield "settings that cannot be read are refused", settings in why_refused(with_file(settings, "{"))
+            told = why_refused(with_file(settings, json.dumps({name: ["a secret"]})), command=opened(settings)["reading"])
+            yield f"a run is refused with {name} in settings that omo can read", name in told and "a secret" not in told
+        yield "other settings do not matter", why_refused(
+            with_file(settings, '{"theme": "dark", "packages": []}'), command=opened(settings)["reading"]) == ""
+        yield "settings that cannot be understood are refused", settings in why_refused(
+            with_file(settings, "{"), command=opened(settings)["reading"])
         yield "a command in models.json is refused", "a command" in why_refused(with_file(models, '{"providers": {"x": {"headers": {"k": "!cat a"}}}}'))
         yield "a key in models.json is not", why_refused(with_file(models, '{"providers": {"x": {"apiKey": "a!b"}}}')) == ""
 
@@ -1131,7 +1144,7 @@ def the_second_look():
     yield "an agent begins when nothing is new", why_it_does_not_begin() == ""
     for path, text in {
         "home/.omo/agent/SYSTEM.md": "", "home/.omo/agent/APPEND_SYSTEM.md": "", "home/.omo/agent/settings.jsonc": "{}",
-        "home/.omo/agent/mcp.json": "{}", "home/.claude/remote-settings.json": "{}", "home/.omo/agent/settings.json": '{"packages": ["x"]}',
+        "home/.omo/agent/mcp.json": "{}", "home/.claude/remote-settings.json": "{}",
         "home/.omo/agent/models.json": '{"providers": {"x": {"apiKey": "!cat a"}}}', "start/CONTEXT.md": "", "start/.github/copilot-instructions.md": "",
     }.items():
         name = path.replace("home/", "").replace("start/", "").replace("/copilot-instructions.md", "")

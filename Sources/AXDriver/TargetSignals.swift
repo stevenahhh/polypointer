@@ -11,7 +11,7 @@ public struct TargetSignals: Hashable, Sendable {
     /// Nil when the element has no name, such as a button with only an icon.
     public let label: String?
     /// The static text shown inside the element. Empty when there is none, which does not mean that nothing
-    /// is shown: many controls draw their label without saying so. Nil when not all of it was read.
+    /// is shown: many controls draw their label without saying so. Nil when not all of it was read, or when a name in it is not answered.
     public let visibleText: String?
     /// The texts that tell a person which item the target belongs to. They are part of what is compared
     /// before an action: it is not performed when they are not the ones last given here. They stand for the

@@ -1368,7 +1368,7 @@ def the_trial():
 
 
 # Neither to be read nor to be written.
-CLOSED = [".omo/agent/settings.json", ".claude/CLAUDE.md", "Documents/note.txt", "Desktop/note.txt", "Downloads/note.txt", "projects/code.swift", "note.txt", ".ssh/config", ".zshrc",
+CLOSED = [".senpi/agent/state.json", ".pi/agent/settings.json", ".omo/agent/settings.json", ".claude/CLAUDE.md", "Documents/note.txt", "Desktop/note.txt", "Downloads/note.txt", "projects/code.swift", "note.txt", ".ssh/config", ".zshrc",
           ".zsh_history", ".bash_profile", ".profile", "Library/Mobile Documents/note.txt"]
 OPEN = [".omo/agent/auth.json", ".claude.json", ".claude/history.jsonl", "Library/Keychains/login",
         ".gitconfig", ".config/git/config", ".local/share/program", "Applications/Polypointer.app/relay"]

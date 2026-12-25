@@ -269,6 +269,11 @@ PLACES = [
     (".pi/rules", "closed", "the same extension; CONTEXT_FILES_AGENT_DIR_ONLY"),
     (".opencode/rules", "closed", "the same extension; CONTEXT_FILES_AGENT_DIR_ONLY"),
     (".senpi/ttsr", "closed", "rules that add a text while the model answers; CONTEXT_FILES_AGENT_DIR_ONLY"),
+    (".senpi", "closed", "with settings.json hidden, a part of omo that is not told the agent folder takes ~/.senpi/agent, where its plugin keeps its "
+     "salt, consent, logs and the keys of its session host, and omo reads skills, rules and codemode settings below it; SENPI_CODING_AGENT_DIR "
+     "names the right folder, and this one stays closed besides"),
+    (".pi", "closed", "omo's language servers take ~/.pi/lsp-client.json and lsp-install-decisions.json when ~/.omo has none and this one has, and an "
+     "older omo copied its settings here"),
     (".omo/agent/anthropic-subscription-claude", "switch", "the folder of each account links to settings.json, CLAUDE.md, agents, commands and "
      "skills in ~/.claude; SETTING_SOURCES is empty, and what is closed stays closed behind a link"),
     (".claude/remote-settings.json", "refused", "settings of an organization, which count whatever the sources are"),

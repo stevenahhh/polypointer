@@ -21,6 +21,7 @@ Everything below says what the code is built to do and what its tests showed. Th
 - **A picture of a window can be off.** Polypointer compares the size of a window before and after it takes a picture. A window that changes its size and back in between can give a picture whose points are off, and Polypointer notices it only if the app reports the change in time. Agents are told to take the targets of their actions from the elements of the window and not from the picture, but nothing forces them to.
 - **A picture can arrive just after its window closed.** An agent may still receive a picture of its own window, as it was a moment before the close, some tens of milliseconds after the window closed, or later if the app does not report the close at once.
 - **The stop shortcut may not be heard while Polypointer's own menu is open.** On macOS build 26C62 the stop came only after the menu had closed, in 2 of 2 tries on a real screen. The code was changed since, but the change has not been tried on a screen yet. While the menu is open, click "Stop All Agents" in it, or close it first.
+- **A press that a hanging app already received can still happen after a stop.** Stopping all agents ends what Polypointer sends. A click or a key that an app had received but not yet carried out, because it was hanging, is carried out when the app answers again. Polypointer cannot take it back.
 
 Polypointer is not a sandbox. It runs as you, with the permissions you grant it.
 

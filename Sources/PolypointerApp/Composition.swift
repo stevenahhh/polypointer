@@ -96,7 +96,7 @@ final class Composition {
 
         let keeper = LeaseKeeper(
             host: host, catalog: edges.services.catalog, listings: listings, denyList: denyList,
-            // The end of stuck input has no event.
+            // The menu names no window that is gone.
             windowClosed: { Task { @MainActor in overlay.refresh() } }, windowVacated: drivers.windowVacated
         )
 

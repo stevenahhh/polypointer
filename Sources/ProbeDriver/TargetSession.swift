@@ -42,6 +42,8 @@ final class TargetSession {
     private let listenFD: Int32
     private var connectionFD: Int32 = -1
     private var pending = Data()
+    private var reader: (any DispatchSourceRead)?
+    private var isPaused = false
     private var sources: [any DispatchSourceProtocol] = []
     private var waiters: [Waiter] = []
     private var nextRequestID = 1
@@ -166,6 +168,9 @@ final class TargetSession {
                 _ = Self.waitForExit(pid, seconds: 2)
             }
         }
+        // A source that is released while it is suspended ends the process.
+        resumeReading()
+        reader = nil
         sources.forEach { $0.cancel() }
         sources.removeAll()
         if connectionFD >= 0 { close(connectionFD) }
@@ -202,6 +207,20 @@ final class TargetSession {
         source.setEventHandler { [weak self] in MainActor.assumeIsolated { self?.readAvailable() } }
         source.resume()
         sources.append(source)
+        reader = source
+    }
+
+    /// Lines of ProbeTarget wait until `resumeReading`, because each one wakes the main thread.
+    func pauseReading() {
+        guard !isPaused, let reader else { return }
+        reader.suspend()
+        isPaused = true
+    }
+
+    func resumeReading() {
+        guard isPaused, let reader else { return }
+        isPaused = false
+        reader.resume()
     }
 
     private func readAvailable() {

@@ -39,6 +39,35 @@ struct WindowCatalogTests {
         #expect(try await harness.closes().filter { $0 == Fixture.a }.count == 2, "the old window, then the new one")
     }
 
+    @Test func aWindowThatItsAppKeepsIsTheSameOneAndALaterOneWithItsNumberIsNot() async throws {
+        let all = [Fixture.infoA, Fixture.infoB, Fixture.infoPage]
+        func identity() throws -> UInt64 {
+            try catalog.windows()
+            return try #require(catalog.identity(of: Fixture.a))
+        }
+        #expect(try await harness.watch(Fixture.a) == .watching)
+        let first = try identity(), other = catalog.identity(of: Fixture.b)
+        #expect(first != other)
+        harness.server.set([Fixture.info(Fixture.a, Fixture.frameA, "A", start: nil, onScreen: false), Fixture.infoB, Fixture.infoPage])
+        harness.accessibility.notifyClose(Fixture.shownA)
+        #expect(try await harness.next(of: catalog.closedWindows) == Fixture.a)
+        #expect(try identity() == first, "closed, but still listed")
+        harness.server.set(all)
+        #expect(try identity() == first)
+
+        harness.server.set([Fixture.infoB, Fixture.infoPage])
+        try catalog.windows()
+        #expect(catalog.identity(of: Fixture.a) == nil)
+        harness.server.set(all)
+        let second = try identity()
+        harness.server.set([Fixture.info(Fixture.a, Fixture.frameA, "A", start: 2), Fixture.infoB, Fixture.infoPage])
+        let third = try identity()
+        harness.services.processExited(Fixture.editor)
+        #expect(catalog.identity(of: Fixture.a) == nil)
+        #expect(try Set([first, second, third, identity()]).count == 4)
+        #expect(catalog.identity(of: Fixture.page) != nil)
+    }
+
     @Test func processExitClosesItsWindowsOnly() async throws {
         try catalog.windows()
         harness.services.processExited(Fixture.editor)

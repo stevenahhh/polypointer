@@ -8,8 +8,11 @@ public struct WindowDescription: Hashable, Sendable {
     public let bundleIdentifier: String?
     public let appName: String?
     public let title: String?
+    /// See `LeaseCandidate.identity`.
+    public let identity: UInt64?
 
-    public init(window: WindowRef, bundleIdentifier: String?, appName: String?, title: String?) {
+    public init(window: WindowRef, bundleIdentifier: String?, appName: String?, title: String?, identity: UInt64? = nil) {
+        self.identity = identity
         self.window = window
         self.bundleIdentifier = bundleIdentifier
         self.appName = appName

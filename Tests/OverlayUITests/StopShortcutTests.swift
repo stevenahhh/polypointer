@@ -12,42 +12,46 @@ struct StopShortcutTests {
     private var registrar: FakeRegistrar { harness.registrar }
     private nonisolated static let candidates = KeyCombination.stopCandidates
 
-    init() {
-        // A menu sends its actions through it. Nothing is shown.
-        NSApplication.shared.setActivationPolicy(.prohibited)
+    /// What the menu shows beside "Stop". Pressing it is the business of the registrar, also while the menu is open.
+    private var shown: KeyCombination? {
+        let item = overlay.menuItems[1]
+        return Self.candidates.first { $0.menuKey == item.keyEquivalent && $0.menuModifiers == item.keyEquivalentModifierMask }
     }
 
-    /// What an open menu does with a key. The event is made and never posted.
-    private func pressInMenu(_ code: Int, _ flags: CGEventFlags) throws -> Bool {
-        let key = try #require(CGEvent(keyboardEventSource: CGEventSource(stateID: .privateState), virtualKey: CGKeyCode(code), keyDown: true))
-        key.flags = flags
-        return try #require(overlay.menuItems[0].menu).performKeyEquivalent(with: #require(NSEvent(cgEvent: key)))
-    }
-
-    @Test(arguments: [
-        (0, kVK_Escape, [.maskControl, .maskAlternate, .maskCommand]), (1, kVK_Delete, [.maskControl, .maskAlternate, .maskCommand]),
-        (2, kVK_Escape, [.maskControl, .maskShift, .maskCommand]),
-    ] as [(Int, Int, CGEventFlags)])
-    func theOpenMenuHearsTheRegisteredShortcutAndNoOtherKey(_ place: Int, _ code: Int, _ flags: CGEventFlags) throws {
+    @Test(arguments: [0, 1, 2]) func theMenuShowsTheRegisteredShortcut(_ place: Int) {
         registrar.taken = Set(Self.candidates.prefix(place))
         overlay.follow()
-        #expect(registrar.registered == Self.candidates[place])
-        #expect(try !pressInMenu(code, []))
-        #expect(try !pressInMenu(code, .maskCommand))
-        #expect(harness.control.calls.isEmpty)
-        #expect(try pressInMenu(code, flags))
-        // In force when the menu has handled the key, and harmless when the global one arrives as well.
-        #expect(harness.control.calls == ["stop"])
+        #expect(registrar.registered == Self.candidates[place] && shown == Self.candidates[place])
         registrar.press()
-        #expect(harness.control.calls == ["stop", "stop"])
+        #expect(harness.control.calls == ["stop"])
     }
 
-    @Test func theMenuNamesNoShortcutThatIsNotRegistered() throws {
+    @Test func theMenuShowsNoShortcutThatIsNotRegistered() {
         registrar.taken = Set(Self.candidates)
         overlay.follow()
         #expect(overlay.menuItems[1].keyEquivalent.isEmpty)
-        #expect(try !pressInMenu(kVK_Escape, [.maskControl, .maskAlternate, .maskCommand]))
-        #expect(harness.control.calls.isEmpty)
+    }
+
+    /// An open menu fetches its events like this and leaves the press in the queue, as on the screen on 2026-12-25. The
+    /// press here is put only into the queue of this process. That macOS puts a real one there while a real menu is
+    /// open cannot be shown without a screen: that is case 10a.
+    @Test func aPressInTheQueueIsHeardWhileEventsAreTracked() throws {
+        NSApplication.shared.setActivationPolicy(.prohibited)
+        let registrar = SystemHotKeyRegistrar(), unused = KeyCombination(
+            keyCode: UInt32(kVK_F19), modifiers: UInt32(controlKey | optionKey | shiftKey | cmdKey), symbols: "F19", menuKey: "x")
+        var presses = 0
+        try #require(registrar.register(unused) { presses += 1 })
+        defer { registrar.unregister(unused) }
+        var event: EventRef?
+        try #require(CreateEvent(nil, OSType(kEventClassKeyboard), UInt32(kEventHotKeyPressed), GetCurrentEventTime(), 0, &event) == noErr)
+        try #require(PostEventToQueue(GetMainEventQueue(), event, EventPriority(kEventPriorityStandard)) == noErr)
+        let limit = Date(timeIntervalSinceNow: 1)
+        while presses == 0, Date() < limit {
+            _ = NSApp.nextEvent(
+                matching: [.leftMouseDown, .leftMouseUp, .mouseMoved, .keyDown, .keyUp], until: Date(timeIntervalSinceNow: 0.05),
+                inMode: .eventTracking, dequeue: true)
+        }
+        #expect(presses == 1)
     }
 
     enum Look: CaseIterable { case menuOpens, personIsBack }
@@ -71,9 +75,9 @@ struct StopShortcutTests {
         #expect(registrar.registered == Self.candidates[0])
         #expect(registrar.history.allSatisfy { $0.count <= 1 })
         #expect(!harness.titles.contains { $0.contains("is already in use") })
-        #expect(try pressInMenu(kVK_Escape, [.maskControl, .maskAlternate, .maskCommand]))
+        #expect(shown == Self.candidates[0])
         registrar.press()
-        #expect(harness.control.calls == ["stop", "stop"])
+        #expect(harness.control.calls == ["stop"])
     }
 
     @Test(arguments: Look.allCases) func aShortcutThatWasLostWithoutNewsWorksAgain(_ look: Look) throws {
@@ -92,8 +96,7 @@ struct StopShortcutTests {
         try self.look(look)
         #expect(registrar.registered == Self.candidates[1])
         #expect(harness.titles.contains { $0.contains("is already in use") })
-        #expect(try pressInMenu(kVK_Delete, [.maskControl, .maskAlternate, .maskCommand]))
-        #expect(try !pressInMenu(kVK_Escape, [.maskControl, .maskAlternate, .maskCommand]))
+        #expect(shown == Self.candidates[1])
     }
 
     @Test func nothingIsRegisteredBeforeTheStartOrAfterTheEnd() {

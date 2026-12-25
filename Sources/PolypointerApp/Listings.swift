@@ -18,6 +18,8 @@ final class Listings: Sendable {
         return listed
     }
 
+    func identity(of window: WindowRef) -> UInt64? { catalog.identity(of: window) }
+
     func remembered(_ window: WindowRef) -> WindowInfo? { last.withLock { $0[window] } }
 }
 
@@ -34,7 +36,8 @@ struct AgentWindows: WindowListing {
         // Panels, menus and the Dock have other layers; none of them is a window to work in.
         return listed.filter { $0.layer == 0 && !hides($0.window) }.map {
             MCPHost.WindowDescription(
-                window: $0.window, bundleIdentifier: $0.bundleIdentifier, appName: $0.appName, title: $0.title
+                window: $0.window, bundleIdentifier: $0.bundleIdentifier, appName: $0.appName, title: $0.title,
+                identity: listings.identity(of: $0.window)
             )
         }
     }

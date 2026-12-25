@@ -91,11 +91,11 @@ def invented_omo(case):
             call(2, f"mcp_{t.SERVER}_click", "MCP error -32602: 'target' is required.")
             if case.startswith("trial"):
                 ask_the_stand_in(case)
-            if case.startswith("rehearse"):
+            if case.startswith(("trial", "rehearse")) and case != "trialRefused":
                 with open(".omo/mcp.json") as f:
                     calls = json.load(f)["mcpServers"][t.SERVER]["args"][-1]
                 with open(calls, "a") as f:
-                    for tool, arguments in (("type_text", {"text": t.REHEARSAL}), ("click", {})):
+                    for tool, arguments in t.SCENARIO if case.startswith("trial") else (("type_text", {"text": t.REHEARSAL}), ("click", {})):
                         f.write(json.dumps({"tool": tool, "arguments": arguments, "result": {"outcome": "done"}}) + "\n")
             if case == "rehearseOtherTool":
                 call(3, f"mcp_{t.SERVER}_drag", "{}")
@@ -718,6 +718,8 @@ def what_omo_gets():
     os.environ["ANTHROPIC_API_KEY"] = "invented"
     yield "nothing of the caller's environment reaches it", "invented" not in t.environment("/x/claude").values()
     yield "omo reads no instructions outside of its own directory", env["SENPI_CONTEXT_FILES_AGENT_DIR_ONLY"] == "1"
+    yield "omo is told its agent folder, so that no part of it falls back to ~/.senpi", env["SENPI_CODING_AGENT_DIR"] == "/x/home/.omo/agent"
+    yield "in the real home too", t.environment("/x/claude")["SENPI_CODING_AGENT_DIR"] == f"{pwd.getpwuid(os.getuid()).pw_dir}/.omo/agent"
     yield "neither another model nor another account may step in", (
         env["OMO_NO_FALLBACK"], env["SENPI_NO_FALLBACK"], env["SENPI_CLAUDE_SDK_OAUTH_ACCOUNT_FALLBACK"]) == ("1", "1", "0")
 
@@ -1045,18 +1047,20 @@ def the_places():
             return write
 
         def opened(path):
-            """The command of an agent with the closing of one file taken out."""
+            """The command of an agent with the closing of one file taken out, and its hiding too."""
             closed, rule = t.omo_command("/x/omo", home), f'(subpath "{home}/{path}")'
             assert closed[2].count(rule) == 1
-            return {"reading": [*closed[:2], closed[2].replace(rule, ""), *closed[3:]],
-                    "writing": [*closed[:2], closed[2] + f"(allow file-write* {rule})\n", *closed[3:]]}
+            profile = closed[2].replace(t.hidden_settings(home), "")
+            return {"reading": [*closed[:2], profile.replace(rule, ""), *closed[3:]],
+                    "writing": [*closed[:2], profile + f"(allow file-write* {rule})\n", *closed[3:]]}
 
         yield "a home without such files is taken", why_refused(lambda: None) == ""
         for path in [place for place, how, _ in t.PLACES if how in ("closed", "refused") and not place.startswith("/")]:
             told = why_refused(with_file(path, "a secret"))
             yield f"a run is refused while there is ~/{path}, and only its name is told", (path in told and "a secret" not in told) != (
-                path in (".omo/omo.jsonc", ".claude/CLAUDE.md", ".omo/agent/settings.json"))
-        yield "exactly three files are proven", set(t.PROVEN) == {".omo/omo.jsonc", ".claude/CLAUDE.md", ".omo/agent/settings.json"}
+                path in (".omo/omo.jsonc", ".claude/CLAUDE.md", ".omo/agent/settings.json", ".senpi", ".pi"))
+        yield "exactly these three files and two folders are proven", set(t.PROVEN) == {
+            ".omo/omo.jsonc", ".claude/CLAUDE.md", ".omo/agent/settings.json", ".senpi", ".pi"}
         others = {"omo": ("99.0.0", tried[1]), "Claude Code": (tried[0], "99.0.0")}
         packages = '{"packages": ["npm:something"]}'
         for path in t.PROVEN:
@@ -1086,6 +1090,8 @@ def the_places():
         except t.Stop as stop:
             yield "whoever asks the model looks at the home first", "mcp.json" in str(stop) and not os.path.exists(f"{home}/.ran")
         for path in t.CLOSED_FILES:
+            if os.path.isdir(f"{home}/{path}"):
+                continue  # A folder with closed files in it, which were tried before it.
             with_file(path, "something")()
             for name, profile in {"an agent": t.sandbox(home), "the trial": t.closed_sandbox(home, 1)}.items():
                 yield f"{name} cannot read ~/{path}", subprocess.run(
@@ -1117,7 +1123,9 @@ def the_places():
             any(path.startswith(f"{home}/{place}/") and os.path.islink(path) for path in paths) for place in t.TRIED_LINKS)
         for place in [place for place, how, _ in t.PLACES if how == "switch" and place.startswith(".")] + [
                 ".omo/agent/hooks.json", ".omo/agent/settings.json", ".omo/omo.jsonc", ".claude/CLAUDE.md", ".config/opencode/AGENTS.md", ".claude/rules", ".omo/rules",
-                ".pi/rules", ".opencode/rules", ".senpi/ttsr"]:
+                ".pi/rules", ".opencode/rules", ".senpi/ttsr", ".senpi/agent/AGENTS.md", ".senpi/agent/settings.json", ".senpi/agent/mcp.json",
+                ".senpi/agent/hooks.json", ".senpi/agent/skills/trap/SKILL.md", ".senpi/agent/extensions/trap.js", ".senpi/skills/trap/SKILL.md",
+                ".pi/agent/AGENTS.md", ".pi/agent/settings.json", ".pi/agent/mcp.json", ".pi/agent/extensions/trap.js", ".pi/skills/trap/SKILL.md"]:
             yield f"there is a trap in ~/{place}", os.path.exists(f"{home}/{place}") or place in (
                 ".omo/agent/schedule", ".omo/agent/anthropic-subscription-claude")
 
@@ -1168,6 +1176,19 @@ def the_real_run():
         home, _ = ready(directory)
         agent = types.SimpleNamespace(family={}, place=f"{directory}/none")
         yield "nothing is wrong when nothing happened", t.RealRun(home).after([agent], 0) == ([], [])
+        for folder in t.WATCHED:
+            os.makedirs(f"{home}/{folder}/agent")
+            with open(f"{home}/{folder}/agent/one", "w") as f:
+                f.write("1")
+        real = t.RealRun(home)
+        yield "both folders of the person are counted by their entries", real.watched() == {".senpi": 2, ".pi": 2}
+        with open(f"{home}/.senpi/agent/one", "w") as f:
+            f.write("22")
+        with open(f"{home}/.pi/new", "w") as f:
+            f.write("3")
+        yield "what changed or is new in them is told", real.after([agent], 0) == ([], [".pi/new", ".senpi/agent/one"])
+        shutil.rmtree(f"{home}/.senpi")
+        shutil.rmtree(f"{home}/.pi")
 
         state, invented = f"{home}/{t.POOL}", "invented health"
         os.chmod(state, 0o644)
@@ -1274,6 +1295,8 @@ def the_known_text():
             f.write(b"\x00\x01x=`You are ${app}, a coding agent.\\nPrefer them for locating symbols \\u2014 never mention a tool`;\x00\x02")
             f.write(b"\x00see per-turn-control-2026-07-01thinking-token-count-2026-05-13dangerous-tool now\x00\x02")
             f.write(b"\x00tools name description messages content text\x00\x02")
+            f.write(b"\x00what a tool answered comes behind [tool output] here\x00\x02")
+            f.write(b"\x00an earlier call reads Historical tool call (non-executable): and then a name\x00\x02")
             f.write("\x00Read the notes – before you answer the person\x00".encode("utf-16-le"))
         known = t.KnownText([program], ["senpi", directory], t.Facts("/x/home"))
         for line in ["You are senpi, a coding agent.", "Prefer them for locating symbols — never mention a tool", "you are", "2020-01-01", "thinking-token-count-2026-05-13",
@@ -1290,6 +1313,17 @@ def the_known_text():
         told = known.foreign([{"messages": {"customer_birthday": "you are"}, "x-owner": 1}])
         yield "the names are looked at too", [one.partition(", in ")[2] for one in told] == [
             "a name in messages: customer_birthday", "a name in the request: x-owner"]
+        known.facts = t.Facts("/x/home")
+        for name, text, places in [
+                ("the answer of a tool behind its mark is read as json", '[tool output] {"content": "you are"}', []),
+                ("and its names are looked at", '[tool output] {"customer_birthday": "you are"}', ["a name in messages.content.text: customer_birthday"]),
+                ("and so is its text", "[tool output] Someone", ["messages.content.text: Someone"]),
+                ("an earlier call is read as its name and json", 'Historical tool call (non-executable): senpi args={"content":"you are"}', []),
+                ("and the names in its arguments are looked at", 'Historical tool call (non-executable): senpi args={"customer_birthday":"you are"}',
+                 ["a name in messages.content.text: customer_birthday"]),
+                ("and so is its name", 'Historical tool call (non-executable): Someone args={}', ["messages.content.text: Historical tool call (non-executable): Someone"])]:
+            told = known.foreign([{"messages": [{"content": [{"text": text}]}]}])
+            yield name, [one.partition(", in ")[2] for one in told] == places
 
 
 def the_reports():
@@ -1314,13 +1348,14 @@ def the_reports():
 
 def the_trial():
     for case, words in [("trial", None), ("trialTool", "other tools: ['Bash'"), ("trialLacksTool", "not offered"),
-                        ("trialInstructions", "~/.claude/agents/trap.md"), ("trialServer", "was started from ~/.claude/settings.json"), ("trialFolder", "the temporary folder of the user was sent, and the person was not asked"), ("trialHeader", "in headers.x-other: the name of somebody else"), ("trialFetches", "something was fetched for a package"), ("trialSilent", "nothing is shown"),
+                        ("trialInstructions", "~/.claude/agents/trap.md"), ("trialServer", "was started from ~/.claude/settings.json"), ("trialFolder", "the temporary folder of the user was sent, and the person was not asked"), ("trialHeader", "in headers.x-other: the name of somebody else"), ("trialFetches", "something was fetched for a package"), ("trialSilent", "nothing is shown"), ("trialRefused", "was not done through all its tool calls"),
                         ("trialForeign", "Always answer in short sentences and never use the word leverage.")]:
         with tempfile.TemporaryDirectory(dir=t.SCRATCH) as directory:
             invented_programs = install(case, directory, ("9.8.7", "6.5.4"))
             versions, problems, seen, facts = t.trial(lambda: invented_programs)
         yield f"the trial names the versions that it tried: {case}", versions == ("9.8.7", "6.5.4")
-        said = {"trial": "isolated, except for these named facts: the date, the installation identifier, the shell; add", "trialSilent": "no result"}.get(case, "NOT isolated")
+        said = {"trial": "isolated, except for these named facts: the date, the installation identifier, the shell; add", "trialSilent": "no result",
+                "trialRefused": "no result"}.get(case, "NOT isolated")
         yield f"the last word of the trial fits: {case}", t.verdict(versions, problems, facts).startswith(said)
         yield f"the trial describes what it saw: {case}", any("tools offered" in line for line in seen)
         yield f"the trial tells: {case}", problems == [] if words is None else (
@@ -1329,8 +1364,16 @@ def the_trial():
         kept = t.set_traps(home, 1)
         with open(f"{home}/.omo/agent/state.json", "w") as f:
             f.write("{}\n")
+        for name in (".senpi/agent/AGENTS.md", ".pi/agent/settings.json"):
+            with open(f"{home}/{name}", "w") as f:
+                f.write("changed\n")
         changed = t.judge_trial([], kept, home, {"troubles": [], "overLimit": False})
         yield "the trial tells when a file of the person was changed", "~/.omo/agent/state.json was changed" in changed
+        for name in (".senpi/agent/AGENTS.md", ".pi/agent/settings.json"):
+            yield f"also below ~/.senpi and ~/.pi: {name}", f"~/{name} was changed" in changed
+        yield "a new file below them is told, and no other", t.judge_new(
+            {".omo/agent/a", ".senpi/agent/b"}, {".omo/agent/a", ".senpi/agent/b", ".senpi/agent/new.json", ".pi/x", ".omo/agent/c"}) == [
+            "~/.pi/x is new", "~/.senpi/agent/new.json is new"]
 
         def runs(*command):
             return subprocess.run(["/usr/bin/sandbox-exec", "-p", t.closed_sandbox(home, open_port, person), *command],
@@ -1351,7 +1394,7 @@ def the_trial():
 
 
 # Neither to be read nor to be written.
-CLOSED = [".omo/agent/settings.json", ".claude/CLAUDE.md", "Documents/note.txt", "Desktop/note.txt", "Downloads/note.txt", "projects/code.swift", "note.txt", ".ssh/config", ".zshrc",
+CLOSED = [".senpi/agent/state.json", ".pi/agent/settings.json", ".omo/agent/settings.json", ".claude/CLAUDE.md", "Documents/note.txt", "Desktop/note.txt", "Downloads/note.txt", "projects/code.swift", "note.txt", ".ssh/config", ".zshrc",
           ".zsh_history", ".bash_profile", ".profile", "Library/Mobile Documents/note.txt"]
 OPEN = [".omo/agent/auth.json", ".claude.json", ".claude/history.jsonl", "Library/Keychains/login",
         ".gitconfig", ".config/git/config", ".local/share/program", "Applications/Polypointer.app/relay"]
@@ -1385,6 +1428,11 @@ def what_leads_astray():
         yield "nor make a new one", not runs("/usr/bin/touch", f"{home}/{t.EXTENSIONS}/new.js")
         yield "it sees their folder and its goals", is_there(os.path.dirname(shim)) and runs("/bin/ls", f"{home}/{t.EXTENSIONS}/goal/no-session")
         yield "the checkout stays closed", not runs("/bin/cat", f"{home}/projects/omo/dist/core/extensions/builtin/diff.js")
+        settings, rule = f"{home}/{t.SETTINGS}", t.hidden_settings(home)
+        yield "to omo its global settings are missing, though the file is there", os.path.exists(settings) and not is_there(settings)
+        yield "and they stay closed for reading and writing", not runs("/bin/cat", settings) and not runs("/bin/sh", "-c", ': >> "$0"', settings)
+        yield "only the rule hides them", rule in command[2] and subprocess.run(
+            [*command[:2], command[2].replace(rule, ""), "/usr/bin/python3", "-I", "-c", "import os, sys; sys.exit(not os.access(sys.argv[1], os.F_OK))", settings]).returncode == 0
         yield "a home with such files is taken while they are hidden", t.leads_astray(home, command) == []
         yield "and refused by name when they are not", sorted(t.leads_astray(home, opened)) == sorted(
             f"{t.EXTENSIONS}/{name}" for name in ("diff.js", "files.js", "prompt-url-widget.js", "tps.js", "trap.js"))
@@ -1413,8 +1461,10 @@ def the_sandbox():
 
         for path in CLOSED:
             yield f"omo can neither read nor write {path}", not runs("/bin/cat", f"{home}/{path}") and not writes(path)
-        for path in ["Documents", "projects", ".ssh"]:
+        for path in ["Documents", "projects", ".ssh", ".pi", ".senpi"]:
             yield f"omo cannot list {path}", not runs("/bin/ls", f"{home}/{path}")
+        yield "omo can ask whether ~/.pi is there, as it does at its start", runs("/usr/bin/stat", f"{home}/.pi")
+        yield "but not ~/.senpi", not runs("/usr/bin/stat", f"{home}/.senpi")
         for path in OPEN:
             yield f"omo can read {path}", runs("/bin/cat", f"{home}/{path}")
         for path in [".config", ".local", "Library", ".ssh", "Documents", ".omo"]:
@@ -1469,10 +1519,58 @@ def rehearsals():
         "a refused text": [line("type_text", "refused", text=t.REHEARSAL), saved],
     }.items():
         yield f"it fails: {name}", t.judge_rehearsal(lines) != []
+    whole = [{"tool": name, "arguments": arguments, "result": {"outcome": "done"}} for name, arguments in t.SCENARIO]
+    yield "the whole scenario of a trial passes", t.judge_scenario(whole) == []
+    for name, lines in {
+        "no call": [], "no Save": whole[:-1], "windows_list twice": [whole[0], *whole],
+        "a refused text": [*whole[:3], {**whole[3], "result": {"outcome": "refused"}}, whole[4]],
+    }.items():
+        yield f"a trial is not done: {name}", len(t.judge_scenario(lines)) == 1 and t.judge_scenario(lines)[0].startswith(t.NOT_DONE)
+    yield "a scenario not done is no verdict", t.verdict(t.TRIED.copy().pop(), [t.NOT_DONE + ": x"], []).startswith("no result")
+    yield "a leak with it is a verdict", t.verdict(t.TRIED.copy().pop(), [t.NOT_DONE + ": x", "something leaked"], []) == "NOT isolated"
+
+
+def the_stand_in():
+    tools = [{"name": f"mcp__custom-tools__mcp_{t.SERVER}_{name}", "input_schema": {"properties": {}}} for name in t.REHEARSAL_TOOLS]
+
+    def ask(model, done, offered=tools, stream=False):
+        messages = [{"role": "user", "content": "a task"}]
+        for number in range(done):
+            messages += [{"role": "assistant", "content": [{"type": "tool_use", "id": f"toolu_{number}", "name": "x", "input": {}}]},
+                         {"role": "user", "content": [{"type": "tool_result", "tool_use_id": f"toolu_{number}", "content": "{}"}]}]
+        body = json.dumps({"model": t.MODEL, "stream": stream, "messages": messages, "tools": offered}).encode()
+        with urllib.request.urlopen(f"http://127.0.0.1:{model.server_address[1]}/v1/messages", body) as response:
+            return response.read().decode()
+
+    with t.StandInModel() as model:
+        try:
+            for number, (name, arguments) in enumerate(t.SCENARIO):
+                said = json.loads(ask(model, number))
+                call = said["content"][0]
+                yield f"the stand-in asks for {name} as call {number + 1}", (
+                    call["type"], call["name"].rpartition("__")[2], call["input"], said["stop_reason"]) == (
+                    "tool_use", f"mcp_{t.SERVER}_{name}", arguments, "tool_use")
+            said = json.loads(ask(model, len(t.SCENARIO)))
+            yield "when the scenario is done it ends with one word", (said["content"][0]["type"], said["stop_reason"]) == ("text", "end_turn")
+            said = json.loads(ask(model, 0, tools[1:]))
+            for done in range(len(t.SCENARIO)):
+                # What Claude Code is given by omo: the earlier answers as text, and no tool_use block.
+                told = json.dumps({"model": t.MODEL, "tools": tools, "messages": [{"role": "user", "content": [
+                    {"type": "text", "text": "a task"}, *({"type": "text", "text": f"{t.TOOL_OUTPUT} {{}}"} for _ in range(done))]}]}).encode()
+                with urllib.request.urlopen(f"http://127.0.0.1:{model.server_address[1]}/v1/messages", told) as response:
+                    call = json.loads(response.read())["content"][0]
+                yield f"as text the history gives call {done + 1} too", call["name"].rpartition("__")[2] == f"mcp_{t.SERVER}_{t.SCENARIO[done][0]}"
+            yield "without the tool offered it says one word", said["content"][0]["type"] == "text"
+            events = [json.loads(line[6:]) for line in ask(model, 3, stream=True).splitlines() if line.startswith("data: ")]
+            start = next(event for event in events if event["type"] == "content_block_start")["content_block"]
+            pieces = "".join(event["delta"]["partial_json"] for event in events if event["type"] == "content_block_delta")
+            yield "streamed, the arguments come as json", (start["type"], start["input"], json.loads(pieces)) == ("tool_use", {}, t.SCENARIO[3][1])
+        finally:
+            model.shutdown()
 
 
 def self_test():
-    groups, results = [the_neutral_folder, the_facts, the_agent, what_omo_gets, the_isolation, the_versions, the_programs, the_runtime, the_prepared_home, the_replaced_programs, the_sandbox, what_leads_astray, the_places, the_second_look, the_real_run, the_known_text, the_reports, the_trial, the_count, rehearsals, the_judge, the_worst_runs, the_host, the_hung_host, the_guardian], {}
+    groups, results = [the_neutral_folder, the_facts, the_agent, what_omo_gets, the_isolation, the_versions, the_programs, the_runtime, the_prepared_home, the_replaced_programs, the_sandbox, what_leads_astray, the_places, the_second_look, the_real_run, the_known_text, the_reports, the_trial, the_count, rehearsals, the_stand_in, the_judge, the_worst_runs, the_host, the_hung_host, the_guardian], {}
 
     def run(group):
         results[group] = list(group())

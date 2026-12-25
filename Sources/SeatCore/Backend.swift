@@ -77,6 +77,8 @@ public enum NotDispatchedReason: Hashable, Sendable {
     /// The element is there, but the texts that tell which item it is about are not the ones the driver
     /// last gave for it, or could not be read.
     case surroundingsChanged
+    /// Too much time passed between the last look at the target and the event, for whatever reason.
+    case lookTooOld
     /// The permit asks for unchanged texts, and the driver did not compare them. The permit says this.
     case textsNotCompared
     /// The app would carry out the command in another of its windows, its key or main one, or it may.

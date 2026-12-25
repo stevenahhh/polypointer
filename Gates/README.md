@@ -55,8 +55,12 @@ line or under another name cannot be set aside: close or restore it.
 When a verdict changed, also run `scripts/gen-capabilities` and commit its result, the file the app reads.
 `scripts/gen-capabilities --check` says whether it is up to date.
 
-`scripts/check-gates --self-test` runs the cases in `scripts/check-gates-cases.py`, and
-`scripts/gui-run --self-test` those in `scripts/gui-run-cases.py`.
+When a gate file changed, also run `scripts/check-compat --update` and commit `docs/COMPATIBILITY.md`: its table is
+generated from the gate files and the rows in `Compat/rows.json`. `scripts/check-compat` fails when they differ.
+
+`scripts/check-gates --self-test` runs the cases in `scripts/check-gates-cases.py`,
+`scripts/gui-run --self-test` those in `scripts/gui-run-cases.py`, and
+`scripts/check-compat --self-test` those in `scripts/check-compat-cases.py`.
 
 ## Writing a gate in ProbeDriver
 

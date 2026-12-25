@@ -14,14 +14,16 @@ import SystemKit
 ///                          first click that breaks a bound ends the run
 ///   events --same-app N    N clicks (default 200) while the person uses ProbeTarget: each refused because no driver
 ///                          offers it there, which is the only reason that counts, and no event arrives
+///   events --cover-check   5 clicks into window B with nothing over it, then 5 with a window of ProbeDriver over it. A
+///                          click that is refused does not end it, one that disturbs does. `CoverResult` has the rule
 ///   events --self-check    the bounds against a simulated target; no screen, no permission
-/// The first two need `gui-run --log-dir DIR` and the installed Polypointer.app, whose watchdog they use.
+/// All but the last need `gui-run --log-dir DIR` and the installed Polypointer.app, whose watchdog they use.
 ///
 /// Bounds, fixed on 2026-12-25 before any run: each click delivered exactly once, its release arrived in the same
 /// window, the receipt says done, no activation, the front not lost, no window of the target in front of one of
 /// another application, and no pause of the driver.
 enum Events {
-    enum Mode: Equatable { case otherApp(Int), sameApp(Int) }
+    enum Mode: Equatable { case otherApp(Int), sameApp(Int), coverCheck }
 
     static func parse(_ arguments: [String]) -> Mode? {
         guard let name = arguments.first, arguments.count <= 2 else { return nil }
@@ -32,6 +34,7 @@ enum Events {
         switch name {
         case "--other-app": return count(or: 2 * Turn.cycle.count).map(Mode.otherApp)
         case "--same-app": return count(or: 200).map(Mode.sameApp)
+        case "--cover-check": return arguments.count == 1 ? .coverCheck : nil
         default: return nil
         }
     }
@@ -40,7 +43,7 @@ enum Events {
     static func run(_ arguments: [String]) async -> Int32 {
         if arguments == ["--self-check"] { return await EventsCheck.run() }
         guard let mode = parse(arguments) else {
-            Run.say("usage: events --other-app N | --same-app N | --self-check, with N from 1 to 200")
+            Run.say("usage: events --other-app N | --same-app N | --cover-check | --self-check, with N from 1 to 200")
             return ExitCode.usage
         }
         let missing = Grant.missing
@@ -51,6 +54,7 @@ enum Events {
         let (name, planned) = switch mode {
         case .otherApp(let count): ("otherApp", count)
         case .sameApp: ("sameApp", 1)
+        case .coverCheck: ("coverCheck", 2 * CoverResult.clicks)
         }
         guard let log = GateLog(gate: "events", settings: ["case": name], planned: planned) else { return ExitCode.failure }
         Guard.noteInstalled(log)
@@ -64,6 +68,7 @@ enum Events {
             let code = switch mode {
             case .otherApp(let count): try await clickBehind(count, rig, agent, log)
             case .sameApp(let count): try await refused(count, rig, agent, log)
+            case .coverCheck: try await coverCheck(rig, agent, log)
             }
             await agent.leave()
             return code
@@ -91,10 +96,10 @@ enum Events {
         }
     }
 
+    /// Moves A over C, so that no window of the target covers B: the driver never clicks through one. Returns where A is.
     @MainActor
-    private static func clickBehind(_ count: Int, _ rig: FocusRig, _ agent: Agent, _ log: GateLog) async throws -> Int32 {
+    private static func uncoverB(_ rig: FocusRig) async throws -> CGRect {
         let session = rig.session
-        // A goes over C, so that no window of the target covers B: the driver never clicks through one.
         let layout = try await FocusRig.answer(["cmd": "layout"], session)
         guard let windows = layout.fields["windows"] as? [String: [String: Any]], let a = FocusSpot.rect(windows["A"]?["frame"]),
               let c = FocusSpot.rect(windows["C"]?["frame"])
@@ -103,14 +108,95 @@ enum Events {
             ["cmd": "frame", "win": "A", "x": Double(c.minX), "y": Double(c.minY), "w": Double(a.width), "h": Double(a.height)], session)
         _ = try await FocusRig.answer(["cmd": "countClicks", "win": "B", "on": true], session)
         _ = try await FocusRig.answer(["cmd": "set", "acceptsFirstMouse": true, "stallOnKeyChangeMs": 0], session)
+        return CGRect(origin: c.origin, size: a.size)
+    }
+
+    /// What 5 clicks without and 5 with a window over the target say. Fixed on 2026-12-25 before any run.
+    enum CoverResult: String {
+        case both = "the driver also clicks a covered window"
+        case onlyUncovered = "the driver is of NO USE for a covered window; the capability has to say so"
+        case undecided = "NOT decided: stop, report"
+
+        static let clicks = 5
+
+        init(uncovered: Int, covered: Int, isDisturbed: Bool) {
+            self = switch (isDisturbed, uncovered, covered) {
+            case (false, Self.clicks, Self.clicks): .both
+            case (false, Self.clicks, 0): .onlyUncovered
+            default: .undecided
+            }
+        }
+
+        /// A click that did this is worse than one that was refused, and nothing more is clicked.
+        static func disturbs(_ metrics: [String: Double]) -> Bool {
+            ["activations", "passedWindows", "frontLost", "elsewhere", "paused"].contains { metrics[$0, default: 0] > 0 }
+                || metrics["deliveries", default: 0] > 1
+        }
+    }
+
+    @MainActor
+    private static func coverCheck(_ rig: FocusRig, _ agent: Agent, _ log: GateLog) async throws -> Int32 {
+        let session = rig.session, besideB = try await uncoverB(rig), spots = try await agent.spots(in: rig)
+        let corners = Turn.Place.allCases.filter { $0 != .button }
+        await OverlayStage.startAppKit()
+        var passed = ["uncovered": 0, "covered": 0], delivered = 0, isDisturbed = false
+        phases: for (name, frame) in [("uncovered", besideB), ("covered", rig.frameOfB)] {
+            let cover = CoverWindow(over: frame)
+            if name == "uncovered" { await comeToFront(rig) }
+            for number in 0..<CoverResult.clicks {
+                let place = corners[number % corners.count], spot = spots[place]!, mark = session.mark
+                try await makeMain("A", rig, cover)
+                let (state, found) = try await look(rig, cover, spot, since: mark, main: "A")
+                let top = OverlayPoster.windowOnTop(at: spot.global)
+                let holds = found.merging(["isOnTopAsWanted": top == (name == "covered" ? cover.number : spot.window)]) { $1 }
+                if log.displaysChanged { return FocusRig.stopForDisplays() }
+                guard !holds.values.contains(false) else {
+                    log.skip(sub: name, preconditions: holds, variant: place.rawValue)
+                    Run.say("events: stopped, \(name): \(holds.filter { !$0.value }.keys.sorted().joined(separator: ", "))")
+                    isDisturbed = true
+                    break phases
+                }
+                let trial = log.start(sub: name, preconditions: holds, variant: place.rawValue)
+                let outcome = await FocusTrial(
+                    stage: session, hands: rig.hands, before: state, spot: spot, server: rig.server, miss: { trial.fail($0) }
+                ).clickThroughEngine(onButton: false) { await agent.click(at: spot, expecting: "Clicks: \(delivered + 1)") }
+                let counts = trial.end(
+                    pass: outcome.pass, metrics: outcome.metrics, notMeasured: outcome.notMeasured, detail: outcome.detail)
+                if outcome.metrics["deliveries", default: 0] > 0 { delivered += 1 }
+                if outcome.pass, counts { passed[name]! += 1 }
+                let end = outcome.detail["endedAt"] as? String ?? "?"
+                Run.say("events: \(name) \(place.rawValue): \(outcome.pass ? "passed" : "not passed, ended at \(end)")")
+                if CoverResult.disturbs(outcome.metrics) {
+                    isDisturbed = true
+                    break phases
+                }
+            }
+        }
+        let (uncovered, covered) = (passed["uncovered"]!, passed["covered"]!)
+        let result = CoverResult(uncovered: uncovered, covered: covered, isDisturbed: isDisturbed)
+        log.finish(detail: ["uncovered": uncovered, "covered": covered, "result": result.rawValue])
+        Run.say("events: uncovered \(uncovered)/\(CoverResult.clicks), covered \(covered)/\(CoverResult.clicks). RESULT: \(result.rawValue)")
+        return result == .undecided ? ExitCode.failure : ExitCode.ok
+    }
+
+    /// The target gives the front to ProbeDriver.
+    @MainActor
+    static func comeToFront(_ rig: FocusRig) async {
+        let mark = rig.session.mark
+        _ = await rig.session.request(["cmd": "yield", "pid": Int(getpid())])
+        _ = await rig.session.waitFor(from: mark, timeout: 2) { $0.kind == "active" && $0.bool("isActive") == false }
+    }
+
+    @MainActor
+    private static func clickBehind(_ count: Int, _ rig: FocusRig, _ agent: Agent, _ log: GateLog) async throws -> Int32 {
+        let session = rig.session
+        _ = try await uncoverB(rig)
         let spots = try await agent.spots(in: rig)
 
         await OverlayStage.startAppKit()
         let cover = CoverWindow(over: rig.frameOfB)
-        let toFront = session.mark
-        _ = try await FocusRig.answer(["cmd": "yield", "pid": Int(getpid())], session)
-        _ = await session.waitFor(from: toFront, timeout: 2) { $0.kind == "active" && $0.bool("isActive") == false }
-        try await makeAMain(rig, cover)
+        await comeToFront(rig)
+        try await makeMain("A", rig, cover)
 
         var passed = 0, blurred = 0, canvasClicks = 0, presses = 0, mark = session.mark
         for number in 0..<count {
@@ -118,7 +204,7 @@ enum Events {
             // Looked at before anything is set back: whatever the click before did late shows here.
             var (state, holds) = try await look(rig, cover, spot, since: mark, main: !turn.isFirst ? "B" : number == 0 ? "A" : nil)
             if turn.isFirst, number > 0, !holds.values.contains(false) {
-                try await makeAMain(rig, cover)
+                try await makeMain("A", rig, cover)
                 (state, holds) = try await look(rig, cover, spot, since: mark, main: "A")
             }
             if log.displaysChanged { return FocusRig.stopForDisplays() }
@@ -152,7 +238,7 @@ enum Events {
 
     /// The preconditions of the other cases, and that the window is one of this run and still there.
     @MainActor
-    private static func look(
+    static func look(
         _ rig: FocusRig, _ cover: CoverWindow, _ spot: FocusSpot, since mark: Int, main: String?
     ) async throws -> (state: ProbeEvent, holds: [String: Bool]) {
         let session = rig.session
@@ -167,16 +253,16 @@ enum Events {
     }
 
     @MainActor
-    private static func makeAMain(_ rig: FocusRig, _ cover: CoverWindow) async throws {
-        _ = await rig.hands.ax(.main("A"))
+    static func makeMain(_ window: String, _ rig: FocusRig, _ cover: CoverWindow) async throws {
+        _ = await rig.hands.ax(.main(window))
         cover.bringForward()
         let isReady = await OverlayStage.wait(1) {
             guard NSApplication.shared.isActive,
                   ServerOrder.isInFront(cover.number, of: rig.spots.covered.window, in: LiveServerWatch.windows())
             else { return false }
-            return await rig.hands.mainWindow() == "A"
+            return await rig.hands.mainWindow() == window
         }
-        if !isReady { throw FocusMissing("ProbeDriver did not come to the front, or A did not become the main window") }
+        if !isReady { throw FocusMissing("ProbeDriver did not come to the front, or \(window) did not become the main window") }
     }
 
     /// Where the first key would go when the person returns to the application. A was the key window before the
@@ -241,6 +327,30 @@ enum Events {
         /// The driver sends no more events to the application.
         var isPaused = false
         var receipt = ""
+        /// The checks it reached, with the time since it began. It ended at the last one.
+        var trail: [EventTrail.Step] = []
+
+        var endedAt: String { trail.last.map { $0.check.rawValue + ($0.role.map { " \($0)" } ?? "") } ?? "before the driver looked" }
+        var steps: [String] {
+            trail.map { "\($0.check.rawValue)\($0.role.map { " \($0)" } ?? "") \(String(format: "%.1f", $0.after / .milliseconds(1)))" }
+        }
+    }
+
+    /// A seat of the real engine on `backends`, with the lease of `window`. The risk rules of the app would ask the person,
+    /// and nobody answers here, so the harness approves as `Guard.SafeRisk` does.
+    @MainActor
+    static func openSeat(
+        on window: WindowRef, backends: [any InputBackend], services: SystemServices, clock: SystemEngineClock
+    ) async throws(FocusMissing) -> (host: SeatHost, seat: SeatID) {
+        guard let denyList = try? LeaseDenyList.bundled() else { throw FocusMissing("the deny list cannot be read") }
+        let host = SeatHost(
+            backends: backends, humanFocus: services.focus, denyList: denyList, clock: clock, classifier: Guard.SafeRisk(),
+            tabs: services.catalog)
+        guard let seat = try? await host.engine.openSeat(),
+              (try? await host.engine.lease(
+                LeaseCandidate(window: window, bundleIdentifier: "local.polypointer.probe-target"), for: seat)) != nil
+        else { throw FocusMissing("no seat for window B") }
+        return (host, seat)
     }
 
     /// A seat of the real engine with the drivers of the product. It can reach window B of this run only.
@@ -252,44 +362,34 @@ enum Events {
         private let window: WindowRef
         private let accessibility: AccessibilityDriver
         private let events: EventDriver
+        private let trail: EventTrail
 
         init(_ rig: FocusRig) async throws(FocusMissing) {
             let clock = SystemEngineClock(), tag = Int64(bitPattern: rig.hands.tag)
             window = WindowRef(pid: rig.session.pid, windowID: UInt32(rig.spots.covered.window))
             services = SystemServices(clock: clock)
             services.start()
-            accessibility = AccessibilityDriver(services: services, clock: clock)
+            trail = EventTrail(clock: clock)
+            accessibility = AccessibilityDriver(services: services, clock: clock, trail: trail)
             guard let watchdog = await Guard.startWatchdog(tag: tag, clock: clock) else {
                 throw FocusMissing("the watchdog of the installed Polypointer.app does not run")
             }
             events = EventDriver(
                 permission: EventPermission(clicks: true, scrolls: false), targets: OnlyThisWindow(product: AccessibilityEventTargets(driver: accessibility), window: window),
-                services: services, holds: watchdog, tag: tag, clock: clock)
-            guard let denyList = try? LeaseDenyList.bundled() else { throw FocusMissing("the deny list cannot be read") }
-            // The risk rules of the app would ask the person, and nobody answers here.
-            host = SeatHost(
-                backends: [accessibility, events], humanFocus: services.focus, denyList: denyList, clock: clock,
-                classifier: Guard.SafeRisk(), tabs: services.catalog)
-            guard let seat = try? await host.engine.openSeat(),
-                  (try? await host.engine.lease(
-                    LeaseCandidate(window: window, bundleIdentifier: "local.polypointer.probe-target"), for: seat)) != nil
-            else { throw FocusMissing("no seat for window B") }
-            self.seat = seat
+                services: services, holds: watchdog, tag: tag, clock: clock, trail: trail)
+            (host, seat) = try await Events.openSeat(on: window, backends: [accessibility, events], services: services, clock: clock)
         }
 
         func leave() async { _ = await host.engine.closeSeat(seat) }
 
         /// Observes first, as an agent does, because every click changes what the window shows.
         func click(at spot: FocusSpot, expecting text: String?) async -> Answer {
-            _ = try? await accessibility.observe(window)
+            // Without an answer the click would be refused as stale, and nothing would say why.
+            guard (try? await accessibility.observe(window)) != nil else { return Answer(receipt: "the window could not be observed") }
+            trail.begin()
             let point = Target.point(WindowPoint(x: spot.fromTop.x, y: spot.fromTop.y))
             let receipt = await host.engine.perform(.click(point, expect: text.flatMap { Condition(.textPresent, text: $0) }), seat: seat)
-            var answer = Answer(
-                isClean: receipt.guardReport == .clean, isByEvents: receipt.backend == .processEvents,
-                isPaused: !events.memory.pausedApps.isEmpty, receipt: "\(receipt.outcome)")
-            if case .done = receipt.outcome { answer.isDone = true }
-            if case .refused(let refusal) = receipt.outcome { answer.refusal = refusal }
-            return answer
+            return Answer(receipt, isPaused: !events.memory.pausedApps.isEmpty, trail: trail.steps)
         }
 
         /// The corners of the canvas, 10 points further in, and the middle of the button "Press".
@@ -349,6 +449,17 @@ enum Events {
     }
 }
 
+extension Events.Answer {
+    /// What the receipt of the engine says.
+    init(_ receipt: ActionReceipt, isPaused: Bool, trail: [EventTrail.Step]) {
+        self.init(
+            isClean: receipt.guardReport == .clean, isByEvents: receipt.backend == .processEvents, isPaused: isPaused,
+            receipt: "\(receipt.outcome)", trail: trail)
+        if case .done = receipt.outcome { isDone = true }
+        if case .refused(let refusal) = receipt.outcome { self.refusal = refusal }
+    }
+}
+
 extension FocusTrial {
     /// One click through the engine while another application is in front.
     func clickThroughEngine(onButton: Bool, _ click: () async -> Events.Answer) async -> FocusOutcome {
@@ -358,7 +469,7 @@ extension FocusTrial {
         return await watched(from: start, began, wanted: Self.wantedOfEngine) { facts, events in
             Shown(
                 metrics: Self.metrics(facts, events, onButton: onButton, answer),
-                detail: ["receipt": answer.receipt, "fate": facts.fate.rawValue, "presses": facts.pressDetail])
+                detail: ["receipt": answer.receipt, "endedAt": answer.endedAt, "checksMs": answer.steps, "fate": facts.fate.rawValue, "presses": facts.pressDetail])
         }
     }
 

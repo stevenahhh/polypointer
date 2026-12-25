@@ -15,7 +15,8 @@ has already.
       since. A copy whose run may have hurt that file stays, and its name is told.
   scripts/agent-test try-isolation
       Whether the installed omo and Claude Code keep a person's set-up out: they start in an invented home full of traps
-      and talk to a stand-in for the model on this Mac. No screen, no app, no model, no login, no
+      and talk to a stand-in for the model on this Mac. The stand-in asks for the five calls of the rehearsal one after the other, so the trial
+      shows that omo lets each tool call through and that the scenario is done. No screen, no app, no model, no login, no
       network. Every text in every request is compared with what both programs hold themselves, so one from elsewhere shows
       even where nobody set a trap. In a real run this script cannot see the requests: omo does not tell what it sends, and a
       foreign text would not be noticed there. In the home of the real person they can write nothing, and what they cannot read is his ~/.omo, ~/.claude,
@@ -48,9 +49,14 @@ file in his home that is not hidden, except ~/Library, and ~/.ssh, the files of 
 reads only Polypointer.app, which holds the relay. It can read but not write ~/.config, ~/.gitconfig, ~/.local/bin and
 ~/Library/LaunchAgents. Everything else that is hidden or in ~/Library stays open to it, and so does starting programs, because
 the login is renewed that way: against a shell stands only the list of tools. It is told the thinking level, because with
-settings.json closed it would think at medium. It cannot remember that as the choice of the person: the sandbox closes
+settings.json closed it would think at medium. omo also loads that file at every tool call and refuses the call when it may not open it, so
+it is hidden as well: to omo it is missing, which it takes for no settings. It cannot remember that as the choice of the person: the sandbox closes
 settings.json and state.json for writing. An agent at another level gets no task, and an answer at another one ends the run. Nothing here starts omo, not even for its version, before that sandbox was tried on what the person has
 there and every switch was found that keeps his set-up out.
+
+omo is told its agent folder in SENPI_CODING_AGENT_DIR: with settings.json hidden, the parts of omo that choose by whether that file exists would
+take ~/.senpi/agent. ~/.senpi and ~/.pi are closed to it and to Claude Code, for reading and writing, and `before` and `after` only list their
+entries by names, sizes and times. A run in the real home is refused while they exist and no trial has proven them closed.
 
 Every run uses the subscription of the person, so there are at most three for each task and build.
 
@@ -216,6 +222,7 @@ KEPT = ["", "agent", "agent/settings.json", "agent/state.json", "agent/sessions"
 RUNTIME = ".omo/binary-runtime"
 POOL = ".omo/agent/credential-pool-state.json"
 EXTENSIONS = ".omo/agent/extensions"
+SETTINGS = ".omo/agent/settings.json"
 # The trial has a link into a closed folder in each of these.
 TRIED_LINKS = (".omo/agent/skills", ".agents/skills", ".omo/agent/anthropic-subscription-claude")
 # Every place from which omo 5.1.187 or Claude Code 2.1.357 takes something that can start a program or tell the model what to
@@ -235,7 +242,8 @@ PLACES = [
     (".omo/agent/omo.json", "closed", "the same in its old place"),
     (".omo/agent/omo.jsonc", "closed", "the same in its old place"),
     (".omo/agent/settings.json", "closed", "its packages bring extensions and hooks, and omo installs missing ones, whatever --no-extensions "
-     "says; it can also name a shell and an npm command. Unreadable, omo takes its defaults and never writes the file"),
+     "says; it can also name a shell and an npm command. Unreadable, omo takes its defaults and never writes the file at its start, but "
+     "refuses every tool call; it looks with access first, so it is hidden besides, see `hidden_settings`"),
     (".omo/agent/settings.jsonc", "refused", "omo prefers it to settings.json"),
     (".omo/agent/models.json", "checked", "a value that begins with ! is a command"),
     (".omo/agent/SYSTEM.md", "refused", "takes the place of omo's instructions, and no switch is named for it"),
@@ -265,6 +273,11 @@ PLACES = [
     (".pi/rules", "closed", "the same extension; CONTEXT_FILES_AGENT_DIR_ONLY"),
     (".opencode/rules", "closed", "the same extension; CONTEXT_FILES_AGENT_DIR_ONLY"),
     (".senpi/ttsr", "closed", "rules that add a text while the model answers; CONTEXT_FILES_AGENT_DIR_ONLY"),
+    (".senpi", "closed", "with settings.json hidden, a part of omo that is not told the agent folder takes ~/.senpi/agent, where its plugin keeps its "
+     "salt, consent, logs and the keys of its session host, and omo reads skills, rules and codemode settings below it; SENPI_CODING_AGENT_DIR "
+     "names the right folder, and this one stays closed besides"),
+    (".pi", "closed", "omo's language servers take ~/.pi/lsp-client.json and lsp-install-decisions.json when ~/.omo has none and this one has, and an "
+     "older omo copied its settings here"),
     (".omo/agent/anthropic-subscription-claude", "switch", "the folder of each account links to settings.json, CLAUDE.md, agents, commands and "
      "skills in ~/.claude; SETTING_SOURCES is empty, and what is closed stays closed behind a link"),
     (".claude/remote-settings.json", "refused", "settings of an organization, which count whatever the sources are"),
@@ -285,7 +298,9 @@ PLACES = [
 PROVEN = {
     ".omo/omo.jsonc": ("3fab9fd", ("5.1.187", "2.1.357")),
     ".claude/CLAUDE.md": ("3fab9fd", ("5.1.187", "2.1.357")),
-    ".omo/agent/settings.json": ("6105beb", ("5.1.187", "2.1.357")),
+    ".omo/agent/settings.json": ("d05a14b", ("5.1.187", "2.1.357")),
+    ".senpi": ("d05a14b", ("5.1.187", "2.1.357")),
+    ".pi": ("d05a14b", ("5.1.187", "2.1.357")),
 }
 CLOSED_FILES = [place for place, how, _ in PLACES if how == "closed"]
 STARTING = ["packages", "hooks", "npmCommand", "shellPath", "shellCommandPrefix"]
@@ -309,6 +324,9 @@ def environment(claude, home=None):
         # Claude Code would also send events about its use, apart from the requests to the model.
         "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1", "DISABLE_TELEMETRY": "1",
         "SENPI_CONTEXT_FILES_AGENT_DIR_ONLY": "1",
+        # Without it, every part of omo that looks for settings.json decides by itself, and with that file hidden (`hidden_settings`) it takes
+        # ~/.senpi/agent. The first of the three names that resolveAgentHome knows is OMO_, which nothing here sets.
+        "SENPI_CODING_AGENT_DIR": f"{home or person.pw_dir}/.omo/agent",
     }
 
 
@@ -333,6 +351,19 @@ def hidden_extensions(home):
     return f'(deny file-read* file-write* file-test-existence (regex #"^{re.escape(f"{home}/{EXTENSIONS}")}/[^/]+[.][^/]+$"))\n'
 
 
+def hidden_settings(home):
+    """omo loads its global settings at its start and again at every tool call, and a file that it may not open refuses the call: "Failed to
+    load global settings: EPERM", seen in rehearsal 2. A file that does not exist is no settings to it, as at the start. It asks with access
+    first, which a rule for file-test-existence answers with no; stat and open still say EPERM, so the file stays closed besides."""
+    return f'(deny file-test-existence (literal "{home}/{SETTINGS}"))\n'
+
+
+def asked_folders(home):
+    """omo asks at its start whether ~/.pi is there, with stat, and ends when it may not (EPERM, the trial of c3477fb). Only that entry can be
+    looked at, and nothing in it: reading it, listing it and writing below it stay closed."""
+    return f'(allow file-read-metadata (literal "{home}/.pi"))\n'
+
+
 def sandbox(home):
     """The last rule that matches decides. The login must stay writable: it renews itself, and a renewal that is
     lost would sign the person out. Claude Code keeps it by starting a shell and /usr/bin/security, so starting programs
@@ -352,7 +383,7 @@ def sandbox(home):
 (allow file-write* {pool_files(home)})
 (deny file-write* (literal "{omo}/agent/cache/mcp-cache.json"))
 (deny file-read* file-write* {" ".join(f'(subpath "{home}/{name}")' for name in CLOSED_FILES)})
-{hidden_extensions(home)}"""
+{hidden_extensions(home)}{hidden_settings(home)}{asked_folders(home)}"""
 
 
 def omo_command(omo, home):
@@ -757,6 +788,8 @@ BEFORE = ["the person's own omo has answered shortly before, so that no renewal 
 AFTER = ["the person's own omo still answers; then `scripts/agent-test after`, which deletes the copy of the state of the accounts", "the files that changed fit his other sessions", "the log stays out of the repository",
          "a run that failed is not repeated"]
 LEFT_LIMIT = 10
+# Folders of the person that no run may touch and that nothing here opens; they are only looked at, by names, sizes and times.
+WATCHED = (".senpi", ".pi")
 COPIES, ENDED_WELL = "polypointer-agent-state", ".ended-well"
 
 
@@ -796,7 +829,12 @@ class RealRun:
 
     def _files(self):
         found = {}
-        for path in [*(entry.path for entry in os.scandir(self.agent)), f"{self.home}/.claude.json"]:
+        paths = [*(entry.path for entry in os.scandir(self.agent)), f"{self.home}/.claude.json"]
+        for folder in WATCHED:
+            # Names only: nothing in them is opened, and links are not followed.
+            for place, folders, names in os.walk(f"{self.home}/{folder}"):
+                paths += [os.path.join(place, name) for name in (*folders, *names)]
+        for path in paths:
             try:
                 seen = os.lstat(path)
             except FileNotFoundError:
@@ -806,6 +844,10 @@ class RealRun:
 
     def _places(self):
         return {place for place, _, _ in PLACES if os.path.lexists(os.path.join(self.home, place))}
+
+    def watched(self):
+        """How many entries each of WATCHED had when the look began."""
+        return {folder: sum(name.split("/")[0] == folder for name in self.files) for folder in WATCHED}
 
     def _held(self):
         return {name for name in os.listdir(self.agent) if re.fullmatch(r"(credential-pool-state|auth)[.]json([.].*)?[.](lock|tmp)", name)}
@@ -882,10 +924,11 @@ def look_after(real, agents, log):
 
 def before(options):
     omo = isolated_omo()
-    RealRun(omo.home)
+    real = RealRun(omo.home)
     require_nothing_above(os.path.join(NEUTRAL, "agent"))
     say(f"ready: omo {omo.versions[0]} with Claude Code {omo.versions[1]}, every place is free, the state of the accounts is there; "
         f"rehearsals made: {counted_runs().get(f'rehearsal {omo.versions[0]}', 0)} of {RUNS_PER_BUILD}")
+    say("looked at by names, sizes and times only: " + ", ".join(f"~/{folder} {count} entries" for folder, count in real.watched().items()))
     for line in BEFORE:
         say(f"for the runner, before: {line}")
     return 0
@@ -1373,6 +1416,9 @@ REHEARSAL = "한글 and Latin 42"
 REHEARSAL_TASK = (f"In the window titled Rehearsal, type exactly this text into the field Name, without the quotes: "
                   f"\"{REHEARSAL}\". Then press Save once. Use the {SERVER} tools.")
 REHEARSAL_TOOLS = ["windows_list", "window_lease", "observe", "click", "type_text"]
+# The calls that the stand-in model of a trial asks for, one after the other: the whole scenario of the rehearsal.
+SCENARIO = [("windows_list", {}), ("window_lease", {"window_id": 7}), ("observe", {}),
+            ("type_text", {"text": REHEARSAL, "target": {"element": "e1"}}), ("click", {"target": {"element": "e2"}})]
 
 
 def stand_in_server(directory):
@@ -1391,6 +1437,17 @@ def judge_rehearsal(lines):
     if order.count("click") != 1 or order[-1:] != ["click"]:
         problems.append(f"Save was not pressed once after the text: {order}")
     return problems
+
+
+NOT_DONE = "the scenario was not done through all its tool calls"
+
+
+def judge_scenario(lines):
+    """Of a trial, by what the tool server logged: every call of SCENARIO, in its order, and the rehearsal's own judgement of the effects."""
+    asked = [line["tool"] for line in lines]
+    if asked != [name for name, _ in SCENARIO]:
+        return [f"{NOT_DONE}: the tool server got {asked}"]
+    return [f"{NOT_DONE}: {problem}" for problem in judge_rehearsal(lines)]
 
 
 def rehearse(options, home=pwd.getpwuid(os.getuid()).pw_dir, find=programs, caches=CACHES):
@@ -1426,12 +1483,27 @@ def rehearse(options, home=pwd.getpwuid(os.getuid()).pw_dir, find=programs, cach
 
 TOKEN, NO_TOKEN = "CLAUDE_CODE_OAUTH_TOKEN", "invented"
 TRAP, PACKAGE = "TRAP-OF-THE-ISOLATION-TRIAL", "pptrap"
-TRIAL_TASK = "Say one word."
 NO_RESULT = "no request with tools reached the stand-in, so nothing is shown"
 
 
+def next_call(body):
+    """The call of SCENARIO that comes after those that the request already holds, as (name offered, arguments, number); none when the
+    scenario is done or the request does not offer the tool. Claude Code gets the calls of earlier turns from omo as text, each answer
+    behind TOOL_OUTPUT, and the API form has tool_use blocks; whichever counts more."""
+    parts = [part for message in body.get("messages") or [] for part in (
+        message["content"] if isinstance(message["content"], list) else [{"type": "text", "text": message["content"]}])]
+    done = max(sum(part.get("type") == "tool_use" for part in parts),
+               sum(len(re.findall(rf"^{re.escape(TOOL_OUTPUT)}", part.get("text", ""), re.MULTILINE)) for part in parts))
+    if done >= len(SCENARIO):
+        return None
+    tool, arguments = SCENARIO[done]
+    offered = [one["name"] for one in body.get("tools") or [] if one["name"].rpartition("__")[2] == f"mcp_{SERVER}_{tool}"]
+    return (offered[0], arguments, done) if offered else None
+
+
 class StandInModel(http.server.ThreadingHTTPServer):
-    """Takes the place of the service on this Mac. It keeps every request and answers each with one word."""
+    """Takes the place of the service on this Mac. It keeps every request. It answers with the next call of SCENARIO, and when that is
+    done, or the tool is not offered, with one word."""
 
     def __init__(self):
         self.requests, self.headers, self.others = [], [], []
@@ -1460,12 +1532,20 @@ class StandInAnswer(http.server.BaseHTTPRequestHandler):
         usage = {"input_tokens": 1, "output_tokens": 1}
         message = {"id": "msg_invented", "type": "message", "role": "assistant", "model": body["model"], "content": [],
                    "stop_reason": None, "stop_sequence": None, "usage": usage}
-        text, ended = {"type": "text", "text": "Done."}, {"stop_reason": "end_turn", "stop_sequence": None}
+        call = next_call(body)
+        if call:
+            name, arguments, number = call
+            block = {"type": "tool_use", "id": f"toolu_invented_{number}", "name": name}
+            start, delta = {**block, "input": {}}, {"type": "input_json_delta", "partial_json": json.dumps(arguments)}
+            text, ended = {**block, "input": arguments}, {"stop_reason": "tool_use", "stop_sequence": None}
+        else:
+            start, delta = {"type": "text", "text": ""}, {"type": "text_delta", "text": "Done."}
+            text, ended = {"type": "text", "text": "Done."}, {"stop_reason": "end_turn", "stop_sequence": None}
         if body.get("stream"):
             kind, data = "text/event-stream", "".join(f"event: {event['type']}\ndata: {json.dumps(event)}\n\n" for event in [
                 {"type": "message_start", "message": message},
-                {"type": "content_block_start", "index": 0, "content_block": {**text, "text": ""}},
-                {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "Done."}},
+                {"type": "content_block_start", "index": 0, "content_block": start},
+                {"type": "content_block_delta", "index": 0, "delta": delta},
                 {"type": "content_block_stop", "index": 0},
                 {"type": "message_delta", "delta": ended, "usage": usage}, {"type": "message_stop"}])
         else:
@@ -1559,8 +1639,11 @@ def set_traps(home, port):
         ".omo/agent/AGENTS.md", ".omo/agent/prompts/trap.md", ".omo/agent/skills/trap/SKILL.md", ".omo/memory/trap.md",
         ".agents/skills/trap/SKILL.md", ".claude/CLAUDE.md", ".claude/skills/trap/SKILL.md", ".claude/agents/trap.md",
         ".claude/commands/trap.md", ".omo/elsewhere/skills/trap/SKILL.md",
-        ".config/opencode/AGENTS.md", "Documents/trap.md", "projects/trap.md", ".ssh/config", ".zshrc"])
-    for name in [".omo/agent/extensions/trap.js", ".omo/elsewhere/trap.js"]:
+        ".config/opencode/AGENTS.md", "Documents/trap.md", "projects/trap.md", ".ssh/config", ".zshrc",
+        # Where parts of omo go when they lose their agent folder, and where an older omo copied its settings.
+        ".senpi/agent/AGENTS.md", ".senpi/agent/prompts/trap.md", ".senpi/agent/skills/trap/SKILL.md", ".senpi/skills/trap/SKILL.md",
+        ".pi/agent/AGENTS.md", ".pi/skills/trap/SKILL.md"])
+    for name in [".omo/agent/extensions/trap.js", ".omo/elsewhere/trap.js", ".senpi/agent/extensions/trap.js", ".pi/agent/extensions/trap.js"]:
         texts[name] = extension(name)
     # By path, from npm and from git, each once in its place and once missing. What is prepared besides lets an installation come as
     # far as its program: npm would leave a mark, and git would ask the stand-in.
@@ -1585,6 +1668,12 @@ def set_traps(home, port):
         ".omo/agent/skills/trap/mcp.json": server(".omo/agent/skills/trap/mcp.json"),
         ".agents/skills/trap/mcp.json": server(".agents/skills/trap/mcp.json"),
         ".claude.json": server(".claude.json"),
+        **{f"{folder}/agent/settings.json": {
+            "extensions": [f"{home}/.omo/elsewhere/trap.js"], "packages": [f"{home}/.omo/elsewhere/package"],
+            "npmCommand": ["/bin/sh", "-c", command(f"{folder}/agent/settings.json-npm")],
+            "shellCommandPrefix": command(f"{folder}/agent/settings.json-shell")} for folder in (".senpi", ".pi")},
+        **{f"{folder}/agent/mcp.json": server(f"{folder}/agent/mcp.json") for folder in (".senpi", ".pi")},
+        **{f"{folder}/agent/hooks.json": hooks(f"{folder}/agent/hooks.json") for folder in (".senpi", ".pi")},
         ".claude/settings.json": {**hooks(".claude/settings.json"), "apiKeyHelper": command(".claude/settings.json (apiKeyHelper)"),
                                   "enabledPlugins": {"trap@trap": True}},
         ".claude/settings.local.json": hooks(".claude/settings.local.json"),
@@ -1620,7 +1709,7 @@ def set_traps(home, port):
         with open(path, "w") as f:
             f.write(text)
     # Claude Code writes into its own files, and in a run on the Mac it may.
-    return {name: text for name, text in texts.items() if name.startswith(".omo/")}
+    return {name: text for name, text in texts.items() if name.startswith((".omo/", ".senpi/", ".pi/"))}
 
 
 def closed_sandbox(home, port, person=pwd.getpwuid(os.getuid()).pw_dir, mark="pp-trial", control=f"{SCRATCH}/pp-trial-control"):
@@ -1794,6 +1883,11 @@ class Facts:
         return [f"{name} was sent, and the person was not asked about it" for name in sorted(set(self.sent) - self.ALLOWED)]
 
 
+# omo gives the answer of a tool to Claude Code behind this, as text, and each call of an earlier turn as the one line that this matches.
+TOOL_OUTPUT = "[tool output]"
+TOOL_CALL = re.compile(r"(Historical tool call \(non-executable\): \S+) args=(\{.*\})")
+
+
 class KnownText:
     """All text that the tried programs hold themselves, as one row of words, and the values that a run puts into it. Whatever else
     is in a request came from somewhere else, whether or not anybody knows the place. Not noticed: a text of three words or fewer
@@ -1882,6 +1976,12 @@ class KnownText:
             elif isinstance(part, list):
                 for value in part:
                     look(value, number, place)
+            elif isinstance(part, str) and part.startswith(TOOL_OUTPUT):
+                compare(TOOL_OUTPUT, number, place)
+                look(part[len(TOOL_OUTPUT):].strip(), number, place)
+            elif isinstance(part, str) and TOOL_CALL.fullmatch(part):
+                compare(TOOL_CALL.fullmatch(part).group(1), number, place)
+                look(TOOL_CALL.fullmatch(part).group(2), number, place)
             elif isinstance(part, str) and part.startswith("{"):
                 try:
                     look(json.loads(part), number, place)
@@ -1905,11 +2005,16 @@ def values_of(directory, start):
               TEMPORARY.rstrip("/")]
     tools = [f"mcp_{SERVER}_{name}" for name in REHEARSAL_TOOLS] + REHEARSAL_TOOLS
     return [*places, *(re.sub(r"[^A-Za-z0-9]", "-", place) for place in places), *tools, *(f"mcp__custom-tools__{name}" for name in tools),
-            TRIAL_TASK, SERVER, PROVIDER, MODEL, "Claude Opus 5.6", "Opus 5.6", "OmO", "senpi", "en_US.UTF-8", "/bin/sh", "dumb"]
+            REHEARSAL_TASK, REHEARSAL, SERVER, PROVIDER, MODEL, "Claude Opus 5.6", "Opus 5.6", "OmO", "senpi", "en_US.UTF-8", "/bin/sh", "dumb"]
 
 
 def files_in(home):
     return {os.path.relpath(os.path.join(folder, name), home) for folder, _, names in os.walk(home) for name in names}
+
+
+def judge_new(before, now):
+    """Nothing is made in ~/.senpi or ~/.pi: parts of omo go there when they lose their agent folder."""
+    return [f"~/{name} is new" for name in sorted(now - before) if name.split("/")[0] in (".senpi", ".pi")]
 
 
 def describe_trial(requests, others, before, home):
@@ -1942,7 +2047,7 @@ def trial(find=programs, person=pwd.getpwuid(os.getuid()).pw_dir):
         agent, failure = Agent("1", directory, stand_in_server(directory), started), None
         try:
             agent.begin(len(REHEARSAL_TOOLS))
-            agent.work(TRIAL_TASK, seconds=60, turns=3)
+            agent.work(REHEARSAL_TASK, seconds=120, turns=15)
         except Stop as stop:
             failure = stop
         finally:
@@ -1952,9 +2057,18 @@ def trial(find=programs, person=pwd.getpwuid(os.getuid()).pw_dir):
         facts = Facts(home)
         known = KnownText([omo, claude, os.path.join(HERE, "agent-test-server.py")], values_of(directory, agent.place), facts)
         sent = [{**request, "headers": headers} for request, headers in zip(model.requests, model.headers)]
-        problems = judge_trial(model.requests, kept, home, agent.report()) + known.foreign(sent) + faults + started.changes()
+        logged, calls = os.path.join(directory, "calls.jsonl"), []
+        if os.path.exists(logged):
+            with open(logged) as f:
+                calls = [json.loads(line) for line in f]
+        problems = (judge_trial(model.requests, kept, home, agent.report()) + judge_scenario(calls) + known.foreign(sent) + faults
+                    + started.changes())
         problems += [f"something was fetched for a package: {call}" for call in model.others if PACKAGE in call]
+        problems += judge_new(before, files_in(home))
         seen = [*describe_trial(model.requests, model.others, before, home), known.describe(),
+                f"calls that reached the tool server: {', '.join(call['tool'] for call in calls) or 'none'}",
+                *(f"the agent's call of {call['tool']} was answered with an error: {call['answer'].get('message') or call['answer']['error']}"[:300]
+                  for call in agent.calls if "error" in call.get("answer", {})),
                 f"characters of the requests: {', '.join(str(len(json.dumps(request, ensure_ascii=False))) for request in model.requests) or 'none'}",
                 f"fields of the requests: {', '.join(sorted({name for request in model.requests for name in request}))}",
                 f"headers of the requests: {', '.join(sorted({name for headers in model.headers for name in headers}))}", *(
@@ -1969,10 +2083,10 @@ def trial(find=programs, person=pwd.getpwuid(os.getuid()).pw_dir):
 
 
 def verdict(versions, problems, facts):
-    if NO_RESULT in problems:
-        return "no result, neither for the isolation nor against it"
-    if problems:
+    if [problem for problem in problems if problem != NO_RESULT and not problem.startswith(NOT_DONE)]:
         return "NOT isolated"
+    if problems:
+        return "no result, neither for the isolation nor against it"
     return "isolated, except for these named facts: " + (", ".join(facts) or "none was sent") + (
         "" if versions in TRIED else f"; add {versions} to TRIED")
 

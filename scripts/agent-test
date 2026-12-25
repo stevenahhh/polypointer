@@ -356,6 +356,12 @@ def hidden_settings(home):
     return f'(deny file-test-existence (literal "{home}/{SETTINGS}"))\n'
 
 
+def asked_folders(home):
+    """omo asks at its start whether ~/.pi is there, with stat, and ends when it may not (EPERM, the trial of c3477fb). Only that entry can be
+    looked at, and nothing in it: reading it, listing it and writing below it stay closed."""
+    return f'(allow file-read-metadata (literal "{home}/.pi"))\n'
+
+
 def sandbox(home):
     """The last rule that matches decides. The login must stay writable: it renews itself, and a renewal that is
     lost would sign the person out. Claude Code keeps it by starting a shell and /usr/bin/security, so starting programs
@@ -375,7 +381,7 @@ def sandbox(home):
 (allow file-write* {pool_files(home)})
 (deny file-write* (literal "{omo}/agent/cache/mcp-cache.json"))
 (deny file-read* file-write* {" ".join(f'(subpath "{home}/{name}")' for name in CLOSED_FILES)})
-{hidden_extensions(home)}{hidden_settings(home)}"""
+{hidden_extensions(home)}{hidden_settings(home)}{asked_folders(home)}"""
 
 
 def omo_command(omo, home):

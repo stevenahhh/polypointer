@@ -1460,8 +1460,10 @@ def the_sandbox():
 
         for path in CLOSED:
             yield f"omo can neither read nor write {path}", not runs("/bin/cat", f"{home}/{path}") and not writes(path)
-        for path in ["Documents", "projects", ".ssh"]:
+        for path in ["Documents", "projects", ".ssh", ".pi", ".senpi"]:
             yield f"omo cannot list {path}", not runs("/bin/ls", f"{home}/{path}")
+        yield "omo can ask whether ~/.pi is there, as it does at its start", runs("/usr/bin/stat", f"{home}/.pi")
+        yield "but not ~/.senpi", not runs("/usr/bin/stat", f"{home}/.senpi")
         for path in OPEN:
             yield f"omo can read {path}", runs("/bin/cat", f"{home}/{path}")
         for path in [".config", ".local", "Library", ".ssh", "Documents", ".omo"]:

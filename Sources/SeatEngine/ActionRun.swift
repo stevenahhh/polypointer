@@ -34,6 +34,10 @@ extension SeatEngine {
                 if let cause = action.interrupted { return stopped(cause) }
                 return finish(.refused(.tabNotSelected))
             }
+            // A rating can scroll the page, so a stop is looked for before it as well, also after a prompt.
+            checkSession()
+            if let cause = action.interrupted { return stopped(cause) }
+            guard !isStopped, stopEpoch.current == action.validity.epoch else { return stopped(stopCause ?? .humanStop) }
             let before = freshContext(seat: seat, window: window)?.context
             proximity = before?.proximity
             guard let before, before.proximity != .sameWindow else { return finish(.refused(.wouldDivertHumanInput)) }

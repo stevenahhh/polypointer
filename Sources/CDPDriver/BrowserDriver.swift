@@ -33,7 +33,6 @@ public struct PageObservation: Hashable, Sendable {
 /// can raise a risk but never lower it.
 public struct ElementSignals: Hashable, Sendable {
     public struct Form: Hashable, Sendable {
-        /// Sends its fields to be stored. Also true when a script or an address of its own decides.
         /// Sending it does no more than opening a written http or https address with GET, and it asks for no secret.
         public let opensAddress: Bool
         public let asksPassword: Bool
@@ -395,7 +394,8 @@ public final class BrowserDriver: Sendable {
         // It is scrolled into view before anybody is asked: what is told about it must be what the press meets later.
         case .offscreen:
             guard let token = spec["token"]?.string else { return nil }
-            if !hasScrolled, let handle = try await page.handle("element", [.string(token)], in: document, until: deadline) {
+            // The engine cancels a rating when the person stops the agents.
+            if !hasScrolled, !Task.isCancelled, let handle = try await page.handle("element", [.string(token)], in: document, until: deadline) {
                 _ = try await page.call("DOM.scrollIntoViewIfNeeded", ["objectId": .string(handle)], until: deadline)
                 return try await judgedToken(of: target, on: page, document, in: window, hasScrolled: true, until: deadline)
             }

@@ -375,6 +375,21 @@ enum OverlayCheck {
             && event.getIntegerValueField(.eventSourceStateID) == 1 && event.getIntegerValueField(.eventTargetUnixProcessID) == Int64(getpid()))
     }
 
+    /// Keeps the main thread out of its loop for longer than a rest, and asks meanwhile.
+    private static func restsWhileBusy(_ wakes: WakeCounter) -> Bool {
+        let done = DispatchSemaphore(value: 0), isSeen = Mutex(false)
+        Thread.detachNewThread {
+            let end = ProcessInfo.processInfo.systemUptime + 0.25
+            while ProcessInfo.processInfo.systemUptime < end {
+                if wakes.hasRested(for: 0.1) { isSeen.withLock { $0 = true } }
+                usleep(1000)
+            }
+            done.signal()
+        }
+        done.wait()
+        return isSeen.withLock { $0 }
+    }
+
     /// The thing that is waited for happens at the 100th look, so no time decides.
     private static func checkQuietWait(_ check: (String, Bool) -> Void) async {
         let looks = Mutex(0), wakes = WakeCounter()
@@ -389,8 +404,8 @@ enum OverlayCheck {
         let never = await QuietWait.first(until: begin) { false }
         check("10a: the wait tells the moment, or nil at its end", moment.map { $0 > begin } == true && never == nil)
         let rest = await QuietWait.first(until: ProcessInfo.processInfo.systemUptime + 30) { wakes.hasRested(for: 0.05) }
-        check("10a: a main thread at rest is recognized, and one that just woke up is not at rest", rest != nil
-            && WakeCounter.hasRested(for: 0.2, since: 5, now: 5.25) && !WakeCounter.hasRested(for: 0.2, since: 5, now: 5.1))
+        check("10a: a main thread that waits is at rest", rest != nil)
+        check("10a: a busy main thread is not at rest", !restsWhileBusy(wakes) && !wakes.hasRested(for: 0))
         let before = wakes.moments.count
         let isCounted = await OverlayStage.wait(30) { wakes.moments.count >= before + 5 }
         wakes.end()

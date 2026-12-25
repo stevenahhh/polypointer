@@ -567,8 +567,8 @@ final class OverlayCases {
         return outcome
     }
 
-    /// So long nothing may have woken the main thread before the press.
-    nonisolated static let restBeforePress = 0.2
+    /// So long the main thread must have been waiting in its loop without a break before the press.
+    nonisolated static let restBeforePress = 0.1
 
     /// Decided before the first run that uses it: a stop that comes later after the press is a miss.
     static let latestStop = 1.0

@@ -22,30 +22,40 @@ enum QuietWait {
     }
 }
 
-/// Counts how often the main thread woke up, whoever woke it. It wakes nothing itself, and can be asked on any thread.
+/// Sees when the main thread waits in its loop and when it wakes up, whoever woke it. It wakes nothing itself, and can be
+/// asked on any thread.
 @MainActor
 final class WakeCounter {
-    private nonisolated let store = Mutex<[Double]>([])
-    private nonisolated let begin = ProcessInfo.processInfo.systemUptime
+    private struct State {
+        var moments: [Double] = []
+        /// Nil while the thread does something.
+        var waitingSince: Double?
+    }
+    private nonisolated let state = Mutex(State())
     private var observer: CFRunLoopObserver?
 
-    nonisolated var moments: [Double] { store.withLock { $0 } }
+    nonisolated var moments: [Double] { state.withLock { $0.moments } }
+    nonisolated var waitingSince: Double? { state.withLock { $0.waitingSince } }
 
     init() {
-        observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.afterWaiting.rawValue, true, 0) { [weak self] _, _ in
-            self?.store.withLock { $0.append(ProcessInfo.processInfo.systemUptime) }
+        let activities = CFRunLoopActivity.beforeWaiting.rawValue | CFRunLoopActivity.afterWaiting.rawValue
+        // Last, so that the work of every other observer is done when the wait begins.
+        observer = CFRunLoopObserverCreateWithHandler(nil, activities, true, CFIndex.max) { [weak self] _, activity in
+            let now = ProcessInfo.processInfo.systemUptime
+            self?.state.withLock { state in
+                state.waitingSince = activity == .beforeWaiting ? now : nil
+                if activity == .afterWaiting { state.moments.append(now) }
+            }
         }
         CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
     }
 
     func count(from start: Double, to end: Double) -> Int { moments.count { $0 >= start && $0 <= end } }
 
-    /// Whether nothing has woken it for so long.
+    /// Whether the thread has been waiting without a break for so long. A busy one does not rest.
     nonisolated func hasRested(for quiet: Double) -> Bool {
-        Self.hasRested(for: quiet, since: moments.last ?? begin, now: ProcessInfo.processInfo.systemUptime)
+        waitingSince.map { ProcessInfo.processInfo.systemUptime - $0 >= quiet } ?? false
     }
-
-    nonisolated static func hasRested(for quiet: Double, since last: Double, now: Double) -> Bool { now - last >= quiet }
 
     func end() {
         if let observer { CFRunLoopObserverInvalidate(observer) }

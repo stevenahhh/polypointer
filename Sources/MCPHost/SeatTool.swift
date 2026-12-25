@@ -53,7 +53,11 @@ enum SeatTool: String, CaseIterable {
         command_goes_elsewhere means that the app could carry out this button in another of its windows, \
         because that one is its key or main window. Nothing was done. Trying again does not help until your \
         window is the main one of its app, for example after the person has left the app or closed the other \
-        window. Typing text, sliders and selecting rows still work. window_too_large \
+        window. Typing text, sliders and selecting rows still work. ignores_background_clicks \
+        means that your earlier click on this control showed no effect. It probably takes no clicks while its \
+        app is in the background, so clicking again does not help: ask the person. clicks_disturbed_person \
+        means that an earlier click or scroll in this app changed which app is in front or the order of the \
+        windows, so nothing more is sent to it until the person allows it again. window_too_large \
         means that the window is too large to read in time, so the element cannot be checked. Nothing was \
         done, and observing or trying again does not help while the window shows this much. tab_not_selected \
         means that your window is a tab behind another one. You keep it, but only the person can select it \

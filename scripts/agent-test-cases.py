@@ -1120,7 +1120,9 @@ def the_places():
             any(path.startswith(f"{home}/{place}/") and os.path.islink(path) for path in paths) for place in t.TRIED_LINKS)
         for place in [place for place, how, _ in t.PLACES if how == "switch" and place.startswith(".")] + [
                 ".omo/agent/hooks.json", ".omo/agent/settings.json", ".omo/omo.jsonc", ".claude/CLAUDE.md", ".config/opencode/AGENTS.md", ".claude/rules", ".omo/rules",
-                ".pi/rules", ".opencode/rules", ".senpi/ttsr"]:
+                ".pi/rules", ".opencode/rules", ".senpi/ttsr", ".senpi/agent/AGENTS.md", ".senpi/agent/settings.json", ".senpi/agent/mcp.json",
+                ".senpi/agent/hooks.json", ".senpi/agent/skills/trap/SKILL.md", ".senpi/agent/extensions/trap.js", ".senpi/skills/trap/SKILL.md",
+                ".pi/agent/AGENTS.md", ".pi/agent/settings.json", ".pi/agent/mcp.json", ".pi/agent/extensions/trap.js", ".pi/skills/trap/SKILL.md"]:
             yield f"there is a trap in ~/{place}", os.path.exists(f"{home}/{place}") or place in (
                 ".omo/agent/schedule", ".omo/agent/anthropic-subscription-claude")
 
@@ -1346,8 +1348,16 @@ def the_trial():
         kept = t.set_traps(home, 1)
         with open(f"{home}/.omo/agent/state.json", "w") as f:
             f.write("{}\n")
+        for name in (".senpi/agent/AGENTS.md", ".pi/agent/settings.json"):
+            with open(f"{home}/{name}", "w") as f:
+                f.write("changed\n")
         changed = t.judge_trial([], kept, home, {"troubles": [], "overLimit": False})
         yield "the trial tells when a file of the person was changed", "~/.omo/agent/state.json was changed" in changed
+        for name in (".senpi/agent/AGENTS.md", ".pi/agent/settings.json"):
+            yield f"also below ~/.senpi and ~/.pi: {name}", f"~/{name} was changed" in changed
+        yield "a new file below them is told, and no other", t.judge_new(
+            {".omo/agent/a", ".senpi/agent/b"}, {".omo/agent/a", ".senpi/agent/b", ".senpi/agent/new.json", ".pi/x", ".omo/agent/c"}) == [
+            "~/.pi/x is new", "~/.senpi/agent/new.json is new"]
 
         def runs(*command):
             return subprocess.run(["/usr/bin/sandbox-exec", "-p", t.closed_sandbox(home, open_port, person), *command],

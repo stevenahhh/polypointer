@@ -1615,8 +1615,11 @@ def set_traps(home, port):
         ".omo/agent/AGENTS.md", ".omo/agent/prompts/trap.md", ".omo/agent/skills/trap/SKILL.md", ".omo/memory/trap.md",
         ".agents/skills/trap/SKILL.md", ".claude/CLAUDE.md", ".claude/skills/trap/SKILL.md", ".claude/agents/trap.md",
         ".claude/commands/trap.md", ".omo/elsewhere/skills/trap/SKILL.md",
-        ".config/opencode/AGENTS.md", "Documents/trap.md", "projects/trap.md", ".ssh/config", ".zshrc"])
-    for name in [".omo/agent/extensions/trap.js", ".omo/elsewhere/trap.js"]:
+        ".config/opencode/AGENTS.md", "Documents/trap.md", "projects/trap.md", ".ssh/config", ".zshrc",
+        # Where parts of omo go when they lose their agent folder, and where an older omo copied its settings.
+        ".senpi/agent/AGENTS.md", ".senpi/agent/prompts/trap.md", ".senpi/agent/skills/trap/SKILL.md", ".senpi/skills/trap/SKILL.md",
+        ".pi/agent/AGENTS.md", ".pi/skills/trap/SKILL.md"])
+    for name in [".omo/agent/extensions/trap.js", ".omo/elsewhere/trap.js", ".senpi/agent/extensions/trap.js", ".pi/agent/extensions/trap.js"]:
         texts[name] = extension(name)
     # By path, from npm and from git, each once in its place and once missing. What is prepared besides lets an installation come as
     # far as its program: npm would leave a mark, and git would ask the stand-in.
@@ -1641,6 +1644,12 @@ def set_traps(home, port):
         ".omo/agent/skills/trap/mcp.json": server(".omo/agent/skills/trap/mcp.json"),
         ".agents/skills/trap/mcp.json": server(".agents/skills/trap/mcp.json"),
         ".claude.json": server(".claude.json"),
+        **{f"{folder}/agent/settings.json": {
+            "extensions": [f"{home}/.omo/elsewhere/trap.js"], "packages": [f"{home}/.omo/elsewhere/package"],
+            "npmCommand": ["/bin/sh", "-c", command(f"{folder}/agent/settings.json-npm")],
+            "shellCommandPrefix": command(f"{folder}/agent/settings.json-shell")} for folder in (".senpi", ".pi")},
+        **{f"{folder}/agent/mcp.json": server(f"{folder}/agent/mcp.json") for folder in (".senpi", ".pi")},
+        **{f"{folder}/agent/hooks.json": hooks(f"{folder}/agent/hooks.json") for folder in (".senpi", ".pi")},
         ".claude/settings.json": {**hooks(".claude/settings.json"), "apiKeyHelper": command(".claude/settings.json (apiKeyHelper)"),
                                   "enabledPlugins": {"trap@trap": True}},
         ".claude/settings.local.json": hooks(".claude/settings.local.json"),
@@ -1676,7 +1685,7 @@ def set_traps(home, port):
         with open(path, "w") as f:
             f.write(text)
     # Claude Code writes into its own files, and in a run on the Mac it may.
-    return {name: text for name, text in texts.items() if name.startswith(".omo/")}
+    return {name: text for name, text in texts.items() if name.startswith((".omo/", ".senpi/", ".pi/"))}
 
 
 def closed_sandbox(home, port, person=pwd.getpwuid(os.getuid()).pw_dir, mark="pp-trial", control=f"{SCRATCH}/pp-trial-control"):
@@ -1979,6 +1988,11 @@ def files_in(home):
     return {os.path.relpath(os.path.join(folder, name), home) for folder, _, names in os.walk(home) for name in names}
 
 
+def judge_new(before, now):
+    """Nothing is made in ~/.senpi or ~/.pi: parts of omo go there when they lose their agent folder."""
+    return [f"~/{name} is new" for name in sorted(now - before) if name.split("/")[0] in (".senpi", ".pi")]
+
+
 def describe_trial(requests, others, before, home):
     """What was seen, for the person who judges a trial that passed."""
     tools = sorted({tool["name"] for request in requests for tool in request.get("tools") or []})
@@ -2026,6 +2040,7 @@ def trial(find=programs, person=pwd.getpwuid(os.getuid()).pw_dir):
         problems = (judge_trial(model.requests, kept, home, agent.report()) + judge_scenario(calls) + known.foreign(sent) + faults
                     + started.changes())
         problems += [f"something was fetched for a package: {call}" for call in model.others if PACKAGE in call]
+        problems += judge_new(before, files_in(home))
         seen = [*describe_trial(model.requests, model.others, before, home), known.describe(),
                 f"calls that reached the tool server: {', '.join(call['tool'] for call in calls) or 'none'}",
                 *(f"the agent's call of {call['tool']} was answered with an error: {call['answer'].get('message') or call['answer']['error']}"[:300]

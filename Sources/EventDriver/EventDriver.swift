@@ -65,7 +65,7 @@ public final class EventDriver: InputBackend {
             at: request.target, in: permit.window, toClick: request.act == .click, expect: request.expect, until: permit.deadline
         )
         // After the first look, which can take seconds in which the person changes something themselves.
-        guard let before = desk.scene(), before.frontApp != nil else { throw .notDispatched(.humanPresent) }
+        guard let before = desk.scene(since: nil), before.frontApp != nil else { throw .notDispatched(.humanPresent) }
         guard let place = before.place(of: permit.window) else { throw .notDispatched(.staleElement) }
         guard place.isOnScreen, let start = place.start else { throw .notDispatched(.unsupported) }
         guard !memory.isPaused(place.app) else { throw .notDispatched(.clicksDisturbedPerson) }
@@ -100,7 +100,7 @@ public final class EventDriver: InputBackend {
         // Nothing below may say that nothing was dispatched, or another backend would do it again.
         let proof = await last.effect(until: min(clock.now + Self.settleTime, permit.deadline))
         try? await clock.sleep(until: watched)
-        let disturbed = before.disturbances(until: desk.scene(), by: permit.window.pid)
+        let disturbed = before.disturbances(until: desk.scene(since: before.focus.mark), by: permit.window.pid)
         if !disturbed.isEmpty { memory.pause(place.app) }
         if case .click = request.act { memory.note(view, wasIgnored: proof.isUnverified && disturbed.isEmpty) }
         return Delivery(proof: proof, guardReport: disturbed.isEmpty ? .clean : .violated(disturbed))

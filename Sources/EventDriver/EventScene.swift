@@ -6,8 +6,8 @@ import SystemKit
 
 /// Who is in front and how the windows lie, before and after an event.
 protocol EventDesk: Sendable {
-    /// Nil when it cannot be read.
-    func scene() -> EventScene?
+    /// With everybody who was in front since `mark`; without one, only with who is now. Nil when it cannot be read.
+    func scene(since mark: HumanFocusMark?) -> EventScene?
 }
 
 struct EventScene: Sendable {
@@ -18,11 +18,13 @@ struct EventScene: Sendable {
         let isOnScreen: Bool
     }
 
-    let frontApp: Int32?
+    let focus: HumanFocusTrail
     /// On every Space, in no order that is known.
     let windows: [WindowInfo]
     /// Those on the screen, from front to back.
     let order: [WindowRef]
+
+    var frontApp: Int32? { focus.current.frontApp }
 
     func place(of window: WindowRef) -> Place? {
         windows.first { $0.window == window }.map {
@@ -30,12 +32,13 @@ struct EventScene: Sendable {
         }
     }
 
-    /// What changed for the person. What cannot be read counts as changed. The person can have done it themselves in
-    /// this second, which nobody can tell apart.
+    /// What changed for the person, also if it is back by now: their keys of that moment went elsewhere. What cannot be
+    /// read counts as changed. The person can have done it themselves in this second, which nobody can tell apart.
+    /// `after` was taken since the mark of this one.
     func disturbances(until after: EventScene?, by pid: Int32) -> Set<Disturbance> {
-        guard let after, let frontApp, let frontNow = after.frontApp else { return [.activation, .windowOrder] }
+        guard let after, let frontApp else { return [.activation, .windowOrder] }
         var found: Set<Disturbance> = []
-        if frontApp != frontNow { found.insert(.activation) }
+        if after.focus.focuses.contains(where: { $0.frontApp != frontApp }) { found.insert(.activation) }
         let known = Set(order), behindBefore = othersBehind(pid), behindAny = behindBefore.values.reduce(into: Set()) { $0.formUnion($1) }
         for (window, others) in after.othersBehind(pid) {
             // A new window of the app, such as a dialog, may lie where one of its windows was.
@@ -58,7 +61,9 @@ struct EventScene: Sendable {
 struct LiveEventDesk: EventDesk {
     let services: SystemServices
 
-    func scene() -> EventScene? {
+    func scene(since mark: HumanFocusMark?) -> EventScene? {
+        // First, so that a change while the windows are read is in the history after the mark.
+        let focus = services.focus.trail(since: mark)
         guard let windows = try? services.catalog.windows(),
               let shown = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[CFString: Any]]
         else { return nil }
@@ -66,7 +71,7 @@ struct LiveEventDesk: EventDesk {
             guard let id = entry[kCGWindowNumber] as? UInt32, let pid = entry[kCGWindowOwnerPID] as? Int32 else { return nil }
             return WindowRef(pid: pid, windowID: id)
         }
-        return EventScene(frontApp: services.focus.trail(since: nil).current.frontApp, windows: windows, order: order)
+        return EventScene(focus: focus, windows: windows, order: order)
     }
 }
 

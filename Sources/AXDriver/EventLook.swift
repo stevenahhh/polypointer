@@ -34,6 +34,7 @@ public struct AXEventLook: Sendable {
             return try await driver.lanes.withTurn(for: window.pid, until: deadline) { turn in
                 try await turn.call(until: deadline) {
                     let (now, point) = try driver.lookForEvent(kind, at: place, on: target, in: window, expect: expect, mustBeUnchanged, after: first)
+                    driver.trail?.reach(.comparePlace)
                     guard abs(point.x - self.point.x) < 1, abs(point.y - self.point.y) < 1 else { throw Problem.stale }
                     return AXEventLook(
                         identity: identity, point: self.point, textsReadAt: now.texts == .compared ? now.textsReadAt : driver.clock.now, driver: driver, kind: kind, place: place, window: window, expect: expect,
@@ -69,7 +70,9 @@ extension AccessibilityDriver {
                 try await lanes.withTurn(for: window.pid, until: deadline) { turn in
                     try await turn.call(until: deadline) { [self] in
                         try? changes.subscribe { try calls.observeChanges(pid: window.pid, $0) }
+                        trail?.reach(.findWindow)
                         let ref = try reference(for: place, in: window, root: locate(window))
+                        trail?.reach(.findTarget)
                         guard let target = references.find(ref, in: window) else { throw Problem.stale }
                         let (first, point) = try lookForEvent(kind, at: place, on: target, in: window, expect: expect, mustBeUnchanged, after: nil)
                         return AXEventLook(
@@ -89,6 +92,7 @@ extension AccessibilityDriver {
         after first: LookBefore?
     ) throws -> (LookBefore, CGPoint) {
         do {
+            trail?.reach(.askControls)
             let element = try calls.attributes(of: target.element)
             if kind == .click, Self.menuRoles.contains(element.role) { throw Problem.unsupported }
             guard let around = try calls.attributes(of: target.window).frame, let frame = element.frame else { throw Problem.unsupported }

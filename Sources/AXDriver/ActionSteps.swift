@@ -24,8 +24,10 @@ extension AccessibilityDriver {
         _ operation: Operation, on target: Referenced, in window: WindowRef, expect: Condition?, mustBeUnchanged: Bool, after first: LookBefore? = nil
     ) throws -> LookBefore? {
         do {
+            trail?.reach(.readTarget)
             let gathered = Result { try facts(operation, target, expect, in: window, mustBeUnchanged, after: first?.basis) }
             if case .failure(let failure as AXCallFailure) = gathered, failure != .invalidElement { throw failure }
+            trail?.reach(.findWindowAgain)
             let root = try locate(window)
             if let told = target.told, told.isInWebContent != isInWebContent(target) { throw Problem.stale }
             try requireOutsideOfTabBar(target)
@@ -34,6 +36,7 @@ extension AccessibilityDriver {
             if case .press? = (try? gathered.get())?.act { needsCommands = maySendCommand(target) }
             if case .clickByEvent = operation { needsCommands = clickMaySendCommand(target) }
             if !operation.isByEvent, let section = first?.basis.section { try checkSection(section, of: target) }
+            trail?.reach(.checkTarget)
             // An element that is another one by now is stale, whatever else was wrong with it.
             let content = try check(target, root: root, evidence: (try? gathered.get())?.basis.evidence ?? [], mustBeUnchanged: mustBeUnchanged)
             guard let facts = try gathered.get() else { return nil }
@@ -41,6 +44,7 @@ extension AccessibilityDriver {
             let seen = try facts.seen(content)
             var needsMain = false
             let human: HumanState
+            trail?.reach(.askPerson)
             do {
                 human = try requireHumanElsewhere(root, pid: window.pid, needsCommands: needsCommands)
             } catch Problem.commandGoesElsewhere where makesWindowMain && first == nil && !operation.isByEvent {
@@ -50,7 +54,10 @@ extension AccessibilityDriver {
             }
             // An event waits for a ticket that asks for fresh texts and looks at the person once more. So nothing is asked
             // of the app after them.
-            if operation.isByEvent, let section = first?.basis.section { try checkSection(section, of: target) }
+            if operation.isByEvent, let section = first?.basis.section {
+                trail?.reach(.compareTexts)
+                try checkSection(section, of: target)
+            }
             return LookBefore(
                 act: facts.act, element: facts.element, basis: facts.basis, seen: seen, human: human, needsMain: needsMain, textsReadAt: clock.now)
         } catch let failure as AXCallFailure where failure == .invalidElement {

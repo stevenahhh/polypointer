@@ -1,5 +1,6 @@
 import CoreGraphics
 import SeatCore
+import SystemKit
 import Testing
 @testable import AXDriver
 
@@ -210,6 +211,31 @@ import Testing
         let first = try await look(at: .element(ref), mustBeUnchanged: true).get()
         app.change { $0.beforeEach[.focusedWindow] = { $0.change(11) { $0.value = .text("Final") } } }
         #expect(try await error(again(first)) == .notDispatched(.surroundingsChanged))
+    }
+
+    /// By a point, as `ProbeDriver events` clicks. The names say where it ended and what was there, and no text.
+    @Test(arguments: [(10, .comparePlace, nil), (nil, .whatIsThere, "nothing"), (FakeApp.humanWindow, .whatIsThere, "AXWindow")]
+        as [(Int32?, EventTrail.Check, String?)])
+    func theTrailNamesTheCheckThatRefused(hit: Int32?, last: EventTrail.Check, role: String?) async throws {
+        addCanvas()
+        let trail = EventTrail(clock: harness.clock)
+        let driver = AccessibilityDriver(
+            calls: app, windows: app, focus: harness.focus, lanes: harness.lanes, clock: harness.clock, trail: trail)
+        _ = try await within { try await driver.observe(FakeApp.leased) }
+        app.change { $0.hit = hit }
+        trail.begin()
+        let refusal = try await within { [clock = harness.clock] in
+            do throws(ActionError) {
+                let until = clock.now + Harness.timeout, point = Target.point(WindowPoint(x: 12, y: 25))
+                _ = try await driver.look(before: .click, at: point, in: FakeApp.leased, expect: nil, mustBeUnchanged: false, until: until).again(until: until)
+                return nil as ActionError?
+            } catch { return error }
+        }
+        #expect(refusal == (role == nil ? nil : .notDispatched(.staleElement)))
+        #expect(trail.steps.last?.check == last && trail.steps.last?.role == role, "\(trail.steps)")
+        #expect(!"\(trail.steps)".contains("Canvas"))
+        trail.reach(.whatIsThere, role: "AX my secret")
+        #expect(trail.steps.last?.role == "other")
     }
 
     @Test func aScrollIsProvenOnlyByThePositionOfTheBar() async throws {

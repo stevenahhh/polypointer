@@ -34,11 +34,11 @@ enum Fixture {
 
     static func request(
         label: String?, names: [String] = [], slot: Int = 0, intent: IntentKind = .click, reason: ConfirmationReason = .risk(.risky),
-        surroundings: Surroundings = .none, textsChanged: Bool = false, isNotProven: Bool = false
+        surroundings: Surroundings = .none, textsChanged: Bool = false
     ) -> ConfirmationRequest {
         ConfirmationRequest(
             seat: seat(slot), window: window, intent: intent, reason: reason, label: label, names: names,
-            surroundings: surroundings, isNotProven: isNotProven, textsChangedAfterApproval: textsChanged
+            surroundings: surroundings, textsChangedAfterApproval: textsChanged
         )
     }
 

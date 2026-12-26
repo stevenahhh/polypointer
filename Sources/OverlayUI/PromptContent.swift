@@ -73,8 +73,7 @@ struct PromptContent: Equatable {
             }
             leftOut = Self.leftOut(request.surroundings, text)
             gaps = Self.gaps(request, window, box.gaps).map { text($0) }
-            // One answer covers every plain link on the page, so the button does not say "once".
-            (deny, approve) = (text(.promptDeny), text(request.linkSite == nil ? .promptAllowOnce : .promptAllowLinks))
+            (deny, approve) = (text(.promptDeny), text(.promptAllowOnce))
         case .newApp(let app):
             title = text(.promptNewAppTitle)
             signer = Signer(label: text(.fieldSigner), value: names.signer(app.signer))
@@ -110,23 +109,19 @@ struct PromptContent: Equatable {
         count == 1 ? text(.promptWaitingOne) : text(.promptWaitingMore, String(count))
     }
 
-    /// Why the prompt appears again, what the action does, and how sure it is what the target is.
+    /// Why the prompt appears again, and what the action does.
     private static func reasons(_ request: ConfirmationRequest, gaps: Set<Message>) -> [Message] {
         let isNameMissing = !gaps.isDisjoint(with: [.fieldTarget, .fieldAlso])
         // The agent may have gone to the same button of another item, so this speaks only of the earlier approval.
         var reasons: [Message] = request.textsChangedAfterApproval ? [.promptTextsChanged] : []
-        var isEffectUnknown = request.isNotProven
+        var isEffectUnknown = false
         switch request.reason {
         case .risk(.risky): reasons.append(.promptRisky)
         case .risk(.unclassified), .risk(.safe): isEffectUnknown = true
         case .pointerTakeover: reasons.append(.promptTakeoverNote)
-        case .followLinks: reasons.append(.promptLinksNote)
         }
         let isUnnamed = isNameMissing && request.names.isEmpty
-        // Of a target that is not proven even the name can be wrong, if it has one. One sentence says both. The key that
-        // stands in the box for a target without a name is none.
-        let isNameInDoubt = request.isNotProven && !isUnnamed && !request.isUnnamed
-        if isEffectUnknown { reasons.append(isNameInDoubt ? .promptNotProven : .promptUnclassified) }
+        if isEffectUnknown { reasons.append(.promptUnclassified) }
         if isNameMissing { reasons.append(isUnnamed ? .targetUnnamed : gaps.contains(.fieldTarget) ? .targetFirstUnnamed : .targetOneUnnamed) }
         return reasons
     }
@@ -140,8 +135,7 @@ struct PromptContent: Equatable {
             .init(label: .fieldAlso, style: .control, raws: Array(request.names.dropFirst())),
         ]
         let nearby: Message = isDrag ? .fieldDragEnds : isOne ? .fieldNearby : .fieldNearbySeveral, around = request.surroundings
-        let site: [AppBox.Field] = request.linkSite.map { [.init(label: .fieldSite, raws: [$0])] } ?? []
-        return targets + site + [
+        return targets + [
             .init(label: nearby, style: .nearby, raws: around.texts ?? [], hiddenValues: around.hiddenValues),
             .init(label: .fieldApp, raws: [window?.appName]), .init(label: .fieldWindow, style: .window, raws: [window?.title]),
         ]
@@ -188,11 +182,8 @@ extension Display {
 }
 
 private extension ConfirmationRequest {
-    var linkSite: String? { if case .followLinks(let site) = reason { site } else { nil } }
-
     var title: Message {
-        guard linkSite == nil else { return .promptLinksTitle }
-        return switch intent {
+        switch intent {
         case .click: reason == .pointerTakeover ? .promptPointerClickTitle : .promptClickTitle
         case .hover: .promptHoverTitle
         case .typeText: .promptTypeTextTitle

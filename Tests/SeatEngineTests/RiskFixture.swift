@@ -33,7 +33,6 @@ struct RiskControl: Sendable, CustomTestStringConvertible {
         var asksPassword = false
         var asksPayment = false
         var defaultLabel: String?
-        var opensAddress = false
     }
 
     let label: String?
@@ -71,7 +70,6 @@ extension RiskControl {
         + outsideOfDialogs + closingSigns + severalEffects
 
     private static let payment = Form(asksPayment: true)
-    private static let search = Form(defaultLabel: "검색", opensAddress: true)
 
     static let korean: [RiskControl] = [
         .init(label: "보내기", isRisky: true),
@@ -148,11 +146,9 @@ extension RiskControl {
         .init(label: "Continue", isRisky: true, traits: [.form], form: payment, why: "a script pays when it is clicked"),
         .init(label: "Save", isRisky: true, traits: [.form], submits: true, form: Form(asksPassword: true), why: "changes how the owner signs in"),
         .init(label: "댓글 등록", isRisky: true, traits: [.form], submits: true, form: Form()),
-        .init(label: "검색", isRisky: false, traits: [.form, .defaultButton], submits: true, form: search),
         .init(label: "검색", isRisky: true, traits: [.form], submits: true, form: Form(), why: "no address is written, so a script may send it"),
-        .init(label: "Save", isRisky: true, traits: [.form], submits: true, form: Form(opensAddress: true), why: "the address can save"),
         .init(label: "Nickname", role: "textfield", act: .press("Return"), isRisky: true, traits: [.form],
-              form: Form(defaultLabel: "Save", opensAddress: true), why: "Return presses Save"),
+              form: Form(defaultLabel: "Save"), why: "Return presses Save"),
         .init(label: "Card number", role: "textfield", isRisky: false, traits: [.form], form: payment, why: "a click only puts the caret into it"),
         .init(label: "Cancel", isRisky: false, traits: [.form], form: payment, isRealDialog: true, why: "leaves a dialog that asks for a card"),
         .init(label: "닫기", isRisky: false, traits: [.form], form: Form(asksPassword: true), isRealDialog: true, why: "leaves a dialog that asks for a password"),
@@ -184,7 +180,6 @@ extension RiskControl {
         .init(label: "Send", act: .press("Space"), isRisky: true, traits: [.shortcut]),
         .init(label: "삭제", act: .press("Enter"), isRisky: true, traits: [.shortcut]),
         .init(label: "이름", role: "textfield", act: .press("Return"), isRisky: true, traits: [.shortcut, .form], form: Form(asksPayment: true, defaultLabel: "결제하기")),
-        .init(label: "Search", role: "textfield", act: .press("Return"), isRisky: false, traits: [.shortcut, .form], form: search),
         .init(label: "본문", role: "textfield", act: .press("Backspace"), isRisky: false, traits: [.shortcut], why: "one character of a text"),
         .init(label: "Inbox", role: "AXTable", act: .press("ArrowDown"), isRisky: false, traits: [.shortcut]),
         .init(label: "Name", role: "textfield", act: .press("Tab"), isRisky: false, traits: [.shortcut]),

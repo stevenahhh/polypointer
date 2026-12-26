@@ -31,12 +31,12 @@ struct RenderTests {
 
     private func action(
         _ language: String, _ texts: Surroundings? = nil, label: String? = nil, names: [String] = [], intent: IntentKind = .click,
-        reason: ConfirmationReason = .risk(.risky), textsChanged: Bool = false, isNotProven: Bool = false
+        reason: ConfirmationReason = .risk(.risky), textsChanged: Bool = false
     ) -> PromptSubject {
         let typical = language == "ko" ? ["홍길동", "디자인팀", "2026년 하반기 제안서"] : ["Alice Kim", "Design team", "Proposal 2026"]
         return .action(Fixture.request(
             label: label ?? (language == "ko" ? "삭제" : "Delete"), names: names, intent: intent, reason: reason,
-            surroundings: texts ?? Surroundings(typical), textsChanged: textsChanged, isNotProven: isNotProven
+            surroundings: texts ?? Surroundings(typical), textsChanged: textsChanged
         ))
     }
 
@@ -50,9 +50,6 @@ struct RenderTests {
                 prompt(action($0), $0, state: PromptState(isSettled: true, refusedClicks: 1, waiting: 2))
             },
             Picture.row("Click with an unknown effect", "prompt-unclassified") { prompt(action($0, reason: .risk(.unclassified)), $0) },
-            Picture.row("Not proven what the target does", "prompt-not-proven") {
-                prompt(action($0, reason: .risk(.unclassified), isNotProven: true), $0)
-            },
             Picture.row("A hidden value, four texts left out", "prompt-left-out") {
                 let texts = $0 == "ko" ? ["금액: 50,000원", "비밀번호", "받는 사람: 홍길동"] : ["Amount: 50,000", "PIN", "To: Alice Kim"]
                 return prompt(action($0, Surroundings(texts, hiddenValues: [1], leftOut: 4), label: $0 == "ko" ? "이체" : "Transfer"), $0)
@@ -183,7 +180,7 @@ struct RenderTests {
         }
         func tallest(_ language: String, names: [String] = []) -> PromptSubject {
             let texts = Surroundings(["Alice Kim", "Design team", "Proposal 2026"], leftOut: 4)
-            return action(language, texts, label: Self.endings(language)[0], names: names, reason: .pointerTakeover, textsChanged: true, isNotProven: true)
+            return action(language, texts, label: Self.endings(language)[0], names: names, reason: .pointerTakeover, textsChanged: true)
         }
         try Picture.sheet("prompts-long-names", rows: [
             Picture.row("The dangerous word stands at the end", "prompt-ending") { prompt(one($0), $0, title: Self.longKorean) },
@@ -212,7 +209,7 @@ struct RenderTests {
             let controls = isKorean ? ["이체", "수취인 저장", "영수증 인쇄"] : ["Transfer", "Save recipient", "Print receipt"]
             return action(
                 language, Surroundings(texts, leftOut: 1), label: controls[0], names: Array(controls.prefix(names)),
-                reason: isTall ? .pointerTakeover : .risk(.risky), textsChanged: isTall, isNotProven: isTall
+                reason: isTall ? .pointerTakeover : .risk(.risky), textsChanged: isTall
             )
         }
         func small(_ subject: PromptSubject, _ language: String) -> NSView {
@@ -241,7 +238,7 @@ struct RenderTests {
         func takeover(again: Bool, names: [String] = []) -> PromptSubject {
             .action(Fixture.request(
                 label: raw, names: names, reason: .pointerTakeover,
-                surroundings: Surroundings([raw, raw, raw], hiddenValues: [2], leftOut: 12), textsChanged: again, isNotProven: again
+                surroundings: Surroundings([raw, raw, raw], hiddenValues: [2], leftOut: 12), textsChanged: again
             ))
         }
         let app = PromptSubject.newApp(Fixture.app(.team(identifier: raw, team: raw), name: raw, path: raw))

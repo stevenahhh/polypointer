@@ -124,13 +124,9 @@
 "announce.resumed" = "Agents can act again.";
 "prompt.newApp.title" = "Let this app connect agents?";
 "prompt.resume.title" = "Resume all agents?";
-"prompt.links.title" = "%1$@ wants to open links on this site";
-"prompt.links.note" = "It can open plain links here without asking again until the page changes. Some act as soon as they open, such as logging out.";
-"prompt.allowLinks" = "Allow Links";
 "prompt.paused.title" = "Allow agents to click in this app again?";
 "prompt.risky" = "This may delete, pay for or send something.";
 "prompt.unclassified" = "Polypointer cannot tell what this does.";
-"prompt.notProven" = "Polypointer cannot tell what this does.\nIt may be something other than its name says.";
 "prompt.takeover.note" = "Keep your hands off the mouse and keyboard until it is done. Any input ends it.";
 "prompt.textsChanged" = "You approved one like this, but the texts around it changed, so it was not done. Check which item this is.";
 "prompt.newApp.setUp" = "Allow only if you set this up yourself.";
@@ -167,7 +163,6 @@
 "field.nearby.drag" = "Start or end";
 "field.app" = "App";
 "field.window" = "Window";
-"field.site" = "Site";
 "nearby.none" = "The app gives no further text.";
 "nearby.leftOut" = "The app has more that is not shown here.";
 "nearby.hidden" = "(value hidden)";

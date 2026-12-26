@@ -103,7 +103,7 @@ enum TargetAnswer: Sendable {
 struct TargetFacts: Sendable {
     enum Form: Sendable {
         case none, unknown
-        case known(asksPassword: Bool?, asksPayment: Bool?, defaultButtonLabel: String?, opensAddress: Bool? = nil)
+        case known(asksPassword: Bool?, asksPayment: Bool?, defaultButtonLabel: String?)
     }
 
     var identity: String
@@ -127,13 +127,6 @@ struct TargetFacts: Sendable {
     var form = Form.unknown
     /// The other controls that the same press sets off, all of them; empty only when the driver looked.
     var alsoActs: [TargetFacts]?
-    /// Only from a driver that works by proof.
-    var unproven: RiskTarget.Unproven?
-    var site: String?
-    var onlyOpensLink = false
-    var linkAddress: String?
-    var linkTitle: String?
-    var pageLoad: String?
 }
 
 extension TargetFacts {
@@ -160,8 +153,8 @@ extension RiskTarget {
         let form: Form? = switch facts.form {
         case .none: nil
         case .unknown: Form(asksPassword: true, asksPayment: true, defaultButtonLabel: nil)
-        case .known(let password, let payment, let button, let opensAddress):
-            Form(asksPassword: password ?? true, asksPayment: payment ?? true, defaultButtonLabel: button, opensAddress: opensAddress ?? false)
+        case .known(let password, let payment, let button):
+            Form(asksPassword: password ?? true, asksPayment: payment ?? true, defaultButtonLabel: button)
         }
         self.init(
             identity: facts.identity, role: facts.role, roleOrigin: facts.roleOrigin ?? .page,
@@ -170,9 +163,8 @@ extension RiskTarget {
             inItem: facts.inItem.map { $0 ? .yes : .no } ?? .unknown,
             inDialogOrBar: facts.inDialogOrBar.map { $0 ? .yes : .no } ?? .unknown,
             isSecure: facts.isSecure ?? true, isDefaultButton: facts.isDefaultButton ?? true, submitsForm: facts.submitsForm ?? true,
-            form: form, alsoActs: facts.alsoActs?.map { RiskTarget($0) }, unproven: facts.unproven,
-            mayBeSecret: facts.mayBeSecret, surroundingsWithValues: facts.surroundingsWithValues,
-            site: facts.site, onlyOpensLink: facts.onlyOpensLink, linkAddress: facts.linkAddress, linkTitle: facts.linkTitle, pageLoad: facts.pageLoad
+            form: form, alsoActs: facts.alsoActs?.map { RiskTarget($0) },
+            mayBeSecret: facts.mayBeSecret, surroundingsWithValues: facts.surroundingsWithValues
         )
     }
 }

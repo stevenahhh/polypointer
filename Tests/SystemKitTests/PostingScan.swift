@@ -40,7 +40,7 @@ enum PostingScan {
 
     /// The object files of each module in Sources, from the build that these tests come from.
     static func builtFiles(of module: String) throws -> [String] {
-        // From .build/.../Products/Debug/GuardKitTests.xctest to the folders of the modules.
+        // From .build/.../Products/Debug/SystemKitTests.xctest to the folders of the modules.
         let products = Bundle(for: FakeClock.self).bundleURL.deletingLastPathComponent()
         let build = products.deletingLastPathComponent().deletingLastPathComponent()
             .appending(path: "Intermediates.noindex/Polypointer.build").appending(path: products.lastPathComponent)
@@ -100,7 +100,7 @@ enum PostingScan {
     /// Whoever posts elsewhere goes round the guard. ProbeDriver is not part of the product; its files that
     /// post are named.
     @Test func nobodyElsePosts() throws {
-        let allowed: Set = ["GuardKit/SystemHands.o", "ProbeDriver/SyntheticInput.o"]
+        let allowed: Set = ["ProbeDriver/SyntheticInput.o"]
         var root = URL(filePath: #filePath)
         for _ in 0..<3 { root.deleteLastPathComponent() }
         var found: Set<String> = []
@@ -109,7 +109,7 @@ enum PostingScan {
             #expect(!files.isEmpty, "no built file of \(module) was found, so nothing is known about it")
             found.formUnion(try PostingScan.finds(in: files).map { module + "/" + URL(filePath: $0).lastPathComponent })
         }
-        #expect(found.contains("GuardKit/SystemHands.o"), "it sees the one that may")
+        #expect(found.contains("ProbeDriver/SyntheticInput.o"), "it sees the one that may")
         #expect(found.subtracting(allowed) == [])
     }
 }

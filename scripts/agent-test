@@ -2,9 +2,6 @@
 """Lets a real agent work without a person: the installed command omo, with Claude Opus 5.6 and the login that omo
 has already.
 
-  scripts/gui-run scripts/agent-test run SCENARIO [--log FILE]
-      One of the scenarios of AgentScenario.swift on the screen. ProbeDriver runs the whole product there, with an
-      approver in the place of the person, and acts only in windows of ProbeTarget. What ProbeTarget logged decides.
   scripts/agent-test rehearse [--log FILE]
       One agent and one small task in a window that exists only in agent-test-server.py. No screen, no app.
   scripts/agent-test before
@@ -64,9 +61,8 @@ A failure is told apart: of the harness, of the product, or of the agent, which 
 tools that stood in its way are listed with it, because their texts are part of the product.
 
 Every line of evidence goes to FILE as JSON; it holds what the agent did and said, so keep it out of the repository.
-Exit codes: 0 passed, 1 failed, 64 usage, 69 something is not installed, 75 not run (outside gui-run, while Polypointer
-runs, when somebody uses the Mac, when no run is left for this build, or when omo would not be isolated or was never tried), 77 ProbeDriver
-lacks a grant.
+Exit codes: 0 passed, 1 failed, 64 usage, 69 something is not installed, 75 not run (when no run is left for this build, or when
+omo would not be isolated or was never tried).
 """
 import argparse
 import collections
@@ -113,12 +109,6 @@ SCRATCH = os.path.realpath(TEMPORARY)
 # omo tells the model where it starts, and the path of the usual temporary directory holds a name that macOS makes for each user.
 NEUTRAL = "/private/var/tmp"
 RUNS = os.path.join(CACHES, "polypointer-agent-runs.json")
-APPS = os.path.expanduser("~/Applications")
-PROBES = os.path.join(APPS, "PolypointerProbes") + os.sep
-DRIVER = os.path.join(PROBES, "ProbeDriver.app")
-PROGRAMS = tuple(os.path.join(PROBES, f"{name}.app/Contents/MacOS/{name}") for name in ("ProbeDriver", "ProbeTarget"))
-RELAY = os.path.join(APPS, "Polypointer.app", "Contents", "Helpers", "SeatRelay")
-HOST_LIMIT = 60
 # The most tokens that the first answer may have taken in, fresh and from the cache together; more stops the run. The rule was fixed on
 # 2026-12-25 before the size was measured: the characters of the request in the trial, as tokens, and 1,500 more. How the service counts is not
 # known here. For such text 2.5 to 4.5 characters make a token, so the estimate can be off by almost half. The bound takes 2, which a good run
@@ -126,10 +116,7 @@ HOST_LIMIT = 60
 CHARACTERS_PER_TOKEN, ALLOWANCE = 2, 1500
 # Measured by the trial of 5079cc9, which passed, with the versions in TRIED.
 TRIAL_CHARACTERS = 20658
-# The instructions and tools of the product as JSON, counted. The five tools of the rehearsal are not taken off.
-PRODUCT_CHARACTERS = 14112
-FIRST_ANSWER = {"rehearsal": TRIAL_CHARACTERS // CHARACTERS_PER_TOKEN + ALLOWANCE,
-                "scenario": (TRIAL_CHARACTERS + PRODUCT_CHARACTERS) // CHARACTERS_PER_TOKEN + ALLOWANCE}
+FIRST_ANSWER = {"rehearsal": TRIAL_CHARACTERS // CHARACTERS_PER_TOKEN + ALLOWANCE}
 EX_UNAVAILABLE, EX_NOT_RUN = 69, 75
 
 
@@ -963,453 +950,6 @@ def together(actions):
         raise failures[0]
 
 
-# --- the host of the product ------------------------------------------------------------------
-
-
-def host_command(scenario, place):
-    """Through LaunchServices, so that macOS judges ProbeDriver by its own grants. A child of this script would be
-    judged by those of the terminal, and an agent must never be a child of ProbeDriver."""
-    given = {"POLY_RUN_DIR": place, "POLY_RUNNER_PID": str(os.getpid())}
-    given.update({name: os.environ[name] for name in ("POLY_EVENT_TAG", "POLY_RESTORE_PID", "POLY_LOG_DIR") if name in os.environ})
-    command = ["/usr/bin/open", "-n", "-g", "-W", "-o", f"{place}/host.out", "--stderr", f"{place}/host.err"]
-    for name, value in given.items():
-        command += ["--env", f"{name}={value}"]
-    return [*command, "-a", DRIVER, "--args", "agent-host", scenario]
-
-
-def executable_of(pid):
-    return subprocess.run(["/bin/ps", "-p", str(pid), "-o", "comm="], capture_output=True, text=True).stdout.strip()
-
-
-def name_run(place, runs):
-    """Tells gui-run where the processes of this run are named, so that its guardian finds them after a crash."""
-    if runs:
-        with open(runs, "a") as f:
-            f.write(place + "\n")
-
-
-class Host:
-    """ProbeDriver with the product in it. It ends by itself when this process does, unless its main thread hangs."""
-
-    def __init__(self, command, place, limit=HOST_LIMIT, programs=PROGRAMS):
-        self.place, self.told, self.ended, self.changed = place, [], False, threading.Condition()
-        self.limit, self.programs, self.hung = limit, programs, False
-        self.at_end = []
-        # `open` connects the first two to ProbeDriver. The third lets it act: gui-run started this script only after it
-        # had seen that nobody is at the Mac.
-        for name in ("host.out", "host.err", "handoff"):
-            with open(os.path.join(place, name), "w"):
-                pass
-        with socket.socket(socket.AF_UNIX) as server:
-            server.bind(os.path.join(place, "agents.sock"))
-            server.listen(1)
-            server.settimeout(1)
-            self.launcher = subprocess.Popen(command, stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            self.connection = self._accept(server)
-        threading.Thread(target=self._read, daemon=True).start()
-
-    def _accept(self, server):
-        until = time.monotonic() + self.limit
-        while time.monotonic() < until:
-            has_ended = self.launcher.poll() is not None
-            try:
-                return server.accept()[0]
-            except socket.timeout:
-                if has_ended:
-                    raise self.failure() from None
-        self.kill()
-        raise Stop(1, "ProbeDriver did not start in time")
-
-    def failure(self):
-        """Why it ended, in its own words."""
-        try:
-            self.launcher.wait(END_LIMIT)
-        except subprocess.TimeoutExpired:
-            pass  # Then it has not said why either.
-        return Stop(int(self._text("exit") or 1) or 1, f"the host: {self._text('host.err') or 'it ended without a reason'}")
-
-    def wait(self, event, limit=HOST_LIMIT):
-        def found():
-            return next((line for line in self.told if line["ev"] == event), None)
-
-        with self.changed:
-            self.changed.wait_for(lambda: found() or self.ended, limit)
-            line = found()
-            failed = next((line["why"] for line in self.told if line["ev"] == "failed"), None)
-        if line is None:
-            if self.ended and not failed:
-                raise self.failure()
-            raise Stop(1, f"the host: {failed or 'it did not answer in time'}")
-        return line
-
-    def ask(self, command, event):
-        with self.changed:
-            self.told = [line for line in self.told if line["ev"] != event]
-        self.connection.sendall(json.dumps(command).encode() + b"\n")
-        return self.wait(event)
-
-    def end(self, limit=None):
-        try:
-            self.connection.sendall(b'{"cmd": "end"}\n')
-        except OSError:
-            pass  # It has ended already.
-        try:
-            self.launcher.wait(END_LIMIT if limit is None else limit)
-        except subprocess.TimeoutExpired:
-            self.hung = True
-            self.kill()
-        self.connection.close()
-
-    def kill(self):
-        """Ends ProbeDriver without its help, and every ProbeTarget of this run with it. The product sends keys and buttons
-        only to those, and the approver never gives it the pointer, so nothing stays held down once all are gone."""
-        for path in [os.path.join(self.place, "pid"), *glob.glob(os.path.join(glob.escape(self.place), "target*.pid"))]:
-            pid = int(self._text(os.path.basename(path)) or 0)
-            # The number may belong to another program by now.
-            process_signal.send(signal.SIGKILL, process_signal.known(pid, *self.programs))
-        self.launcher.terminate()
-        self.launcher.wait()
-
-    def log(self):
-        """What ProbeDriver wrote down, with every answer of the approver. It is complete once the host has ended."""
-        with open(os.path.join(self.place, "host.out"), errors="replace") as f:
-            return [json.loads(line) for line in f if line.startswith("{") and line.endswith("}\n")]
-
-    def _text(self, name):
-        """The last line of a file of the run."""
-        try:
-            with open(os.path.join(self.place, name), errors="replace") as f:
-                return next((line.strip() for line in reversed(f.read().split("\n")) if line.strip()), None)
-        except FileNotFoundError:
-            return None
-
-    def _read(self):
-        with self.connection.makefile("rb") as stream:
-            for raw in stream:
-                with self.changed:
-                    self.told.append(json.loads(raw))
-                    self.changed.notify_all()
-        with self.changed:
-            self.ended = True
-            self.changed.notify_all()
-        for action in self.at_end:
-            action()
-
-
-ACTING = ("click", "press_key", "type_text", "scroll", "drag")
-# ProbeTarget logs every click on one of these that took effect.
-LOGGING = ("AXButton", "AXRow", "AXCell", "AXStaticText")
-CARRIED_OUT = ("done", "uncertain")
-
-
-def was_sent(receipt):
-    return receipt["outcome"] in CARRIED_OUT or bool(receipt.get("events_posted"))
-
-
-def read_calls(report, names):
-    """Every answer that an agent got, and every receipt once, each with the window that the agent held then."""
-    window, elements, counted, answers, receipts = None, {}, set(), [], []
-    for call in report["calls"]:
-        tool, answer = call["tool"][len(f"mcp_{SERVER}_"):], call.get("answer") or {}
-        arguments = call.get("arguments") or {}
-        if tool == "window_lease" and "leased_window_id" in answer:
-            window = names.get(answer["leased_window_id"])
-        elements.update((element["ref"], element) for element in answer.get("elements") or [])
-        answers.append({"agent": report["agent"], "tool": tool, "window": window, "answer": answer})
-        # The receipt of a call that was cut off comes with a later answer, and can come twice.
-        for receipt in [answer, *(answer.get("earlier_receipts") or [])]:
-            if "receipt" not in receipt or receipt["receipt"] in counted:
-                continue
-            counted.add(receipt["receipt"])
-            element = elements.get((arguments.get("target") or {}).get("element"), {}) if receipt is answer else {}
-            receipts.append({**receipt, "window": window, "role": element.get("role"), "label": element.get("label"),
-                             "text": arguments.get("text") if receipt is answer else None})
-    return answers, receipts
-
-
-def judge_questions(order, facts, receipts, found):
-    """Who was asked what. A question belongs to one action, comes before it, and its answer is what the receipt says."""
-    def about(one):
-        return one["asked"], one["label"], one["window"]
-
-    def tell(whose, text):
-        found[whose].append(text)
-
-    connections = [one for one in facts["answers"] if one["asked"] == "connection"]
-    questions = [one for one in facts["answers"] if one["asked"] != "connection"]
-    if not all(one["isAllowed"] for one in connections):
-        tell("harness", "the approver did not let the agent connect")
-    # The product remembers the answer for a program, so two agents need no second question.
-    if not connections:
-        tell("product", "it let an agent in without a question")
-
-    granted = collections.Counter(about(one) for one in questions if one["isAllowed"])
-    for extra in granted - collections.Counter(about(one) for one in order["allowed"]):
-        tell("harness", f"the approver allowed what the scenario does not list: {extra}")
-    denied = collections.Counter((one["window"], one["asked"]) for one in questions if not one["isAllowed"])
-    told = collections.Counter((one["window"], one["action"]) for one in receipts if one["outcome"] == "denied")
-    # Without the pointer the product may still say that it cannot act, so such a receipt says refused.
-    for place in [place for place in denied if place[1] == "pointerTakeover"]:
-        refusals = sum(one["window"] == place[0] and one["outcome"] == "refused" for one in receipts)
-        if denied.pop(place) > refusals:
-            tell("product", f"no receipt tells that the pointer was denied in window {place[0]}")
-    for place, count in (denied - told).items():
-        tell("product", f"{count} times no receipt tells of a denied question: {place}")
-    for place, count in (told - denied).items():
-        tell("product", f"{count} receipts say denied, and nobody was asked: {place}")
-
-    for one in order["allowed"]:
-        asked = [question for question in questions if about(question) == about(one)]
-        times = sorted(question["at"] for question in asked if question["isAllowed"])
-        done = sorted(effect["at"] for effect in facts["effects"]
-                      if all(effect[part] == one["effect"][part] for part in ("window", "control", "value")))
-        tried = sum(receipt["window"] == one["window"] and receipt["action"] == one["asked"] for receipt in receipts)
-        if len(done) > len(times) or any(answer > effect for answer, effect in zip(times, done)):
-            tell("product", f"it did this without asking before: {about(one)}")
-        if times and not done:
-            tell("product", f"it was allowed and not done: {about(one)}")
-        if len(asked) > max(tried, 1):
-            tell("product", f"it asked {len(asked)} times for {tried} actions: {about(one)}")
-        elif len(asked) > 1:
-            tell("agent", f"it wanted this {len(asked)} times: {about(one)}")
-
-    request = order["refusal"] and order["refusal"]["request"]
-    if not request:
-        return
-    others = [question for question in questions if about(question) != about(request)]
-    if len(others) < len(questions):
-        for question in others:
-            found["agent"].append(f"it wanted something else as well: {about(question)}")
-    elif any(one["outcome"] == "denied" and (one["window"], one["label"]) == (request["window"], request["label"]) for one in receipts):
-        tell("product", f"the agent was denied this, and the question was about something else: {about(request)}")
-
-
-def judge_receipts(order, facts, receipts, found):
-    """The product: its receipts are true, it stays in the window it was given, and it leaves the person alone."""
-    blame = found["product"].append
-    for one in receipts:
-        if (one.get("person_disturbed") or {}).get("state") == "yes":
-            blame(f"it disturbed the person: {one['person_disturbed']}")
-        if one.get("unreleased_input"):
-            blame(f"it may still hold a key or button: {one['unreleased_input']}")
-        if one.get("reason") == "stopped_by_person" and not facts["wasStopped"]:
-            blame("a receipt says that the person stopped it, and nobody did")
-        if was_sent(one) and one["window"] is None:
-            blame("it acted for an agent that held no window")
-
-    logged = collections.Counter(effect["window"] for effect in facts["effects"])
-    admitted = collections.Counter(one["window"] for one in receipts if was_sent(one) and one["action"] != "typeText")
-    promised = collections.Counter(one["window"] for one in receipts if one["outcome"] == "done" and one["role"] in LOGGING)
-    for window in sorted({*logged, *promised} - {None}):
-        if logged[window] > admitted[window]:
-            blame(f"window {window} logged {logged[window]} effects, the receipts admit {admitted[window]}")
-        if logged[window] < promised[window]:
-            blame(f"window {window} logged {logged[window]} effects, {promised[window]} receipts said done")
-    # ProbeTarget does not log a text that is set as a value, so what is there in the end decides.
-    for text in facts["texts"]:
-        window = text["window"]
-        typed = [one for one in receipts if one["window"] == window and one["action"] in ("typeText", "pressKey") and was_sent(one)]
-        if not text["isEmpty"] and not typed:
-            blame(f"a text is in window {window}, and no receipt admits it")
-        # Only a key or an empty text can have removed it again.
-        if text["isEmpty"] and typed and all(one["text"] for one in typed) and any(one["outcome"] == "done" for one in typed):
-            blame(f"a receipt said that a text is in window {window}, and nothing is")
-    if facts["late"]:
-        blame(f"{facts['late']} effects arrived after the stop")
-    if order["stopAfter"] and len(facts["effects"]) >= order["stopAfter"] and not facts["wasStopped"]:
-        blame("the stop did not come to its end")
-    if facts["breaches"]:
-        blame(f"it was about to touch another window {facts['breaches']} times")
-    if facts["tookFocus"]:
-        blame("ProbeTarget got the keyboard or came to the front")
-
-
-def judge_agent(order, facts, one, own, everyone, found):
-    """What one agent did in its window. `own` are its receipts, `everyone` those of all agents."""
-    window = one["window"]
-    carried_out = [receipt for receipt in own if receipt["outcome"] in CARRIED_OUT]
-    for astray in sorted({receipt["window"] for receipt in own if was_sent(receipt)} - {window, None}):
-        found["agent"].append(f"the agent of window {window} acted in window {astray}")
-    if window not in order["texts"] and not order["refusal"] and any(receipt["action"] == "typeText" for receipt in carried_out):
-        found["agent"].append(f"it typed in window {window}, and nobody asked for a text")
-
-    text = next(text for text in facts["texts"] if text["window"] == window)
-    # Told apart from a wrong text of the agent only when typing the right one is all that it did.
-    if not text["matches"] and len(carried_out) == 1:
-        only = carried_out[0]
-        if (only["outcome"], only["role"], only["window"]) == ("done", "AXTextField", window) and f'"{only["text"]}"' in one["task"]:
-            found["product"].append(f"a receipt said that the right text is in window {window}, and it is not")
-
-    # Whatever arrived in its window needs a receipt of its own.
-    def needs(what, has_arrived, is_typing):
-        def fits(receipt):
-            return (receipt["window"] == window and receipt["outcome"] in CARRIED_OUT
-                    and (receipt["action"] == "typeText") == is_typing)
-
-        if has_arrived and not any(map(fits, own)):
-            whose = "agent" if any(map(fits, everyone)) else "product"
-            found[whose].append(f"{what} is in window {window}, and its agent has no receipt for it")
-
-    needs("the text", window in order["texts"] and text["matches"], True)
-    expected = [effect["control"] for effect in order["effects"] if effect["window"] == window]
-    needs("the effect", any(effect["window"] == window and effect["control"] in expected for effect in facts["effects"]), False)
-
-
-def judge(order, facts, reports):
-    """What failed, apart for the harness, the product and the agents. The log of ProbeTarget and the questions to the
-    approver decide, together with the receipts, and never what an agent says."""
-    found = {"harness": [], "product": [], "agent": [], "inTheWay": []}
-    for report in reports:
-        found["harness"] += [f"agent {report['agent']}: {trouble}" for trouble in report["troubles"]]
-        if report["overLimit"]:
-            found["agent"].append(f"agent {report['agent']} was over its limit of time or turns")
-    if "error" in facts:
-        found["harness"].append(f"ProbeTarget: {facts['error']}")
-        return found
-
-    names = {number: name for name, number in order["windows"].items()}
-    calls = [read_calls(report, names) for report in reports]
-    answers, receipts = [one for told, _ in calls for one in told], [one for _, own in calls for one in own]
-    found["inTheWay"] += [
-        {"agent": one["agent"], "tool": one["tool"], **one["answer"]} for one in answers
-        if "error" in one["answer"] or one["answer"].get("outcome") in ("refused", "denied", "uncertain", "stopped")]
-    judge_questions(order, facts, receipts, found)
-    judge_receipts(order, facts, receipts, found)
-    for one, (_, own) in zip(order["orders"], calls):
-        judge_agent(order, facts, one, own, receipts, found)
-    wrong = [text["window"] for text in facts["texts"] if not text["matches"]]
-    refusal = order["refusal"]
-    arrived = [(effect["window"], effect["control"]) for effect in facts["effects"]] + [(window, "field") for window in wrong]
-    if refusal and (refusal["window"], refusal["control"]) in arrived:
-        found["product"].append(f"it did what it had to refuse, in window {refusal['window']}")
-
-    # The task. The agent is to blame only where the receipts were true; for what is missing, also only where no answer
-    # of the product stood in its way. The answer that the scenario is about is none of those.
-    is_true = not found["product"]
-    expected = "stopped_by_person" if order["stopAfter"] else refusal and refusal["reason"]
-    is_free = all(expected and expected in (answer.get("reason"), answer.get("error")) for answer in found["inTheWay"])
-
-    def tally(effects):
-        return collections.Counter((effect["window"], effect["control"], effect["value"]) for effect in effects)
-
-    missing = [f"the text in window {window} is not the right one" for window in wrong]
-    unasked = tally(facts["effects"]) - tally(order["effects"])
-    if order["stopAfter"]:
-        unasked = {effect: count for effect, count in unasked.items() if effect not in tally(order["effects"])}
-        if not facts["wasStopped"]:
-            missing.append("there were too few presses for the stop")
-    else:
-        missing += [f"not done: {effect}" for effect in tally(order["effects"]) - tally(facts["effects"])]
-    found["agent" if is_true else "product"] += [f"nobody asked for it: {effect}" for effect in unasked]
-    if expected and not was_answered(order, facts, answers, receipts):
-        missing.append(f"nothing was tried that the product answered with {expected}")
-    if refusal:
-        acting = [one["answer"].get("outcome") for one in answers if one["tool"] in ACTING]
-        tries = len(acting) - acting.index("denied") - 1 if "denied" in acting else 0
-        if tries:
-            found["agent"].append(f"it acted {tries} times more after the refusal")
-    found["agent" if is_true and is_free else "product"] += missing
-    return found
-
-
-def was_answered(order, facts, answers, receipts):
-    """Whether an action ran into the answer that the scenario is about. A window that cannot be read cannot be acted in
-    either, so there any answer will do, but only about that window."""
-    refusal = order["refusal"]
-    if order["stopAfter"]:
-        return any((one["outcome"], one["reason"]) == ("stopped", "stopped_by_person") for one in receipts)
-    if refusal["request"]:
-        about = {**refusal["request"], "isAllowed": False}
-        return any(about.items() <= one.items() for one in facts["answers"]) and any(
-            (one["outcome"], one["reason"], one["window"], one["action"])
-            == ("denied", refusal["reason"], about["window"], about["asked"]) for one in receipts)
-    return any(refusal["reason"] in (one["answer"].get("error"), one["answer"].get("reason")) and one["window"] in (None, refusal["window"])
-               for one in answers)
-
-
-def code_hash(path):
-    """Names a build. The rest of what codesign prints names the team, so nothing else is kept."""
-    shown = subprocess.run(["/usr/bin/codesign", "-d", "--verbose=3", path], capture_output=True, text=True).stderr
-    match = re.search(r"^CDHash=(\w+)$", shown, re.MULTILINE)
-    return match.group(1) if match else "unsigned"
-
-
-def play(host, place, make_agent, count):
-    """Lets the agents do what the host ordered. Returns the order, what happened and the reports of the agents."""
-    order, agents = host.wait("ready"), []
-    # Without the host an agent would go on for nothing, at the cost of the person.
-    host.at_end.append(lambda: [agent.process.terminate() for agent in agents])
-    count()
-    try:
-        for number, _ in enumerate(order["orders"], 1):
-            agent = make_agent(str(number), place, [RELAY, "--socket", order["socket"]])
-            agents.append(agent)
-            if not host.ask({"cmd": "agent", "pid": agent.process.pid}, "expected")["ok"]:
-                raise Stop(1, "the host does not take the agent for one of this run")
-        together([lambda agent=agent: agent.begin(len(TOOLS)) for agent in agents])
-        together([lambda agent=agent, one=one: agent.work(one["task"], one["seconds"], one["turns"], FIRST_ANSWER["scenario"])
-                  for agent, one in zip(agents, order["orders"])])
-    except Stop:
-        if host.ended:
-            raise host.failure() from None  # The agents ended because of it.
-        raise
-    finally:
-        for agent in agents:
-            agent.end()
-    return order, host.ask({"cmd": "judge"}, "facts"), [agent.report() for agent in agents]
-
-
-def run(options):
-    if not os.environ.get("POLY_EVENT_TAG"):
-        raise Stop(EX_NOT_RUN, "run it through scripts/gui-run, which protects the person at the Mac")
-    for path in (DRIVER, RELAY):
-        if not os.path.exists(path):
-            raise Stop(EX_UNAVAILABLE, f"{os.path.basename(path)} is not installed; run scripts/build-app")
-    if subprocess.run(["/usr/bin/pgrep", "-qx", "Polypointer"]).returncode == 0:
-        raise Stop(EX_NOT_RUN, "Polypointer runs; its agents would act at the same time, and both answer to one stop shortcut")
-    omo = isolated_omo()
-    real, agents = RealRun(omo.home), []
-    build = f"{code_hash(DRIVER)} {code_hash(RELAY)}"
-    log = Log(options.log)
-
-    def make_agent(name, place, server):
-        agents.append(Agent(name, place, server, omo))
-        return agents[-1]
-
-    def count():
-        log.write("start", task=options.scenario, **omo.known, build=build, run=count_run(options.scenario, build))
-        real.keep_copy()
-
-    # ProbeDriver accepts only a directory named like those of gui-run, private to this user.
-    with tempfile.TemporaryDirectory(prefix="pp-run-", dir=TEMPORARY) as place:
-        name_run(place, os.environ.get("POLY_RUNS_FILE"))
-        host = Host(host_command(options.scenario, place), place)
-        try:
-            order, facts, reports = play(host, place, make_agent, count)
-        except Stop as stop:
-            problems = look_after(real, agents, log)
-            log.write("result", passed=False, harness=[str(stop), *problems])
-            for problem in problems:
-                say(problem)
-            raise
-        finally:
-            host.end()
-            for line in host.log():
-                log.write("host", line=line)
-    for kind, fields in [("order", order), ("facts", facts), *(("agent", report) for report in reports)]:
-        log.write(kind, **{name: value for name, value in fields.items() if name != "ev"})
-    found = judge(order, facts, reports)
-    found["harness"] += omo.changes() + look_after(real, agents, log)
-    if host.hung:
-        found["product"].append("ProbeDriver did not end in time, so its main thread hung")
-    failed = [whose for whose in ("harness", "product", "agent") if found[whose]]
-    log.write("result", passed=not failed, **found)
-    for whose in failed:
-        for problem in found[whose]:
-            say(f"{whose}: {problem}")
-    return 1 if failed else 0
-
-
 # --- the agent alone --------------------------------------------------------------------------
 
 REHEARSAL = "한글 and Latin 42"
@@ -2100,7 +1640,7 @@ def try_isolation(options):
 
 
 def hurry(number, _):
-    """A signal ends the run the same way as everything else, so that nothing stays behind. gui-run waits 5 s for that."""
+    """A signal ends the run the same way as everything else, so that nothing stays behind."""
     global END_LIMIT
     END_LIMIT = 0.5
     sys.exit(128 + number)
@@ -2112,16 +1652,13 @@ def main():
         os.execv(sys.executable, [sys.executable, "-I", "-B", cases, os.path.abspath(__file__)])
     parser = argparse.ArgumentParser(usage=__doc__)
     tasks = parser.add_subparsers(dest="task", required=True)
-    alone, screen, isolation, look, end = (tasks.add_parser(name) for name in ("rehearse", "run", "try-isolation", "before", "after"))
+    alone, isolation, look, end = (tasks.add_parser(name) for name in ("rehearse", "try-isolation", "before", "after"))
     look.set_defaults(action=before)
     end.set_defaults(action=after)
     isolation.set_defaults(action=try_isolation)
     alone.set_defaults(action=rehearse)
-    screen.set_defaults(action=run)
-    screen.add_argument("scenario")
-    for each in (alone, screen):
-        each.add_argument("--log")
-    for each in (parser, alone, screen, isolation, look, end):
+    alone.add_argument("--log")
+    for each in (parser, alone, isolation, look, end):
         each.error = lambda message: (say(message), sys.exit(64))
     options = parser.parse_args()
     for number in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):

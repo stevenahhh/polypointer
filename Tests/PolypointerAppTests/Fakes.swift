@@ -108,6 +108,7 @@ final class FakeAccessibility: AccessibilitySystem {
     func destroy(_ window: AXWindow) { state.withLock { $0.closeHandlers.removeValue(forKey: window) }?() }
 
     func windows(pid: Int32) throws -> [AXWindow] { state.withLock { $0.windows[pid] ?? [] } }
+    func window(of element: AXElement, pid: Int32) throws -> AXWindow { throw AXFailure(code: -1) }
     func focusedWindow(pid: Int32) throws -> AXWindow? { state.withLock { $0.windows[pid]?.first } }
     func isPutAway(_ window: AXWindow, pid: Int32) -> Bool { false }
     func setTabs(_ tabs: [AXTab], of window: AXWindow) { state.withLock { $0.tabs[window.element] = tabs } }

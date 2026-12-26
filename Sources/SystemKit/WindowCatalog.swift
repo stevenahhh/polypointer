@@ -36,6 +36,10 @@ public final class WindowCatalog: Sendable {
         /// kept, because the later match can be the wrong one.
         var followed: [Followed] = []
         var resizes = 0
+        /// The element of the last match, taken while the window was shown. It goes on answering when another
+        /// Space is shown, though the app then does not name it. Dropped with the entry, when the window server
+        /// stops listing the window or its process ends.
+        var shown: AXElement?
         /// Set while it is open whether the window still exists.
         var recheck: Recheck?
 
@@ -174,7 +178,33 @@ public final class WindowCatalog: Sendable {
     public func match(_ window: WindowRef) throws -> WindowMatch<AXWindow> {
         let (found, shown) = try find(window)
         guard case .one(let one) = found else { return found }
-        return isTrusted(one, as: window, among: shown) ? found : .changed
+        guard isTrusted(one, as: window, among: shown) else { return .changed }
+        state.withLock { $0.entries[window]?.shown = one.element }
+        return found
+    }
+
+    /// Whether the window server lists the window off screen and no match ever found it on screen. Nothing can be
+    /// read in it until the person shows it once.
+    public func isWaitingToBeShown(_ window: WindowRef) -> Bool {
+        state.withLock { state in state.entries[window].map { $0.info.layer == 0 && !$0.info.isOnScreen && $0.shown == nil } ?? false }
+    }
+
+    /// The app names only the windows of the Space on screen, so a window that is listed, off screen and not named is on
+    /// another Space, or minimized, or a tab that is not selected, or closed but kept. The element that matched it while
+    /// it was shown is its match if it still answers, is still a window of the process, is not one of those `named` and
+    /// agrees with the window server about title and frame. What could be another tab, a minimized window or a second
+    /// window with the same title and frame is left as it is: not found, or ambiguous.
+    func rememberedMatch(of window: WindowRef, in listed: [WindowInfo], notNamed named: [AXWindow]) -> WindowMatch<AXWindow> {
+        guard let info = listed.first(where: { $0.window == window }), info.layer == 0, !info.isOnScreen,
+              !Self.mayBeTab(info, among: listed), let element = state.withLock({ $0.entries[window]?.shown }),
+              !named.contains(where: { $0.element == element }),
+              let now = try? accessibility.window(of: element, pid: window.pid), WindowMatching.fits(now, info),
+              !accessibility.isPutAway(now, pid: window.pid)
+        else { return .notFound }
+        let isShared = listed.contains {
+            $0.window.pid == window.pid && $0.window != window && $0.layer == 0 && WindowMatching.fits(now, $0)
+        }
+        return isShared ? .ambiguous : .one(now)
     }
 
     /// Compares a match with what the watch follows. Another element than before means that the watch

@@ -78,6 +78,8 @@ final class FakeAccessibility: AccessibilitySystem {
         var putAway = false
         var tabs: [AXElement: [AXTab]] = [:]
         var closeWaiters: [AXWindow: OneShot<Void>] = [:]
+        /// What an element of a window that was named once answers, whichever Space is shown.
+        var answering: [AXElement: AXWindow] = [:]
     }
 
     private struct CloseObservation {
@@ -91,7 +93,21 @@ final class FakeAccessibility: AccessibilitySystem {
     var focusReads: Int { state.withLock { $0.reads } }
     var liveCloseObservations: Int { state.withLock { $0.closeObservations.count { $0.observation != nil } } }
 
-    func setWindows(_ windows: [AXWindow], pid: Int32) { state.withLock { $0.windows[pid] = windows } }
+    func setWindows(_ windows: [AXWindow], pid: Int32) {
+        state.withLock { state in
+            state.windows[pid] = windows
+            for window in windows { state.answering[window.element] = window }
+        }
+    }
+
+    /// Another Space is shown: the app names no window, and the elements it named go on answering.
+    func showOtherSpace(pid: Int32) { state.withLock { $0.windows[pid] = [] } }
+    /// The app destroyed the element, or it answers nothing any more.
+    func destroy(_ window: AXWindow) { state.withLock { _ = $0.answering.removeValue(forKey: window.element) } }
+    func window(of element: AXElement, pid: Int32) throws -> AXWindow {
+        guard let window = state.withLock({ $0.answering[element] }) else { throw AXFailure(code: -1) }
+        return window
+    }
     func setFocused(_ window: AXWindow, pid: Int32) { state.withLock { $0.focused[pid] = window } }
     func setNoFocusedWindow(pid: Int32) { state.withLock { $0.focused[pid] = .some(nil) } }
     func stopAnswering(pid: Int32) { state.withLock { $0.windows[pid] = nil } }
@@ -132,8 +148,9 @@ final class FakeAccessibility: AccessibilitySystem {
 
     func notifyFocus(_ pid: Int32) { state.withLock { $0.focusHandlers[pid] }?() }
     func notifyLayout(_ pid: Int32) { state.withLock { $0.layoutHandlers[pid] }?() }
-    /// Only a subscription that is still held hears of the close.
+    /// Only a subscription that is still held hears of the close. The element answers nothing after it.
     func notifyClose(_ window: AXWindow) {
+        destroy(window)
         let live = state.withLock { $0.closeObservations.filter { $0.window == window && $0.observation != nil } }
         for observer in live { observer.handler() }
     }

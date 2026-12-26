@@ -6,7 +6,7 @@ run without a person. So one process connects first and stays, and the measured 
 
   1. The person starts this in a terminal of its own and leaves it open:
 
-         scripts/e2e connect [--clients 2] [--public-only | --relay-starts] [--log FILE]
+         scripts/e2e connect [--clients 2] [--relay-starts] [--log FILE]
 
      It starts the app and connects the clients. The person clicks "Allow" in the prompt. The answer
      belongs to the program that started the relays and lasts until the app quits, so one click is enough.
@@ -25,10 +25,8 @@ run without a person. So one process connects first and stays, and the measured 
   Then `scripts/e2e quit` ends the clients and the app. Step 1 also ends by Ctrl-C and by itself after
   30 minutes, because until then every program of this user could act through the allowed connection.
 
-  --public-only  start the app with every private feature forced off
   --relay-starts leave the app closed and let the first relay start it, as an agent's client does, and write down whether
-                 the application in front stayed the same until the app listened. The relay cannot pass the switch
-                 of --public-only on, so the two do not go together; this build has no private feature in it anyway.
+                 the application in front stayed the same until the app listened.
   --log FILE     the evidence of this step as JSON lines
 
   scripts/e2e --self-test   run the cases of e2e-cases.py: invented relays and targets, no screen, no app
@@ -227,9 +225,8 @@ def connect(options):
         if front:
             front.start()
         else:
-            environment = ["--env", "POLY_PUBLIC_ONLY=1"] if options.public_only else []
             # As the relay does it, so the page of the first start does not come up and take the focus.
-            subprocess.run(["/usr/bin/open", "-g", *environment, APP, "--args", "--started-by-relay"], check=True)
+            subprocess.run(["/usr/bin/open", "-g", APP, "--args", "--started-by-relay"], check=True)
         print("e2e: click \"Allow\" when Polypointer asks", file=sys.stderr, flush=True)
         for name in AGENTS[: options.clients]:
             relays.append(Relay(name))
@@ -554,7 +551,6 @@ def main():
     steps = parser.add_subparsers(dest="step", required=True)
     first = steps.add_parser("connect")
     first.add_argument("--clients", type=int, default=2, choices=range(1, len(AGENTS) + 1))
-    first.add_argument("--public-only", action="store_true")
     first.add_argument("--relay-starts", action="store_true")
     first.add_argument("--log")
     first.set_defaults(action=connect)
@@ -566,8 +562,6 @@ def main():
     for each in (parser, first, second):
         each.error = lambda message: (print(f"e2e: {message}", file=sys.stderr), sys.exit(64))
     options = parser.parse_args()
-    if options.step == "connect" and options.relay_starts and options.public_only:
-        first.error("--relay-starts cannot pass --public-only on to the app")
     try:
         for path in (RELAY, TARGET):
             if not os.path.exists(path):

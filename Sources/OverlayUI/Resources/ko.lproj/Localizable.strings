@@ -41,7 +41,6 @@
 "warning.missing" = "%1$@ 권한 없음";
 "warning.accessibility" = "이 권한이 없으면 에이전트가 작업하지 못합니다. 권한 창에서 허용하세요.";
 "warning.screenRecording" = "에이전트가 창의 이미지와 제목을 받지 못합니다. 권한 창에서 허용하세요.";
-"warning.inputMonitoring" = "두 번째 마우스가 작동하지 않습니다. 권한 창에서 허용하세요.";
 "stuck.title" = "이 앱을 종료했다가 다시 여세요";
 "stuck.detail" = "%1$@. 지금은 에이전트가 이 창을 사용하지 못합니다.";
 "paused.title" = "앱 클릭 다시 허용…";
@@ -192,8 +191,6 @@
 "permission.accessibility.use" = "에이전트가 창을 읽고 조작할 때 필요합니다. 사용자가 입력 중인 창을 에이전트가 피하게 할 때도 사용합니다. 허용하지 않으면 에이전트가 작업하지 못합니다.";
 "permission.screenRecording" = "화면 및 시스템 오디오 녹음";
 "permission.screenRecording.use" = "에이전트가 창의 이미지와 제목을 볼 때 필요합니다. 소리는 녹음하지 않습니다.";
-"permission.inputMonitoring" = "입력 모니터링";
-"permission.inputMonitoring.use" = "두 번째 마우스로 별도의 커서를 움직일 때 필요합니다. 입력한 내용은 기록하지 않습니다.";
 "permission.granted" = "허용됨";
 "permission.missing" = "허용되지 않음";
 "permission.request" = "시스템 설정 열기…";

@@ -121,7 +121,6 @@ final class Composition {
         if let server { decisions.follow(server, on: overlay) }
         (self.edges, self.host, self.control, self.overlay) = (edges, host, control, overlay)
         (self.menu, self.keeper, self.session, self.watch) = (menu, keeper, session, watch)
-        if features.isOn(.mouseSeize) { overlay.permissions.setSecondMouseEnabled(true) }
     }
 
     /// Agents can connect only after everything that protects the person runs.

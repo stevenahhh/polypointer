@@ -41,7 +41,6 @@
 "warning.missing" = "%1$@ is not allowed";
 "warning.accessibility" = "Agents cannot act without it. Open Permissions to allow it.";
 "warning.screenRecording" = "Agents get no pictures and no window titles. Open Permissions to allow it.";
-"warning.inputMonitoring" = "The second mouse does not work without it. Open Permissions to allow it.";
 "stuck.title" = "Quit and reopen this app";
 "stuck.detail" = "%1$@. Agents cannot use this window now.";
 "paused.title" = "Allow Clicks in an App Again…";
@@ -192,8 +191,6 @@
 "permission.accessibility.use" = "Lets agents read and use windows, and lets Polypointer see which window you type in, so that they keep out of it. No agent can act without it.";
 "permission.screenRecording" = "Screen & System Audio Recording";
 "permission.screenRecording.use" = "Lets agents see pictures and titles of windows. No sound is recorded.";
-"permission.inputMonitoring" = "Input Monitoring";
-"permission.inputMonitoring.use" = "Lets a second mouse move a cursor of its own. Your typing is not recorded.";
 "permission.granted" = "Allowed";
 "permission.missing" = "Not allowed";
 "permission.request" = "Open System Settings…";

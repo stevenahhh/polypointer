@@ -183,7 +183,6 @@ private extension Permission {
         switch self {
         case .accessibility: .warningAccessibility
         case .screenRecording: .warningScreenRecording
-        case .inputMonitoring: .warningInputMonitoring
         }
     }
 }

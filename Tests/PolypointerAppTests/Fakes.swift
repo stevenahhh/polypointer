@@ -219,8 +219,7 @@ final class FakeRegistrar: HotKeyRegistrar {
 @MainActor
 final class FakePermissionAccess: PermissionAccess {
     private(set) var requests: [OverlayUI.Permission] = []
-    /// All that no feature needs beyond what the app always needs is missing.
-    func isGranted(_ permission: OverlayUI.Permission) -> Bool { permission != .inputMonitoring }
+    func isGranted(_ permission: OverlayUI.Permission) -> Bool { true }
     func request(_ permission: OverlayUI.Permission) { requests.append(permission) }
     func openSettings(_ permission: OverlayUI.Permission) {}
 }

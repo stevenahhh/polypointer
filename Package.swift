@@ -7,7 +7,7 @@
 import PackageDescription
 
 let drivers: [Target.Dependency] = [
-    "AXDriver", "CaptureDriver", "EventDriver", "HIDPointers",
+    "AXDriver", "CaptureDriver", "EventDriver",
 ]
 let nonDriverLibraries: [Target.Dependency] = [
     "SeatCore", "SeatEngine", "SystemKit", "GuardKit", "OverlayUI", "MCPHost",
@@ -46,7 +46,6 @@ let libraries: [Target] = [
     .target(name: "AXDriver", dependencies: ["SeatCore", "SystemKit"], swiftSettings: optimizedInDebug),
     .target(name: "CaptureDriver", dependencies: ["SeatCore", "SystemKit"]),
     .target(name: "EventDriver", dependencies: ["SeatCore", "SystemKit", "GuardKit"]),
-    .target(name: "HIDPointers", dependencies: ["SeatCore", "SystemKit"]),
 ]
 
 let executables: [Target] = [

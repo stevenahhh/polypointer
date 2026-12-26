@@ -24,28 +24,25 @@ struct SurfaceRenderTests {
     }
 
     @Test func theStartPageInEveryState() throws {
-        let names: [Permission: String] = [.accessibility: "accessibility", .screenRecording: "recording", .inputMonitoring: "input"]
+        let names: [Permission: String] = [.accessibility: "accessibility", .screenRecording: "recording"]
         func page(
-            _ granted: [Permission], secondMouse: Bool = false, _ language: String, problem: AppProblem? = nil, scale: CGFloat = 1,
+            _ granted: [Permission], _ language: String, problem: AppProblem? = nil, scale: CGFloat = 1,
             proof: ShortcutProof? = nil
         ) -> NSView {
             let access = FakePermissionAccess(), center = PermissionCenter(access: access)
             access.granted = Set(granted)
-            center.setSecondMouseEnabled(secondMouse)
             return StartPageView(
                 Self.content(center.rows, problem: problem, proof: proof), text: Localizer(preferences: [language]), styles: TextStyles(scale: scale)
             )
         }
         var rows: [Picture.Row] = []
-        for secondMouse in [false, true] {
-            let needed = Permission.allCases.filter { secondMouse || $0 != .inputMonitoring }
-            for choice in 0..<(1 << needed.count) {
-                let granted = needed.indices.filter { choice & (1 << $0) != 0 }.map { needed[$0] }
-                let list = granted.compactMap { names[$0] }
-                let caption = "Allowed: \(list.isEmpty ? "nothing" : list.joined(separator: ", "))\(secondMouse ? ". With a second mouse" : "")"
-                let name = (["permissions"] + (secondMouse ? ["mouse"] : []) + (list.isEmpty ? ["nothing"] : list)).joined(separator: "-")
-                rows.append(try Picture.row(caption, name) { page(granted, secondMouse: secondMouse, $0) })
-            }
+        let needed = Permission.allCases
+        for choice in 0..<(1 << needed.count) {
+            let granted = needed.indices.filter { choice & (1 << $0) != 0 }.map { needed[$0] }
+            let list = granted.compactMap { names[$0] }
+            let caption = "Allowed: \(list.isEmpty ? "nothing" : list.joined(separator: ", "))"
+            let name = (["permissions"] + (list.isEmpty ? ["nothing"] : list)).joined(separator: "-")
+            rows.append(try Picture.row(caption, name) { page(granted, $0) })
         }
         rows.append(try Picture.row("Everything allowed, but no agent can connect", "permissions-problem") { language in
             page([.accessibility, .screenRecording], language, problem: language == "ko"

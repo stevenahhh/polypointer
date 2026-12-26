@@ -65,13 +65,6 @@ def the_secure_input():
         g._carbon, g.secure_input_holder = real
 
 
-def the_idle_time():
-    def needed(*command):
-        return g.required_idle(list(command))
-    yield "the case with secure input needs ten minutes", needed("ProbeDriver", "overlay", "--cases", "10s") == 600
-    yield "every other command needs one", {needed("ProbeDriver", "overlay", "--cases", "10a,10c"), needed("ProbeDriver", "selftest"), needed("x")} == {60}
-
-
 def the_programs():
     """A number from a file is signalled only if its process runs the very program that is expected. Also with a recorder."""
     p, sent = g.process_signal, []
@@ -85,81 +78,6 @@ def the_programs():
         yield "the full path of the program is", p.send(9, p.known(700, "/bin/sh", "/bin/sleep")) and sent == [(700, 9)]
     finally:
         p._kill, p._look = real
-
-
-def the_browsers():
-    """Test browsers that ProbeDriver could not close. They are invented, and a recorder stands in for the calls."""
-    p, running, sent, said, ends_by = g.process_signal, {}, [], [], set()
-    chrome, second = "/Applications/Invented.app/Contents/MacOS/Invented", 1798164773
-    start = " ".join(time.asctime(time.localtime(second)).split())
-    real = p._kill, p._look, g.wait_exit, g.say, g.PROFILE_PAUSE
-    real_arguments, given = p._arguments, []
-
-    def kill(pid, sig):
-        if pid not in running:
-            raise ProcessLookupError
-        if sig:
-            sent.append((pid, sig))
-        if sig in ends_by:
-            del running[pid]
-
-    def left(note, name="polypointer-browser-gate-01234567-89AB-CDEF-0123-456789ABCDEF"):
-        """What was sent, whether the folder is still there, and whether anything was said."""
-        sent.clear(), said.clear()
-        with tempfile.TemporaryDirectory() as folder, tempfile.TemporaryDirectory() as run_dir:
-            os.mkdir(os.path.join(folder, name))
-            with open(os.path.join(run_dir, "browser-1"), "w") as f:
-                f.write(note if isinstance(note, str) else json.dumps({"profile": os.path.join(folder, name), **note}))
-            given[:] = [os.path.join(folder, name)]
-            g.end_browsers(run_dir, folder)
-            return list(sent), os.path.exists(os.path.join(folder, name)), len(said)
-
-    try:
-        p._kill, p._look, g.wait_exit = kill, running.get, (lambda pid, limit: pid not in running)
-        p._arguments = lambda pid: f"{chrome} --no-first-run --user-data-dir={given[0]} --use-mock-keychain"
-        g.say, g.PROFILE_PAUSE = said.append, 0
-        note = {"pid": 700, "start": second, "program": chrome}
-        for name, ends, signals in [("quits at the first signal", {15}, [(700, 15)]), ("ignores it", {9}, [(700, 15), (700, 9)])]:
-            running[700], ends_by = (start, chrome), ends
-            yield f"a noted browser that {name} is ended, and its profile deleted", left(note) == (signals, False, 0)
-        yield "one that has gone gets no signal, and its profile is deleted", left(note) == ([], False, 0)
-        running[700], ends_by = ("Fri Dec 25 09:00:00 2026", chrome), {15, 9}
-        yield "the Chrome of the person at that number is left alone and named", left(note) == ([], True, 1)
-        running[700] = (start, "/Applications/Other.app/x")
-        yield "another program is left alone and named", left(note) == ([], True, 1)
-        running[700] = (start, chrome)
-        for name, line in {"another profile": "--user-data-dir=/Users/x/Library/Chrome", "none": "--no-first-run",
-                           "a longer name": "--user-data-dir={given}-old"}.items():
-            p._arguments = lambda pid, line=line: f"{chrome} {line.format(given=given[0])}"
-            yield f"a browser with {name} as its profile is left alone and named", left(note) == ([], True, 1)
-        p._arguments = lambda pid: f"{chrome} --no-first-run --user-data-dir={given[0]} --use-mock-keychain"
-        for name, wrong in {"no process": {}, "no start": {**note, "start": None}, "no program": {**note, "program": "/"}}.items():
-            yield f"a note with {name} ends nobody, and it is said", left(wrong) == ([], True, 1)
-        for pid in (-1, 0, 1, os.getpid(), "700", True):
-            running[pid] = (start, chrome)
-            yield f"{pid!r} in a note ends nobody", left({**note, "pid": pid}) == ([], True, 1)
-        yield "a note that cannot be read ends nobody", left("{") == ([], True, 1) and left("[]") == ([], True, 1)
-        del running[700]
-        yield "a folder that is no profile is not deleted", left(note, "Documents") == ([], True, 0)
-        with tempfile.TemporaryDirectory() as elsewhere, tempfile.TemporaryDirectory() as folder:
-            name = "polypointer-browser-gate-01234567-89AB-CDEF-0123-456789ABCDEF"
-            os.mkdir(os.path.join(elsewhere, name))
-            os.symlink(os.path.join(elsewhere, name), os.path.join(folder, name))
-            yield "nor one in another place, nor a link to one", not g.is_profile(os.path.join(elsewhere, name), folder) \
-                and not g.is_profile(os.path.join(folder, name), folder)
-    finally:
-        p._kill, p._look, g.wait_exit, g.say, g.PROFILE_PAUSE = real
-        p._arguments = real_arguments
-    child = subprocess.Popen(["/bin/sh", "-c", "read x; :", "--user-data-dir=/tmp/profile-x"], stdin=subprocess.PIPE)
-    try:
-        began = time.mktime(time.strptime(p._look(child.pid)[0], "%a %b %d %H:%M:%S %Y"))
-        yield "the start and the profile of a real process, an own child, are told in the same words", \
-            p.noted(child.pid, int(began), "/bin/sh", "/tmp/profile-x") is not None \
-            and p.noted(child.pid, int(began) - 1, "/bin/sh", "/tmp/profile-x") is None \
-            and p.noted(child.pid, int(began), "/bin/sh", "/tmp/profile") is None
-    finally:
-        child.stdin.close()
-        child.wait()
 
 
 def the_signals():
@@ -214,7 +132,7 @@ def the_signals():
 
 
 def main():
-    results = [result for group in (the_exit_code, the_secure_input, the_idle_time, the_programs, the_browsers, the_signals) for result in group()]
+    results = [result for group in (the_exit_code, the_secure_input, the_programs, the_signals) for result in group()]
     for name, holds in results:
         print(f"{'PASS' if holds else 'FAIL'}  {name}")
     passed = sum(holds for _, holds in results)

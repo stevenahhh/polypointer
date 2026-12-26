@@ -148,9 +148,7 @@ final class TargetSession {
         events[min(mark, events.count)...]
     }
 
-    /// Activations since `mark` by processes shown to be outside the harness. Pass them only to a
-    /// sub-verdict that declares otherProcessActivation in Gates/thresholds.json; everywhere else an
-    /// activation is an outcome.
+    /// Activations since `mark` by processes shown to be outside the harness.
     func interference(since mark: Int) -> [GateLog.Interference] {
         events(since: mark).filter { $0.kind == "otherActivation" }
             .compactMap { $0.int("pid").flatMap { log.outsideActivation(pid_t($0)) } }

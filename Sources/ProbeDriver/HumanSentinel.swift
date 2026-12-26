@@ -13,7 +13,7 @@ import Foundation
 ///     main thread for a clean exit, and exits the process itself after `abortGrace` seconds;
 ///   - a heartbeat every `heartbeatInterval` seconds refreshes the "heartbeat" run file, so
 ///     gui-run notices a dead tap thread or a frozen process.
-/// Media keys and trackpad gestures are not in the event mask (Gates/README.md).
+/// Media keys and trackpad gestures are not in the event mask.
 final class HumanSentinel: @unchecked Sendable {
     static let abortGrace = 1.0
     /// For the log and the page after a run that a touch device ended.
@@ -21,7 +21,6 @@ final class HumanSentinel: @unchecked Sendable {
     /// How long that page stays. gui-run kills the process 5 s after the abort.
     private static let questionTime = 4.0
     static let heartbeatInterval = 0.25
-    static let announcementLifetime = 0.25
     private let tag: Int64
     private let onAbort: @MainActor @Sendable () -> Void
     private let lock = NSLock()
@@ -81,30 +80,6 @@ final class HumanSentinel: @unchecked Sendable {
             return nil
         }
         return sentinel
-    }
-
-    /// Allows one event without the harness tag, for cases that must post one (the overlay screen cases). Call it directly
-    /// before posting exactly this event, and do not post when it returns false. Only a left click or key,
-    /// down or up, can be announced, and only one at a time. The tap must see the same type, timestamp and
-    /// key or point within `announcementLifetime`; the first match uses the allowance up. Everything else
-    /// ends the run as human input, also a second copy of the event. The log records it, so a gate cannot
-    /// use it: the checker refuses such a log, and with its logs in Gates/logs nothing is allowed.
-    func announce(_ event: CGEvent) -> Bool {
-        let kinds: [CGEventType: String] = [
-            .leftMouseDown: "leftMouseDown", .leftMouseUp: "leftMouseUp", .keyDown: "keyDown", .keyUp: "keyUp",
-        ]
-        guard let kind = kinds[event.type] else { return false }
-        let now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
-        if event.timestamp == 0 { event.timestamp = now }
-        guard lock.withLock({ announced.map { $0.until < now } ?? true }),
-              GateLog.recordAnnouncement(of: kind)
-        else { return false }
-        return lock.withLock {
-            guard !aborted else { return false }
-            let lifetime = UInt64(Self.announcementLifetime * 1e9)
-            announced = (Mark(event), clock_gettime_nsec_np(CLOCK_UPTIME_RAW) + lifetime)
-            return true
-        }
     }
 
     /// For the last action before the exit, when nothing is held any more. After a touch it shows the question

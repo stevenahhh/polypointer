@@ -137,7 +137,7 @@ final class TestApp {
         edges.makeOverlay = { [unowned self, clock, surface, registrar, access, uptime] control, directory, _, _, app in
             part = app
             let ticker = FakeTicker(), names = SeatNames(directory: directory, text: Localizer(preferences: ["en"]))
-            let policy = HardwareInputPolicy(uptime: { uptime.value }, timeSince: { _ in 0 })
+            let policy = HardwareInputPolicy(uptime: { uptime.value })
             return SeatOverlay(
                 control: control, clock: clock, names: names,
                 deck: CursorDeck(

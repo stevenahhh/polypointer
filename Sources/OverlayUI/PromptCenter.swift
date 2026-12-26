@@ -212,14 +212,14 @@ public final class PromptCenter: ConfirmationPrompt {
         press = nil
         // A click time in the future would shorten the settle time.
         guard let shown, shown.id == prompt, min(input.timestamp, policy.uptime()) - shown.since >= Self.settleTime else { return }
-        press = Press(prompt: prompt, choice: choice, timestamp: input.timestamp, counts: policy.accepts(input, .down))
+        press = Press(prompt: prompt, choice: choice, timestamp: input.timestamp, counts: policy.accepts(input))
     }
 
     /// `choice` is nil when the button was released outside the control it was pressed on.
     func mouseUp(_ choice: PromptChoice?, prompt: UInt64, input: InputFacts) {
         defer { press = nil }
         guard let press, press.choice == choice, press.prompt == prompt, shown?.id == prompt else { return }
-        guard press.counts, input.timestamp >= press.timestamp, policy.accepts(input, .up) else {
+        guard press.counts, input.timestamp >= press.timestamp, policy.accepts(input) else {
             state.refusedClicks += 1
             return
         }

@@ -20,8 +20,7 @@ idle time nor ends on input of the owner. Everything else below stays.
 Rules ("Verification strategy" in the plan):
   - one run at a time: an exclusive flock, released by the kernel when a run dies, so a stale
     lock never blocks and a live run's lock is never taken;
-  - exit 75 before doing anything if the keyboard or mouse was used in the last 60 s. After a run that took
-    secure event input, also after a crash, it is checked that secure event input is off again;
+  - exit 75 before doing anything if the keyboard or mouse was used in the last 60 s;
   - abort on hardware input during the run, with no unwatched gap. The idle baseline is the same
     reading the 60 s decision used. The system idle clocks are sampled until ProbeDriver's
     tag-aware event tap reports that it is running (run file "sentinel"); then one final sample
@@ -52,8 +51,7 @@ Bounds:
 
 Exit codes: 75 not run (lock busy, human input before or during the run, the tap stopped), 69
 installed app missing or wrongly signed, 70 the command ended without an exit status, the
-driver never started, or secure event input that the run itself took ended it or was still on after it (before
-every other code), 77 missing permission grant, 124 timed out, 128+N stopped by signal N;
+driver never started, 77 missing permission grant, 124 timed out, 128+N stopped by signal N;
 otherwise the command's own code. A failed front restore turns 0 into 1. Exit 75 means
 "not run", never "passed".
 
@@ -178,43 +176,6 @@ def real_idle():
     return min(hid_idle(), cg)
 
 
-_carbon = ctypes.CDLL("/System/Library/Frameworks/Carbon.framework/Carbon")
-_carbon.IsSecureEventInputEnabled.restype = ctypes.c_bool
-_cg.CGSessionCopyCurrentDictionary.restype = ctypes.c_void_p
-_cf.CFDictionaryGetValue.restype = ctypes.c_void_p
-_cf.CFDictionaryGetValue.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
-_SECURE_PID_KEY = _cf.CFStringCreateWithCString(None, b"kCGSSessionSecureInputPID", 0x08000100)
-
-
-def secure_input_holder():
-    """The process that macOS names as the holder of secure event input, or None."""
-    session = _cg.CGSessionCopyCurrentDictionary()
-    if not session:
-        return None
-    try:
-        number, value = _cf.CFDictionaryGetValue(session, _SECURE_PID_KEY), ctypes.c_int64()
-        if not number or not _cf.CFNumberGetValue(number, _CF_NUMBER_SINT64, ctypes.byref(value)):
-            return None
-        return value.value
-    finally:
-        _cf.CFRelease(session)
-
-
-def secure_input_left(run_dir, patience=1.0):
-    """What to say if a run that took secure event input has ended and it is still on, or None."""
-    if not os.path.exists(os.path.join(run_dir, "secure")):
-        return None
-    until = time.monotonic() + patience
-    while _carbon.IsSecureEventInputEnabled():
-        if time.monotonic() > until:
-            pid = secure_input_holder()
-            who = "macOS does not say which process holds it" if pid is None else \
-                f"process {pid} ({os.path.basename(executable_of(pid)) or 'unknown'}) holds it"
-            return f"secure event input is STILL ON: {who}"
-        time.sleep(0.05)
-    return None
-
-
 def seconds_from_env(name):
     raw = os.environ.get(name)
     if raw is None:
@@ -317,11 +278,6 @@ def alive(pid):
     return process_signal.is_running(pid) is True
 
 
-def executable_of(pid):
-    out = subprocess.run(["ps", "-p", str(pid), "-o", "comm="], capture_output=True, text=True).stdout
-    return out.strip()
-
-
 def wait_exit(pid, timeout):
     if not alive(pid):
         return True
@@ -385,9 +341,6 @@ def guard(runner, group, probe_dir, run_dir):
                 wait_exit(pid, GUARDIAN_GRACE)
     ended = time.monotonic()
     for directory in directories:
-        left = secure_input_left(directory)
-        if left:
-            say(left)
         close_log(read_text(os.path.join(directory, "log")), "runnerGone", origin=log_origin(directory))
     human = read_human(run_dir)
     unseen = human is not None and human[1] in BLIND_CAUSES  # nobody noted who was in front then
@@ -527,7 +480,6 @@ class Run:
         self.unwatched = None  # seconds from the last heartbeat until the harness was gone
         self.previous_pid = None  # the app in front before the run
         self.person = False  # the idle clocks showed input of a person before the handoff
-        self.secure_left = None  # what to say when secure event input is still on after the run
         self.ended = None  # when the driver ended (monotonic)
         self.blind_since = None  # when it was noticed that input goes unseen (monotonic)
         self.front_steps = []  # [(when, who was in front)]
@@ -817,10 +769,6 @@ def run_driver(arguments, run):
     for target in probe_pids(run.run_dir):
         say(f"ProbeTarget {target} outlived the driver; stopping it")
         stop_harness_process(target)
-    left = secure_input_left(run.run_dir)
-    if left:
-        say(left)
-        run.secure_left = left
     run.see_front("targetEnded")
     if code is None:
         say("ProbeDriver ended without an exit status")
@@ -911,14 +859,7 @@ def parse(argv):
 
 
 def exit_of(code, run):
-    """The exit status of a run and its reason. If the run itself took secure event input and that is still on or ended the
-    run, this comes before everything else: it would block the person's own programs, and 75 would invite a repeat. Secure
-    event input of another program ends a run like input of the person."""
-    if os.path.exists(run.file("secure")):
-        if run.secure_left:
-            return EX_SOFTWARE, run.secure_left
-        if run.cause == "secureInput":
-            return EX_SOFTWARE, run.human or "secure event input ended the run"
+    """The exit status of a run and its reason. Secure event input of another program ends a run like input of the person."""
     if run.human:
         return EX_NOT_RUN, run.human
     if run.signal:

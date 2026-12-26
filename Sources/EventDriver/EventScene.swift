@@ -81,6 +81,8 @@ struct LiveEventDesk: EventDesk {
     }
 
     func person(within limit: Duration) -> PersonTrace {
+        // The system gives these ages on a grid of 0.5 s, rounded down, and shows a new event up to 0.5 s late, so a press of
+        // the person can read as older than it is. The pause rules then err towards pausing, never towards one more click.
         func since(_ events: CGEventType...) -> Double {
             events.map { CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: $0) }.min() ?? .infinity
         }

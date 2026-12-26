@@ -58,13 +58,7 @@ struct AppText: Sendable {
         }
     }
 
-    func feature(_ gate: Gate, _ off: Features.Off?) -> Line {
-        guard gate == .otherAppFirstMouseClick, off == nil else { return Line(title: name(gate), detail: state(off)) }
-        return Line(title: name(gate), detail: pick(
-            "On. A click makes its window the main one of that app, so your keys may go there when you return.",
-            "켜짐. 클릭한 창이 그 앱의 주 창이 되므로 돌아갔을 때 키 입력이 그 창으로 들어갈 수 있습니다."
-        ))
-    }
+    func feature(_ gate: Gate, _ off: Features.Off) -> Line { Line(title: name(gate), detail: state(off)) }
 
     private func name(_ gate: Gate) -> String {
         switch gate {
@@ -79,9 +73,8 @@ struct AppText: Sendable {
         }
     }
 
-    func state(_ off: Features.Off?) -> String {
+    func state(_ off: Features.Off) -> String {
         switch off {
-        case nil: pick("On", "켜짐")
         case .forcedOff: pick("Off: turned off when Polypointer was started.", "꺼짐: Polypointer를 실행할 때 껐습니다.")
         case .buildNotMeasured: pick("Off: not tested on this version of macOS.", "꺼짐: 이 macOS 버전에서 시험하지 않았습니다.")
         case .notMeasured: pick("Off: not tested yet.", "꺼짐: 아직 시험하지 않았습니다.")

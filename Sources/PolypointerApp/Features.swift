@@ -1,6 +1,6 @@
 import SystemKit
 
-/// Which gated features are on, and why the others are off.
+/// Why each gated feature is off. No feature of this version is on.
 struct Features: Equatable, Sendable {
     enum Off: Equatable, Sendable {
         case forcedOff
@@ -18,7 +18,7 @@ struct Features: Equatable, Sendable {
 
     private let off: [Gate: Off]
 
-    init(report: CapabilityReport, environment: [String: String], included: Set<Gate>) {
+    init(report: CapabilityReport, environment: [String: String]) {
         let isPublicOnly = environment[Self.publicOnlySwitch] != nil
         var off: [Gate: Off] = [:]
         for gate in Gate.allCases {
@@ -30,15 +30,14 @@ struct Features: Equatable, Sendable {
                 switch report[gate].verdict {
                 case .untested: off[gate] = .notMeasured
                 case .noGo: off[gate] = .failed
-                case .go: off[gate] = included.contains(gate) ? nil : .notIncluded
+                case .go: off[gate] = .notIncluded
                 }
             }
         }
         self.off = off
     }
 
-    func isOn(_ gate: Gate) -> Bool { off[gate] == nil }
-    func whyOff(_ gate: Gate) -> Off? { off[gate] }
+    func whyOff(_ gate: Gate) -> Off { off[gate] ?? .notIncluded }
 }
 
 extension Gate {

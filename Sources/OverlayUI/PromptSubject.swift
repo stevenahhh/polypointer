@@ -42,18 +42,15 @@ enum PromptSubject: Hashable, Sendable {
     case newApp(ConnectingApp)
     /// With the reason why the agents were stopped.
     case resume(after: StopCause?)
-    /// Whether agents may click there again.
-    case pausedApp(PausedApp)
 
     /// Each kind has its own places in the queue, so connecting apps cannot crowd out seats.
-    enum Kind: Hashable { case action, newApp, resume, pausedApp }
+    enum Kind: Hashable { case action, newApp, resume }
 
     var kind: Kind {
         switch self {
         case .action: .action
         case .newApp: .newApp
         case .resume: .resume
-        case .pausedApp: .pausedApp
         }
     }
 }

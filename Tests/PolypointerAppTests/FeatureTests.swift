@@ -12,17 +12,16 @@ import Testing
         return CapabilityReport(json: Data(#"{"\#(build)": {\#(gates.joined(separator: ","))}}"#.utf8), osBuild: "X")
     }
 
-    private static func features(
-        _ report: CapabilityReport, _ environment: [String: String] = [:], included: Set<Gate> = Set(Gate.allCases)
-    ) -> Features { Features(report: report, environment: environment, included: included) }
+    private static func features(_ report: CapabilityReport, _ environment: [String: String] = [:]) -> Features {
+        Features(report: report, environment: environment)
+    }
 
-    @Test func onlyAPassedGateOfThisBuildWithItsCodeTurnsAFeatureOn() {
+    @Test func noFeatureIsOnAndEachSaysWhyNot() {
         for gate in Gate.allCases {
-            #expect(Self.features(Self.report("go")).whyOff(gate) == nil)
+            #expect(Self.features(Self.report("go")).whyOff(gate) == .notIncluded)
             #expect(Self.features(Self.report("go", build: "Y")).whyOff(gate) == .buildNotMeasured)
             #expect(Self.features(Self.report("untested")).whyOff(gate) == .notMeasured)
             #expect(Self.features(Self.report("no-go")).whyOff(gate) == .failed)
-            #expect(Self.features(Self.report("go"), included: []).whyOff(gate) == .notIncluded)
         }
     }
 
@@ -75,6 +74,6 @@ import Testing
 
     @Test func bothLanguagesHaveEveryText() {
         let english = AppText(languages: ["en"]), korean = AppText(languages: ["ko"])
-        for gate in Gate.allCases { #expect(english.feature(gate, nil) != korean.feature(gate, nil)) }
+        for gate in Gate.allCases { #expect(english.feature(gate, .notIncluded) != korean.feature(gate, .notIncluded)) }
     }
 }

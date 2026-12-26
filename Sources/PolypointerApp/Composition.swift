@@ -70,7 +70,7 @@ final class Composition {
     init(_ edges: AppEdges, quit: @escaping @MainActor () -> Void) throws {
         let drivers = edges.drivers
         let denyList = try LeaseDenyList.bundled()
-        let features = Features(report: edges.capabilities, environment: edges.environment, included: drivers.gated)
+        let features = Features(report: edges.capabilities, environment: edges.environment)
         let engineLimits = EngineLimits(), serverLimits = SeatServerLimits()
         let prompts = Prompts(connectionLimit: serverLimits.promptTimeout)
         let listings = Listings(catalog: edges.services.catalog)
@@ -96,8 +96,7 @@ final class Composition {
                 problem: { menu.problem },
                 command: Bundle.main.bundleURL.appending(path: "Contents/Helpers/SeatRelay").path(percentEncoded: false),
                 pageClosed: edges.firstStart.end, takeBack: { decisions.takeBack($0) },
-                pausedApps: { (drivers.eventMemory?.pauses ?? []).map { PausedApp($0) } },
-                allowAgain: { drivers.eventMemory?.allowAgain($0.identifier) }, items: { menu.items() }
+                items: { menu.items() }
             )
         )
         menu.onChange = { [weak overlay] in overlay?.refresh() }

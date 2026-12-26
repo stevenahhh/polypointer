@@ -76,21 +76,9 @@ struct RenderTests {
             Picture.row("Resume without a stop shortcut", "prompt-resume-no-shortcut") {
                 prompt(.resume(after: .macSlept), $0, hasStopShortcut: false)
             },
-            Picture.row("Clicks again in a paused app", "prompt-paused") { prompt(.pausedApp(Fixture.pausedApp), $0) },
-            Picture.row("The same, if the person may have done it", "prompt-paused-either") {
-                prompt(.pausedApp(Fixture.paused("Editor", .windowCameForward, mayBePerson: true)), $0)
-            },
-            Picture.row("The same, if nobody could tell", "prompt-paused-unknown") { prompt(.pausedApp(Fixture.paused("Editor", .notKnown)), $0) },
-            Picture.row("The same, with a name that poses as the prompt", "prompt-paused-pose") {
-                prompt(.pausedApp(Fixture.paused(AppTextsTests.posing(in: $0)[1])), $0)
-            },
             Picture.row("Resume after a stop, larger text", "prompt-resume-larger") { prompt(.resume(after: .humanStop), $0, scale: 1.3) },
             Picture.row("Resume after a stop, Increase Contrast", "prompt-resume-contrast", appearances: Picture.increasedContrast) {
                 prompt(.resume(after: .humanStop), $0, isStrong: true)
-            },
-            Picture.row("Clicks again in a paused app, larger text", "prompt-paused-larger") { prompt(.pausedApp(Fixture.pausedApp), $0, scale: 1.3) },
-            Picture.row("Clicks again in a paused app, Increase Contrast", "prompt-paused-contrast", appearances: Picture.increasedContrast) {
-                prompt(.pausedApp(Fixture.pausedApp), $0, isStrong: true)
             },
         ])
     }

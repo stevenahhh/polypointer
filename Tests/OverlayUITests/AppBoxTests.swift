@@ -21,7 +21,7 @@ struct AppBoxTests {
         + AppTextsTests.posing(in: "en") + LongClusterTests.hostile
 
     /// Every way in which an app gets a text into a prompt.
-    enum Kind: CaseIterable { case click, several, drag, again, partly, teamApp, appleApp, unsignedApp, pausedApp }
+    enum Kind: CaseIterable { case click, several, drag, again, partly, teamApp, appleApp, unsignedApp }
 
     private static func view(_ kind: Kind, saying raw: String, _ language: String = "en") -> PromptView {
         let directory = FakeDirectory()
@@ -42,7 +42,6 @@ struct AppBoxTests {
         case .teamApp: .newApp(Fixture.app(.team(identifier: raw, team: "ABCDE12345"), name: raw, path: raw))
         case .appleApp: .newApp(Fixture.app(.apple(identifier: raw), name: raw, path: raw))
         case .unsignedApp: .newApp(Fixture.app(.unproven, name: raw, path: raw))
-        case .pausedApp: .pausedApp(Fixture.paused(raw, identifier: raw))
         }
         let content = PromptContent(subject, names: SeatNames(directory: directory, text: Localizer(preferences: [language])))
         let view = PromptView(content, onDown: { _, _ in }, onUp: { _, _ in })
@@ -110,7 +109,6 @@ struct AppBoxTests {
             case .several, .again: 8
             case .teamApp, .appleApp: 3
             case .unsignedApp: 2
-            case .pausedApp: 1
             }
             #expect(texts.count == count && harmless.count == hostile.count, "\(kind)")
             #expect(Set(labels.map(\.0.stringValue)).isSubset(of: [

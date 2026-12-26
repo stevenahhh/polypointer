@@ -54,8 +54,6 @@ private extension Refusal {
         case .windowTooLarge: .refusalTooLarge
         case .noAnswer: .refusalNoAnswer
         case .textsNotCompared, .lookTooOld: .refusalNotCompared
-        case .ignoresBackgroundClicks: .refusalIgnoredClick
-        case .clicksDisturbedPerson: .refusalPausedApp
         }
     }
 }

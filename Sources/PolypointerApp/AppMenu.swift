@@ -46,7 +46,7 @@ final class AppMenu {
     private func browserItem() -> NSMenuItem {
         let item = NSMenuItem(title: text.openBrowser, action: nil, keyEquivalent: "")
         item.isEnabled = false
-        item.subtitle = features.whyOff(.browserBackground).map { text.state($0) }
+        item.subtitle = text.state(features.whyOff(.browserBackground))
         return item
     }
 

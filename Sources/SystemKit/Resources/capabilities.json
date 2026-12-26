@@ -1,17 +1,5 @@
 {
   "26C62": {
-    "other-app-first-mouse-click": {
-      "subVerdicts": {
-        "click": "go",
-        "clickPlaces": "go",
-        "command": "untested",
-        "commandMainB": "untested",
-        "repeatClick": "go",
-        "scroll": "go",
-        "variants": "untested"
-      },
-      "verdict": "go"
-    },
     "same-app-focus": {
       "subVerdicts": {
         "hover": "untested",

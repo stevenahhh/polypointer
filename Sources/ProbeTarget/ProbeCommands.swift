@@ -1,48 +1,14 @@
 import AppKit
 
-/// Commands for the screen cases of the overlay, the accessibility driver and the capture driver. Frames are global points with the origin at the
-/// top left of the main display, like those of the window server; points in a window have their origin
-/// at the top left of its whole frame, title bar included. "ns" is CLOCK_MONOTONIC_RAW, which is
-/// mach_continuous_time in nanoseconds; never log it as it is, because it shows when this Mac was started.
-///
-/// Transitions reply at once and write a "window" line {win, change} when they are over: minimized,
-/// restored, fullScreenFailed; "fullscreen" {win, on}; "app" {change}: hidden, shown.
-/// frame, markers, fill, restore and controls reply {ok, x, y, w, h, scale, windowNumber, visible, screens}.
+/// Commands for ax-live, scripts/e2e and scripts/gui-run. Frames are global points with the origin at the
+/// top left of the main display, like those of the window server.
 ///   key         {win}                     make that window key without activating the app
-///   title       {win, title}
-///   arrange     {win, like}               gives `win` the title and the frame of `like`
-///   canvas      {win}                     the frame of the canvas
-///   countClicks {win, on}                 accessibility sees the canvas, as a text "Clicks: 0" that counts
 ///   layout      {}                        number, frame and canvas of every window
-///   prepare     {win, text, selection}    text and selection of the text view, which becomes first responder
 ///   yield       {pid}                     gives the front to that app
-///   frame       {win, x, y, w, h}         no animation, may leave the screen; replies the frame really set
-///   cover       {win, by}                 put `by` over all of `win`; replies whether it is covered
-///   swap        {win, with}               the two windows trade frames
-///   screens     {}                        id, frame, visible (without menu bar and Dock), scale, pixelWidth, nativePixelWidth, scaled (null: unknown)
-///   tabs        {op, win?, afterMs?}      open makes a new tab with the title and frame of the selected one, after
-///               a while, so that a caller can look from before; closeNew closes it; join makes B and C tabs of one window, select {win} selects one, separate
-///               gives both their frames back and A the keys; ok is false until the tab bar is gone, so repeat it then
-///   markers     {win, on}                 plain content with five markers; replies center, size and color of each
-///   fill        {win, color?}             plain content of one color "RRGGBB"; without color, the controls return
-///   arm         {win, change, afterMs, backAfterMs?, dx?, dy?, dw?, dh?}   close, resize, resizeBack, move,
-///               moveDisplay. Runs by itself and writes "changed" {win, change, back, beforeNs, afterNs}
-///   disarm      {}                        drops what has not run yet
-///   hide        {win, how}                minimize, hideApp
-///   restore     {win}                     undoes hide, without activating. After a close it makes a new window
-///                                         with a new number and the first look
-///   fullscreen  {win, on}                 the other windows are then on another Space
-///   attach      {win, what, w?, h?, color?}   sheet, popover, menu, popup (the menu of the pop-up button).
-///               Writes "attached" {win, what} when it opens; `detach` {} closes it
 ///   button      {win, op, title?}         replace (equal title and frame), rename, remove, restore
-///   secureField {win, on}                 the focus goes into a password field, which turns on secure event input,
-///               for at most 1 s. Writes "secure" {on}. Keys that come meanwhile are thrown away and never told
-///   controls    {win, on}                 adds a table, a pop-up button and a secure field
-///   toolbar     {win, on}                 a toolbar with one item that has no target; replies like controls
-///   checkBox    {win, on}                 a check box that has no target; replies like controls
 ///   text        {win}                     texts and selections; refused once a key without the tag arrived,
 ///               because it could be the owner's. Never log what it returns
-///   setText     {win, control, text?, location?, length?, edit?}   textView, field or secure; edit gives it the focus
+///   setText     {win, control, text?, location?, length?, edit?}   textView or field; edit gives it the focus
 extension ProbeApp {
     func perform(_ name: String, _ command: [String: Any]) -> [String: Any] {
         layOut()

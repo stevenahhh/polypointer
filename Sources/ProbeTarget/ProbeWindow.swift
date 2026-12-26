@@ -1,9 +1,7 @@
 import AppKit
 
 @MainActor
-final class ProbeWindow: NSObject, NSWindowDelegate, NSTextViewDelegate, NSTextFieldDelegate, NSTableViewDataSource,
-    NSTableViewDelegate, NSToolbarDelegate
-{
+final class ProbeWindow: NSObject, NSWindowDelegate, NSTextViewDelegate, NSTextFieldDelegate {
     let name: String
     let window: RecordingWindow
     let textView: NSTextView
@@ -14,7 +12,6 @@ final class ProbeWindow: NSObject, NSWindowDelegate, NSTextViewDelegate, NSTextF
     private(set) var presses = 0
     private(set) var popUp: NSPopUpButton?
     private static let toolbarCommand = NSToolbarItem.Identifier("ToolbarCommand")
-    private var secure: NSSecureTextField?
     private var extras: [NSView] = []
     private let command = NSButton(title: "Command", target: nil, action: #selector(RecordingWindow.probeCommand))
     private let checkBox = NSButton(checkboxWithTitle: "Command Box", target: nil, action: #selector(RecordingWindow.probeCommand))
@@ -142,7 +139,6 @@ final class ProbeWindow: NSObject, NSWindowDelegate, NSTextViewDelegate, NSTextF
         if let range = field.currentEditor()?.selectedRange {
             result["fieldSelection"] = ["location": range.location, "length": range.length]
         }
-        if let secure { result["secureLength"] = secure.stringValue.utf16.count }
         return result
     }
 
@@ -158,13 +154,10 @@ final class ProbeWindow: NSObject, NSWindowDelegate, NSTextViewDelegate, NSTextF
             if let location { textView.setSelectedRange(NSRange(location: location, length: length)) }
             return ["ok": true]
         }
-        guard let chosen = control == "field" ? field : control == "secure" ? secure : nil else {
-            return ["error": "control is textView, field or, after controls, secure"]
-        }
+        guard control == "field" else { return ["error": "control is textView or field"] }
+        let chosen = field
         guard fits(text ?? chosen.stringValue) else { return ["error": "the range lies outside the text"] }
-        // The focus in a secure field turns on secure input, which ends a run.
         let takesFocus = edit || location != nil
-        guard control == "field" || !takesFocus else { return ["error": "the secure field never gets the focus"] }
         if let text { chosen.stringValue = text }
         guard takesFocus else { return ["ok": true] }
         if chosen.currentEditor() == nil { _ = window.makeFirstResponder(chosen) }
@@ -180,29 +173,11 @@ final class ProbeWindow: NSObject, NSWindowDelegate, NSTextViewDelegate, NSTextF
     func controlTextDidChange(_ notification: Notification) {
         guard let changed = notification.object as? NSTextField else { return }
         recorder.emit("text", [
-            "win": name, "control": changed === secure ? "secure" : "field", "length": changed.stringValue.utf16.count,
+            "win": name, "control": "field", "length": changed.stringValue.utf16.count,
         ])
     }
 
-    func numberOfRows(in tableView: NSTableView) -> Int { 20 }
-
-    func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
-        NSTextField(labelWithString: "Row \(row)")
-    }
-
-    func tableViewSelectionDidChange(_ notification: Notification) {
-        let row = (notification.object as? NSTableView)?.selectedRow ?? -1
-        recorder.emit("action", ["win": name, "control": "table", "value": row])
-    }
-
     private func changed(_ change: String) { recorder.emit("window", ["win": name, "change": change]) }
-
-    func windowDidMiniaturize(_ notification: Notification) { changed("minimized") }
-    func windowDidDeminiaturize(_ notification: Notification) { changed("restored") }
-    func windowDidEnterFullScreen(_ notification: Notification) { recorder.emit("fullscreen", ["win": name, "on": true]) }
-    func windowDidExitFullScreen(_ notification: Notification) { recorder.emit("fullscreen", ["win": name, "on": false]) }
-    func windowDidFailToEnterFullScreen(_ window: NSWindow) { changed("fullScreenFailed") }
-    func windowDidFailToExitFullScreen(_ window: NSWindow) { changed("fullScreenFailed") }
 
     @objc private func slid() {
         recorder.emit("action", ["win": name, "control": "slider", "value": slider.doubleValue])

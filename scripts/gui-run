@@ -59,7 +59,6 @@ Test hooks, which can only make a run more cautious:
   POLY_FAKE_IDLE=SECONDS         the idle time used is min(measured, SECONDS)
   POLY_FAKE_INPUT_AFTER=SECONDS  treat the run as interrupted by hardware input after SECONDS
   POLY_FAKE_HUMAN_AFTER=SECONDS  passed to ProbeDriver: its tap reports human input
-  POLY_STALL_MAIN_MS=MS          passed to ProbeDriver: block its main thread once
   POLY_HANG_BEFORE_PID_MS=MS     passed to ProbeDriver: hang before it reports its pid
   POLY_DISABLE_TAP_AFTER=SECONDS passed to ProbeDriver: its event tap is switched off
 """
@@ -111,7 +110,7 @@ HARNESS_PREFIX = "local.polypointer."
 PERSON_CAUSES = ("humanInput", "pointerMoved", "otherPointer")  # aborts by ProbeDriver that show input of a person
 BLIND_CAUSES = ("tapLost", "heartbeatLost", "secureInput", "screenLocked")  # input went unseen before these
 SCREEN_FREE = {("ProbeDriver", "preflight")}
-FORWARDED_HOOKS = ("POLY_FAKE_HUMAN_AFTER", "POLY_STALL_MAIN_MS", "POLY_HANG_BEFORE_PID_MS", "POLY_DISABLE_TAP_AFTER")
+FORWARDED_HOOKS = ("POLY_FAKE_HUMAN_AFTER", "POLY_HANG_BEFORE_PID_MS", "POLY_DISABLE_TAP_AFTER")
 # The user's own temporary directory whatever TMPDIR says (confstr _CS_DARWIN_USER_TEMP_DIR), so that
 # every caller takes the same lock.
 LOCK_PATH = os.path.join(os.confstr(65537), "polypointer-gui-run.lock")

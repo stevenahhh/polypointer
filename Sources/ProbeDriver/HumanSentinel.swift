@@ -9,7 +9,7 @@ import Foundation
 /// idle clocks are not used during a run, because harness start-up can reset them (selftest
 /// records when). Everything that ends a run happens on the tap thread, so a hung main thread
 /// cannot delay it:
-///   - human input, a locked screen, a disabled tap or secure event input (but see `allowSecureInput`) writes the "human" run file, asks the
+///   - human input, a locked screen, a disabled tap or secure event input writes the "human" run file, asks the
 ///     main thread for a clean exit, and exits the process itself after `abortGrace` seconds;
 ///   - a heartbeat every `heartbeatInterval` seconds refreshes the "heartbeat" run file, so
 ///     gui-run notices a dead tap thread or a frozen process.
@@ -33,7 +33,6 @@ final class HumanSentinel: @unchecked Sendable {
     private var excuse: (@Sendable () -> Bool)?
     private var endedByTouch = false
     private var isAsking = false
-    private var secure: (target: pid_t, until: Double, watch: InputWatch, timer: CFRunLoopTimer)?
     private var tap: CFMachPort?
     private var runLoop: CFRunLoop?
     private var activity: (any NSObjectProtocol)?
@@ -184,9 +183,7 @@ final class HumanSentinel: @unchecked Sendable {
         if ScreenLock.isOn {
             return abort("the screen is locked, so secure event input is on and input goes unseen", .screenLocked)
         }
-        if lock.withLock({ secure != nil }) {
-            checkSecureInput()
-        } else if SecureInput.isOn {
+        if SecureInput.isOn {
             return abort("secure event input is on, so key events are hidden from the tap; \(SecureInput.holderDescription)", .secureInput)
         }
         let count = lock.withLock { () -> Int in
@@ -194,21 +191,6 @@ final class HumanSentinel: @unchecked Sendable {
             return beats
         }
         Run.writeRunFile("heartbeat", "\(count)")
-    }
-
-    /// False when the run ends.
-    @discardableResult
-    private func checkSecureInput() -> Bool {
-        let isOn = SecureInput.isOn, front = NSWorkspace.shared.frontmostApplication?.processIdentifier, holder = SecureInput.holder
-        let found = lock.withLock { () -> (String, GateLog.AbortCause)? in
-            guard let allowed = secure else { return nil }
-            if secure?.watch.isForeign(HIDClock.lastInput()) == true { return ("input that was not posted, while secure event input was allowed", .humanInput) }
-            guard isOn else { return nil }
-            return SecureInput.refusal(now: HIDClock.now(), until: allowed.until, target: allowed.target, front: front, holder: holder)
-                .map { ("\($0); \(SecureInput.holderDescription)", .secureInput) }
-        }
-        if let found { abort(found.0, found.1) }
-        return found == nil
     }
 
     /// Ends the run from the tap thread: the "human" run file first, then a clean exit on the

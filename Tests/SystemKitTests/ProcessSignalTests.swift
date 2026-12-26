@@ -125,8 +125,6 @@ private enum SignalScan {
             "case .interrupted: kill(getpid(), SIGINT)", "case .hungUp: kill(getpid(), SIGHUP)",
             "#expect(Self.stopsWhileTheMainThreadIsHeld(app.host) { kill(getpid(), SIGTERM) })", "kill(getpid(), SIGUSR1)",
         ],
-        // The object of an own child, which sends nothing once the child was waited for.
-        "Sources/ProbeDriver/Guard.swift": ["DispatchQueue.global().asyncAfter(deadline: .now() + 60) { if show.isRunning { show.terminate() } }"],
         "scripts/e2e": ["self.process.kill()"],
         // The same, and methods named kill that go through the function.
         "scripts/agent-test": [

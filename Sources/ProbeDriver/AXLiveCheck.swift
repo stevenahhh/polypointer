@@ -3,7 +3,6 @@ import SeatCore
 import ApplicationServices
 import SeatCore
 import SystemKit
-@_spi(ContentCase) import AXDriver
 
 /// `ax-live --self-check`: the bounds against rounds and events that were planted with a fault.
 @MainActor
@@ -16,8 +15,8 @@ enum AXLiveCheck {
             Run.say("\(holds ? "ok" : "FAILED"): \(name)")
         }
 
-        let done = Events.Answer(isDone: true, isClean: true, receipt: "done")
-        func refused(_ refusal: Refusal) -> Events.Answer { Events.Answer(refusal: refusal, receipt: "refused") }
+        let done = Answer(isDone: true, isClean: true, receipt: "done")
+        func refused(_ refusal: Refusal) -> Answer { Answer(refusal: refusal, receipt: "refused") }
         func event(_ kind: String, _ fields: [String: Any] = [:]) -> ProbeEvent {
             ProbeEvent(index: 0, fields: fields.merging(["ev": kind]) { $1 })
         }
@@ -51,7 +50,7 @@ enum AXLiveCheck {
             && doubledVerdict.metrics["lost"] == 0)
         check("an action that arrives after its round fails", !judge(.press, batch(press), late: 1, around()).passes)
         var uncertain = batch(press)
-        uncertain[4].answer = Events.Answer(isClean: true, receipt: "uncertain")
+        uncertain[4].answer = Answer(isClean: true, receipt: "uncertain")
         check("a receipt that is not done fails", !judge(.press, uncertain, around()).passes)
         var disturbed = batch(press)
         disturbed[0].answer.isClean = false
@@ -117,7 +116,7 @@ enum AXLiveCheck {
         pressed[1].actions = 1
         check("a press while a text was inserted fails", !judge(.text, pressed, around()).passes)
         check("a text that was not done fails",
-              !judge(.text, [AXLive.Round(answer: Events.Answer(isClean: true, receipt: "uncertain"), textHolds: true)], around()).passes)
+              !judge(.text, [AXLive.Round(answer: Answer(isClean: true, receipt: "uncertain"), textHolds: true)], around()).passes)
 
         // An element that was replaced after observe: stale, and nothing pressed.
         let stale = AXLive.Round(answer: refused(.staleElement))
@@ -154,19 +153,6 @@ enum AXLiveCheck {
         }
         check("the key window of the person changing fails the refusals", !judge(.sameApp, batch(promised), around([key])).passes)
 
-        // Where a round ended in the checks of the driver, so that a refusal can be traced.
-        let traced = Events.Answer(refusal: .staleElement, receipt: "refused", trail: [
-            EventTrail.Step(check: .checkTarget, role: nil, after: .milliseconds(2)),
-            EventTrail.Step(check: .checkChildren, role: "AXCell", after: .milliseconds(3)),
-        ])
-        var refusedAsStale = batch(promised)
-        refusedAsStale[1] = AXLive.Round(answer: traced)
-        let tracedVerdict = judge(.sameApp, refusedAsStale, around())
-        check("a round that was refused as staleElement names the check it ended at",
-              !tracedVerdict.passes && tracedVerdict.endedAt == ["checkChildren AXCell": 1]
-                && tracedVerdict.firstSteps == ["checkTarget 2.0", "checkChildren AXCell 3.0"])
-        check("a batch that is right names none", judge(.sameApp, batch(promised), around()).endedAt.isEmpty)
-
         // What is counted in ProbeTarget.
         let action = event("action", ["win": "B", "control": "button"])
         let counted = [
@@ -187,72 +173,6 @@ enum AXLiveCheck {
         }
         check("batches of 50 and the rest", AXLive.sizes(of: 50) == [50] && AXLive.sizes(of: 120) == [50, 50, 20]
             && AXLive.sizes(of: 500) == Array(repeating: 50, count: 10) && AXLive.sizes(of: 7) == [7])
-
-        // ax-live --windows: when accessibility and the driver show the windows. Run 14 and 16 showed 0 windows with error 0 at first.
-        func series(raw: Double?, driver: Double?) -> [AXLiveWindows.Sample] {
-            (0...50).map { step in
-                let ms = Double(step) * 100
-                return AXLiveWindows.Sample(
-                    ms: ms, isRawReady: raw.map { ms >= $0 } ?? false, isDriverReady: driver.map { ms >= $0 } ?? false, detail: [:])
-            }
-        }
-        check("accessibility with no window and no error is not ready", !AXLiveWindows.Raw().isReady)
-        check("both windows and a button in B are ready",
-              AXLiveWindows.Raw(titles: ["A", "B", "C"], button: "Command").isReady)
-        check("windows without the button, or a button without window B, are not ready",
-              !AXLiveWindows.Raw(titles: ["A", "B", "C"]).isReady && !AXLiveWindows.Raw(titles: ["A", "C"], button: "Command").isReady)
-        for (name, raw, driver, found) in [
-            ("both at the first look", 0.0, 0.0, AXLiveWindows.Finding.immediate),
-            ("both at 2800 ms, as the harness found them in run 16", 2800, 2800, .targetLate),
-            ("accessibility at 600 ms and the driver 100 ms later", 600, 700, .targetLate),
-            ("the driver before accessibility", 800, 200, .targetLate),
-            ("the driver just within the slack", 800, 1100, .targetLate),
-            ("the driver beyond the slack", 800, 1200, .driverLate),
-            ("accessibility without the driver", 800, nil, .driverLate),
-            ("neither within 5 s", nil, nil, .neverRead),
-            ("the driver without accessibility", nil, 500, .neverRead),
-        ] as [(String, Double?, Double?, AXLiveWindows.Finding)] {
-            check("\(name): \(found)", AXLiveWindows.finding(series(raw: raw, driver: driver)).finding == found)
-        }
-        check("only a harness that asked too early, or at once, is fine",
-              AXLiveWindows.Finding.immediate.isFine && AXLiveWindows.Finding.targetLate.isFine
-                && !AXLiveWindows.Finding.driverLate.isFine && !AXLiveWindows.Finding.neverRead.isFine)
-        let timed = AXLiveWindows.finding(series(raw: 2800, driver: 2900))
-        check("the times are those of the first sample that was ready", timed.rawMs == 2800 && timed.driverMs == 2900)
-
-        // ax-live --dry: what each case has to show, and how a finding is logged.
-        func finding(_ check: String, _ refusal: ActionError, part: EventTrail.Part? = nil, unread: [DryFinding.Unread] = []) -> DryFinding {
-            DryFinding(look: 1, check: check, refusal: refusal, role: "AXButton", part: part, unread: unread)
-        }
-        let staleRefusal = ActionError.notDispatched(.staleElement), goesElsewhere = ActionError.notDispatched(.commandGoesElsewhere)
-        check("press and text pass when nothing refuses", AXLiveDry.holds([], .nothing))
-        check("press and text fail when one check would refuse", !AXLiveDry.holds([finding("checkItem", staleRefusal, part: .unreadLabel)], .nothing))
-        check("replaced passes with staleElement first at checkPath",
-              AXLiveDry.holds([finding("checkPath", staleRefusal), finding("askPerson", goesElsewhere)], .refusal(staleRefusal, at: ["outsideOfTabBar", "checkPath"])))
-        check("replaced passes with staleElement first at the tab bar, where a button directly in the window is noticed",
-              AXLiveDry.holds([finding("outsideOfTabBar", staleRefusal), finding("checkPath", staleRefusal)], .refusal(staleRefusal, at: ["outsideOfTabBar", "checkPath"])))
-        check("replaced fails when the tab bar says noAnswer for an element that is gone",
-              !AXLiveDry.holds([finding("outsideOfTabBar", .notDispatched(.noAnswer)), finding("checkPath", staleRefusal)], .refusal(staleRefusal, at: ["outsideOfTabBar", "checkPath"])))
-        check("replaced fails when nothing refuses", !AXLiveDry.holds([], .refusal(staleRefusal, at: ["outsideOfTabBar", "checkPath"])))
-        check("replaced fails when staleElement comes from another check",
-              !AXLiveDry.holds([finding("checkItem", staleRefusal, part: .unreadLabel)], .refusal(staleRefusal, at: ["outsideOfTabBar", "checkPath"])))
-        check("replaced fails when another refusal comes first",
-              !AXLiveDry.holds([finding("askPerson", goesElsewhere), finding("checkPath", staleRefusal)], .refusal(staleRefusal, at: ["outsideOfTabBar", "checkPath"])))
-        check("same-app passes with commandGoesElsewhere first at askPerson",
-              AXLiveDry.holds([finding("askPerson", goesElsewhere)], .refusal(goesElsewhere, at: ["askPerson"])))
-        check("same-app fails with the unread label that run 18 showed",
-              !AXLiveDry.holds([finding("checkItem", staleRefusal, part: .unreadLabel), finding("askPersonCommands", goesElsewhere)], .refusal(goesElsewhere, at: ["askPerson"])))
-        check("the other windows only list", AXLiveDry.holds([finding("checkItem", staleRefusal)], .listOnly) && AXLiveDry.holds([], .listOnly))
-        let element = AXElement(AXUIElementCreateApplication(1))
-        let row = AXLiveDry.row(
-            finding("checkItem", staleRefusal, part: .unreadLabel, unread: [.init(part: "unreadLabel", path: "AXWindow/AXGroup/AXScrollArea", element: element)]),
-            origins: { _ in ["label @ labelled"] })
-        check("a finding is logged with its check, role, part, the place in the tree and where it was made unread",
-              row["check"] as? String == "checkItem" && row["role"] as? String == "AXButton" && row["part"] as? String == "unreadLabel"
-                && (row["unread"] as? [[String: Any]])?.first?["path"] as? String == "AXWindow/AXGroup/AXScrollArea"
-                && (row["unread"] as? [[String: Any]])?.first?["origins"] as? [String] == ["label @ labelled"])
-        check("no text of an app is in a logged finding", !"\(row)".contains("ax-live-dry"))
-        check("the case is asked for by --dry only", AXLive.parse(["--dry"]) == nil)
 
         Run.say("ax-live self-check: \(count - failed) of \(count) checks passed")
         return failed == 0 ? ExitCode.ok : ExitCode.failure

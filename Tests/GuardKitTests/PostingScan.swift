@@ -111,18 +111,13 @@ enum PostingScan {
     @Test func onlyProbeDriverGivesAVerdictOnEventsItself() throws {
         let app = try PostingScan.builtFiles(of: "PolypointerApp"), probe = try PostingScan.builtFiles(of: "ProbeDriver")
         #expect(try PostingScan.eventPermissions(in: app) == ["init(report: SystemKit.CapabilityReport)"])
-        #expect(try PostingScan.eventPermissions(in: probe) == [
-            "init(report: SystemKit.CapabilityReport)", "init(clicks: Swift.Bool, scrolls: Swift.Bool)",
-        ])
+        #expect(try PostingScan.eventPermissions(in: probe) == [])
     }
 
     /// Whoever posts elsewhere goes round the guard. ProbeDriver is not part of the product; its files that
     /// post are named.
     @Test func nobodyElsePosts() throws {
-        let allowed: Set = [
-            "GuardKit/SystemHands.o", "ProbeDriver/FocusHands.o", "ProbeDriver/Guard.o", "ProbeDriver/OverlayHelper.o",
-            "ProbeDriver/OverlayInput.o", "ProbeDriver/Selftest.o", "ProbeDriver/SyntheticInput.o",
-        ]
+        let allowed: Set = ["GuardKit/SystemHands.o", "ProbeDriver/SyntheticInput.o"]
         var root = URL(filePath: #filePath)
         for _ in 0..<3 { root.deleteLastPathComponent() }
         var found: Set<String> = []

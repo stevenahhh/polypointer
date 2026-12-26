@@ -156,16 +156,6 @@ final class TargetSession {
             .compactMap { $0.int("pid").flatMap { log.outsideActivation(pid_t($0)) } }
     }
 
-    /// Makes window A the key window and waits for that, at most two seconds. macOS may ignore an app that activates
-    /// itself while the owner uses another one, so it is asked through accessibility too. `shutdown` gives the front back.
-    func bringForward() async -> Bool {
-        _ = await request(["cmd": "focus", "win": "A"])
-        let app = AXUIElementCreateApplication(pid)
-        AXUIElementSetMessagingTimeout(app, 1)
-        AXUIElementSetAttributeValue(app, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
-        return await OverlayStage.wait(2) { await self.request(["cmd": "state"])?.string("key") == "A" }
-    }
-
     /// Asks the target to hand the front back and quit, then makes sure it is gone.
     /// Synchronous and bounded, so it is safe on every exit path.
     func shutdown(restorePid: pid_t?) {
@@ -220,13 +210,6 @@ final class TargetSession {
         source.resume()
         sources.append(source)
         reader = source
-    }
-
-    /// Lines of ProbeTarget wait until `resumeReading`, because each one wakes the main thread.
-    func pauseReading() {
-        guard !isPaused, let reader else { return }
-        reader.suspend()
-        isPaused = true
     }
 
     func resumeReading() {

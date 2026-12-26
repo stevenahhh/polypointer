@@ -35,7 +35,6 @@ final class HumanSentinel: @unchecked Sendable {
     private var endedByTouch = false
     private var isAsking = false
     private var secure: (target: pid_t, until: Double, watch: InputWatch, timer: CFRunLoopTimer)?
-    private var secureTrials = 0
     private var tap: CFMachPort?
     private var runLoop: CFRunLoop?
     private var activity: (any NSObjectProtocol)?
@@ -108,11 +107,6 @@ final class HumanSentinel: @unchecked Sendable {
         }
     }
 
-    /// For a gate that measures the cursor: `excuse` says whether something other than the device under test
-    /// is shown to have just moved it. Such a movement ends the run as well, but proves nothing about that
-    /// device. It is called on the tap thread and may wait for about a tenth of a second.
-    func excusePointer(_ excuse: @escaping @Sendable () -> Bool) { lock.withLock { self.excuse = excuse } }
-
     /// For the last action before the exit, when nothing is held any more. After a touch it shows the question
     /// for a few seconds, and the hard exit waits as long.
     @MainActor
@@ -124,9 +118,6 @@ final class HumanSentinel: @unchecked Sendable {
         show()
         RunLoop.main.run(until: Date(timeIntervalSinceNow: Self.questionTime))
     }
-
-    /// Events of the harness that the tap has seen: those with the tag, and the announced ones.
-    var taggedEventsSeen: Int { lock.withLock { taggedSeen } }
 
     /// Resolves true once the tap has seen `count` tagged events, or false after `timeout`.
     func waitForTaggedEvents(atLeast count: Int, timeout: Double) async -> Bool {
@@ -230,25 +221,6 @@ final class HumanSentinel: @unchecked Sendable {
         Run.writeRunFile("heartbeat", "\(count)")
     }
 
-    /// Lets ProbeTarget take secure event input for one trial. Meanwhile every 50 ms, and around everything that is
-    /// posted, the clock of the HID system is read: input at a moment at which nothing was posted ends the run as
-    /// human input. False when the trial must not start.
-    func allowSecureInput(heldBy target: pid_t) -> Bool {
-        guard !Run.attended, !SecureInput.isOn, let last = HIDClock.lastInput() else { return false }
-        let timer = CFRunLoopTimerCreateWithHandler(kCFAllocatorDefault, CFAbsoluteTimeGetCurrent() + 0.05, 0.05, 0, 0) { [weak self] _ in
-            self?.checkSecureInput()
-        }
-        guard let timer, let loop = lock.withLock({ () -> CFRunLoop? in
-            guard !aborted, secure == nil, secureTrials < SecureInput.trialsPerRun else { return nil }
-            secureTrials += 1
-            secure = (target, HIDClock.now() + SecureInput.longest, InputWatch(last: last), timer)
-            return runLoop
-        }) else { return false }
-        Run.writeRunFile("secure", "\(target)")
-        CFRunLoopAddTimer(loop, timer, .commonModes)
-        return true
-    }
-
     /// Everything that is posted while secure input is allowed goes through here. After input of the person nothing is
     /// posted any more.
     func posting(_ post: () -> Void) {
@@ -256,15 +228,6 @@ final class HumanSentinel: @unchecked Sendable {
             lock.withLock { secure?.watch.willPost(at: HIDClock.now()) }
             post()
             lock.withLock { secure?.watch.posted(at: HIDClock.now()) }
-        }
-    }
-
-    /// From now on secure input ends the run again.
-    func endSecureInput() {
-        checkSecureInput()
-        lock.withLock {
-            if let timer = secure?.timer { CFRunLoopTimerInvalidate(timer) }
-            secure = nil
         }
     }
 

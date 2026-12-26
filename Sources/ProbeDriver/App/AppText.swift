@@ -1,1 +1,0 @@
-../../PolypointerApp/AppText.swift

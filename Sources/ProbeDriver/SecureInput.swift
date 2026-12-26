@@ -7,9 +7,6 @@ import IOKit
 enum SecureInput {
     /// ProbeTarget gives it back by itself after 1 s.
     static let longest = 1.5
-    static let trialsPerRun = 4
-    /// Input before such a run would mean that the person is there.
-    static let idleRequired = 600.0
 
     static var isOn: Bool { IsSecureEventInputEnabled() }
 
@@ -39,8 +36,6 @@ enum SecureInput {
         if isFree() { post() }
     }
 
-    /// Whether gui-run saw no input for long enough before the run.
-    static func isIdleEnough(_ seconds: String?) -> Bool { seconds.flatMap(Double.init).map { $0 >= idleRequired } ?? false }
 }
 
 /// HIDIdleTime of the HID system. Unlike the clock of CGEventSource it moves at once; that one records an event at

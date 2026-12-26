@@ -1,1 +1,0 @@
-../../PolypointerApp/FirstStart.swift

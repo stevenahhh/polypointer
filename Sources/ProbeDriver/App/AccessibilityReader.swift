@@ -1,1 +1,0 @@
-../../PolypointerApp/AccessibilityReader.swift

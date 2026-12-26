@@ -53,7 +53,7 @@ import Testing
         #expect(try await agent.call("observe")["error"] as? String == "no_elements")
         let condition = ["kind": "text_present", "text": "x"]
         #expect(try await agent.call("wait_for", ["condition": condition])["error"] as? String == "no_elements")
-        #expect(app.overlay.menuItems[0].title == "Agents can only look")
+        #expect(app.overlay.menu.menu.items[0].title == "Agents can only look")
         #expect(Drivers().backends.isEmpty)
         await app.stop()
     }

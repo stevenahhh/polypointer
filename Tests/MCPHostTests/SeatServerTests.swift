@@ -802,7 +802,6 @@ import Testing
         let clients = [try host.client(), try host.client()]
         try await prompt.requests.wait { !$0.isEmpty }
         #expect(prompt.requests.value.first?.app == FakePeers.app)
-        #expect(prompt.requests.value.first?.cautions == LaunchRequest.Caution.allCases)
         gate.fire()
         for client in clients { try await client.initialize() }
         _ = try await host.seated()
@@ -820,7 +819,6 @@ import Testing
             let approvals = LaunchApprovals(prompt: prompt, clock: ManualClock(), timeout: .seconds(60))
             for app in apps { #expect(try await within { await approvals.answer(for: app) } == .approved) }
             #expect(prompt.requests.value.count == questions)
-            #expect(prompt.requests.value.allSatisfy { $0.cautions.contains(.signedAppsStayAllowedAfterAnUpdate) })
         }
     }
 

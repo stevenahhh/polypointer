@@ -13,8 +13,8 @@ import Testing
 
     @Test func theAppsItemsAreInTheMenuAndQuitQuits() async throws {
         let app = try TestApp()
-        app.overlay.menuItems.first?.menu.map { $0.delegate?.menuNeedsUpdate?($0) }
-        let quit = try #require(app.overlay.menuItems.first { $0.title == "Quit Polypointer" })
+        app.overlay.menu.menu.items.first?.menu.map { $0.delegate?.menuNeedsUpdate?($0) }
+        let quit = try #require(app.overlay.menu.menu.items.first { $0.title == "Quit Polypointer" })
         #expect(quit.keyEquivalent == "q" && quit.keyEquivalentModifierMask == .command)
         _ = quit.target?.perform(quit.action, with: quit)
         #expect(app.quits == 1)

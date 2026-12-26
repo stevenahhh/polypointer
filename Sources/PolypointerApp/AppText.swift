@@ -5,11 +5,6 @@ import SystemKit
 
 /// The app's own texts, in Korean or English.
 struct AppText: Sendable {
-    struct Line: Equatable {
-        let title: String
-        let detail: String
-    }
-
     private let isKorean: Bool
 
     /// `languages` in the order the person prefers.

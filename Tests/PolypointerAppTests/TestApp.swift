@@ -229,7 +229,7 @@ final class TestApp {
 
     /// As the person does it, from the menu and with a click on the prompt.
     func resume() async throws {
-        try await eventually("the menu offers to resume") { overlay.menuItems[2].isEnabled }
+        try await eventually("the menu offers to resume") { overlay.menu.menu.items[2].isEnabled }
         let resumed = try #require(overlay.askToResume())
         _ = try await answer(.approve)
         await resumed.value

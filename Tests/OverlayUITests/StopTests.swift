@@ -32,7 +32,7 @@ struct StopTests {
         try await within { await overlay.stopAll(for: cause).value }
         harness.showEngine()
         #expect(harness.titles.first == "Stopped")
-        #expect(overlay.menuItems[0].subtitle?.hasPrefix(start) == true)
+        #expect(overlay.menu.menu.items[0].subtitle?.hasPrefix(start) == true)
     }
 
     @Test(arguments: [

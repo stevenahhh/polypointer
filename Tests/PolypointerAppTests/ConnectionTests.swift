@@ -41,7 +41,7 @@ import Testing
     /// Presses what stands below the app in the menu, once it is there.
     private static func press(_ title: String, in app: TestApp) async throws {
         func item() -> NSMenuItem? {
-            app.overlay.menuItems.first { $0.title == answered }?.submenu?.items.first { $0.title == title }
+            app.overlay.menu.menu.items.first { $0.title == answered }?.submenu?.items.first { $0.title == title }
         }
         try await eventually("the menu offers it") { item() != nil }
         let found = try #require(item())
@@ -58,7 +58,7 @@ import Testing
         // It asks only after the person wants that.
         #expect(app.surface.current == nil)
         try await Self.press("Ask Again Next Time", in: app)
-        try await eventually("nobody is listed any more") { !app.overlay.menuItems.contains { $0.title == Self.answered } }
+        try await eventually("nobody is listed any more") { !app.overlay.menu.menu.items.contains { $0.title == Self.answered } }
         _ = try await app.agent()
         await app.stop()
     }
@@ -72,7 +72,7 @@ import Testing
         _ = try await app.answer(.deny)
         #expect(try await refusal != nil)
         try await Self.press("Ask Again Next Time", in: app)
-        try await eventually("nobody is listed any more") { !app.overlay.menuItems.contains { $0.title == Self.answered } }
+        try await eventually("nobody is listed any more") { !app.overlay.menu.menu.items.contains { $0.title == Self.answered } }
         _ = try await app.agent()
         await app.stop()
     }
@@ -103,7 +103,7 @@ import Testing
         await app.composition.start()
         #expect(app.composition.menu.connections == .refused(refusal))
         #expect(!FileManager.default.fileExists(atPath: app.socket))
-        let status = app.overlay.menuItems[0]
+        let status = app.overlay.menu.menu.items[0]
         #expect(status.title == "Agents cannot connect" && status.subtitle?.contains(why) == true)
         await app.stop()
     }

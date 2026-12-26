@@ -47,7 +47,7 @@ import Testing
     @Test func tenThousandOrdinaryRoundsStopNobody() async throws {
         let rounds = Atomic(0), hangs = Atomic(0), harness = try TestApp()
         try await harness.start()
-        let menu = try #require(harness.overlay.menuItems[0].menu)
+        let menu = try #require(harness.overlay.menu.menu.items[0].menu)
         let watch = MainThreadWatch(
             ask: {
                 rounds.add(1, ordering: .relaxed)

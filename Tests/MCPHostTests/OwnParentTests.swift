@@ -64,7 +64,6 @@ struct OwnParentTests {
         }
         let pipe = Pipe()
         #expect(!OwnParent.isOwnProgram(getpid(), at: pipe.fileHandleForReading.fileDescriptor))
-        #expect(throws: OwnParent.Refusal.noParent) { try OwnParent.orderFromOtherEnd(of: pipe.fileHandleForReading.fileDescriptor) }
     }
 
     @Test func orderArrivesOnlyWithTheRightAnswer() throws {

@@ -91,7 +91,7 @@ extension WholeProcessTests {
 
             let reason = Self.end(app, end)
             // The engine is still stuck here. The end of the app has no picture of its own.
-            if end != .quit { #expect(app.overlay.menuItems[0].title.hasPrefix("Stopped")) }
+            if end != .quit { #expect(app.overlay.menu.menu.items[0].title.hasPrefix("Stopped")) }
             backend.step()
             try await eventually("the next event was refused") { backend.refusal != nil }
             #expect(backend.refusal == .stopped)

@@ -256,8 +256,6 @@ public final class SeatOverlay {
         return Task { await resumeQuestion.offer(in: engine.snapshot(), seenAfter: mark) }
     }
 
-    var menuItems: [NSMenuItem] { menu.menu.items }
-
     /// A cursor stands only where the person sees the window it acts in. The menu lists every seat.
     private func placeCursors() {
         guard !isShutDown, !board.seats.isEmpty else { return }

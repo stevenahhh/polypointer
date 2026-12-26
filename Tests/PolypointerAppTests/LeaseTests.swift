@@ -382,7 +382,7 @@ import Testing
         try await app.start()
         let agent = try await app.agent(leasing: Desk.first)
         try await eventually("the window is watched") { app.accessibility.isWatching(Desk.shownFirst) }
-        func warnings() -> Int { app.overlay.menuItems.count { $0.identifier == MenuPart.stuckInput } }
+        func warnings() -> Int { app.overlay.menu.menu.items.count { $0.identifier == MenuPart.stuckInput } }
         #expect(warnings() == 0)
         agent.leave()
         try await eventually("the input is stuck") {

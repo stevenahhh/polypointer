@@ -26,7 +26,7 @@ struct MenuAppsTests {
     }
 
     private func openMenu() throws -> NSMenu {
-        let menu = try #require(overlay.menuItems[0].menu)
+        let menu = try #require(overlay.menu.menu.items[0].menu)
         menu.delegate?.menuNeedsUpdate?(menu)
         menu.delegate?.menuWillOpen?(menu)
         return menu
@@ -44,16 +44,16 @@ struct MenuAppsTests {
         var menu = try openMenu()
         let start = try #require(harness.titles.firstIndex(of: Self.heldNote))
         #expect(harness.titles[(start + 1)...(start + 2)] == ["Developer team \u{2068}ABCDE12345\u{2069}", "Apple"])
-        #expect(overlay.menuItems[start + 1].subtitle == "\u{2068}Tool Apple\u{2069}, \u{2068}/tmp/tool\u{2069}")
-        #expect(overlay.menuItems[start + 2].subtitle == "\u{2068}Terminal\u{2069}, \u{2068}/bin/zsh\u{2069}")
+        #expect(overlay.menu.menu.items[start + 1].subtitle == "\u{2068}Tool Apple\u{2069}, \u{2068}/tmp/tool\u{2069}")
+        #expect(overlay.menu.menu.items[start + 2].subtitle == "\u{2068}Terminal\u{2069}, \u{2068}/bin/zsh\u{2069}")
         #expect(!harness.titles.contains(Self.chosenNote) && !harness.titles.contains(Self.moreNote))
         harness.press(start + 1)
         close(menu)
 
         menu = try openMenu()
         #expect(harness.titles.contains(Self.chosenNote))
-        #expect(overlay.menuItems[start + 1].state == .on && !overlay.menuItems[start + 1].isEnabled)
-        #expect(overlay.menuItems[start + 2].state == .off && overlay.menuItems[start + 2].isEnabled)
+        #expect(overlay.menu.menu.items[start + 1].state == .on && !overlay.menu.menu.items[start + 1].isEnabled)
+        #expect(overlay.menu.menu.items[start + 2].state == .off && overlay.menu.menu.items[start + 2].isEnabled)
         close(menu)
         #expect(harness.prompt.surface.history.count == 2)
         try await deny(tool)
@@ -88,7 +88,7 @@ struct MenuAppsTests {
         for app in apps { #expect(try await connect(app) == .onHold) }
         let menu = try openMenu()
         let start = try #require(harness.titles.firstIndex(of: Self.heldNote))
-        func rows() -> [String?] { overlay.menuItems[(start + 1)...(start + 4)].map(\.subtitle) }
+        func rows() -> [String?] { overlay.menu.menu.items[(start + 1)...(start + 4)].map(\.subtitle) }
         let before = rows()
         // It never had a prompt, so it goes to the top of the list, and everything above can change.
         #expect(try await connect(Fixture.app(.unproven, name: "New")) == .onHold)

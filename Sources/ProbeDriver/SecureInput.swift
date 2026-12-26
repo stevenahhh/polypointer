@@ -72,9 +72,6 @@ struct InputWatch {
 
     init(last: Double) { self.last = last }
 
-    /// Call it before posting, and `posted` afterwards.
-    mutating func willPost(at time: Double) { posts.append((time - Self.before)...(.infinity)) }
-
     mutating func posted(at time: Double) {
         guard let open = posts.popLast() else { return }
         posts.append(open.lowerBound...(time + Self.after))

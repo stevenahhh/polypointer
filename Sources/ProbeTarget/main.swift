@@ -42,7 +42,7 @@ let probe = ProbeApp(recorder: Recorder(channel: channel, tag: options.tag))
 let application = NSApplication.shared
 if CommandLine.arguments.contains("--self-check") {
     application.setActivationPolicy(.prohibited)
-    let results = [probe.checkFrames(), SecureEntry.check(), Attachment.check()]
+    let results = [SecureEntry.check()]
     exit(results.contains(false) ? 1 : 0)
 }
 application.setActivationPolicy(.regular)

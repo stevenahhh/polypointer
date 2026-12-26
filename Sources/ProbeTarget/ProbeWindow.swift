@@ -105,62 +105,6 @@ final class ProbeWindow: NSObject, NSWindowDelegate, NSTextViewDelegate, NSTextF
         recorder.emit("action", ["win": name, "control": "button"])
     }
 
-    /// Shows a plain plate instead of the controls while there is a color or there are markers.
-    func showPlate(markers: Bool, color: String?) {
-        let frame = window.frame
-        if markers || color != nil {
-            let shown = plate ?? Plate()
-            shown.color = color
-            shown.hasMarkers = markers
-            if plate == nil { window.contentView = shown }
-            plate = shown
-        } else if plate != nil {
-            plate = nil
-            window.contentView = stack
-        }
-        if window.frame != frame { window.setFrame(frame, display: false) }
-        window.displayIfNeeded()
-    }
-
-    /// Centers from the top left of the window's frame.
-    func markers() -> [[String: Any]] {
-        guard let plate, plate.hasMarkers else { return [] }
-        return zip(plate.markerRects, Plate.markerColors).map { rect, color in
-            let place = plate.convert(rect, to: nil)
-            return [
-                "x": Double(place.midX), "y": Double(window.frame.height - place.midY),
-                "side": Double(place.width), "color": color,
-            ]
-        }
-    }
-
-    /// A check box without a target beside the button "Command". Nothing else moves.
-    func showCheckBox(_ on: Bool) {
-        checkBox.removeFromSuperview()
-        guard on else { return }
-        checkBox.translatesAutoresizingMaskIntoConstraints = false
-        stack.addSubview(checkBox)
-        NSLayoutConstraint.activate([
-            checkBox.leadingAnchor.constraint(equalTo: command.trailingAnchor, constant: 16),
-            checkBox.centerYAnchor.constraint(equalTo: command.centerYAnchor),
-        ])
-        window.layoutIfNeeded()
-    }
-
-    /// A toolbar with one item that has no target of its own, like the button "Command". The top edge stays.
-    func showToolbar(_ on: Bool) {
-        let top = NSPoint(x: window.frame.minX, y: window.frame.maxY)
-        let toolbar = NSToolbar(identifier: "Probe")
-        toolbar.delegate = self
-        toolbar.displayMode = .iconOnly
-        window.toolbar = on ? toolbar : nil
-        window.layoutIfNeeded()
-        window.setFrameTopLeftPoint(top)
-    }
-
-    func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { [Self.toolbarCommand] }
-    func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { [Self.toolbarCommand] }
-
     func toolbar(
         _ toolbar: NSToolbar, itemForItemIdentifier identifier: NSToolbarItem.Identifier, willBeInsertedIntoToolbar: Bool
     ) -> NSToolbarItem? {
@@ -188,37 +132,6 @@ final class ProbeWindow: NSObject, NSWindowDelegate, NSTextViewDelegate, NSTextF
         }
         stack.layoutSubtreeIfNeeded()
         return true
-    }
-
-    func showControls(_ on: Bool) {
-        extras.forEach { $0.removeFromSuperview() }
-        extras = []
-        (popUp, secure) = (nil, nil)
-        guard on else { return }
-        let table = NSTableView()
-        table.addTableColumn(NSTableColumn(identifier: NSUserInterfaceItemIdentifier("row")))
-        table.headerView = nil
-        table.dataSource = self
-        table.delegate = self
-        let rows = NSScrollView()
-        rows.documentView = table
-        rows.hasVerticalScroller = true
-        let menu = NSPopUpButton(frame: .zero, pullsDown: false)
-        menu.addItems(withTitles: ["First", "Second", "Third"])
-        menu.target = self
-        menu.action = #selector(picked)
-        let password = NSSecureTextField(string: "")
-        password.delegate = self
-        extras = [rows, menu, password]
-        extras.forEach(stack.addArrangedSubview)
-        for view in [rows, password] {
-            view.translatesAutoresizingMaskIntoConstraints = false
-            view.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -24).isActive = true
-        }
-        rows.heightAnchor.constraint(equalToConstant: 60).isActive = true
-        (popUp, secure) = (menu, password)
-        table.reloadData()
-        stack.layoutSubtreeIfNeeded()
     }
 
     func texts() -> [String: Any] {
@@ -281,10 +194,6 @@ final class ProbeWindow: NSObject, NSWindowDelegate, NSTextViewDelegate, NSTextF
     func tableViewSelectionDidChange(_ notification: Notification) {
         let row = (notification.object as? NSTableView)?.selectedRow ?? -1
         recorder.emit("action", ["win": name, "control": "table", "value": row])
-    }
-
-    @objc private func picked() {
-        recorder.emit("action", ["win": name, "control": "popup", "value": popUp?.indexOfSelectedItem ?? -1])
     }
 
     private func changed(_ change: String) { recorder.emit("window", ["win": name, "change": change]) }

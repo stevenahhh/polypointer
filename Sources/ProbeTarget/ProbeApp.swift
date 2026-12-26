@@ -14,7 +14,6 @@ import AppKit
 @MainActor
 final class ProbeApp: NSObject, NSApplicationDelegate {
     let recorder: Recorder
-    let attachment: Attachment
     let secureEntry: SecureEntry
     private(set) var windows: [ProbeWindow] = []
     var armed: [any DispatchSourceTimer] = []
@@ -32,7 +31,6 @@ final class ProbeApp: NSObject, NSApplicationDelegate {
 
     init(recorder: Recorder) {
         self.recorder = recorder
-        attachment = Attachment(recorder: recorder)
         secureEntry = SecureEntry(recorder: recorder)
         super.init()
         // With "Prefer tabs: Always" in System Settings, macOS otherwise shows all three as tabs of one window.

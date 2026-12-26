@@ -47,14 +47,6 @@ extension ProbeApp {
     func perform(_ name: String, _ command: [String: Any]) -> [String: Any] {
         layOut()
         switch name {
-        case "screens": return ["screens": NSScreen.screens.map(Self.describe)]
-        case "disarm":
-            armed.forEach { $0.cancel() }
-            armed = []
-            return ["ok": true]
-        case "detach":
-            attachment.detach()
-            return ["ok": true]
         case "layout":
             return ["ok": true, "windows": Dictionary(uniqueKeysWithValues: windows.map { target in
                 (target.name, [
@@ -64,15 +56,11 @@ extension ProbeApp {
                     "buttonAcceptsFirstMouse": target.button.acceptsFirstMouse(for: nil),
                 ] as [String: Any])
             })]
-        case "tabs":
-            return tabs(command["op"] as? String, window(command["win"]), after: Self.number(command["afterMs"]) ?? 0)
         case "yield":
             guard let pid = command["pid"] as? Int, let app = NSRunningApplication(processIdentifier: pid_t(pid)) else {
                 return ["error": "unknown pid"]
             }
             return ["ok": app.activate(from: .current, options: [])]
-        case "restore":
-            if let name = command["win"] as? String, closed.contains(name) { reopen(name) }
         default: break
         }
         guard let target = window(command["win"]) else {
@@ -83,103 +71,9 @@ extension ProbeApp {
         case "key":
             window.makeKeyAndOrderFront(nil)
             return ["ok": true]
-        case "title":
-            guard let title = command["title"] as? String else { return ["error": "title missing"] }
-            window.title = title
-            return ["ok": true]
-        case "arrange":
-            guard let like = self.window(command["like"]) else { return ["error": "unknown window"] }
-            window.title = like.window.title
-            window.setFrame(like.window.frame, display: true)
-            layOut()
-            return ["ok": window.frame == like.window.frame]
-        case "canvas":
-            guard let canvas = target.canvasFrame else { return ["error": "the canvas is not shown"] }
-            return (Self.json(Self.flip(canvas)) as [String: Any]).merging(["ok": true]) { $1 }
-        case "countClicks":
-            target.canvas.countsClicks = command["on"] as? Bool ?? true
-            return ["ok": true]
-        case "prepare":
-            guard let selection = command["selection"] as? [Int], selection.count == 2 else {
-                return ["error": "selection is location and length"]
-            }
-            return target.setText(
-                command["text"] as? String, control: "textView", location: selection[0], length: selection[1], edit: true)
-        case "frame":
-            guard let x = Self.number(command["x"]), let y = Self.number(command["y"]),
-                  let w = Self.number(command["w"]), let h = Self.number(command["h"]), w > 0, h > 0
-            else { return ["error": "x, y, w and h are needed"] }
-            window.setFrame(Self.flip(NSRect(x: x, y: y, width: w, height: h)), display: true)
-            return place(of: window)
-        case "cover":
-            guard let cover = self.window(command["by"]), cover !== target else { return ["error": "unknown cover"] }
-            cover.window.setFrame(window.frame.insetBy(dx: -40, dy: -40), display: true)
-            layOut()
-            cover.window.order(.above, relativeTo: window.windowNumber)
-            let order = NSApp.orderedWindows
-            let isAbove = order.firstIndex(of: cover.window).flatMap { above in
-                order.firstIndex(of: window).map { above < $0 }
-            } ?? false
-            return [
-                "covered": isAbove && cover.window.isVisible && cover.window.frame.contains(window.frame),
-                "coverFrame": Self.json(Self.flip(cover.window.frame)),
-            ]
-        case "swap":
-            guard let other = self.window(command["with"]) else { return ["error": "unknown window"] }
-            let frames = (window.frame, other.window.frame)
-            window.setFrame(frames.1, display: true)
-            other.window.setFrame(frames.0, display: true)
-            layOut()
-            return ["ok": window.frame == frames.1 && other.window.frame == frames.0]
-        case "markers":
-            target.showPlate(markers: command["on"] as? Bool ?? true, color: target.plate?.color)
-            return place(of: window).merging(["markers": target.markers(), "background": Plate.background]) { $1 }
-        case "fill":
-            let color = command["color"] as? String
-            if let color, Plate.parse(color) == nil { return ["error": "color is RRGGBB"] }
-            target.showPlate(markers: target.plate?.hasMarkers ?? false, color: color)
-            return place(of: window)
-        case "arm": return arm(target, command)
-        case "hide":
-            switch command["how"] as? String {
-            case "minimize": window.miniaturize(nil)
-            case "hideApp": NSApp.hide(nil)
-            default: return ["error": "how is minimize or hideApp"]
-            }
-            return ["ok": true]
-        case "restore":
-            if NSApp.isHidden { NSApp.unhideWithoutActivation() }
-            if window.isMiniaturized { window.deminiaturize(nil) } else { window.orderFront(nil) }
-            return place(of: window)
-        case "fullscreen":
-            guard let on = command["on"] as? Bool else { return ["error": "on missing"] }
-            if window.styleMask.contains(.fullScreen) == on {
-                recorder.emit("fullscreen", ["win": target.name, "on": on])
-            } else {
-                window.toggleFullScreen(nil)
-            }
-            return ["ok": true]
-        case "attach":
-            let size = NSSize(width: Self.number(command["w"]) ?? 200, height: Self.number(command["h"]) ?? 120)
-            let isAttached = attachment.attach(
-                command["what"] as? String ?? "", to: target, size: size, color: command["color"] as? String ?? "00FFFF")
-            return isAttached ? ["ok": true] : ["error": "one is open already, or what is not sheet, popover, menu or popup"]
         case "button":
             return target.changeButton(command["op"] as? String ?? "", title: command["title"] as? String)
                 ? ["ok": true] : ["error": "op is replace, rename, remove or restore"]
-        case "secureField":
-            if command["on"] as? Bool == true { return ["ok": secureEntry.open(in: window)] }
-            secureEntry.close()
-            return ["ok": true]
-        case "controls":
-            target.showControls(command["on"] as? Bool ?? true)
-            return place(of: window)
-        case "checkBox":
-            target.showCheckBox(command["on"] as? Bool ?? true)
-            return place(of: window)
-        case "toolbar":
-            target.showToolbar(command["on"] as? Bool ?? true)
-            return place(of: window)
         case "text":
             guard recorder.untaggedKeyEvents == 0 else { return ["error": "a key without the tag arrived"] }
             return target.texts()

@@ -1,17 +1,5 @@
 {
   "26C62": {
-    "browser-background": {
-      "subVerdicts": {
-        "coveredDrag": "go",
-        "crossOriginIframe": "go",
-        "idleOpen": "go",
-        "launch": "go",
-        "minimized": "go",
-        "otherSpace": "untested",
-        "sameSiteIframe": "go"
-      },
-      "verdict": "go"
-    },
     "other-app-first-mouse-click": {
       "subVerdicts": {
         "click": "go",

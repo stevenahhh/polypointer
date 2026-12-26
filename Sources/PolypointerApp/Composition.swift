@@ -88,7 +88,7 @@ final class Composition {
 
         let decisions = Decisions()
         let menu = AppMenu(
-            features: features, canAct: !drivers.backends.isEmpty, browser: drivers.browser,
+            features: features, canAct: !drivers.backends.isEmpty,
             text: edges.text, quit: quit
         )
         let overlay = edges.makeOverlay(
@@ -180,8 +180,6 @@ final class Composition {
             keeper.stop()
             overlay.shutDown()
             watch.end()
-            // Nothing acts in it any more. If it does not answer, it stays open and is found at the next start.
-            await edges.drivers.browser?.close()
         }
         self.stopping = stopping
         await stopping.value

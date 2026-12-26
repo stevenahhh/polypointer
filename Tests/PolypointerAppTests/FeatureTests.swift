@@ -65,36 +65,13 @@ import Testing
         try #require(app.composition.menu.items().first { $0.title == "Open Agent Browser" })
     }
 
-    private static func press(_ item: NSMenuItem) { _ = item.target?.perform(item.action, with: item) }
-
     @Test(arguments: [
-        ("untested", true, "Off: not tested yet."), ("no-go", true, "Off: the test on this version of macOS failed."),
-        ("go", false, "Off: not part of this version."), ("go", true, nil),
-    ] as [(String, Bool, String?)])
-    func theBrowserStepIsOffWithItsReasonUntilItsGatePassed(_ verdict: String, _ isIncluded: Bool, _ reason: String?) throws {
-        let browser = AgentBrowser(open: {}, close: {})
-        let drivers = isIncluded ? Drivers(browser: browser, gated: [.browserBackground]) : Drivers()
-        let item = try Self.browserItem(TestApp(drivers: drivers, capabilities: Self.report(verdict)))
-        #expect(item.isEnabled == (reason == nil))
+        ("untested", "Off: not tested yet."), ("no-go", "Off: the test on this version of macOS failed."), ("go", "Off: not part of this version."),
+    ])
+    func theBrowserStepIsOffWithItsReason(_ verdict: String, _ reason: String) throws {
+        let item = try Self.browserItem(TestApp(capabilities: Self.report(verdict)))
+        #expect(!item.isEnabled)
         #expect(item.subtitle == reason)
-    }
-
-    @Test func theBrowserStepOpensOnceAndSaysWhatFailed() async throws {
-        let opened = Shared(0), mayEnd = Shared(false)
-        let browser = AgentBrowser(open: { () async throws(AgentBrowser.Failure) in
-            opened.set(opened.value + 1)
-            while !mayEnd.value { await Task.yield() }
-            throw .notReachable
-        }, close: {})
-        let app = try TestApp(drivers: Drivers(browser: browser, gated: [.browserBackground]), capabilities: Self.report("go"))
-        let item = try Self.browserItem(app)
-        Self.press(item)
-        Self.press(item)
-        #expect(try !Self.browserItem(app).isEnabled)
-        mayEnd.set(true)
-        try await eventually("the step can be tried again") { try Self.browserItem(app).isEnabled }
-        #expect(opened.value == 1)
-        #expect(try Self.browserItem(app).subtitle == "Google Chrome started, but Polypointer cannot connect to it.")
     }
 
     @Test func bothLanguagesHaveEveryText() {

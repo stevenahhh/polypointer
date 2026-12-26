@@ -202,22 +202,6 @@ extension WholeProcessTests {
             await app.stop()
         }
 
-        /// It would act on a page that goes away, and the page would see the button go down but not up.
-        @Test func theBrowserQuitsAfterItsInputWasReleased() async throws {
-            let backend = HoldingBackend(), releasedAtClose = Shared<[Int]>([])
-            let browser = AgentBrowser(open: {}, close: { releasedAtClose.set(releasedAtClose.value + [backend.released]) })
-            let app = try TestApp(drivers: Drivers(backends: [backend], readers: [HarmlessReader()], browser: browser))
-            try await app.start()
-            let agent = try await app.agent(leasing: Desk.first)
-            try await eventually("the focus is known") { await app.isFocusKnown() }
-            async let receipt = agent.click()
-            try await eventually("input is held") { backend.posted == 1 }
-            await app.stop()
-            #expect(try await receipt.outcome == "stopped")
-            #expect(releasedAtClose.value.count == 1 && releasedAtClose.value.allSatisfy { $0 > 0 })
-            #expect(await app.leases().isEmpty)
-        }
-
         @Test func nothingResumesOrOpensAnAppThatEnds() async throws {
             let app = try TestApp()
             app.composition.control.beginEnd()

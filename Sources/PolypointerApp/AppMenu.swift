@@ -3,7 +3,7 @@ import MCPHost
 import OverlayUI
 import SystemKit
 
-/// The app's own part of the menu: why no agent can connect or act, the features, the browser and "Quit".
+/// The app's own part of the menu: why no agent can connect or act, the features, the browser step and "Quit".
 @MainActor
 final class AppMenu {
     enum Connections: Equatable {
@@ -16,19 +16,15 @@ final class AppMenu {
     var onChange: (@MainActor () -> Void)?
     private let features: Features
     private let canAct: Bool
-    private let browser: AgentBrowser?
-    private var isOpeningBrowser = false
-    private var browserFailure: AgentBrowser.Failure?
     private let text: AppText
     private let quit: @MainActor () -> Void
 
     init(
-        features: Features, canAct: Bool, browser: AgentBrowser?, text: AppText,
+        features: Features, canAct: Bool, text: AppText,
         quit: @escaping @MainActor () -> Void
     ) {
         self.features = features
         self.canAct = canAct
-        self.browser = browser
         self.text = text
         self.quit = quit
     }
@@ -48,21 +44,10 @@ final class AppMenu {
     }
 
     private func browserItem() -> NSMenuItem {
-        let item = NSMenuItem(title: text.openBrowser, action: #selector(openBrowserPressed), keyEquivalent: "")
-        item.target = self
-        let off = features.whyOff(.browserBackground)
-        item.isEnabled = off == nil && browser != nil && !isOpeningBrowser
-        item.subtitle = off.map { text.state($0) } ?? browserFailure.map(text.problem)
+        let item = NSMenuItem(title: text.openBrowser, action: nil, keyEquivalent: "")
+        item.isEnabled = false
+        item.subtitle = features.whyOff(.browserBackground).map { text.state($0) }
         return item
-    }
-
-    @objc private func openBrowserPressed() {
-        guard let browser, !isOpeningBrowser else { return }
-        (isOpeningBrowser, browserFailure) = (true, nil)
-        Task {
-            do throws(AgentBrowser.Failure) { try await browser.open() } catch { browserFailure = error }
-            isOpeningBrowser = false
-        }
     }
 
     private func row(_ line: AppText.Line) -> NSMenuItem {

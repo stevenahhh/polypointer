@@ -18,13 +18,12 @@ struct Drivers: Sendable {
     var guardPolicy: any GuardPolicy = VerifyOnlyGuardPolicy()
     /// Hears of every window that an agent gave up or lost, once every release of its input has returned.
     var windowVacated: @Sendable (WindowRef) -> Void = { _ in }
-    var browser: AgentBrowser?
     /// Which apps get no more clicks, why, and the way to allow them again. Nil while clicks by events are off.
     var eventMemory: EventMemory?
     /// The gated features whose code is part of this build.
     var gated: Set<Gate> = []
 
-    /// The browser driver adds its own. Drivers that read or watch use the services and the clock of the engine. Whether events
+    /// Drivers that read or watch use the services and the clock of the engine. Whether events
     /// are sent comes from `report` and from nothing else.
     static func included(
         services: SystemServices, clock: any EngineClock, report: CapabilityReport = .bundled(),

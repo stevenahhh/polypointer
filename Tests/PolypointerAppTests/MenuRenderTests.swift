@@ -107,7 +107,7 @@ struct MenuRenderTests {
 
     private func menu(_ state: State, _ language: String) -> (menu: NSMenu, icon: String) {
         let app = AppMenu(
-            features: state.features, canAct: state.canAct, browser: AgentBrowser(open: {}, close: {}), text: AppText(languages: [language]), quit: {}
+            features: state.features, canAct: state.canAct, text: AppText(languages: [language]), quit: {}
         )
         app.connections = state.connections
         let names = SeatNames(directory: Windows(), text: Localizer(preferences: [language]))

@@ -84,28 +84,25 @@ import Testing
     /// The change comes before the first look, or between the first and the last one.
     private func type(
         after change: @escaping @Sendable () -> Void, isLate: Bool
-    ) async throws -> (error: ActionError?, last: EventTrail.Step?) {
-        let trail = EventTrail(clock: harness.clock)
+    ) async throws -> ActionError? {
         let driver = AccessibilityDriver(
-            calls: app, windows: app, focus: harness.focus, lanes: harness.lanes, clock: harness.clock, trail: trail)
+            calls: app, windows: app, focus: harness.focus, lanes: harness.lanes, clock: harness.clock)
         _ = try await within { try await driver.observe(FakeApp.leased) }
         let target = try #require(driver.references.reference(to: FakeApp.element(130), in: FakeApp.leased))
         if isLate { harness.validity.during(1, change) } else { change() }
-        trail.begin()
-        let error = try await harness.attempt(.typeText("x", into: .element(target)), with: driver)
-        return (error, trail.steps.last)
+        return try await harness.attempt(.typeText("x", into: .element(target)), with: driver)
     }
 
     @Test func theWindowTypesWhenNothingChanges() async throws {
         window(subrole: "AXMinimizeButton")
         let found = try await type(after: {}, isLate: true)
-        #expect(found.error == nil && app.sets == [130], "\(String(describing: found))")
+        #expect(found == nil && app.sets == [130], "\(String(describing: found))")
     }
 
     @Test(arguments: subroles, Moment.silent)
     func aPartThatSaysNothingAndComesOrGoesBelowAWindowButtonDoesNotEndTyping(subrole: String, moment: Moment) async throws {
         window(subrole: subrole, hasChild: moment.change != .comes)
-        let found = try await type(after: { [self] in apply(moment.change) }, isLate: moment.isLate).error
+        let found = try await type(after: { [self] in apply(moment.change) }, isLate: moment.isLate)
         #expect(found == nil && app.sets == [130], "\(subrole) \(moment)")
     }
 
@@ -114,14 +111,14 @@ import Testing
     @Test(arguments: subroles, [false, true])
     func aPartThatSaysNothingAndBeginsToSaySomethingEndsTyping(subrole: String, isLate: Bool) async throws {
         window(subrole: subrole)
-        let found = try await type(after: { [self] in apply(.changes) }, isLate: isLate).error
+        let found = try await type(after: { [self] in apply(.changes) }, isLate: isLate)
         #expect(found != nil && app.sets.isEmpty, "\(subrole) \(isLate ? "late" : "early")")
     }
 
     @Test(arguments: Written.all, [false, true])
     func whatAnAppWritesBelowAWindowButtonEndsTypingWhenItChanges(written: Written, isLate: Bool) async throws {
         window(subrole: "AXCloseButton", written: written)
-        let found = try await type(after: { [app] in app.change { $0.change(150) { $0.value = written.then } } }, isLate: isLate).error
+        let found = try await type(after: { [app] in app.change { $0.change(150) { $0.value = written.then } } }, isLate: isLate)
         #expect(found != nil && app.sets.isEmpty, "\(written) \(isLate ? "late" : "early")")
     }
 
@@ -129,14 +126,14 @@ import Testing
     @Test(arguments: [Int32(120), 123], [false, true])
     func aTextThatComesBelowAWindowButtonEndsTyping(parent: Int32, isLate: Bool) async throws {
         window(subrole: "AXCloseButton")
-        let found = try await type(after: { [app] in app.add(151, "AXStaticText", value: .text("Delete all files"), to: parent) }, isLate: isLate).error
+        let found = try await type(after: { [app] in app.add(151, "AXStaticText", value: .text("Delete all files"), to: parent) }, isLate: isLate)
         #expect(found != nil && app.sets.isEmpty, "below \(parent) \(isLate ? "late" : "early")")
     }
 
     @Test func aCheckBoxBelowAWindowButtonChangesAsAnywhereElse() async throws {
         let written = Written.checkBox
         window(subrole: "AXCloseButton", written: written)
-        let found = try await type(after: { [app] in app.change { $0.change(150) { $0.value = written.then } } }, isLate: true).error
+        let found = try await type(after: { [app] in app.change { $0.change(150) { $0.value = written.then } } }, isLate: true)
         #expect(found == nil && app.sets == [130])
     }
 
@@ -161,33 +158,33 @@ import Testing
     @Test(arguments: subroles)
     func aPartThatSaysSomethingBelowAWindowButtonIsReadByItsOwnContentAndNotByItsChildren(subrole: String) async throws {
         window(subrole: subrole, groupLabel: "Menu")
-        let found = try await type(after: { [app] in app.add(124, "AXGroup", to: 123) }, isLate: true).error
+        let found = try await type(after: { [app] in app.add(124, "AXGroup", to: 123) }, isLate: true)
         #expect(found == nil && app.sets == [130], "\(subrole)")
     }
 
     @Test(arguments: subroles, Change.allCases)
     func theSameSubroleDeeperInTheWindowStillEndsIt(subrole: String, change: Change) async throws {
         window(subrole: subrole, deep: true, hasChild: change != .comes)
-        let found = try await type(after: { [self] in apply(change) }, isLate: true).error
+        let found = try await type(after: { [self] in apply(change) }, isLate: true)
         #expect(found != nil && app.sets.isEmpty, "\(subrole) \(change)")
     }
 
     @Test(arguments: subroles)
     func aGroupWithThatSubroleIsNoWindowButton(subrole: String) async throws {
         window(subrole: subrole, role: "AXGroup")
-        let found = try await type(after: { [self] in apply(.comes) }, isLate: true).error
+        let found = try await type(after: { [self] in apply(.comes) }, isLate: true)
         #expect(found != nil && app.sets.isEmpty, "\(subrole)")
     }
 
     @Test func aChangedTextBesideTheWindowButtonStillEndsIt() async throws {
         window(subrole: "AXCloseButton")
-        let found = try await type(after: { [app] in app.change { $0.change(115) { $0.value = .text("Sending") } } }, isLate: true).error
+        let found = try await type(after: { [app] in app.change { $0.change(115) { $0.value = .text("Sending") } } }, isLate: true)
         #expect(found != nil && app.sets.isEmpty)
     }
 
     @Test func aChangedNameOfTheWindowButtonItselfStillEndsIt() async throws {
         window(subrole: "AXCloseButton")
-        let found = try await type(after: { [app] in app.change { $0.change(120) { $0.attributes.label = "Quit" } } }, isLate: true).error
+        let found = try await type(after: { [app] in app.change { $0.change(120) { $0.attributes.label = "Quit" } } }, isLate: true)
         #expect(found != nil && app.sets.isEmpty)
     }
 

@@ -58,28 +58,23 @@ import Testing
     var app: FakeApp { harness.app }
 
     /// A button without an identifier, observed and pressed while the app answers `number` for everything it does not have.
-    private func press(whenAbsentIs number: AXError) async throws -> (error: ActionError?, last: EventTrail.Step?) {
+    private func press(whenAbsentIs number: AXError) async throws -> ActionError? {
         addLamp()
         app.change { $0.absentAnswer = number }
-        let trail = EventTrail(clock: harness.clock)
         let driver = AccessibilityDriver(
-            calls: app, windows: app, focus: harness.focus, lanes: harness.lanes, clock: harness.clock, trail: trail)
+            calls: app, windows: app, focus: harness.focus, lanes: harness.lanes, clock: harness.clock)
         let ref = try await within { try await driver.observe(FakeApp.leased) }.elements.first { $0.label == "Light" }!.ref
-        trail.begin()
-        let error = try await harness.attempt(.click(.element(ref)), with: driver)
-        return (error, trail.steps.last)
+        return try await harness.attempt(.click(.element(ref)), with: driver)
     }
 
     @Test(arguments: errors)
     func aMissingIdentifierIsComparedOnlyWhenTheAppSaysThatItHasNone(number: AXError) async throws {
-        let found = try await press(whenAbsentIs: number)
+        let error = try await press(whenAbsentIs: number)
         if Self.absent.contains(number.rawValue) || number == .failure {
-            #expect(found.error == nil)
+            #expect(error == nil)
             #expect(app.pressed == [10])
         } else {
-            // This is what run 17 showed on the screen: staleElement, ended at checkContent.
-            #expect(found.error == .notDispatched(.staleElement))
-            #expect(found.last?.check == .checkContent && found.last?.part == .unreadIdentifier, "\(String(describing: found.last))")
+            #expect(error == .notDispatched(.staleElement))
             #expect(app.pressed.isEmpty)
             #expect(harness.validity.events == 0)
         }

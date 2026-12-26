@@ -4,8 +4,6 @@ import SystemKit
 enum Act: Sendable {
     case press
     case set(AXSettable, AXContent)
-    /// Not done through accessibility.
-    case event
 }
 
 struct Openings: Hashable, Sendable {

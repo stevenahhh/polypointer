@@ -174,15 +174,6 @@ enum Operation: Sendable {
     case click
     case insert(String)
     case scroll(AXLink, points: Double)
-    /// Only looked at here; another driver posts the event.
-    case clickByEvent, scrollByEvent
-
-    var isByEvent: Bool {
-        switch self {
-        case .clickByEvent, .scrollByEvent: true
-        case .click, .insert, .scroll: false
-        }
-    }
 }
 
 private extension Proof {

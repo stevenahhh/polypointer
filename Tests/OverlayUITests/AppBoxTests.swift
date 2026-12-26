@@ -29,7 +29,7 @@ struct AppBoxTests {
         directory.windows[Fixture.window] = WindowDescription(appName: raw, title: raw, frame: .zero)
         func action(_ intent: IntentKind, names: [String] = [], again: Bool = false) -> PromptSubject {
             .action(Fixture.request(
-                label: raw, names: names, intent: intent, reason: again ? .pointerTakeover : .risk(.risky),
+                label: raw, names: names, intent: intent, reason: again ? .risk(.unclassified) : .risk(.risky),
                 surroundings: Surroundings([raw, raw, raw]), textsChanged: again
             ))
         }

@@ -202,12 +202,6 @@ final class SilentGate: ConfirmationGate {
     }
 }
 
-struct TakeoverPolicy: GuardPolicy {
-    func plan(for offer: Offer, context: OfferContext) -> HumanGuard.Plan? {
-        offer.disturbances == [.systemCursor] ? .takeOverPointer : (offer.disturbances.isEmpty ? .verifyOnly : nil)
-    }
-}
-
 /// Allows a focus borrow in the human's app and records the proximity it was asked about.
 final class RecordingPolicy: GuardPolicy {
     private let seen = Mutex<[Proximity]>([])

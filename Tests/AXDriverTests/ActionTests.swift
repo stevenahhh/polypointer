@@ -402,7 +402,7 @@ private func type(_ text: String, _ ref: ElementRef) -> Intent { .typeText(text,
     @Test func aPlanThatNeedsAGuardIsRefused() async throws {
         addLamp()
         let ref = try await harness.ref("Light")
-        for plan in [HumanGuard.Plan.takeOverPointer, .holdKeys(budget: .seconds(1)), .borrowFocus(FakeApp.leased, budget: .seconds(1))] {
+        for plan in [HumanGuard.Plan.holdKeys(budget: .seconds(1)), .borrowFocus(FakeApp.leased, budget: .seconds(1))] {
             #expect(try await harness.perform(click(ref), plan: plan).error == .notDispatched(.unsupported))
         }
         #expect(app.pressed.isEmpty)

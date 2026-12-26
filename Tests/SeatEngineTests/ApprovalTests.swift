@@ -126,39 +126,6 @@ private struct NamedRisk: RiskClassifier {
 }
 
 @Suite struct Revalidation {
-    private let takeover = { FakeBackend(.pointerTakeover, disturbances: [.systemCursor]) }
-
-    @Test func targetChangedDuringTakeoverApprovalIsRefused() async throws {
-        let backend = takeover()
-        let gate = RecordingGate()
-        let classifier = ScriptedClassifier([
-            RiskAssessment(level: .safe, label: "Save", identity: "button-save", surroundings: .none),
-            RiskAssessment(level: .risky, label: "Delete", identity: "button-delete", surroundings: .none),
-        ])
-        let h = try Harness([backend], classifier: classifier, gate: gate, guardPolicy: TakeoverPolicy())
-
-        let receipt = try await h.perform(pointerDrag, try await h.seat())
-        #expect(receipt.outcome == .refused(.approvalVoid))
-        #expect(gate.reasons == [.pointerTakeover])
-        #expect(classifier.calls == 2)
-        #expect(backend.performCount == 0)
-    }
-
-    @Test func riskThatRoseAfterTakeoverApprovalNeedsItsOwnApproval() async throws {
-        let backend = takeover()
-        let gate = RecordingGate()
-        let classifier = ScriptedClassifier([
-            RiskAssessment(level: .safe, label: "Drop zone", identity: "zone", surroundings: .none),
-            RiskAssessment(level: .risky, label: "Drop zone", identity: "zone", surroundings: .none),
-        ])
-        let h = try Harness([backend], classifier: classifier, gate: gate, guardPolicy: TakeoverPolicy())
-
-        let receipt = try await h.perform(pointerDrag, try await h.seat())
-        #expect(gate.reasons == [.pointerTakeover, .risk(.risky)])
-        #expect(receipt.backend == .pointerTakeover)
-        #expect(backend.performCount == 1)
-    }
-
     @Test func riskThatRoseAfterARiskApprovalNeedsANewApproval() async throws {
         let backend = FakeBackend(.accessibility)
         let gate = RecordingGate()
@@ -172,17 +139,6 @@ private struct NamedRisk: RiskClassifier {
         #expect(gate.reasons == [.risk(.unclassified), .risk(.risky)])
         #expect(receipt.outcome == verifiedClick)
         #expect(backend.performCount == 1)
-    }
-
-    @Test func focusChangeDuringTakeoverApprovalIsRefused() async throws {
-        let backend = takeover()
-        let focus = FakeFocus(Fixture.humanWindow)
-        let gate = RecordingGate { focus.set(Fixture.agentWindow) }
-        let h = try Harness([backend], focus: focus, gate: gate, guardPolicy: TakeoverPolicy())
-
-        let receipt = try await h.perform(pointerDrag, try await h.seat())
-        #expect(receipt.outcome == .refused(.wouldDivertHumanInput))
-        #expect(backend.performCount == 0)
     }
 
     @Test func sameLevelAndLabelOnAnotherTargetVoidsTheApproval() async throws {
@@ -203,17 +159,6 @@ private struct NamedRisk: RiskClassifier {
         let h = try Harness([backend], classifier: ScriptedClassifier([RiskAssessment(level: .risky, label: "Send")]), gate: gate)
 
         #expect(try await h.perform(click, try await h.seat()).outcome == .refused(.staleElement))
-        #expect(gate.reasons.isEmpty)
-        #expect(backend.performCount == 0)
-    }
-
-    @Test func unknownTargetIsRefusedBeforeATakeoverPrompt() async throws {
-        let backend = takeover()
-        let gate = RecordingGate()
-        let classifier = ScriptedClassifier([RiskAssessment(level: .safe, label: "Drop zone")])
-        let h = try Harness([backend], classifier: classifier, gate: gate, guardPolicy: TakeoverPolicy())
-
-        #expect(try await h.perform(pointerDrag, try await h.seat()).outcome == .refused(.staleElement))
         #expect(gate.reasons.isEmpty)
         #expect(backend.performCount == 0)
     }

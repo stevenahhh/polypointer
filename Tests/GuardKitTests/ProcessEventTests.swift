@@ -169,7 +169,7 @@ extension WindowSpot {
     @Test func theEngineStillDecides() {
         validity.refuse(with: .deadline)
         #expect(throws: ActionError.deadline) { _ = try guarded().authorize(validity.permit(.verifyOnly), texts: .compared, toPress: true, lookedAt: clock.now) }
-        for plan in [HumanGuard.Plan.takeOverPointer, .holdKeys(budget: .seconds(1)), .borrowFocus(SeatCore.WindowRef(pid: 1, windowID: 1), budget: .seconds(1))] {
+        for plan in [HumanGuard.Plan.holdKeys(budget: .seconds(1)), .borrowFocus(SeatCore.WindowRef(pid: 1, windowID: 1), budget: .seconds(1))] {
             #expect(throws: ActionError.notDispatched(.unsupported)) { _ = try guarded().authorize(validity.permit(plan), texts: .compared, toPress: true, lookedAt: clock.now) }
         }
     }

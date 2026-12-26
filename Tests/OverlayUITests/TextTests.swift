@@ -192,7 +192,7 @@ struct PromptContentTests {
         #expect(rows[1].texts.map(\.shown) == [quoted("Delete account"), quoted("Send")])
     }
 
-    @Test(arguments: [(ConfirmationReason.risk(.risky), true), (.risk(.unclassified), false), (.risk(.safe), false), (.pointerTakeover, false)])
+    @Test(arguments: [(ConfirmationReason.risk(.risky), true), (.risk(.unclassified), false), (.risk(.safe), false)])
     func onlyARiskyActionHasTheCautionSymbol(reason: ConfirmationReason, isCaution: Bool) {
         #expect(content(.action(Fixture.request(label: "OK", reason: reason))).reasons.map(\.isCaution) == [isCaution])
     }
@@ -205,13 +205,6 @@ struct PromptContentTests {
         let kinds = IntentKind.allCases.map { content(.action(Fixture.request(label: "OK", intent: $0))).title }
         // Both drags have the same title.
         #expect(Set(kinds).count == IntentKind.allCases.count - 1 && kinds.allSatisfy { $0.hasPrefix("Agent 1 wants to ") })
-    }
-
-    /// Right after "Allow Once" the hand is still on the mouse, and any input ends the click.
-    @Test func aClickWithThePointerOfThePersonAsksThemToKeepStill() {
-        let click = content(.action(Fixture.request(label: "OK", reason: .pointerTakeover)))
-        #expect(click.title == "Agent 1 wants to click with your pointer")
-        #expect(click.reasons.map(\.text) == ["Keep your hands off the mouse and keyboard until it is done. Any input ends it."])
     }
 
     @Test func onlyAPromptAfterAnUnusedApprovalSaysWhyItAppearsAgain() {

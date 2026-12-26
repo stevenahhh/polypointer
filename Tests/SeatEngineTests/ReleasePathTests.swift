@@ -89,12 +89,12 @@ private let pointerDrag = Fixture.pointerDrag
 
     @Test func hungReleaseDoesNotBlockALaterActionsReleaseOnAnotherBackend() async throws {
         let hung = GestureBackend(.cdp, releaseGate: Signal())
-        let other = FakeBackend(.pointerTakeover, script: FakeBackend.failingAfterDispatch(.deadline))
+        let other = FakeBackend(.processEvents, script: FakeBackend.failingAfterDispatch(.deadline))
         let h = try Harness([hung, other])
         let seat = try await h.seat()
         try await hangRelease(of: hung, h, seat)
 
-        let receipt = try await h.perform(pointerDrag, seat)
+        let receipt = try await h.perform(click, seat)
         #expect(receipt.outcome == .uncertain(Observation("permit deadline passed during dispatch")))
         #expect(receipt.unreleased.isEmpty)
         #expect(other.releases == [seat])

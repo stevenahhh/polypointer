@@ -473,17 +473,6 @@ private extension RiskControl {
         #expect(try await h.perform(.click(place), try await h.seat()).outcome == Fixture.verifiedClick)
     }
 
-    @Test func pointerTakeoverApprovedForAliceIsNotUsedForBob() async throws {
-        let backend = FakeBackend(.pointerTakeover, disturbances: [.systemCursor])
-        let elements = FakeElements([place: element("Save", surroundings: Surroundings(["Alice"]))])
-        let gate = HumanGate { _ in elements.set(place, to: element("Save", surroundings: Surroundings(["Bob"]))) }
-        let h = try Harness([backend], classifier: ElementRiskClassifier(resolver: elements), gate: gate, guardPolicy: TakeoverPolicy())
-
-        #expect(try await h.perform(.click(place), try await h.seat()).outcome == .refused(.approvalVoid))
-        #expect(gate.requests.map(\.reason) == [.pointerTakeover])
-        #expect(backend.performCount == 0)
-    }
-
     @Test func dragHoldsOnlyWhileBothEndsHaveTheSameSurroundings() async {
         let other = Target.element(ElementRef(token: "other"))
         let drag = Intent.drag(from: place, to: other, kind: .html5)

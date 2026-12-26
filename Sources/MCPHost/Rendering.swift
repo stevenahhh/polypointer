@@ -66,7 +66,6 @@ private extension Disturbance {
         case .keyWindow: "key_window"
         case .activation: "activation"
         case .windowOrder: "window_order"
-        case .systemCursor: "system_cursor"
         }
     }
 }
@@ -76,7 +75,6 @@ private extension Refusal {
         switch self {
         case .humanPresent: "human_present"
         case .wouldDivertHumanInput: "would_divert_human_input"
-        case .needsPointerTakeover: "needs_pointer_takeover"
         case .noBackend: "no_backend"
         case .busy: "busy"
         case .permissionMissing: "permission_missing"
@@ -103,7 +101,6 @@ private extension ConfirmationReason {
         switch self {
         case .risk(.risky): "risky_action"
         case .risk(.safe), .risk(.unclassified): "unclassified_action"
-        case .pointerTakeover: "pointer_takeover"
         }
     }
 }

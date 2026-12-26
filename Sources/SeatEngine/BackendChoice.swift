@@ -18,7 +18,7 @@ extension SeatEngine {
                 continue
             }
             guard let plan = guardPolicy.plan(for: offer, context: context) else {
-                refusal = refusal ?? (offer.disturbances.contains(.systemCursor) ? .needsPointerTakeover : .wouldDivertHumanInput)
+                refusal = refusal ?? .wouldDivertHumanInput
                 continue
             }
             return Choice(kind: kind, backend: backend, plan: plan)
@@ -43,11 +43,11 @@ extension SeatEngine {
     static func backendOrder(for intent: Intent) -> [BackendKind] {
         switch intent.kind {
         case .click, .hover, .pressKey, .scroll, .typeText:
-            [.cdp, .accessibility, .processEvents, .pointerTakeover]
+            [.cdp, .accessibility, .processEvents]
         case .html5Drag:
-            [.cdp, .pointerTakeover]
+            [.cdp]
         case .pointerDrag:
-            [.pointerTakeover]
+            []
         }
     }
 }

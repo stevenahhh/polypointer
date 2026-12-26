@@ -79,14 +79,14 @@ private func control(
         var all: [Bool] { values.withLock { $0 } }
     }
 
-    private static func run(_ control: RiskTarget, _ intent: Intent = click, risk: RiskLevel = .safe, byPointer: Bool = false) async throws -> [Bool] {
+    private static func run(_ control: RiskTarget, _ intent: Intent = click, risk: RiskLevel = .safe) async throws -> [Bool] {
         let seen = Seen()
-        let backend = FakeBackend(byPointer ? .pointerTakeover : .cdp, disturbances: byPointer ? [.systemCursor] : []) { intent, permit throws(ActionError) in
+        let backend = FakeBackend(.cdp) { intent, permit throws(ActionError) in
             seen.add(permit.textsMustBeUnchanged)
             return try await FakeBackend.verified(intent, permit)
         }
         let h = try Harness(
-            [backend], classifier: ElementRiskClassifier(resolver: Shown(control)), gate: Person(), guardPolicy: TakeoverPolicy()
+            [backend], classifier: ElementRiskClassifier(resolver: Shown(control)), gate: Person()
         )
         _ = try await h.perform(intent, try await h.seat(), risk: risk)
         return seen.all
@@ -138,7 +138,6 @@ private func control(
     func wordThatSavesNothingNeedsThemOnlyAfterAnApproval(word: String) async throws {
         #expect(try await Self.run(control(word)) == [false])
         #expect(try await Self.run(control(word), risk: .risky) == [true])
-        #expect(try await Self.run(control(word), byPointer: true) == [true])
     }
 }
 

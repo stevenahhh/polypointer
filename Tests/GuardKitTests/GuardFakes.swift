@@ -103,25 +103,6 @@ final class FakeHands: PointerHands {
     }
 }
 
-final class FakeTarget: PointerTarget {
-    private struct Watch: PersonWatch {
-        var isSeeing: Bool { true }
-        func stop() {}
-    }
-
-    private let state = Mutex<(isOnTop: Bool, changed: (@Sendable () -> Void)?)>((true, nil))
-
-    func watchSpace(_ changed: @escaping @Sendable () -> Void) -> any PersonWatch {
-        state.withLock { $0.changed = changed }
-        return Watch()
-    }
-
-    func isOnTop(_ window: WindowRef, at point: CGPoint) -> Bool { state.withLock { $0.isOnTop } }
-
-    func cover() { state.withLock { $0.isOnTop = false } }
-    func changeSpace() { state.withLock { $0.changed }?() }
-}
-
 final class FakeProcessHands: ProcessHands {
     private let record: Record
     private let start: ProcessStart?
@@ -224,30 +205,6 @@ final class FakeHolds: HoldReporting {
     }
 }
 
-final class FakeFocus: TakeoverFocus {
-    private let stays: Bool
-    private let refusesASecond: Bool
-    private let state = Mutex((isRunning: false, begun: 0))
-
-    init(stays: Bool = true, refusesASecond: Bool = true) { (self.stays, self.refusesASecond) = (stays, refusesASecond) }
-
-    var isRunning: Bool { state.withLock { $0.isRunning } }
-
-    func beginTakeover() -> Bool {
-        state.withLock { state in
-            guard !state.isRunning || !refusesASecond else { return false }
-            state = (true, state.begun + 1)
-            return true
-        }
-    }
-
-    func endTakeover() -> Bool {
-        state.withLock { $0.isRunning = false }
-        return stays
-    }
-}
-
-/// What the engine answers to each event.
 final class FakeValidity: PermitValidity {
     private let state = Mutex<(epoch: UInt64, refusal: ActionError?, events: Int)>((1, nil, 0))
     /// Runs during every authorization, after which the engine says yes.

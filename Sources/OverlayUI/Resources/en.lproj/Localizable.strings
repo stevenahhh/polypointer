@@ -61,7 +61,6 @@
 "outcome.stopped" = "Stopped";
 "refusal.humanPresent" = "you were using this window";
 "refusal.humanInput" = "it could have disturbed what you type";
-"refusal.pointer" = "it needs your pointer";
 "refusal.noWay" = "it is not possible in this window";
 "refusal.busy" = "another action was still running";
 "refusal.permission" = "a permission is missing";
@@ -88,7 +87,6 @@
 "prompt.title.typeText" = "%1$@ wants to type";
 "prompt.title.pressKey" = "%1$@ wants to press a key";
 "prompt.title.scroll" = "%1$@ wants to scroll";
-"prompt.title.pointerClick" = "%1$@ wants to click with your pointer";
 "prompt.title.drag" = "%1$@ wants to drag and drop";
 "target.unnamed" = "The target has no name.";
 "target.oneUnnamed" = "One of the controls has no readable name.";
@@ -114,7 +112,6 @@
 "prompt.resume.title" = "Resume all agents?";
 "prompt.risky" = "This may delete, pay for or send something.";
 "prompt.unclassified" = "Polypointer cannot tell what this does.";
-"prompt.takeover.note" = "Keep your hands off the mouse and keyboard until it is done. Any input ends it.";
 "prompt.textsChanged" = "You approved one like this, but the texts around it changed, so it was not done. Check which item this is.";
 "prompt.newApp.setUp" = "Allow only if you set this up yourself.";
 "prompt.newApp.note" = "Any app you run can start the connection helper. The helper belongs to this app now, but another app can be behind it.";

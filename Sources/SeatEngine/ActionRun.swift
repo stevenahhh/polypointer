@@ -22,7 +22,6 @@ extension SeatEngine {
         }
 
         var approvedRisk: RiskAssessment?
-        var approvedTakeover: RiskAssessment?
         var prompts = 0
         var skipped: Set<BackendKind> = []
         var refusal: Refusal?
@@ -76,7 +75,7 @@ extension SeatEngine {
                 (rated, mayRateForOne) = (choice.kind, false)
                 continue
             }
-            if let basis = approvedRisk ?? approvedTakeover {
+            if let basis = approvedRisk {
                 guard let identity = assessed.identity, identity == basis.identity,
                       assessed.surroundings.stillShows(basis.surroundings)
                 else {
@@ -125,19 +124,6 @@ extension SeatEngine {
                 rated = nil
                 continue
             }
-            if choice.plan == .takeOverPointer, approvedTakeover == nil {
-                guard mayPrompt else { return finish(.refused(.staleElement)) }
-                prompts += 1
-                switch await confirm(.pointerTakeover, target: assessed, context: context, intent: intent, action: action) {
-                case .approved: approvedTakeover = assessed
-                case .denied, .deniedBefore:
-                    skipped.insert(choice.kind)
-                    refusal = refusal ?? .needsPointerTakeover
-                case .interrupted(let cause): return stopped(cause)
-                }
-                continue
-            }
-
             let kind = choice.kind
             let backend = choice.backend
             action.validity.arm(since: mark, fits: Self.guardFit(
@@ -147,7 +133,7 @@ extension SeatEngine {
             let deadline = clock.now + limits.actionTimeout
             let validity = action.validity
             let plan = choice.plan
-            let textsMustBeUnchanged = approvedRisk != nil || approvedTakeover != nil || assessed.saves
+            let textsMustBeUnchanged = approvedRisk != nil || assessed.saves
             var raced = await bounded(action, until: deadline) { () -> Result<Delivery, ActionError> in
                 let permit = ActionPermit(
                     seat: seat, window: window, guardPlan: plan, epoch: validity.epoch, deadline: deadline,

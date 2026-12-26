@@ -7,7 +7,6 @@ public enum RiskLevel: Int, Comparable, Hashable, Sendable {
 
 public enum ConfirmationReason: Hashable, Sendable {
     case risk(RiskLevel)
-    case pointerTakeover
 }
 
 public struct ConfirmationRequest: Hashable, Sendable {

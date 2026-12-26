@@ -113,7 +113,6 @@ struct PromptContent: Equatable {
         switch request.reason {
         case .risk(.risky): reasons.append(.promptRisky)
         case .risk(.unclassified), .risk(.safe): isEffectUnknown = true
-        case .pointerTakeover: reasons.append(.promptTakeoverNote)
         }
         let isUnnamed = isNameMissing && request.names.isEmpty
         if isEffectUnknown { reasons.append(.promptUnclassified) }
@@ -179,7 +178,7 @@ extension Display {
 private extension ConfirmationRequest {
     var title: Message {
         switch intent {
-        case .click: reason == .pointerTakeover ? .promptPointerClickTitle : .promptClickTitle
+        case .click: .promptClickTitle
         case .hover: .promptHoverTitle
         case .typeText: .promptTypeTextTitle
         case .pressKey: .promptPressKeyTitle

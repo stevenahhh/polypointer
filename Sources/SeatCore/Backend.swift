@@ -1,5 +1,5 @@
 public enum BackendKind: String, Hashable, Sendable, CaseIterable {
-    case cdp, accessibility, processEvents, pointerTakeover
+    case cdp, accessibility, processEvents
 }
 
 /// Where the leased window sits relative to the human's key window.
@@ -18,7 +18,7 @@ public enum Proximity: Hashable, Sendable {
 
 /// Something of the human's that a backend would change while it acts.
 public enum Disturbance: Hashable, Sendable, CaseIterable {
-    case keyWindow, activation, windowOrder, systemCursor
+    case keyWindow, activation, windowOrder
 }
 
 /// A backend's statement that it can try an intent, and what it would disturb.

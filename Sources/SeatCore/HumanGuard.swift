@@ -5,7 +5,6 @@ public enum HumanGuard {
         case verifyOnly
         case holdKeys(budget: Duration)
         case borrowFocus(WindowRef, budget: Duration)
-        case takeOverPointer
     }
 
     public enum Report: Hashable, Sendable {

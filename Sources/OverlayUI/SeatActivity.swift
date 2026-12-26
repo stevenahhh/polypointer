@@ -37,7 +37,6 @@ private extension Refusal {
         case .humanPresent: .refusalHumanPresent
         // Also when nobody knows where the person types.
         case .wouldDivertHumanInput: .refusalHumanInput
-        case .needsPointerTakeover: .refusalPointer
         case .noBackend: .refusalNoWay
         case .busy: .refusalBusy
         case .permissionMissing: .refusalPermission

@@ -19,7 +19,6 @@ final class ProbeWindow: NSObject, NSWindowDelegate, NSTextViewDelegate, NSTextF
     private let command = NSButton(title: "Command", target: nil, action: #selector(RecordingWindow.probeCommand))
     private let checkBox = NSButton(checkboxWithTitle: "Command Box", target: nil, action: #selector(RecordingWindow.probeCommand))
     private let stack: NSStackView
-    private(set) var plate: Plate?
     let slider = NSSlider(value: 0, minValue: 0, maxValue: 100, target: nil, action: nil)
     let canvas = Canvas()
     private let recorder: Recorder
@@ -89,7 +88,7 @@ final class ProbeWindow: NSObject, NSWindowDelegate, NSTextViewDelegate, NSTextF
 
     var firstResponderRole: String { role(of: window.firstResponder) }
 
-    /// In AppKit's global coordinates. Nil while a plate replaces the controls.
+    /// In AppKit's global coordinates.
     var canvasFrame: NSRect? {
         canvas.window.map { $0.convertToScreen(canvas.convert(canvas.bounds, to: nil)) }
     }

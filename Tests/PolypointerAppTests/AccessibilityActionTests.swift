@@ -2,7 +2,6 @@ import Foundation
 import SeatCore
 import Testing
 @testable import AXDriver
-@_spi(EventCase) @testable import EventDriver
 @testable import OverlayUI
 @testable import PolypointerApp
 @testable import SystemKit

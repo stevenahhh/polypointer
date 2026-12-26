@@ -25,9 +25,6 @@ struct AppText: Sendable {
     }
 
     var quit: String { pick("Quit Polypointer", "Polypointer 종료") }
-    var openBrowser: String { pick("Open Agent Browser", "에이전트 브라우저 열기") }
-
-    var features: String { pick("Features on This Mac", "이 Mac의 기능") }
 
     var cannotAct: AppProblem {
         problem(
@@ -55,31 +52,6 @@ struct AppText: Sendable {
                 ("Agents cannot connect", "The connection for agents could not be opened. Quit Polypointer and open it again."),
                 ("에이전트 연결 불가", "에이전트용 연결을 열지 못했습니다. Polypointer를 종료했다가 다시 여세요.")
             )
-        }
-    }
-
-    func feature(_ gate: Gate, _ off: Features.Off) -> Line { Line(title: name(gate), detail: state(off)) }
-
-    private func name(_ gate: Gate) -> String {
-        switch gate {
-        case .sameAppFocus: pick("Acting in the app you use", "사용 중인 앱에서 작업")
-        case .sameAppFocusPrivate: pick("Acting in the app you use, faster", "사용 중인 앱에서 더 빠르게 작업")
-        case .keyHold: pick("Pausing your typing for a moment while an agent acts", "에이전트가 작업하는 동안 키 입력을 잠시 보류")
-        case .keyHoldPrivate: pick("Pausing your typing for a shorter moment", "키 입력을 더 짧게 보류")
-        case .browserBackground: pick("Browser in the background", "백그라운드 브라우저")
-        case .mouseSeize: pick("Second mouse", "두 번째 마우스")
-        case .otherAppFirstMouseClick:
-            pick("Clicking in other apps, where a view accepts the first click", "첫 클릭을 받는 다른 앱의 뷰에서 클릭")
-        }
-    }
-
-    func state(_ off: Features.Off) -> String {
-        switch off {
-        case .forcedOff: pick("Off: turned off when Polypointer was started.", "꺼짐: Polypointer를 실행할 때 껐습니다.")
-        case .buildNotMeasured: pick("Off: not tested on this version of macOS.", "꺼짐: 이 macOS 버전에서 시험하지 않았습니다.")
-        case .notMeasured: pick("Off: not tested yet.", "꺼짐: 아직 시험하지 않았습니다.")
-        case .failed: pick("Off: the test on this version of macOS failed.", "꺼짐: 이 macOS 버전의 시험을 통과하지 못했습니다.")
-        case .notIncluded: pick("Off: not part of this version.", "꺼짐: 이 버전에는 없는 기능입니다.")
         }
     }
 }

@@ -20,8 +20,6 @@ struct AppEdges {
     var endpoint = SocketEndpoint.standard
     /// Windows that agents must not learn of, on top of those that are always hidden. It can only take windows away.
     var hides: @Sendable (SeatCore.WindowRef) -> Bool = { _ in false }
-    var capabilities = CapabilityReport.bundled()
-    var environment = ProcessInfo.processInfo.environment
     var drivers = Drivers()
     var text = AppText()
     var makeOverlay: MakeOverlay = { SeatOverlay(control: $0, directory: $1, limits: $2, promptTimeout: $3, app: $4) }
@@ -70,7 +68,6 @@ final class Composition {
     init(_ edges: AppEdges, quit: @escaping @MainActor () -> Void) throws {
         let drivers = edges.drivers
         let denyList = try LeaseDenyList.bundled()
-        let features = Features(report: edges.capabilities, environment: edges.environment)
         let engineLimits = EngineLimits(), serverLimits = SeatServerLimits()
         let prompts = Prompts(connectionLimit: serverLimits.promptTimeout)
         let listings = Listings(catalog: edges.services.catalog)
@@ -88,7 +85,7 @@ final class Composition {
 
         let decisions = Decisions()
         let menu = AppMenu(
-            features: features, canAct: !drivers.backends.isEmpty,
+            canAct: !drivers.backends.isEmpty,
             text: edges.text, quit: quit
         )
         let overlay = edges.makeOverlay(

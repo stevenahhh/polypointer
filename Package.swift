@@ -27,8 +27,7 @@ let libraries: [Target] = [
     ),
     .target(
         name: "SystemKit",
-        dependencies: ["SeatCore"],
-        resources: [.copy("Resources/capabilities.json")]
+        dependencies: ["SeatCore"]
     ),
     .target(
         name: "MCPHost",

@@ -35,7 +35,7 @@ The shortcut was heard in the open menu of our test program on a screen (6 of 6)
 
 ## Requirements
 
-- macOS 15 or later (`Package.swift` declares `.macOS(.v15)`). Gated features run only on macOS builds that were measured; today that is 26C62.
+- macOS 15 or later (`Package.swift` declares `.macOS(.v15)`).
 - Swift tools 6.0 with the Swift 6 language mode, and Xcode Command Line Tools. `Package.swift` names their testing plugin path, so `swift test` expects them at `/Library/Developer/CommandLineTools`.
 - Built and tested here with Swift 6.4.2 on macOS 27.3.
 

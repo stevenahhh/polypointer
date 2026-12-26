@@ -3,7 +3,7 @@ import MCPHost
 import OverlayUI
 import SystemKit
 
-/// The app's own part of the menu: why no agent can connect or act, the features, the browser step and "Quit".
+/// The app's own part of the menu: why no agent can connect or act, "Quit".
 @MainActor
 final class AppMenu {
     enum Connections: Equatable {
@@ -14,16 +14,14 @@ final class AppMenu {
 
     var connections = Connections.starting { didSet { onChange?() } }
     var onChange: (@MainActor () -> Void)?
-    private let features: Features
     private let canAct: Bool
     private let text: AppText
     private let quit: @MainActor () -> Void
 
     init(
-        features: Features, canAct: Bool, text: AppText,
+        canAct: Bool, text: AppText,
         quit: @escaping @MainActor () -> Void
     ) {
-        self.features = features
         self.canAct = canAct
         self.text = text
         self.quit = quit
@@ -33,28 +31,9 @@ final class AppMenu {
 
     /// Made anew each time the menu opens.
     func items() -> [NSMenuItem] {
-        let list = NSMenuItem(title: text.features, action: nil, keyEquivalent: "")
-        let submenu = NSMenu()
-        submenu.autoenablesItems = false
-        for gate in Gate.allCases { submenu.addItem(row(text.feature(gate, features.whyOff(gate)))) }
-        list.submenu = submenu
         let quitItem = NSMenuItem(title: text.quit, action: #selector(quitPressed), keyEquivalent: "q")
         quitItem.target = self
-        return [browserItem(), list, .separator(), quitItem]
-    }
-
-    private func browserItem() -> NSMenuItem {
-        let item = NSMenuItem(title: text.openBrowser, action: nil, keyEquivalent: "")
-        item.isEnabled = false
-        item.subtitle = text.state(features.whyOff(.browserBackground))
-        return item
-    }
-
-    private func row(_ line: AppText.Line) -> NSMenuItem {
-        let item = NSMenuItem(title: line.title, action: nil, keyEquivalent: "")
-        item.subtitle = line.detail
-        item.isEnabled = false
-        return item
+        return [.separator(), quitItem]
     }
 
     @objc private func quitPressed() { quit() }

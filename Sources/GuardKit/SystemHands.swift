@@ -57,32 +57,6 @@ struct SystemReleasingHands: ReleasingHands {
     private static func button(_ number: UInt32) -> CGMouseButton { CGMouseButton(rawValue: number) ?? .center }
 }
 
-/// The cursor and the buttons that a takeover uses.
-protocol PointerHands: Sendable {
-    var cursor: CGPoint? { get }
-    /// Without an event. Returns whether the cursor is there.
-    func returnCursor(to point: CGPoint) -> Bool
-    func post(_ event: CGEvent)
-    /// Posts the event that lets go, where the cursor is.
-    func letGo(_ input: HeldInput)
-}
-
-struct SystemPointerHands: PointerHands {
-    let tag: Int64
-
-    var cursor: CGPoint? { SystemReleasingHands.cursor }
-
-    func returnCursor(to point: CGPoint) -> Bool {
-        guard CGWarpMouseCursorPosition(point) == .success else { return false }
-        // Otherwise the system ignores the mouse of the person for a quarter of a second after the jump.
-        CGAssociateMouseAndMouseCursorPosition(1)
-        return true
-    }
-
-    func post(_ event: CGEvent) { SystemPost.toSession(event, tag: tag) }
-    func letGo(_ input: HeldInput) { SystemReleasingHands().letGo(input, in: .session, tag: tag) }
-}
-
 /// What the plan `verifyOnly` uses: events to one process.
 protocol ProcessHands: Sendable {
     func processStart(_ pid: Int32) -> ProcessStart?

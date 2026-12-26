@@ -31,20 +31,6 @@ extension CGEvent {
         }
     }
 
-    /// Whether it takes the pointer to its place, and with it whatever is held.
-    var movesPointer: Bool {
-        switch kind {
-        case .move, .press(.button): true
-        default: false
-        }
-    }
-
-    /// Otherwise the event would change what the system takes for the state of the hardware.
-    var isFromPrivateSource: Bool {
-        let shared = [CGEventSourceStateID.combinedSessionState, .hidSystemState].map { Int64($0.rawValue) }
-        return !shared.contains(getIntegerValueField(.eventSourceStateID))
-    }
-
     private static let modifiers: [UInt16: CGEventFlags] = [
         54: .maskCommand, 55: .maskCommand, 56: .maskShift, 57: .maskAlphaShift, 58: .maskAlternate, 59: .maskControl,
         60: .maskShift, 61: .maskAlternate, 62: .maskControl, 63: .maskSecondaryFn,

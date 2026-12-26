@@ -6,8 +6,6 @@ import SystemKit
 /// not by those of ProbeDriver. Child processes are made by `ChildProcess`.
 @MainActor
 enum AppLaunch {
-    /// Google Chrome, signed by Google.
-    static let chrome = LaunchIdentity.team(identifier: "com.google.Chrome", team: "EQHXZ8M8AV")
     static var probeTarget: LaunchIdentity? { AppSignature.ownTeam(identifier: "local.polypointer.probe-target") }
 
     /// How long macOS may take to name the process of an app that it says it has opened.

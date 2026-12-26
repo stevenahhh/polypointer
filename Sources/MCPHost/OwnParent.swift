@@ -51,8 +51,6 @@ public enum OwnParent {
         return isOwnProgram(peer)
     }
 
-    public static func isStill(_ parent: PeerToken) -> Bool { current() == parent }
-
     /// The parent is checked before it is asked, and must be the same process image afterwards.
     static func order(
         parent: () -> PeerToken?, isOwnProgram: (PeerToken) -> Bool, otherEnd: () -> PeerToken?, ask: () -> Data?

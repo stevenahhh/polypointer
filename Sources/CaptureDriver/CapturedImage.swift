@@ -27,12 +27,6 @@ public struct CapturedImage: Sendable {
         pixelHeight = geometry.height
         scale = geometry.scale
     }
-
-    /// The window point shown at a position in the image, in pixels from its top left corner. The
-    /// middle of the first pixel is (0.5, 0.5).
-    public func windowPoint(atPixelX x: Double, y: Double) -> WindowPoint {
-        WindowPoint(x: x / scale, y: y / scale)
-    }
 }
 
 /// Descriptions and mirrors (`dump`) never contain the picture.

@@ -14,7 +14,7 @@ struct ConversionTests {
     func markerIsFoundWithinOnePoint(pixelsPerPoint: Double, size: CGSize) async throws {
         let image = try await Rig(Desk(size: size, pixelsPerPoint: pixelsPerPoint)).result().get()
         let center = try #require(markerCenter(in: image.data))
-        let point = image.windowPoint(atPixelX: center.x, y: center.y)
+        let point = CGPoint(x: center.x / image.scale, y: center.y / image.scale)
         #expect(abs(point.x - Desk.marker.midX) < 1 && abs(point.y - Desk.marker.midY) < 1)
         #expect(max(image.pixelWidth, image.pixelHeight) <= CapturedImage.maxSide)
     }

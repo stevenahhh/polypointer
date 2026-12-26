@@ -5,119 +5,11 @@ import Synchronization
 import SystemKit
 @testable import GuardKit
 
-final class FakePerson: PersonInput {
-    struct Doing {
-        var isPressing: Bool? = false
-        var isPressingKey: Bool? = false
-        var isComposing: Bool? = false
-        var isSecureInputOn = false
-        var held: Set<HeldInput> = []
-        /// Set when the answer about the composition comes only after this.
-        var answersAfter: Signal?
-    }
-
-    private let doing: Mutex<Doing>
-
-    init(_ doing: Doing = Doing()) { self.doing = Mutex(doing) }
-
-    func now(_ change: (inout Doing) -> Void) { doing.withLock { change(&$0) } }
-
-    var isPressing: Bool? { doing.withLock { now in now.isPressingKey.flatMap { key in now.isPressing.map { $0 || key } } } }
-    var isPressingKey: Bool? { doing.withLock { $0.isPressingKey } }
-    var isSecureInputOn: Bool { doing.withLock { $0.isSecureInputOn } }
-    func holds(_ input: HeldInput) -> Bool { doing.withLock { $0.held.contains(input) } }
-    func isComposing() async -> Bool? {
-        await doing.withLock { $0.answersAfter }?.wait()
-        return doing.withLock { $0.isComposing }
-    }
-}
-
-final class FakeMonitor: PersonMonitor {
-    private final class Watch: PersonWatch {
-        let isOn = Atomic(true)
-        var isSeeing: Bool { isOn.load(ordering: .acquiring) }
-        func stop() { isOn.store(false, ordering: .releasing) }
-    }
-
-    private let canSee: Bool
-    private let state = Mutex<(report: (@Sendable (PersonSignal) -> Void)?, watch: Watch?)>((nil, nil))
-
-    init(canSee: Bool = true) { self.canSee = canSee }
-
-    func watch(_ report: @escaping @Sendable (PersonSignal) -> Void) -> (any PersonWatch)? {
-        guard canSee else { return nil }
-        let watch = Watch()
-        state.withLock { $0 = (report, watch) }
-        return watch
-    }
-
-    func send(_ signal: PersonSignal) { state.withLock { $0.report }?(signal) }
-
-    /// The tap is gone, and nobody says so.
-    func goBlind() { state.withLock { $0.watch }?.stop() }
-
-    var isWatching: Bool { state.withLock { $0.watch }?.isSeeing ?? false }
-}
-
-final class FakeHands: PointerHands {
-    static let start = CGPoint(x: 100, y: 200)
-    let record: Record
-    let returned = Signal()
-    /// While set, a drag hangs until `goesOn`.
-    let hangs = Atomic(false)
-    /// The same for a release.
-    let releaseHangs = Atomic(false)
-    let isHanging = Signal()
-    let goesOn = DispatchSemaphore(value: 0)
-    private let canReturn: Bool
-
-    init(_ record: Record, canReturn: Bool = true) { (self.record, self.canReturn) = (record, canReturn) }
-
-    private let state = Mutex<(cursor: CGPoint, releasedAt: [CGPoint])>((start, []))
-    var cursor: CGPoint? { state.withLock { $0.cursor } }
-    var releasedAt: [CGPoint] { state.withLock { $0.releasedAt } }
-    func personMoves(to point: CGPoint) { state.withLock { $0.cursor = point } }
-
-    func returnCursor(to point: CGPoint) -> Bool {
-        if canReturn { state.withLock { $0.cursor = point } }
-        guard point == Self.start else { return canReturn }
-        record.add("cursor \(Int(point.x)),\(Int(point.y))")
-        returned.fire()
-        return canReturn
-    }
-
-    func letGo(_ input: HeldInput) {
-        if releaseHangs.load(ordering: .acquiring) {
-            isHanging.fire()
-            _ = goesOn.wait(timeout: .now() + 10)
-        }
-        state.withLock { $0.releasedAt.append($0.cursor) }
-        record.add("up \(input.name)")
-    }
-    func post(_ event: CGEvent) {
-        record.add(event.name)
-        if event.type != .keyDown, event.type != .flagsChanged { state.withLock { $0.cursor = event.location } }
-        guard event.type == .leftMouseDragged, hangs.load(ordering: .acquiring) else { return }
-        isHanging.fire()
-        _ = goesOn.wait(timeout: .now() + 10)
-    }
-}
-
-final class FakeProcessHands: ProcessHands {
-    private let record: Record
-    private let start: ProcessStart?
-    init(_ record: Record, start: ProcessStart?) { (self.record, self.start) = (record, start) }
-    func processStart(_ pid: Int32) -> ProcessStart? { start }
-    func post(_ event: CGEvent, to pid: Int32) { record.add("\(event.name) to \(pid)") }
-}
-
 /// Real events that nobody posts.
 extension CGEvent {
     static var move: CGEvent { mouse(.mouseMoved) }
     static var drag: CGEvent { mouse(.leftMouseDragged) }
     static var late: CGEvent { mouse(.otherMouseDragged) }
-    static var leftDown: CGEvent { mouse(.leftMouseDown) }
-    static var leftUp: CGEvent { mouse(.leftMouseUp) }
 
     static func move(at point: CGPoint) -> CGEvent { mouse(.mouseMoved, at: point) }
     static func drag(at point: CGPoint) -> CGEvent { mouse(.leftMouseDragged, at: point) }
@@ -151,57 +43,6 @@ extension CGEvent {
         case (_, .release(let input)): "up \(input.name)"
         default: "event \(type.rawValue)"
         }
-    }
-}
-
-final class FakeHolds: HoldReporting {
-    let record: Record
-    private let state: Mutex<(isAvailable: Bool, answers: Bool, last: UInt64, limits: [Duration])>
-    /// Runs while the takeover waits for the answer.
-    let whileWaiting = Mutex<(@Sendable () -> Void)?>(nil)
-
-    init(_ record: Record, isAvailable: Bool = true, answers: Bool = true) {
-        self.record = record
-        state = Mutex((isAvailable, answers, 0, []))
-    }
-
-    var isAvailable: Bool { state.withLock { $0.isAvailable } }
-    var limits: [Duration] { state.withLock { $0.limits } }
-
-    func willHold(_ input: HeldInput, in sink: InputSink, for limit: Duration) async -> HoldID? {
-        record.add("will hold \(input.name)")
-        whileWaiting.withLock { $0 }?()
-        return state.withLock { state in
-            state.limits.append(limit)
-            guard state.answers else { return nil }
-            state.last += 1
-            return HoldID(number: state.last)
-        }
-    }
-
-    let released = Signal()
-    func didRelease(_ hold: HoldID) {
-        record.add("released \(hold.number)")
-        released.fire()
-    }
-
-    private let hurried = Mutex<[Duration]>([])
-    /// How soon the watchdog was told to let go by itself.
-    var hurries: [Duration] { hurried.withLock { $0 } }
-    func letGoSoon(_ hold: HoldID, within limit: Duration) { hurried.withLock { $0.append(limit) } }
-
-    private struct Watch: HoldWatch { func stop() {} }
-    private let lost = Mutex<(@Sendable () -> Void)?>(nil)
-
-    func whenLost(_ lost: @escaping @Sendable () -> Void) -> any HoldWatch {
-        self.lost.withLock { $0 = lost }
-        return Watch()
-    }
-
-    /// The watchdog is gone. `isTold`: the gesture hears of it, instead of finding out itself.
-    func lose(isTold: Bool) {
-        state.withLock { $0.isAvailable = false }
-        if isTold { lost.withLock { $0 }?() }
     }
 }
 

@@ -221,16 +221,6 @@ final class HumanSentinel: @unchecked Sendable {
         Run.writeRunFile("heartbeat", "\(count)")
     }
 
-    /// Everything that is posted while secure input is allowed goes through here. After input of the person nothing is
-    /// posted any more.
-    func posting(_ post: () -> Void) {
-        SecureInput.post(ifFree: checkSecureInput) {
-            lock.withLock { secure?.watch.willPost(at: HIDClock.now()) }
-            post()
-            lock.withLock { secure?.watch.posted(at: HIDClock.now()) }
-        }
-    }
-
     /// False when the run ends.
     @discardableResult
     private func checkSecureInput() -> Bool {

@@ -36,6 +36,10 @@ public final class WindowCatalog: Sendable {
         /// kept, because the later match can be the wrong one.
         var followed: [Followed] = []
         var resizes = 0
+        /// The element of the last match, taken while the window was shown. It goes on answering when another
+        /// Space is shown, though the app then does not name it. Dropped with the entry, when the window server
+        /// stops listing the window or its process ends.
+        var shown: AXElement?
         /// Set while it is open whether the window still exists.
         var recheck: Recheck?
 
@@ -64,6 +68,8 @@ public final class WindowCatalog: Sendable {
         var nextIncarnation: UInt64 = 0
         var identities: [WindowRef: Identity] = [:]
         var nextIdentity: UInt64 = 0
+        /// The round of `learn` that runs now.
+        var learning: Task<Void, Never>?
 
         /// Only a listing tells that a window is gone: an app can keep one that closed, and it stays listed.
         mutating func identify(_ listed: [WindowInfo]) {
@@ -93,6 +99,10 @@ public final class WindowCatalog: Sendable {
     /// An ordinary window needs one or two. An app that keeps replacing the element of a window ends
     /// the watch with `lostWatches` instead of dropping an element that may be the right one.
     static let maxFollowed = 4
+    /// What a round of `learn` asks of the apps: how long each gets to answer, and how many apps and windows of one app.
+    static let learnTimeout = Duration.seconds(1)
+    static let maxLearnedApps = 16
+    static let maxLearnedWindows = 8
     /// How long `watch` waits before it asks again when a window changed during the comparison.
     static let watchRetryDelays: [Duration] = [.milliseconds(100), .milliseconds(500)]
 
@@ -174,7 +184,67 @@ public final class WindowCatalog: Sendable {
     public func match(_ window: WindowRef) throws -> WindowMatch<AXWindow> {
         let (found, shown) = try find(window)
         guard case .one(let one) = found else { return found }
-        return isTrusted(one, as: window, among: shown) ? found : .changed
+        guard isTrusted(one, as: window, among: shown) else { return .changed }
+        state.withLock { $0.entries[window]?.shown = one.element }
+        return found
+    }
+
+    /// Matches the windows on screen in the background, so that each is known once another Space is shown: only then
+    /// does the app stop naming it. A round asks every app on its own lane and gives up on one that does not answer in
+    /// time, so none waits for another. Only one round runs; asking again meanwhile returns it.
+    @discardableResult
+    public func learn() -> Task<Void, Never> {
+        state.withLock { held in
+            if let running = held.learning { return running }
+            let round = Task.detached { [self] in
+                await learnRound()
+                state.withLock { $0.learning = nil }
+            }
+            held.learning = round
+            return round
+        }
+    }
+
+    private func learnRound() async {
+        guard let listed = try? windows() else { return }
+        let shown = Dictionary(grouping: listed.filter { $0.layer == 0 && $0.isOnScreen }, by: { $0.window.pid })
+        await withTaskGroup(of: Void.self) { group in
+            for (pid, infos) in shown.prefix(Self.maxLearnedApps) {
+                let windows = infos.prefix(Self.maxLearnedWindows).map(\.window)
+                group.addTask { [self] in await learn(windows, of: pid) }
+            }
+        }
+    }
+
+    private func learn(_ windows: [WindowRef], of pid: Int32) async {
+        let deadline = clock.now + Self.learnTimeout
+        _ = try? await lanes.withTurn(for: pid, until: deadline) { turn in
+            try await turn.call(until: deadline) { [self] in for window in windows { _ = try? match(window) } }
+        }
+    }
+
+    /// Whether the window server lists the window off screen and no match ever found it on screen. Nothing can be
+    /// read in it until the person shows it once.
+    public func isWaitingToBeShown(_ window: WindowRef) -> Bool {
+        state.withLock { state in state.entries[window].map { $0.info.layer == 0 && !$0.info.isOnScreen && $0.shown == nil } ?? false }
+    }
+
+    /// The app names only the windows of the Space on screen, so a window that is listed, off screen and not named is on
+    /// another Space, or minimized, or a tab that is not selected, or closed but kept. The element that matched it while
+    /// it was shown is its match if it still answers, is still a window of the process, is not one of those `named` and
+    /// agrees with the window server about title and frame. What could be another tab, a minimized window or a second
+    /// window with the same title and frame is left as it is: not found, or ambiguous.
+    func rememberedMatch(of window: WindowRef, in listed: [WindowInfo], notNamed named: [AXWindow]) -> WindowMatch<AXWindow> {
+        guard let info = listed.first(where: { $0.window == window }), info.layer == 0, !info.isOnScreen,
+              !Self.mayBeTab(info, among: listed), let element = state.withLock({ $0.entries[window]?.shown }),
+              !named.contains(where: { $0.element == element }),
+              let now = try? accessibility.window(of: element, pid: window.pid), WindowMatching.fits(now, info),
+              !accessibility.isPutAway(now, pid: window.pid)
+        else { return .notFound }
+        let isShared = listed.contains {
+            $0.window.pid == window.pid && $0.window != window && $0.layer == 0 && WindowMatching.fits(now, $0)
+        }
+        return isShared ? .ambiguous : .one(now)
     }
 
     /// Compares a match with what the watch follows. Another element than before means that the watch

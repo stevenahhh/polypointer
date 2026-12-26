@@ -20,6 +20,10 @@ final class Listings: Sendable {
 
     func identity(of window: WindowRef) -> UInt64? { catalog.identity(of: window) }
 
+    func isWaitingToBeShown(_ window: WindowRef) -> Bool { catalog.isWaitingToBeShown(window) }
+
+    func learn() { catalog.learn() }
+
     func remembered(_ window: WindowRef) -> WindowInfo? { last.withLock { $0[window] } }
 }
 
@@ -37,10 +41,12 @@ struct AgentWindows: WindowListing {
         return listed.filter { $0.layer == 0 && !hides($0.window) }.map {
             MCPHost.WindowDescription(
                 window: $0.window, bundleIdentifier: $0.bundleIdentifier, appName: $0.appName, title: $0.title,
-                identity: listings.identity(of: $0.window)
+                identity: listings.identity(of: $0.window), isOnOtherSpace: listings.isWaitingToBeShown($0.window)
             )
         }
     }
+
+    func learn() { listings.learn() }
 }
 
 /// The windows for the overlay.

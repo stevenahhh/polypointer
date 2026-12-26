@@ -10,9 +10,14 @@ public struct WindowDescription: Hashable, Sendable {
     public let title: String?
     /// See `LeaseCandidate.identity`.
     public let identity: UInt64?
+    /// Listed off screen, and not on screen since the app began, so nothing can be read in it until the person shows it once.
+    public let isOnOtherSpace: Bool
 
-    public init(window: WindowRef, bundleIdentifier: String?, appName: String?, title: String?, identity: UInt64? = nil) {
+    public init(
+        window: WindowRef, bundleIdentifier: String?, appName: String?, title: String?, identity: UInt64? = nil, isOnOtherSpace: Bool = false
+    ) {
         self.identity = identity
+        self.isOnOtherSpace = isOnOtherSpace
         self.window = window
         self.bundleIdentifier = bundleIdentifier
         self.appName = appName
@@ -32,6 +37,9 @@ public enum PerceptionError: Error, Hashable, Sendable {
     case indistinctElement
     /// Minimized, hidden or on another Space, so there is no current picture of it.
     case windowNotVisible
+    /// It is on a Space that was not shown since the app began, so nothing about it is known yet. The person has to show
+    /// it once.
+    case windowOnOtherSpace
     /// It could not be read this time; another try can succeed.
     case notReadable
     /// It has too many elements to be read in time, and another try does not help.
@@ -48,6 +56,13 @@ public enum PerceptionError: Error, Hashable, Sendable {
 /// bundle identifier; the server hides the ones an agent may not know of.
 public protocol WindowListing: Sendable {
     func windows() async throws(PerceptionError) -> [WindowDescription]
+    /// Called at every `windows_list` and `window_lease`: the app then looks at the windows on screen in the background, so
+    /// that they can be read once the person shows another Space. It never waits.
+    func learn()
+}
+
+extension WindowListing {
+    public func learn() {}
 }
 
 public struct WindowFrame: Hashable, Sendable {

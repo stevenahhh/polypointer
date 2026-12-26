@@ -40,7 +40,7 @@ struct AccessibilityReader: WindowReader {
             case .ambiguousWindow: .ambiguousWindow
             case .tabNotSelected: .tabNotSelected
             case .tabBar: .tabBar
-            case .permissionMissing, .windowGone, .staleElement, .notReadable: .unknown
+            case .permissionMissing, .windowGone, .windowOnOtherSpace, .staleElement, .notReadable: .unknown
             }
         }
     }
@@ -70,6 +70,7 @@ extension PerceptionError {
         self = switch error {
         case .permissionMissing: .permissionMissing
         case .windowGone: .windowGone
+        case .windowOnOtherSpace: .windowOnOtherSpace
         case .ambiguousWindow: .ambiguousWindow
         case .staleElement: .staleElement
         case .indistinctElement: .indistinctElement

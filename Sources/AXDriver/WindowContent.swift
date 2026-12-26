@@ -42,6 +42,9 @@ public enum AXPerceptionError: Error, Hashable, Sendable {
     case permissionMissing
     /// The app quit, or it shows no such window.
     case windowGone
+    /// It is listed, but no match ever found it on screen, and the app names only the windows of the Space on screen. The
+    /// person has to show it once.
+    case windowOnOtherSpace
     /// It is a tab that is not selected. Only the person can select it.
     case tabNotSelected
     /// The element is in the tab bar of the window. Only the person changes tabs.

@@ -74,6 +74,7 @@ Agents use these tools: `windows_list`, `window_lease`, `observe`, `click`, `typ
 - No key can be pressed in this version. `press_key`, and a click at a point, answer `no_backend` and do nothing.
 - Clicks by events into apps you are not using, and a browser, are not in this version. Dragging, double clicks, right clicks and long presses are not possible in the background.
 - A picture of a window can be off, and one can arrive just after its window closed.
+- A window of another Space, such as one in a full-screen app, can be read and used after Polypointer has seen it on screen once. A window that was not on screen since Polypointer started answers `window_on_other_space` until you show it once, and all of this is tested with fakes only.
 - Polypointer is not a sandbox. It runs as you.
 
 [SECURITY.md](SECURITY.md) has the full list, and how to report a problem.

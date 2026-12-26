@@ -83,7 +83,10 @@ extension AccessibilityDriver {
             let seen = Result { try look(for: change, expect: expect, expectFailed, root: acted.root, in: window) }
             // Asked last, because the person can switch the tab while the rest is read.
             guard let shown = try? calls.windows(pid: window.pid) else { return .nothing("the app did not name its windows after the action") }
-            guard !shown.contains(acted.root) else { return try seen.get() }
+            // The app does not name a window of another Space; the catalog still finds it by its remembered element.
+            var isShown = shown.contains(acted.root)
+            if !isShown, case .one(let found)? = try? windows.match(window) { isShown = found.element == acted.root }
+            guard !isShown else { return try seen.get() }
             if windows.isListed(window) { return .nothing("the window is not shown any more, maybe because another tab was selected") }
             let closed = "the window closed"
             return expect == nil ? .proven(closed) : .otherChange(closed + ", but the expected condition was not met by the action")

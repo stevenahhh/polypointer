@@ -127,7 +127,8 @@ install_app() { # built-app destination-dir
   note "installed ~${dest#"$HOME"}"
 }
 
-"$ROOT/scripts/gen-capabilities" --no-old-go || die "the app would enable what is no longer measured"
+# The gate results are no longer in the repository, so a go in the bundled file would enable what nothing shows.
+! grep -q '"go"' "$ROOT/Sources/SystemKit/Resources/capabilities.json" || die "capabilities.json holds a go that no gate result in the repository shows"
 
 IDENTITY="$(find_identity)"
 if [[ -z "$IDENTITY" ]]; then

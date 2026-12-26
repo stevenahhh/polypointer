@@ -1,9 +1,0 @@
-{"build":"395bcd3d5ea87ff7","gate":"ax-live","number":1,"osBuild":"26C62","planned":1,"settings":{"case":"replaced"},"startedAt":1798184801.142015,"type":"meta"}
-{"pid":9778,"role":"driver","type":"process"}
-{"detail":{"count":1,"displays":[{"height":1169,"hz":120,"main":true,"scale":2,"width":1800}]},"text":"displays","type":"note"}
-{"pid":9780,"role":"target","type":"process"}
-{"detail":{"windows":{"A":{"button":{"h":24,"w":58,"x":132,"y":393},"buttonAcceptsFirstMouse":true,"canvas":{"h":90,"w":396,"x":132,"y":505},"frame":{"h":388,"w":420,"x":120,"y":219},"number":865},"B":{"button":{"h":24,"w":58,"x":192,"y":333},"buttonAcceptsFirstMouse":true,"canvas":{"h":90,"w":396,"x":192,"y":445},"frame":{"h":388,"w":420,"x":180,"y":159},"number":866},"C":{"button":{"h":24,"w":58,"x":652,"y":333},"buttonAcceptsFirstMouse":true,"canvas":{"h":90,"w":396,"x":652,"y":445},"frame":{"h":388,"w":420,"x":640,"y":159},"number":867}}},"text":"layout","type":"note"}
-{"detail":{"firstLookLacked":"accessibility: windows A and B are needed, it shows 0 with the titles [] (error 0)","looks":2,"ms":3160,"watchError":0},"text":"accessibility","type":"note"}
-{"asleep":-0,"awake":3.726,"index":1,"preconditions":{"driverInFront":true,"driverOverB":true,"isWindowOfThisRun":true,"mainIsB":true,"targetHasNoKeyWindow":true,"targetInactive":true},"sub":"replaced","t":1798184804.8679771,"type":"start","variant":"batch 1"}
-{"asleep":-0,"awake":4.0750000000000002,"detail":{"endedAt":{},"endings":{"staleElement":20},"firstWrongSteps":[],"wrongRounds":[]},"index":1,"interference":[],"metrics":{"actions":0,"activations":0,"done":0,"frontChanged":0,"keyChanged":0,"keyChanges":0,"late":0,"mainChanged":0,"notStale":0,"pointerMoved":0,"pressedOnReplaced":0,"right":20,"rounds":20},"pass":true,"sub":"replaced","t":1798184805.217505,"type":"end"}
-{"asleep":0,"awake":4.0759999999999996,"detail":{"passedBatches":1,"rounds":20},"passes":1,"t":1798184805.217607,"trials":1,"type":"summary"}

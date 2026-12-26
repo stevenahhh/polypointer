@@ -171,12 +171,10 @@ enum OverlayCheck {
     /// A real half that the product takes, unless something else is given. `hardware` is the time at which
     /// the hardware state last saw this half.
     private static func fact(
-        _ isDown: Bool, _ time: Double, _ place: ClickFact.Place = .allow, posted: Bool = false, origin: ClickFact.Origin = .device,
-        hardware: Double? = nil
+        _ isDown: Bool, _ time: Double, _ place: ClickFact.Place = .allow, posted: Bool = false, origin: ClickFact.Origin = .device
     ) -> ClickFact {
         ClickFact(
-            isDown: isDown, place: place, isPosted: posted, origin: origin, state: 1, userData: .none, timestamp: time, arrivedAt: time,
-            hardwareAge: time - (hardware ?? time))
+            isDown: isDown, place: place, isPosted: posted, origin: origin, state: 1, userData: .none, timestamp: time, arrivedAt: time)
     }
 
     private static func checkRules(_ check: (String, Bool) -> Void) {
@@ -202,20 +200,17 @@ enum OverlayCheck {
         check("6: a posted half that answers fails", ClickRules.held(Array(held[..<2]), endedAfter: 2) == .fail && ClickRules.held(held, endedAfter: 4) == .fail)
         check("6: a quick click is repeated (G2)", isInvalid(ClickRules.held([fact(true, 0), fact(false, 0.1)], endedAfter: 2)))
         check("6: a release between the posted halves is repeated", isInvalid(ClickRules.held([fact(true, 0), release, fact(false, 0.45), press], endedAfter: nil)))
-        check("6: a press the product does not take is repeated", isInvalid(ClickRules.held([fact(true, 0, hardware: -5)] + held[1...], endedAfter: nil)))
-        check("6: a half refused for its time alone or for nothing fails (M3)",
-            ClickRules.held([held[0], fact(false, 0.4, posted: true, hardware: -5), press, held[3]], endedAfter: nil) == .fail
-                && ClickRules.held([held[0], release, fact(true, 0.5, posted: true, hardware: 0), held[3]], endedAfter: nil) == .fail
-                && ClickRules.held([held[0], fact(false, 0.4, posted: true), press, held[3]], endedAfter: nil) == .fail)
+        check("6: a press the product does not take is repeated", isInvalid(ClickRules.held([fact(true, 0, origin: .other)] + held[1...], endedAfter: nil)))
+        check("6: a half refused for nothing fails (M3)",
+            ClickRules.held([held[0], fact(false, 0.4, posted: true), press, held[3]], endedAfter: nil) == .fail
+                && ClickRules.held([held[0], release, fact(true, 0.5, posted: true), held[3]], endedAfter: nil) == .fail)
 
         func posted(_ down: ClickFact, _ up: ClickFact, ends: [ClickEnd] = [.inButton, .overButton], strangers: Int = 0, open: Bool = true, approved: Bool = false, stopped: Bool = false) -> ClickRules.Verdict {
             ClickRules.posted(PromptClicker.Result(facts: [down, up], ends: ends, strangers: strangers), isOpen: open, isApproved: approved, wasStopped: stopped)
         }
         let known = (fact(true, 9, posted: true, origin: .harness), fact(false, 9, posted: true, origin: .harness))
-        let old = (fact(true, 9, posted: true, hardware: 2), fact(false, 9, posted: true, hardware: 2))
-        check("3: refused for its origin", posted(known.0, known.1) == .pass && posted(known.0, old.1) == .pass)
-        check("3: refused for its time alone, or for nothing, fails (M3)", old.0.refusals == ["time"] && posted(old.0, old.1) == .fail
-            && posted(fact(true, 9, posted: true), fact(false, 9, posted: true)) == .fail)
+        check("3: refused for its origin", posted(known.0, known.1) == .pass)
+        check("3: refused for nothing fails (M3)", posted(fact(true, 9, posted: true), fact(false, 9, posted: true)) == .fail)
         check("3: an answered prompt fails", posted(known.0, known.1, open: false) == .fail)
         check("3: a half that did not arrive is untested", isInvalid(posted(known.0, known.1, ends: [.inButton, .neverArrived])))
         check("3: a click that may be the owner's is untested (M5)", isInvalid(posted(known.0, known.1, strangers: 1, open: false))

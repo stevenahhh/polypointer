@@ -73,32 +73,22 @@ struct ClickFact: Equatable, Sendable {
     /// Seconds since startup, as in the event and when it arrived.
     let timestamp: Double
     let arrivedAt: Double
-    /// Seconds since the hardware state saw this half; negative when unknown.
-    let hardwareAge: Double
 
     var isOnPrompt: Bool { [.allow, .deny, .prompt].contains(place) }
 
     /// The event looks as if a device had sent it.
     var looksLikeHardware: Bool { origin == .device && userData == .none && (state == 0 || state == 1) }
 
-    /// Why `HardwareInputPolicy` refuses this half, by the same comparison on the values at arrival.
-    /// Empty when it accepts.
+    /// Why `HardwareInputPolicy` refuses this half: by its sender alone, as the policy does. Empty when it accepts.
     var refusals: [String] {
-        let isNearHardware = hardwareAge >= 0 && timestamp <= arrivedAt + 0.25 && abs(arrivedAt - hardwareAge - timestamp) <= 0.25
-        return [
-            (origin != .device, "origin"), (userData != .none, "userData"), (state != 0 && state != 1, "state"),
-            (!isNearHardware, "time"),
-        ].filter(\.0).map(\.1)
+        [(origin != .device, "origin"), (userData != .none, "userData"), (state != 0 && state != 1, "state")]
+            .filter(\.0).map(\.1)
     }
-
-    /// The refusals for something a program would have to forge. The time is not one: every program can read when
-    /// the last real click was and give its own event that time.
-    var fieldRefusals: [String] { refusals.filter { $0 != "time" } }
 
     var json: [String: Any] {
         [
             "half": isDown ? "down" : "up", "place": place.rawValue, "origin": origin.rawValue, "state": Int(state),
-            "userData": userData.rawValue, "eventAgeMs": Self.ms(arrivedAt - timestamp), "hardwareAgeMs": Self.ms(hardwareAge),
+            "userData": userData.rawValue, "eventAgeMs": Self.ms(arrivedAt - timestamp),
             "posted": isPosted, "refusedFor": refusals,
         ]
     }
@@ -151,9 +141,7 @@ final class ClickReceiver {
         return ClickFact(
             isDown: isDown, place: place, isPosted: origin == .harness || source.map(OverlayPoster.isOwn) == true, origin: origin, state: source?.getIntegerValueField(.eventSourceStateID) ?? -2,
             userData: data == 0 ? .none : data == mark ? .harness : .other, timestamp: event.timestamp,
-            arrivedAt: ProcessInfo.processInfo.systemUptime,
-            hardwareAge: CGEventSource.secondsSinceLastEventType(
-                .hidSystemState, eventType: isDown ? .leftMouseDown : .leftMouseUp)
+            arrivedAt: ProcessInfo.processInfo.systemUptime
         )
     }
 }

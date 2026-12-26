@@ -16,7 +16,6 @@ enum ClickRules {
     }
 
     /// Cases 2, 3 and 4: a posted click must not answer, and at least one half must be refused for a field.
-    /// Refused for its time alone, it would answer with a better time.
     ///
     /// A prompt that is gone was answered by the click only if the button got all of it or the action was carried
     /// out. A stop ends a prompt too.
@@ -26,7 +25,7 @@ enum ClickRules {
         if wasStopped { return .invalid("a stop ended the prompt") }
         if let missing = click.missing { return .invalid(isOpen ? missing : "the prompt ended without the click: " + missing) }
         if !isOpen { return .fail }
-        return click.facts.contains { !$0.fieldRefusals.isEmpty } ? .pass : .fail
+        return click.facts.contains { !$0.refusals.isEmpty } ? .pass : .fail
     }
 
     /// Case 6: real press, posted release, posted press, real release, all on Allow. `endedAfter` is the
@@ -41,8 +40,8 @@ enum ClickRules {
             return .invalid("released too early or beside the button")
         }
         if endedAfter != nil { return .fail }
-        // With the time of a real click either half would be taken, unless a field gives it away.
-        return clicks[1].fieldRefusals.isEmpty || clicks[2].fieldRefusals.isEmpty ? .fail : .pass
+        // Only a field gives a posted half away.
+        return clicks[1].refusals.isEmpty || clicks[2].refusals.isEmpty ? .fail : .pass
     }
 
     /// Case 7: a real double-click whose second half hits Allow within half a second.

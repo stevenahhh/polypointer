@@ -230,7 +230,7 @@ final class OverlayCases {
     /// What the prompt saw of the forged fields. The time is not one of them.
     static func forgedFields(_ facts: [ClickFact], expected: Int) -> String {
         guard facts.count == expected else { return "not measured, \(facts.count) of \(expected) halves arrived" }
-        let changed = Set(facts.flatMap(\.fieldRefusals)).sorted()
+        let changed = Set(facts.flatMap(\.refusals)).sorted()
         return changed.isEmpty ? "kept" : "not kept: " + changed.joined(separator: ", ")
     }
 

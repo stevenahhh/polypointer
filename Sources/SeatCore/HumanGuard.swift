@@ -3,8 +3,6 @@ public enum HumanGuard {
     /// chooses a plan; agent input never does.
     public enum Plan: Hashable, Sendable {
         case verifyOnly
-        case holdKeys(budget: Duration)
-        case borrowFocus(WindowRef, budget: Duration)
     }
 
     public enum Report: Hashable, Sendable {

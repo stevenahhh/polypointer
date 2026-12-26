@@ -23,10 +23,7 @@ final class RunningActions: Sendable {
     func end(of seat: SeatID, for cause: StopCause) { end(for: cause) { $0.seat == seat } }
     func end(in window: WindowRef, for cause: StopCause) { end(for: cause) { $0.window == window } }
 
-    /// Every permit is void before anybody is told.
     private func end(for cause: StopCause, _ ends: (Entry) -> Bool) {
-        let ended = entries.withLock { $0.values.filter(ends) }
-        let told = ended.flatMap { $0.validity.end(for: cause) }
-        for tell in told { tell() }
+        for entry in entries.withLock({ $0.values.filter(ends) }) { entry.validity.end(for: cause) }
     }
 }

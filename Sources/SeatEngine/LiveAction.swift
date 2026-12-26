@@ -19,7 +19,7 @@ final class LiveAction {
     /// Seals the permit first: no event is authorized after an interruption, and the receipt's
     /// event count is final when it is read.
     func interrupt(_ cause: StopCause) {
-        for tell in validity.end(for: cause) { tell() }
+        validity.end(for: cause)
         onInterrupt?(cause)
     }
 }

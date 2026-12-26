@@ -399,15 +399,6 @@ private func type(_ text: String, _ ref: ElementRef) -> Intent { .typeText(text,
         #expect(try await harness.perform(click(harness.ref("Inbox"))).isUnverified)
     }
 
-    @Test func aPlanThatNeedsAGuardIsRefused() async throws {
-        addLamp()
-        let ref = try await harness.ref("Light")
-        for plan in [HumanGuard.Plan.holdKeys(budget: .seconds(1)), .borrowFocus(FakeApp.leased, budget: .seconds(1))] {
-            #expect(try await harness.perform(click(ref), plan: plan).error == .notDispatched(.unsupported))
-        }
-        #expect(app.pressed.isEmpty)
-    }
-
     // MARK: - Another element
 
     @Test func anElementReplacedAfterItWasObservedIsStale() async throws {

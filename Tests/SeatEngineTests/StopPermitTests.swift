@@ -7,7 +7,7 @@ import Testing
 
 /// One press that is held until the test goes on, by a backend that watches its permit.
 private final class Gesture: Sendable {
-    let began = Signal(), told = Signal(), goOn = Signal(), finished = Signal()
+    let began = Signal(), goOn = Signal(), finished = Signal()
     private let state = Mutex<(check: StopCheck?, error: ActionError?)>((nil, nil))
 
     var isStopped: Bool { state.withLock { $0.check }?.isStopped ?? false }
@@ -18,8 +18,6 @@ private final class Gesture: Sendable {
         defer { finished.fire() }
         let check = permit.stopCheck
         state.withLock { $0.check = check }
-        let watch = check.whenStopped { [told] in told.fire() }
-        defer { watch.end() }
         try permit.authorize(texts: .compared)
         began.fire()
         await goOn.wait()
@@ -93,7 +91,7 @@ private final class WatchingBackend: InputBackend {
         let action = h.start(Fixture.click, seat), otherAction = h.start(Fixture.click, other)
         try await wait(held.began)
         try await wait(otherHeld.began)
-        #expect(!held.isStopped && !held.told.hasFired)
+        #expect(!held.isStopped)
         blocks.fire()
         let late = h.start(Fixture.click, third)
         try await wait(stuck)
@@ -101,11 +99,10 @@ private final class WatchingBackend: InputBackend {
         let endsEveryone = end.cause.isForEveryone
         let ending = end.begin(h.host, seat)
         // Nothing has to be waited for after `beginStop`.
-        if endsEveryone, end != .quit { #expect(held.told.hasFired && otherHeld.told.hasFired) }
-        try await wait(held.told)
-        if endsEveryone { try await wait(otherHeld.told) }
-        #expect(held.isStopped)
-        #expect(otherHeld.isStopped == endsEveryone && otherHeld.told.hasFired == endsEveryone)
+        if endsEveryone, end != .quit { #expect(held.isStopped && otherHeld.isStopped) }
+        try await within { while !held.isStopped { await Task.yield() } }
+        if endsEveryone { try await within { while !otherHeld.isStopped { await Task.yield() } } }
+        #expect(otherHeld.isStopped == endsEveryone)
         held.goOn.fire()
         try await wait(held.finished)
         #expect(held.error == (endsEveryone ? .stopped : .deadline))
@@ -136,8 +133,7 @@ private final class WatchingBackend: InputBackend {
         #expect(old.error == .stopped)
         next.goOn.fire()
         #expect(try await value(second).outcome == .done(Observation("released")))
-        // An action that is over has no permit either, and nobody is told of that as of a stop.
-        #expect(next.isStopped && !next.told.hasFired)
+        #expect(next.isStopped)
     }
 
     /// The resume was sent before the stop and reaches the engine after it.
@@ -191,27 +187,18 @@ private final class WatchingBackend: InputBackend {
         #expect(h.host.unseenStop(since: now.stopEpoch) == nil)
     }
 
-    @Test func everyPermitIsVoidBeforeAnybodyIsTold() {
-        let stop = StopEpoch(), rounds = (0..<4).map { _ in Round(stop) }, seenVoid = Mutex<[Bool]>([])
-        let checks = rounds.map { $0.permit().stopCheck }
-        let watches = checks.map { $0.whenStopped { seenVoid.withLock { $0.append(checks.allSatisfy(\.isStopped)) } } }
-        stop.running.endAll(for: .humanStop)
-        #expect(seenVoid.withLock { $0 } == [true, true, true, true])
-        withExtendedLifetime(watches) {}
-    }
-
     /// The stop runs on another thread while one thread starts the action, watches it and posts.
     @Test func aStopAndAnEventInEveryOrder() {
         for _ in 0..<1000 {
             let stop = StopEpoch(), round = Round(stop, isRunning: false)
-            let told = Mutex(0), hasReturned = Atomic(false), joined = DispatchSemaphore(value: 0)
+            let hasReturned = Atomic(false), joined = DispatchSemaphore(value: 0)
             Thread.detachNewThread {
                 _ = stop.request(.humanStop)
                 hasReturned.store(true, ordering: .releasing)
                 joined.signal()
             }
             stop.running.add(round.validity, seat: Round.seat, window: Fixture.agentWindow)
-            let permit = round.permit(), watch = permit.stopCheck.whenStopped { told.withLock { $0 += 1 } }
+            let permit = round.permit()
             var events = 0, eventsAfterTheStop = 0
             while true {
                 let isAfter = hasReturned.load(ordering: .acquiring)
@@ -221,10 +208,8 @@ private final class WatchingBackend: InputBackend {
             }
             joined.wait()
             #expect(eventsAfterTheStop == 0)
-            #expect(told.withLock { $0 } == 1)
             #expect(round.validity.eventsPosted == events)
             #expect(permit.stopCheck.isStopped)
-            withExtendedLifetime(watch) {}
         }
     }
 }

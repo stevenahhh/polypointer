@@ -157,19 +157,19 @@ final class ActionValidity: PermitValidity {
     }
 
     /// Refuses every later event with `error`; the first seal wins.
-    func seal(_ error: ActionError) { for tell in seal(error, cause: nil) { tell() } }
+    func seal(_ error: ActionError) { seal(error, cause: nil) }
 
-    /// Ends the action before its time and returns who has to be told. The first cause counts.
-    func end(for cause: StopCause) -> [@Sendable () -> Void] {
+    /// Ends the action before its time. The first cause counts.
+    func end(for cause: StopCause) {
         seal(cause.isForEveryone ? .stopped : .deadline, cause: cause)
     }
 
-    private func seal(_ error: ActionError, cause: StopCause?) -> [@Sendable () -> Void] {
+    private func seal(_ error: ActionError, cause: StopCause?) {
         state.withLock { state in
             state.sealed = state.sealed ?? error
             state.cause = state.cause ?? cause
         }
-        return stopSignal.raiseSilently()
+        stopSignal.raise()
     }
 
     /// Set on any thread, also before the engine hears of it.

@@ -68,6 +68,8 @@ public final class WindowCatalog: Sendable {
         var nextIncarnation: UInt64 = 0
         var identities: [WindowRef: Identity] = [:]
         var nextIdentity: UInt64 = 0
+        /// The round of `learn` that runs now.
+        var learning: Task<Void, Never>?
 
         /// Only a listing tells that a window is gone: an app can keep one that closed, and it stays listed.
         mutating func identify(_ listed: [WindowInfo]) {
@@ -97,6 +99,10 @@ public final class WindowCatalog: Sendable {
     /// An ordinary window needs one or two. An app that keeps replacing the element of a window ends
     /// the watch with `lostWatches` instead of dropping an element that may be the right one.
     static let maxFollowed = 4
+    /// What a round of `learn` asks of the apps: how long each gets to answer, and how many apps and windows of one app.
+    static let learnTimeout = Duration.seconds(1)
+    static let maxLearnedApps = 16
+    static let maxLearnedWindows = 8
     /// How long `watch` waits before it asks again when a window changed during the comparison.
     static let watchRetryDelays: [Duration] = [.milliseconds(100), .milliseconds(500)]
 
@@ -181,6 +187,40 @@ public final class WindowCatalog: Sendable {
         guard isTrusted(one, as: window, among: shown) else { return .changed }
         state.withLock { $0.entries[window]?.shown = one.element }
         return found
+    }
+
+    /// Matches the windows on screen in the background, so that each is known once another Space is shown: only then
+    /// does the app stop naming it. A round asks every app on its own lane and gives up on one that does not answer in
+    /// time, so none waits for another. Only one round runs; asking again meanwhile returns it.
+    @discardableResult
+    public func learn() -> Task<Void, Never> {
+        state.withLock { held in
+            if let running = held.learning { return running }
+            let round = Task.detached { [self] in
+                await learnRound()
+                state.withLock { $0.learning = nil }
+            }
+            held.learning = round
+            return round
+        }
+    }
+
+    private func learnRound() async {
+        guard let listed = try? windows() else { return }
+        let shown = Dictionary(grouping: listed.filter { $0.layer == 0 && $0.isOnScreen }, by: { $0.window.pid })
+        await withTaskGroup(of: Void.self) { group in
+            for (pid, infos) in shown.prefix(Self.maxLearnedApps) {
+                let windows = infos.prefix(Self.maxLearnedWindows).map(\.window)
+                group.addTask { [self] in await learn(windows, of: pid) }
+            }
+        }
+    }
+
+    private func learn(_ windows: [WindowRef], of pid: Int32) async {
+        let deadline = clock.now + Self.learnTimeout
+        _ = try? await lanes.withTurn(for: pid, until: deadline) { turn in
+            try await turn.call(until: deadline) { [self] in for window in windows { _ = try? match(window) } }
+        }
     }
 
     /// Whether the window server lists the window off screen and no match ever found it on screen. Nothing can be

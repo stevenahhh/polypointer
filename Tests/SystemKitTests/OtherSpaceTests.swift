@@ -119,4 +119,39 @@ struct OtherSpaceTests {
         harness.accessibility.putAway()
         #expect(try catalog.match(Fixture.a) == .one(replacement))
     }
+
+    @Test func learningMatchesTheWindowsOnScreenSoThatTheyStayKnown() async throws {
+        #expect(!catalog.isWaitingToBeShown(Fixture.a))
+        try await within { await catalog.learn().value }
+        showOtherSpace()
+        #expect(try catalog.match(Fixture.a) == .one(Fixture.shownA))
+        #expect(try catalog.match(Fixture.b) == .one(Fixture.shownB))
+    }
+
+    @Test func learningDoesNotWaitForAnAppThatHangs() async throws {
+        let blocker = harness.accessibility.hang(Fixture.editor)
+        defer { blocker.open() }
+        let round = catalog.learn()
+        try await blocker.entered()
+        try await harness.clock.waitForSleeper(in: WindowCatalog.learnTimeout)
+        harness.clock.advance(by: WindowCatalog.learnTimeout)
+        try await within { await round.value }
+        harness.server.set([
+            Fixture.info(Fixture.a, Fixture.frameA, "A", onScreen: false), Fixture.info(Fixture.page, Fixture.framePage, "Page", onScreen: false),
+        ])
+        harness.accessibility.showOtherSpace(pid: Fixture.browser)
+        #expect(try catalog.match(Fixture.page) == .one(Fixture.shownPage), "the other app was learned")
+        #expect(catalog.isWaitingToBeShown(Fixture.a), "the one that hung was not")
+    }
+
+    @Test func aRoundThatRunsIsTheOneThatAskingAgainReturns() async throws {
+        let blocker = harness.accessibility.hang(Fixture.editor)
+        defer { blocker.open() }
+        let first = catalog.learn()
+        try await blocker.entered()
+        let second = catalog.learn()
+        #expect(first == second)
+        harness.clock.advance(by: WindowCatalog.learnTimeout)
+        try await within { await first.value }
+    }
 }

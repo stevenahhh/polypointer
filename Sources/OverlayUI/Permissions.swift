@@ -2,13 +2,12 @@ import AppKit
 import ApplicationServices
 
 enum Permission: Hashable, Sendable, CaseIterable {
-    case accessibility, screenRecording, inputMonitoring
+    case accessibility, screenRecording
 
     var name: Message {
         switch self {
         case .accessibility: .permissionAccessibility
         case .screenRecording: .permissionScreenRecording
-        case .inputMonitoring: .permissionInputMonitoring
         }
     }
 }
@@ -20,8 +19,7 @@ protocol PermissionAccess: AnyObject {
     func openSettings(_ permission: Permission)
 }
 
-/// The permissions of the start page, which alone asks for them. Input Monitoring exists here only while the
-/// second mouse is enabled.
+/// The permissions of the start page, which alone asks for them.
 @MainActor
 public final class PermissionCenter {
     struct Row: Equatable {
@@ -31,19 +29,12 @@ public final class PermissionCenter {
 
     private let access: any PermissionAccess
     private var requested: Set<Permission> = []
-    private var isSecondMouseEnabled = false
     var onChange: (@MainActor () -> Void)?
 
     init(access: any PermissionAccess) { self.access = access }
 
-    public func setSecondMouseEnabled(_ enabled: Bool) {
-        guard enabled != isSecondMouseEnabled else { return }
-        isSecondMouseEnabled = enabled
-        onChange?()
-    }
-
     var rows: [Row] {
-        Permission.allCases.filter(isNeeded).map { Row(permission: $0, isGranted: access.isGranted($0)) }
+        Permission.allCases.map { Row(permission: $0, isGranted: access.isGranted($0)) }
     }
 
     var missing: [Permission] { rows.filter { !$0.isGranted }.map(\.permission) }
@@ -51,12 +42,10 @@ public final class PermissionCenter {
     /// Opens the list in System Settings, where alone it can be allowed. The first time the system also has to be
     /// asked, because the app is not in that list before.
     func request(_ permission: Permission) {
-        guard isNeeded(permission), !access.isGranted(permission) else { return }
+        guard !access.isGranted(permission) else { return }
         if requested.insert(permission).inserted { access.request(permission) }
         access.openSettings(permission)
     }
-
-    private func isNeeded(_ permission: Permission) -> Bool { permission != .inputMonitoring || isSecondMouseEnabled }
 }
 
 final class SystemPermissionAccess: PermissionAccess {
@@ -64,7 +53,6 @@ final class SystemPermissionAccess: PermissionAccess {
         switch permission {
         case .accessibility: AXIsProcessTrusted()
         case .screenRecording: CGPreflightScreenCaptureAccess()
-        case .inputMonitoring: CGPreflightListenEventAccess()
         }
     }
 
@@ -73,7 +61,6 @@ final class SystemPermissionAccess: PermissionAccess {
         // The literal is the value of `kAXTrustedCheckOptionPrompt`, a global that Swift 6 rejects.
         case .accessibility: _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
         case .screenRecording: _ = CGRequestScreenCaptureAccess()
-        case .inputMonitoring: _ = CGRequestListenEventAccess()
         }
     }
 
@@ -81,7 +68,6 @@ final class SystemPermissionAccess: PermissionAccess {
         let pane = switch permission {
         case .accessibility: "Privacy_Accessibility"
         case .screenRecording: "Privacy_ScreenCapture"
-        case .inputMonitoring: "Privacy_ListenEvent"
         }
         if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?\(pane)") {
             NSWorkspace.shared.open(url)

@@ -217,6 +217,7 @@ actor SeatSession {
 
     private func listWindows() async throws(ToolProblem) -> Outcome {
         let listed = try await catalog()
+        windows.learn()
         let leased = await engine.leasedWindow(for: seat)
         return Outcome(fields: ["windows": .array(listed.map { entry in
             var fields: [String: Value] = [
@@ -233,6 +234,7 @@ actor SeatSession {
     /// The agent names only a window identifier; the process and the app come from the catalog.
     private func lease(_ id: UInt32, _ stops: UInt64) async throws(ToolProblem) -> Outcome {
         guard let entry = try await catalog().first(where: { $0.window.windowID == id }) else { throw .windowGone }
+        windows.learn()
         let candidate = LeaseCandidate(
             window: entry.window, bundleIdentifier: entry.bundleIdentifier,
             otherTabs: await engine.tabs?.otherTabs(of: entry.window) ?? [], identity: entry.identity
@@ -242,7 +244,9 @@ actor SeatSession {
         } catch {
             throw ToolProblem(error)
         }
-        return Outcome(fields: ["leased_window_id": .int(Int(id))])
+        var fields: [String: Value] = ["leased_window_id": .int(Int(id))]
+        if entry.isOnOtherSpace, await !isUnselectedTab(entry.window) { fields["advice"] = .string(ToolProblem.windowOnOtherSpace.message) }
+        return Outcome(fields: fields)
     }
 
     private func observe(_ window: WindowRef?, includeImage: Bool, _ stops: UInt64) async throws(ToolProblem) -> Outcome {

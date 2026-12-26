@@ -32,13 +32,10 @@ struct ShownItem: Sendable {
     /// Alice becomes Bob. It is a text of the item that the prompt does not show.
     let change: @Sendable () -> Void
     let hasActed: @Sendable () -> Bool
-    /// A driver that cannot look again once it is authorized has to refuse when that took longer than its look is good for.
-    /// This lets so much time pass.
-    var whileAuthorized: @Sendable () -> Void = {}
 }
 
 enum DriverUnderTest: CaseIterable {
-    case accessibility, events, browser
+    case accessibility
 
     /// A row with the texts of "Alice" and more than the prompt shows.
     private static func row() -> FakeAccessibleApp {
@@ -53,7 +50,6 @@ enum DriverUnderTest: CaseIterable {
 
     var item: ShownItem {
         switch self {
-        case .events: return .forEvents(Self.row())
         case .accessibility:
             let app = Self.row()
             app.addButton(56, "Delete", to: 50)
@@ -69,12 +65,6 @@ enum DriverUnderTest: CaseIterable {
                 },
                 elements: [.press: "Delete", .select: "Photo", .type: "Note", .scroll: "Page"],
                 change: { app.change(52) { $0.value = .text("Bob") } }, hasActed: { app.hasActed }
-            )
-        case .browser:
-            let page = FakeWebPage()
-            return ShownItem(
-                connect: { page.drivers($0, $1) }, elements: [.press: "Delete", .type: "Note", .scroll: "Page"],
-                change: { page.rename() }, hasActed: { page.hasActed }
             )
         }
     }
@@ -153,10 +143,7 @@ private final class ChangingBackend: InputBackend {
         var wrapped: ChangingBackend?
         let app = try TestApp(connect: { services, clock in
             let drivers = item.connect(services, clock)
-            let backend = ChangingBackend(drivers.backends[0], when.change, change: {
-                item.change()
-                if when.change == .whileItIsAuthorized { item.whileAuthorized() }
-            })
+            let backend = ChangingBackend(drivers.backends[0], when.change, change: item.change)
             wrapped = backend
             return Drivers(backends: [backend], readers: drivers.readers)
         })
@@ -174,9 +161,7 @@ private final class ChangingBackend: InputBackend {
         }
         #expect(request.surroundings.texts?.contains("Alice") == false)
         let receipt = try await answer, isUnchanged = when.change == .none
-        // This one looks no more after its ticket, and notices by the age of its look.
-        let isLate = driver == .events && when.change == .whileItIsAuthorized
-        #expect(wrapped?.error == (isUnchanged ? nil : .notDispatched(isLate ? .lookTooOld : .surroundingsChanged)), "\(receipt)")
+        #expect(wrapped?.error == (isUnchanged ? nil : .notDispatched(.surroundingsChanged)), "\(receipt)")
         #expect((receipt["reason"] as? String == "approval_void") == !isUnchanged, "\(receipt)")
         #expect(item.hasActed() == isUnchanged)
         await app.stop()

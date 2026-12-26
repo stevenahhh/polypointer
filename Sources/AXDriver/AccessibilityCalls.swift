@@ -31,7 +31,7 @@ struct AXCallFailure: Error, Hashable {
 extension AccessibilityDriver {
     /// Whether an answer of an app to the question for one attribute says that the element has none. For `ProbeDriver ax-live
     /// --windows`, which logs what AppKit answers next to this rule. A number that is no code of AXError.h says nothing of the kind.
-    @_spi(ContentCase) public static func isAbsence(code: Int32) -> Bool {
+    static func isAbsence(code: Int32) -> Bool {
         AXError(rawValue: code).map { AXCallFailure($0).isAbsence } ?? false
     }
 }

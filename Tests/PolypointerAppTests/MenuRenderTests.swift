@@ -27,12 +27,10 @@ struct MenuRenderTests {
         var waiting: Set<SeatID> = []
         var held: [ConnectionPace.Held] = []
         var answered: [AnsweredApp] = []
-        var paused: [PausedApp] = []
         var repeating: Set<SeatID> = []
         var hotKey = StopHotKey.Status.registered(KeyCombination.stopCandidates[0], wanted: KeyCombination.stopCandidates[0])
         var connections = AppMenu.Connections.open
         var missing: [OverlayUI.Permission] = []
-        var features = MenuRenderTests.features("go")
         var canAct = true
     }
 
@@ -43,12 +41,6 @@ struct MenuRenderTests {
         _ seats: [EngineSnapshot.Seat] = [], stopped cause: StopCause? = nil, stuck: [WindowRef: Set<BackendKind>] = [:]
     ) -> EngineSnapshot {
         EngineSnapshot(position: 1, isStopped: cause != nil, stopCause: cause, stopEpoch: cause == nil ? 0 : 1, seats: seats, stuckInput: stuck)
-    }
-
-    private static func features(_ verdicts: String..., environment: [String: String] = [:], included: Set<Gate> = Set(Gate.allCases)) -> Features {
-        let gates = Gate.allCases.enumerated().map { #""\#($1.rawValue)": {"verdict": "\#(verdicts[$0 % verdicts.count])", "subVerdicts": {}}"# }
-        let report = CapabilityReport(json: Data(#"{"X": {\#(gates.joined(separator: ","))}}"#.utf8), osBuild: "X")
-        return Features(report: report, environment: environment, included: included)
     }
 
     private static let states: [State] = {
@@ -74,12 +66,6 @@ struct MenuRenderTests {
             State(caption: "Stopped by the locked screen", snapshot: engine([idle], stopped: .screenLocked)),
             State(caption: "Stopped by another user", snapshot: engine([idle], stopped: .otherUser)),
             State(caption: "Accessibility and Screen Recording are missing", missing: [.accessibility, .screenRecording]),
-            State(caption: "Every reason why a feature is off", features: features(
-                "go", "go", "untested", "go", "no-go", "go", environment: [Features.publicOnlySwitch: "1"], included: [.sameAppFocus]
-            )),
-            State(caption: "No feature is tested on this macOS", features: Features(
-                report: CapabilityReport(json: nil, osBuild: "X"), environment: [:], included: []
-            )),
             State(caption: "Two connection requests on hold, one chosen", held: [
                 ConnectionPace.Held(app: app, isChosen: true), ConnectionPace.Held(app: tool, isChosen: false),
             ]),
@@ -92,13 +78,6 @@ struct MenuRenderTests {
             State(caption: "Agents cannot connect", connections: .refused(.notSigned)),
             State(caption: "This version cannot act", canAct: false),
             State(
-                caption: "Clicks in an app are paused", snapshot: engine([EngineSnapshot.Seat(id: agents[0], lease: editor, runningAction: nil)]),
-                outcomes: [.refused(.clicksDisturbedPerson)], paused: [
-                    PausedApp(identifier: "com.example.editor", name: "Editor", change: .windowCameForward, mayBePerson: false),
-                    PausedApp(identifier: "com.example.mail", name: "Mail", change: .appCameForward, mayBePerson: true),
-                ]
-            ),
-            State(
                 caption: "An agent asks again for what was denied", snapshot: engine([idle, typing]), outcomes: [.deniedBefore(.risk(.risky))],
                 repeating: [agents[0]]
             ),
@@ -107,7 +86,7 @@ struct MenuRenderTests {
 
     private func menu(_ state: State, _ language: String) -> (menu: NSMenu, icon: String) {
         let app = AppMenu(
-            features: state.features, canAct: state.canAct, browser: AgentBrowser(open: {}, close: {}), text: AppText(languages: [language]), quit: {}
+            canAct: state.canAct, text: AppText(languages: [language]), quit: {}
         )
         app.connections = state.connections
         let names = SeatNames(directory: Windows(), text: Localizer(preferences: [language]))
@@ -124,7 +103,7 @@ struct MenuRenderTests {
         let model = MenuModel(
             board: SeatBoard(snapshot: state.snapshot, traces: traces), waiting: state.waiting, heldBack: state.held, names: names, hotKey: state.hotKey,
             isAsking: !state.waiting.isEmpty, unanswered: state.unanswered, missing: state.missing, problem: app.problem,
-            answered: state.answered, paused: state.paused, repeating: state.repeating
+            answered: state.answered, repeating: state.repeating
         )
         menu.show(model)
         let button = NSButton()
@@ -139,7 +118,6 @@ struct MenuRenderTests {
             let image = switch item.identifier {
             case _ where item.image == nil: ""
             case MenuPart.agent: "(cursor) "
-            case MenuPart.pausedApp: "(pause) "
             default: "(!) "
             }
             let marks = (item.state == .on ? "[x] " : "") + image
@@ -192,7 +170,7 @@ struct MenuRenderTests {
                 }
             }
             for (name, state, caption) in [
-                ("features", "Every reason", "The submenu of the features"), ("apps", "Two apps asked", "The submenu of the apps that asked to connect"),
+                ("apps", "Two apps asked", "The submenu of the apps that asked to connect"),
             ] {
                 for language in ["en", "ko"] {
                     let items = menu(try #require(Self.states.first { $0.caption.hasPrefix(state) }), language).menu.items

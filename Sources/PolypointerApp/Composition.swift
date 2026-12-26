@@ -20,8 +20,6 @@ struct AppEdges {
     var endpoint = SocketEndpoint.standard
     /// Windows that agents must not learn of, on top of those that are always hidden. It can only take windows away.
     var hides: @Sendable (SeatCore.WindowRef) -> Bool = { _ in false }
-    var capabilities = CapabilityReport.bundled()
-    var environment = ProcessInfo.processInfo.environment
     var drivers = Drivers()
     var text = AppText()
     var makeOverlay: MakeOverlay = { SeatOverlay(control: $0, directory: $1, limits: $2, promptTimeout: $3, app: $4) }
@@ -70,7 +68,6 @@ final class Composition {
     init(_ edges: AppEdges, quit: @escaping @MainActor () -> Void) throws {
         let drivers = edges.drivers
         let denyList = try LeaseDenyList.bundled()
-        let features = Features(report: edges.capabilities, environment: edges.environment, included: drivers.gated)
         let engineLimits = EngineLimits(), serverLimits = SeatServerLimits()
         let prompts = Prompts(connectionLimit: serverLimits.promptTimeout)
         let listings = Listings(catalog: edges.services.catalog)
@@ -88,7 +85,7 @@ final class Composition {
 
         let decisions = Decisions()
         let menu = AppMenu(
-            features: features, canAct: !drivers.backends.isEmpty, browser: drivers.browser,
+            canAct: !drivers.backends.isEmpty,
             text: edges.text, quit: quit
         )
         let overlay = edges.makeOverlay(
@@ -96,8 +93,7 @@ final class Composition {
                 problem: { menu.problem },
                 command: Bundle.main.bundleURL.appending(path: "Contents/Helpers/SeatRelay").path(percentEncoded: false),
                 pageClosed: edges.firstStart.end, takeBack: { decisions.takeBack($0) },
-                pausedApps: { (drivers.eventMemory?.pauses ?? []).map { PausedApp($0) } },
-                allowAgain: { drivers.eventMemory?.allowAgain($0.identifier) }, items: { menu.items() }
+                items: { menu.items() }
             )
         )
         menu.onChange = { [weak overlay] in overlay?.refresh() }
@@ -121,7 +117,6 @@ final class Composition {
         if let server { decisions.follow(server, on: overlay) }
         (self.edges, self.host, self.control, self.overlay) = (edges, host, control, overlay)
         (self.menu, self.keeper, self.session, self.watch) = (menu, keeper, session, watch)
-        if features.isOn(.mouseSeize) { overlay.permissions.setSecondMouseEnabled(true) }
     }
 
     /// Agents can connect only after everything that protects the person runs.
@@ -180,8 +175,6 @@ final class Composition {
             keeper.stop()
             overlay.shutDown()
             watch.end()
-            // Nothing acts in it any more. If it does not answer, it stays open and is found at the next start.
-            await edges.drivers.browser?.close()
         }
         self.stopping = stopping
         await stopping.value

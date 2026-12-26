@@ -1,5 +1,5 @@
 public enum BackendKind: String, Hashable, Sendable, CaseIterable {
-    case cdp, accessibility, processEvents, pointerTakeover
+    case cdp, accessibility, processEvents
 }
 
 /// Where the leased window sits relative to the human's key window.
@@ -18,7 +18,7 @@ public enum Proximity: Hashable, Sendable {
 
 /// Something of the human's that a backend would change while it acts.
 public enum Disturbance: Hashable, Sendable, CaseIterable {
-    case keyWindow, activation, windowOrder, systemCursor
+    case keyWindow, activation, windowOrder
 }
 
 /// A backend's statement that it can try an intent, and what it would disturb.
@@ -85,10 +85,6 @@ public enum NotDispatchedReason: Hashable, Sendable {
     case commandGoesElsewhere
     /// An event at the place of the target would reach another control, or that cannot be told.
     case otherControl
-    /// An earlier click there showed no effect, as when a view takes no clicks while its app is in the background.
-    case ignoresBackgroundClicks
-    /// At the time of an earlier event into this app, the app in front or the order of the windows changed.
-    case clicksDisturbedPerson
     /// The app needs too long to tell all elements of the window, so the element could not be checked.
     case windowTooLarge
     /// The app gave no usable answer in time, so the element could not be checked. It can later.

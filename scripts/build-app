@@ -127,8 +127,6 @@ install_app() { # built-app destination-dir
   note "installed ~${dest#"$HOME"}"
 }
 
-"$ROOT/scripts/gen-capabilities" --no-old-go || die "the app would enable what is no longer measured"
-
 IDENTITY="$(find_identity)"
 if [[ -z "$IDENTITY" ]]; then
   die "signing identity '${POLY_SIGN_IDENTITY:-Apple Development}' not found among valid code-signing identities"
@@ -152,9 +150,8 @@ assemble_app ProbeTarget ProbeTarget local.polypointer.probe-target no
 
 HELPERS="$BUILD/Polypointer.app/Contents/Helpers"
 mkdir -p "$HELPERS"
-cp "$BIN/SeatRelay" "$BIN/FocusWatchdog" "$HELPERS/"
+cp "$BIN/SeatRelay" "$HELPERS/"
 sign "$HELPERS/SeatRelay" local.polypointer.relay
-sign "$HELPERS/FocusWatchdog" local.polypointer.focus-watchdog
 for app in Polypointer ProbeDriver ProbeTarget; do
   sign "$BUILD/$app.app"
   codesign --verify --strict --deep "$BUILD/$app.app"

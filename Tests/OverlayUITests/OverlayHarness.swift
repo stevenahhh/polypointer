@@ -13,8 +13,6 @@ final class OverlayHarness {
     let access = FakePermissionAccess()
     private(set) var overlay: SeatOverlay!
     private(set) var spoken: [String] = []
-    var paused: [PausedApp] = []
-    private(set) var allowed: [PausedApp] = []
     let allowances = Counter()
     private var traces = SeatTraces()
 
@@ -28,12 +26,6 @@ final class OverlayHarness {
             deck: cursors.deck, ticker: cursors.ticker, registrar: registrar, prompts: prompt.center, promptPanel: panel,
             permissions: PermissionCenter(access: access),
             app: AppPart(
-                pausedApps: { [unowned self] in paused },
-                allowAgain: { [unowned self] app in
-                    allowed.append(app)
-                    paused.removeAll { $0 == app }
-                    allowances.add()
-                },
                 items: { [NSMenuItem(title: "Quit", action: nil, keyEquivalent: "")] }
             ),
             announce: { [unowned self] in spoken.append($0) }
@@ -53,12 +45,12 @@ final class OverlayHarness {
         try await within { [overlay = overlay!] in while await overlay.activity.timers > 0 { await Task.yield() } }
     }
 
-    var titles: [String] { overlay.menuItems.map(\.title) }
+    var titles: [String] { overlay.menu.menu.items.map(\.title) }
     /// Of the rows below the first one.
-    var details: [String] { overlay.menuItems.dropFirst().compactMap(\.subtitle) }
+    var details: [String] { overlay.menu.menu.items.dropFirst().compactMap(\.subtitle) }
 
     func press(_ index: Int) {
-        let item = overlay.menuItems[index]
+        let item = overlay.menu.menu.items[index]
         if item.isEnabled, let action = item.action { _ = item.target?.perform(action, with: item) }
     }
 }

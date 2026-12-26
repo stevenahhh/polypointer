@@ -24,46 +24,29 @@ extension AccessibilityDriver {
         _ operation: Operation, on target: Referenced, in window: WindowRef, expect: Condition?, mustBeUnchanged: Bool, after first: LookBefore? = nil
     ) throws -> LookBefore? {
         do {
-            trail?.reach(.readTarget)
             let gathered = Result { try facts(operation, target, expect, in: window, mustBeUnchanged, after: first?.basis) }
             if case .failure(let failure as AXCallFailure) = gathered, failure != .invalidElement { throw failure }
-            trail?.reach(.findWindowAgain)
             let root = try locate(window)
             if let told = target.told, told.isInWebContent != isInWebContent(target) { throw Problem.stale }
             try requireOutsideOfTabBar(target)
             // Before the last read of the element, so that nothing is asked between that and the person.
             var needsCommands = false
             if case .press? = (try? gathered.get())?.act { needsCommands = maySendCommand(target) }
-            if case .clickByEvent = operation { needsCommands = clickMaySendCommand(target) }
-            if !operation.isByEvent, let section = first?.basis.section { try checkSection(section, of: target) }
-            trail?.reach(.checkTarget)
+            if let section = first?.basis.section { try checkSection(section, of: target) }
             // An element that is another one by now is stale, whatever else was wrong with it.
             let content = try check(target, root: root, evidence: (try? gathered.get())?.basis.evidence ?? [], mustBeUnchanged: mustBeUnchanged)
-            let facts: Facts?
-            do {
-                facts = try gathered.get()
-            } catch {
-                trail?.reach(.firstLookFailed, part: trail?.steps.last { $0.check == .checkItem }?.part)
-                throw error
-            }
+            let facts = try gathered.get()
             guard let facts else { return nil }
             guard content.isEnabled, !content.isSecure else { throw Problem.unsupported }
             let seen = try facts.seen(content)
             var needsMain = false
             let human: HumanState
-            trail?.reach(.askPerson)
             do {
                 human = try requireHumanElsewhere(root, pid: window.pid, needsCommands: needsCommands)
-            } catch Problem.commandGoesElsewhere where makesWindowMain && first == nil && !operation.isByEvent {
+            } catch Problem.commandGoesElsewhere where makesWindowMain && first == nil {
                 human = try requireHumanElsewhere(root, pid: window.pid, needsCommands: false)
                 guard !human.mayBeInFront else { throw Problem.commandGoesElsewhere }
                 needsMain = true
-            }
-            // An event waits for a ticket that asks for fresh texts and looks at the person once more. So nothing is asked
-            // of the app after them.
-            if operation.isByEvent, let section = first?.basis.section {
-                trail?.reach(.compareTexts)
-                try checkSection(section, of: target)
             }
             return LookBefore(
                 act: facts.act, element: facts.element, basis: facts.basis, seen: seen, human: human, needsMain: needsMain, textsReadAt: clock.now)
@@ -88,13 +71,13 @@ extension AccessibilityDriver {
         after earlier: LookBefore.Basis?
     ) throws -> Facts? {
         switch operation {
-        case .click, .clickByEvent:
+        case .click:
             let isWholeAsked = expect.map { $0.within == nil } ?? false
             let tree = earlier == nil || isWholeAsked ? try readTree(target.window) : nil
             let basis = try earlier ?? basis(of: target, in: tree!, mustBeUnchanged)
             let content = try calls.describe(target.element).content
             guard !MenuReference.opensMenu(content) else { throw Problem.unsupported }
-            let (act, element) = operation.isByEvent ? (.event, target.element) : try clickAct(target, content)
+            let (act, element) = try clickAct(target, content)
             let other = element == target.element ? nil : try calls.describe(element).content
             let judged = try expect.map { isWholeAsked ? $0.judge(tree!) : try judge($0, in: window, root: target.window) }
             let around = try basis.vicinity.flatMap { try read($0) }
@@ -138,14 +121,6 @@ extension AccessibilityDriver {
                 }
             }
             throw Problem.unsupported
-
-        case .scrollByEvent:
-            let basis = try earlier ?? basis(of: target, in: readTree(target.window), mustBeUnchanged)
-            for element in target.path.reversed() {
-                guard let bar = try calls.element(.verticalScrollBar, of: element), let position = try calls.value(of: bar)?.number else { continue }
-                return Facts(act: .event, element: bar, basis: basis) { _ in .position(position, forward: true) }
-            }
-            return Facts(act: .event, element: target.element, basis: basis) { _ in .unreadable }
         }
     }
 
@@ -217,7 +192,6 @@ extension AccessibilityDriver {
             switch last.act {
             case .press: try calls.press(last.element)
             case .set(let attribute, let content): try calls.set(attribute, to: content, of: last.element)
-            case .event: preconditionFailure("another driver posts the event")
             }
         } catch {
             failure = error

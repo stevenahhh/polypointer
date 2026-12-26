@@ -25,7 +25,7 @@ protocol PromptSurface: AnyObject {
 /// button of the prompt that is on screen, answer; everything else that ends a prompt denies.
 @MainActor
 public final class PromptCenter: ConfirmationPrompt {
-    static let limits: [PromptSubject.Kind: Int] = [.action: EngineLimits.maxSeats, .newApp: 4, .resume: 1, .pausedApp: 1]
+    static let limits: [PromptSubject.Kind: Int] = [.action: EngineLimits.maxSeats, .newApp: 4, .resume: 1]
     /// A click this soon after a prompt appears or moves was aimed at what was there before.
     static let settleTime: TimeInterval = 0.5
     /// Nothing is on screen for this long between two prompts, so nobody takes the second for the first.
@@ -212,14 +212,14 @@ public final class PromptCenter: ConfirmationPrompt {
         press = nil
         // A click time in the future would shorten the settle time.
         guard let shown, shown.id == prompt, min(input.timestamp, policy.uptime()) - shown.since >= Self.settleTime else { return }
-        press = Press(prompt: prompt, choice: choice, timestamp: input.timestamp, counts: policy.accepts(input, .down))
+        press = Press(prompt: prompt, choice: choice, timestamp: input.timestamp, counts: policy.accepts(input))
     }
 
     /// `choice` is nil when the button was released outside the control it was pressed on.
     func mouseUp(_ choice: PromptChoice?, prompt: UInt64, input: InputFacts) {
         defer { press = nil }
         guard let press, press.choice == choice, press.prompt == prompt, shown?.id == prompt else { return }
-        guard press.counts, input.timestamp >= press.timestamp, policy.accepts(input, .up) else {
+        guard press.counts, input.timestamp >= press.timestamp, policy.accepts(input) else {
             state.refusedClicks += 1
             return
         }

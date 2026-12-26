@@ -30,7 +30,7 @@ import Testing
         if cause == .macSlept { #expect(backend.released == 1) }
         let stopped = try await receipt
         #expect(stopped.outcome == "stopped" && stopped.reason == reason)
-        try await eventually("the menu says why") { app.overlay.menuItems[0].subtitle?.hasPrefix(why) == true }
+        try await eventually("the menu says why") { app.overlay.menu.menu.items[0].subtitle?.hasPrefix(why) == true }
 
         // Nothing is wrong any more, as after unlocking, and still nobody acts.
         #expect(try await agent.click().reason == reason)
@@ -53,7 +53,7 @@ import Testing
         let agent = try await app.agent()
         #expect(try await agent.call("window_lease", ["window_id": Int(Desk.first.windowID)])["reason"] as? String == reason)
         #expect(try await agent.click().reason == reason)
-        #expect(app.overlay.menuItems[0].subtitle?.hasPrefix(why) == true)
+        #expect(app.overlay.menu.menu.items[0].subtitle?.hasPrefix(why) == true)
         #expect(backend.performed.isEmpty)
         await app.stop()
     }
@@ -68,7 +68,7 @@ import Testing
         if cause == .macSlept { app.timeAsleep.set(.seconds(3600)) } else { app.sessionStop.set(cause) }
         #expect(try await agent.click().reason == reason)
         #expect(backend.performed.isEmpty)
-        try await eventually("the menu says why") { app.overlay.menuItems[0].subtitle?.hasPrefix(why) == true }
+        try await eventually("the menu says why") { app.overlay.menu.menu.items[0].subtitle?.hasPrefix(why) == true }
         // Resuming does not help while it lasts, and the menu does not claim it.
         if cause != .macSlept {
             try await app.resume()

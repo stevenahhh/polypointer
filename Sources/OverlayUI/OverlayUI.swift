@@ -90,7 +90,6 @@ public final class SeatOverlay {
             text: names.text, stop: { [weak self] in self?.stopAll() }, resume: { [weak self] in self?.askToResume() },
             openPermissions: { [weak self] in self?.openStartPage() },
             openConnect: { [weak self] in self?.openConnectWindow() },
-            allowClicks: { [weak self] in self?.askToAllowClicks(in: $0) },
             choose: { [weak self] in self?.prompts.choose($0) },
             takeBack: { [weak self] in
                 // Its next question is shown in spite of the pause after a denial.
@@ -257,17 +256,6 @@ public final class SeatOverlay {
         return Task { await resumeQuestion.offer(in: engine.snapshot(), seenAfter: mark) }
     }
 
-    /// Through the prompt, like resuming and for the same reason.
-    private func askToAllowClicks(in paused: PausedApp) {
-        Task {
-            guard await prompts.answer(.pausedApp(paused)) == .approved else { return }
-            app.allowAgain(paused)
-            updateMenu()
-        }
-    }
-
-    var menuItems: [NSMenuItem] { menu.menu.items }
-
     /// A cursor stands only where the person sees the window it acts in. The menu lists every seat.
     private func placeCursors() {
         guard !isShutDown, !board.seats.isEmpty else { return }
@@ -289,7 +277,7 @@ public final class SeatOverlay {
         menu.show(MenuModel(
             board: board, waiting: prompts.waitingSeats, heldBack: prompts.heldBack, names: names, hotKey: hotKey.status,
             isAsking: prompts.openRequests > 0, unanswered: prompts.unansweredSeats, missing: permissions.missing, problem: app.problem(),
-            answered: answeredApps, paused: app.pausedApps(), repeating: prompts.repeatingSeats
+            answered: answeredApps, repeating: prompts.repeatingSeats
         ))
         startPage?.update()
     }

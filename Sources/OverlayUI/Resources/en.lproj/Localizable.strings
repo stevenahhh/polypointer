@@ -41,18 +41,8 @@
 "warning.missing" = "%1$@ is not allowed";
 "warning.accessibility" = "Agents cannot act without it. Open Permissions to allow it.";
 "warning.screenRecording" = "Agents get no pictures and no window titles. Open Permissions to allow it.";
-"warning.inputMonitoring" = "The second mouse does not work without it. Open Permissions to allow it.";
 "stuck.title" = "Quit and reopen this app";
 "stuck.detail" = "%1$@. Agents cannot use this window now.";
-"paused.title" = "Allow Clicks in an App Again…";
-"paused.detail" = "%1$@. %2$@";
-"paused.app" = "It came to the front when an agent acted there.";
-"paused.app.byEither" = "It came to the front. You, an agent or the app did it.";
-"paused.otherApp" = "Another app came to the front when an agent acted there.";
-"paused.otherApp.byEither" = "You or an agent brought another app to the front.";
-"paused.window" = "One of its windows came forward when an agent acted there.";
-"paused.window.byEither" = "You or an agent brought one of its windows forward.";
-"paused.notKnown" = "Polypointer could not tell which app was in front.";
 "activity.idle" = "Idle";
 "activity.approval" = "Waiting for your answer";
 "activity.click" = "Clicking";
@@ -71,7 +61,6 @@
 "outcome.stopped" = "Stopped";
 "refusal.humanPresent" = "you were using this window";
 "refusal.humanInput" = "it could have disturbed what you type";
-"refusal.pointer" = "it needs your pointer";
 "refusal.noWay" = "it is not possible in this window";
 "refusal.busy" = "another action was still running";
 "refusal.permission" = "a permission is missing";
@@ -88,8 +77,6 @@
 "refusal.tooLarge" = "the window has too much in it to check";
 "refusal.noAnswer" = "the app did not answer in time";
 "refusal.notCompared" = "the texts around the target could not be checked again";
-"refusal.ignoredClick" = "an earlier click there showed no effect";
-"refusal.pausedApp" = "clicks in this app are paused";
 "stop.humanTookFocus" = "you began to use this window";
 "stop.focusUnknown" = "you may have been using this window";
 "stop.windowClosed" = "the window closed";
@@ -100,7 +87,6 @@
 "prompt.title.typeText" = "%1$@ wants to type";
 "prompt.title.pressKey" = "%1$@ wants to press a key";
 "prompt.title.scroll" = "%1$@ wants to scroll";
-"prompt.title.pointerClick" = "%1$@ wants to click with your pointer";
 "prompt.title.drag" = "%1$@ wants to drag and drop";
 "target.unnamed" = "The target has no name.";
 "target.oneUnnamed" = "One of the controls has no readable name.";
@@ -124,14 +110,8 @@
 "announce.resumed" = "Agents can act again.";
 "prompt.newApp.title" = "Let this app connect agents?";
 "prompt.resume.title" = "Resume all agents?";
-"prompt.links.title" = "%1$@ wants to open links on this site";
-"prompt.links.note" = "It can open plain links here without asking again until the page changes. Some act as soon as they open, such as logging out.";
-"prompt.allowLinks" = "Allow Links";
-"prompt.paused.title" = "Allow agents to click in this app again?";
 "prompt.risky" = "This may delete, pay for or send something.";
 "prompt.unclassified" = "Polypointer cannot tell what this does.";
-"prompt.notProven" = "Polypointer cannot tell what this does.\nIt may be something other than its name says.";
-"prompt.takeover.note" = "Keep your hands off the mouse and keyboard until it is done. Any input ends it.";
 "prompt.textsChanged" = "You approved one like this, but the texts around it changed, so it was not done. Check which item this is.";
 "prompt.newApp.setUp" = "Allow only if you set this up yourself.";
 "prompt.newApp.note" = "Any app you run can start the connection helper. The helper belongs to this app now, but another app can be behind it.";
@@ -148,7 +128,6 @@
 "prompt.voiceOver" = "Answer by clicking with a real mouse or trackpad. Pressing a button with VoiceOver does not answer. Move VoiceOver to a button and press Fn-Control-Option-Command-F5 to bring the pointer to it, then click. Leave out Fn if your keyboard has none or its function keys work without it.";
 "prompt.allowOnce" = "Allow Once";
 "prompt.allowApp" = "Allow";
-"prompt.allowAgain" = "Allow Again";
 "prompt.resume" = "Resume";
 "prompt.deny" = "Don't Allow";
 "field.signer" = "Signed by";
@@ -167,7 +146,6 @@
 "field.nearby.drag" = "Start or end";
 "field.app" = "App";
 "field.window" = "Window";
-"field.site" = "Site";
 "nearby.none" = "The app gives no further text.";
 "nearby.leftOut" = "The app has more that is not shown here.";
 "nearby.hidden" = "(value hidden)";
@@ -197,8 +175,6 @@
 "permission.accessibility.use" = "Lets agents read and use windows, and lets Polypointer see which window you type in, so that they keep out of it. No agent can act without it.";
 "permission.screenRecording" = "Screen & System Audio Recording";
 "permission.screenRecording.use" = "Lets agents see pictures and titles of windows. No sound is recorded.";
-"permission.inputMonitoring" = "Input Monitoring";
-"permission.inputMonitoring.use" = "Lets a second mouse move a cursor of its own. Your typing is not recorded.";
 "permission.granted" = "Allowed";
 "permission.missing" = "Not allowed";
 "permission.request" = "Open System Settings…";

@@ -11,21 +11,16 @@ and SIGINT, SIGTERM and SIGHUP are forwarded to it. Any other COMMAND (scripts/e
 runs as a child process group, watched by a ProbeDriver `sentinel` instance; the child must tag
 the events it posts with POLY_EVENT_TAG (or post them to a process, which the tap never sees).
 
-Gate logs: ProbeDriver writes the log of a gate run into a new file in Gates/logs, and gui-run enters
-it into the gate file right after the run, whatever its result. --log-dir sends the log of a failure
-drill elsewhere. `selftest` and `catalog` keep a log only with --log-dir. If ProbeDriver was killed, gui-run closes
+Logs: ProbeDriver keeps a log only with --log-dir DIR. If ProbeDriver was killed, gui-run closes
 its log with the cause; if gui-run was killed too, the guardian or the next gui-run does.
 
 --attended, only for ProbeDriver and only when the owner asked for it and takes part: it neither asks for
-idle time nor ends on input of the owner. Everything else below stays. Its log is marked, never goes to
-Gates/logs, and no gate accepts it.
+idle time nor ends on input of the owner. Everything else below stays.
 
 Rules ("Verification strategy" in the plan):
   - one run at a time: an exclusive flock, released by the kernel when a run dies, so a stale
     lock never blocks and a live run's lock is never taken;
-  - exit 75 before doing anything if the keyboard or mouse was used in the last 60 s, or in the last ten
-    minutes for `overlay --cases 10s`, which takes secure event input for a moment. After such a run, also
-    after a crash, it is checked that secure event input is off again;
+  - exit 75 before doing anything if the keyboard or mouse was used in the last 60 s;
   - abort on hardware input during the run, with no unwatched gap. The idle baseline is the same
     reading the 60 s decision used. The system idle clocks are sampled until ProbeDriver's
     tag-aware event tap reports that it is running (run file "sentinel"); then one final sample
@@ -56,8 +51,7 @@ Bounds:
 
 Exit codes: 75 not run (lock busy, human input before or during the run, the tap stopped), 69
 installed app missing or wrongly signed, 70 the command ended without an exit status, the
-driver never started, or secure event input that the run itself took ended it or was still on after it (before
-every other code), 77 missing permission grant, 124 timed out, 128+N stopped by signal N;
+driver never started, 77 missing permission grant, 124 timed out, 128+N stopped by signal N;
 otherwise the command's own code. A failed front restore turns 0 into 1. Exit 75 means
 "not run", never "passed".
 
@@ -65,12 +59,8 @@ Test hooks, which can only make a run more cautious:
   POLY_FAKE_IDLE=SECONDS         the idle time used is min(measured, SECONDS)
   POLY_FAKE_INPUT_AFTER=SECONDS  treat the run as interrupted by hardware input after SECONDS
   POLY_FAKE_HUMAN_AFTER=SECONDS  passed to ProbeDriver: its tap reports human input
-  POLY_STALL_MAIN_MS=MS          passed to ProbeDriver: block its main thread once
   POLY_HANG_BEFORE_PID_MS=MS     passed to ProbeDriver: hang before it reports its pid
   POLY_DISABLE_TAP_AFTER=SECONDS passed to ProbeDriver: its event tap is switched off
-
-Also passed to ProbeDriver: POLY_SEIZE_DEVICE=VENDOR:PRODUCT, the mouse that seize-gate may seize,
-and POLY_KEEP_DEVICE=VENDOR:PRODUCT, the mouse that the person keeps.
 """
 import ctypes
 import fcntl
@@ -94,14 +84,11 @@ sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 import process_signal
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-GATE_LOGS = os.path.join(REPO, "Gates", "logs")
 IDLE_REQUIRED = 60.0
-SECURE_IDLE_REQUIRED = 600.0  # case 10s of `overlay` hides the keys of the person from the tap for a moment
 WATCH_INTERVAL = 0.1
 INPUT_TOLERANCE = 0.5
 KILL_GRACE = 5.0
 GUARDIAN_GRACE = 2.0
-PROFILE_PAUSE = 1.0
 PID_WAIT = 15.0
 SENTINEL_WAIT = 15.0
 HEARTBEAT_STALE = 1.0
@@ -123,8 +110,7 @@ HARNESS_PREFIX = "local.polypointer."
 PERSON_CAUSES = ("humanInput", "pointerMoved", "otherPointer")  # aborts by ProbeDriver that show input of a person
 BLIND_CAUSES = ("tapLost", "heartbeatLost", "secureInput", "screenLocked")  # input went unseen before these
 SCREEN_FREE = {("ProbeDriver", "preflight")}
-FORWARDED_HOOKS = ("POLY_FAKE_HUMAN_AFTER", "POLY_STALL_MAIN_MS", "POLY_HANG_BEFORE_PID_MS",
-                   "POLY_DISABLE_TAP_AFTER", "POLY_SEIZE_DEVICE", "POLY_KEEP_DEVICE")
+FORWARDED_HOOKS = ("POLY_FAKE_HUMAN_AFTER", "POLY_HANG_BEFORE_PID_MS", "POLY_DISABLE_TAP_AFTER")
 # The user's own temporary directory whatever TMPDIR says (confstr _CS_DARWIN_USER_TEMP_DIR), so that
 # every caller takes the same lock.
 LOCK_PATH = os.path.join(os.confstr(65537), "polypointer-gui-run.lock")
@@ -187,48 +173,6 @@ def hid_idle():
 def real_idle():
     cg = _cg.CGEventSourceSecondsSinceLastEventType(_CG_HID_SYSTEM_STATE, _CG_ANY_INPUT)
     return min(hid_idle(), cg)
-
-
-def required_idle(command):
-    cases = command[3].split(",") if command[:3] == ["ProbeDriver", "overlay", "--cases"] and len(command) > 3 else []
-    return SECURE_IDLE_REQUIRED if "10s" in cases else IDLE_REQUIRED
-
-
-_carbon = ctypes.CDLL("/System/Library/Frameworks/Carbon.framework/Carbon")
-_carbon.IsSecureEventInputEnabled.restype = ctypes.c_bool
-_cg.CGSessionCopyCurrentDictionary.restype = ctypes.c_void_p
-_cf.CFDictionaryGetValue.restype = ctypes.c_void_p
-_cf.CFDictionaryGetValue.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
-_SECURE_PID_KEY = _cf.CFStringCreateWithCString(None, b"kCGSSessionSecureInputPID", 0x08000100)
-
-
-def secure_input_holder():
-    """The process that macOS names as the holder of secure event input, or None."""
-    session = _cg.CGSessionCopyCurrentDictionary()
-    if not session:
-        return None
-    try:
-        number, value = _cf.CFDictionaryGetValue(session, _SECURE_PID_KEY), ctypes.c_int64()
-        if not number or not _cf.CFNumberGetValue(number, _CF_NUMBER_SINT64, ctypes.byref(value)):
-            return None
-        return value.value
-    finally:
-        _cf.CFRelease(session)
-
-
-def secure_input_left(run_dir, patience=1.0):
-    """What to say if a run that took secure event input has ended and it is still on, or None."""
-    if not os.path.exists(os.path.join(run_dir, "secure")):
-        return None
-    until = time.monotonic() + patience
-    while _carbon.IsSecureEventInputEnabled():
-        if time.monotonic() > until:
-            pid = secure_input_holder()
-            who = "macOS does not say which process holds it" if pid is None else \
-                f"process {pid} ({os.path.basename(executable_of(pid)) or 'unknown'}) holds it"
-            return f"secure event input is STILL ON: {who}"
-        time.sleep(0.05)
-    return None
 
 
 def seconds_from_env(name):
@@ -333,11 +277,6 @@ def alive(pid):
     return process_signal.is_running(pid) is True
 
 
-def executable_of(pid):
-    out = subprocess.run(["ps", "-p", str(pid), "-o", "comm="], capture_output=True, text=True).stdout
-    return out.strip()
-
-
 def wait_exit(pid, timeout):
     if not alive(pid):
         return True
@@ -371,35 +310,6 @@ def probe_pids(run_dir, programs=PROGRAMS):
     return [pid for pid in pids if process_signal.known(pid, *programs)]
 
 
-def is_profile(path, folder):
-    """Whether it is the profile of a test browser, by the name and the place that ProbeDriver gives it."""
-    return re.fullmatch(r"polypointer-browser-gate-[0-9A-F-]{36}", os.path.basename(path)) is not None \
-        and os.path.realpath(os.path.dirname(path)) == os.path.realpath(folder) and os.path.isdir(path) and not os.path.islink(path)
-
-
-def end_browsers(run_dir, folder=os.path.dirname(LOCK_PATH)):
-    """Ends each test browser that ProbeDriver noted and could not close, and deletes its profile. One that is not proven to
-    be the noted process is left alone and named."""
-    for path in sorted(glob.glob(os.path.join(glob.escape(run_dir), "browser-*"))):
-        try:
-            note = json.loads(read_text(path) or "")
-            profile, pid, start, program = str(note["profile"]), note.get("pid"), note.get("start"), note.get("program")
-        except (ValueError, KeyError, TypeError, AttributeError):
-            say(f"the note {os.path.basename(path)} about a test browser cannot be read; nothing was done")
-            continue
-        process = process_signal.noted(pid, start, program, profile)
-        if process and not wait_exit(pid, GUARDIAN_GRACE):
-            if process_signal.send(signal.SIGTERM, process) and not wait_exit(pid, KILL_GRACE):
-                process_signal.send(signal.SIGKILL, process)
-                wait_exit(pid, 2)
-        if process_signal.is_running(pid) is not False:
-            say(f"a test browser may still run and was left alone; its profile is {os.path.basename(profile)}")
-        elif is_profile(profile, folder):
-            for _ in range(2):  # helper processes may write once more after the browser has gone
-                shutil.rmtree(profile, ignore_errors=True)
-                time.sleep(PROFILE_PAUSE)
-
-
 def start_guardian(run, group=0):
     return subprocess.Popen(
         ["/usr/bin/python3", "-I", os.path.abspath(__file__), "--guardian", str(os.getpid()), str(group), PROBE_DIR,
@@ -430,11 +340,6 @@ def guard(runner, group, probe_dir, run_dir):
                 wait_exit(pid, GUARDIAN_GRACE)
     ended = time.monotonic()
     for directory in directories:
-        end_browsers(directory)
-    for directory in directories:
-        left = secure_input_left(directory)
-        if left:
-            say(left)
         close_log(read_text(os.path.join(directory, "log")), "runnerGone", origin=log_origin(directory))
     human = read_human(run_dir)
     unseen = human is not None and human[1] in BLIND_CAUSES  # nobody noted who was in front then
@@ -513,7 +418,7 @@ def close_log(path, cause, at=None, origin=None):
         except (ValueError, LookupError, TypeError, AttributeError):
             return say(f"{name} is not a readable log; left as it is")
         if not lines:
-            return say(f"{name} is empty: its run ended before the first line was written (Gates/README.md)")
+            return say(f"{name} is empty: its run ended before the first line was written")
         now = at or clock()
         line = {"cause": cause, "type": "abort", "t": max(now["t"], last + 1e-5), "awake": 0.0, "asleep": 0.0}
         if origin:
@@ -535,18 +440,6 @@ def close_stale_logs(directory):
     """Logs that a killed gui-run left open. Safe under the screen lock: no run is writing."""
     for path in sorted(glob.glob(os.path.join(directory, "*.jsonl"))):
         close_log(path, "runnerGone")
-
-
-def record_log(path):
-    """Enters a new log in Gates/logs into its gate file; False when that failed."""
-    if not path or os.path.dirname(path) != GATE_LOGS:
-        return True
-    gate = os.path.basename(path).rpartition("-")[0]
-    done = subprocess.run([os.path.join(REPO, "scripts", "check-gates"), "--update",
-                           os.path.join(REPO, "Gates", gate + ".json")], capture_output=True, text=True)
-    for line in (done.stdout + done.stderr).splitlines():
-        say(line)
-    return done.returncode == 0
 
 
 # --- the run --------------------------------------------------------------------------------
@@ -586,7 +479,6 @@ class Run:
         self.unwatched = None  # seconds from the last heartbeat until the harness was gone
         self.previous_pid = None  # the app in front before the run
         self.person = False  # the idle clocks showed input of a person before the handoff
-        self.secure_left = None  # what to say when secure event input is still on after the run
         self.ended = None  # when the driver ended (monotonic)
         self.blind_since = None  # when it was noticed that input goes unseen (monotonic)
         self.front_steps = []  # [(when, who was in front)]
@@ -821,7 +713,6 @@ class DriverApp:
             return self.wait_for_app()
         finally:
             self.run.ended = time.monotonic()
-            end_browsers(self.run.run_dir)
             self.guardian.terminate()
             self.guardian.wait()
 
@@ -877,10 +768,6 @@ def run_driver(arguments, run):
     for target in probe_pids(run.run_dir):
         say(f"ProbeTarget {target} outlived the driver; stopping it")
         stop_harness_process(target)
-    left = secure_input_left(run.run_dir)
-    if left:
-        say(left)
-        run.secure_left = left
     run.see_front("targetEnded")
     if code is None:
         say("ProbeDriver ended without an exit status")
@@ -965,23 +852,13 @@ def parse(argv):
     if not rest or rest[0] in ("-h", "--help"):
         print(__doc__, file=sys.stderr)
         raise SystemExit(64)
-    if attended and (rest[0] != "ProbeDriver" or log_dir and os.path.realpath(log_dir) == os.path.realpath(GATE_LOGS)):
-        raise SystemExit("gui-run: --attended is only for ProbeDriver, and its log cannot go to Gates/logs")
-    if log_dir is None and not attended and rest[0] == "ProbeDriver" and rest[1:2] not in (
-            ["selftest"], ["preflight"], ["catalog"]):
-        log_dir = GATE_LOGS
+    if attended and rest[0] != "ProbeDriver":
+        raise SystemExit("gui-run: --attended is only for ProbeDriver")
     return timeout, log_dir, rest, attended
 
 
 def exit_of(code, run):
-    """The exit status of a run and its reason. If the run itself took secure event input and that is still on or ended the
-    run, this comes before everything else: it would block the person's own programs, and 75 would invite a repeat. Secure
-    event input of another program ends a run like input of the person."""
-    if os.path.exists(run.file("secure")):
-        if run.secure_left:
-            return EX_SOFTWARE, run.secure_left
-        if run.cause == "secureInput":
-            return EX_SOFTWARE, run.human or "secure event input ended the run"
+    """The exit status of a run and its reason. Secure event input of another program ends a run like input of the person."""
     if run.human:
         return EX_NOT_RUN, run.human
     if run.signal:
@@ -1012,18 +889,17 @@ def main(argv):
         say(f"stopping harness process {pid} left by a run that died")
         stop_harness_process(pid)
     for stale in glob.glob(os.path.join(tempfile.gettempdir(), RUN_DIR_PREFIX + "*")):
-        end_browsers(stale)
         shutil.rmtree(stale, ignore_errors=True)
-    for directory in {GATE_LOGS, log_dir} - {None}:
-        close_stale_logs(directory)
+    if log_dir:
+        close_stale_logs(log_dir)
 
     baseline_idle, baseline_time = real_idle(), time.monotonic()
     if attended:
         say("attended run: input of the owner does not end it")
     elif not screen_free:
-        idle, needed = decided_idle(baseline_idle), required_idle(command)
-        if idle < needed:
-            say(f"not run: keyboard or mouse used {idle:.1f} s ago (needs {needed:.0f} s idle)")
+        idle = decided_idle(baseline_idle)
+        if idle < IDLE_REQUIRED:
+            say(f"not run: keyboard or mouse used {idle:.1f} s ago (needs {IDLE_REQUIRED:.0f} s idle)")
             os.close(lock_fd)
             return EX_NOT_RUN
 
@@ -1062,8 +938,6 @@ def main(argv):
         code, reason = exit_of(code, run)
         if front == "failed" and code == 0:
             code, reason = 1, "front app not restored"
-        if not record_log(read_text(run.file("log"))) and code == 0:
-            code, reason = 1, "the log was not entered into the gate file"
         result = {"exit": code, "reason": reason, "front": front, "previousFrontPid": run.previous_pid,
                   "harnessLeft": left, "frontSteps": dict(run.front_steps)}
         if attended:

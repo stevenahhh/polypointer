@@ -434,26 +434,13 @@ final class TreeOutline {
         return found
     }
 
-    private func isUnread(_ part: Part, target: Int) -> Bool { unreadPart(part, target: target) != nil }
-
-    private func unreadPart(_ part: Part, target: Int) -> EventTrail.Part? {
+    private func isUnread(_ part: Part, target: Int) -> Bool {
         let node = nodes[part.index]
         let isValueLeftOut = isField[part.index] && (part.isInPane || part.index == target)
-        if node.content.unread.contains(.label) { return .unreadLabel }
-        if node.content.unread.contains(.value) && !isValueLeftOut { return .unreadValue }
-        return !node.isWhole && !(part.isInPane && part.isOnPath) ? .itemNotWhole : nil
+        if node.content.unread.contains(.label) { return true }
+        if node.content.unread.contains(.value) && !isValueLeftOut { return true }
+        return !node.isWhole && !(part.isInPane && part.isOnPath)
     }
-
-    /// Which part of the item of `target` made its fingerprint unread, by name.
-    func unreadPart(of target: Int) -> EventTrail.Part? { unreadParts(of: target).first?.part }
-
-    /// Every part of the item of `target` that makes its fingerprint unread, and where it is.
-    func unreadParts(of target: Int) -> [(part: EventTrail.Part, index: Int)] {
-        parts(of: scope(of: target)).compactMap { part in unreadPart(part, target: target).map { ($0, part.index) } }
-    }
-
-    /// The roles from the window down to an element, never a text.
-    func rolePath(to index: Int) -> String { tree.path(to: index).compactMap { element in nodes.first { $0.element == element }?.content.role }.joined(separator: "/") }
 
     /// The value of a field that is the target does not count, because typing changes it.
     private func texts(of part: Part, target: Int) -> [Fingerprint.Text] {

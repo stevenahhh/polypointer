@@ -42,6 +42,9 @@ protocol AccessibilitySystem: Sendable {
     func windows(pid: Int32) throws -> [AXWindow]
     /// Nil when the app answers that it has none.
     func focusedWindow(pid: Int32) throws -> AXWindow?
+    /// What `element` is now. Throws when it no longer answers or is not a window of `pid`. An element taken while its
+    /// window was on screen goes on answering when another Space is shown, though `windows` then does not name it.
+    func window(of element: AXElement, pid: Int32) throws -> AXWindow
     /// Whether the window is minimized or its app hidden, as far as the app says.
     func isPutAway(_ window: AXWindow, pid: Int32) -> Bool
     /// Every tab bar right inside the window.
@@ -68,6 +71,15 @@ final class LiveAccessibility: AccessibilitySystem {
             throw AXFailure(code: AXError.illegalArgument.rawValue)
         }
         return try elements.map(describe)
+    }
+
+    func window(of element: AXElement, pid: Int32) throws -> AXWindow {
+        var owner: pid_t = 0
+        try AXFailure.check(AXUIElementGetPid(element.raw, &owner))
+        guard owner == pid, try copy(kAXRoleAttribute, of: element.raw) as? String == kAXWindowRole else {
+            throw AXFailure(code: AXError.invalidUIElement.rawValue)
+        }
+        return try describe(element.raw)
     }
 
     func focusedWindow(pid: Int32) throws -> AXWindow? {

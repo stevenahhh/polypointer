@@ -130,8 +130,6 @@ def the_command_line():
         e.RELAY, e.TARGET, e.connect = os.devnull, os.devnull, (lambda options: seen.append(options) or 0)
         yield "the relay may start the app", code_of("connect", "--relay-starts") == 0 and seen[-1].relay_starts and seen[-1].log is None
         yield "a log file is named for the first step", code_of("connect", "--log", "x.jsonl") == 0 and seen[-1].log == "x.jsonl"
-        yield "the relay cannot pass the switch of the app, so both are a usage error", (
-            code_of("connect", "--relay-starts", "--public-only") == 64 and code_of("connect", "--public-only") == 0)
         yield "a third client is a usage error", code_of("connect", "--clients", "3") == 64
         yield "an unknown option is a usage error", code_of("run", "--bogus") == 64
         yield "the measured part outside of gui-run is not run", code_of("run") == 75
@@ -154,13 +152,6 @@ class Target:
 
     def log_after(self, start):
         return list(self.lines)
-
-
-class StoppedTarget(Target):
-    """One that is asked only after the stop, so its log holds what came after it."""
-
-    def __init__(self, late=0):
-        super().__init__(presses=late)
 
 
 class Agent:
@@ -243,7 +234,7 @@ def the_stop():
 
         marked._kill, marked._look = record, look
         problems = []
-        e.stop([StoppedTarget(late), StoppedTarget(late)], [Acting("agent 1", stopped, after), Acting("agent 2", stopped, after)], 4242, problems)
+        e.stop([Target(presses=late), Target(presses=late)], [Acting("agent 1", stopped, after), Acting("agent 2", stopped, after)], 4242, problems)
         return problems, list(sent)
 
     try:
@@ -319,7 +310,7 @@ def the_first_step():
             marked._kill, marked._look = record, (lambda pid: (start, e.PROGRAM))
             threading.Thread(target=lambda: log.connected.wait(20) and e.Meeting().send({"quit": True}), daemon=True).start()
             try:
-                code = e.connect(types.SimpleNamespace(**{"clients": 2, "public_only": False, "relay_starts": False, "log": "x", **options}))
+                code = e.connect(types.SimpleNamespace(**{"clients": 2, "relay_starts": False, "log": "x", **options}))
             finally:
                 e.app_pid, e.Relay, e.Log, e.subprocess, e.front_app, e.SOCKET, marked._kill, marked._look = real
                 for number, handler in zip((signal.SIGINT, signal.SIGTERM, signal.SIGHUP), handlers):
@@ -340,9 +331,7 @@ def the_first_step():
     code, opened, lines, _ = connect()
     yield "without the switch the app is opened in the background by the first step", (
         code == 0 and len(opened) == 1 and opened[0][:2] == ["/usr/bin/open", "-g"] and opened[0][-1] == "--started-by-relay")
-    yield "and then nobody watches the front", line(lines, "relay_start") is None and "POLY_PUBLIC_ONLY=1" not in opened[0]
-    _, opened, _, _ = connect(public_only=True)
-    yield "the switch for public features only goes to the app by open", "POLY_PUBLIC_ONLY=1" in opened[0]
+    yield "and then nobody watches the front", line(lines, "relay_start") is None
 
 
 def main():

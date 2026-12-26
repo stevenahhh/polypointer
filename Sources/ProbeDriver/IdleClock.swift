@@ -13,10 +13,6 @@ struct IdleReading {
         IdleReading(hid: hidIdleSeconds(), coreGraphics: coreGraphicsIdleSeconds(), at: ProcessInfo.processInfo.systemUptime)
     }
 
-    func notReset(by later: IdleReading, _ detector: KeyPath<IdleReading, Double>) -> Bool {
-        later[keyPath: detector] - self[keyPath: detector] >= (later.at - at) - 0.05
-    }
-
     private static func hidIdleSeconds() -> Double {
         let service = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IOHIDSystem"))
         defer { IOObjectRelease(service) }

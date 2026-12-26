@@ -213,17 +213,17 @@ private final class SwitchedBackend: InputBackend {
     ])
     func onlyTypedTextRefusedForAnotherControlIsRatedAgain(intent: Intent, reason: Refusal) async throws {
         let ax = FakeBackend(.accessibility)
-        let takeover = FakeBackend(.pointerTakeover)
+        let keys = FakeBackend(.processEvents)
         let gate = RecordingGate()
         let classifier = PerBackendClassifier { backend, _ in
             backend == nil ? RiskAssessment(level: .risky, refusal: reason) : field(.safe)
         }
-        let h = try Harness([ax, takeover], classifier: classifier, gate: gate)
+        let h = try Harness([ax, keys], classifier: classifier, gate: gate)
 
         #expect(try await h.perform(intent, try await h.seat()).outcome == .refused(reason))
         #expect(classifier.ratings == [nil])
         #expect(gate.reasons.isEmpty)
-        #expect(ax.performCount + takeover.performCount == 0)
+        #expect(ax.performCount + keys.performCount == 0)
     }
 
     /// These are rated for the one backend before the refusal, as every text that would ask, and never after it.
@@ -262,12 +262,11 @@ private final class SwitchedBackend: InputBackend {
     }
 
     @Test(arguments: [
-        Fixture.click, .pressKey(KeyPress(key: "y")), Fixture.pointerDrag,
-        .drag(from: .point(WindowPoint(x: 1, y: 1)), to: .point(WindowPoint(x: 9, y: 9)), kind: .html5),
+        Fixture.click, .pressKey(KeyPress(key: "y")),
     ])
     func onlyTypedTextIsRatedForOneBackend(intent: Intent) async throws {
         let classifier = PerBackendClassifier()
-        let h = try Harness([FakeBackend(.accessibility), FakeBackend(.pointerTakeover)], classifier: classifier, gate: RecordingGate())
+        let h = try Harness([FakeBackend(.accessibility), FakeBackend(.processEvents)], classifier: classifier, gate: RecordingGate())
 
         #expect(try await h.perform(intent, try await h.seat()).outcome == Fixture.verifiedClick)
         #expect(classifier.ratings == [nil, nil])

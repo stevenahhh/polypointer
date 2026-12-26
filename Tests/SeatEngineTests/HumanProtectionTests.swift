@@ -80,25 +80,11 @@ private let pointerDrag = Fixture.pointerDrag
 
     @Test func disturbingOffersAreRefusedByTheDefaultPolicy() async throws {
         let focusTaker = FakeBackend(.processEvents, disturbances: [.keyWindow])
-        let takeover = FakeBackend(.pointerTakeover, disturbances: [.systemCursor])
-        let h = try Harness([focusTaker, takeover])
+        let h = try Harness([focusTaker])
         let seat = try await h.seat()
 
         #expect(try await h.perform(click, seat).outcome == .refused(.wouldDivertHumanInput))
-        #expect(try await h.perform(pointerDrag, seat).outcome == .refused(.needsPointerTakeover))
         #expect(focusTaker.performCount == 0)
-        #expect(takeover.performCount == 0)
-    }
-
-    @Test func pointerTakeoverNeedsApprovalEachTime() async throws {
-        let takeover = FakeBackend(.pointerTakeover, disturbances: [.systemCursor])
-
-        let denying = try Harness([takeover], guardPolicy: TakeoverPolicy())
-        #expect(try await denying.perform(pointerDrag, try await denying.seat()).outcome == .refused(.needsPointerTakeover))
-        #expect(takeover.performCount == 0)
-
-        let approving = try Harness([takeover], gate: RecordingGate(), guardPolicy: TakeoverPolicy())
-        #expect(try await approving.perform(pointerDrag, try await approving.seat()).backend == .pointerTakeover)
     }
 }
 

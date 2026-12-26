@@ -28,7 +28,7 @@ import Testing
             app.report(cause)
         }
         try await eventually("everybody is stopped") { await app.host.snapshot().isStopped }
-        try await eventually("the menu says so") { app.overlay.menuItems[0].title == "Stopped" }
+        try await eventually("the menu says so") { app.overlay.menu.menu.items[0].title == "Stopped" }
         window.change(31) { $0.value = .text("written after the stop") }
 
         let answers = [

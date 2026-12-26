@@ -53,7 +53,7 @@ import Testing
         #expect(try await agent.call("observe")["error"] as? String == "no_elements")
         let condition = ["kind": "text_present", "text": "x"]
         #expect(try await agent.call("wait_for", ["condition": condition])["error"] as? String == "no_elements")
-        #expect(app.overlay.menuItems[0].title == "Agents can only look")
+        #expect(app.overlay.menu.menu.items[0].title == "Agents can only look")
         #expect(Drivers().backends.isEmpty)
         await app.stop()
     }
@@ -93,13 +93,8 @@ import Testing
         ))
         #expect(partly.form == RiskTarget.Form(asksPassword: true, asksPayment: true, defaultButtonLabel: "Go"))
         #expect(RiskTarget(TargetFacts(identity: "x", role: "button", form: .none)).form == nil)
-        let search = TargetFacts.Form.known(asksPassword: false, asksPayment: false, defaultButtonLabel: nil, opensAddress: true)
-        #expect(RiskTarget(TargetFacts(identity: "x", role: "button", form: search)).form?.opensAddress == true)
-        #expect(target.form?.opensAddress == false)
         #expect(RiskTarget(TargetFacts(identity: "x", role: "textfield", mayBeSecret: true)).mayBeSecret)
         #expect(!target.mayBeSecret)
-        #expect(RiskTarget(TargetFacts(identity: "x", role: "button", unproven: .otherFocus)).unproven == .otherFocus)
-        #expect(target.unproven == nil)
         let card = RiskTarget(TargetFacts(identity: "x", role: "button", alsoActs: [TargetFacts(identity: "y", role: "link")]))
         #expect(card.alsoActs == [RiskTarget(TargetFacts(identity: "y", role: "link"))])
         #expect(target.alsoActs == nil)

@@ -98,7 +98,6 @@ final class StartPageView: NSView {
         let use: Message = switch row.permission {
         case .accessibility: .permissionAccessibilityUse
         case .screenRecording: .permissionScreenRecordingUse
-        case .inputMonitoring: .permissionInputMonitoringUse
         }
         let title = NSTextField(labelWithString: name), space = NSView()
         title.font = styles.font(.body, .semibold)

@@ -123,7 +123,7 @@ import Testing
 
     @Test(arguments: [
         (.windowNotVisible, "window_not_visible"), (.notReadable, "not_readable"), (.notCapturable, "not_capturable"),
-        (.picturesUsedUp, "pictures_used_up"),
+        (.picturesUsedUp, "pictures_used_up"), (.windowOnOtherSpace, "window_on_other_space"),
         (.noElements, "no_elements"), (.indistinctElement, "indistinct_element"), (.windowTooLarge, "window_too_large"),
     ] as [(PerceptionError, String)])
     func aWindowThatCannotBeReadSaysWhyAndHasNoImage(_ failure: PerceptionError, _ code: String) async throws {
@@ -802,7 +802,6 @@ import Testing
         let clients = [try host.client(), try host.client()]
         try await prompt.requests.wait { !$0.isEmpty }
         #expect(prompt.requests.value.first?.app == FakePeers.app)
-        #expect(prompt.requests.value.first?.cautions == LaunchRequest.Caution.allCases)
         gate.fire()
         for client in clients { try await client.initialize() }
         _ = try await host.seated()
@@ -820,7 +819,6 @@ import Testing
             let approvals = LaunchApprovals(prompt: prompt, clock: ManualClock(), timeout: .seconds(60))
             for app in apps { #expect(try await within { await approvals.answer(for: app) } == .approved) }
             #expect(prompt.requests.value.count == questions)
-            #expect(prompt.requests.value.allSatisfy { $0.cautions.contains(.signedAppsStayAllowedAfterAnUpdate) })
         }
     }
 

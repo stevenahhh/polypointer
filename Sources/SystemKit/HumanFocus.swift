@@ -24,9 +24,6 @@ public final class HumanFocusMonitor: HumanFocusSource {
     private struct State {
         var live = HumanFocus.unknown(frontApp: nil)
         var log = HumanFocusLog(.unknown(frontApp: nil))
-        var borrowedFrom: WindowRef?
-        /// What is reported while an approved takeover of the pointer runs.
-        var beforeTakeover: HumanFocus?
         /// Advances with every new search for the window; the answer of an older one is dropped.
         var generation: UInt64 = 0
         /// Of the app in front.
@@ -37,12 +34,6 @@ public final class HumanFocusMonitor: HumanFocusSource {
         var isReading = false
         /// A window changed since the app was asked, so the answer alone does not settle anything.
         var changedDuringRead = false
-
-        var reported: HumanFocus {
-            if let beforeTakeover { return beforeTakeover }
-            guard let borrowedFrom, live.frontApp == borrowedFrom.pid else { return live }
-            return .window(borrowedFrom)
-        }
     }
 
     private struct Answer: Sendable {
@@ -73,51 +64,6 @@ public final class HumanFocusMonitor: HumanFocusSource {
     }
 
     public func trail(since mark: HumanFocusMark?) -> HumanFocusTrail { state.withLock { $0.log.trail(since: mark) } }
-
-    /// Called by the guard before it borrows key focus inside the human's app. Until
-    /// `endBorrow` the returned window is reported as the human's, unless another app comes to
-    /// the front. Nil, with no borrow started, when the human's window is not known.
-    public func beginBorrow() -> WindowRef? {
-        state.withLock { state in
-            guard state.borrowedFrom == nil, case .window(let window) = state.live else { return nil }
-            state.borrowedFrom = window
-            return window
-        }
-    }
-
-    /// The focus is unknown until it has been read again, because the last notification may still
-    /// name the borrowed window.
-    public func endBorrow() {
-        update { state in
-            state.borrowedFrom = nil
-            return state.live.frontApp.flatMap { restart($0, &state) }
-        }
-    }
-
-    /// Called by the guard when a takeover of the pointer starts that the human approved. Its clicks can
-    /// bring the target to the front, which is not the human going there. So until `endTakeover` the
-    /// focus is reported as it is now. The guard ends the takeover at the first input of the human, so
-    /// nothing that they do themselves is hidden. False during another takeover or a borrow.
-    public func beginTakeover() -> Bool {
-        state.withLock { state in
-            guard state.beforeTakeover == nil, state.borrowedFrom == nil else { return false }
-            state.beforeTakeover = state.live
-            return true
-        }
-    }
-
-    /// Returns whether the focus is still where it was, as far as notifications have arrived. It is
-    /// unknown until it has been read again, because the last one may be about the takeover.
-    @discardableResult public func endTakeover() -> Bool {
-        var stayed = true
-        update { state in
-            guard let before = state.beforeTakeover else { return nil }
-            stayed = state.live == before
-            state.beforeTakeover = nil
-            return state.live.frontApp.flatMap { restart($0, &state) }
-        }
-        return stayed
-    }
 
     func appActivated(_ pid: Int32?) {
         // Some apps have the process identifier -1, which names none.
@@ -176,7 +122,7 @@ public final class HumanFocusMonitor: HumanFocusSource {
     private func update(_ change: (inout State) -> Task<Void, Never>?) {
         state.withLock { state in
             let outdated = change(&state)
-            state.log.record(state.reported)
+            state.log.record(state.live)
             return outdated
         }?.cancel()
     }

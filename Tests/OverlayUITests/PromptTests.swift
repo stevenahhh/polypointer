@@ -20,11 +20,10 @@ struct PromptTests {
     }
 
     @Test(arguments: [PromptChoice.approve, .deny])
-    func syntheticAndForgedClicksLeaveThePromptOpen(choice: PromptChoice) async throws {
+    func postedClicksLeaveThePromptOpen(choice: PromptChoice) async throws {
         let task = try await prompt.ask()
         prompt.settle()
         prompt.click(choice, input: prompt.hardware.postedClick())
-        prompt.click(choice, input: prompt.hardware.forgedClick())
         #expect(prompt.surface.isVisible)
         #expect(prompt.center.openRequests == 1)
         prompt.clock.advance(by: .seconds(60))

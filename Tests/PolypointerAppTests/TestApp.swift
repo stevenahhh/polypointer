@@ -107,8 +107,8 @@ final class TestApp {
     private let first: TestApp?
 
     init(
-        drivers: Drivers = Drivers(), connect: ((SystemServices, any EngineClock) -> Drivers)? = nil, refusal: HostRefusal? = nil, capabilities: CapabilityReport = CapabilityReport(json: nil, osBuild: "X"),
-        environment: [String: String] = [:], hiding hidden: Set<WindowRef> = [], delegated: Bool = false, firstStart: Bool = false, arguments: [String] = [],
+        drivers: Drivers = Drivers(), connect: ((SystemServices, any EngineClock) -> Drivers)? = nil, refusal: HostRefusal? = nil,
+        hiding hidden: Set<WindowRef> = [], delegated: Bool = false, firstStart: Bool = false, arguments: [String] = [],
         beside first: TestApp? = nil,
         onProcessEnd: @escaping @Sendable () -> Void = {}
     ) throws {
@@ -130,14 +130,12 @@ final class TestApp {
         )
         edges.endpoint = SocketEndpoint(path: (first?.directory ?? directory) + "/run/s")
         edges.hides = { hidden.contains($0) }
-        edges.capabilities = capabilities
-        edges.environment = environment
         edges.drivers = connect?(services, clock) ?? drivers
         edges.text = AppText(languages: ["en"])
         edges.makeOverlay = { [unowned self, clock, surface, registrar, access, uptime] control, directory, _, _, app in
             part = app
             let ticker = FakeTicker(), names = SeatNames(directory: directory, text: Localizer(preferences: ["en"]))
-            let policy = HardwareInputPolicy(uptime: { uptime.value }, timeSince: { _ in 0 })
+            let policy = HardwareInputPolicy(uptime: { uptime.value })
             return SeatOverlay(
                 control: control, clock: clock, names: names,
                 deck: CursorDeck(
@@ -231,7 +229,7 @@ final class TestApp {
 
     /// As the person does it, from the menu and with a click on the prompt.
     func resume() async throws {
-        try await eventually("the menu offers to resume") { overlay.menuItems[2].isEnabled }
+        try await eventually("the menu offers to resume") { overlay.menu.menu.items[2].isEnabled }
         let resumed = try #require(overlay.askToResume())
         _ = try await answer(.approve)
         await resumed.value

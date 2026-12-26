@@ -9,11 +9,11 @@ import Foundation
 /// idle clocks are not used during a run, because harness start-up can reset them (selftest
 /// records when). Everything that ends a run happens on the tap thread, so a hung main thread
 /// cannot delay it:
-///   - human input, a locked screen, a disabled tap or secure event input (but see `allowSecureInput`) writes the "human" run file, asks the
+///   - human input, a locked screen, a disabled tap or secure event input writes the "human" run file, asks the
 ///     main thread for a clean exit, and exits the process itself after `abortGrace` seconds;
 ///   - a heartbeat every `heartbeatInterval` seconds refreshes the "heartbeat" run file, so
 ///     gui-run notices a dead tap thread or a frozen process.
-/// Media keys and trackpad gestures are not in the event mask (Gates/README.md).
+/// Media keys and trackpad gestures are not in the event mask.
 final class HumanSentinel: @unchecked Sendable {
     static let abortGrace = 1.0
     /// For the log and the page after a run that a touch device ended.
@@ -21,7 +21,6 @@ final class HumanSentinel: @unchecked Sendable {
     /// How long that page stays. gui-run kills the process 5 s after the abort.
     private static let questionTime = 4.0
     static let heartbeatInterval = 0.25
-    static let announcementLifetime = 0.25
     private let tag: Int64
     private let onAbort: @MainActor @Sendable () -> Void
     private let lock = NSLock()
@@ -34,8 +33,6 @@ final class HumanSentinel: @unchecked Sendable {
     private var excuse: (@Sendable () -> Bool)?
     private var endedByTouch = false
     private var isAsking = false
-    private var secure: (target: pid_t, until: Double, watch: InputWatch, timer: CFRunLoopTimer)?
-    private var secureTrials = 0
     private var tap: CFMachPort?
     private var runLoop: CFRunLoop?
     private var activity: (any NSObjectProtocol)?
@@ -84,35 +81,6 @@ final class HumanSentinel: @unchecked Sendable {
         return sentinel
     }
 
-    /// Allows one event without the harness tag, for cases that must post one (the overlay screen cases). Call it directly
-    /// before posting exactly this event, and do not post when it returns false. Only a left click or key,
-    /// down or up, can be announced, and only one at a time. The tap must see the same type, timestamp and
-    /// key or point within `announcementLifetime`; the first match uses the allowance up. Everything else
-    /// ends the run as human input, also a second copy of the event. The log records it, so a gate cannot
-    /// use it: the checker refuses such a log, and with its logs in Gates/logs nothing is allowed.
-    func announce(_ event: CGEvent) -> Bool {
-        let kinds: [CGEventType: String] = [
-            .leftMouseDown: "leftMouseDown", .leftMouseUp: "leftMouseUp", .keyDown: "keyDown", .keyUp: "keyUp",
-        ]
-        guard let kind = kinds[event.type] else { return false }
-        let now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
-        if event.timestamp == 0 { event.timestamp = now }
-        guard lock.withLock({ announced.map { $0.until < now } ?? true }),
-              GateLog.recordAnnouncement(of: kind)
-        else { return false }
-        return lock.withLock {
-            guard !aborted else { return false }
-            let lifetime = UInt64(Self.announcementLifetime * 1e9)
-            announced = (Mark(event), clock_gettime_nsec_np(CLOCK_UPTIME_RAW) + lifetime)
-            return true
-        }
-    }
-
-    /// For a gate that measures the cursor: `excuse` says whether something other than the device under test
-    /// is shown to have just moved it. Such a movement ends the run as well, but proves nothing about that
-    /// device. It is called on the tap thread and may wait for about a tenth of a second.
-    func excusePointer(_ excuse: @escaping @Sendable () -> Bool) { lock.withLock { self.excuse = excuse } }
-
     /// For the last action before the exit, when nothing is held any more. After a touch it shows the question
     /// for a few seconds, and the hard exit waits as long.
     @MainActor
@@ -124,9 +92,6 @@ final class HumanSentinel: @unchecked Sendable {
         show()
         RunLoop.main.run(until: Date(timeIntervalSinceNow: Self.questionTime))
     }
-
-    /// Events of the harness that the tap has seen: those with the tag, and the announced ones.
-    var taggedEventsSeen: Int { lock.withLock { taggedSeen } }
 
     /// Resolves true once the tap has seen `count` tagged events, or false after `timeout`.
     func waitForTaggedEvents(atLeast count: Int, timeout: Double) async -> Bool {
@@ -218,9 +183,7 @@ final class HumanSentinel: @unchecked Sendable {
         if ScreenLock.isOn {
             return abort("the screen is locked, so secure event input is on and input goes unseen", .screenLocked)
         }
-        if lock.withLock({ secure != nil }) {
-            checkSecureInput()
-        } else if SecureInput.isOn {
+        if SecureInput.isOn {
             return abort("secure event input is on, so key events are hidden from the tap; \(SecureInput.holderDescription)", .secureInput)
         }
         let count = lock.withLock { () -> Int in
@@ -228,59 +191,6 @@ final class HumanSentinel: @unchecked Sendable {
             return beats
         }
         Run.writeRunFile("heartbeat", "\(count)")
-    }
-
-    /// Lets ProbeTarget take secure event input for one trial. Meanwhile every 50 ms, and around everything that is
-    /// posted, the clock of the HID system is read: input at a moment at which nothing was posted ends the run as
-    /// human input. False when the trial must not start.
-    func allowSecureInput(heldBy target: pid_t) -> Bool {
-        guard !Run.attended, !SecureInput.isOn, let last = HIDClock.lastInput() else { return false }
-        let timer = CFRunLoopTimerCreateWithHandler(kCFAllocatorDefault, CFAbsoluteTimeGetCurrent() + 0.05, 0.05, 0, 0) { [weak self] _ in
-            self?.checkSecureInput()
-        }
-        guard let timer, let loop = lock.withLock({ () -> CFRunLoop? in
-            guard !aborted, secure == nil, secureTrials < SecureInput.trialsPerRun else { return nil }
-            secureTrials += 1
-            secure = (target, HIDClock.now() + SecureInput.longest, InputWatch(last: last), timer)
-            return runLoop
-        }) else { return false }
-        Run.writeRunFile("secure", "\(target)")
-        CFRunLoopAddTimer(loop, timer, .commonModes)
-        return true
-    }
-
-    /// Everything that is posted while secure input is allowed goes through here. After input of the person nothing is
-    /// posted any more.
-    func posting(_ post: () -> Void) {
-        SecureInput.post(ifFree: checkSecureInput) {
-            lock.withLock { secure?.watch.willPost(at: HIDClock.now()) }
-            post()
-            lock.withLock { secure?.watch.posted(at: HIDClock.now()) }
-        }
-    }
-
-    /// From now on secure input ends the run again.
-    func endSecureInput() {
-        checkSecureInput()
-        lock.withLock {
-            if let timer = secure?.timer { CFRunLoopTimerInvalidate(timer) }
-            secure = nil
-        }
-    }
-
-    /// False when the run ends.
-    @discardableResult
-    private func checkSecureInput() -> Bool {
-        let isOn = SecureInput.isOn, front = NSWorkspace.shared.frontmostApplication?.processIdentifier, holder = SecureInput.holder
-        let found = lock.withLock { () -> (String, GateLog.AbortCause)? in
-            guard let allowed = secure else { return nil }
-            if secure?.watch.isForeign(HIDClock.lastInput()) == true { return ("input that was not posted, while secure event input was allowed", .humanInput) }
-            guard isOn else { return nil }
-            return SecureInput.refusal(now: HIDClock.now(), until: allowed.until, target: allowed.target, front: front, holder: holder)
-                .map { ("\($0); \(SecureInput.holderDescription)", .secureInput) }
-        }
-        if let found { abort(found.0, found.1) }
-        return found == nil
     }
 
     /// Ends the run from the tap thread: the "human" run file first, then a clean exit on the

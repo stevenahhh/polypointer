@@ -1,60 +1,18 @@
 import AppKit
 
-/// Commands for the screen cases of the overlay, the accessibility driver and the capture driver. Frames are global points with the origin at the
-/// top left of the main display, like those of the window server; points in a window have their origin
-/// at the top left of its whole frame, title bar included. "ns" is CLOCK_MONOTONIC_RAW, which is
-/// mach_continuous_time in nanoseconds; never log it as it is, because it shows when this Mac was started.
-///
-/// Transitions reply at once and write a "window" line {win, change} when they are over: minimized,
-/// restored, fullScreenFailed; "fullscreen" {win, on}; "app" {change}: hidden, shown.
-/// frame, markers, fill, restore and controls reply {ok, x, y, w, h, scale, windowNumber, visible, screens}.
+/// Commands for ax-live, scripts/e2e and scripts/gui-run. Frames are global points with the origin at the
+/// top left of the main display, like those of the window server.
 ///   key         {win}                     make that window key without activating the app
-///   title       {win, title}
-///   arrange     {win, like}               gives `win` the title and the frame of `like`
-///   canvas      {win}                     the frame of the canvas
-///   countClicks {win, on}                 accessibility sees the canvas, as a text "Clicks: 0" that counts
 ///   layout      {}                        number, frame and canvas of every window
-///   prepare     {win, text, selection}    text and selection of the text view, which becomes first responder
 ///   yield       {pid}                     gives the front to that app
-///   frame       {win, x, y, w, h}         no animation, may leave the screen; replies the frame really set
-///   cover       {win, by}                 put `by` over all of `win`; replies whether it is covered
-///   swap        {win, with}               the two windows trade frames
-///   screens     {}                        id, frame, visible (without menu bar and Dock), scale, pixelWidth, nativePixelWidth, scaled (null: unknown)
-///   tabs        {op, win?, afterMs?}      open makes a new tab with the title and frame of the selected one, after
-///               a while, so that a caller can look from before; closeNew closes it; join makes B and C tabs of one window, select {win} selects one, separate
-///               gives both their frames back and A the keys; ok is false until the tab bar is gone, so repeat it then
-///   markers     {win, on}                 plain content with five markers; replies center, size and color of each
-///   fill        {win, color?}             plain content of one color "RRGGBB"; without color, the controls return
-///   arm         {win, change, afterMs, backAfterMs?, dx?, dy?, dw?, dh?}   close, resize, resizeBack, move,
-///               moveDisplay. Runs by itself and writes "changed" {win, change, back, beforeNs, afterNs}
-///   disarm      {}                        drops what has not run yet
-///   hide        {win, how}                minimize, hideApp
-///   restore     {win}                     undoes hide, without activating. After a close it makes a new window
-///                                         with a new number and the first look
-///   fullscreen  {win, on}                 the other windows are then on another Space
-///   attach      {win, what, w?, h?, color?}   sheet, popover, menu, popup (the menu of the pop-up button).
-///               Writes "attached" {win, what} when it opens; `detach` {} closes it
 ///   button      {win, op, title?}         replace (equal title and frame), rename, remove, restore
-///   secureField {win, on}                 the focus goes into a password field, which turns on secure event input,
-///               for at most 1 s. Writes "secure" {on}. Keys that come meanwhile are thrown away and never told
-///   controls    {win, on}                 adds a table, a pop-up button and a secure field
-///   toolbar     {win, on}                 a toolbar with one item that has no target; replies like controls
-///   checkBox    {win, on}                 a check box that has no target; replies like controls
 ///   text        {win}                     texts and selections; refused once a key without the tag arrived,
 ///               because it could be the owner's. Never log what it returns
-///   setText     {win, control, text?, location?, length?, edit?}   textView, field or secure; edit gives it the focus
+///   setText     {win, control, text?, location?, length?, edit?}   textView or field; edit gives it the focus
 extension ProbeApp {
     func perform(_ name: String, _ command: [String: Any]) -> [String: Any] {
         layOut()
         switch name {
-        case "screens": return ["screens": NSScreen.screens.map(Self.describe)]
-        case "disarm":
-            armed.forEach { $0.cancel() }
-            armed = []
-            return ["ok": true]
-        case "detach":
-            attachment.detach()
-            return ["ok": true]
         case "layout":
             return ["ok": true, "windows": Dictionary(uniqueKeysWithValues: windows.map { target in
                 (target.name, [
@@ -64,15 +22,11 @@ extension ProbeApp {
                     "buttonAcceptsFirstMouse": target.button.acceptsFirstMouse(for: nil),
                 ] as [String: Any])
             })]
-        case "tabs":
-            return tabs(command["op"] as? String, window(command["win"]), after: Self.number(command["afterMs"]) ?? 0)
         case "yield":
             guard let pid = command["pid"] as? Int, let app = NSRunningApplication(processIdentifier: pid_t(pid)) else {
                 return ["error": "unknown pid"]
             }
             return ["ok": app.activate(from: .current, options: [])]
-        case "restore":
-            if let name = command["win"] as? String, closed.contains(name) { reopen(name) }
         default: break
         }
         guard let target = window(command["win"]) else {
@@ -83,103 +37,9 @@ extension ProbeApp {
         case "key":
             window.makeKeyAndOrderFront(nil)
             return ["ok": true]
-        case "title":
-            guard let title = command["title"] as? String else { return ["error": "title missing"] }
-            window.title = title
-            return ["ok": true]
-        case "arrange":
-            guard let like = self.window(command["like"]) else { return ["error": "unknown window"] }
-            window.title = like.window.title
-            window.setFrame(like.window.frame, display: true)
-            layOut()
-            return ["ok": window.frame == like.window.frame]
-        case "canvas":
-            guard let canvas = target.canvasFrame else { return ["error": "the canvas is not shown"] }
-            return (Self.json(Self.flip(canvas)) as [String: Any]).merging(["ok": true]) { $1 }
-        case "countClicks":
-            target.canvas.countsClicks = command["on"] as? Bool ?? true
-            return ["ok": true]
-        case "prepare":
-            guard let selection = command["selection"] as? [Int], selection.count == 2 else {
-                return ["error": "selection is location and length"]
-            }
-            return target.setText(
-                command["text"] as? String, control: "textView", location: selection[0], length: selection[1], edit: true)
-        case "frame":
-            guard let x = Self.number(command["x"]), let y = Self.number(command["y"]),
-                  let w = Self.number(command["w"]), let h = Self.number(command["h"]), w > 0, h > 0
-            else { return ["error": "x, y, w and h are needed"] }
-            window.setFrame(Self.flip(NSRect(x: x, y: y, width: w, height: h)), display: true)
-            return place(of: window)
-        case "cover":
-            guard let cover = self.window(command["by"]), cover !== target else { return ["error": "unknown cover"] }
-            cover.window.setFrame(window.frame.insetBy(dx: -40, dy: -40), display: true)
-            layOut()
-            cover.window.order(.above, relativeTo: window.windowNumber)
-            let order = NSApp.orderedWindows
-            let isAbove = order.firstIndex(of: cover.window).flatMap { above in
-                order.firstIndex(of: window).map { above < $0 }
-            } ?? false
-            return [
-                "covered": isAbove && cover.window.isVisible && cover.window.frame.contains(window.frame),
-                "coverFrame": Self.json(Self.flip(cover.window.frame)),
-            ]
-        case "swap":
-            guard let other = self.window(command["with"]) else { return ["error": "unknown window"] }
-            let frames = (window.frame, other.window.frame)
-            window.setFrame(frames.1, display: true)
-            other.window.setFrame(frames.0, display: true)
-            layOut()
-            return ["ok": window.frame == frames.1 && other.window.frame == frames.0]
-        case "markers":
-            target.showPlate(markers: command["on"] as? Bool ?? true, color: target.plate?.color)
-            return place(of: window).merging(["markers": target.markers(), "background": Plate.background]) { $1 }
-        case "fill":
-            let color = command["color"] as? String
-            if let color, Plate.parse(color) == nil { return ["error": "color is RRGGBB"] }
-            target.showPlate(markers: target.plate?.hasMarkers ?? false, color: color)
-            return place(of: window)
-        case "arm": return arm(target, command)
-        case "hide":
-            switch command["how"] as? String {
-            case "minimize": window.miniaturize(nil)
-            case "hideApp": NSApp.hide(nil)
-            default: return ["error": "how is minimize or hideApp"]
-            }
-            return ["ok": true]
-        case "restore":
-            if NSApp.isHidden { NSApp.unhideWithoutActivation() }
-            if window.isMiniaturized { window.deminiaturize(nil) } else { window.orderFront(nil) }
-            return place(of: window)
-        case "fullscreen":
-            guard let on = command["on"] as? Bool else { return ["error": "on missing"] }
-            if window.styleMask.contains(.fullScreen) == on {
-                recorder.emit("fullscreen", ["win": target.name, "on": on])
-            } else {
-                window.toggleFullScreen(nil)
-            }
-            return ["ok": true]
-        case "attach":
-            let size = NSSize(width: Self.number(command["w"]) ?? 200, height: Self.number(command["h"]) ?? 120)
-            let isAttached = attachment.attach(
-                command["what"] as? String ?? "", to: target, size: size, color: command["color"] as? String ?? "00FFFF")
-            return isAttached ? ["ok": true] : ["error": "one is open already, or what is not sheet, popover, menu or popup"]
         case "button":
             return target.changeButton(command["op"] as? String ?? "", title: command["title"] as? String)
                 ? ["ok": true] : ["error": "op is replace, rename, remove or restore"]
-        case "secureField":
-            if command["on"] as? Bool == true { return ["ok": secureEntry.open(in: window)] }
-            secureEntry.close()
-            return ["ok": true]
-        case "controls":
-            target.showControls(command["on"] as? Bool ?? true)
-            return place(of: window)
-        case "checkBox":
-            target.showCheckBox(command["on"] as? Bool ?? true)
-            return place(of: window)
-        case "toolbar":
-            target.showToolbar(command["on"] as? Bool ?? true)
-            return place(of: window)
         case "text":
             guard recorder.untaggedKeyEvents == 0 else { return ["error": "a key without the tag arrived"] }
             return target.texts()

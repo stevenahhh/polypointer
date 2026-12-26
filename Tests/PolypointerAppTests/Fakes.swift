@@ -99,15 +99,26 @@ final class FakeAccessibility: AccessibilitySystem {
         var windows: [Int32: [AXWindow]] = [:]
         var closeHandlers: [AXWindow: @Sendable () -> Void] = [:]
         var tabs: [AXElement: [AXTab]] = [:]
+        /// What an element of a window that was shown once answers, whichever Space is shown.
+        var answering: [AXElement: AXWindow] = [:]
     }
 
     private let state = Mutex(State())
 
-    func show(_ windows: [AXWindow], pid: Int32) { state.withLock { $0.windows[pid] = windows } }
+    func show(_ windows: [AXWindow], pid: Int32) {
+        state.withLock { state in
+            state.windows[pid] = windows
+            for window in windows { state.answering[window.element] = window }
+        }
+    }
     func isWatching(_ window: AXWindow) -> Bool { state.withLock { $0.closeHandlers[window] != nil } }
     func destroy(_ window: AXWindow) { state.withLock { $0.closeHandlers.removeValue(forKey: window) }?() }
 
     func windows(pid: Int32) throws -> [AXWindow] { state.withLock { $0.windows[pid] ?? [] } }
+    func window(of element: AXElement, pid: Int32) throws -> AXWindow {
+        guard let window = state.withLock({ $0.answering[element] }) else { throw AXFailure(code: -1) }
+        return window
+    }
     func focusedWindow(pid: Int32) throws -> AXWindow? { state.withLock { $0.windows[pid]?.first } }
     func isPutAway(_ window: AXWindow, pid: Int32) -> Bool { false }
     func setTabs(_ tabs: [AXTab], of window: AXWindow) { state.withLock { $0.tabs[window.element] = tabs } }
@@ -219,8 +230,7 @@ final class FakeRegistrar: HotKeyRegistrar {
 @MainActor
 final class FakePermissionAccess: PermissionAccess {
     private(set) var requests: [OverlayUI.Permission] = []
-    /// All that no feature needs beyond what the app always needs is missing.
-    func isGranted(_ permission: OverlayUI.Permission) -> Bool { permission != .inputMonitoring }
+    func isGranted(_ permission: OverlayUI.Permission) -> Bool { true }
     func request(_ permission: OverlayUI.Permission) { requests.append(permission) }
     func openSettings(_ permission: OverlayUI.Permission) {}
 }

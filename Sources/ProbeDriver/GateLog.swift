@@ -4,8 +4,7 @@ import Darwin
 import Foundation
 import os
 
-/// Writes the JSONL log that scripts/check-gates recomputes verdicts from (Gates/README.md).
-/// It records facts only; the checker alone decides which trials count. One log per run: the meta
+/// Writes the JSONL log of a run. It records facts only. One log per run: the meta
 /// line, the harness processes, a start and an end line per trial, and a closing summary or abort
 /// line. Each line goes to a new file `<gate>-<number>.jsonl` in POLY_LOG_DIR, which scripts/gui-run
 /// sets, in one unbuffered write, and to standard output for whoever watches the run. The file
@@ -70,7 +69,7 @@ final class GateLog: @unchecked Sendable {
     private var closedAt = 0.0
     private var failedLate: [String: Double]?  // what the running trial reported only after the abort
     private let origin = GateLog.uptime()
-    private static let sleepSeconds = 0.5  // as in scripts/check-gates
+    private static let sleepSeconds = 0.5
     private var running = false
     private var closed = false
     private var finished = false
@@ -271,21 +270,6 @@ final class GateLog: @unchecked Sendable {
         var line: [String: Any] = ["type": "abort", "cause": cause.rawValue]
         if !detail.isEmpty { line["detail"] = detail }
         log.emit(log.clock().merging(line) { $1 })
-    }
-
-    /// Records that the harness is about to post an event without its tag. False when that cannot be
-    /// recorded, or when the log lies where gates are judged; then nothing may be posted.
-    static func recordAnnouncement(of kind: String) -> Bool {
-        guard let log = active.withLock({ $0 }) else { return false }
-        if ProcessInfo.processInfo.environment["POLY_LOG_DIR"]?.hasSuffix("/Gates/logs") == true {
-            Run.say("a gate cannot announce events")
-            return false
-        }
-        return log.lock.withLock {
-            guard !log.closed else { return false }
-            log.emit(log.clock().merging(["type": "announced", "kind": kind]) { $1 })
-            return true
-        }
     }
 
     /// The activation of `pid` as interference, or nil when the process is not shown to be outside the

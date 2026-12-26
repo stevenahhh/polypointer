@@ -71,7 +71,7 @@ final class TargetSession {
         Run.runDirectory.map { $0 + "/control\(suffix).sock" } ?? NSTemporaryDirectory() + "pp-\(getpid())\(suffix).sock"
     }
 
-    /// `number` tells several of one run apart. gui-run and scripts/agent-test end them all, by the files `target*.pid`.
+    /// `number` tells several of one run apart. gui-run ends them all, by the files `target*.pid`.
     static func launch(
         tag: UInt64, log: GateLog, number: Int = 1, extraArguments: [String] = [], readyTimeout: Double = 15
     ) async throws -> TargetSession {
@@ -148,22 +148,10 @@ final class TargetSession {
         events[min(mark, events.count)...]
     }
 
-    /// Activations since `mark` by processes shown to be outside the harness. Pass them only to a
-    /// sub-verdict that declares otherProcessActivation in Gates/thresholds.json; everywhere else an
-    /// activation is an outcome.
+    /// Activations since `mark` by processes shown to be outside the harness.
     func interference(since mark: Int) -> [GateLog.Interference] {
         events(since: mark).filter { $0.kind == "otherActivation" }
             .compactMap { $0.int("pid").flatMap { log.outsideActivation(pid_t($0)) } }
-    }
-
-    /// Makes window A the key window and waits for that, at most two seconds. macOS may ignore an app that activates
-    /// itself while the owner uses another one, so it is asked through accessibility too. `shutdown` gives the front back.
-    func bringForward() async -> Bool {
-        _ = await request(["cmd": "focus", "win": "A"])
-        let app = AXUIElementCreateApplication(pid)
-        AXUIElementSetMessagingTimeout(app, 1)
-        AXUIElementSetAttributeValue(app, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
-        return await OverlayStage.wait(2) { await self.request(["cmd": "state"])?.string("key") == "A" }
     }
 
     /// Asks the target to hand the front back and quit, then makes sure it is gone.
@@ -220,13 +208,6 @@ final class TargetSession {
         source.resume()
         sources.append(source)
         reader = source
-    }
-
-    /// Lines of ProbeTarget wait until `resumeReading`, because each one wakes the main thread.
-    func pauseReading() {
-        guard !isPaused, let reader else { return }
-        reader.suspend()
-        isPaused = true
     }
 
     func resumeReading() {

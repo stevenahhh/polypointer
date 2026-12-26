@@ -6,14 +6,7 @@ import SystemKit
 /// not by those of ProbeDriver. Child processes are made by `ChildProcess`.
 @MainActor
 enum AppLaunch {
-    /// Google Chrome, signed by Google.
-    static let chrome = LaunchIdentity.team(identifier: "com.google.Chrome", team: "EQHXZ8M8AV")
     static var probeTarget: LaunchIdentity? { AppSignature.ownTeam(identifier: "local.polypointer.probe-target") }
-    static var probeDriver: LaunchIdentity? { AppSignature.ownTeam(identifier: "local.polypointer.probe-driver") }
-    /// The copy that scripts/capture-without-grant signs.
-    static var driverWithoutGrant: LaunchIdentity? {
-        AppSignature.ownTeam(identifier: "local.polypointer.probe-driver.nogrant")
-    }
 
     /// How long macOS may take to name the process of an app that it says it has opened.
     private static let namingTime = 5.0
@@ -42,7 +35,7 @@ enum AppLaunch {
         within limit: Double, by identifier: @MainActor () -> pid_t, _ known: @MainActor (pid_t) -> Known?
     ) async -> Known? {
         var found: Known?
-        _ = await OverlayStage.wait(limit) {
+        _ = await Screen.wait(limit) {
             found = known(identifier())
             return found != nil
         }

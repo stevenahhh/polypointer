@@ -97,7 +97,9 @@ extension WindowCatalog {
         // The app shows every window on screen, so when none fits, one side is ahead of the other. While a
         // window opens, the window server lists the frames of the animation and the app the final one.
         if case .notFound = found, Self.isOnScreen(window, in: listed) { return (.changed, after) }
-        return (before == after ? found : .changed, after)
+        guard before == after else { return (.changed, after) }
+        if case .notFound = found { return (rememberedMatch(of: window, in: listed, notNamed: after), after) }
+        return (found, after)
     }
 
     private func mayBeAnotherTab(_ window: WindowRef, of shown: AXWindow, in listed: [WindowInfo]) throws -> Bool {

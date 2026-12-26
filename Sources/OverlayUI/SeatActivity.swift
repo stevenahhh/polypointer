@@ -37,7 +37,6 @@ private extension Refusal {
         case .humanPresent: .refusalHumanPresent
         // Also when nobody knows where the person types.
         case .wouldDivertHumanInput: .refusalHumanInput
-        case .needsPointerTakeover: .refusalPointer
         case .noBackend: .refusalNoWay
         case .busy: .refusalBusy
         case .permissionMissing: .refusalPermission
@@ -54,8 +53,6 @@ private extension Refusal {
         case .windowTooLarge: .refusalTooLarge
         case .noAnswer: .refusalNoAnswer
         case .textsNotCompared, .lookTooOld: .refusalNotCompared
-        case .ignoresBackgroundClicks: .refusalIgnoredClick
-        case .clicksDisturbedPerson: .refusalPausedApp
         }
     }
 }

@@ -41,13 +41,13 @@ private let humanApp = Fixture.humanWindow.pid
     }
 
     @Test func focusLostFromViewDuringAnApprovalIsRefused() async throws {
-        let backend = FakeBackend(.pointerTakeover, disturbances: [.systemCursor])
+        let backend = FakeBackend(.accessibility)
         let focus = FakeFocus(Fixture.humanWindow)
         let gate = RecordingGate { focus.set(.unknown(frontApp: targetApp)) }
-        let h = try Harness([backend], focus: focus, gate: gate, guardPolicy: TakeoverPolicy())
+        let h = try Harness([backend], focus: focus, gate: gate)
 
-        let receipt = try await h.perform(click, try await h.seat())
-        #expect(gate.reasons == [.pointerTakeover])
+        let receipt = try await h.perform(click, try await h.seat(), risk: .risky)
+        #expect(gate.reasons == [.risk(.risky)])
         #expect(receipt.outcome == .refused(.wouldDivertHumanInput))
         #expect(receipt.proximity == nil)
         #expect(backend.performCount == 0)

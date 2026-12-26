@@ -65,7 +65,7 @@ extension AccessibilityDriver: InputBackend {
         } else {
             found = switch await explain(Self.problem(ofAction: error, isTrusted: calls.isTrusted), window) {
             case .permissionMissing: .notDispatched(.permissionMissing)
-            case .gone, .notShown, .changing, .stale: .notDispatched(.staleElement)
+            case .gone, .notShown, .otherSpace, .changing, .stale: .notDispatched(.staleElement)
             case .tabNotSelected: .notDispatched(.tabNotSelected)
             case .tabBar: .notDispatched(.tabBar)
             case .ambiguous: .notDispatched(.ambiguousWindow)
@@ -174,15 +174,6 @@ enum Operation: Sendable {
     case click
     case insert(String)
     case scroll(AXLink, points: Double)
-    /// Only looked at here; another driver posts the event.
-    case clickByEvent, scrollByEvent
-
-    var isByEvent: Bool {
-        switch self {
-        case .clickByEvent, .scrollByEvent: true
-        case .click, .insert, .scroll: false
-        }
-    }
 }
 
 private extension Proof {

@@ -78,6 +78,7 @@ final class SteppedCalls: AccessibilityCalls, WindowLocating {
         try app.observeChanges(pid: pid, onChange)
     }
     func isListed(_ window: WindowRef) -> Bool { app.isListed(window) }
+    func isWaitingToBeShown(_ window: WindowRef) -> Bool { app.isWaitingToBeShown(window) }
     func isUnselectedTab(_ window: WindowRef) async -> Bool { await app.isUnselectedTab(window) }
     func match(_ window: WindowRef) throws -> WindowMatch<AXWindow> { step("match"); return try app.match(window) }
 }

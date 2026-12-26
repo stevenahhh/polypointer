@@ -15,16 +15,9 @@ _loader = importlib.machinery.SourceFileLoader("gui_run", sys.argv[1])
 g = importlib.util.module_from_spec(importlib.util.spec_from_loader("gui_run", _loader))
 _loader.exec_module(g)
 
-STILL_ON = "secure event input is STILL ON: process 1 (x) holds it"
-
-
-def ended(code=0, took_secure=True, **facts):
-    known = dict(secure_left=None, cause=None, human=None, signal=None, timed_out=False, failure=None)
-    with tempfile.TemporaryDirectory() as run_dir:
-        if took_secure:
-            open(os.path.join(run_dir, "secure"), "w").close()
-        run = types.SimpleNamespace(**{**known, **facts}, file=lambda name: os.path.join(run_dir, name))
-        return g.exit_of(code, run)
+def ended(code=0, **facts):
+    known = dict(cause=None, human=None, signal=None, timed_out=False, failure=None)
+    return g.exit_of(code, types.SimpleNamespace(**{**known, **facts}))
 
 
 ENDINGS = {
@@ -40,36 +33,9 @@ ENDINGS = {
 
 def the_exit_code():
     for name, (facts, code) in ENDINGS.items():
-        yield f"{name} has its own code while secure input is off", ended(**facts)[0] == code
-        yield f"after {name} secure input that is still on is a failure and named", ended(**facts, secure_left=STILL_ON) == (70, STILL_ON)
-    aborted = dict(cause="secureInput", human="secure event input is on")
-    yield "the run took secure input and it is still on: failed", ended(secure_left=STILL_ON)[0] == 70
-    yield "the run took secure input and it ended the run: failed", ended(**aborted) == (70, aborted["human"])
-    yield "the run took none and that of another program is on: its own code", ended(took_secure=False, secure_left=STILL_ON) == (0, "completed")
-    yield "the run took none and that of another program ended it: not run", ended(took_secure=False, **aborted) == (75, aborted["human"])
-    yield "also when a signal or the time limit came after it", (
-        ended(cause="secureInput", human="on", signal=15)[0] == 70 and ended(cause="secureInput", human="on", timed_out=True)[0] == 70)
-
-
-def the_secure_input():
-    real = g._carbon, g.secure_input_holder
-    try:
-        with tempfile.TemporaryDirectory() as run_dir:
-            g._carbon, g.secure_input_holder = types.SimpleNamespace(IsSecureEventInputEnabled=lambda: True), lambda: None
-            yield "secure input of somebody else does not matter to a run that took none", g.secure_input_left(run_dir, 0) is None
-            open(os.path.join(run_dir, "secure"), "w").close()
-            yield "after a run that took it, it is told", "STILL ON" in (g.secure_input_left(run_dir, 0) or "")
-            g._carbon = types.SimpleNamespace(IsSecureEventInputEnabled=lambda: False)
-            yield "unless it is off", g.secure_input_left(run_dir, 0) is None
-    finally:
-        g._carbon, g.secure_input_holder = real
-
-
-def the_idle_time():
-    def needed(*command):
-        return g.required_idle(list(command))
-    yield "the case with secure input needs ten minutes", needed("ProbeDriver", "overlay", "--cases", "10s") == 600
-    yield "every other command needs one", {needed("ProbeDriver", "overlay", "--cases", "10a,10c"), needed("ProbeDriver", "selftest"), needed("x")} == {60}
+        yield f"{name} has its own code", ended(**facts)[0] == code
+    aborted = dict(cause="secureInput", human="secure event input of another program is on")
+    yield "secure input of another program ended it: not run", ended(**aborted) == (75, aborted["human"])
 
 
 def the_programs():
@@ -85,81 +51,6 @@ def the_programs():
         yield "the full path of the program is", p.send(9, p.known(700, "/bin/sh", "/bin/sleep")) and sent == [(700, 9)]
     finally:
         p._kill, p._look = real
-
-
-def the_browsers():
-    """Test browsers that ProbeDriver could not close. They are invented, and a recorder stands in for the calls."""
-    p, running, sent, said, ends_by = g.process_signal, {}, [], [], set()
-    chrome, second = "/Applications/Invented.app/Contents/MacOS/Invented", 1798164773
-    start = " ".join(time.asctime(time.localtime(second)).split())
-    real = p._kill, p._look, g.wait_exit, g.say, g.PROFILE_PAUSE
-    real_arguments, given = p._arguments, []
-
-    def kill(pid, sig):
-        if pid not in running:
-            raise ProcessLookupError
-        if sig:
-            sent.append((pid, sig))
-        if sig in ends_by:
-            del running[pid]
-
-    def left(note, name="polypointer-browser-gate-01234567-89AB-CDEF-0123-456789ABCDEF"):
-        """What was sent, whether the folder is still there, and whether anything was said."""
-        sent.clear(), said.clear()
-        with tempfile.TemporaryDirectory() as folder, tempfile.TemporaryDirectory() as run_dir:
-            os.mkdir(os.path.join(folder, name))
-            with open(os.path.join(run_dir, "browser-1"), "w") as f:
-                f.write(note if isinstance(note, str) else json.dumps({"profile": os.path.join(folder, name), **note}))
-            given[:] = [os.path.join(folder, name)]
-            g.end_browsers(run_dir, folder)
-            return list(sent), os.path.exists(os.path.join(folder, name)), len(said)
-
-    try:
-        p._kill, p._look, g.wait_exit = kill, running.get, (lambda pid, limit: pid not in running)
-        p._arguments = lambda pid: f"{chrome} --no-first-run --user-data-dir={given[0]} --use-mock-keychain"
-        g.say, g.PROFILE_PAUSE = said.append, 0
-        note = {"pid": 700, "start": second, "program": chrome}
-        for name, ends, signals in [("quits at the first signal", {15}, [(700, 15)]), ("ignores it", {9}, [(700, 15), (700, 9)])]:
-            running[700], ends_by = (start, chrome), ends
-            yield f"a noted browser that {name} is ended, and its profile deleted", left(note) == (signals, False, 0)
-        yield "one that has gone gets no signal, and its profile is deleted", left(note) == ([], False, 0)
-        running[700], ends_by = ("Fri Dec 25 09:00:00 2026", chrome), {15, 9}
-        yield "the Chrome of the person at that number is left alone and named", left(note) == ([], True, 1)
-        running[700] = (start, "/Applications/Other.app/x")
-        yield "another program is left alone and named", left(note) == ([], True, 1)
-        running[700] = (start, chrome)
-        for name, line in {"another profile": "--user-data-dir=/Users/x/Library/Chrome", "none": "--no-first-run",
-                           "a longer name": "--user-data-dir={given}-old"}.items():
-            p._arguments = lambda pid, line=line: f"{chrome} {line.format(given=given[0])}"
-            yield f"a browser with {name} as its profile is left alone and named", left(note) == ([], True, 1)
-        p._arguments = lambda pid: f"{chrome} --no-first-run --user-data-dir={given[0]} --use-mock-keychain"
-        for name, wrong in {"no process": {}, "no start": {**note, "start": None}, "no program": {**note, "program": "/"}}.items():
-            yield f"a note with {name} ends nobody, and it is said", left(wrong) == ([], True, 1)
-        for pid in (-1, 0, 1, os.getpid(), "700", True):
-            running[pid] = (start, chrome)
-            yield f"{pid!r} in a note ends nobody", left({**note, "pid": pid}) == ([], True, 1)
-        yield "a note that cannot be read ends nobody", left("{") == ([], True, 1) and left("[]") == ([], True, 1)
-        del running[700]
-        yield "a folder that is no profile is not deleted", left(note, "Documents") == ([], True, 0)
-        with tempfile.TemporaryDirectory() as elsewhere, tempfile.TemporaryDirectory() as folder:
-            name = "polypointer-browser-gate-01234567-89AB-CDEF-0123-456789ABCDEF"
-            os.mkdir(os.path.join(elsewhere, name))
-            os.symlink(os.path.join(elsewhere, name), os.path.join(folder, name))
-            yield "nor one in another place, nor a link to one", not g.is_profile(os.path.join(elsewhere, name), folder) \
-                and not g.is_profile(os.path.join(folder, name), folder)
-    finally:
-        p._kill, p._look, g.wait_exit, g.say, g.PROFILE_PAUSE = real
-        p._arguments = real_arguments
-    child = subprocess.Popen(["/bin/sh", "-c", "read x; :", "--user-data-dir=/tmp/profile-x"], stdin=subprocess.PIPE)
-    try:
-        began = time.mktime(time.strptime(p._look(child.pid)[0], "%a %b %d %H:%M:%S %Y"))
-        yield "the start and the profile of a real process, an own child, are told in the same words", \
-            p.noted(child.pid, int(began), "/bin/sh", "/tmp/profile-x") is not None \
-            and p.noted(child.pid, int(began) - 1, "/bin/sh", "/tmp/profile-x") is None \
-            and p.noted(child.pid, int(began), "/bin/sh", "/tmp/profile") is None
-    finally:
-        child.stdin.close()
-        child.wait()
 
 
 def the_signals():
@@ -214,7 +105,7 @@ def the_signals():
 
 
 def main():
-    results = [result for group in (the_exit_code, the_secure_input, the_idle_time, the_programs, the_browsers, the_signals) for result in group()]
+    results = [result for group in (the_exit_code, the_programs, the_signals) for result in group()]
     for name, holds in results:
         print(f"{'PASS' if holds else 'FAIL'}  {name}")
     passed = sum(holds for _, holds in results)

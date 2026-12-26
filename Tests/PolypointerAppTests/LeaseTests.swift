@@ -40,6 +40,25 @@ import Testing
         await app.stop()
     }
 
+    @Test func theWindowsOfPolypointerItselfCannotBeListedLeasedReadOrPressed() async throws {
+        let app = try TestApp()
+        app.server.set(Desk.windows(firstApp: "local.polypointer.app"))
+        try await app.start()
+        let agent = try await app.agent()
+        let listed = try #require(try await agent.call("windows_list")["windows"] as? [[String: Any]])
+        #expect(!listed.compactMap { $0["window_id"] as? Int }.contains(Int(Desk.first.windowID)))
+        #expect(try await agent.call("window_lease", ["window_id": Int(Desk.first.windowID)])["error"] as? String == "window_gone")
+        let seat = try #require(await app.host.snapshot().seats.first).id
+        await #expect(throws: LeaseError.denied) {
+            try await app.host.engine.lease(LeaseCandidate(window: Desk.first, bundleIdentifier: "local.polypointer.app"), for: seat)
+        }
+        #expect(try await agent.call("observe")["error"] != nil)
+        let pressed = try await agent.call("click", ["target": ["element": "e1"]])
+        #expect(pressed["outcome"] as? String != "done", "\(pressed)")
+        #expect(await app.leases().isEmpty)
+        await app.stop()
+    }
+
     /// Nobody lists the windows here, so only the watch can have told.
     @Test func aLeasedWindowIsWatchedAndItsCloseEndsTheLease() async throws {
         let app = try TestApp()
@@ -363,7 +382,7 @@ import Testing
         try await app.start()
         let agent = try await app.agent(leasing: Desk.first)
         try await eventually("the window is watched") { app.accessibility.isWatching(Desk.shownFirst) }
-        func warnings() -> Int { app.overlay.menuItems.count { $0.identifier == MenuPart.stuckInput } }
+        func warnings() -> Int { app.overlay.menu.menu.items.count { $0.identifier == MenuPart.stuckInput } }
         #expect(warnings() == 0)
         agent.leave()
         try await eventually("the input is stuck") {

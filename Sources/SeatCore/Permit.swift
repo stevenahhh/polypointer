@@ -46,16 +46,6 @@ public struct StopCheck: Sendable {
 
     /// Never becomes false again.
     public var isStopped: Bool { validity.stopSignal.isRaised || validity.currentEpoch != epoch }
-
-    /// For whoever holds input. Calls `tell` once when the permit becomes void, on the thread that ends it and
-    /// before the engine hears of it; at once, on this thread, if it is void already. `tell` must return at once
-    /// and wait for nothing, not even for a lock that is held while an event is posted: the other seats are told
-    /// after it.
-    public func whenStopped(_ tell: @escaping @Sendable () -> Void) -> StopWatch {
-        let watch = StopWatch(validity.stopSignal, tell)
-        if isStopped, watch.withdraw() { tell() }
-        return watch
-    }
 }
 
 /// What a driver says about the texts around the target before an event.

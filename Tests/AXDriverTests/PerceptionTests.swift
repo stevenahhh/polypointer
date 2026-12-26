@@ -220,6 +220,10 @@ import Testing
         // It exists, but the app does not show it, as on another Space.
         app.change { $0.isListed = true }
         #expect(try await observeError() == .notReadable)
+        // The window server lists it, and no match ever found it on screen: the person has to show it once.
+        app.change { $0.isWaitingToBeShown = true }
+        #expect(try await observeError() == .windowOnOtherSpace)
+        app.change { $0.isWaitingToBeShown = false }
         app.change { $0.match = .ambiguous }
         #expect(try await observeError() == .ambiguousWindow)
         app.change { state in

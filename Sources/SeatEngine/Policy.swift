@@ -32,38 +32,25 @@ public struct RiskAssessment: Hashable, Sendable {
     public let identity: String?
     /// The texts around the target, shown in the prompt too.
     public let surroundings: Surroundings
-    /// The driver could not prove which control the action reaches.
-    public let isNotProven: Bool
     /// `label` has no name of the target, only the key for example.
     public let isUnnamed: Bool
     /// Its word saves something, so the texts around it count even when nobody is asked.
     public let saves: Bool
     /// Why the action must not run, whoever would approve it.
     public let refusal: Refusal?
-    /// The site of the page the target is in, if it is in one.
-    public let site: String?
-    /// Stands for this one load of that page.
-    public let pageLoad: String?
-    /// It only follows a link on `site`. The person is asked once for each load of the page.
-    public let followsLink: Bool
 
     public init(
         level: RiskLevel, label: String? = nil, names: [String] = [], identity: String? = nil, surroundings: Surroundings = .unknown,
-        isNotProven: Bool = false, isUnnamed: Bool = false, saves: Bool = false, refusal: Refusal? = nil,
-        site: String? = nil, pageLoad: String? = nil, followsLink: Bool = false
+        isUnnamed: Bool = false, saves: Bool = false, refusal: Refusal? = nil
     ) {
         self.level = level
         self.label = label
         self.names = names
         self.identity = identity
         self.surroundings = surroundings
-        self.isNotProven = isNotProven
         self.isUnnamed = isUnnamed
         self.saves = saves
         self.refusal = refusal
-        self.site = site
-        self.pageLoad = pageLoad
-        self.followsLink = followsLink
     }
 }
 

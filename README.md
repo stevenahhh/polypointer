@@ -9,13 +9,9 @@ You can stop every agent at any time, with one shortcut or one menu item.
 Polypointer is in development. Nothing is released and there are no versions to download.
 
 - **Tests.** The unit tests use fake clocks, fake windows and fake input signals. They run with `swift test`.
-- **Measured on a real screen.** Fourteen gate files in [`Gates/`](Gates/README.md), all on one Mac with macOS build 26C62 (macOS 27.3). Three hold 1,352 trials in total:
-  - `browser-background`: `go` (367 of 367 trials). The app does not use it yet: it has no browser feature in this version.
-  - `other-app-first-mouse-click`: `go` (800 of 800 trials). The app keeps it off in this version, see [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md).
-  - `same-app-focus`: `no-go`. The recipe that was tried for acting in the app you are using brought the window behind in front of yours in 5 of 5 trials.
-- **The accessibility driver, on our own test application only.** Six gate files, `ax-live-*-run-21`, from one run on the same Mac and build. No real application was opened. In every round, nothing in front, in focus or under the pointer changed. A press of a button in a window behind another application was right in 550 of 550 rounds, and so was entering text into a field of such a window. A button that was replaced after it was seen was refused as stale in 50 of 50 rounds, and the refusal to press in the application you are using was right in 50 of 50. Each case has 50 rounds or more, so each shows a pass rate in [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md). An earlier build, in run 20, entered text right in 49 of 50 rounds and refused right in 19 of 20, because round 3 stopped at one check of the driver. That check was repaired before run 21. The five gate files of run 20 stay in `Gates/` as what the earlier build did. Not tried: real applications, Korean text, emoji, line breaks, and a person typing meanwhile.
-- **The event driver, on our own test application only, and off in the app.** Run 22 (25 December 2026, build fb32dca7f3222775) made 240 clicks into a window behind another application. All 240 were delivered, 216 were counted, 24 were set aside by a rule fixed before the run, and none failed or was lost. In the application you are using, 200 of 200 clicks were not offered and no event arrived. `check-gates` has no rule for these logs, so there is no gate file and no table row: the numbers are in [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md) as a sentence. No real application was tried, and what happens to a click if the app dies in the middle was never shown.
-- **Not measured.** The other gates have no gate file: key hold, second mouse, and the private variants. A feature that is not measured on your macOS build is off.
+- **Measured on a real screen.** On one Mac with macOS build 26C62 (macOS 27.3), against our own test application only; no real application was opened. The accessibility driver pressed a button in a window behind another application right in 550 of 550 rounds, entered text into a field of such a window right in 550 of 550, refused a button that was replaced after it was seen in 50 of 50, and refused to press in the application you are using in 50 of 50. In every round, nothing in front, in focus or under the pointer changed. Not tried: real applications, Korean text, emoji, line breaks, and a person typing meanwhile. The numbers, the earlier build that failed, and the routes that were measured and then removed are in [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md).
+- **Acting in the app you use.** The recipe that was tried brought the window behind in front of yours in 5 of 5 trials, so it is off.
+- **Not measured.** Key hold and the private variants. A feature that is not measured on your macOS build is off.
 - **Everything else** in this repository is built and tested with fakes only. [SECURITY.md](SECURITY.md) says which sentences rest on a real-screen measurement.
 
 ## What an agent sees
@@ -39,7 +35,7 @@ The shortcut was heard in the open menu of our test program on a screen (6 of 6)
 
 ## Requirements
 
-- macOS 15 or later (`Package.swift` declares `.macOS(.v15)`). Gated features run only on macOS builds that were measured; today that is 26C62.
+- macOS 15 or later (`Package.swift` declares `.macOS(.v15)`).
 - Swift tools 6.0 with the Swift 6 language mode, and Xcode Command Line Tools. `Package.swift` names their testing plugin path, so `swift test` expects them at `/Library/Developer/CommandLineTools`.
 - Built and tested here with Swift 6.4.2 on macOS 27.3.
 
@@ -52,10 +48,9 @@ git clone https://github.com/stevenahhh/polypointer.git
 cd polypointer
 swift build
 swift test
-scripts/check-gates
 ```
 
-`scripts/check-gates` recomputes every gate file from its logs and prints no screen. `swift test --filter SeatEngineTests` runs one test target.
+`swift test --filter SeatEngineTests` runs one test target.
 
 To build and install the apps, run `scripts/build-app`. It needs:
 
@@ -77,8 +72,9 @@ Agents use these tools: `windows_list`, `window_lease`, `observe`, `click`, `typ
 - An approval covers everything the approved program starts, and the check of who is asking can be bypassed by an exec.
 - Waits after a denied or unanswered prompt are forgotten when Polypointer restarts.
 - No key can be pressed in this version. `press_key`, and a click at a point, answer `no_backend` and do nothing.
-- Clicks into apps you are not using are off in this version, and so is the browser. Dragging, double clicks, right clicks and long presses are not possible in the background.
+- Clicks by events into apps you are not using, and a browser, are not in this version. Dragging, double clicks, right clicks and long presses are not possible in the background.
 - A picture of a window can be off, and one can arrive just after its window closed.
+- A window of another Space, such as one in a full-screen app, can be read and used after Polypointer has seen it on screen once. A window that was not on screen since Polypointer started answers `window_on_other_space` until you show it once, and all of this is tested with fakes only.
 - Polypointer is not a sandbox. It runs as you.
 
 [SECURITY.md](SECURITY.md) has the full list, and how to report a problem.
@@ -86,8 +82,7 @@ Agents use these tools: `windows_list`, `window_lease`, `observe`, `click`, `typ
 ## Screen test harness
 
 An earlier version of the screen test harness once ended every program of the person at the Mac. It is repaired since the merge of the guarded signals, and nobody should run the harness of an earlier version.
-The harness moves windows of its own test apps and posts input, so read `scripts/gui-run` before you run it.
-The commands under Build and test do not use the harness.
+The harness moves windows of its own test apps and posts input, so read `scripts/gui-run` before you run it. The commands under Build and test do not use it.
 
 ## License
 

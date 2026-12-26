@@ -32,6 +32,7 @@ public final class SystemServices: Sendable {
         }
         center.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: nil) { [weak self] _ in
             self?.focus.spaceChanged()
+            self?.catalog.learn()
         }
         focus.appActivated(workspace.frontmostApplication?.processIdentifier)
     }

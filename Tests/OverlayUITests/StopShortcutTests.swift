@@ -14,7 +14,7 @@ struct StopShortcutTests {
 
     /// What the menu shows beside "Stop". Pressing it is the business of the registrar, also while the menu is open.
     private var shown: KeyCombination? {
-        let item = overlay.menuItems[1]
+        let item = overlay.menu.menu.items[1]
         return Self.candidates.first { $0.menuKey == item.keyEquivalent && $0.menuModifiers == item.keyEquivalentModifierMask }
     }
 
@@ -67,7 +67,7 @@ struct StopShortcutTests {
     @Test func theMenuShowsNoShortcutThatIsNotRegistered() {
         registrar.taken = Set(Self.candidates)
         overlay.follow()
-        #expect(overlay.menuItems[1].keyEquivalent.isEmpty)
+        #expect(overlay.menu.menu.items[1].keyEquivalent.isEmpty)
     }
 
     /// An open menu fetches its events like this and leaves the press in the queue, as on the screen on 2026-12-25. The
@@ -97,7 +97,7 @@ struct StopShortcutTests {
     private func look(_ look: Look) throws {
         switch look {
         case .menuOpens:
-            let menu = try #require(overlay.menuItems[0].menu)
+            let menu = try #require(overlay.menu.menu.items[0].menu)
             menu.delegate?.menuNeedsUpdate?(menu)
         case .personIsBack: overlay.renewStopShortcut()
         }
@@ -187,9 +187,9 @@ struct StopShortcutTests {
         registrar.taken = Set(Self.candidates)
         overlay.follow()
         harness.showEngine()
-        #expect(overlay.menuItems[0].subtitle == warning)
+        #expect(overlay.menu.menu.items[0].subtitle == warning)
         registrar.taken = [Self.candidates[0]]
         overlay.renewStopShortcut()
-        #expect(overlay.menuItems[0].subtitle == "No agent is connected.")
+        #expect(overlay.menu.menu.items[0].subtitle == "No agent is connected.")
     }
 }

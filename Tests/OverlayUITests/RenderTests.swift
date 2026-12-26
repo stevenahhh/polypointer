@@ -31,12 +31,12 @@ struct RenderTests {
 
     private func action(
         _ language: String, _ texts: Surroundings? = nil, label: String? = nil, names: [String] = [], intent: IntentKind = .click,
-        reason: ConfirmationReason = .risk(.risky), textsChanged: Bool = false, isNotProven: Bool = false
+        reason: ConfirmationReason = .risk(.risky), textsChanged: Bool = false
     ) -> PromptSubject {
         let typical = language == "ko" ? ["홍길동", "디자인팀", "2026년 하반기 제안서"] : ["Alice Kim", "Design team", "Proposal 2026"]
         return .action(Fixture.request(
             label: label ?? (language == "ko" ? "삭제" : "Delete"), names: names, intent: intent, reason: reason,
-            surroundings: texts ?? Surroundings(typical), textsChanged: textsChanged, isNotProven: isNotProven
+            surroundings: texts ?? Surroundings(typical), textsChanged: textsChanged
         ))
     }
 
@@ -50,9 +50,6 @@ struct RenderTests {
                 prompt(action($0), $0, state: PromptState(isSettled: true, refusedClicks: 1, waiting: 2))
             },
             Picture.row("Click with an unknown effect", "prompt-unclassified") { prompt(action($0, reason: .risk(.unclassified)), $0) },
-            Picture.row("Not proven what the target does", "prompt-not-proven") {
-                prompt(action($0, reason: .risk(.unclassified), isNotProven: true), $0)
-            },
             Picture.row("A hidden value, four texts left out", "prompt-left-out") {
                 let texts = $0 == "ko" ? ["금액: 50,000원", "비밀번호", "받는 사람: 홍길동"] : ["Amount: 50,000", "PIN", "To: Alice Kim"]
                 return prompt(action($0, Surroundings(texts, hiddenValues: [1], leftOut: 4), label: $0 == "ko" ? "이체" : "Transfer"), $0)
@@ -61,7 +58,6 @@ struct RenderTests {
                 prompt(action($0, names: $0 == "ko" ? ["저장", "계정 삭제", "모두에게 전송"] : ["Save", "Delete account", "Send to everyone"]), $0)
             },
             Picture.row("Asked again after changed texts", "prompt-again") { prompt(action($0, textsChanged: true), $0) },
-            Picture.row("Click with the person's pointer", "prompt-pointer") { prompt(action($0, reason: .pointerTakeover), $0) },
             Picture.row("Drag in the agent browser", "prompt-drag") {
                 prompt(action($0, intent: .html5Drag, reason: .risk(.unclassified)), $0)
             },
@@ -79,33 +75,21 @@ struct RenderTests {
             Picture.row("Resume without a stop shortcut", "prompt-resume-no-shortcut") {
                 prompt(.resume(after: .macSlept), $0, hasStopShortcut: false)
             },
-            Picture.row("Clicks again in a paused app", "prompt-paused") { prompt(.pausedApp(Fixture.pausedApp), $0) },
-            Picture.row("The same, if the person may have done it", "prompt-paused-either") {
-                prompt(.pausedApp(Fixture.paused("Editor", .windowCameForward, mayBePerson: true)), $0)
-            },
-            Picture.row("The same, if nobody could tell", "prompt-paused-unknown") { prompt(.pausedApp(Fixture.paused("Editor", .notKnown)), $0) },
-            Picture.row("The same, with a name that poses as the prompt", "prompt-paused-pose") {
-                prompt(.pausedApp(Fixture.paused(AppTextsTests.posing(in: $0)[1])), $0)
-            },
             Picture.row("Resume after a stop, larger text", "prompt-resume-larger") { prompt(.resume(after: .humanStop), $0, scale: 1.3) },
             Picture.row("Resume after a stop, Increase Contrast", "prompt-resume-contrast", appearances: Picture.increasedContrast) {
                 prompt(.resume(after: .humanStop), $0, isStrong: true)
-            },
-            Picture.row("Clicks again in a paused app, larger text", "prompt-paused-larger") { prompt(.pausedApp(Fixture.pausedApp), $0, scale: 1.3) },
-            Picture.row("Clicks again in a paused app, Increase Contrast", "prompt-paused-contrast", appearances: Picture.increasedContrast) {
-                prompt(.pausedApp(Fixture.pausedApp), $0, isStrong: true)
             },
         ])
     }
 
     @Test func promptsWithUnusualTextsFitThem() throws {
         let takeover = ConfirmationRequest(
-            seat: Fixture.seat(0), window: Fixture.window, intent: .click, reason: .pointerTakeover, label: Self.longKorean
+            seat: Fixture.seat(0), window: Fixture.window, intent: .click, reason: .risk(.unclassified), label: Self.longKorean
         )
         let long = Surroundings([Self.longKorean, String(repeating: "W", count: 500), LongClusterTests.hostile[3]])
         try Picture.sheet("prompts-unusual", rows: [
             Picture.row("No texts around the target", "prompt-empty") { prompt(action($0, Surroundings.none), $0) },
-            Picture.row("The texts are unknown", "prompt-unknown") { prompt(action($0, .unknown, reason: .pointerTakeover), $0) },
+            Picture.row("The texts are unknown", "prompt-unknown") { prompt(action($0, .unknown, reason: .risk(.unclassified)), $0) },
             Picture.row("Texts that pose as the prompt", "prompt-hostile") {
                 prompt(action($0, Surroundings(AppTextsTests.posing(in: $0))), $0)
             },
@@ -183,7 +167,7 @@ struct RenderTests {
         }
         func tallest(_ language: String, names: [String] = []) -> PromptSubject {
             let texts = Surroundings(["Alice Kim", "Design team", "Proposal 2026"], leftOut: 4)
-            return action(language, texts, label: Self.endings(language)[0], names: names, reason: .pointerTakeover, textsChanged: true, isNotProven: true)
+            return action(language, texts, label: Self.endings(language)[0], names: names, reason: .risk(.unclassified), textsChanged: true)
         }
         try Picture.sheet("prompts-long-names", rows: [
             Picture.row("The dangerous word stands at the end", "prompt-ending") { prompt(one($0), $0, title: Self.longKorean) },
@@ -212,7 +196,7 @@ struct RenderTests {
             let controls = isKorean ? ["이체", "수취인 저장", "영수증 인쇄"] : ["Transfer", "Save recipient", "Print receipt"]
             return action(
                 language, Surroundings(texts, leftOut: 1), label: controls[0], names: Array(controls.prefix(names)),
-                reason: isTall ? .pointerTakeover : .risk(.risky), textsChanged: isTall, isNotProven: isTall
+                reason: isTall ? .risk(.unclassified) : .risk(.risky), textsChanged: isTall
             )
         }
         func small(_ subject: PromptSubject, _ language: String) -> NSView {
@@ -240,8 +224,8 @@ struct RenderTests {
         /// Asked again it has every reason that can stand above the box.
         func takeover(again: Bool, names: [String] = []) -> PromptSubject {
             .action(Fixture.request(
-                label: raw, names: names, reason: .pointerTakeover,
-                surroundings: Surroundings([raw, raw, raw], hiddenValues: [2], leftOut: 12), textsChanged: again, isNotProven: again
+                label: raw, names: names, reason: .risk(.unclassified),
+                surroundings: Surroundings([raw, raw, raw], hiddenValues: [2], leftOut: 12), textsChanged: again
             ))
         }
         let app = PromptSubject.newApp(Fixture.app(.team(identifier: raw, team: raw), name: raw, path: raw))

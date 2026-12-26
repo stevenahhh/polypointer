@@ -42,7 +42,7 @@ struct OverlayTests {
         #expect(surface.isClosed)
         #expect(harness.cursors.surface(slot: 0) == nil)
         #expect(overlay.activity.displayLinks == 0)
-        #expect(!harness.overlay.menuItems.contains { $0.identifier == MenuPart.agent })
+        #expect(!harness.overlay.menu.menu.items.contains { $0.identifier == MenuPart.agent })
     }
 
     @Test func aRenamedSeatShowsItsNewName() {
@@ -128,7 +128,7 @@ struct OverlayTests {
         overlay.follow()
         let asked = harness.control.asked
         try await asked.wait()
-        let menu = try #require(overlay.menuItems[0].menu)
+        let menu = try #require(overlay.menu.menu.items[0].menu)
         menu.delegate?.menuNeedsUpdate?(menu)
         try await asked.wait(for: 2)
         let request = try await harness.prompt.ask()

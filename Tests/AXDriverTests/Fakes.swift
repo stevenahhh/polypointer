@@ -223,6 +223,7 @@ final class FakeApp: AccessibilityCalls, WindowLocating {
         var match: WindowMatch<AXWindow> = .one(FakeApp.window(FakeApp.root))
         /// Whether the leased window exists, and whether it is a tab that is not selected.
         var isListed = true
+        var isWaitingToBeShown = false
         var isUnselectedTab = false
         var onPress: @Sendable (Int32, inout State) -> Void = { _, _ in }
         /// Replaces what a set does.
@@ -540,6 +541,7 @@ final class FakeApp: AccessibilityCalls, WindowLocating {
     }
 
     func isListed(_ window: WindowRef) -> Bool { change { $0.isListed } }
+    func isWaitingToBeShown(_ window: WindowRef) -> Bool { change { $0.isWaitingToBeShown } }
     func isUnselectedTab(_ window: WindowRef) async -> Bool { change { $0.isUnselectedTab } }
 }
 

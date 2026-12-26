@@ -55,47 +55,6 @@ private func permit(_ validity: ScriptedValidity, textsMustBeUnchanged: Bool = f
     #expect(validity.eventChecks == 0)
 }
 
-@Test func aStopIsAnnouncedOnceAndOnlyToWhoeverStillWatches() {
-    let validity = ScriptedValidity(), check = permit(validity).stopCheck, told = Mutex<[String]>([])
-    func watch(_ name: String) -> StopWatch { check.whenStopped { told.withLock { $0.append(name) } } }
-    let kept = watch("kept"), ended = watch("ended")
-    _ = watch("let go")
-    ended.end()
-    validity.stopSignal.raise()
-    #expect(check.isStopped)
-    #expect(told.withLock { $0 } == ["kept"])
-    validity.stopSignal.raise()
-    let late = watch("late")
-    #expect(told.withLock { $0 } == ["kept", "late"])
-    withExtendedLifetime((kept, late)) {}
-}
-
-/// What a watch keeps is let go with it, and that can be the last reference to another watch of the same permit.
-@Test func aWatchThatHoldsAnotherOneCanEnd() async {
-    await #expect(processExitsWith: .success) {
-        final class Holder: Sendable {
-            let watch: StopWatch
-            init(_ watch: StopWatch) { self.watch = watch }
-        }
-        let signal = StopSignal()
-        var holder: Holder? = Holder(StopWatch(signal) {})
-        let outer = StopWatch(signal) { [holder] in _ = holder }
-        holder = nil
-        outer.end()
-    }
-}
-
-/// The epoch moves before the signal is raised, and somebody can begin to watch in between.
-@Test func aStopThatWasNotAnnouncedYetIsToldAtOnceAndNotAgain() {
-    let validity = ScriptedValidity(), check = permit(validity).stopCheck, told = Mutex(0)
-    validity.advanceEpoch()
-    let watch = check.whenStopped { told.withLock { $0 += 1 } }
-    #expect(told.withLock { $0 } == 1)
-    validity.stopSignal.raise()
-    #expect(told.withLock { $0 } == 1)
-    withExtendedLifetime(watch) {}
-}
-
 @Test func permitForwardsTheEnginesVerdict() throws {
     try permit(ScriptedValidity()).authorize(texts: .compared)
     #expect(throws: ActionError.deadline) { try permit(ScriptedValidity(failure: .deadline)).authorize(texts: .compared) }

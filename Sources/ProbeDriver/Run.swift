@@ -118,10 +118,6 @@ enum Run {
         }
     }
 
-    nonisolated static func removeRunFile(_ name: String) {
-        if let runDirectory { unlink("\(runDirectory)/\(name)") }
-    }
-
     /// Waits for gui-run to create a run file, watching the directory instead of polling.
     /// True at once without a run directory (a run that gui-run did not start).
     static func waitForRunFile(_ name: String, timeout: Double) async -> Bool {
@@ -180,13 +176,4 @@ enum Run {
         return ExitCode.notImplemented
     }
 
-    /// Test hook: POLY_STALL_MAIN_MS blocks the main thread once, to prove the abort path does
-    /// not depend on it. It can only make a run fail or abort.
-    static func stallMainIfRequested() {
-        guard let ms = ProcessInfo.processInfo.environment["POLY_STALL_MAIN_MS"].flatMap({ Int($0) }), ms > 0 else {
-            return
-        }
-        say("stalling the main thread for \(ms) ms (POLY_STALL_MAIN_MS)")
-        Thread.sleep(forTimeInterval: Double(ms) / 1000)
-    }
 }

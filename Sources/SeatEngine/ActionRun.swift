@@ -22,7 +22,6 @@ extension SeatEngine {
         }
 
         var approvedRisk: RiskAssessment?
-        var approvedTakeover: RiskAssessment?
         var prompts = 0
         var skipped: Set<BackendKind> = []
         var refusal: Refusal?
@@ -51,8 +50,7 @@ extension SeatEngine {
             }
             let assessed = RiskAssessment(
                 level: max(resolved.level, declaredRisk), label: resolved.label, names: resolved.names, identity: resolved.identity,
-                surroundings: resolved.surroundings, isNotProven: resolved.isNotProven, isUnnamed: resolved.isUnnamed,
-                saves: resolved.saves, site: resolved.site, pageLoad: resolved.pageLoad, followsLink: resolved.followsLink
+                surroundings: resolved.surroundings, isUnnamed: resolved.isUnnamed, saves: resolved.saves
             )
 
             target = assessed.identity.map { LateTarget(window: window, intent: intent.kind, identity: $0) }
@@ -67,8 +65,6 @@ extension SeatEngine {
             guard let (context, mark) = admitted, context.proximity != .sameWindow else {
                 return finish(.refused(.wouldDivertHumanInput))
             }
-            // An answer about links ends as soon as another page, or another load of this one, is seen.
-            if let load = assessed.pageLoad { keepLinks(in: load, for: seat) }
             if let ruledOut = resolved.refusal {
                 // Typing can set off what inserting the same text does not, so the one backend that would act is
                 // rated by itself. A fallback to another one is refused here again.
@@ -79,7 +75,7 @@ extension SeatEngine {
                 (rated, mayRateForOne) = (choice.kind, false)
                 continue
             }
-            if let basis = approvedRisk ?? approvedTakeover {
+            if let basis = approvedRisk {
                 guard let identity = assessed.identity, identity == basis.identity,
                       assessed.surroundings.stillShows(basis.surroundings)
                 else {
@@ -90,12 +86,6 @@ extension SeatEngine {
                 }
             }
 
-            // Only here, after the checks for a stop and the lease, so that an answer never outlives them.
-            if let approvedRisk, approvedRisk.linkSite != nil, let load = approvedRisk.pageLoad, assessed.pageLoad == load {
-                allowLinks(in: load, for: seat)
-            }
-            let isAllowedLink = assessed.linkSite != nil && assessed.pageLoad.map { mayFollowLinks(in: $0, seat) } ?? false
-
             // Nobody is asked to approve what no backend can do.
             var unoffered = refusal
             if assessed.level > .safe, chooseBackend(intent, context: context, skipping: skipped, refusal: &unoffered) == nil {
@@ -105,7 +95,7 @@ extension SeatEngine {
             // An approval of an unknown target could never be honored, so neither prompt asks for one.
             // The same holds for a risky action whose surroundings cannot be read.
             let mayPrompt = assessed.identity != nil && prompts < EngineLimits.maxPromptsPerAction
-            if assessed.level > .safe, !isAllowedLink, !(approvedRisk.map { $0.covers(assessed) } ?? false) {
+            if assessed.level > .safe, !(approvedRisk.map { $0.covers(assessed) } ?? false) {
                 // An approval of it went unused before, and would again.
                 if let target, tooLate.contains(target) { return finish(.refused(.lookTooOld)) }
                 var ignored: Refusal?
@@ -117,7 +107,7 @@ extension SeatEngine {
                 guard mayPrompt else { return finish(.refused(.staleElement)) }
                 guard assessed.surroundings.texts != nil else { return finish(.refused(.surroundingsUnknown)) }
                 prompts += 1
-                let reason = assessed.linkSite.map { ConfirmationReason.followLinks(site: $0) } ?? .risk(assessed.level)
+                let reason = ConfirmationReason.risk(assessed.level)
                 switch await confirm(reason, target: assessed, context: context, intent: intent, action: action) {
                 case .approved: approvedRisk = assessed
                 case .denied: return finish(.denied(reason))
@@ -134,19 +124,6 @@ extension SeatEngine {
                 rated = nil
                 continue
             }
-            if choice.plan == .takeOverPointer, approvedTakeover == nil {
-                guard mayPrompt else { return finish(.refused(.staleElement)) }
-                prompts += 1
-                switch await confirm(.pointerTakeover, target: assessed, context: context, intent: intent, action: action) {
-                case .approved: approvedTakeover = assessed
-                case .denied, .deniedBefore:
-                    skipped.insert(choice.kind)
-                    refusal = refusal ?? .needsPointerTakeover
-                case .interrupted(let cause): return stopped(cause)
-                }
-                continue
-            }
-
             let kind = choice.kind
             let backend = choice.backend
             action.validity.arm(since: mark, fits: Self.guardFit(
@@ -156,7 +133,7 @@ extension SeatEngine {
             let deadline = clock.now + limits.actionTimeout
             let validity = action.validity
             let plan = choice.plan
-            let textsMustBeUnchanged = approvedRisk != nil || approvedTakeover != nil || assessed.saves
+            let textsMustBeUnchanged = approvedRisk != nil || assessed.saves
             var raced = await bounded(action, until: deadline) { () -> Result<Delivery, ActionError> in
                 let permit = ActionPermit(
                     seat: seat, window: window, guardPlan: plan, epoch: validity.epoch, deadline: deadline,
@@ -269,7 +246,7 @@ extension SeatEngine {
     ) async -> Confirmation {
         let request = ConfirmationRequest(
             seat: context.seat, window: context.window, intent: intent.kind, reason: reason, label: target.label,
-            names: target.names, surroundings: target.surroundings, isNotProven: target.isNotProven, isUnnamed: target.isUnnamed,
+            names: target.names, surroundings: target.surroundings, isUnnamed: target.isUnnamed,
             textsChangedAfterApproval: takeUnused(
                 UnusedApproval(window: context.window, intent: intent.kind, label: target.label), for: context.seat
             )
@@ -293,8 +270,6 @@ extension SeatEngine {
         case .lookTooOld: .lookTooOld
         case .commandGoesElsewhere: .commandGoesElsewhere
         case .otherControl: .otherControl
-        case .ignoresBackgroundClicks: .ignoresBackgroundClicks
-        case .clicksDisturbedPerson: .clicksDisturbedPerson
         case .windowTooLarge: .windowTooLarge
         case .noAnswer: .noAnswer
         case .tabNotSelected: .tabNotSelected
@@ -318,15 +293,10 @@ extension SeatEngine {
 }
 
 private extension RiskAssessment {
-    /// The site when nothing but following a link is asked. What the agent itself calls risky asks every time.
-    var linkSite: String? { followsLink && level == .unclassified ? site : nil }
-
     /// An approval of `self` also covers `other` when it is the same target, shown with the same
     /// label, at the same or a lower level. That includes a fallback to another backend, for example
-    /// from inserted text to key events, because the prompt would have been the same. An approval that did not
-    /// tell the person that the target is not proven does not count once it is not.
+    /// from inserted text to key events, because the prompt would have been the same.
     func covers(_ other: RiskAssessment) -> Bool {
         identity != nil && identity == other.identity && label == other.label && names == other.names && level >= other.level
-            && (isNotProven || !other.isNotProven)
     }
 }

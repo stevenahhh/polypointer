@@ -11,12 +11,12 @@ struct MenuTests {
 
     @Test func theMenuSaysWhenTheStateIsUnknown() {
         #expect(harness.titles.first == "Checking whether agents can act")
-        #expect(overlay.menuItems[1].isEnabled)
-        #expect(!overlay.menuItems[2].isEnabled)
+        #expect(overlay.menu.menu.items[1].isEnabled)
+        #expect(!overlay.menu.menu.items[2].isEnabled)
     }
 
     @Test func theMenuShowsWhatEachSeatDoesAndWhere() {
-        #expect(!overlay.menuItems.contains { $0.identifier == MenuPart.agent })
+        #expect(!overlay.menu.menu.items.contains { $0.identifier == MenuPart.agent })
         harness.apply(.opened(seat))
         #expect(harness.details == ["No window yet"])
         harness.apply(.leased(seat, Fixture.window))
@@ -32,7 +32,7 @@ struct MenuTests {
     @Test func anAgentStandsInTheMenuAsAtItsCursor() throws {
         harness.directory.names[Fixture.seat(1)] = "Research"
         for slot in 0..<2 { harness.apply(.opened(Fixture.seat(slot))) }
-        let rows = overlay.menuItems.filter { $0.identifier == MenuPart.agent }
+        let rows = overlay.menu.menu.items.filter { $0.identifier == MenuPart.agent }
         #expect(rows.map(\.title) == ["Agent 1", "2 \u{2068}Research\u{2069}"])
         #expect(rows.allSatisfy { $0.isEnabled && $0.action == nil && $0.image != nil })
     }
@@ -48,7 +48,7 @@ struct MenuTests {
         harness.apply(.opened(seat))
         harness.apply(.leased(seat, Fixture.window))
         harness.apply(.finished(Fixture.receipt(seat, outcome)))
-        let row = try #require(overlay.menuItems.first { $0.identifier == MenuPart.agent })
+        let row = try #require(overlay.menu.menu.items.first { $0.identifier == MenuPart.agent })
         #expect(row.subtitle == detail)
         #expect(row.toolTip == (hasPlaceApart ? "\u{2068}Editor\u{2069}, \u{2068}Notes\u{2069}" : nil))
     }
@@ -132,12 +132,12 @@ struct MenuTests {
     }
 
     @Test func stopAndResumeNeverChangePlace() {
-        let fixed = Array(overlay.menuItems.prefix(3))
+        let fixed = Array(overlay.menu.menu.items.prefix(3))
         #expect(fixed.map(\.isEnabled) == [true, true, false])
         harness.apply(.opened(seat))
         harness.apply(.inputStuck(Fixture.window, unreleased: [.cdp]))
         harness.apply(.stopped(epoch: 1))
-        #expect(Array(overlay.menuItems.prefix(3)) == fixed)
+        #expect(Array(overlay.menu.menu.items.prefix(3)) == fixed)
         #expect(fixed.map(\.isEnabled) == [true, true, true])
         harness.apply(.resumed)
         #expect(fixed.map(\.isEnabled) == [true, true, false])
@@ -171,7 +171,7 @@ struct MenuTests {
     }
 
     @Test func theFirstRowSaysThatAQuestionWaitsAndHowManyAgentsThereAre() async throws {
-        func status() -> [String?] { [overlay.menuItems[0].title, overlay.menuItems[0].subtitle] }
+        func status() -> [String?] { [overlay.menu.menu.items[0].title, overlay.menu.menu.items[0].subtitle] }
         harness.showEngine()
         #expect(status() == ["Agents can act", "No agent is connected."])
         harness.apply(.opened(seat))
@@ -215,7 +215,7 @@ struct MenuTests {
         #expect(harness.titles.contains("Quit and reopen this app"))
         #expect(harness.details.contains { $0.contains("Editor") && $0.contains("Notes") })
         harness.directory.windows = [:]
-        overlay.menuItems[0].menu?.update()
+        overlay.menu.menu.items[0].menu?.update()
         harness.apply(.opened(seat))
         #expect(!harness.titles.contains("Quit and reopen this app"))
     }
@@ -231,11 +231,11 @@ struct MenuTests {
         other.registrar.taken = Set(candidates)
         other.overlay.follow()
         #expect(other.registrar.registered == nil)
-        #expect(other.overlay.menuItems[1].title == "Stop All Agents")
+        #expect(other.overlay.menu.menu.items[1].title == "Stop All Agents")
         #expect(other.titles.contains("No stop shortcut"))
         // Once agents can act the first row says it, and nothing says it twice.
         other.showEngine()
-        #expect(other.overlay.menuItems[0].subtitle == "The stop shortcut does not work. Stop from this menu.")
+        #expect(other.overlay.menu.menu.items[0].subtitle == "The stop shortcut does not work. Stop from this menu.")
         #expect(!other.titles.contains("No stop shortcut"))
     }
 }

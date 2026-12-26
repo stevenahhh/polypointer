@@ -64,10 +64,6 @@ public struct HumanFocusLog: Sendable {
 /// - A change is in the trail as soon as the system's notification of it was handled. A visit to a
 ///   window stays in the trail after the human left it.
 /// - From a notification until the new window is identified, the focus is `unknown`.
-/// - During a guard's focus borrow the trail shows the human's window (the one the guard
-///   restores), never the borrowed one.
-/// - During a takeover of the pointer that the human approved, the trail shows where the human was when it
-///   started, because its clicks can move the focus. The guard ends it at the first input of the human.
 /// - Reads are synchronous, never wait for another process and are safe from any thread. The
 ///   source is kept current by observers, never by polling.
 ///

@@ -1,7 +1,5 @@
 import AXDriver
-import EventDriver
 import Foundation
-import GuardKit
 import MCPHost
 import OverlayUI
 import SeatCore
@@ -18,59 +16,14 @@ struct Drivers: Sendable {
     var guardPolicy: any GuardPolicy = VerifyOnlyGuardPolicy()
     /// Hears of every window that an agent gave up or lost, once every release of its input has returned.
     var windowVacated: @Sendable (WindowRef) -> Void = { _ in }
-    var browser: AgentBrowser?
-    /// Which apps get no more clicks, why, and the way to allow them again. Nil while clicks by events are off.
-    var eventMemory: EventMemory?
-    /// The gated features whose code is part of this build.
-    var gated: Set<Gate> = []
 
-    /// The browser driver adds its own. Drivers that read or watch use the services and the clock of the engine. Whether events
-    /// are sent comes from `report` and from nothing else.
-    static func included(
-        services: SystemServices, clock: any EngineClock, report: CapabilityReport = .bundled(),
-        startWatchdog: (_ tag: Int64) -> (any HoldReporting)? = { startOwnWatchdog($0) }
-    ) -> Drivers {
+    /// Drivers that read or watch use the services and the clock of the engine.
+    static func included(services: SystemServices, clock: any EngineClock) -> Drivers {
         let accessibility = AccessibilityDriver(services: services, clock: clock)
-        var drivers = Drivers(backends: [accessibility], readers: [AccessibilityReader(driver: accessibility)])
-        drivers.addEvents(
-            EventPermission(report: report), accessibility, services: services, clock: clock, startWatchdog: startWatchdog)
-        return drivers
-    }
-
-    /// Only if `permission` allows it and a watchdog runs that would let go of a button if this app died.
-    mutating func addEvents(
-        _ permission: EventPermission, _ accessibility: AccessibilityDriver, services: SystemServices, clock: any EngineClock,
-        startWatchdog: (_ tag: Int64) -> (any HoldReporting)?
-    ) {
-        let tag = Int64.random(in: 1...Int64.max)
-        guard permission.clicks, let watchdog = startWatchdog(tag) else { return }
-        let driver = EventDriver(
-            permission: permission, targets: AccessibilityEventTargets(driver: accessibility), services: services, holds: watchdog,
-            tag: tag, clock: clock
-        )
-        backends.append(driver)
-        eventMemory = driver.memory
-        gated.insert(.otherAppFirstMouseClick)
-    }
-
-    private static func startOwnWatchdog(_ tag: Int64) -> (any HoldReporting)? {
-        let program = Bundle.main.bundleURL.appending(path: "Contents/Helpers/FocusWatchdog")
-        return try? WatchdogLink.start(program, tag: tag, clock: SystemEngineClock())
+        return Drivers(backends: [accessibility], readers: [AccessibilityReader(driver: accessibility)])
     }
 
     func reader(of window: WindowRef) -> (any WindowReader)? { readers.first { $0.reads(window) } }
-}
-
-extension PausedApp {
-    init(_ pause: EventPause) {
-        let change: Change = switch pause.change {
-        case .appCameForward: .appCameForward
-        case .otherAppCameForward: .otherAppCameForward
-        case .windowCameForward: .windowCameForward
-        case .notKnown: .notKnown
-        }
-        self.init(identifier: pause.app, name: pause.appName, change: change, mayBePerson: pause.cause == .personOrClick)
-    }
 }
 
 /// What the app needs from a driver besides acting.
@@ -104,7 +57,7 @@ enum TargetAnswer: Sendable {
 struct TargetFacts: Sendable {
     enum Form: Sendable {
         case none, unknown
-        case known(asksPassword: Bool?, asksPayment: Bool?, defaultButtonLabel: String?, opensAddress: Bool? = nil)
+        case known(asksPassword: Bool?, asksPayment: Bool?, defaultButtonLabel: String?)
     }
 
     var identity: String
@@ -128,13 +81,6 @@ struct TargetFacts: Sendable {
     var form = Form.unknown
     /// The other controls that the same press sets off, all of them; empty only when the driver looked.
     var alsoActs: [TargetFacts]?
-    /// Only from a driver that works by proof.
-    var unproven: RiskTarget.Unproven?
-    var site: String?
-    var onlyOpensLink = false
-    var linkAddress: String?
-    var linkTitle: String?
-    var pageLoad: String?
 }
 
 extension TargetFacts {
@@ -161,8 +107,8 @@ extension RiskTarget {
         let form: Form? = switch facts.form {
         case .none: nil
         case .unknown: Form(asksPassword: true, asksPayment: true, defaultButtonLabel: nil)
-        case .known(let password, let payment, let button, let opensAddress):
-            Form(asksPassword: password ?? true, asksPayment: payment ?? true, defaultButtonLabel: button, opensAddress: opensAddress ?? false)
+        case .known(let password, let payment, let button):
+            Form(asksPassword: password ?? true, asksPayment: payment ?? true, defaultButtonLabel: button)
         }
         self.init(
             identity: facts.identity, role: facts.role, roleOrigin: facts.roleOrigin ?? .page,
@@ -171,9 +117,8 @@ extension RiskTarget {
             inItem: facts.inItem.map { $0 ? .yes : .no } ?? .unknown,
             inDialogOrBar: facts.inDialogOrBar.map { $0 ? .yes : .no } ?? .unknown,
             isSecure: facts.isSecure ?? true, isDefaultButton: facts.isDefaultButton ?? true, submitsForm: facts.submitsForm ?? true,
-            form: form, alsoActs: facts.alsoActs?.map { RiskTarget($0) }, unproven: facts.unproven,
-            mayBeSecret: facts.mayBeSecret, surroundingsWithValues: facts.surroundingsWithValues,
-            site: facts.site, onlyOpensLink: facts.onlyOpensLink, linkAddress: facts.linkAddress, linkTitle: facts.linkTitle, pageLoad: facts.pageLoad
+            form: form, alsoActs: facts.alsoActs?.map { RiskTarget($0) },
+            mayBeSecret: facts.mayBeSecret, surroundingsWithValues: facts.surroundingsWithValues
         )
     }
 }

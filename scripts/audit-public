@@ -56,7 +56,7 @@ RESERVED_DOMAINS = ("example.com", "example.org", "example.net")
 RESERVED_SUFFIXES = (".test", ".example", ".invalid", ".localhost")
 # Invented example paths that tests and documents may contain, each exactly as it stands here. Anything
 # else under /Users or /home names a person's home directory. This repository's own history holds the
-# second as a literal (commit 38592b8, in the self-test of scripts/agent-test); it belongs to nobody.
+# second as a literal (commit 38592b8); it belongs to nobody.
 ALLOWED_HOME_PATHS = ("/Users/Shared", "/Users/someone", "/Users/example", "/Users/x")
 
 # The slashes may be escaped as in JSON, and the name may be any UTF-8 text.

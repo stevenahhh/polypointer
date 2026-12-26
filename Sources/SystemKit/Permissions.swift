@@ -2,7 +2,7 @@ import ApplicationServices
 import CoreGraphics
 
 public enum Permission: Hashable, Sendable, CaseIterable {
-    case accessibility, inputMonitoring, screenRecording
+    case accessibility, screenRecording
 }
 
 public struct Permissions: Sendable {
@@ -27,7 +27,6 @@ public struct Permissions: Sendable {
     private static func preflight(_ permission: Permission) -> Bool {
         switch permission {
         case .accessibility: AXIsProcessTrusted()
-        case .inputMonitoring: CGPreflightListenEventAccess()
         case .screenRecording: CGPreflightScreenCaptureAccess()
         }
     }
@@ -36,7 +35,6 @@ public struct Permissions: Sendable {
         switch permission {
         // The value of kAXTrustedCheckOptionPrompt, a global that Swift 6 rejects as shared mutable state.
         case .accessibility: AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
-        case .inputMonitoring: CGRequestListenEventAccess()
         case .screenRecording: CGRequestScreenCaptureAccess()
         }
     }

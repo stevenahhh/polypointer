@@ -7,10 +7,10 @@
 import PackageDescription
 
 let drivers: [Target.Dependency] = [
-    "AXDriver", "CaptureDriver", "CDPDriver", "EventDriver", "HIDPointers",
+    "AXDriver", "CaptureDriver",
 ]
 let nonDriverLibraries: [Target.Dependency] = [
-    "SeatCore", "SeatEngine", "SystemKit", "GuardKit", "OverlayUI", "MCPHost",
+    "SeatCore", "SeatEngine", "SystemKit", "OverlayUI", "MCPHost",
 ]
 
 // The random lists of AXDriverTests run mostly in these two targets and need four times the CPU time when
@@ -27,8 +27,7 @@ let libraries: [Target] = [
     ),
     .target(
         name: "SystemKit",
-        dependencies: ["SeatCore"],
-        resources: [.copy("Resources/capabilities.json")]
+        dependencies: ["SeatCore"]
     ),
     .target(
         name: "MCPHost",
@@ -42,18 +41,13 @@ let libraries: [Target] = [
         dependencies: ["SeatCore", "SeatEngine"],
         resources: [.process("Resources")]
     ),
-    .target(name: "GuardKit", dependencies: ["SeatCore", "SystemKit"]),
     .target(name: "AXDriver", dependencies: ["SeatCore", "SystemKit"], swiftSettings: optimizedInDebug),
     .target(name: "CaptureDriver", dependencies: ["SeatCore", "SystemKit"]),
-    .target(name: "CDPDriver", dependencies: ["SeatCore", "SystemKit"]),
-    .target(name: "EventDriver", dependencies: ["SeatCore", "SystemKit", "GuardKit"]),
-    .target(name: "HIDPointers", dependencies: ["SeatCore", "SystemKit"]),
 ]
 
 let executables: [Target] = [
     .executableTarget(name: "PolypointerApp", dependencies: nonDriverLibraries + drivers),
     .executableTarget(name: "SeatRelay", dependencies: ["SeatCore"]),
-    .executableTarget(name: "FocusWatchdog", dependencies: ["GuardKit"]),
     .executableTarget(name: "ProbeTarget"),
     .executableTarget(name: "ProbeDriver", dependencies: nonDriverLibraries + drivers),
 ]
@@ -88,7 +82,6 @@ let package = Package(
     products: [
         .executable(name: "PolypointerApp", targets: ["PolypointerApp"]),
         .executable(name: "SeatRelay", targets: ["SeatRelay"]),
-        .executable(name: "FocusWatchdog", targets: ["FocusWatchdog"]),
         .executable(name: "ProbeTarget", targets: ["ProbeTarget"]),
         .executable(name: "ProbeDriver", targets: ["ProbeDriver"]),
     ],

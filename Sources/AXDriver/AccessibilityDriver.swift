@@ -8,6 +8,8 @@ protocol WindowLocating: Sendable {
     func match(_ window: WindowRef) throws -> WindowMatch<AXWindow>
     /// Whether the window exists, shown or not. True also when that is not known.
     func isListed(_ window: WindowRef) -> Bool
+    /// Whether it is listed off screen and no match ever found it on screen.
+    func isWaitingToBeShown(_ window: WindowRef) -> Bool
     /// It takes a turn on the lane of the process, so never ask while holding one.
     func isUnselectedTab(_ window: WindowRef) async -> Bool
 }
@@ -71,19 +73,17 @@ public final class AccessibilityDriver: Sendable {
     let makesWindowMain: Bool
     let references = References()
     let steps = StepsInFlight()
-    let trail: EventTrail?
 
     /// `focus` and the services must be the ones the engine uses.
-    public convenience init(services: SystemServices, clock: any EngineClock, trail: EventTrail? = nil) {
+    public convenience init(services: SystemServices, clock: any EngineClock) {
         self.init(
-            calls: LiveAccessibilityCalls(), windows: services.catalog, focus: services.focus, lanes: services.lanes, clock: clock, trail: trail)
+            calls: LiveAccessibilityCalls(), windows: services.catalog, focus: services.focus, lanes: services.lanes, clock: clock)
     }
 
     init(
         calls: any AccessibilityCalls, windows: any WindowLocating, focus: any HumanFocusSource, lanes: ProcessLanes,
-        clock: any EngineClock, limits: WindowTree.Limits = WindowTree.Limits(), makesWindowMain: Bool = false, trail: EventTrail? = nil
+        clock: any EngineClock, limits: WindowTree.Limits = WindowTree.Limits(), makesWindowMain: Bool = false
     ) {
-        self.trail = trail
         self.makesWindowMain = makesWindowMain
         self.calls = calls
         self.windows = windows
@@ -173,25 +173,20 @@ public final class AccessibilityDriver: Sendable {
     /// Finds the element again, starting at the window, and returns what it is now. `evidence` is all
     /// that `checkFingerprint` found to tell its item; the element itself is read last.
     func check(_ target: Referenced, root: AXElement, evidence: [Reading] = [], mustBeUnchanged: Bool = false) throws -> NodeContent {
-        trail?.reach(.checkPath)
         try checkPath(target, root: root)
         do {
             try checkEvidence(evidence, of: target)
         } catch Problem.stale where mustBeUnchanged {
             throw Problem.textsChanged
         }
-        trail?.reach(.checkContent)
         let content = try unlessGone { () throws(AXCallFailure) in try calls.describe(target.element).content }
-        if let part = Self.mismatch(content, target.content) {
-            trail?.reach(.checkContent, part: part)
-            throw Problem.stale
-        }
+        if Self.mismatch(content, target.content) { throw Problem.stale }
         return content
     }
 
-    /// The part that makes an element read now another one than the target was, by name.
-    static func mismatch(_ content: NodeContent, _ target: NodeContent) -> EventTrail.Part? {
-        content.unmatched(by: target) ?? (TreeOutline.isSameText(content, target) ? nil : .textDiffers)
+    /// Whether an element read now is another one than the target was.
+    static func mismatch(_ content: NodeContent, _ target: NodeContent) -> Bool {
+        !content.isSameThing(as: target) || !TreeOutline.isSameText(content, target)
     }
 
     private func readAgain(_ element: AXElement, withChildren: Bool) throws -> (NodeContent, [AXElement]?) {
@@ -213,7 +208,6 @@ public final class AccessibilityDriver: Sendable {
                 continue
             }
             guard clock.now < end else { throw Problem.tooLarge }
-            trail?.reach(.checkChildren, role: now.role)
             guard before.isOfWindowButton || children == before.children else { throw Problem.stale }
             if before.isOfWindowButton {
                 var new = children ?? []
@@ -225,7 +219,6 @@ public final class AccessibilityDriver: Sendable {
                     new += below ?? []
                 }
             }
-            trail?.reach(.checkTexts, role: now.role)
             guard TreeOutline.texts(of: now, isInPane: before.isInPane) == before.texts,
                   !now.unread.contains(.label), now.unanswered.contains(.label) == before.isNameUnanswered,
                   before.isInPane || !now.unread.contains(.value),
@@ -246,14 +239,7 @@ public final class AccessibilityDriver: Sendable {
 
     private func checkFingerprint(_ target: Referenced, at index: Int, in outline: TreeOutline) throws {
         let now = outline.fingerprint(of: index)
-        guard now.certainty != .unread else {
-            trail?.reach(.checkItem, part: outline.unreadPart(of: index) ?? .itemUnread)
-            throw Problem.stale
-        }
-        guard now == target.fingerprint else {
-            trail?.reach(.checkItem, part: .fingerprintDiffers)
-            throw Problem.stale
-        }
+        guard now.certainty != .unread, now == target.fingerprint else { throw Problem.stale }
         guard now.certainty == .known else { throw Problem.indistinct }
     }
 
@@ -346,7 +332,8 @@ public final class AccessibilityDriver: Sendable {
     func explain(_ problem: Problem, _ window: WindowRef) async -> Problem {
         guard problem == .gone || problem == .ambiguous else { return problem }
         if await windows.isUnselectedTab(window) { return .tabNotSelected }
-        return problem == .gone && windows.isListed(window) ? .notShown : problem
+        guard problem == .gone, windows.isListed(window) else { return problem }
+        return windows.isWaitingToBeShown(window) ? .otherSpace : .notShown
     }
 
     /// The element of the window. Run it on the lane.

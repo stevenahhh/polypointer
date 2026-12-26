@@ -24,34 +24,22 @@ final class FakePromptSurface: PromptSurface {
     func hide() { isVisible = false }
 }
 
-/// The system's clocks as the hardware check reads them.
+/// The clock of the prompt and the events that a device and a program send.
 final class FakeHardware: Sendable {
-    private let state = Mutex<(uptime: TimeInterval, lastClick: TimeInterval?)>((1000, nil))
+    private let state = Mutex<TimeInterval>(1000)
 
-    var policy: HardwareInputPolicy {
-        HardwareInputPolicy(
-            uptime: { self.state.withLock { $0.uptime } },
-            timeSince: { _ in self.state.withLock { state in state.lastClick.map { state.uptime - $0 } } }
-        )
-    }
+    var policy: HardwareInputPolicy { HardwareInputPolicy(uptime: { self.state.withLock { $0 } }) }
 
-    func pass(_ seconds: TimeInterval) { state.withLock { $0.uptime += seconds } }
+    func pass(_ seconds: TimeInterval) { state.withLock { $0 += seconds } }
 
-    /// Either half of a real click: the hardware input state sees it too.
+    /// Either half of a real click, with the fields that a device gives.
     func click() -> InputFacts {
-        state.withLock { state in
-            state.lastClick = state.uptime
-            return InputFacts(sourcePID: 0, sourceStateID: 1, userData: 0, timestamp: state.uptime)
-        }
+        InputFacts(sourcePID: 0, sourceStateID: 1, userData: 0, timestamp: state.withLock { $0 })
     }
 
-    /// An event whose own fields all claim to be a device's.
-    func forgedClick() -> InputFacts {
-        InputFacts(sourcePID: 0, sourceStateID: 1, userData: 0, timestamp: state.withLock { $0.uptime })
-    }
-
+    /// A click that a program posted: it carries the number of that program.
     func postedClick() -> InputFacts {
-        InputFacts(sourcePID: 4242, sourceStateID: 0, userData: 0, timestamp: state.withLock { $0.uptime })
+        InputFacts(sourcePID: 4242, sourceStateID: 0, userData: 0, timestamp: state.withLock { $0 })
     }
 }
 

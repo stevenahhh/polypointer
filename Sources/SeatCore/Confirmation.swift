@@ -7,10 +7,6 @@ public enum RiskLevel: Int, Comparable, Hashable, Sendable {
 
 public enum ConfirmationReason: Hashable, Sendable {
     case risk(RiskLevel)
-    case pointerTakeover
-    /// Whether the agent may open plain links of this site on the page in its window without further questions. The answer
-    /// ends with the lease, with a stop, and as soon as the window loads another page or this one again.
-    case followLinks(site: String)
 }
 
 public struct ConfirmationRequest: Hashable, Sendable {
@@ -26,8 +22,6 @@ public struct ConfirmationRequest: Hashable, Sendable {
     public let names: [String]
     /// The texts around the target, shown to the human with it.
     public let surroundings: Surroundings
-    /// Polypointer could not prove which control the action reaches, so even the name can be the wrong one.
-    public let isNotProven: Bool
     /// The target has no name. `label` can still say which key is pressed.
     public let isUnnamed: Bool
     /// Always true when set, and no more than this: since the agent took this window, the human approved
@@ -37,7 +31,7 @@ public struct ConfirmationRequest: Hashable, Sendable {
 
     public init(
         seat: SeatID, window: WindowRef, intent: IntentKind, reason: ConfirmationReason, label: String?,
-        names: [String] = [], surroundings: Surroundings = .unknown, isNotProven: Bool = false, isUnnamed: Bool = false,
+        names: [String] = [], surroundings: Surroundings = .unknown, isUnnamed: Bool = false,
         textsChangedAfterApproval: Bool = false
     ) {
         self.seat = seat
@@ -47,7 +41,6 @@ public struct ConfirmationRequest: Hashable, Sendable {
         self.label = label
         self.names = names
         self.surroundings = surroundings
-        self.isNotProven = isNotProven
         self.isUnnamed = isUnnamed
         self.textsChangedAfterApproval = textsChangedAfterApproval
     }

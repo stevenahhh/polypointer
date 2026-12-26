@@ -6,23 +6,8 @@ import Foundation
 
 let commands: [String: @MainActor ([String]) async -> Int32] = [
     "preflight": Preflight.run,
-    "selftest": Selftest.run,
     "sentinel": SentinelCommand.run,
-    "focus-gate": FocusGate.run,
-    "other-app-gate": OtherAppGate.run,
-    "hold-gate": HoldGate.run,
-    "browser-gate": BrowserGate.run,
-    "seize-gate": SeizeGate.run,
-    "catalog": Catalog.run,
-    "overlay": Overlay.run,
     "ax-live": AXLive.run,
-    "guard": Guard.run,
-    "capture": Capture.run,
-    "browser-e2e": BrowserE2E.run,
-    "events": Events.run,
-    "second-mouse": SecondMouse.run,
-    "accelerators": Accelerators.run,
-    "agent-host": AgentHost.run,
 ]
 
 let arguments = Array(CommandLine.arguments.dropFirst())

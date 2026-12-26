@@ -16,6 +16,7 @@ private struct ListedWindows: WindowServer {
 
 private struct NoAccessibility: AccessibilitySystem {
     func windows(pid: Int32) throws -> [AXWindow] { [] }
+    func window(of element: AXElement, pid: Int32) throws -> AXWindow { throw AXFailure(code: -1) }
     func focusedWindow(pid: Int32) throws -> AXWindow? { nil }
     func isPutAway(_ window: AXWindow, pid: Int32) -> Bool { false }
     func tabBars(of window: AXWindow) throws -> [[AXTab]] { [] }
@@ -37,6 +38,7 @@ private final class OneWindow: AccessibilitySystem {
     let closed = Mutex<(@Sendable () -> Void)?>(nil)
 
     func windows(pid: Int32) throws -> [AXWindow] { [Self.shown] }
+    func window(of element: AXElement, pid: Int32) throws -> AXWindow { Self.shown }
     func focusedWindow(pid: Int32) throws -> AXWindow? { Self.shown }
     func isPutAway(_ window: AXWindow, pid: Int32) -> Bool { false }
     func tabBars(of window: AXWindow) throws -> [[AXTab]] { [] }

@@ -125,20 +125,9 @@ private enum SignalScan {
             "case .interrupted: kill(getpid(), SIGINT)", "case .hungUp: kill(getpid(), SIGHUP)",
             "#expect(Self.stopsWhileTheMainThreadIsHeld(app.host) { kill(getpid(), SIGTERM) })", "kill(getpid(), SIGUSR1)",
         ],
-        // The object of an own child, which sends nothing once the child was waited for.
-        "Sources/ProbeDriver/Guard.swift": ["DispatchQueue.global().asyncAfter(deadline: .now() + 60) { if show.isRunning { show.terminate() } }"],
         "scripts/e2e": ["self.process.kill()"],
-        // The same, and methods named kill that go through the function.
-        "scripts/agent-test": [
-            "self.kill()", "def kill(self):", "self.process.kill()", "self.kill()", "self.kill()", "def kill(self):", "self.launcher.terminate()",
-            "host.at_end.append(lambda: [agent.process.terminate() for agent in agents])",
-        ],
-        "scripts/agent-test-cases.py": ["one.kill()", "parent.kill()"],
+        // Methods named kill that go through the function.
         "scripts/gui-run": ["app.kill()", "self.launcher.send_signal(sig)", "def kill(self):", "self.guardian.terminate()", "guardian.terminate()"],
-        // A recorder in place of the call.
-        "scripts/gui-run-cases.py": [
-            "def kill(pid, sig):", "p._kill, p._look, g.wait_exit = kill, running.get, (lambda pid, limit: pid not in running)",
-        ],
     ]
 
     /// The lines, from the first to the last.
@@ -190,7 +179,7 @@ private enum SignalScan {
                 if !finds.isEmpty, !SignalScan.functions.contains(path) { found[path] = finds }
             }
         }
-        #expect(SignalScan.functions.isSubset(of: seen) && seen.contains("scripts/gui-run") && seen.contains("Tests/GuardKitTests/WatchdogTests.swift"))
+        #expect(SignalScan.functions.isSubset(of: seen) && seen.contains("scripts/gui-run") && seen.contains("Tests/PolypointerAppTests/QuitTests.swift"))
         #expect(found == SignalScan.allowed)
     }
 }

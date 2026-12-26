@@ -156,13 +156,6 @@ class Target:
         return list(self.lines)
 
 
-class StoppedTarget(Target):
-    """One that is asked only after the stop, so its log holds what came after it."""
-
-    def __init__(self, late=0):
-        super().__init__(presses=late)
-
-
 class Agent:
     """An invented client: one button, one field, and the receipts that it is told."""
 
@@ -243,7 +236,7 @@ def the_stop():
 
         marked._kill, marked._look = record, look
         problems = []
-        e.stop([StoppedTarget(late), StoppedTarget(late)], [Acting("agent 1", stopped, after), Acting("agent 2", stopped, after)], 4242, problems)
+        e.stop([Target(presses=late), Target(presses=late)], [Acting("agent 1", stopped, after), Acting("agent 2", stopped, after)], 4242, problems)
         return problems, list(sent)
 
     try:

@@ -55,6 +55,7 @@ In this version the pointer takeover, which would move your pointer for one gest
 - Secure input, for example in a password field, hides your keys from Polypointer. The pointer takeover would not start then. The event driver does not look at secure input.
 - Open composition, such as an unfinished Korean syllable, would stop the pointer takeover too. A dead key on a plain layout cannot be seen. Nothing else checks it.
 - A short borrow of key focus in the app you use could dim its title bar for a moment. The borrow is not in the product: the guard policy refuses it.
+- A window of another Space, such as one in a full-screen app, can be read and pressed by the same rules as any other window once Polypointer has seen it on screen, and a picture of it is refused while it is not on screen. A window that was not on screen since Polypointer started answers `window_on_other_space` until you show it once, and all of this is tested with fakes only.
 - Applications that close a popover when it loses focus were not tested. A click by events makes the window it hits the main window of its app. What that does to a popover there was not measured.
 
 ## Not run by a tool
@@ -76,3 +77,4 @@ In this version the pointer takeover, which would move your pointer for one gest
 - 시험하지 않은 것은 실제 앱, 한글 텍스트, 이모지, 줄바꿈, 같은 앱에서 사용자가 동시에 타이핑하는 경우입니다.
 - 사용 중인 앱, 메뉴를 여는 것으로 확인된 항목, 화면에 없는 창은 이 방식으로 클릭하지 않습니다. 사용자가 마우스 버튼을 누르고 있는 동안에도 클릭하지 않습니다.
 - 네이티브 앱과 Safari에서 드래그, 더블 클릭, 오른쪽 클릭, 길게 누르기는 할 수 없습니다.
+- 전체 화면 앱의 창처럼 다른 Space에 있는 창은 Polypointer가 화면에서 한 번 본 뒤에 다른 창과 같은 규칙으로 읽고 누릅니다. Polypointer를 시작한 뒤 한 번도 화면에 나오지 않은 창은 `window_on_other_space`로 응답합니다. 사용자가 그 창을 한 번 화면에 보여 주어야 합니다. 화면에 없는 창의 사진은 만들지 않습니다. 이 내용은 가짜 창으로만 시험했습니다.

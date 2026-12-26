@@ -32,6 +32,9 @@ public enum PerceptionError: Error, Hashable, Sendable {
     case indistinctElement
     /// Minimized, hidden or on another Space, so there is no current picture of it.
     case windowNotVisible
+    /// It is on a Space that was not shown since the app began, so nothing about it is known yet. The person has to show
+    /// it once.
+    case windowOnOtherSpace
     /// It could not be read this time; another try can succeed.
     case notReadable
     /// It has too many elements to be read in time, and another try does not help.

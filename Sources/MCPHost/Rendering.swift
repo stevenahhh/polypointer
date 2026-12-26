@@ -155,6 +155,11 @@ extension ToolProblem {
         message: "This window is a tab that is not selected, so the person does not see it and nothing can be read or done in it. You cannot select it, and trying again does not help until the person selects the tab or moves it into a window of its own. You keep the window."
     )
 
+    static let windowOnOtherSpace = ToolProblem(
+        code: "window_on_other_space",
+        message: "This window is on a Space that has not been on screen since Polypointer started, so nothing can be read or done in it yet. You cannot show it. The person has to show it once, by going to its Space. After that it can be used while the person is on another Space too. You keep the window."
+    )
+
     static let noElements = ToolProblem(
         code: "no_elements",
         message: "Polypointer cannot read the elements of this window, so observe can only return a picture: set include_image."
@@ -197,6 +202,7 @@ extension ToolProblem {
                 code: "indistinct_element",
                 message: "The element named by 'within' cannot be told apart from others. Observing again does not help. Leave out 'within' or name another element."
             )
+        case .windowOnOtherSpace: self = .windowOnOtherSpace
         case .windowNotVisible:
             self.init(
                 code: "window_not_visible",

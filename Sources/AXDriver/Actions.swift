@@ -65,7 +65,7 @@ extension AccessibilityDriver: InputBackend {
         } else {
             found = switch await explain(Self.problem(ofAction: error, isTrusted: calls.isTrusted), window) {
             case .permissionMissing: .notDispatched(.permissionMissing)
-            case .gone, .notShown, .changing, .stale: .notDispatched(.staleElement)
+            case .gone, .notShown, .otherSpace, .changing, .stale: .notDispatched(.staleElement)
             case .tabNotSelected: .notDispatched(.tabNotSelected)
             case .tabBar: .notDispatched(.tabBar)
             case .ambiguous: .notDispatched(.ambiguousWindow)

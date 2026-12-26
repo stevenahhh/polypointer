@@ -8,6 +8,8 @@ protocol WindowLocating: Sendable {
     func match(_ window: WindowRef) throws -> WindowMatch<AXWindow>
     /// Whether the window exists, shown or not. True also when that is not known.
     func isListed(_ window: WindowRef) -> Bool
+    /// Whether it is listed off screen and no match ever found it on screen.
+    func isWaitingToBeShown(_ window: WindowRef) -> Bool
     /// It takes a turn on the lane of the process, so never ask while holding one.
     func isUnselectedTab(_ window: WindowRef) async -> Bool
 }
@@ -346,7 +348,8 @@ public final class AccessibilityDriver: Sendable {
     func explain(_ problem: Problem, _ window: WindowRef) async -> Problem {
         guard problem == .gone || problem == .ambiguous else { return problem }
         if await windows.isUnselectedTab(window) { return .tabNotSelected }
-        return problem == .gone && windows.isListed(window) ? .notShown : problem
+        guard problem == .gone, windows.isListed(window) else { return problem }
+        return windows.isWaitingToBeShown(window) ? .otherSpace : .notShown
     }
 
     /// The element of the window. Run it on the lane.

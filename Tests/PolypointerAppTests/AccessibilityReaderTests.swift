@@ -174,6 +174,7 @@ import Testing
     @Test(arguments: [
         (.permissionMissing, .permissionMissing), (.windowGone, .windowGone), (.ambiguousWindow, .ambiguousWindow),
         (.staleElement, .staleElement), (.indistinctElement, .indistinctElement), (.notReadable, .notReadable),
+        (.windowOnOtherSpace, .windowOnOtherSpace),
     ] as [(AXPerceptionError, PerceptionError)])
     func everyFailedReadHasItsAnswer(_ error: AXPerceptionError, _ answer: PerceptionError) {
         #expect(PerceptionError(error) == answer)
